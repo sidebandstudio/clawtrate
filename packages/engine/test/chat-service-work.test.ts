@@ -2,8 +2,11 @@
 // the app sets it, and the offer of a new chat once one is closed to the person's accounts. A whole
 // engine before stand-ins of the service and of Google. No account, agent program or model.
 import type { AgentCapabilities, ScriptStep } from "@clawtrate/agents";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { CLOSED } from "../src/chat/work.ts";
 import type { ServiceWaiting } from "../src/wire/frames.ts";
 import { CALL_SCOPES, commandScope } from "../src/wire/scopes.ts";
@@ -275,6 +278,119 @@ it("#4187: after a restart the first message there does real work, before anythi
   expect(again.opened).toMatchObject([{ asksEveryTime: true, ownFolderOnly: true }]);
 });
 
+it("#5882: the service's address alone offers no work from direct messages, and nothing turns it on", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, { config: { origin: service.origin } });
+  const linkId = await engine.link();
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ direct: true }]));
+  expect(engine.links()?.links).toMatchObject([{ offers: [], use: null }]);
+  await expect(engine.call("use", { linkId, on: true })).rejects.toThrow("isn't yours to change");
+  service.deliver(linkId, { threadId: "100.1", text: "What is on today?" });
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  expect(engine.opened).toMatchObject([{ answersOnly: true }]);
+});
+
+it("#5882: work allowed before is off in a build that offers none, and stays off in one that does", async () => {
+  const service = await chatService();
+  const first = await chatEngine(service);
+  const linkId = await first.link();
+  await first.call("use", { linkId, on: true });
+  await soon(() => expect(first.links()?.links[0]?.use).toBe("on"));
+  service.deliver(linkId, { threadId: "100.1", text: "What is on today?" });
+  await soon(() => expect(service.texts()).toHaveLength(1));
+  expect(first.opened).toMatchObject([{ asksEveryTime: true }]);
+  await first.close();
+
+  const { clock, home } = first;
+  const without = await chatEngine(service, { home, clock, config: { origin: service.origin } });
+  await soon(() => expect(without.links()?.reachable).toBe(true));
+  expect(without.links()?.links).toMatchObject([{ id: linkId, offers: [], use: null }]);
+  service.deliver(linkId, { threadId: "100.1", text: "And tomorrow?" });
+  await soon(() => expect(service.texts()).toHaveLength(2));
+  expect(without.opened).toMatchObject([{ answersOnly: true }]);
+  // Not in the chat that had the bot's tools.
+  expect(without.tasks()).toHaveLength(2);
+  await without.close();
+
+  const again = await chatEngine(service, { home, clock });
+  await soon(() => expect(again.links()?.reachable).toBe(true));
+  expect(again.links()?.links).toMatchObject([{ offers: ["use"], use: "off" }]);
+});
+
+it.each([
+  // The service takes back the message that waited behind the run. Without one its own run fails.
+  ["with the service", (origin: string) => ({ origin }), ["stopped"]],
+  ["with no service", () => null, ["failed", "stopped"]],
+])(
+  "#5882: work that ran, waited or was to start doesn't go on in a build that offers none, %s, nor after it",
+  async (_name, config, ended) => {
+    const service = await chatService();
+    const first = await chatEngine(service, {
+      answer: () => [say("Looking."), { type: "pause", ms: 60_000 }],
+    });
+    const linkId = await first.link();
+    await first.call("use", { linkId, on: true });
+    service.ahead += 20 * 60_000;
+    first.clock.advance(20 * 60_000);
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(first.links()?.reachable).toBe(true));
+
+    // Two came late, each with a file. The person starts one, and its file is on its way.
+    let release = (): void => {};
+    const held = new Promise<undefined>((resolve) => (release = () => resolve(undefined)));
+    const asked: string[] = [];
+    service.filing = (method) => (asked.push(method), held);
+    const sentAt = first.clock.now() - 15 * 60_000;
+    for (const id of ["F1", "F2"]) {
+      service.files.set(id, "Nine boats.");
+      const files = [{ id, name: "plan.txt", type: "text/plain", size: 11 }];
+      const late = { files, sentAt, threadId: `200.${id.slice(1)}` };
+      await service.got(service.deliver(linkId, late));
+    }
+    await soon(() => expect(first.links()?.waiting).toHaveLength(2));
+    const late = first.links()!.waiting!;
+    expect(late).toMatchObject([{ stands: "start" }, { stands: "start" }]);
+    await first.call("run", { seq: late[0]!.seq });
+    await soon(() => expect(asked).toEqual(["GET"]));
+    // One runs, and one waits behind it.
+    service.deliver(linkId, { threadId: "100.1", sentAt: first.clock.now() });
+    await soon(() => expect(first.opened).toMatchObject([{ asksEveryTime: true }]));
+    service.deliver(linkId, { threadId: "100.1", sentAt: first.clock.now() });
+    const chats = (engine: typeof first) =>
+      Promise.all(engine.tasks().map(({ id }) => engine.snapshot(id)));
+    const turns = async (engine: typeof first) =>
+      (await chats(engine)).flatMap((chat) => chat.turns.map(({ status }) => status)).toSorted();
+    await soon(async () => expect(await turns(first)).toEqual(["queued", "running"]));
+    await soon(async () => {
+      const said = (await chats(first)).flatMap(({ messages }) => messages.map(({ text }) => text));
+      expect(said).toContain("Looking.");
+    });
+
+    // The engine ends with no warning, and the next one is a build that offers no work.
+    const home = join(tempDir("chat-work-"), "home");
+    cpSync(first.home, home, { recursive: true });
+    await first.close();
+    release();
+    asked.length = 0;
+    const { clock } = first;
+    const without = await chatEngine(service, { home, clock, config: config(service.origin) });
+    await soon(async () => expect(await turns(without)).toEqual(ended));
+    for (const { seq } of late) await expect(without.call("run", { seq })).rejects.toThrow();
+    expect(without.opened).toEqual([]);
+    await without.close();
+
+    const again = await chatEngine(service, { home, clock });
+    await soon(() => expect(again.links()?.reachable).toBe(true));
+    expect(again.links()).toMatchObject({ links: [{ use: "off" }], waiting: [] });
+    for (const { seq } of late)
+      await expect(again.call("run", { seq })).rejects.toThrow("already settled");
+    service.deliver(linkId, { threadId: "100.1", sentAt: clock.now() });
+    await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+    expect(again.opened).toMatchObject([{ answersOnly: true }]);
+    expect(asked).toEqual([]);
+  },
+);
+
 it("#4187: the app is told that the agent's program needs an update first, and can't turn it on before", async () => {
   const service = await chatService();
   let asksEveryTime: NonNullable<AgentCapabilities["asksEveryTime"]> = "needs-update";
@@ -328,7 +444,7 @@ it("#4187: in Discord only what was sent in the app's own direct messages does r
   const at = discord();
   const service = await chatService();
   const engine = await chatEngine(service, {
-    config: { origin: service.origin, discordKey: at.key },
+    config: { origin: service.origin, discordKey: at.key, work: true },
   });
   const linkId = await engine.link(DISCORD_DIRECT.placeId);
   await engine.call("use", { linkId, on: true });

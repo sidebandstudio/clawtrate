@@ -3,6 +3,7 @@
 
 import { realpath, stat } from "node:fs/promises";
 import {
+  asksNotYet,
   COULD_NOT_LOOK,
   type AgentAdapter,
   type AskOnceAnswer,
@@ -15,6 +16,7 @@ import {
   type DeviceSignInInput,
   type DeviceSignInStart,
   type LookInput,
+  type PermissionMode,
   type OpenSessionInput,
   type SignInAccount,
   type SignInInput,
@@ -22,8 +24,9 @@ import {
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
-import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
+import { exitOf, spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
 import {
+  AsksNotYetError,
   ProgramNeedsError,
   programNeedsLine,
   ProgramNotFoundError,
@@ -51,7 +54,7 @@ import { askLocal } from "./local-status.ts";
 import type { OpenCodeRule } from "./opencode-rules.ts";
 import { ACP_ERRORS, isFrom } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
-import { AcpSession, exitOf, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
+import { AcpSession, RETIRED_EXIT_MS, shownId, type StartedProgram } from "./session.ts";
 
 export interface AcpAdapterOptions {
   readonly agent: AcpAgent;
@@ -213,7 +216,7 @@ export class AcpAdapter implements AgentAdapter {
    * the protocol has neither.
    */
   capabilities(): AgentCapabilities {
-    const permissionModes = this.#options.agent.permissionModes ?? [];
+    const permissionModes = this.#permissionModes();
     return {
       canSteer: false,
       canResumeAfterRestart: this.#options.agent.canResumeAfterRestart,
@@ -225,6 +228,15 @@ export class AcpAdapter implements AgentAdapter {
     };
   }
 
+  /** The permission modes the agent takes on the system its program runs on. */
+  #permissionModes(): readonly PermissionMode[] {
+    const { permissionModes = [], asksNotOn = [] } = this.#options.agent;
+    const { platform } = this.#options.host ?? THIS_HOST;
+    return asksNotOn.includes(platform)
+      ? permissionModes.filter((mode) => mode !== "ask")
+      : permissionModes;
+  }
+
   /**
    * One process a session. Resolves once the conversation is started, loaded or resumed. Fails
    * with `ProgramNotFoundError` when the program is not there to start, and `SignInNeededError`
@@ -232,6 +244,8 @@ export class AcpAdapter implements AgentAdapter {
    */
   async openSession(given: OpenSessionInput): Promise<AgentSession> {
     const { agent } = this.#options;
+    if (given.permissionMode === "ask" && asksNotYet(this.capabilities()))
+      throw new AsksNotYetError(`${agent.name} doesn't ask before changes on this system yet`);
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const mode = given.permissionMode && agent.sessionModes?.[given.permissionMode];
     const input: OpenSessionInput = {
@@ -249,7 +263,7 @@ export class AcpAdapter implements AgentAdapter {
     if (cannot.length > 0) throw new RulesNotHeldError(notHeldLine(agent.name, cannot));
     if (
       input.permissionMode !== undefined &&
-      !(agent.permissionModes ?? []).includes(input.permissionMode)
+      !this.#permissionModes().includes(input.permissionMode)
     )
       throw new Error(
         `${agent.name} does not offer the permission mode ${shownId(input.permissionMode)}`,
@@ -364,6 +378,15 @@ export class AcpAdapter implements AgentAdapter {
                 const { says, refuse } = read(await Promise.all(asked), input.cwd, id, callId);
                 if (refuse !== undefined) await askProgram(access, refuse, refusal);
                 return says;
+              },
+            }),
+          ...(agent.saysNo !== undefined &&
+            takes === "all" && {
+              refuse: async (id: string, callId: string) => {
+                const { path, read, refusal } = agent.saysNo!;
+                const open = await askProgram(access, path(input.cwd));
+                const refuse = read(open, input.cwd, id, callId);
+                if (refuse !== undefined) await askProgram(access, refuse, refusal);
               },
             }),
           ...(rules !== undefined &&

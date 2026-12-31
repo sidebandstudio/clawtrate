@@ -14,12 +14,13 @@ import {
   type Routine,
 } from "@clawtrate/core";
 import "./row-gestures.ts";
-import { createElement } from "react";
-import { AccessibilityInfo } from "react-native";
+import { createElement, type ComponentType } from "react";
+import { AccessibilityInfo, Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
-import { deferred } from "./fixtures/waits.ts";
+import { createDrafts } from "../src/drafts.ts";
+import { deferred, memoryStorage } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { back, current, panesFor, type Route, type RoutinesRoute } from "../src/navigation.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
@@ -34,8 +35,27 @@ import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK } from "../src/theme/tokens.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
+const sheets = vi.hoisted(
+  () => [] as Array<{ options: Record<string, unknown>; choose: (index: number) => void }>,
+);
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.2.4" }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Platform: { OS: "ios" },
+  StyleSheet: {
+    ...(await import("./swipe-back-native.ts")).swipeBackNative().StyleSheet,
+    create: (styles: object) => styles,
+  },
+  codegenNativeComponent: (name: string) => name,
+  Alert: { alert: vi.fn() },
+  ActionSheetIOS: {
+    showActionSheetWithOptions: (
+      options: Record<string, unknown>,
+      choose: (index: number) => void,
+    ) => sheets.push({ options, choose }),
+    dismissActionSheet: vi.fn(),
+  },
   View: "View",
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
@@ -49,6 +69,7 @@ vi.mock("react-native", async () => ({
   Text: "Text",
   TextInput: "TextInput",
   ScrollView: "ScrollView",
+  FlatList: (await import("./flat-list-native.ts")).FlatList,
   Pressable: "Pressable",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
@@ -65,6 +86,7 @@ vi.mock("../src/components/TaskActions.tsx", () => ({ useTaskActions: () => ({})
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({
     send,
+    drafts,
     client: { store: { get: () => latest } },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -72,6 +94,7 @@ vi.mock("../src/runtime.ts", () => ({
   }),
 }));
 
+const drafts = createDrafts(memoryStorage());
 const NOW = Date.UTC(2026, 10, 29, 12);
 const KEY = "agent:main:notes";
 const secrets = createSecrets();
@@ -128,6 +151,7 @@ const onRoutine = vi.fn();
 afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
+  sheets.length = 0;
   send.mockReset();
   onEngine = false;
   onTask.mockReset();
@@ -223,11 +247,29 @@ it("F-351: Run once now sends one stamped start and waits for the gateway's run 
   expect(switchNode().props.isOn).toBe(false);
   send.mockResolvedValueOnce({ status: "already-running" });
   await press(labels("Run once now")[0]!);
-  expect(tree()).toContain("It's already running.");
+  expect(tree()).toContain("Already running");
   await showRun(null, NOW);
   expect(tree()).not.toContain("Running once.");
   expect(tree()).not.toContain("Queued");
   expect(switchNode().props.isOn).toBe(false);
+});
+
+it("#6426: Run now says a routine is already running or that the engine didn't confirm it, and an earlier press's note never clears a later one's", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let answer: unknown = { status: "already-running" };
+  send.mockImplementation((command) =>
+    Promise.resolve(command.type === "runRoutineNow" ? answer : EMPTY),
+  );
+  await render(fixture(true));
+  await press(labels("Run now")[0]!);
+  expect(tree()).toContain("Already running");
+  await act(async () => void vi.advanceTimersByTime(3_000));
+  answer = { status: "unknown", error: "The engine didn't confirm it." };
+  await press(labels("Run now")[0]!);
+  await act(async () => void vi.advanceTimersByTime(2_000));
+  expect(tree()).toContain("Not confirmed. The engine didn't confirm it.");
+  expect(send.mock.calls.filter(([command]) => command.type === "runRoutineNow")).toHaveLength(2);
 });
 
 it("#1691: a run the engine holds in its turn, with no running time, says it runs once and stays paused", async () => {
@@ -244,6 +286,51 @@ it("#1691: a run the engine holds in its turn, with no running time, says it run
     paused.id,
   );
   expect(tree()).toContain("Running once. It stays paused.");
+});
+
+it("#1691: an active routine shows Starting only on the button and still announces it", async () => {
+  onEngine = true;
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(fixture(true));
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  await press(labels("Run now")[0]!);
+  expect(labels("Starting…")).toHaveLength(1);
+  expect(
+    view!.root.findAllByType(nativeType("Text")).map((node) => node.props.children),
+  ).not.toContain("Starting…");
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith("Starting…", {
+    queue: true,
+  });
+  await act(async () => pending.resolve({ status: "refused", error: "Busy." }));
+  expect(tree()).toContain("Couldn't start a run: Busy.");
+});
+
+it("#1691: confirming a lost start after reconnect refreshes history without saying Queued again", async () => {
+  onEngine = true;
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  send.mockResolvedValueOnce({ status: "unknown", error: "Reply lost." });
+  await press(labels("Run now")[0]!);
+  send.mockResolvedValue({ runs: [{ ...run(NOW), turn: "done" }], nextOffset: null });
+  await render({
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1 },
+    routines: {
+      ...state.routines,
+      listedOn: 4,
+      routines: [{ ...active, lastRunAt: NOW, lastStatus: "ok" }],
+    },
+  });
+  send.mockClear();
+  send.mockResolvedValueOnce({ status: "started", runId: null, retried: true });
+  await press(labels("Run now")[0]!);
+  expect(tree()).not.toContain("Queued");
+  expect(tree()).toContain("Done");
+  expect(send).toHaveBeenLastCalledWith({ type: "readRoutineRuns", id: active.id, offset: 0 });
 });
 
 it("F-351: a queue reply arriving after a fast run leaves the confirmed result visible", async () => {
@@ -533,7 +620,8 @@ it("F-252: shows the scrubbed instruction, schedule and next run, and links only
   expect(spoken(unlisted!)).toContain("Succeeded");
   expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
   await press(listed!);
-  expect(onTask).toHaveBeenCalledExactlyOnceWith(task);
+  // Off the engine a run has no turn to open the chat at.
+  expect(onTask).toHaveBeenCalledExactlyOnceWith(task, undefined);
   latest = { ...latest, tasksByBot: {} };
   await press(listed!);
   expect(onTask).toHaveBeenCalledTimes(1);
@@ -1048,6 +1136,27 @@ it("on the engine, a run that sent its message says it started, in no tone of it
   expect(tree()).not.toContain("Succeeded");
 });
 
+it("#5956: on the engine, a run opens its chat at that run, by the turn it started", async () => {
+  onEngine = true;
+  const older = { ...run(NOW - 60_000), sessionKey: KEY, turn: "done" as const, turnId: "turn-1" };
+  send.mockResolvedValue({
+    runs: [{ ...run(NOW), sessionKey: KEY, turn: "done" }, older],
+    nextOffset: null,
+  });
+  await render(fixture(), active.id);
+  await press(routineRows()[1]!);
+  expect(onTask).toHaveBeenCalledExactlyOnceWith(task, "turn-1");
+});
+
+it("#5956: on the engine, a run waiting for an answer says Waiting for you, not Running", async () => {
+  onEngine = true;
+  const waiting = { ...run(NOW), sessionKey: KEY, turn: "running" as const, waiting: true };
+  send.mockResolvedValue({ runs: [waiting], nextOffset: null });
+  await render(fixture(), active.id);
+  expect(spoken(routineRows()[0]!)).toContain("Waiting for you");
+  expect(tree()).not.toContain("Running");
+});
+
 const runReads = () =>
   send.mock.calls.filter(([command]) => command.type === "readRoutineRuns").length;
 /** The fixture with the run's task at `status`. */
@@ -1060,6 +1169,50 @@ const runIn = (turn: "running" | "done") => ({
   runs: [{ ...run(NOW), sessionKey: KEY, turn }],
   nextOffset: null,
 });
+
+it("#8448: open run history shows when the run starts and stops waiting for you", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  for (const waiting of [false, true, false]) {
+    const routine = waiting ? { ...running, waitingSessionKey: KEY } : running;
+    send.mockResolvedValueOnce({
+      runs: [{ ...runIn("running").runs[0], waiting }],
+      nextOffset: null,
+    });
+    await render({ ...state, routines: { ...state.routines, routines: [routine] } });
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+  }
+});
+
+it("#8448: a wait and its answer refresh only the first page and keep older runs visible", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  const show = (routine: Routine) =>
+    render({ ...state, routines: { ...state.routines, routines: [routine] } });
+  const first = { ...runIn("running"), nextOffset: 1 };
+  send
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ runs: [run(NOW - 60_000)], nextOffset: null });
+  await show(running);
+  await press(labels("Load older runs")[0]!);
+  const older = spoken(routineRows()[1]!);
+  for (const waiting of [true, false]) {
+    const again = deferred<unknown>();
+    send.mockReturnValueOnce(again.promise);
+    await show(waiting ? { ...running, waitingSessionKey: KEY } : running);
+    expect(routineRows()).toHaveLength(2);
+    await act(async () => again.resolve({ ...first, runs: [{ ...first.runs[0], waiting }] }));
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+    expect(spoken(routineRows()[1]!)).toBe(older);
+    expect(labels("Load older runs")).toHaveLength(0);
+  }
+  expect(
+    send.mock.calls.map(([command]) => command.type === "readRoutineRuns" && command.offset),
+  ).toEqual([0, 1, 0, 0]);
+});
+
 /** The runs as `runIn("running")`, until a loop's sixth read, which never answers: counted, not timed out. */
 const stillRunning = () =>
   runReads() > 5 ? new Promise<never>(() => {}) : Promise.resolve(runIn("running"));
@@ -1159,7 +1312,6 @@ it("#3369: All bots names each owner, sorts by next run and lets a row pause its
     expect.stringMatching(/^Notes, Check notes,/),
     expect.stringMatching(/^Notes, Read agenda, Paused,/),
   ]);
-  expect(tree()).not.toContain("New routine");
   await press(row("routine-water"));
   expect(onRoutine).toHaveBeenCalledWith("water");
   send.mockResolvedValue({ status: "saved" });
@@ -1587,4 +1739,277 @@ it("#5276: a routine's failed run on its page offers Run now, or Run once now wh
     ],
   ]);
   expect(tree()).toContain("Queued");
+});
+
+function skippable() {
+  const state = fixture(true);
+  state.connection.routineSkip = true;
+  state.connection.hello = state.routines.listedOn;
+  state.routines.routines = [{ ...active, change: "first", skipAction: "skip" }];
+  return state;
+}
+
+it("#8191: the row skips only the shown run, and the page and VoiceOver give both times until the engine retires Undo", async () => {
+  const state = skippable();
+  const slot = active.nextRunAt!;
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "setRoutineSkip" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(state, null, undefined, null);
+  const skip = menu(cellOf(active.id)).find((item) => item.props.label === "Skip next run")!;
+  await act(async () => {
+    skip.props.onPress({ nativeEvent: {} });
+    skip.props.onPress({ nativeEvent: {} });
+  });
+  const writes = () => send.mock.calls.filter(([c]) => c.type === "setRoutineSkip");
+  expect(writes()).toEqual([
+    [
+      {
+        type: "setRoutineSkip",
+        id: active.id,
+        slot,
+        skip: true,
+        ifChange: "first",
+        listedOn: 3,
+        stamp: { gatewayId: "notes-gateway", target: 5 },
+      },
+    ],
+  ]);
+  expect(said()).not.toContain("Skipping");
+  const skipped: Routine = {
+    ...active,
+    skipAction: "undo",
+    change: "second",
+    skipAt: slot,
+    nextRunAt: slot + 86_400_000,
+  };
+  await act(async () => pending.resolve({ status: "saved", routine: skipped }));
+  state.routines.routines = [skipped];
+  await render(state, null);
+  expect(spoken(row("routine-Check notes"))).toMatch(
+    /Skipping today at 8:00\sAM(?: \([^)]+ your time\))?, Next run, Tomorrow/u,
+  );
+  expect(said()).toContain("Skipping today at 8:00 AM");
+  expect(words(menu(cellOf(active.id)))).toContain("Undo skip");
+  expect(send).toHaveBeenCalledWith({ type: "refreshRoutines" });
+  await render(state);
+  const skipping = view!.root.find(
+    (node) => node.type === nativeType("LabeledContent") && node.props.label === "Skipping",
+  );
+  expect(spoken(skipping)).toMatch(/Skipping, Today, Sun Nov 29, 8:00\sAM/u);
+  expect(skipping.findByType(nativeType("VStack")).props.alignment).toBe("leading");
+  expect(said()).toContain("Next run, Tomorrow, Mon Nov 30, 8:00 AM");
+  await press(labels("Undo skip")[0]!);
+  expect(writes()[1]?.[0]).toMatchObject({ skip: false, slot, ifChange: "second" });
+  state.routines.routines = [{ ...skipped, skipAction: "skip" }];
+  await render(state);
+  expect(said()).toContain("Skipped, Today");
+  expect(labels("Undo skip")).toHaveLength(0);
+  expect(labels("Skip next run")).toHaveLength(1);
+});
+
+it("#8191: only a manager on a current, capable engine can skip an active repeating routine", async () => {
+  send.mockResolvedValue(EMPTY);
+  const state = skippable();
+  await render(state);
+  expect(labels("Skip next run")).toHaveLength(1);
+  for (const change of [{ canManage: false }, { routineSkip: false }, { hello: 4 }]) {
+    await render({ ...state, connection: { ...state.connection, ...change } });
+    expect(labels("Skip next run")).toHaveLength(0);
+  }
+  for (const change of [
+    { enabled: false },
+    { purpose: "brief" as const },
+    { schedule: { ...active.schedule, kind: "at" as const } },
+  ]) {
+    state.routines.routines = [{ ...active, skipAction: "skip", ...change }];
+    await render(state, null);
+    expect(labels("Skip next run")).toHaveLength(0);
+  }
+});
+
+it("#8191: a refused skip refreshes, a changed schedule needs a fresh press, and a late reply cannot replace a running routine", async () => {
+  const state = skippable();
+  const pending = deferred<unknown>();
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  send.mockClear();
+  send.mockResolvedValueOnce({ status: "refused", error: secret });
+  await press(labels("Skip next run")[0]!);
+  expect(said()).toContain(`Couldn't skip this run: ${REDACTED}`);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    `Couldn't skip this run: ${REDACTED}`,
+    { queue: true },
+  );
+  expect(send).toHaveBeenLastCalledWith({ type: "refreshRoutines" });
+  const changed: Routine = {
+    ...active,
+    skipAction: "skip",
+    change: "second",
+    nextRunAt: NOW + 7_200_000,
+  };
+  send.mockResolvedValueOnce({ status: "conflict", current: changed });
+  await press(labels("Skip next run")[0]!);
+  state.routines.routines = [changed];
+  await render(state);
+  expect(said()).toContain("This routine changed on another device. Check the new time first.");
+  expect(said()).toContain("9:00 AM");
+  send.mockReturnValueOnce(pending.promise);
+  await press(labels("Skip next run")[0]!);
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ slot: changed.nextRunAt, ifChange: "second" }),
+  );
+  state.routines.routines = [{ ...active, runningAt: NOW, nextRunAt: null }];
+  await render(state);
+  await act(async () => pending.resolve({ status: "unknown", error: "No answer." }));
+  expect(said()).toContain("Not confirmed. No answer.");
+  expect(said()).toContain("Running…");
+  expect(labels("Undo skip")).toHaveLength(0);
+});
+
+it("#8191: a More menu left open across a new run can't skip the following one", async () => {
+  send.mockResolvedValue(EMPTY);
+  latest = skippable();
+  const page = () =>
+    inNavBar(
+      createElement(Routines, {
+        state: latest,
+        bot,
+        id: active.id,
+        now: NOW,
+        onRoutine,
+        onTask,
+        onBack: vi.fn(),
+      }),
+    );
+  const first = page();
+  await act(async () => {
+    view = create(first.element);
+  });
+  const action = first.items()[1]!.menu!.items.find((item) => item.label === "Skip next run")!;
+  latest.routines.routines = [{ ...latest.routines.routines[0]!, nextRunAt: NOW + 7_200_000 }];
+  const next = page();
+  await act(async () => view!.update(next.element));
+  await act(async () => action.onPress());
+  expect(send.mock.calls.some(([c]) => c.type === "setRoutineSkip")).toBe(false);
+});
+
+async function showRoutineInNavBar() {
+  const page = inNavBar(
+    createElement(Routines, {
+      state: latest,
+      bot,
+      id: active.id,
+      now: NOW,
+      onRoutine,
+      onTask,
+      onBack: vi.fn(),
+    }),
+  );
+  await act(async () => {
+    if (view) view.update(page.element);
+    else view = create(page.element);
+  });
+  return page;
+}
+
+it("#8191: a native More press by position asks about the exact run and action before sending", async () => {
+  const { ScreenStackHeaderConfig } = await vi.importActual<{
+    ScreenStackHeaderConfig: ComponentType<{ headerRightBarButtonItems: unknown[] }>;
+  }>("react-native-screens/src/components/ScreenStackHeaderConfig.tsx");
+  send.mockResolvedValue(EMPTY);
+  latest = skippable();
+  let header: ReactTestRenderer;
+  onTestFinished(async () => {
+    await act(async () => header?.unmount());
+  });
+  const show = async (routine: Routine) => {
+    latest.routines.routines = [routine];
+    const page = await showRoutineInNavBar();
+    const config = createElement(ScreenStackHeaderConfig, {
+      headerRightBarButtonItems: page.items(),
+    });
+    await act(async () => {
+      if (header) header.update(config);
+      else header = create(config);
+    });
+    return header.root.findByType(nativeType("RNSScreenStackHeaderConfig")).props;
+  };
+  const routine = latest.routines.routines[0]!;
+  const opened = await show(routine);
+  const { menuId } = opened.headerRightBarButtonItems[1].menu.items.find(
+    (item: { label: string }) => item.label === "Skip next run",
+  );
+  const slot = NOW + 7_200_000;
+  const advanced = await show({ ...routine, nextRunAt: slot });
+  await act(async () => advanced.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId } }));
+  const writes = () => send.mock.calls.filter(([c]) => c.type === "setRoutineSkip");
+  expect(writes()).toHaveLength(0);
+  expect(sheets[0]?.options.title).toBe("Skip this run?");
+  expect(sheets[0]?.options.options).toEqual(["Skip next run", "Cancel"]);
+  expect(sheets[0]?.options.message).toMatch(/Sun Nov 29, 9:00\sAM/u);
+  const skipped = await show({
+    ...routine,
+    nextRunAt: slot + 86_400_000,
+    skipAt: slot,
+    skipAction: "undo",
+    change: "second",
+  });
+  await act(async () => sheets[0]!.choose(0));
+  await act(async () => skipped.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId } }));
+  expect(writes()).toHaveLength(0);
+  expect(sheets[1]?.options.title).toBe("Undo this skip?");
+  expect(sheets[1]?.options.options).toEqual(["Undo skip", "Cancel"]);
+  expect(sheets[1]?.options.message).toMatch(/Sun Nov 29, 9:00\sAM/u);
+  await act(async () => sheets[1]!.choose(0));
+  expect(writes()).toMatchObject([[{ slot, skip: false, ifChange: "second" }]]);
+});
+
+it("#8191: the skip question survives a bot list reload and checks the refreshed run at confirmation", async () => {
+  latest = skippable();
+  const routine = latest.routines.routines[0]!;
+  latest.routines = { ...latest.routines, routines: [], omitted: 1 };
+  const list = { routines: [routine], omitted: 0 };
+  let read: Promise<unknown> = Promise.resolve(list);
+  send.mockImplementation(async (command) => {
+    if (command.type === "readBotRoutines") return read;
+    if (command.type === "setRoutineSkip") return { status: "saved", routine };
+    return EMPTY;
+  });
+  let page = await showRoutineInNavBar();
+  const reload = async () => {
+    const action = page.items()[1]!.menu!.items.find((item) => item.label === "Skip next run")!;
+    await act(async () => action.onPress());
+    const pending = deferred<unknown>();
+    read = pending.promise;
+    latest = {
+      ...latest,
+      routines: { ...latest.routines, revision: latest.routines.revision + 1 },
+    };
+    page = await showRoutineInNavBar();
+    return pending;
+  };
+  const writes = () => send.mock.calls.filter(([c]) => c.type === "setRoutineSkip");
+  const first = await reload();
+  await act(async () => first.resolve(list));
+  await act(async () => sheets[0]!.choose(0));
+  expect(writes()).toMatchObject([[{ slot: routine.nextRunAt, skip: true, ifChange: "first" }]]);
+
+  const second = await reload();
+  await act(async () => sheets[1]!.choose(0));
+  expect(Alert.alert).toHaveBeenCalledWith(
+    "Nothing was sent",
+    expect.stringContaining("try again"),
+    undefined,
+    { userInterfaceStyle: "light" },
+  );
+  await act(async () => second.resolve(list));
+  const third = await reload();
+  await act(async () =>
+    third.resolve({ ...list, routines: [{ ...routine, nextRunAt: NOW + 7_200_000 }] }),
+  );
+  await act(async () => sheets[2]!.choose(0));
+  expect(Alert.alert).toHaveBeenCalledOnce();
+  expect(writes()).toHaveLength(1);
 });

@@ -37,3 +37,35 @@ describe("F-287: which drafts keep their files while the composer is away", () =
     expect(keptFilesOf(scope, TASK)).toHaveLength(0);
   });
 });
+
+it("#1394: drafts share a preview budget without losing any attachments", () => {
+  const scope = "engine:photos";
+  // Stand in for large pictures without allocating their bytes.
+  // Leave 14 bytes, enough for either data address below, but not both.
+  const waiting = Array.from({ length: 4 }, (_, i) => ({
+    ...FILE,
+    key: `waiting-${i}`,
+    drawing: { size: 32 * 1024 * 1024 - (i === 0 ? 14 : 0) } as File,
+  }));
+  const shown = { ...FILE, preview: "tile", picture: { size: 10 } as File };
+  const reduced = { ...FILE, preview: "tile", opened: "copy" };
+  try {
+    keepFiles(scope, TASK, waiting);
+    keepFiles(scope, "other", [shown, reduced]);
+    expect(keptFilesOf(scope, TASK)).toEqual(waiting);
+    const other = keptFilesOf(scope, "other");
+    expect(other).toHaveLength(2);
+    for (const file of other) {
+      expect(file.info).toEqual(FILE.info);
+      expect(file.preview).toBeNull();
+      expect(file.picture).toBeNull();
+      expect(file.opened).toBeNull();
+    }
+    keepFiles(scope, TASK, waiting.slice(1));
+    keepFiles(scope, "other", [shown, reduced]);
+    expect(keptFilesOf(scope, "other")).toEqual([shown, reduced]);
+  } finally {
+    keepFiles(scope, TASK, []);
+    keepFiles(scope, "other", []);
+  }
+});

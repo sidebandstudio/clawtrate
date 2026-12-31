@@ -13,6 +13,7 @@ import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, TOO_MUCH_WAITING } from "@clawt
 import { describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import { fileStopped, fileTooLarge } from "../src/commands/files.ts";
+import { handedForSave } from "../src/commands/handed.ts";
 import {
   createEngineSession,
   ENGINE_ATTACHMENTS,
@@ -20,6 +21,7 @@ import {
   RETRY_MAX_MS,
 } from "../src/index.ts";
 import { bigPicture } from "../../core/test/big-picture-fixture.ts";
+import { team } from "./team.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
@@ -101,7 +103,12 @@ describe("files on a message, on the engine", () => {
     expect(item.messageId).toBe(messageId);
     expect(item.blocks).toEqual([{ kind: "text", text: "Here is the bed" }]);
     expect(item.attachments).toEqual([
-      { fileName: "notes.txt", mimeType: "text/plain", sizeBytes: notes.byteLength },
+      {
+        fileId: persons(me, key)[0]!.files[0]!.id,
+        fileName: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: notes.byteLength,
+      },
       { fileName: "bed.png", mimeType: "image/png", sizeBytes: PNG.byteLength },
     ]);
     const files = me.client.record(key)!.messages.find((each) => each.id === messageId)!.files;
@@ -127,6 +134,95 @@ describe("files on a message, on the engine", () => {
     ).toEqual({ status: "not-a-picture" });
     // The message took the host's copies.
     expect(() => store.get(ids)).toThrow("A file is no longer available; add it again.");
+  });
+
+  it("#8423: a PDF sent with a picture's name opens as the PDF the engine recognized", async () => {
+    const { me, store, session, key } = await task();
+    const bytes = Buffer.from("%PDF-1.4\nMap\n%%EOF");
+    await send(session, key, "Map", [hold(store, "photo.jpg", "image/jpeg", bytes)]);
+    const file = (await sentItem(me, key)).attachments![0]!;
+    expect(file).toMatchObject({ fileId: expect.any(String), mimeType: "application/pdf" });
+    const read = await session.apply({
+      type: "readChatFile",
+      key,
+      artifactId: file.fileId!,
+      stamp: stamp(me.client),
+    });
+    expect(read.status === "content" && Buffer.from(read.transfer.data, "base64")).toEqual(bytes);
+  });
+
+  it("#8423: opens each sent document by its own id even when names and sizes match", async () => {
+    const { me, store, session, key, address } = await task();
+    const copies = [Buffer.from("East"), Buffer.from("West")];
+    await send(
+      session,
+      key,
+      "Maps",
+      copies.map((bytes) => hold(store, "map.csv", "text/plain", bytes)),
+    );
+    const { attachments } = await sentItem(me, key);
+    // A citation lookup on a device that hasn't loaded the message must find both copies too.
+    const answer = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.role === "assistant"),
+    );
+    const other = await peer(address, {
+      rewrite(frame) {
+        if (frame.t === "follow" && frame.stream === "task") frame.limit = 1;
+      },
+    });
+    await other.apply({ type: "openSession", key });
+    await until(other.client, (state) => state.transcripts[key]?.hasMore);
+    const named = await other.apply({
+      type: "listHandedFiles",
+      key,
+      stamp: stamp(other.client),
+      named: { title: "map.csv", before: answer.id },
+    });
+    expect(named.files).toMatchObject(
+      attachments!.map(({ fileId }) => ({ artifactId: fileId, own: true })),
+    );
+    for (const [index, bytes] of copies.entries()) {
+      const artifactId = attachments![index]!.fileId!;
+      expect(artifactId).toBe(persons(me, key)[0]!.files[index]!.id);
+      for (const viewer of [{ session, client: me.client }, other]) {
+        const read = await viewer.session.apply({
+          type: "readChatFile",
+          key,
+          artifactId,
+          stamp: stamp(viewer.client),
+        });
+        expect(read.status === "content" && Buffer.from(read.transfer.data, "base64")).toEqual(
+          bytes,
+        );
+      }
+    }
+  });
+
+  it("#8423: a teammate's document and one still queued keep their plain rows", async () => {
+    const { owner, sam, key } = await team(true, "manager");
+    const store = new HostStore();
+    const session = createEngineSession(owner.client, { attachments: store });
+    await session.apply({ type: "openSession", key });
+    await sam.apply({ type: "openSession", key });
+    const notes = () => hold(store, "notes.txt", "text/plain", Buffer.from("Notes"));
+    await send(session, key, "Now", [notes()]);
+    const fileId = (await sentItem(owner, key)).attachments![0]!.fileId!;
+    expect(fileId).toBeTruthy();
+    expect((await sentItem(sam, key)).attachments![0]).not.toHaveProperty("fileId");
+    expect(
+      await sam.apply({ type: "readChatFile", key, artifactId: fileId, stamp: stamp(sam.client) }),
+    ).toMatchObject({ status: "failed" });
+    const { messageId } = await session.apply({
+      type: "sendMessage",
+      key,
+      text: "Later",
+      mode: "queue",
+      attachmentIds: [notes()],
+    });
+    const queued = await until(owner.client, (state) =>
+      state.transcripts[key]?.outbox.find((item) => item.id === messageId),
+    );
+    expect(queued.attachments[0]).not.toHaveProperty("fileId");
   });
 
   it("F-781 reads a picture by the quote's key after the message arrives", async () => {
@@ -160,7 +256,12 @@ describe("files on a message, on the engine", () => {
 
     const item = await sentItem(me, key);
     expect(item.attachments).toEqual([
-      { fileName: "plan.bin", mimeType: "application/octet-stream", sizeBytes: big.byteLength },
+      {
+        fileId: persons(me, key)[0]!.files[0]!.id,
+        fileName: "plan.bin",
+        mimeType: "application/octet-stream",
+        sizeBytes: big.byteLength,
+      },
     ]);
     const pieces = sentFrames(me, "file.put.piece").map((frame) => frame.payload as Payload);
     expect(pieces.map((piece) => piece.offset)).toEqual([0, 1_048_575, 2_097_150]);
@@ -175,7 +276,12 @@ describe("files on a message, on the engine", () => {
     expect(item.role).toBe("user");
     expect(item.blocks).toEqual([{ kind: "text", text: "" }]);
     expect(item.attachments).toEqual([
-      { fileName: "list.md", mimeType: "text/plain", sizeBytes: 7 },
+      {
+        fileId: persons(me, key)[0]!.files[0]!.id,
+        fileName: "list.md",
+        mimeType: "text/plain",
+        sizeBytes: 7,
+      },
     ]);
   });
 
@@ -242,6 +348,24 @@ describe("files on a message, on the engine", () => {
     expect(() => store.get([first])).toThrow("A file is no longer available; add it again.");
     expect(store.get([second])).toHaveLength(1);
   });
+
+  it.each(["expired", "disconnected"])(
+    "#7590: a routine asks for its file again after an interrupted upload (%s)",
+    async (why) => {
+      const { me, session, store, key } = await task((frame) => {
+        if (why === "expired" && frame.kind === "file.put.piece") {
+          (frame.payload as Payload).uploadId = "gone";
+        }
+      });
+      if (why === "disconnected") me.cut.after = (frame) => frame.kind === "file.put.piece";
+      const attachmentId = hold(store, "notes.txt", "text/plain", Buffer.from("notes"));
+      await expect(
+        session.apply({ type: "addRoutineFile", key, attachmentId, stamp: stamp(me.client) }),
+      ).rejects.toThrow("Couldn't finish adding notes.txt. Choose the file again.");
+      expect(store.missing([attachmentId])).toEqual([attachmentId]);
+      expect(sentFrames(me, "message.send")).toEqual([]);
+    },
+  );
 
   it("says a file's upload stopped when the engine no longer has it", async () => {
     const { session, store, key } = await task((frame) => {
@@ -313,10 +437,10 @@ describe("the engine's file limits", () => {
     PNG.copy(picture);
     await send(session, key, "", [hold(store, "garden.png", "image/png", picture)]);
     const item = await sentItem(me, key);
-    expect(item.attachments).toEqual([
-      { fileName: "garden.png", mimeType: "image/png", sizeBytes: 7 * MB },
-    ]);
     const fileId = persons(me, key)[0]!.files[0]!.id;
+    expect(item.attachments).toEqual([
+      { fileName: "garden.png", mimeType: "image/png", sizeBytes: 7 * MB, fileId },
+    ]);
     expect((await served(me, key, fileId)).equals(picture)).toBe(true);
   });
 
@@ -422,6 +546,28 @@ describe("the engine host's attachment store", () => {
     ]);
   });
 
+  it("#6052: a page that still shows a file has it kept past its time, and hears of one that is gone", async () => {
+    let now = 0;
+    const clock = () => now;
+    const store = new AttachmentStore({ newId: randomUUID, now: clock, ...ENGINE_ATTACHMENTS });
+    const { session, key, me } = await task(undefined, store);
+    const notes = Buffer.from("Water the roses on Tuesday.\n");
+    const [id, off] = [
+      hold(store, "notes.txt", "text/plain", notes),
+      hold(store, "beds.txt", "text/plain", notes),
+    ];
+    store.release([off]);
+    for (const minutes of [10, 20, 30]) {
+      now = minutes * 60_000;
+      const asked = { type: "keepAttachments" as const, attachmentIds: [id, off] };
+      expect(await session.apply(asked)).toEqual([off]);
+    }
+    const { messageId } = await send(session, key, "The notes", [id]);
+    await sentItem(me, key);
+    const file = persons(me, key).find((each) => each.id === messageId)!.files[0]!;
+    expect(await served(me, key, file.id)).toEqual(notes);
+  });
+
   it("keeps the gateway's ceilings and words without the engine's options", () => {
     const store = new AttachmentStore({ newId: randomUUID });
     expect(refusal(() => add(store, "big.png", "image/png", 7 * MB))).toEqual([
@@ -467,6 +613,28 @@ describe("a picture you send over what a viewer is handed whole", () => {
     const file = persons(me, key).find((each) => each.id === messageId)!.files[0]!;
     expect(file.size).toBe(hike.byteLength);
     expect(await served(me, key, file.id)).toEqual(hike);
+  });
+
+  it("#7131: is saved whole by the id its message names, which a picture held whole has none of", async () => {
+    const { session, store, key, me } = await task();
+    const hike = Buffer.from(bigPicture("large"));
+    await send(session, key, "The view", [
+      hold(store, "hike.png", "image/png", hike),
+      hold(store, "dot.png", "image/png", PNG),
+    ]);
+    const [large, small] = (await sentItem(me, key)).attachments!;
+    expect(large).toMatchObject({ fileName: "hike.png", sizeBytes: hike.byteLength });
+    expect(small).not.toHaveProperty("fileId");
+    const file = handedForSave(me.client, stamp(me.client), key, large!.fileId!);
+    expect(file).toMatchObject({ name: "hike.png", size: hike.byteLength });
+    const pieces: Uint8Array[] = [];
+    for await (const piece of file.pieces()) pieces.push(piece);
+    expect(Buffer.concat(pieces)).toEqual(hike);
+    // Only for a save: no read of the page's takes a file the person gave for a bot's.
+    const read = { key, artifactId: large!.fileId!, stamp: stamp(me.client) };
+    expect(await session.apply({ type: "readChatPicture", ...read })).toMatchObject({
+      status: "failed",
+    });
   });
 
   it("#3358: is no picture when its bytes aren't the picture it is named as", async () => {

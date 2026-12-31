@@ -1,0 +1,194 @@
+import { randomUUID } from "node:crypto";
+import { expect, it, onTestFinished } from "vitest";
+import { scheduledTeamOf } from "../src/checkins/team-target.ts";
+import { EngineRecord } from "../src/record.ts";
+import { openDatabase } from "../src/schema.ts";
+import type { Payload } from "../src/types.ts";
+
+const HOUR = 3_600_000;
+
+// Two helpers under a team chat, the second asked by the first, whose task is then deleted.
+function chain(source: "routine" | "person" | "steered" | "personal steer", retry: boolean) {
+  const db = openDatabase(":memory:");
+  const record = new EngineRecord(db, {});
+  onTestFinished(() => record.close());
+  const members = ["finch", "poppy", "river"].map((botId) => ({ botId, role: "Review" }));
+  for (const { botId } of members)
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES (?, ?, 'null', 'codex', 'full', 0, 'ready', 'codex')`,
+    ).run(botId, botId);
+  let at = Date.UTC(2026, 11, 28);
+  function ok(kind: string, payload: Payload) {
+    const result = record.commit({ id: randomUUID(), kind, payload, at: ++at });
+    expect(result.receipt.status, kind).toBe("accepted");
+    return result.receipt.made[0]!;
+  }
+  const turn = (taskId: string) => record.view((state) => state.lastTurn(taskId)!);
+  const begin = (taskId: string) =>
+    ok("turn.begin", { turnId: turn(taskId).id, subscriptionId: "codex", canSteer: true });
+  const end = (taskId: string) => ok("turn.end", { turnId: turn(taskId).id, status: "finished" });
+  const ask = (taskId: string, botId: string, helper: string) => {
+    const startedBy = { taskId, botId, turnId: turn(taskId).id, tool: "message_bot" };
+    return ok("task.start", { botId: helper, text: "Check this.", startedBy });
+  };
+  const team = { name: "Invoices", leadBotId: "finch", route: "open", members };
+  const teamId = ok("botTeam.create", team);
+  const chat = ok("botTeam.chat", { teamId });
+  const checkInId = ok("checkin.schedule", {
+    botId: "finch",
+    taskId: chat,
+    name: "Review",
+    text: "Check the receipts.",
+    target: "one-task",
+    schedule: { kind: "every", ms: HOUR, anchor: 0 },
+  });
+  ok("checkin.run", { checkInId });
+  begin(chat);
+  if (source === "person" || source === "personal steer") {
+    end(chat);
+    ok("message.send", { taskId: chat, text: "A different request." });
+    begin(chat);
+  }
+  if (source === "steered" || source === "personal steer") {
+    const messageId = ok("message.send", { taskId: chat, text: "Also sort by date." });
+    ok("message.hand", { messageId });
+  }
+  const middle = ask(chat, "finch", "poppy");
+  begin(middle);
+  const leaf = ask(middle, "poppy", "river");
+  const first = turn(leaf).id;
+  if (retry) {
+    begin(leaf);
+    ok("turn.end", {
+      turnId: first,
+      status: "failed",
+      failureKind: "usage-limit",
+      resetsAt: at + HOUR,
+    });
+  }
+  end(middle);
+  end(chat);
+  if (retry) {
+    ok("turn.retry.schedule", { turnId: first });
+    at += HOUR;
+    ok("turn.retry", { turnId: first });
+    expect(turn(leaf).retryOf).toBe(first);
+  }
+  const queued = turn(leaf).id;
+  const origin = () => record.view((state) => scheduledTeamOf(state, queued));
+  const removeTeam = () => {
+    const other = ok("botTeam.create", { ...team, name: "Other" });
+    ok("botTeam.remove", { teamId });
+    at += HOUR + 1;
+    ok("botTeam.remove", { teamId: other });
+  };
+  const purgeRoutine = (deleteChat: boolean) => {
+    ok("checkin.remove", { checkInId });
+    at += HOUR + 1;
+    ok("checkin.purge", { checkInId });
+    if (deleteChat) ok("task.delete", { taskId: chat });
+    at += 48 * HOUR;
+    record.prune(at);
+  };
+  return {
+    db,
+    ok,
+    turn,
+    begin,
+    origin,
+    removeTeam,
+    purgeRoutine,
+    teamId,
+    chat,
+    checkInId,
+    middle,
+    leaf,
+  };
+}
+
+it.each(["first run", "retry", "retry after bot purge", "retry after chat deletion"])(
+  "#6496: a removed team's routine cannot reach a second helper after the first was deleted (%s)",
+  (kind) => {
+    const e = chain("routine", kind !== "first run");
+    e.removeTeam();
+    if (kind === "retry after bot purge") {
+      for (const work of ["remove", "purge"]) {
+        e.ok("bot." + work, { botId: "poppy" });
+        e.ok("bot.settle", { botId: "poppy", work, ok: true });
+      }
+    } else e.ok("task.delete", { taskId: e.middle });
+    if (kind === "retry after chat deletion") e.purgeRoutine(true);
+    expect(e.turn(e.leaf).status).toBe("queued");
+    e.begin(e.leaf);
+    expect(e.turn(e.leaf).status).toBe("failed");
+    expect(e.turn(e.leaf).startedAt).toBe(null);
+    expect(e.origin()?.taskId).toBe(e.chat);
+    e.ok("message.send", { taskId: e.leaf, text: "A separate request." });
+    e.begin(e.leaf);
+    expect(e.turn(e.leaf).status).toBe("running");
+  },
+);
+
+it.each(["routine", "steered"] as const)(
+  "#6496: a second helper can still run for the unchanged team after a deletion (%s)",
+  (kind) => {
+    const e = chain(kind, false);
+    e.ok("task.delete", { taskId: e.middle });
+    expect(e.origin()?.id).toBe(e.checkInId);
+    e.begin(e.leaf);
+    expect(e.turn(e.leaf).status).toBe("running");
+  },
+);
+
+it.each(["first run", "retry after pruning"])(
+  "#6496: a removed team's steered routine cannot reach a second helper after a deletion (%s)",
+  (kind) => {
+    const retry = kind === "retry after pruning";
+    const e = chain("steered", retry);
+    e.removeTeam();
+    e.ok("task.delete", { taskId: e.middle });
+    if (retry) e.purgeRoutine(false);
+    expect(e.origin()?.id).toBe(e.checkInId);
+    expect(e.origin()?.taskId).toBe(e.chat);
+    e.begin(e.leaf);
+    expect(e.turn(e.leaf).status).toBe("failed");
+    expect(e.turn(e.leaf).startedAt).toBe(null);
+  },
+);
+
+it("#6496: steering a later personal turn does not attach the earlier routine to its helpers", () => {
+  const e = chain("personal steer", true);
+  e.removeTeam();
+  e.ok("task.delete", { taskId: e.middle });
+  expect(e.origin()).toBeUndefined();
+  e.begin(e.leaf);
+  expect(e.turn(e.leaf).status).toBe("running");
+});
+
+it.each(["delete", "purge", "personal steer", "move"])(
+  "#6496: a steered routine stays known after a later change to the lead (%s)",
+  (kind) => {
+    const personal = kind === "personal steer";
+    const e = chain(personal ? "personal steer" : "steered", true);
+    e.removeTeam();
+    e.ok("task.delete", { taskId: e.middle });
+    expect(e.origin()?.id).toBe(personal ? undefined : e.checkInId);
+    if (kind === "purge") {
+      for (const work of ["remove", "purge"]) {
+        e.ok("bot." + work, { botId: "finch" });
+        e.ok("bot.settle", { botId: "finch", work, ok: true });
+      }
+    } else if (kind === "move") {
+      e.ok("bot.relocate", {
+        botId: "finch",
+        subscription: "codex",
+        worksOn: "other",
+        there: { known: true, runs: true, connected: true, reported: true, ready: ["codex"] },
+      });
+    } else e.ok("task.delete", { taskId: e.chat });
+    expect(e.origin()?.id).toBe(personal ? undefined : e.checkInId);
+    e.begin(e.leaf);
+    expect(e.turn(e.leaf).status).toBe(personal ? "running" : "failed");
+  },
+);

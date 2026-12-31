@@ -5,21 +5,25 @@
 // beside it.
 
 import type {
+  Bot,
   ClawtrateState,
   ConnectionState,
   CreatedBot,
+  CatalogModel,
   EngineAgentKind,
+  GatewayAccount,
   HostInfo,
   ReadStamp,
 } from "@clawtrate/core";
 import {
+  DEFAULT_MODEL,
   cleanJob,
   firstChoice,
   isProposalRefused,
+  randomId,
   MADE_THEN_REMOVED,
   MAX_BOT_JOB_CHARS,
   nameTaken,
-  NEEDS_A_JOB,
   STARTER_BOTS,
   waitsForMark,
   withModelsOf,
@@ -35,26 +39,34 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
+import { runsComputer } from "../access.ts";
+import { DISCARD_WORDS } from "../kept-sheets.ts";
 import { sameShown } from "../stamp.ts";
+import { holdWords } from "../unsent-here.ts";
 import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
-import { decidesItself } from "./decides-itself.ts";
+import { DECIDES_WORDS, decidesItself } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
-import { Dialog } from "./Dialog.tsx";
+import { Confirm, Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { homeInside } from "../computer-title.ts";
+import { restarts } from "../engine-update.ts";
 import { homeLabel } from "../format.ts";
+import { OTHER_WORDS } from "../OtherComputer.tsx";
 import { systemName } from "../help-prompt.ts";
-import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
-import { Segments } from "../appearance/Segments.tsx";
+import { ModelPair, modelMenu, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
+import { requestProvidersPage } from "./providers-page.ts";
+import { isAgentsOwn, providerName } from "./runs-on-words.ts";
 import { makesBots } from "../whose.ts";
 import { requestAgentsPage } from "../setup/agents-page.ts";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import {
   createFirstAndStarters,
@@ -71,7 +83,27 @@ import {
   type StarterUse,
   withStarter,
 } from "./starters.tsx";
+import { endForm, isBlank, pressForm, saveForm, takeForm, type BotForm } from "./bot-forms.ts";
 import { JOB_EXAMPLE, jobGiven, JOB_PROMPT, type SetupAsk } from "./setup-ask.ts";
+import {
+  choiceGoneWords,
+  COST_CHANGED,
+  costChanged,
+  costChangedWords,
+  NOT_CHECKED,
+  createCommand,
+  DRAFT as KEPT,
+  firstDraft,
+  type CreateChoices,
+  CREATE,
+  askLabel,
+  CREATE_AND_ASK,
+  CREATE_ONLY,
+  createRefusedWords,
+  requestGiven,
+  unconfirmedWords,
+  type SuggestedBot,
+} from "./first-request.ts";
 import {
   answeredAway,
   attemptAfter,
@@ -81,60 +113,91 @@ import {
   attemptStands,
   canFinish,
   choicesUsable,
-  choiceGoneWords,
   comesDue,
+  endLost,
   connectionKey,
-  createCommand,
   createGoing,
   createsVersion,
   createWaits,
-  DRAFT as KEPT,
-  firstDraft,
-  keepTyped,
-  moveTyped,
-  takeTyped,
   holdCreate,
   isSuggested,
-  type CreateChoices,
-  CREATE,
-  askLabel,
-  CREATE_AND_ASK,
-  createRefusedWords,
+  suggestionChanged,
+  suggestionsHeld,
+  formMade,
   firstRequestAsk,
   keptAttempt,
+  listedSince,
   madeAlready,
   madeAway,
   onCreates,
   openedDraft,
-  requestGiven,
-  unconfirmedWords,
   unsentDraft,
-  type SuggestedBot,
   type UnsentDraft,
-} from "./first-request.ts";
-import { AgentUpdate } from "../setup/FirstRun.tsx";
-import { FirstRequestField } from "./FirstRequestField.tsx";
+} from "./first-request-window.ts";
+import { AgentUpdate, isReady } from "../setup/FirstRun.tsx";
 import {
-  ASK_FIRST_CHOICES,
-  ASK_FIRST_LABEL,
+  forgetStarters,
+  keepStarters,
+  starterId,
+  starterLeft,
+  type StarterPlan,
+} from "./starter-recovery.ts";
+import { FirstRequestField } from "./FirstRequestField.tsx";
+import { asksNotYetFact } from "@clawtrate/engine/ask-words";
+import { AskFirstChoice } from "./AskFirstChoice.tsx";
+import { notYetOn } from "./asks-not-yet.ts";
+import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
+import { modelWords } from "./BotsModel.tsx";
+import { LookAgain } from "./LookAgain.tsx";
+import { usePlanStops } from "./plan-stops.ts";
+import { agentWord } from "./works-on-words.ts";
+import { changedSince, reviewedStart, typedModel } from "./reviewed-start.ts";
+import {
+  awaitsLook,
   cantAskLine,
   effortFor,
   engineCreateLine,
-  engineState,
   engineWaitLine,
+  askFirstLine,
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
   firstBotModel,
+  firstBotStart,
+  openCodeGoesTo,
   firstModel,
+  goneLine,
+  mayAnswer,
   modelsOf,
+  NEW_BOT_ASKS,
+  newBotState,
   startingPlan,
+  todayNote,
+  ASK_FIRST_CHOICES,
+  FIRST_PERMISSION,
+  worksFreeLine,
 } from "./words.ts";
+import { useUsedUpClock } from "./used-up-clock.ts";
+
+/** The chosen model's note over Create, which describes the model's select. */
+const NOTE_ID = "b-model-note";
+
+type Picked = {
+  provider: string;
+  model: string;
+  effort: string | null;
+  typed?: boolean;
+  /** First setup's: what was said of its cost as it was chosen; not there once the app restarted. */
+  shown?: { note?: string | undefined };
+};
 
 type Draft = {
+  /** Its own from when it is opened until its bot is made (`bot-forms.ts`). */
+  id: string;
   homeId: string | undefined;
   chosenOn: ReadStamp | null;
   name: string;
+  typedName?: boolean;
   /** What the person says the bot is for, kept as their text: required in New bot, optional first. */
   job: string;
   jobs?: JobDrafts | undefined;
@@ -142,24 +205,36 @@ type Draft = {
   picture: PictureDraft | null;
   /** An account id, or null: nothing chosen. */
   account: string | null;
+  /** New bot suggested that account: the person chose neither it nor a model on it. */
+  preset?: true | undefined;
+  /**
+   * What the subscription shown is called on its row. With no account, the one that went: nothing
+   * takes its place until the person chooses.
+   */
+  named?: string | undefined;
   model: string | null;
   effort: string | null;
   /** The model and effort the person last chose, for a subscription chosen again that lists it. */
-  picked?: { provider: string; model: string; effort: string | null } | undefined;
-  /** Unset: it asks before changes. */
+  picked?: Picked | undefined;
+  /** The person's own choice. Unset: it works without asking (`NEW_BOT_ASKS`). */
   permissions?: "full" | "ask";
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
   request?: string;
   /** The card it was opened from. Its words are the card's to keep, never New bot's own. */
-  suggested?: Pick<SuggestedBot, "proposal" | "on"> | undefined;
+  suggested?: SuggestedBot | undefined;
 };
 
 /** What New bot shows before the picture is changed: an example, not what is sent. */
 const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload: null };
+const SUGGESTION_UNSAVED = "Your changes to this new bot haven't been saved.";
 const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 
-const unchosen = { chosenOn: null, account: null, model: null, effort: null, picked: undefined };
+const unchosen = {
+  ...{ chosenOn: null, account: null, preset: undefined, named: undefined },
+  ...{ model: null, effort: null, picked: undefined },
+};
 const freshDraft = (homeId: string | undefined): Draft => ({
+  id: randomId(),
   homeId,
   name: "",
   job: "",
@@ -174,39 +249,77 @@ const accountsReady = ({ accounts, connection }: ClawtrateState) =>
   sameShown(accounts.readOn, connection);
 
 /**
- * Kept until the app quits: closing the dialog does not lose what was entered. Its words are kept
- * longer (`keepTyped`). A draft kept on the gateway's Connect page, by an earlier build, opens on
+ * Kept until the app quits: closing the dialog does not lose what was entered. The form is kept
+ * longer (`saveForm`). A draft kept on the gateway's Connect page, by an earlier build, opens on
  * Runs on.
  */
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 
+/**
+ * Whether New bot suggested the subscription in the form and nothing else is in it, so it can still
+ * suggest another (#6729). Any name typed here is the person's, first setup's own included.
+ */
+const onlySuggested = (draft: Draft): boolean =>
+  draft.preset === true && draft.picked === undefined && draft.name.trim() === "" && isBlank(draft);
+
+/** New bot's form as it opens: the one kept, else a new one. */
+function openedForm(on: string | null, homeId: string | undefined): Draft {
+  const kept = openedDraft<Kept>(on, homeId)?.draft;
+  return { ...freshDraft(homeId), ...kept, ...(kept && onlySuggested(kept) && unchosen) };
+}
+
 type FirstDraft = {
+  id: string;
   target: number;
   url: string | null;
   gatewayId: string | null;
   name: string;
+  typedName?: boolean;
   job?: string;
   jobs?: JobDrafts | undefined;
+  picture?: PictureDraft | null;
+  /** Whether they ask before changes, once the person chose. */
+  permissions?: "full" | "ask";
   account: string | null;
+  /** The subscription it showed while none was chosen: with something typed, it shows it again. */
+  start?: string;
+  /** What the one shown is called. */
+  named?: string | undefined;
+  /** What the person chose on OpenCode, on `account`: the bot starts on it whatever changes since. */
+  picked?: Draft["picked"];
   /** The starter bots ticked: made once the first bot is whole. */
   starters?: readonly StarterBotId[];
   /** Its first request, as typed (#3734). */
   request?: string;
 };
 
+/** A kept choice to ask first or not, for a draft that has one. */
+const choiceOf = (kept: Pick<Draft, "permissions"> | null) =>
+  kept?.permissions === undefined ? {} : { permissions: kept.permissions };
+
+const idOf = (kept: { id?: string } | null) => (kept?.id === undefined ? {} : { id: kept.id });
+
+/** First setup's draft of a form an earlier start left. */
+function firstFrom(
+  form: BotForm,
+  { gatewayId, target, gatewayUrl: url }: ConnectionState,
+): FirstDraft {
+  const { firstOpenCodeModel: model, firstOpenCodeEffort: effort = null, ...rest } = form;
+  return {
+    ...rest,
+    starters: STARTER_BOTS.flatMap(({ id }) => (form.starters?.includes(id) ? [id] : [])),
+    name: form.name || FIRST_BOT_NAME,
+    ...{ target, url, gatewayId },
+    account: form.account ?? (model ? "opencode:opencode" : null),
+    ...(model && { picked: { provider: "opencode", model, effort } }),
+  };
+}
+
 function firstDraftFor(connection: ConnectionState): FirstDraft | null {
-  const { gatewayId, target, gatewayUrl: url } = connection;
+  const { gatewayId } = connection;
   const at = firstDraft(gatewayId);
-  const typed = recall(at) === null ? takeTyped(gatewayId) : null;
-  if (typed !== null)
-    remember(at, {
-      ...typed,
-      name: typed.name || FIRST_BOT_NAME,
-      target,
-      url,
-      gatewayId,
-      account: null,
-    });
+  const form = recall(at) === null ? takeForm(gatewayId) : null;
+  if (form !== null) remember(at, firstFrom(form, connection));
   const kept = recall<FirstDraft>(at);
   // An engine is the same one by its id, on a new connection too.
   return kept !== null &&
@@ -217,12 +330,16 @@ function firstDraftFor(connection: ConnectionState): FirstDraft | null {
     : null;
 }
 
+/** How a bot just made looks, by what its press chose. */
+export type MadeLook = Pick<Bot, "name" | "avatarUrl" | "permissions">;
+
 export function NewBot({
   state,
   first = false,
   onClose,
   onCreated,
   canSetUp = false,
+  setUp = null,
 }: {
   state: ClawtrateState;
   /** Unused: it named the gateway's admin request and Connect page. */
@@ -241,25 +358,35 @@ export function NewBot({
     setup?: SetupAsk,
     unsent?: UnsentDraft,
     made?: number,
+    /** The bot as it was made, to show until the bots listed have it. */
+    look?: MadeLook,
   ) => void;
   /** Whether this person may set the engine's agents up: Set up where no account is. */
   canSetUp?: boolean;
+  setUp?: EngineAgentKind | null;
 }) {
   const bridge = useBridge();
   const { accounts, bots, connection, botHomes, botHomeId } = state;
+  // Setup can finish before its subscription and models arrive. Only this return may pick it.
+  const [waitingFor, setWaitingFor] = useState(() =>
+    isReady(state.engineAgents?.find((row) => row.agent === setUp)) ? setUp : null,
+  );
   const [draft, setDraftState] = useState<Draft>(() =>
     first
       ? {
           ...freshDraft(botHomeId),
+          ...idOf(firstDraftFor(connection)),
           name: firstDraftFor(connection)?.name ?? FIRST_BOT_NAME,
+          typedName: firstDraftFor(connection)?.typedName === true,
+          picture: firstDraftFor(connection)?.picture ?? null,
           job: firstDraftFor(connection)?.job ?? "",
           jobs: firstDraftFor(connection)?.jobs,
           request: firstDraftFor(connection)?.request ?? "",
+          picked: firstDraftFor(connection)?.picked,
+          named: firstDraftFor(connection)?.named,
+          ...choiceOf(firstDraftFor(connection)),
         }
-      : {
-          ...freshDraft(botHomeId),
-          ...openedDraft<Kept>(bots, connection.gatewayId, botHomeId)?.draft,
-        },
+      : openedForm(connection.gatewayId, botHomeId),
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
   const [stepState, setStepState] = useState<"look" | "account" | "connect">(() =>
@@ -280,12 +407,29 @@ export function NewBot({
   const [signedIn, setSignedIn] = useState<string | null>(
     () => (first ? firstDraftFor(connection)?.account : null) ?? null,
   );
+  // First setup's suggested subscription, as last shown.
+  const [startShown, setStartShown] = useState<string | null>(
+    () => (first ? firstDraftFor(connection)?.start : null) ?? null,
+  );
   const [firstRequestFailed, setFirstRequestFailed] = useState(false);
   // The Create from its first press until its answer is known (#3734), New bot's or first
   // setup's, as it is kept for its engine: read below, once the dialog knows the one it stands on.
   // `loaded`: the one whose choices the dialog shows, from its press or as it was found.
-  useSyncExternalStore(onCreates, createsVersion, createsVersion);
+  const version = useSyncExternalStore(onCreates, createsVersion, createsVersion);
   const [loaded, setLoaded] = useState<string | null>(null);
+  // First setup's model on OpenCode, as it was shown: for which account, and at what cost. One
+  // chosen before a restart has no cost yet: the one shown again now.
+  const [shownFirst, setShownFirst] = useState<{
+    on: string;
+    model: string;
+    effort: string | null;
+    shown: Picked["shown"];
+  } | null>(() => {
+    const { picked } = draft;
+    if (!first || picked?.provider !== "opencode" || signedIn === null) return null;
+    const { model, effort, shown } = picked;
+    return { on: `${connection.gatewayId} ${signedIn}`, model, effort, shown };
+  });
   // This opening of the dialog: whether it still stands, the connection it was opened on, the
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
@@ -357,11 +501,15 @@ export function NewBot({
   // With it, the words in the request that no press sent (#3734), and when the engine made the bot.
   const madeUnsent = useRef<UnsentDraft | undefined>(undefined);
   const madeAt = useRef<number | undefined>(undefined);
+  const madeLook = useRef<MadeLook | undefined>(undefined);
   const [starterRows, setStarterRows] = useState<Partial<Record<StarterBotId, StarterRow>>>({});
   const [startersBusy, setStartersBusy] = useState(false);
   const startersRef = useRef<HTMLDivElement>(null);
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
-  const starterUse = useRef<StarterUse | null>(null);
+  const starterUse = useRef<Required<StarterUse> | null>(null);
+  /** What Create sent, which each starter is made on too. */
+  const plan = useRef<StarterPlan | null>(null);
+  const starterSent = useRef<CreateChoices | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
   useLayoutEffect(() => {
@@ -398,51 +546,78 @@ export function NewBot({
   const admin = connection.canManage && (!homeId || connection.canOperate);
   // The computer the bots run on.
   const computer = connection.computer ?? "this computer";
+  // The one chosen for this bot, which the window may not be on yet; undefined while unknown.
+  const runsOn = home ? homeInside(home) : homeId === botHomeId ? connection.computer : undefined;
   // Why a bot can't be made here yet, on the waiting line: never an empty body.
   const engineWait = (why: Parameters<typeof engineWaitLine>[0]) => (
     <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
   );
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
-  const [now] = useState(() => Date.now());
+  const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
-    { name, job, jobs, request }: Pick<Draft, "name" | "job" | "jobs" | "request">,
+    typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
+      Pick<Draft, "picked" | "named" | "typedName">,
     account: string | null,
     starters = ticked,
   ) => {
-    remember(firstDraft(openedOn), {
+    const { id, name, job, jobs, picture, request, picked, named } = typed;
+    const kept = {
+      id,
       target,
       url: gateway,
       gatewayId: openedOn,
       name,
+      ...(typed.typedName && { typedName: true }),
       ...(job ? { job } : {}),
       ...(jobs ? { jobs } : {}),
+      ...(picture ? { picture } : {}),
       account,
+      ...(startShown === null ? {} : { start: startShown }),
+      ...(picked ? { picked } : {}),
+      ...(named ? { named } : {}),
       ...(starters.length > 0 ? { starters } : {}),
       ...(request ? { request } : {}),
-    });
-    keepTyped({ name, job, request }, openedOn);
+      ...choiceOf(typed),
+      ...(picked?.provider === "opencode" && (account === null || account === "opencode:opencode")
+        ? {
+            firstOpenCodeModel: picked.model,
+            ...(picked.effort === null ? {} : { firstOpenCodeEffort: picked.effort }),
+          }
+        : {}),
+    };
+    remember(firstDraft(openedOn), kept);
+    saveForm(openedOn, kept);
   };
+  /** What an account's row calls it. */
+  const nameOf = (chosen: GatewayAccount | null | undefined) =>
+    chosen ? providerName(chosen, accounts.accounts) : undefined;
+  const nameAt = (id: string | null) => nameOf(accounts.accounts.find((each) => each.id === id));
   const chooseFirstAccount = (account: string) => {
+    setWaitingFor(null);
     if (stuck) attemptDone(stuck, first);
     setSignedIn(account);
-    keepFirstDraft(draft, account);
+    keepFirstDraft({ ...draft, named: nameAt(account) }, account);
   };
   /** The engine of the computer a draft is for. */
   const engineAt = (id: string | undefined) =>
     (id === opening.homeId ? openedOn : null) ??
     botHomes?.flatMap((each) => (each.id === id ? [each.gatewayId ?? each.engineId] : []))[0] ??
     null;
-  // The engine its words are kept for. They go with it to another computer, once it is known
-  // which engine that one has.
+  // The engine its form is kept for. It goes with it to another computer, once it is known which
+  // engine that one has, and stays for the first until then.
   const typedOn = useRef(engineAt(draft.homeId) ?? openedOn);
-  const keepFor = (typed: Draft, on: string | null, sent?: string) => {
+  const keepFor = (typed: Draft, on: string | null) => {
     if (typed.suggested) return;
-    typedOn.current = moveTyped(typed, typedOn.current, on, sent);
+    if (first) return saveForm(openedOn, recall<FirstDraft>(firstDraft(openedOn)) ?? typed);
+    const at = on ?? typedOn.current;
+    saveForm(at, typed);
+    if (at !== typedOn.current) endForm(typedOn.current, typed.id);
+    typedOn.current = at;
   };
-  const setDraft = (change: (draft: Draft) => Draft) =>
+  const setDraft = (change: (draft: Draft) => Draft, account = signedIn) =>
     setDraftState((was) => {
       const next = change(was);
-      if (first) keepFirstDraft(next, signedIn);
+      if (first) keepFirstDraft(next, account);
       else {
         remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
         keepFor(next, engineAt(next.homeId));
@@ -451,8 +626,9 @@ export function NewBot({
     });
   const chooseHome = async (id: string) => {
     if (pending.current || (id === homeId && canSubmitHere)) return;
-    // Back on the machine a held Create was sent to, what it was sent with stays as shown.
-    setDraft((was) => ({ ...was, homeId: id, ...(held && id === homeId ? {} : unchosen) }));
+    setWaitingFor(null);
+    // Back on the same machine, what was chosen or sent there stays as shown.
+    setDraft((was) => ({ ...was, homeId: id, ...(id === homeId ? {} : unchosen) }));
     setCreateRefused(null);
     if (botHomes?.some((each) => each.id === id && !each.connected)) {
       setFocus(null);
@@ -481,24 +657,45 @@ export function NewBot({
     )
       void bridge.invoke({ type: "useBotHome", homeId: original }).catch(() => {});
     // A Create held goes again by itself, or, where it can't, ends as its note said (#3931): New
-    // bot opens again with what was typed.
+    // bot opens again with what was typed. One whose model's cost changed is still asked about.
     if (own?.unconfirmed && !createGoing(own)) {
-      if (ready && !heldUsable) attemptDone(own, first);
-      else attemptHeld(own, first);
+      if (heldLost && !costs) {
+        attemptDone(own, first);
+        // Its note said to look for the bot: what was typed is New bot's again, also after a restart.
+        keepFor(draft, openedOn);
+      } else attemptHeld(own, first);
     }
     // One opened from a card leaves nothing behind but a Create that waits, which has its draft.
     const waits = keptAttempt(openedOn, first);
-    if (isSuggested(recall(KEPT)) && !(waits && createWaits(waits))) remember(KEPT, null);
+    if (isSuggested(recall(KEPT)) && !(waits && createWaits(waits))) {
+      remember(KEPT, null);
+      endForm(openedOn, draft.id);
+    }
     // Closed while the starters are added, or before the first bot was opened: its request and
     // its unsent words still go to it.
-    if (madeFirst)
+    if (madeFirst) {
+      forgetStarters(plan.current);
       madeAway.give({
         bot: { on: openedOn, botId: madeFirst.botId, made: madeAt.current },
         ask: madeSetup.current,
         draft: madeUnsent.current,
       });
+    }
     onClose();
   };
+  // What was changed of a suggestion goes as this closes, so it asks first. A Create that waits keeps
+  // it, but for one that can't go: that ends here.
+  const [discarding, setDiscarding] = useState(false);
+  const changed = !first && suggestionChanged({ draft });
+  const askToClose = () => {
+    const now = keptAttempt(openedOn, first);
+    const keeps = now !== null && createWaits(now) && !(heldLost && !costs);
+    if (changed && !keeps) setDiscarding(true);
+    else cancel();
+  };
+  // Nothing on the disk has it, also on a step that isn't drawn or once something else closed this.
+  useEffect(() => holdWords("suggested-bot", changed || suggestionsHeld()), [changed]);
+  useEffect(() => () => holdWords("suggested-bot", suggestionsHeld()), []);
   // The new step's first field or heading takes focus in the press that shows it, never a frame
   // later: a Tab pressed straight after goes on from there (#531).
   const setStep = (next: "look" | "account") => {
@@ -523,16 +720,22 @@ export function NewBot({
     setStep("account");
   };
 
-  // The accounts are read when the dialog opens.
-  const refresh = () => void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+  // The accounts are read when the dialog opens, each added subscription in its own folder too:
+  // what its agent's own sign-in is says nothing of it.
+  const refresh = () => void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   const choosingMachine = !!botHomes || homeId !== botHomeId || focus !== null;
   const noHomes = !homeId && !choosingMachine;
   const readAccounts = noHomes || (canSubmitHere && admin && !connection.saved);
-  const readConnection = first || homeId ? connection.connectedAt : null;
-  const readGateway = first || homeId ? connection.gatewayId : null;
+  const readAgain = first || homeId || connection.engine;
+  const readConnection = readAgain ? connection.connectedAt : null;
+  const readGateway = readAgain ? connection.gatewayId : null;
+  /** The connection on which the look this dialog asks for has ended, whatever it found. */
+  const [lookedOn, setLookedOn] = useState<string | null>(null);
   useEffect(() => {
-    if (readAccounts && bridge.getState().botHomeId === homeId)
-      void bridge.send({ type: "refreshAccounts" }).catch(() => {});
+    const { connection: at, botHomeId: on } = bridge.getState();
+    if (!readAccounts || on !== homeId) return;
+    const ended = () => setLookedOn(connectionKey(at));
+    void bridge.invoke({ type: "refreshAccounts", named: true }).then(ended, ended);
   }, [bridge, readAccounts, readConnection, readGateway, homeId]);
   // First setup opens on its account step: the agents are looked for as it opens.
   useFindAccounts(connection, first);
@@ -548,15 +751,35 @@ export function NewBot({
   const heldChoices = held ? own.choices : null;
   // Whether it can be finished as it was sent: when it can't, none goes.
   const heldUsable = !held || canFinish(own, accounts, computer);
+  const uncheckedIn = (listed: readonly GatewayAccount[]) =>
+    held &&
+    awaitsLook(
+      listed.find((each) => each.id === own.choices.account),
+      computer,
+    );
+  const unchecked = uncheckedIn(accounts.accounts);
+  // Not known to be lost while its subscription's own look is still to come, or its engine is asked.
+  const heldLost = held && ready && !heldUsable && !unchecked && !own.ending;
+  // Its subscription's look ended with no result (#7012), or its model costs other than its press
+  // showed: the engine is asked to close its id. The bot it made opens. One it never had makes none
+  // any more, and the dialog is free again.
+  const ends =
+    held &&
+    ready &&
+    own.unconfirmed &&
+    own.made === undefined &&
+    !createGoing(own) &&
+    !preparing &&
+    (own.ending ||
+      (unchecked ? lookedOn === connectionKey(connection) : costChanged(own.choices, accounts)));
   // One that can't go at all: a subscription picked in its place ends it, and the next press is a
   // new Create (#3931). Never while it is on its way: its answer may still be the bot it made.
-  const stuck =
-    held && own.unconfirmed && !createGoing(own) && !preparing && ready && !heldUsable ? own : null;
+  const stuck = held && own.unconfirmed && !createGoing(own) && !preparing && heldLost ? own : null;
   // Its own subscription still answers when only its model is gone: shown to be picked again.
   const pickAgain =
     stuck !== null &&
     accounts.accounts.some(
-      (each) => each.id === stuck.choices.account && engineState(each, computer) === null,
+      (each) => each.id === stuck.choices.account && newBotState(each, computer) === null,
     );
   // One this dialog didn't send, as it opens or once it stands on that engine: shown as it was
   // left, with what its press chose, before a switch can clear the plan.
@@ -565,23 +788,91 @@ export function NewBot({
     const { name: keptName, account, model, effort, job, permissions, starters } = own.choices;
     const typed = own.typed as (FirstDraft & Kept) | undefined;
     const left = first
-      ? { job: typed?.job ?? draft.job, request: typed?.request ?? draft.request ?? "" }
+      ? {
+          job: typed?.job ?? draft.job,
+          request: typed?.request ?? draft.request ?? "",
+          ...choiceOf(typed ?? null),
+        }
       : typed?.draft;
     setDraftState((was) => ({
       ...was,
       ...left,
+      id: own.form ?? was.id,
       name: keptName,
       account,
       model,
       effort,
       job: job ?? left?.job ?? was.job,
-      permissions,
+      // The person's own choice, also where its agent decides that and the Create said "full".
+      permissions: left?.permissions ?? permissions,
       suggested: typed?.draft?.suggested,
       chosenOn: homeId ? accounts.readOn : null,
     }));
-    if (first) setTicked(starters ?? []);
-    else setStepState("account");
+    if (first) {
+      setTicked(starters ?? []);
+      // The model its press showed, at that cost: should the Create end, no other stands in for it.
+      const shown = { note: own.choices.reviewed?.note };
+      setShownFirst({ on: `${openedOn} ${account}`, model, effort, shown });
+    } else setStepState("account");
   }
+  const costs =
+    own?.ending === COST_CHANGED || (stuck !== null && costChanged(stuck.choices, accounts));
+  // Asked once a connection, and again once a bot is listed that wasn't.
+  const asks =
+    ends && canSubmitHere && admin
+      ? [own?.id, connectionKey(connection), listedSince(own, bots)].join("\n")
+      : null;
+  useEffect(() => {
+    const asked = keptAttempt(openedOn, first);
+    if (asks === null || asked === null) return;
+    let wanted = true;
+    const why = () => {
+      const { accounts: listed } = bridge.getState();
+      if (uncheckedIn(listed.accounts)) return NOT_CHECKED;
+      return costChanged(asked.choices, listed) ? COST_CHANGED : null;
+    };
+    void endLost(bridge, asked, first, why).then((became) => {
+      const now = keptAttempt(openedOn, first);
+      if (!wanted || now?.id !== asked.id || became === null) return;
+      if ("made" in became) return void attemptHeld(now, first, became.made);
+      attemptDone(now, first);
+      if (!first) setCreateRefused(became.refused);
+      announce(createRefusedWords(now.choices.name, became.refused));
+    });
+    return () => {
+      wanted = false;
+    };
+    // `uncheckedIn` goes by the Create's own subscription, which is never another's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asks, bridge, openedOn, first, announce]);
+  // The engine said after this opened that a Create of an earlier start made no bot: its form is back,
+  // whole, while nothing is typed in this one. Before paint, and never over words of the person's.
+  const untouched = isBlank(first ? { ...draft, account: signedIn, starters: ticked } : draft);
+  const takesForm = !held && !preparing && untouched;
+  useLayoutEffect(() => {
+    const form = takesForm ? takeForm(openedOn) : null;
+    if (form === null) return;
+    if (!first) {
+      const next = { ...freshDraft(homeId), ...form };
+      remember(KEPT, { draft: next, step: "look" });
+      setStepState("look");
+      return setDraftState(next);
+    }
+    const back = firstFrom(form, connection);
+    remember(firstDraft(openedOn), back);
+    const { id, name, job = "", jobs, request = "", picked, picture = null, account } = back;
+    const own = { id, name, job, jobs, request, picked, picture, ...choiceOf(back) };
+    const typedName = back.typedName === true;
+    setDraftState({ ...freshDraft(homeId), ...own, typedName, named: back.named });
+    setSignedIn(account);
+    setStartShown(back.start ?? null);
+    setTicked(back.starters ?? []);
+    if (picked?.provider !== "opencode" || account === null) return;
+    const { model, effort, shown } = picked;
+    setShownFirst({ on: `${connection.gatewayId} ${account}`, model, effort, shown });
+    // Once each time a form comes back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, openedOn]);
   // Held by this dialog while it is open, and let go as it closes, with its draft.
   const holds = own !== null && createWaits(own) ? own.id : null;
   useLayoutEffect(() => {
@@ -592,33 +883,87 @@ export function NewBot({
   // is made with stay as sent. A change meanwhile would leave the Create's answer with nothing to
   // finish: the bot made, and its request never sent.
   const holding = held || (preparing && connection.engine === true);
+  // The subscription the person chose, or one shown beside their words, stays on the same computer's
+  // engine whatever becomes of it since, through a reconnect too: none takes its place, and Create
+  // waits until the list confirms it and its model again.
+  const staysHere = !onlySuggested(draft) && homeId === opening.homeId;
+  const keepChosen =
+    draft.account !== null &&
+    staysHere &&
+    (openedOn === null || draft.chosenOn?.gatewayId === openedOn) &&
+    // Not once this person may make no bots there: that choice is theirs to make again.
+    !(connection.status === "connected" && !admin);
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
+    !keepChosen &&
     !held &&
     !preparing &&
     (!showAccounts ||
       !sameShown(draft.chosenOn, connection) ||
       !accounts.accounts.some((each) => each.id === draft.account))
   )
-    setDraft((was) => ({ ...was, ...unchosen }));
-  const candidates =
-    first && ready
-      ? accounts.accounts.filter((account) => firstBotModel(accounts, account.id))
-      : [];
+    setDraft((was) => ({ ...was, ...unchosen, ...(staysHere && { named: was.named }) }));
+  const permitted = draft.permissions ?? NEW_BOT_ASKS;
+  // An automatic choice must never give a bot more freedom than the person chose.
+  const suggestions =
+    permitted === "ask"
+      ? {
+          ...accounts,
+          accounts: accounts.accounts.filter(
+            (each) =>
+              !decidesItself(state.engineAgents, each.provider) &&
+              cantAskLine(each, computer) === null,
+          ),
+        }
+      : accounts;
   // First setup starts on the plan that is signed in, shown chosen for the person to change. With
   // several usable accounts and none of them a signed-in plan, the person chooses: Create never
   // sends through an account picked for them unseen. One goes straight on.
   // Derived on each read, so a plan that stops answering is no longer chosen.
-  const starting =
-    connection.engine && first && ready && signedIn === null
-      ? startingPlan(accounts, computer)
-      : null;
-  const firstPick = signedIn ?? (candidates.some((each) => each.id === starting) ? starting : null);
-  const firstChoice =
-    first && ready && (firstPick !== null || candidates.length <= 1)
-      ? firstBotModel(accounts, firstPick)
-      : null;
+  // With something typed, the one shown stays while it is there: signed out, it holds Create.
+  // Once the one chosen or shown isn't listed any more, nothing is until the person chooses.
+  const firstGone =
+    connection.engine === true &&
+    first &&
+    ready &&
+    (signedIn ?? startShown) !== null &&
+    nameAt(signedIn ?? startShown) === undefined;
+  const keepsShown =
+    connection.engine === true &&
+    first &&
+    ready &&
+    signedIn === null &&
+    !untouched &&
+    suggestions.accounts.some((each) => each.id === startShown);
+  const { candidates, starting, firstPick, firstChoice } = firstBotStart(
+    first && ready ? (signedIn === null ? suggestions : accounts) : null,
+    computer,
+    clock,
+    {
+      engine: connection.engine === true,
+      signedIn,
+      kept: keepsShown ? startShown : null,
+      gone: firstGone,
+    },
+  );
+  const nowShown = firstChoice?.account.id ?? starting;
+  if (connection.engine && signedIn === null && nowShown !== null && nowShown !== startShown)
+    setStartShown(nowShown);
+  // Its name as its row has it now, for once it isn't listed. Never under a Create on its way.
+  const called = nameAt(first ? (signedIn ?? startShown) : draft.account);
+  if (ready && !held && !preparing && called !== undefined && called !== draft.named)
+    setDraftState((was) => ({ ...was, named: called }));
+  // Kept beside the person's words also when it was first shown, or renamed, after they were typed.
+  const keepsStart = first && !held && !preparing && madeFirst === null && !untouched;
+  useEffect(() => {
+    const kept = recall<FirstDraft>(firstDraft(openedOn));
+    if (!keepsStart || ((kept?.start ?? null) === startShown && kept?.named === draft.named))
+      return;
+    keepFirstDraft(draft, signedIn);
+    // As the one shown, or its name, changes: what is typed is kept as it is typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keepsStart, startShown, draft.named, openedOn]);
   // A first setup that lost the connection: after a while, Try again.
   const waitingForEngine =
     first &&
@@ -665,17 +1010,95 @@ export function NewBot({
   // The models of the subscription chosen, where it lists its own; Refresh for this dialog; and the
   // effort resolved once from the model's row: what Effort shows and what Create sends.
   const offered = withModelsOf(accounts, first ? firstChoice?.account.id : draft.account);
+  // First setup shows OpenCode's model, which decides who answers and what it costs.
+  const firstOpenCode = first && connection.engine === true && provider === "opencode";
   const list = useModelList(
     provider ?? "",
-    draft.account,
+    first ? (firstChoice?.account.id ?? null) : draft.account,
     connection,
-    !first && step === "account",
+    firstOpenCode || (!first && step === "account"),
   );
-  const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
+  // Once shown, it stands only while OpenCode lists it at the same cost: when that changes, the
+  // person chooses again, and no other takes its place unseen.
+  const firstOn = `${connection.gatewayId} ${firstChoice?.account.id}`;
+  const showFirst = (model: string, effort: string | null) => {
+    const { note } = rowFor(offered, provider, model) ?? {};
+    setShownFirst({ on: firstOn, model, effort, shown: { note } });
+  };
+  /** The person's own choice there: its account, model and effort stay as one, whatever signs in since. */
+  const chooseFirst = (model: string, effort: string | null) => {
+    const account = firstChoice?.account.id;
+    if (account === undefined) return;
+    setWaitingFor(null);
+    showFirst(model, effort);
+    setSignedIn(account);
+    const shown = { note: rowFor(offered, provider, model)?.note };
+    setDraft(
+      (was) => ({ ...was, picked: { provider: "opencode", model, effort, shown } }),
+      account,
+    );
+  };
+  const firstShown = firstOpenCode && shownFirst?.on === firstOn ? shownFirst : null;
+  if (firstOpenCode && provider && firstShown === null && firstChoice?.model)
+    showFirst(firstChoice.model, firstEffort(offered, provider, firstChoice.model));
+  const shownRow = rowFor(offered, provider, firstShown?.model ?? null);
+  if (firstShown !== null && firstShown.shown === undefined && shownRow?.available)
+    showFirst(firstShown.model, firstShown.effort);
+  const firstModelId =
+    firstShown === null
+      ? (firstChoice?.model ?? null)
+      : shownRow?.available && (!firstShown.shown || shownRow.note === firstShown.shown.note)
+        ? firstShown.model
+        : null;
+  const firstRow = rowFor(offered, provider, firstModelId);
+  const goesTo = firstOpenCode && firstRow ? openCodeGoesTo(firstRow) : null;
+  const model = first ? firstModelId : draft.model;
+  const modelRow = rowFor(offered, provider, model);
+  const shownEffort = effortFor(modelRow, draft.effort);
+  // OpenCode can change its pick from a paid model to a free one, or back again.
+  // Remember the actual model shown here and submit that same id.
+  const openCode = connection.engine === true && provider === "opencode";
+  const startId = openCode ? rowFor(offered, provider, DEFAULT_MODEL)?.startingModelId : undefined;
+  const startsNow = model === DEFAULT_MODEL && startId ? startId : model;
+  const typed =
+    draft.picked?.model === model && draft.picked?.provider === provider && draft.picked?.typed;
+  const typedRow = typed && modelRow === undefined ? typedModel(provider, model) : undefined;
+  const selected = rowFor(offered, provider, startsNow) ?? typedRow;
+  const modelGone =
+    openCode &&
+    !first &&
+    !held &&
+    !typed &&
+    startsNow !== null &&
+    startsNow !== DEFAULT_MODEL &&
+    accounts.modelsStatus === "ready" &&
+    !selected?.available;
+  const permissionNeeded =
+    !held &&
+    waitsForFreeModels(state, selected) &&
+    !accounts.accounts.some(
+      (row) =>
+        row.id === (first ? firstChoice?.account.id : draft.account) &&
+        row.freeModels === "offered",
+    );
+  const permission = permissionNeeded && (
+    <EnableFreeModels
+      key={`${openedOn}-${target}`}
+      connection={connection}
+      owner={admin && canSetUp && runsComputer(connection)}
+      disabled={!canSubmitHere || holding}
+      onEnable={() =>
+        first && firstModelId && chooseFirst(firstModelId, firstShown?.effort ?? null)
+      }
+    />
+  );
   // On an agent that decides by itself when it asks, a line says so in the choice's place.
   const canAskFirst = !decidesItself(state.engineAgents, provider);
+  // The agent, where its bots can't ask before changes yet: "Ask me first" is off there.
+  const notYet = canAskFirst ? notYetOn({ accounts }, provider, null) : null;
 
-  function choose(value: string) {
+  function choose(value: string, preset?: true) {
+    if (!preset) setWaitingFor(null);
     const nextProvider = providerOf(value);
     const next = withModelsOf(accounts, value);
     // One chosen from a list stays only where the next subscription lists it too.
@@ -693,12 +1116,18 @@ export function NewBot({
         picked?.provider === nextProvider && rowFor(next, nextProvider, picked.model)?.available
           ? picked
           : null;
-      const model =
+      const pick =
         back?.model ?? keepModel ?? (nextProvider ? firstModel(next, nextProvider) : null);
+      const model =
+        nextProvider === "opencode" && connection.engine
+          ? (rowFor(next, nextProvider, pick)?.startingModelId ?? pick)
+          : pick;
       const effort = back?.effort ?? was.effort;
       return {
         ...was,
         account: value,
+        preset,
+        named: nameAt(value),
         chosenOn: homeId ? accounts.readOn : null,
         model,
         effort: nextProvider ? firstEffort(next, nextProvider, model, effort) : null,
@@ -709,10 +1138,14 @@ export function NewBot({
   // An account chosen before its provider's rows arrived gets its first model when they do.
   // A model the person chose is never null, so it is never replaced.
   const lateModel =
-    draft.account && provider && !draft.model ? firstModel(offered, provider) : null;
-  if (lateModel && provider)
+    !first && !held && draft.account && provider && !draft.model
+      ? firstModel(offered, provider)
+      : !first && !held && draft.model === DEFAULT_MODEL
+        ? startId
+        : null;
+  if (lateModel && lateModel !== draft.model && provider)
     setDraft((was) =>
-      was.model === null && was.account === draft.account
+      was.model === draft.model && was.account === draft.account
         ? {
             ...was,
             model: lateModel,
@@ -730,35 +1163,178 @@ export function NewBot({
     admin &&
     homeId === original &&
     showAccounts &&
-    draft.account === null &&
+    ((draft.account === null && draft.named === undefined) || onlySuggested(draft)) &&
     accounts.status === "ready"
-      ? startingPlan(accounts, computer)
+      ? startingPlan(suggestions, computer, clock)
       : null;
-  if (preset !== null) choose(preset);
+  const installed =
+    waitingFor && !holding && canSubmitHere && showAccounts && accounts.status === "ready" && admin
+      ? accounts.accounts.find(
+          (each) =>
+            each.provider === waitingFor &&
+            isAgentsOwn(each) &&
+            newBotState(each, computer) === null,
+        )
+      : null;
+  if (installed) {
+    if (!suggestions.accounts.includes(installed)) setWaitingFor(null);
+    else if (first) chooseFirstAccount(installed.id);
+    else choose(installed.id);
+  } else if (preset !== null && preset !== draft.account) choose(preset, true);
+
+  // Only the plan list scrolls to the chosen plan.
+  const options = useRef<HTMLDivElement>(null);
+  usePlanStops(options, first ? firstPick : draft.account, step, ready, accounts.accounts);
 
   // A choice counts only while the list as it stands shows it and its account can answer: one
   // the last read lost cannot be created on.
   const listedChoice =
     showAccounts &&
     accounts.status === "ready" &&
-    accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
+    accounts.accounts.some((a) => a.id === draft.account && newBotState(a, computer) === null);
   /** Why this bot can't ask before changes, while it is to: Create waits for it. */
   const cantAsk =
-    canAskFirst && (draft.permissions ?? "ask") === "ask"
+    canAskFirst && permitted === "ask"
       ? cantAskLine(
           first
             ? (firstChoice?.account ?? null)
             : (accounts.accounts.find((each) => each.id === draft.account) ?? null),
           computer,
+          first && ticked.length > 0 ? "these bots" : draft.name.trim() || undefined,
         )
       : null;
+  const firstNoted =
+    firstOpenCode && provider
+      ? modelMenu(offered, provider, heldChoices?.model ?? firstModelId, true).row
+      : undefined;
+  /** First setup's model, on OpenCode: who answers and what it costs, before Create. */
+  const firstModelField = firstOpenCode && provider && (
+    <>
+      <h4 className="b-group">Model</h4>
+      <ModelPair
+        accounts={offered}
+        provider={provider}
+        choiceOnly
+        announce={announce}
+        model={heldChoices?.model ?? firstModelId}
+        list={list}
+        effort={firstEffort(offered, provider, firstModelId, firstShown?.effort)}
+        disabled={preparing || held}
+        noteId={NOTE_ID}
+        onModel={(model, row) => chooseFirst(model, effortFor(row, firstShown?.effort))}
+        onEffort={(effort) => firstModelId && chooseFirst(firstModelId, effort)}
+      />
+      {goesTo && (
+        <p className="b-hint" data-testid="model-goes-to">
+          {goesTo}
+        </p>
+      )}
+    </>
+  );
+  const firstModelSent = heldChoices?.model ?? firstModelId;
+  /** Any other agent's: what the first bot runs on, in words. Its settings have the menu. */
+  const firstModelWords = first &&
+    connection.engine === true &&
+    !firstOpenCode &&
+    provider &&
+    firstModelSent !== null && (
+      <>
+        <h4 className="b-group">Model</h4>
+        <p className="b-model-plain" data-testid="model-plain">
+          {modelWords(provider, firstModelSent, rowFor(offered, provider, firstModelSent))}
+        </p>
+      </>
+    );
+  // That it works without asking is said once, over Create. An agent that decides says so here.
+  const firstAccess =
+    first && connection.engine && provider && !canAskFirst
+      ? DECIDES_WORDS.text(agentWord(provider))
+      : null;
+  const permissionLine = useRef<HTMLParagraphElement>(null);
+  const choosePermission = (permissions: "ask" | "full") => {
+    if (!first) return setDraft((was) => ({ ...was, permissions }));
+    // Save once per press, outside the state updater that React can run twice.
+    const next = { ...draft, permissions };
+    keepFirstDraft(next, signedIn);
+    setDraftState(next);
+  };
+  /** Whether the bot asks before changes, and why it can't where that is so. */
+  const askFirstChoice = (disabled: boolean) => {
+    const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
+    return (
+      <AskFirstChoice
+        value={permitted}
+        notYet={notYet !== null}
+        why={why}
+        disabled={disabled}
+        onChoose={choosePermission}
+      />
+    );
+  };
+  /**
+   * Right over Create, where nothing scrolls: what is known of the model chosen, by its row as the
+   * model's select shows it, and what the chosen permission means.
+   */
+  const overCreate = (row: CatalogModel | undefined, testId = "model-note") => (
+    <>
+      {row?.note !== undefined && (
+        <p
+          className="b-hint"
+          id={NOTE_ID}
+          style={{ textAlign: "center", margin: 0 }}
+          data-testid={testId}
+        >
+          {row.note}
+        </p>
+      )}
+      {first && provider && canAskFirst && cantAsk === null && (
+        <div className="b-first-permission">
+          <p
+            className="b-hint"
+            ref={permissionLine}
+            role="status"
+            tabIndex={-1}
+            data-testid="permission-line"
+          >
+            {FIRST_PERMISSION[permitted]}
+          </p>
+          {permitted === "full" &&
+            notYet === null &&
+            firstChoice?.account.programNeeds !== "asks" && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={preparing || held}
+                onClick={() => {
+                  // The button goes away. Keep focus on its result, just before Create.
+                  flushSync(() => choosePermission("ask"));
+                  permissionLine.current?.focus({ preventScroll: true });
+                }}
+              >
+                {ASK_FIRST_CHOICES[0].name}
+              </button>
+            )}
+        </div>
+      )}
+      {!first && provider && canAskFirst && permitted === "full" && (
+        <p
+          className="b-hint"
+          style={{ textAlign: "center", margin: 0 }}
+          data-testid="permission-line"
+        >
+          {worksFreeLine(runsOn)}
+        </p>
+      )}
+    </>
+  );
   /** The first bot as Create sends it: the account and model first setup chose. */
   const firstSent = (): Draft => ({
     ...draft,
     name,
     account: firstChoice?.account.id ?? null,
-    model: firstChoice?.model ?? null,
-    effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
+    model: firstModelId,
+    effort: provider ? firstEffort(offered, provider, firstModelId, firstShown?.effort) : null,
   });
   /**
    * `ask`: Create and ask, which sends the first request as the field shows it; Create sends none.
@@ -770,16 +1346,26 @@ export function NewBot({
       : { ...draft, name: draft.name.trim() || suggestedName, effort: shownEffort, request };
     // What this press chooses to make. A held Create goes with its own press's choices, and only
     // while they can still be sent: never a bot that differs from the one pressed for.
+    const permissions = canAskFirst ? permitted : "full";
+    const reviewed =
+      sent.account && provider && sent.model
+        ? reviewedStart(state, {
+            ...{ account: sent.account, provider, model: sent.model, effort: sent.effort },
+            ...{ permissions, typed: typed === true },
+          })
+        : undefined;
     const pressed: CreateChoices | null =
       sent.account && provider && sent.model
         ? {
             name: sent.name.trim(),
             account: sent.account,
             provider,
-            model: sent.model,
+            // The whole id where the engine is held to one, so its words and the bot's are the same.
+            model: reviewed?.model ?? sent.model,
+            reviewed,
             effort: sent.effort,
             ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
-            permissions: canAskFirst ? (sent.permissions ?? "ask") : "full",
+            permissions,
             ...(first && startersShown && ticked.length > 0 ? { starters: ticked } : {}),
             // On another computer it is a bot like any other: the card isn't there.
             ...(sent.suggested && sent.suggested.on === openedOn
@@ -788,7 +1374,7 @@ export function NewBot({
           }
         : null;
     const choices = heldChoices ?? pressed;
-    if (!choices) return;
+    if (!choices || permissionNeeded || modelGone) return;
     if (heldChoices ? !heldUsable : !(first || listedChoice) || cantAsk !== null) return;
     if (!first && !heldChoices && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
@@ -840,6 +1426,11 @@ export function NewBot({
       if (open.current) setPreparing(false);
     }
   };
+  const opensChat = (botId: string) =>
+    onCreated(
+      ...([botId, undefined, madeSetup.current, madeUnsent.current] as const),
+      ...([madeAt.current, madeLook.current] as const),
+    );
   /** The bot once it is made; `opens` false leaves its conversation to the starters. */
   const send = async (
     sent: Draft,
@@ -857,7 +1448,7 @@ export function NewBot({
           (each) =>
             each.id === choices.account &&
             each.provider === choices.provider &&
-            engineState(each, computer) === null,
+            newBotState(each, computer) === null,
         )
       )
         return null;
@@ -876,9 +1467,34 @@ export function NewBot({
             choices,
             first,
             connectionKey(connection),
+            draft.id,
           );
-    if (tried) setLoaded(tried.id);
-    keepFor(draft, openedOn, choices.name);
+    if (tried) {
+      setLoaded(tried.id);
+      if (first) plan.current = keepStarters(tried);
+    }
+    // The form as it is now, with what its press chose, until it is known what became of this
+    // Create: its request goes to its bot, or it comes back here whole, should the app end first. A
+    // card keeps its own words, but not a question of the person's.
+    if (tried && (!draft.suggested || requestGiven(draft.request ?? "")))
+      pressForm(
+        tried.on,
+        {
+          ...draft,
+          ...{ account: choices.account, model: choices.model, effort: choices.effort },
+          permissions: draft.permissions ?? choices.permissions,
+          ...(first && { starters: ticked }),
+          // The model that was named is the one that comes back, whatever OpenCode picks by then.
+          ...(first &&
+            choices.provider === "opencode" &&
+            choices.model !== DEFAULT_MODEL && {
+              firstOpenCodeModel: choices.model,
+              firstOpenCodeEffort: choices.effort,
+            }),
+        },
+        { id: tried.id, provider: choices.provider, request: sent.request ?? "" },
+      );
+    else keepFor(draft, openedOn);
     try {
       const made =
         already ??
@@ -888,7 +1504,8 @@ export function NewBot({
         // Finished already: New bot opened again since sent it once more, and was answered first.
         if (!attemptStands(tried, first)) return null;
         if (!open.current) {
-          answeredAway(tried, first, { made }, bridge.getState().connection);
+          const { connection: at, accounts: listed } = bridge.getState();
+          answeredAway(tried, first, { made }, at, false, costChanged(choices, listed));
           return null;
         }
         // Answered where the dialog can't finish it, as on another engine or across a reconnect:
@@ -897,25 +1514,38 @@ export function NewBot({
           attemptHeld(tried, first, made);
           return null;
         }
-        // The Create is answered: the next press is a new one, whatever the dialog shows by then.
-        attemptDone(tried, first);
       } else if (!sameDraft(bridge.getState())) return null;
-      remember(first ? firstDraft(openedOn) : KEPT, null);
-      if (!draft.suggested) keepTyped(null, openedOn);
       announce(`Created ${name}`);
+      // The request was written for the model as its press showed it. At another cost it isn't
+      // sent: it waits in the message field, for the person to send.
+      const changed =
+        own?.ending === COST_CHANGED || costChanged(choices, bridge.getState().accounts);
+      const request = changed ? "" : (sent.request ?? "");
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
       // too: the job is the bot's own instructions already. Words in the request that no press
       // sent (a Create's, or an edit since the press) wait, unsent, in the bot's message field.
-      madeSetup.current = firstRequestAsk(
-        botId,
-        sent.request ?? "",
-        { gatewayId: openedOn, target },
-        tried,
+      madeSetup.current = firstRequestAsk(botId, request, { gatewayId: openedOn, target }, tried);
+      const field = draft.request ?? "";
+      madeUnsent.current = unsentDraft(
+        ...([botId, request, field || (sent.request ?? "")] as const),
+        tried?.form,
       );
-      madeUnsent.current = unsentDraft(botId, sent.request ?? "", draft.request ?? "");
       madeAt.current = made.createdAt;
-      if (opens) onCreated(botId, undefined, madeSetup.current, madeUnsent.current, madeAt.current);
+      madeLook.current = {
+        name: choices.name,
+        avatarUrl: choices.avatar ?? null,
+        permissions: choices.permissions,
+      };
+      // Kept for its bot before New bot lets go of them: never in neither.
+      const madeBot = { on: openedOn, botId, made: made.createdAt };
+      if (tried) {
+        formMade(tried.on, draft.id, madeBot, madeSetup.current, madeUnsent.current);
+        // The Create is answered: the next press is a new one, whatever the dialog shows by then.
+        attemptDone(tried, first, true);
+      } else endForm(openedOn, draft.id);
+      remember(first ? firstDraft(openedOn) : KEPT, null);
+      if (opens) opensChat(botId);
       return made;
     } catch (error) {
       // A Create whose answer was lost keeps its id for the next try, and says so above Create.
@@ -945,9 +1575,12 @@ export function NewBot({
       }
       if (tried || stands()) {
         keepFor(draft, openedOn);
-        if (first) setFirstRequestFailed(true);
+        const said = error instanceof Error ? error.message : String(error);
+        const changed = changedSince(said);
+        // What it was to run on is gone or changed: said as it is, with a way to look again.
+        if (changed !== undefined) setCreateRefused(changed);
+        else if (first) setFirstRequestFailed(true);
         else {
-          const said = error instanceof Error ? error.message : String(error);
           // Its card can't be used any more: what stands here is the person's own from now on, and
           // the next press makes an ordinary bot of it.
           if (isProposalRefused(said)) setDraft((was) => ({ ...was, suggested: undefined }));
@@ -983,15 +1616,21 @@ export function NewBot({
       provider: sent.provider,
       model: sent.model,
       effort: sent.effort,
+      permissions: sent.permissions,
+      reviewed: sent.reviewed,
       stamp: { gatewayId: openedOn, target },
     };
+    starterSent.current = sent;
     flushSync(() => setMadeFirst({ botId: made.botId, name: botName }));
     setStartersBusy(true);
     announce(`Created ${botName}. Adding the starter bots`);
   };
-  const makeOne = async (starter: StarterBot): Promise<StarterRow> => {
+  const makeOne = async (starter: StarterBot, retry = false): Promise<StarterRow> => {
     const use = starterUse.current;
     if (!use) return { at: "failed", reason: "Nothing was sent." };
+    const pressed = starterSent.current;
+    if (pressed && costChanged(pressed, bridge.getState().accounts))
+      return { at: "failed", reason: COST_CHANGED };
     let avatar = starterPictures.current[starter.id] ?? null;
     if (avatar === null) {
       avatar = await pictureFor(
@@ -1001,7 +1640,13 @@ export function NewBot({
       starterPictures.current[starter.id] = avatar;
     }
     if (!avatar) return { at: "failed", reason: PICTURE_NOT_DRAWN };
-    return makeStarter(bridge, starter, use, avatar);
+    if (!plan.current) return makeStarter(bridge, starter, use, avatar);
+    const id = retry
+      ? await starterLeft(bridge, use.stamp, plan.current, starter.id)
+      : starterId(plan.current, starter.id);
+    if (id === null) return { at: "added" };
+    if (!id || !stands()) return { at: "failed", reason: NOT_CONFIRMED };
+    return makeStarter(bridge, starter, use, avatar, id);
   };
   const setRow = (id: StarterBotId, row: StarterRow) => {
     rows$.current = { ...rows$.current, [id]: row };
@@ -1015,9 +1660,10 @@ export function NewBot({
     rows$.current = settleCutShort(ticked, rows$.current);
     setStarterRows(rows$.current);
     if (!stands()) return;
-    if (allAdded)
-      onCreated(botId, undefined, madeSetup.current, madeUnsent.current, madeAt.current);
-    else announce("Some starter bots weren’t added");
+    if (allAdded) {
+      forgetStarters(plan.current);
+      opensChat(botId);
+    } else announce("Some starter bots weren’t added");
   };
   const retryStarter = async (id: StarterBotId) => {
     if (!madeFirst || pending.current || !stands()) return;
@@ -1028,7 +1674,7 @@ export function NewBot({
     const before = starterRows[id];
     try {
       await tryStarterAgain(id, before, {
-        make: makeOne,
+        make: (starter) => makeOne(starter, true),
         finish: (botId) => finishStarter(bridge, botId, use.stamp),
         report: setRow,
       });
@@ -1096,6 +1742,17 @@ export function NewBot({
   // Its note is for its own engine: with the window on another one, nothing is told of it there.
   const elsewhere = connection.gatewayId !== null && connection.gatewayId !== openedOn;
   const unconfirmed = held && !preparing && !finishing && !elsewhere;
+  const cannotGo = costs ? costChangedWords(name) : choiceGoneWords(name);
+  const unconfirmedLine = heldLost || costs ? cannotGo : unconfirmedWords(name);
+
+  const notCreated = createRefused && !preparing && (
+    <Note tone="danger" testId="create-not-sent">
+      <p>{createRefusedWords(name, createRefused)}</p>
+      {changedSince(createRefused) !== undefined && (
+        <LookAgain onLooked={() => setCreateRefused(null)} />
+      )}
+    </Note>
+  );
 
   let head: ReactNode;
   let body: ReactNode;
@@ -1106,7 +1763,7 @@ export function NewBot({
       className="icon-button b-close"
       aria-label="Close"
       title="Close (Esc)"
-      onClick={cancel}
+      onClick={askToClose}
     >
       <CloseIcon />
     </button>
@@ -1127,6 +1784,14 @@ export function NewBot({
       />
     </div>
   );
+  // Runs on owns the choice. Back shows what this draft would do, including a blocked choice.
+  const jobPermission =
+    provider && !canAskFirst
+      ? DECIDES_WORDS.text(agentWord(provider))
+      : permitted === "full"
+        ? worksFreeLine(runsOn)
+        : (cantAsk ?? askFirstLine(name, provider, true));
+  const missingJob = jobMissing && !jobGiven(draft.job);
   // New bot's job field. First setup offers the same one, which may be left empty there.
   const jobField = (optional: boolean) => (
     <textarea
@@ -1139,11 +1804,19 @@ export function NewBot({
       placeholder={JOB_EXAMPLE}
       value={draft.job}
       disabled={preparing || held}
-      aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
-      aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
+      aria-invalid={missingJob || undefined}
+      aria-describedby={
+        [
+          missingJob && "b-job-error",
+          firstAccess && "b-first-access",
+          !optional && connection.engine && "b-job-permission",
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        if (event.key === "Enter" && !event.shiftKey && !composing(event)) {
           event.preventDefault();
           // A held key makes no bot (#5578).
           if (event.repeat) return;
@@ -1164,6 +1837,32 @@ export function NewBot({
         if (requestAgentsPage(agent, "new-bot")) onClose();
       }
     : undefined;
+  // The agents that page has a row for, while the computer they'd be installed on is there.
+  const installs =
+    canSetUp && canSubmitHere ? (state.engineAgents ?? []).map((each) => each.agent) : [];
+  // The one chosen is signed out: its own page signs it in, and what was typed is kept meanwhile.
+  const signInTo = (chosen: GatewayAccount | null, anyReady: boolean) =>
+    canSetUp &&
+    !held &&
+    chosen !== null &&
+    newBotState(chosen, computer) === "Not signed in" &&
+    !awaitsLook(chosen, computer) &&
+    // With none ready, an agent's own is signed in from the list of agents.
+    (anyReady || !isAgentsOwn(chosen)) && (
+      <button
+        type="button"
+        className="button"
+        data-size="lg"
+        onClick={() => {
+          const opened = isAgentsOwn(chosen)
+            ? requestAgentsPage(chosen.provider as EngineAgentKind, "new-bot")
+            : requestProvidersPage(chosen.id);
+          if (opened) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.signIn}
+      </button>
+    );
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -1227,14 +1926,15 @@ export function NewBot({
         data-size="lg"
         disabled={startersBusy || !canSubmitHere}
         onClick={() => {
-          if (stands())
-            onCreated(
-              madeFirst.botId,
-              undefined,
-              madeSetup.current,
-              madeUnsent.current,
-              madeAt.current,
-            );
+          if (!stands()) return;
+          forgetStarters(plan.current);
+          onCreated(
+            madeFirst.botId,
+            undefined,
+            madeSetup.current,
+            madeUnsent.current,
+            madeAt.current,
+          );
         }}
         data-testid="create"
       >
@@ -1242,8 +1942,7 @@ export function NewBot({
       </button>
     );
   } else if (first) {
-    // Create and ask while there is a request to send; beside it, the Create that sends none,
-    // named for the bots it makes.
+    // With no request, the single button names the bots it makes.
     const plainCreate = createLabel(startersShown ? ticked.length : 0);
     const making = startersShown ? ticked.length + 1 : 1;
     const asking = requestGiven(draft.request ?? "");
@@ -1251,7 +1950,9 @@ export function NewBot({
       preparing ||
       !canSubmitHere ||
       !admin ||
-      (held ? !heldUsable : !firstChoice || cantAsk !== null);
+      permissionNeeded ||
+      modelGone ||
+      (held ? !heldUsable : firstModelId === null || cantAsk !== null);
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -1269,48 +1970,69 @@ export function NewBot({
         ) : (
           // Every account, one that can't answer saying why: the person chooses among the others.
           <>
-            <label className="b-field">
-              Name
-              <input
-                className="input"
-                data-keeps-words=""
-                autoComplete="off"
-                maxLength={40}
-                placeholder={FIRST_BOT_NAME}
-                value={draft.name}
-                disabled={preparing || held}
-                onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+            <div className="b-create-options" ref={options}>
+              <label className="b-field">
+                Name
+                <input
+                  className="input"
+                  data-keeps-words=""
+                  autoComplete="off"
+                  maxLength={40}
+                  placeholder={FIRST_BOT_NAME}
+                  value={draft.name}
+                  disabled={preparing || held}
+                  onChange={(event) =>
+                    setDraft((was) => ({ ...was, name: event.target.value, typedName: true }))
+                  }
+                />
+              </label>
+              <div className="b-field">
+                {jobLabel}
+                {jobField(true)}
+                {firstAccess && (
+                  <p className="b-hint" id="b-first-access">
+                    {firstAccess}
+                  </p>
+                )}
+              </div>
+              <AccountChoices
+                label="Subscription"
+                list={accounts.accounts}
+                accounts={accounts}
+                bots={bots}
+                chosen={
+                  pickAgain ? null : (heldChoices?.account ?? firstChoice?.account.id ?? firstPick)
+                }
+                onChoose={chooseFirstAccount}
+                disabled={preparing || (held && !stuck)}
+                gatewayLine=""
+                now={clock}
+                engine={{ computer, onSetUp, installs, showUsedUp: true }}
               />
-            </label>
-            <div className="b-field">
-              {jobLabel}
-              {jobField(true)}
             </div>
-            <AccountChoices
-              label="Subscription"
-              list={accounts.accounts}
-              accounts={accounts}
-              bots={bots}
-              chosen={
-                pickAgain ? null : (heldChoices?.account ?? firstChoice?.account.id ?? firstPick)
-              }
-              onChoose={chooseFirstAccount}
-              disabled={preparing || (held && !stuck)}
-              gatewayLine=""
-              now={now}
-              engine={{ computer, onSetUp }}
-            />
-            {accounts.accounts.length > 0 && (
-              <FirstRequestField
-                bot={name}
-                request={draft.request ?? ""}
-                plain={plainCreate}
-                count={making}
-                grow
-                disabled={preparing}
-                onChange={(request) => setDraft((was) => ({ ...was, request }))}
-              />
-            )}
+            <div className="b-create-review">
+              {firstModelField || firstModelWords}
+              {permission}
+              {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
+              {provider && canAskFirst && (
+                <>
+                  {askFirstChoice(preparing || held)}
+                  {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
+                </>
+              )}
+              {accounts.accounts.length > 0 && (
+                <FirstRequestField
+                  bot={name}
+                  job={draft.job}
+                  request={draft.request ?? ""}
+                  plain={plainCreate}
+                  count={making}
+                  grow
+                  disabled={preparing}
+                  onChange={(request) => setDraft((was) => ({ ...was, request }))}
+                />
+              )}
+            </div>
             {startersShown && (
               <StarterGroup
                 ticked={ticked}
@@ -1327,6 +2049,7 @@ export function NewBot({
             )}
           </>
         )}
+        {notCreated}
         {firstRequestFailed && (
           <Note tone="danger">
             <p>
@@ -1342,8 +2065,17 @@ export function NewBot({
     const offered = ready && canSubmitHere && admin;
     const firstAccount =
       firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
+    const anyReady =
+      candidates.length > 0 || (suggestions !== accounts && firstBotModel(accounts, null) !== null);
     const line = offered
-      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ?? cantAsk)
+      ? firstGone && !held && draft.named !== undefined && anyReady
+        ? goneLine(draft.named)
+        : (engineCreateLine(firstAccount, anyReady, computer, nameOf(firstAccount)) ??
+          (firstOpenCode && firstModelId === null && !held
+            ? firstShown
+              ? "OpenCode no longer lists that model at that cost. Choose a model again."
+              : "Choose a model for this bot."
+            : null))
       : null;
     foot = (
       <>
@@ -1352,9 +2084,10 @@ export function NewBot({
             Try again
           </button>
         )}
+        {offered && overCreate(firstNoted)}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
-            <p>{heldUsable || !ready ? unconfirmedWords(name) : choiceGoneWords(name)}</p>
+            <p>{unconfirmedLine}</p>
           </Note>
         )}
         {(firstChoice || offered) && (
@@ -1363,12 +2096,13 @@ export function NewBot({
               <button
                 type="button"
                 className="button"
+                data-variant="quiet"
                 data-size="lg"
                 disabled={createOff}
                 onClick={() => void create(false)}
                 data-testid="create-only"
               >
-                {plainCreate}
+                {CREATE_ONLY}
               </button>
             )}
             <button
@@ -1389,10 +2123,12 @@ export function NewBot({
             {line}
           </p>
         )}
-        {line && !preparing && firstAccount?.programNeeds === "asks" && (
-          <AgentUpdate agent={firstAccount.provider} />
-        )}
-        {offered && candidates.length === 0 && !preparing && setUpAgents}
+        {offered &&
+          !preparing &&
+          (signInTo(firstAccount, anyReady) ||
+            (!anyReady &&
+              !accounts.accounts.some((each) => awaitsLook(each, computer)) &&
+              setUpAgents))}
       </>
     );
   } else if (step === "look") {
@@ -1423,10 +2159,11 @@ export function NewBot({
           data-refused={nameRefused ? "" : undefined}
           aria-describedby={nameRefused ? "b-name-error" : undefined}
           onChange={(event) => {
-            setDraft((was) => ({ ...was, name: event.target.value }));
+            setDraft((was) => ({ ...was, name: event.target.value, typedName: true }));
             setNameRefused(null);
           }}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               // On to the job while it's empty; else on, but not while a picture is being read.
@@ -1442,9 +2179,14 @@ export function NewBot({
         )}
         {jobLabel}
         {jobField(false)}
-        {jobMissing && !jobGiven(draft.job) && (
+        {missingJob && (
           <p className="b-field-error" id="b-job-error" role="alert">
-            {NEEDS_A_JOB}
+            A job is required.
+          </p>
+        )}
+        {connection.engine && (
+          <p className="b-hint" id="b-job-permission" data-testid="permission-line">
+            {jobPermission}
           </p>
         )}
         <AvatarPicker
@@ -1480,12 +2222,16 @@ export function NewBot({
     const loading = accounts.status === "loading" || accounts.status === "idle";
     // Why Create is off for want of an account that can answer.
     const chosenAccount = accounts.accounts.find((each) => each.id === draft.account) ?? null;
-    const anyReady = accounts.accounts.some((each) => engineState(each, computer) === null);
+    const anyReady = accounts.accounts.some((each) => mayAnswer(each, computer));
+    const wentAway =
+      chosenAccount === null && anyReady && !held && draft.named !== undefined
+        ? goneLine(draft.named)
+        : null;
     const line =
       !loading &&
       accounts.accounts.length > 0 &&
-      (chosenAccount !== null || (draft.account === null && !anyReady))
-        ? engineCreateLine(chosenAccount, anyReady, computer)
+      (chosenAccount !== null || draft.account !== null || wentAway !== null || !anyReady)
+        ? (wentAway ?? engineCreateLine(chosenAccount, anyReady, computer, nameOf(chosenAccount)))
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
     const listed = provider !== null && modelsOf(offered, provider).length > 1;
@@ -1534,7 +2280,9 @@ export function NewBot({
                 none="Choose a machine"
                 choices={machines.map((each) => ({
                   value: each.id,
-                  label: each.connected ? homeLabel(each) : `${homeLabel(each)} · Offline`,
+                  label: each.connected
+                    ? homeLabel(each)
+                    : `${homeLabel(each)} · ${"engineUpdate" in each && restarts(each) ? OTHER_WORDS.restartingWord : "Offline"}`,
                 }))}
                 onChoose={(id) => void chooseHome(id)}
                 disabled={preparing || held}
@@ -1549,10 +2297,8 @@ export function NewBot({
         )}
       </>
     );
-    body = !showAccounts ? (
-      intro
-    ) : (
-      <>
+    const subscriptions = (
+      <div className="b-create-options" ref={options}>
         {intro}
         {loading && (
           <div aria-busy="true" aria-label="Loading subscriptions" data-testid="accounts-loading">
@@ -1593,15 +2339,19 @@ export function NewBot({
           onChoose={choose}
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
-          now={now}
-          engine={{ computer, onSetUp }}
+          now={clock}
+          engine={{ computer, onSetUp, installs, showUsedUp: true }}
         />
+      </div>
+    );
+    const review = (
+      <div className="b-create-review">
         {provider && !listed && (
           // The one model an account has, in words: nothing to open.
           <>
             <h4 className="b-group">Model</h4>
             <p className="b-model-plain" data-testid="model-plain">
-              {modelsOf(offered, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+              {draft.model !== null && modelWords(provider, draft.model, modelRow)}
             </p>
           </>
         )}
@@ -1610,19 +2360,28 @@ export function NewBot({
             <h4 className="b-group">Model</h4>
             <ModelPair
               accounts={offered}
+              choiceOnly={!!startId}
               provider={provider}
               announce={announce}
               model={draft.model}
               list={list}
               effort={shownEffort}
               disabled={!admin || holding}
-              onModel={(model, row) =>
+              onModel={(model, row) => {
+                setWaitingFor(null);
                 setDraft((was) => {
                   const effort = effortFor(row, was.effort);
-                  return { ...was, model, effort, picked: { provider, model, effort } };
-                })
-              }
-              onEffort={(effort) =>
+                  return {
+                    ...was,
+                    model,
+                    effort,
+                    picked: { provider, model, effort, typed: row === undefined },
+                  };
+                });
+              }}
+              noteId={NOTE_ID}
+              onEffort={(effort) => {
+                setWaitingFor(null);
                 setDraft((was) => {
                   const { model, picked } = was;
                   // Under another model, as where this subscription doesn't list the one picked.
@@ -1630,40 +2389,47 @@ export function NewBot({
                     picked !== undefined &&
                     (picked.provider !== provider || picked.model !== model);
                   if (!model || other) return { ...was, effort };
-                  return { ...was, effort, picked: { provider, model, effort } };
-                })
-              }
+                  return { ...was, effort, picked: { ...picked, provider, model, effort } };
+                });
+              }}
             />
+            {modelRow?.today && (
+              <p className="b-hint" data-testid="model-today">
+                {todayNote(modelRow.today)}
+              </p>
+            )}
           </>
         )}
+        {modelGone && (
+          <p className="b-field-error" role="status">
+            OpenCode no longer lists this model. Choose another model.
+          </p>
+        )}
+        {permission}
         {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
         {provider && canAskFirst && (
           <>
-            <h4 className="b-group">{ASK_FIRST_LABEL}</h4>
-            <Segments
-              className="b-ask-first"
-              label={ASK_FIRST_LABEL}
-              choices={ASK_FIRST_CHOICES}
-              value={draft.permissions ?? "ask"}
-              onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
-              disabled={holding}
-            />
-            {cantAsk !== null && (
-              <p className="b-hint" role="status">
-                {cantAsk}
-              </p>
-            )}
-            {cantAsk !== null && <AgentUpdate agent={provider} />}
+            {askFirstChoice(holding)}
+            {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
           </>
         )}
         {admin && !loading && accounts.accounts.length > 0 && (
           <FirstRequestField
             bot={name}
+            job={draft.job}
             request={draft.request ?? ""}
             disabled={preparing}
             onChange={(request) => setDraft((was) => ({ ...was, request }))}
           />
         )}
+      </div>
+    );
+    body = !showAccounts ? (
+      intro
+    ) : (
+      <>
+        {subscriptions}
+        {review}
       </>
     );
     const waitingForHome = () => {
@@ -1731,11 +2497,12 @@ export function NewBot({
         </>
       );
     };
-    // Create and ask while there is a request to send; Create beside it sends none.
     const asking = requestGiven(draft.request ?? "");
     const createOff =
       preparing ||
       !canSubmitHere ||
+      permissionNeeded ||
+      modelGone ||
       (held
         ? !heldUsable
         : !draft.account ||
@@ -1749,28 +2516,32 @@ export function NewBot({
       engineWait(cantMake)
     ) : (
       <>
-        {createRefused && !preparing && (
-          <Note tone="danger" testId="create-not-sent">
-            <p>{createRefusedWords(name, createRefused)}</p>
-          </Note>
-        )}
+        {typedRow
+          ? overCreate(typedRow, "typed-model-note")
+          : overCreate(
+              provider && listed
+                ? modelMenu(offered, provider, draft.model, !!startId).row
+                : undefined,
+            )}
+        {notCreated}
         {unconfirmed && (
           <Note tone="warn" testId="create-unconfirmed">
-            <p>{heldUsable || !ready ? unconfirmedWords(name) : choiceGoneWords(name)}</p>
+            <p>{unconfirmedLine}</p>
           </Note>
         )}
-        {/* One row, so a typed request moves nothing above it: Create beside Create and ask. */}
+        {/* Keep both actions on one row when the person types a request. */}
         <div className="b-create-pair">
           {asking && !preparing && (
             <button
               type="button"
               className="button"
+              data-variant="quiet"
               data-size="lg"
               disabled={createOff}
               onClick={() => void create(false)}
               data-testid="create-only"
             >
-              {CREATE}
+              {CREATE_ONLY}
             </button>
           )}
           <button
@@ -1790,20 +2561,34 @@ export function NewBot({
             {line}
           </p>
         )}
-        {!loading && accounts.accounts.length > 0 && !anyReady && setUpAgents}
+        {!loading &&
+          accounts.accounts.length > 0 &&
+          (signInTo(chosenAccount, anyReady) || (!anyReady && setUpAgents))}
         {!canSubmitHere && engineWait("reconnecting")}
       </>
     );
   }
 
   return (
-    <Dialog kind="create" labelledBy="create-title" onClose={cancel} testId="new-bot">
-      <div className="b-sheet" data-first={first || undefined}>
-        {head}
-        <div className="b-body">{body}</div>
-        {foot && <footer className="b-foot">{foot}</footer>}
-        {announcer}
-      </div>
-    </Dialog>
+    <>
+      <Dialog kind="create" labelledBy="create-title" onClose={askToClose} testId="new-bot">
+        <div className="b-sheet" data-first={first || undefined}>
+          {head}
+          <div className="b-body">{body}</div>
+          {foot && <footer className="b-foot">{foot}</footer>}
+          {announcer}
+        </div>
+      </Dialog>
+      {discarding && (
+        <Confirm
+          title={DISCARD_WORDS.title}
+          text={SUGGESTION_UNSAVED}
+          action={DISCARD_WORDS.action}
+          cancel={DISCARD_WORDS.cancel}
+          onCancel={() => setDiscarding(false)}
+          onAction={cancel}
+        />
+      )}
+    </>
   );
 }

@@ -2,7 +2,9 @@
 // own button does: a copy of a bot, with `copy_bot`, and a delete that keeps the bot's folder, with
 // `delete_bot`. Only the engine's tool endpoint commits these. Only the original owner's words lead
 // to one, in a run a person or a routine began.
+import { settingRefusal } from "../setting-refusal.ts";
 import { notBegun, runOf, settingNotTheOwner } from "../setting-changes.ts";
+import { unseenMessages } from "../tasks/new-messages.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import type { Decider } from "../types.ts";
 import { BUSY, madeBy, makesNoMore, nameInLine } from "./make.ts";
@@ -16,7 +18,7 @@ const PLACE = "the bot's settings";
 const elsewhere = (name: string, done: "copied" | "deleted") =>
   `${nameInLine(name)} works on another computer, so it can't be ${done} from here.`;
 const NOT_ITSELF =
-  "You can't delete yourself: this chat would go with you. The person can do it in your settings.";
+  "You can't delete yourself: this chat would go with you. Only the person can delete you.";
 
 export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
   /**
@@ -42,11 +44,7 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
     const payload = { botId: source.id, name };
     const created = duplicateBot(state, { ...command, payload }, newId, turn.id);
     if ("refused" in created) return created;
-    const [reserved, ...others] = created.events;
-    const copy = reserved!.payload.bot as Bot;
-    // A bot can't make one that reads About you out of one that doesn't.
-    const kept = source.usesProfile ? {} : { usesProfile: false };
-    const events = [{ ...reserved!, payload: { ...reserved!.payload, ...kept } }, ...others];
+    const copy = created.events[0]!.payload.bot as Bot;
     const of = nameInLine(source.name);
     const words = {
       said: `${maker.name} made a copy of ${of}, called ${copy.name}.`,
@@ -54,13 +52,14 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
       line: { job: `A copy of ${of}`, jobCut: false, copyOf: of },
     };
     const by = { maker, taskId: task.id, turnId: turn.id };
-    return madeBy(state, by, { ...created, events }, words, newId);
+    return madeBy(state, by, created, words, newId);
   },
 
   /**
    * `delete_bot`'s, for the run `turnId` of the task `taskId` of the bot `botId`, once the person
    * allowed its card: the bot `targetId` goes as Delete in its settings takes it with its folder
-   * kept, but never with work of its own under way. Its chat says so once that is done
+   * kept, but never with work of its own under way, nor with a message that came after `seen`, the
+   * record's sequence as the card came. Its chat says so once that is done
    * (`deletionLines` in `bots/record.ts`). A bot that failed may have no folder to keep.
    */
   "bot.delete"(state, command) {
@@ -73,14 +72,20 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
     if (unasked !== undefined) return unasked;
     const target = typeof targetId === "string" ? state.bot(targetId) : undefined;
     if (target === undefined || target.status === "removed") return { refused: NO_SUCH_BOT };
-    if (target.id === bot.id) return { refused: NOT_ITSELF };
+    if (target.id === bot.id)
+      return settingRefusal(NOT_ITSELF, { part: "delete", botId: target.id });
     if (target.worksOn !== null) return { refused: elsewhere(target.name, "deleted") };
     if (target.status !== "ready") {
-      return { refused: `${whyNotReady(target)} The person can delete it in its settings.` };
+      return settingRefusal(`${whyNotReady(target)} Only the person can delete it.`, {
+        part: "delete",
+        botId: target.id,
+      });
     }
     if (state.botTurnRunning(target.id)) return { refused: WORKING };
     // A delete under way already is one: a second would say the bot is still there.
     if (state.botWorkWaiting(target.id)) return { refused: BUSY };
+    const unseen = unseenMessages(state, command, { botId: target.id });
+    if (unseen !== undefined) return unseen;
     const deletedBy: DeletedBy = { botId: bot.id, taskId: task.id };
     return removal(target, command.at, { requestId: command.id, deletedBy });
   },

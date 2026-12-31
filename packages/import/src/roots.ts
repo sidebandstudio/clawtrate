@@ -1,29 +1,39 @@
 // The folders a bot's files are read from, and the folders no setting can lead the reader into.
 import { readdirSync, realpathSync, statSync } from "node:fs";
-import { join, sep } from "node:path";
-import { WHY, findInside, isDir } from "./files.ts";
+import { join } from "node:path";
+import { WHY, findInside, isDir, rootFolder, type SeenFolder } from "./files.ts";
+import { foldersOf, isOneOf, isWithin, type Folders } from "./same-folder.ts";
 
-export type Root = { path: string; outside: boolean } | { why: string };
+/** A folder the reader may read, as it was when it was allowed: what is read there has to be in it. */
+export type Allowed = { path: string; outside: boolean; folders: readonly SeenFolder[] };
+export type Root = Allowed | { why: string };
 
 export type HomePolicy = {
-  dir: string;
-  real: string;
+  /** The home itself. */
+  home: Folders;
+  /** The home as it was found. */
+  folders: readonly SeenFolder[];
   /** Never read, nor anything inside them. */
-  sealed: string[];
+  sealed: Folders;
   /** Never read as a whole: the home itself and its `agents` folder. */
-  exact: string[];
+  exact: Folders;
 };
 
-const real = (path: string): string | undefined => {
-  try {
-    return realpathSync(path);
-  } catch {
-    return undefined;
+/** `path` as the system names it; by Node's own walk on a drive the system can't name. */
+function real(path: string): string | undefined {
+  for (const resolve of [realpathSync.native, realpathSync]) {
+    try {
+      return resolve(path);
+    } catch {
+      // The other way, else nothing is there.
+    }
   }
-};
+  return undefined;
+}
 
 /** The home's sign-in, state and Codex folders, resolved as they are on the disk. */
 export function homePolicy(dir: string): HomePolicy {
+  const folders = rootFolder(dir);
   const home = realpathSync(dir);
   const agents = findInside(dir, "agents");
   const codexHomes = isDir(agents)
@@ -33,25 +43,26 @@ export function homePolicy(dir: string): HomePolicy {
     path.replace(dir, home),
     ...(real(path) ? [real(path) as string] : []),
   ]);
+  // By both its names: a disk may keep no number to compare by.
+  const homes = [home, real(dir) ?? home];
   return {
-    dir,
-    real: home,
-    sealed,
-    exact: [home, real(join(dir, "agents")) ?? join(home, "agents")],
+    home: foldersOf(homes),
+    folders,
+    sealed: foldersOf(sealed),
+    exact: foldersOf([...homes, real(join(dir, "agents")) ?? join(home, "agents")]),
   };
 }
-
-const within = (path: string, folder: string) => path === folder || path.startsWith(folder + sep);
 
 /** `path` as a root, when it is a folder the reader may read. */
 export function checkRoot(policy: HomePolicy, path: string): Root {
   if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return { why: WHY.missing };
+  const folders = rootFolder(path);
   const resolved = real(path);
   if (resolved === undefined) return { why: WHY.missing };
-  if (policy.exact.includes(resolved) || policy.sealed.some((folder) => within(resolved, folder))) {
+  if (isOneOf(resolved, policy.exact) || isWithin(resolved, policy.sealed)) {
     return { why: WHY.neverRead };
   }
-  return { path, outside: !within(resolved, policy.real) };
+  return { path, outside: !isWithin(resolved, policy.home), folders };
 }
 
 /** A folder the reader names itself, `rel` inside `root`: never through a link. */

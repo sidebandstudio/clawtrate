@@ -9,12 +9,12 @@
 
 import { rowGesture, swipeRow } from "./row-gestures.ts";
 import { impactAsync, selectionAsync } from "expo-haptics";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bot } from "../../../packages/engine-client/test/engine.ts";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
@@ -150,7 +150,11 @@ async function engineWithBots() {
 type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arrangements };
 
 /** Home over `chat`'s engine, with this iPhone's arrangements read from `store`. */
-async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn> {
+async function home(
+  chat: EngineChat,
+  store: Store = settings(),
+  options?: Partial<ComponentProps<typeof Home>>,
+): Promise<Drawn> {
   const arrangements = createArrangements(store);
   const renderer = await drawOver(
     chat,
@@ -168,8 +172,9 @@ async function home(chat: EngineChat, store: Store = settings()): Promise<Drawn>
         onNewTask: () => {},
         onSettings: () => {},
         onSearch: () => {},
+        ...options,
       }),
-    { runtime: chat.runtime({ arrangements } as never) },
+    { runtime: chat.runtime({ arrangements, redactExcerpt: (text: string) => text } as never) },
   );
   return { renderer, chat, arrangements };
 }
@@ -546,4 +551,97 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
     askedNothing(there);
   });
+});
+
+it("#6634: Home opens Apps, Routines and the pinned apps alone", async () => {
+  const chat = await engineWithBots();
+  const onAll = vi.fn();
+  const onOpen = vi.fn();
+  const onRoutines = vi.fn();
+  const saved = {
+    name: "Workouts",
+    botId: "otto",
+    icon: "dumbbell",
+    tint: "blue",
+    saved: true,
+    taskId: null,
+    openedAt: null,
+    version: 1,
+    proposed: null,
+    changed: 0,
+    updatedAt: 1,
+  } as const;
+  const state = {
+    ...chat.me.client.state,
+    apps: [
+      { ...saved, id: "sets", pinnedAt: 1 },
+      { ...saved, id: "book", pinnedAt: null },
+    ],
+  };
+  const drawn = await home(chat, settings(), {
+    state,
+    apps: { onAll, onOpen },
+    onRoutines,
+    work: {
+      needs: [],
+      recent: [],
+      all: [],
+      allTasks: false,
+      open: vi.fn(),
+      start: vi.fn(),
+      toggle: vi.fn(),
+    },
+  });
+  await press(one(drawn, "home-apps"));
+  await press(one(drawn, "home-routines"));
+  await press(one(drawn, "home-app-sets"));
+  expect(onAll).toHaveBeenCalledOnce();
+  expect(onRoutines).toHaveBeenCalledOnce();
+  expect(onOpen).toHaveBeenCalledWith("sets");
+  expect(has(drawn, "home-app-book")).toBe(false);
+});
+
+it("#8155: Home opens the first team chat once, then returns to that chat by its key", async () => {
+  const chat = await engineWithBots();
+  const { me, botId } = chat;
+  const onOpenChat = vi.fn();
+  const drawn = await home(chat, settings(), {
+    onOpenChat,
+    work: {
+      needs: [],
+      recent: [],
+      all: [],
+      allTasks: false,
+      open: vi.fn(),
+      start: vi.fn(),
+      toggle: vi.fn(),
+    },
+  });
+  expect(textOf(drawn.renderer.root)).not.toContain("Bot teams");
+  let id = "";
+  await act(async () => {
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      stamp: stamp(me.client),
+      team: {
+        name: "Studio",
+        leadBotId: botId,
+        route: "open",
+        members: me.client.state.bots.map(({ id }) => ({ botId: id, role: "" })),
+        goal: "",
+        example: "",
+      },
+    });
+    id = "team:" + teamId;
+  });
+  await settle(() => has(drawn, id));
+  expect(textOf(drawn.renderer.root)).toContain("Bot teams");
+  expect(one(drawn, id).props.accessibilityLabel).toContain("Studio, Otto, Pip");
+  await press(one(drawn, id));
+  await settle(() => onOpenChat.mock.calls.length === 1);
+  const key = me.client.state.botTeams![0]!.chatKey;
+  expect(key).toBeTruthy();
+  await press(one(drawn, id));
+  expect(onOpenChat).toHaveBeenNthCalledWith(2, expect.objectContaining({ key, botId }));
+  expect(chat.commands.filter((each) => each.type === "openBotTeamChat")).toHaveLength(1);
 });

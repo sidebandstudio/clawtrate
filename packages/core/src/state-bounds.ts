@@ -72,6 +72,7 @@ import {
   type SkillNoteSkill,
 } from "./skill-notes.ts";
 import {
+  DEFAULT_MODEL,
   MAX_ACCOUNT_MODELS,
   MAX_ACCOUNTS,
   MAX_CATALOG_MODELS,
@@ -104,11 +105,13 @@ import {
 import {
   BRIEF_READS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
+  MAX_ROUTINE_FILES,
   MAX_ROUTINES,
   type BriefDelivery,
   type BriefRead,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
+  type RoutineFile,
   type RoutineSchedule,
   type RoutinesState,
 } from "./routines.ts";
@@ -136,12 +139,14 @@ import {
   scalar,
   text,
   union,
+  unionElse,
   worstCase,
   type Bound,
 } from "./bounds.ts";
 import { DOCUMENT_ID_CHARS, MAX_DOCUMENT_NAME_CHARS } from "./chat-document.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import { MAX_START_TASKS_REASON_CHARS, type StartTasks } from "./start-tasks.ts";
+import { MAX_ARCHIVED_LISTED } from "./task-actions.ts";
 import {
   MAX_BUDGET_ID_CHARS,
   MAX_BUDGETS,
@@ -162,6 +167,7 @@ import type {
   CaughtUp,
   ClosedCard,
   OutgoingAttachmentInfo,
+  MeantFor,
   OutgoingMessage,
   PendingCard,
   QuestionCard,
@@ -228,12 +234,14 @@ import type {
   LimitLowered,
   HandedTo,
   MissedRun,
+  RoutineMade,
   MessageReaction,
   PairingRequest,
   PersonShown,
   ReplyReference,
   AnsweredQuestion,
   SendLimits,
+  JobsOn,
   Task,
   TaskAsking,
   TaskAskingAction,
@@ -262,6 +270,7 @@ import type {
   BriefSource,
   BriefSummary,
   RoutineBrief,
+  SettledMacTask,
   WeekLimit,
 } from "./types.ts";
 import {
@@ -278,6 +287,7 @@ import {
   type TeamChat,
   type TeamStopped,
 } from "./bot-teams.ts";
+import { APP_NAME_MAX_CHARS, MAX_APPS, type AppSummary } from "./apps.ts";
 
 // Field caps, in JSON characters --------------------------------------------------
 
@@ -344,6 +354,12 @@ export const MAX_ITEM_TOOL_CHARS = 1_024;
 export const MAX_MESSAGE_JSON_CHARS = 34_000;
 /** A file name or type kept for an outgoing message. */
 export const MAX_FILE_NAME_CHARS = 600;
+/**
+ * How much of a scheduled routine's instructions its chat's line keeps (`RoutineMade.text`), and the
+ * longest cron expression it keeps: with every value of each field named once, one has 355.
+ */
+export const MAX_ROUTINE_MADE_TEXT_CHARS = 512;
+export const MAX_ROUTINE_MADE_CRON_CHARS = 360;
 /** A question's text; each option's label and description. */
 export const MAX_QUESTION_CHARS = 2_048;
 export const MAX_OPTION_CHARS = 512;
@@ -536,11 +552,14 @@ export const MAX_STEER_ALIAS_COUNT = 16;
 export const MAX_QUEUE_ALIAS_COUNT = 16;
 /** Bots listed, and tasks listed across bots. */
 export const MAX_BOTS = 32;
+export const MAX_WIDGETS_CHARS = 4 * 1024 * 1024;
 /** Google accounts the owner's Settings lists. */
 export const MAX_GOOGLE_ACCOUNTS = 32;
 /** Slack and Discord links Settings lists, everyone's together. */
 export const MAX_SERVICE_LINKS = 64;
 export const MAX_LISTED_TASKS = 500;
+/** Jobs running at once across bots: the engine's `MAX_SESSIONS`. */
+export const MAX_RUNNING_JOBS = 16;
 /** Approvals no followed task shows (also `MAX_UNROUTED_APPROVALS`). */
 export const MAX_UNROUTED = 16;
 /** Task creations kept until settled. */
@@ -563,7 +582,11 @@ export const MAX_EMOJI_CHARS = 66;
 // The schema -----------------------------------------------------------------------
 
 const ID = id(MAX_ID_CHARS);
+// Apps have engine-generated UUIDs, with two quotes in JSON.
+const APP_ID = id(38);
 const NAME = text(MAX_NAME_CHARS);
+/** The name `ssh` reaches a computer by: whole or not at all, as a cut one could reach another. */
+const SSH_NAME = json(MAX_SSH_NAME_CHARS + 2);
 const NUMBER = scalar(24);
 const FLAG = scalar(5);
 const ENUM = scalar(32);
@@ -708,11 +731,15 @@ export const RUN: Bound = flagged<Run>()({
   id: ID,
   bound: FLAG,
   state: ENUM,
+  noBrief: FLAG,
   origin: ENUM,
   messageId: ID,
   anchorItemId: ID,
   phase: NAME,
   model: NAME,
+  reportedEffort: text(9), // The longest level, "minimal", with its quotes.
+  // At most 100 characters, none of them escaped (`askedOf` in the engine's client), and its quotes.
+  asked: object<NonNullable<Run["asked"]>>()({ model: text(102), unrecorded: FLAG }),
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,
@@ -736,6 +763,8 @@ export const RUN: Bound = flagged<Run>()({
   stopError: text(MAX_ATTEMPT_ERROR_CHARS),
   stopErrorAt: NUMBER,
   stopUnconfirmed: FLAG,
+  sentAgain: FLAG,
+  failedOn: ID,
   lastSeq: NUMBER,
   ending: runEnding,
   outcomeKnown: FLAG,
@@ -752,17 +781,27 @@ export const RUN: Bound = flagged<Run>()({
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
   gaveBack: FLAG,
+  endedOnNo: ENUM,
   restarted: FLAG,
   recovery: runRecovery,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
-  atReset: object<NonNullable<Run["atReset"]>>()({ at: NUMBER, state: ENUM }),
+  atReset: object<NonNullable<Run["atReset"]>>()({
+    at: NUMBER,
+    state: ENUM,
+    triedAt: NUMBER,
+    week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
+      tokens: NUMBER,
+      resetsAt: NUMBER,
+    }),
+  }),
   retryGatewayChanged: FLAG,
   computerUseGatewayChanged: FLAG,
   computerUseReadback: ENUM,
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   steers: list(MAX_STEERS_PER_RUN, ID),
   steerable: FLAG,
+  filesWait: FLAG,
   endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -796,10 +835,13 @@ export const RUN: Bound = flagged<Run>()({
   turnLimit: NUMBER,
   retry: object<NonNullable<Run["retry"]>>()({ attempt: NUMBER, of: NUMBER, reason: NAME }),
 });
+/** The engine's id of a file, a UUID with its two quotes. */
+const FILE_ID = id(38);
 const attachmentInfo = object<OutgoingAttachmentInfo>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const replyQuote = object<ReplyQuote>()({
   messageId: ID,
@@ -808,8 +850,20 @@ const replyQuote = object<ReplyQuote>()({
   comment: text(MAX_QUOTE_CHARS * 6 + 2),
   cut: FLAG,
   from: NAME,
+  tags: FLAG,
 });
 const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
+/**
+ * What a waiting message was sent for, at the engine's own limits: a subscription and a machine have
+ * its UUIDs, or an agent's kind for its own subscription, and a subscription's name has at most 60
+ * characters (`SUBSCRIPTION_NAME_MAX_CHARS`), here with an escape at every one. Two quotes each.
+ */
+const meantFor = object<MeantFor>()({
+  agent: ENUM,
+  subscriptionId: id(38),
+  name: text(60 * 2 + 2),
+  worksOn: id(38),
+});
 export const OUTGOING: Bound = object<OutgoingMessage>()({
   id: ID,
   retryGatewayId: ID,
@@ -825,16 +879,20 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   attachments: list(MAX_FILES_PER_MESSAGE, attachmentInfo),
   replyToId: ID,
   idempotencyKey: ID,
+  app: APP_ID,
   quotes: list(MAX_QUOTES, replyQuote),
   callId: ID,
   handTo: id(MAX_BRIEF_ID_CHARS),
   waitsFor: ID,
+  meantFor,
+  apart: FLAG,
   sessionId: ID,
   steer: ENUM,
   earlierDelivery: ENUM,
   unanswered: FLAG,
   onItsWay: FLAG,
   carried: ENUM,
+  takingBack: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
   from: person,
@@ -881,6 +939,8 @@ export const QUESTION: Bound = flagged<QuestionCard>()({
   canAnswer: json(MAX_RECORD_CHARS),
   sent: sentRequest,
   settledBy: list(MAX_SETTLING_RECORDS, settlingRecord),
+  delivery: ENUM,
+  answeredAt: NUMBER,
 });
 const execDetail = object<ExecApprovalDetail>()({
   command: text(MAX_COMMAND_CHARS),
@@ -896,12 +956,17 @@ const execDetail = object<ExecApprovalDetail>()({
   runsOn: ENUM,
   systemRunPlan: json(MAX_RECORD_CHARS),
 });
+type ToBot = NonNullable<PluginApprovalDetail["toBot"]>;
 const pluginDetail = object<PluginApprovalDetail>()({
   title: text(MAX_APPROVAL_FIELD_CHARS),
   description: text(MAX_APPROVAL_FIELD_CHARS),
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
   files: list(MAX_BOT_MESSAGE_FILES, messageFile),
+  routineTarget: ENUM,
+  toBot: object<ToBot>()({
+    chat: object<NonNullable<ToBot["chat"]>>()({ messages: NUMBER, part: FLAG }),
+  }),
   severity: NAME,
   pluginId: NAME,
   toolName: ID,
@@ -934,7 +999,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   inferred: FLAG,
   outcomeUnknown: FLAG,
   applicationStatus: NAME,
-  allowedDecisions: list(3, ENUM),
+  allowedDecisions: list(4, ENUM),
   unavailableDecisions: list(3, ENUM),
   parentSessionKey: ID,
   relation: ENUM,
@@ -943,6 +1008,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
   draft: json(MAX_RECORD_CHARS),
+  accessEnded: FLAG,
   ownerOnly: FLAG,
   accountsClosed: FLAG,
   byOwner: FLAG,
@@ -1025,6 +1091,7 @@ const chatFile = object<ChatFile>()({
   artifactId: ID,
   updates: ID,
   page: ID,
+  app: ID,
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
@@ -1036,8 +1103,14 @@ const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
-const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
+// Only the engine supplies these links. Each key names a task, as it does in a brief.
+const sentLink = object<SentThreadLink>()({
+  key: id(MAX_BRIEF_ID_CHARS),
+  title: NAME,
+  state: ENUM,
+});
 // Each id with its two quotes, as bounds count JSON characters.
 const skillNoteSkill = object<SkillNoteSkill>()({
   name: id(MAX_SKILL_NAME_CHARS + 2),
@@ -1091,6 +1164,14 @@ const changesSaid = {
 };
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
+  "branched-from": object<Extract<EngineLine, { kind: "branched-from" }>>()({
+    kind: ENUM,
+    taskId: ID,
+    messageId: ID,
+    title: NAME,
+    state: ENUM,
+    earlier: FLAG,
+  }),
   "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
     kind: ENUM,
     product: ENUM,
@@ -1146,6 +1227,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   "routine-changed": object<Extract<EngineLine, { kind: "routine-changed" }>>()({
     kind: ENUM,
     checkInId: ID,
+    changeId: ID,
     messageId: ID,
     name: NAME,
     change: ENUM,
@@ -1226,6 +1308,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
       botId: BRIEF_ID,
       name: LINE_NAME,
+      createdAt: NUMBER,
     }),
   }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
@@ -1272,6 +1355,9 @@ const engineLine = union<EngineLine, "kind">("kind")({
     decides: LINE_NAME,
     rules: FLAG,
     routines: NUMBER,
+    notYet: LINE_NAME,
+    limited: FLAG,
+    others: FLAG,
   }),
   // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
@@ -1397,19 +1483,54 @@ export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
   return items.map((item, i) => (kept[i] === fields[i] ? item : { ...item, ...kept[i] }));
 }
 
+// Every item of a page can hold a routine's line or a lowered limit, so each keeps to what the engine
+// writes: a routine, a run, a subscription and a change have a UUID, or a short name of the engine's.
+const routineMade = object<RoutineMade>()({
+  routineId: BRIEF_ID,
+  runId: BRIEF_ID,
+  name: text(MAX_TASK_LINE_CHARS),
+  // A time is an ISO date, and the engine's schedules have no name of their own.
+  schedule: object<RoutineSchedule>()({
+    kind: ENUM,
+    expr: text(MAX_ROUTINE_MADE_CRON_CHARS),
+    tz: PROPOSED_ZONE,
+    everyMs: NUMBER,
+    anchorMs: NUMBER,
+    staggerMs: NUMBER,
+    at: text(32),
+    name: text(4),
+  }),
+  text: text(MAX_ROUTINE_MADE_TEXT_CHARS),
+  textCut: FLAG,
+  newTask: FLAG,
+  firstRunAt: NUMBER,
+});
+
+/**
+ * A scheduled routine as its chat's line keeps it: its instructions cut to their bound, which
+ * `textCut` says. Null when anything else of it is longer than the line keeps: a cut id would open
+ * nothing and a cut schedule would be another one, so that line stays the engine's own words.
+ */
+export function boundRoutineMade(made: RoutineMade): RoutineMade | null {
+  const facts = { ...made, text: "" };
+  if (enforce(routineMade, facts) !== facts) return null;
+  const kept = cutText(made.text, MAX_ROUTINE_MADE_TEXT_CHARS);
+  return kept === made.text ? made : { ...made, text: kept, textCut: true };
+}
+
 const missedRun = object<MissedRun>()({
   kind: ENUM,
-  routineId: ID,
+  routineId: BRIEF_ID,
   name: text(MAX_TASK_LINE_CHARS),
   dueAt: NUMBER,
   timeZone: NAME,
   wallAt: NUMBER,
-  plan: object<NonNullable<MissedRun["plan"]>>()({ id: ID, name: NAME, until: NUMBER }),
+  plan: object<NonNullable<MissedRun["plan"]>>()({ id: BRIEF_ID, name: NAME, until: NUMBER }),
 });
 const limitLowered = object<LimitLowered>()({
   kind: ENUM,
   botId: ID,
-  changeId: ID,
+  changeId: BRIEF_ID,
   from: NUMBER,
   to: NUMBER,
   undone: FLAG,
@@ -1418,12 +1539,15 @@ const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
   timestamp: NUMBER,
+  wentAt: NUMBER,
   blocks: list(MAX_BLOCKS_PER_ITEM, block, { pool: "blocks" }),
   model: NAME,
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
   files: list(MAX_FILES_PER_ITEM, chatFile, { pool: "files" }),
+  handedOrdinal: NUMBER,
   attachments: list(MAX_ATTACHMENTS_PER_ITEM, sentAttachment, { pool: "attachments" }),
   links: list(MAX_SENT_LINKS_PER_ITEM, sentLink),
+  app: APP_ID,
   quotes: list(MAX_QUOTES, replyQuote, { pool: "quotes" }),
   truncated: FLAG,
   messageId: ID,
@@ -1444,6 +1568,7 @@ const item = flagged<TranscriptItem>()({
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
   steerWaiting: FLAG,
+  beforeFirstCall: FLAG,
   intoRun: ID,
   gatewayEvent: FLAG,
   sessionNotice: FLAG,
@@ -1455,8 +1580,10 @@ const item = flagged<TranscriptItem>()({
   writerUnknown: FLAG,
   broughtOver: FLAG,
   cantChange: FLAG,
+  directInstruction: FLAG,
   engineLine,
   missedRun,
+  routineMade,
   runsUsed: NUMBER,
   limitLowered,
   teamStopped,
@@ -1469,10 +1596,12 @@ const item = flagged<TranscriptItem>()({
     yours: FLAG,
   }),
   followsCall: ID,
-  answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
+  answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS), replyId: ID }),
   callId: ID,
   heardUpTo: NUMBER,
   progress: FLAG,
+  answerToSave: FLAG,
+  branchable: FLAG,
   routineBrief,
   // Its ids are the engine's own, as a proposed brief's are.
   handedTo: object<HandedTo>()({
@@ -1483,6 +1612,7 @@ const item = flagged<TranscriptItem>()({
     answer: object<NonNullable<HandedTo["answer"]>>()({
       messageId: BRIEF_ID,
       at: NUMBER,
+      theirId: BRIEF_ID,
     }),
   }),
 });
@@ -1540,6 +1670,9 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   outbox: list(MAX_OUTBOX, OUTGOING),
   questions: list(MAX_PENDING_QUESTIONS_PER_TASK + MAX_SETTLED_QUESTION_COUNT, QUESTION),
   approvals: list(MAX_PENDING_APPROVAL_COUNT + MAX_SETTLED_APPROVAL_COUNT, APPROVAL),
+  running: object<NonNullable<Transcript["running"]>>()({
+    ...{ runId: ID, subscription: ID, worksOn: ID, fast: FLAG },
+  }),
   approvalAccess: ENUM,
   approvalSources: map(3, 16, ENUM),
   steerAliases: map(MAX_STEER_ALIAS_COUNT, MAX_ID_CHARS, ID),
@@ -1621,18 +1754,35 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  quoteTags: FLAG,
+  savedAnswers: NUMBER,
+  signInAttempts: FLAG,
   pushKinds: FLAG,
+  pushOffUntil: FLAG,
+  pushBotCode: FLAG,
+  pushWidgets: FLAG,
+  pushActivities: FLAG,
+  apps: FLAG,
+  appsStay: FLAG,
+  widgets: FLAG,
+  pageEdits: FLAG,
+  engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
   botTeamOpen: FLAG,
   routineRestore: FLAG,
   sendsAtReset: FLAG,
   routineGuards: FLAG,
+  routineFiles: FLAG,
+  teamRoutines: FLAG,
+  routineSkip: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
+  macTaskAccess: FLAG,
   virtualScreen: FLAG,
   googleAccounts: FLAG,
+  wordsRemoved: NUMBER,
   phoneCodes: FLAG,
   calls: FLAG,
   briefs: FLAG,
@@ -1642,15 +1792,23 @@ const connection = object<ConnectionState>()({
   unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
+  importFileTarget: FLAG,
   askFirst: json(2_048),
   queueSends: FLAG,
+  sendsAsRun: FLAG,
+  copySource: FLAG,
+  retryTargets: FLAG,
+  skillSamples: FLAG,
+  waitsAsSent: FLAG,
   handTo: FLAG,
+  branchTask: FLAG,
   library: FLAG,
   libraryOwn: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
   deviceId: ID,
+  pairingId: ID,
   pairing,
   error: connectionError,
   retryAt: NUMBER,
@@ -1682,7 +1840,7 @@ const connection = object<ConnectionState>()({
       MAX_KEPT_MACHINES,
       object<KeptMachineEntry>()({
         id: ID,
-        target: NAME,
+        target: SSH_NAME,
         name: NAME,
         current: FLAG,
         revoked: FLAG,
@@ -1695,12 +1853,12 @@ const connection = object<ConnectionState>()({
           name: NAME,
           key: NUMBER,
           id: ID,
-          target: NAME,
+          target: SSH_NAME,
         }),
       }),
     ),
     run: object<MachineRun>()({
-      name: NAME,
+      name: SSH_NAME,
       step: ENUM,
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
@@ -1708,7 +1866,13 @@ const connection = object<ConnectionState>()({
       again: FLAG,
       by: ID,
     }),
-    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID, target: NAME }),
+    check: object<MachineCheck>()({
+      state: ENUM,
+      name: NAME,
+      key: NUMBER,
+      id: ID,
+      target: SSH_NAME,
+    }),
     setup: object<NonNullable<MachineState["setup"]>>()({ by: ID, removal: FLAG, join: joinWait }),
   }),
   sendLimits: object<SendLimits>()({
@@ -1732,6 +1896,7 @@ const connection = object<ConnectionState>()({
   cantRunComputer: FLAG,
   ownersAlone: FLAG,
   onlyReads: FLAG,
+  needsUnreadMark: FLAG,
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
   join: joinWait,
   wait: object<MachineWait>()({
@@ -1758,6 +1923,8 @@ const connection = object<ConnectionState>()({
     back: NAME,
     update: object<BackgroundEngineUpdate>()({
       back: FLAG,
+      restarting: FLAG,
+      long: FLAG,
       state: ENUM,
       why: ENUM,
       missing: NUMBER,
@@ -1787,6 +1954,7 @@ const bot = flagged<Bot>()({
   isDefault: FLAG,
   ownerless: FLAG,
   createdAt: NUMBER,
+  botSequence: NUMBER,
   renameId: ID,
   permissions: ENUM,
   routinesOn: NUMBER,
@@ -1799,6 +1967,7 @@ const bot = flagged<Bot>()({
   rules: json(MAX_BOT_RULES_CHARS),
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
+  askStatus: json(MAX_BOT_RULES_CHARS),
   asksWithout: text(MAX_MESSAGE_LINE_CHARS),
   canAsk: json(2_048),
   google: json(2_048),
@@ -1810,11 +1979,30 @@ const bot = flagged<Bot>()({
   runsADay: NUMBER,
   weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
   usedAt: NUMBER,
+  // What the engine gives: a subscription's id is a UUID or its agent's kind, and its name has at
+  // most 60 characters (`SUBSCRIPTION_NAME_MAX_CHARS`), escaped.
+  jobsOn: list(
+    MAX_RUNNING_JOBS,
+    object<JobsOn>()({
+      id: id(64),
+      removed: object<NonNullable<JobsOn["removed"]>>()({ agent: ENUM, name: text(60 * 2 + 2) }),
+      tasks: list(MAX_RUNNING_JOBS, ID, { pool: "jobs" }),
+    }),
+    { pool: "jobsOn" },
+  ),
+  ownModels: object<NonNullable<Bot["ownModels"]>>()({ chats: NUMBER, effort: FLAG }),
   archivedTasks: NUMBER,
+  settledMac: list(
+    MAX_ARCHIVED_LISTED,
+    object<SettledMacTask>()({ key: ID, title: text(MAX_TASK_LINE_CHARS), createdAt: NUMBER }),
+  ),
   worksOn: ID,
   needsSubscription: FLAG,
+  needsModel: FLAG,
   arriving: FLAG,
   cantChat: FLAG,
+  // A sentence with the bot's name in it, up to three times.
+  cantChatWhy: text(MAX_MESSAGE_LINE_CHARS),
   cantStartMain: FLAG,
 });
 const nameLine = object<NameLine>()({
@@ -1925,6 +2113,43 @@ export const DEVICE_REQUESTS: Bound = object<DeviceRequestsState>()({
   listedOn: NUMBER,
   approvals: NUMBER,
 });
+const askedCall = text(MAX_ASKING_CALL_CHARS);
+const askedOf = {
+  kind: ENUM,
+  computer: ENUM,
+  macLevel: ENUM,
+  macControl: ENUM,
+  macBlocked: ENUM,
+};
+/**
+ * What an approval asks to do carries the one call of its kind, or none (`askingOf` in the engine's
+ * client), so a task has room for the longest of them and not for all.
+ */
+const askedAction = union<TaskAskingAction, "kind">("kind")({
+  command: object<Omit<TaskAskingAction, "paths" | "tool" | "server" | "place">>()({
+    ...askedOf,
+    command: askedCall,
+  }),
+  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "server" | "place">>()({
+    ...askedOf,
+    paths: list(4, askedCall),
+  }),
+  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({
+    ...askedOf,
+    tool: text(MAX_BOT_TOOL_CHARS),
+    server: text(MAX_BOT_TOOL_CHARS),
+    place: object<NonNullable<TaskAskingAction["place"]>>()({
+      name: askedCall,
+      folder: askedCall,
+      search: FLAG,
+    }),
+  }),
+  // Access to places: Codex names those it would write in.
+  access: object<Omit<TaskAskingAction, "command" | "tool" | "server" | "place">>()({
+    ...askedOf,
+    paths: list(4, askedCall),
+  }),
+});
 const task = flagged<Task>()({
   key: ID,
   botId: ID,
@@ -1935,6 +2160,7 @@ const task = flagged<Task>()({
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
   runStartedAt: NUMBER,
+  running: object<NonNullable<Task["running"]>>()({ turnId: ID, startedAt: NUMBER }),
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
@@ -1948,25 +2174,21 @@ const task = flagged<Task>()({
     kind: ENUM,
     prompt: text(MAX_ASKING_PROMPT_CHARS),
     createdAt: NUMBER,
-    action: object<TaskAskingAction>()({
-      kind: ENUM,
-      computer: ENUM,
-      macLevel: ENUM,
-      macControl: ENUM,
-      command: text(MAX_ASKING_CALL_CHARS),
-      paths: list(4, text(MAX_ASKING_CALL_CHARS)),
-      tool: text(MAX_ASKING_CALL_CHARS),
-    }),
+    action: askedAction,
     ownerOnly: FLAG,
     byOwner: FLAG,
     setting: ENUM,
     live: FLAG,
+    endsWithRun: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
+    title: text(MAX_ASKING_CALL_CHARS),
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
+  liveHiddenQuestion: FLAG,
+  liveApproval: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({
@@ -1974,10 +2196,14 @@ const task = flagged<Task>()({
       stands: ENUM,
       service: ENUM,
       place: NAME,
+      workspace: NAME,
       at: NUMBER,
     }),
   ),
   unreadMarker: NUMBER,
+  readThrough: NUMBER,
+  suggestionsAfter: ID,
+  replyInProgress: FLAG,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
   modelOverride: text(MAX_TASK_LINE_CHARS),
@@ -1991,10 +2217,25 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   noMessages: FLAG,
   cutOff: FLAG,
+  endedAs: ENUM,
   waitsForReset: FLAG,
+  notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({
+    turnId: ID,
+    at: NUMBER,
+    moved: FLAG,
+  }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
+  sendsApart: FLAG,
+  runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
+  askedFromChat: ID,
+  teamPreviewBy: object<NonNullable<Task["teamPreviewBy"]>>()({
+    botId: ID,
+    messageId: ID,
+    from: person,
+    routine: FLAG,
+  }),
   teamChat: object<TeamChat>()({
     teamId: ID,
     route: ENUM,
@@ -2012,7 +2253,12 @@ const task = flagged<Task>()({
   personAtMac: FLAG,
   loadsTools: FLAG,
   usesMac: FLAG,
+  sawMac: FLAG,
+  macNeeds: ENUM,
+  macPaused: FLAG,
+  macWaits: FLAG,
   mayUseMac: FLAG,
+  createdAt: NUMBER,
   cantChange: FLAG,
   cantDelete: FLAG,
   cantWrite: FLAG,
@@ -2073,6 +2319,7 @@ const limitWindow = object<LimitWindow>()({
   usedPercent: NUMBER,
   resetAt: NUMBER,
   readAt: NUMBER,
+  readAtShared: FLAG,
 });
 const providerLimit = object<ProviderLimit>()({
   provider: usageId,
@@ -2116,7 +2363,7 @@ const retentionAlarm = object<ClawtrateState["retention"]>()({
 });
 
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
-const catalogModel = object<CatalogModel>()({
+const listedModel = {
   alias: ID,
   provider: ID,
   id: ID,
@@ -2127,8 +2374,24 @@ const catalogModel = object<CatalogModel>()({
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  price: ENUM,
   noGoogle: FLAG,
-});
+};
+// Only an agent's own pick names the model it starts on, and that row's id is `DEFAULT_MODEL`: no
+// row holds both a program's long id and `startingModelId`.
+const catalogModel = unionElse(
+  "id",
+  {
+    [DEFAULT_MODEL]: object<CatalogModel>()({
+      ...listedModel,
+      id: id(DEFAULT_MODEL.length + 2),
+      // A listed model's id: the engine accepts at most 100 code points (MODEL_TEXT_MAX_CHARS),
+      // each at most six JSON characters, plus the two quotes.
+      startingModelId: id(6 * 100 + 2),
+    }),
+  },
+  object<Omit<CatalogModel, "startingModelId">>()(listedModel),
+);
 const account = object<GatewayAccount>()({
   id: ID,
   provider: ID,
@@ -2144,19 +2407,24 @@ const account = object<GatewayAccount>()({
   title: NAME,
   detail: NAME,
   plan: ID,
+  namesNoPaidPlan: FLAG,
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER, skips: FLAG }),
+  fullUntil: NUMBER,
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,
   freeModels: ENUM,
   programNeeds: ENUM,
+  asksNotYet: FLAG,
   programUntried: NUMBER,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
+  ownSigningInId: ID,
+  ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
   noGoogle: FLAG,
@@ -2363,6 +2631,8 @@ const routine = object<Routine>()({
   delivery: ENUM,
   deliveryChannel: NAME,
   nextRunAt: NUMBER,
+  skipAt: NUMBER,
+  skipAction: ENUM,
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
@@ -2373,13 +2643,34 @@ const routine = object<Routine>()({
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitsFor: ID,
+  waitsOn: ENUM,
+  waitsIn: NAME,
+  waitsDue: NUMBER,
+  waitsTurn: ID,
+  runsToCome: NUMBER,
   waitingSessionKey: ID,
+  waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
+  unconfirmedTeam: FLAG,
   importedFrom: ENUM,
+  movedHere: FLAG,
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
+  files: list(
+    MAX_ROUTINE_FILES,
+    object<RoutineFile>()({
+      // Both file ids are engine UUIDs. The source id lets a lost save reply be matched.
+      id: id(38),
+      from: id(38),
+      // At most 255 UTF-8 bytes, all double quotes in the longest JSON encoding.
+      name: text(255 * 2 + 2),
+      type: text("application/vnd.clawtrate.page".length + 2),
+      size: scalar(8), // At most 32 MiB per file.
+      lost: scalar(4), // Only true, or absent.
+    }),
+  ),
   cantReword: FLAG,
   whose: object<NonNullable<Routine["whose"]>>()({ name: NAME, owner: FLAG }),
   runningAt: NUMBER,
@@ -2410,6 +2701,10 @@ export const HELP: Bound = object<HelpState>()({
     HELP_CHECK_IDS.length,
     object<HelpCheck>()({
       id: ENUM,
+      agent: ENUM,
+      version: NAME,
+      failureKind: ENUM,
+      unexplained: FLAG,
       outcome: ENUM,
       line: text(MAX_HELP_LINE_CHARS),
       reason: text(MAX_HELP_LINE_CHARS),
@@ -2457,6 +2752,13 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   botHomeId: ID,
   // A partial list could hide the focused home. Keep the sidebar collection whole or omit it.
   botHomes: json(8_388_608),
+  pendingRemovals: list(
+    100,
+    object<NonNullable<ClawtrateState["pendingRemovals"]>[number]>()({
+      homeId: ID,
+      computer: NAME,
+    }),
+  ),
   newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME }),
   deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
     id: ID,
@@ -2476,7 +2778,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     by: object<NonNullable<ClawtrateState["deviceJoined"]>["by"]>()({ name: NAME, you: FLAG }),
   }),
   discovery,
-  bots: list(MAX_BOTS, bot),
+  bots: list(MAX_BOTS, bot, { pools: { jobsOn: MAX_RUNNING_JOBS, jobs: MAX_RUNNING_JOBS } }),
   tasksByBot: map(MAX_BOTS, MAX_ID_CHARS, list(MAX_LISTED_TASKS, task, { pool: "tasks" })),
   taskNews: list(MAX_LISTED_TASKS, ID),
   transcripts: map(MAX_TRACKED_TASKS, MAX_ID_CHARS, TRANSCRIPT),
@@ -2499,6 +2801,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     expiresAt: NUMBER,
   }),
   turnLimitMinutes: NUMBER,
+  freeModelChoice: ENUM,
   t3Code: FLAG,
   // One row for each agent kind the engine knows, with room for the ones still to come.
   engineAgents: list(
@@ -2507,6 +2810,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       agent: ENUM,
       state: ENUM,
       canAskFirst: FLAG,
+      asksNotYet: FLAG,
       canInstall: FLAG,
       canSignIn: FLAG,
       signsInBy: ENUM,
@@ -2515,6 +2819,9 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installCommand: text(512),
       signInCommand: text(512),
       installing: FLAG,
+      installStep: ENUM,
+      installSize: text(20),
+      installSlow: FLAG,
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
       version: text(100),
@@ -2532,6 +2839,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
+      signingInId: ID,
       checkFailed: ENUM,
       lookedAt: NUMBER,
     }),
@@ -2552,8 +2860,14 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           tooOldToAsk: list(3, ENUM),
         }),
       ),
+      asksNotYet: object<NonNullable<WorkMachine["asksNotYet"]>>()({
+        agents: list(8, ENUM),
+        limited: FLAG,
+      }),
+      moveLink: object<NonNullable<WorkMachine["moveLink"]>>()({ id: ID, bots: NUMBER }),
       bringing: FLAG,
       sendsFiles: FLAG,
+      canDuplicate: FLAG,
       twoConnected: FLAG,
       models: list(MAX_MACHINE_MODELS, catalogModel, { pool: "machineModels" }),
     }),
@@ -2561,6 +2875,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   ),
   botsElsewhere: FLAG,
   cantMakeBots: FLAG,
+  runsHeld: FLAG,
+  reviewsStarts: FLAG,
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,
     accounts: list(
@@ -2600,6 +2916,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     reviewed: NUMBER,
     offered: list(2, ENUM),
     reachable: FLAG,
+    outdated: FLAG,
     links: list(
       MAX_SERVICE_LINKS,
       object<ServiceLink>()({
@@ -2679,6 +2996,27 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       ),
     }),
   ),
+  removedAppsWithoutBot: FLAG,
+  widgets: json(MAX_WIDGETS_CHARS),
+  apps: list(
+    MAX_APPS,
+    object<AppSummary>()({
+      id: ID,
+      botId: ID,
+      name: text(APP_NAME_MAX_CHARS * 6 + 2),
+      icon: ENUM,
+      tint: ENUM,
+      saved: FLAG,
+      taskId: ID,
+      pinnedAt: NUMBER,
+      openedAt: NUMBER,
+      version: NUMBER,
+      proposed: NUMBER,
+      changed: NUMBER,
+      updatedAt: NUMBER,
+    }),
+  ),
+  lastEndedImportId: ID,
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,
@@ -2726,6 +3064,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       kind: ENUM,
     }),
   }),
+  engineCopied: object<NonNullable<ClawtrateState["engineCopied"]>>()({
+    state: ENUM,
+    from: ID,
+    phones: FLAG,
+  }),
   engineWork: object<EngineWork>()({
     joined: FLAG,
     computer: NAME,
@@ -2766,7 +3109,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForBots: FLAG,
       stopsBots: FLAG,
     }),
-    restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
+    restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({
+      phase: ENUM,
+      long: FLAG,
+    }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
       phase: ENUM,
       from: NAME,

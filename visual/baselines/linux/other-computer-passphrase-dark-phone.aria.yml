@@ -1,0 +1,18 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status: Your SSH key for studio is locked It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.
+  - button "Connect with a code"
+  - button "Check again"
+  - group: Other ways
+  - button "Routines"
+  - button "studio, not connected."
+  - button "Settings"
+- status

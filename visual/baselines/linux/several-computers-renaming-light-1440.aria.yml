@@ -34,6 +34,7 @@
     - text: Kitchen Mac
   - button "Save"
   - button "Cancel"
+  - paragraph: No bots yet
   - button "Remove Clawtrate from mac-mini…"
   - status
 - status

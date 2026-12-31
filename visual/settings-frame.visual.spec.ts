@@ -122,6 +122,13 @@ for (const size of [WIDE, PHONE])
       const settings = await open(page, "dark");
       const title = settings.locator("#b-section-title");
       const list = page.getByRole("navigation", { name: "Settings" });
+      if (size.phone) {
+        const back = list.getByRole("button", { name: "Back to chats" });
+        const heading = list.getByRole("heading", { name: "Settings" });
+        await expect(back).toBeInViewport();
+        const over = (await back.boundingBox())!;
+        expect(over.y + over.height).toBeLessThanOrEqual((await heading.boundingBox())!.y);
+      }
       /** The way back's words, and that it ends above where the title begins. */
       const above = async (label: string, name: string) => {
         const back = settings.getByRole("button", { name: label });
@@ -254,7 +261,7 @@ for (const theme of ["dark", "light"] as const)
   test.describe(`settings frame, its controls ${theme}`, () => {
     test.use(contextFor(WIDE, theme));
 
-    test("#5506: the half in use is lighter than its bar, and a menu and a time stand out from their card", async ({
+    test("#5506: the half in use is lighter than its bar, and menus, times and the reply limit stand out on their cards", async ({
       page,
     }) => {
       const settings = await open(page, theme, "&languages=several");
@@ -278,6 +285,7 @@ for (const theme of ["dark", "light"] as const)
       for (const [name, control] of [
         ["Voice", ".voice-select"],
         ["Notifications", ".quiet-hours-time .input"],
+        ["General", ".turn-limit-field .input"],
       ] as const) {
         await go(name);
         // The times stand there while quiet hours are on.

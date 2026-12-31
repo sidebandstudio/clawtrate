@@ -357,6 +357,19 @@ function closedMail(state: StateView, connectionId: string, botId: string, at: n
     .map((request) => mailChanged(request, request.action!.mail!, "refused", at));
 }
 
+/** The event that closes the card of a draft whose bot lost its access to save one, unanswered. */
+export function draftAccessEnded(request: AgentRequest): NewEvent {
+  const { id: requestId, taskId, turnId, kind, prompt, options, action } = request;
+  return {
+    kind: "request.changed",
+    taskId,
+    payload: {
+      ...{ turnId, requestId, kind, prompt, options, status: "dismissed" },
+      action: { ...action, accessEnded: true },
+    },
+  };
+}
+
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
   // Keep a refusal receipt even when sign-in stopped before there was an account.
   "connection.unavailable": () => unavailable,
@@ -437,6 +450,12 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
           : [];
       },
     );
+    // Google can keep the account connected for reading but take away sending.
+    // Close its waiting cards together with the grants that lose their scope.
+    if (id !== undefined && status === "connected" && !scopes.includes(required.send)) {
+      for (const request of state.waitingMail(id))
+        closed.push(mailChanged(request, request.action!.mail!, "refused", at));
+    }
     return {
       events: [
         {

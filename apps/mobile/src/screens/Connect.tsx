@@ -23,6 +23,7 @@ import {
 import { MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  AccessibilityInfo,
   AppState,
   Image,
   Linking,
@@ -38,7 +39,7 @@ import { BackIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, PhoneSettings, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
 import {
   inspectSetupCode,
@@ -272,14 +273,16 @@ export function ForgetComputer({
   destructive?: boolean;
   disabled?: boolean;
 }) {
-  const { engineSession } = useRuntime();
+  const { drafts, engineSession, openApps } = useRuntime();
   const { scheme } = useTheme();
   const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
   const sheet = useRef({});
   useEffect(() => {
-    const owner = sheet.current;
-    return () => dismissSheet(owner);
-  }, []);
+    return () => {
+      dismissSheet(sheet.current);
+      sheet.current = {};
+    };
+  }, [engineSession]);
   if (!engineSession) return null;
   const forget = async () => {
     setStatus("forgetting");
@@ -291,12 +294,17 @@ export function ForgetComputer({
     }
   };
   const forgetting = status === "forgetting";
-  const confirm = () =>
+  const confirm = async () => {
+    const owner = (sheet.current = {});
+    const [unsent, entries] = await Promise.all([drafts.unsent(), openApps.waitingEntries()]);
+    if (owner !== sheet.current) return;
     showSheet(
-      sheet.current,
+      owner,
       {
         title: (destructive ? M.forgetTitle : E.forgetTitle)(computer),
-        message: destructive ? M.forgetMessage(computer) : E.forgetMessage,
+        message:
+          (destructive ? M.forgetMessage(computer) : E.forgetMessage) +
+          E.forgetTyped(unsent, entries),
         options: [E.forgetChoice, "Cancel"],
         destructiveButtonIndex: 0,
         cancelButtonIndex: 1,
@@ -306,6 +314,7 @@ export function ForgetComputer({
         if (choice === 0) void forget();
       },
     );
+  };
   const action = {
     label: forgetting ? E.forgetting : destructive ? M.forget(computer) : E.forget,
     busy: forgetting,
@@ -393,7 +402,16 @@ export function EngineConnection({
 }
 
 /** The engine ended this phone's session: it is not dialled again until a new code is read. */
-export function SessionEnded({ computer, onScan }: { computer: string; onScan: () => void }) {
+export function SessionEnded({
+  computer,
+  onScan,
+  onAnother,
+}: {
+  computer: string;
+  onScan: () => void;
+  /** With another computer saved: its bots, also while this one's session can't be deleted. */
+  onAnother?: (() => void) | undefined;
+}) {
   return (
     <Column testID="engine-session-ended">
       <Brand />
@@ -414,6 +432,7 @@ export function SessionEnded({ computer, onScan }: { computer: string; onScan: (
         {E.endedWhy}
       </Txt>
       <Button label={C.scan} variant="primary" large onPress={onScan} testID="engine-ended-scan" />
+      {onAnother && <UseAnotherMachine onPress={onAnother} />}
       <ForgetComputer computer={computer} />
     </Column>
   );
@@ -511,7 +530,7 @@ function Field({
   testID: string;
   onSubmit: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   return (
     <TextInput
       testID={testID}
@@ -520,7 +539,6 @@ function Field({
       onChangeText={onChange}
       placeholder={placeholder}
       placeholderTextColor={c["text-faint"]}
-      keyboardAppearance={scheme}
       secureTextEntry={secret}
       autoCapitalize="none"
       autoCorrect={false}
@@ -660,7 +678,7 @@ type CodePage =
       problem?: SetupCodeProblem;
       engineHost?: string;
     }
-  | { name: "review"; url: string; expiresAtMs: number; engine: EngineLink }
+  | { name: "review"; from: SetupCodeSource; url: string; expiresAtMs: number; engine: EngineLink }
   /** With `join` once the engine holds the code until a yes from a device already connected. */
   | { name: "connecting"; join?: JoinWait };
 
@@ -680,6 +698,10 @@ export function SetupCodeEntry({
   );
   const [value, setValue] = useState("");
   const [scanNotice, setScanNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (page.name === "scan" && scanNotice)
+      AccessibilityInfo.announceForAccessibilityWithOptions(scanNotice, { queue: true });
+  }, [page.name, scanNotice]);
   const scanning = useRef(source === "scan");
   const [selection] = useState(setupCodeSelection);
   const mounted = useRef(false);
@@ -711,7 +733,7 @@ export function SetupCodeEntry({
       } else showPage({ name: "paste", problem: found.problem });
     } else if (selection.choose(found.review)) {
       const { url, expiresAtMs, engine } = found.review;
-      showPage({ name: "review", url, expiresAtMs, engine });
+      showPage({ name: "review", from, url, expiresAtMs, engine });
     }
   };
   const scan = ({ count, value }: { count: number; value?: string }) => {
@@ -727,7 +749,7 @@ export function SetupCodeEntry({
     selection.clear();
     setValue("");
     setScanNotice(null);
-    showPage(source === "scan" ? { name: "scan" } : { name: "paste" });
+    showPage({ name: page.name === "review" ? page.from : source });
   };
   const leave = (next: () => void) => {
     scanning.current = false;
@@ -844,6 +866,7 @@ export function SetupCodeEntry({
               {page.note}
             </Txt>
           )}
+          {page.note === C.cameraOff && <PhoneSettings />}
           <Field
             testID="setup-code-field"
             label={C.field}

@@ -114,6 +114,38 @@ describe("#3873: a bot sets and looks for updates of the app it was asked from",
     expect(await ask(set("update_channel", "beta"))).toEqual({ refused: "not-saved" });
   });
 
+  it("#5946: a bot neither retries nor queues a download during or after an unanswered Windows check", async () => {
+    const held = Promise.withResolvers<null>();
+    const read = vi.fn(() => held.promise);
+    const file = { size: fixture.body.length, sha512: fixture.sha512 };
+    server.route(
+      "/stable",
+      json(
+        feedFor(server.origin, "1.1.0", file, {
+          files: { "win-x64": { ...file, url: server.origin + "/files/setup.exe" } },
+        }),
+      ),
+    );
+    server.route("/files/setup.exe", bytes(fixture.body));
+    const { service, update } = await app({
+      platform: "win32",
+      arch: "x64",
+      windowsRegistration: read,
+    });
+    const download = vi.spyOn(service, "download");
+    expect(await update("download")).toEqual({ update: { state: "busy" } });
+    expect(service.get().state.kind).toBe("offered");
+    for (const act of ["check", "download"] as const)
+      expect(await update(act)).toEqual({ update: { state: "busy" } });
+    held.resolve(null);
+    await vi.waitFor(() => expect(service.checkingWindowsInstallation).toBe(false));
+    for (const act of ["check", "download"] as const)
+      expect(await update(act)).toEqual({ update: { state: "failed" } });
+    expect(read).toHaveBeenCalledOnce();
+    expect(download).not.toHaveBeenCalled();
+    expect(feedReads()).toEqual(["/stable"]);
+  });
+
   it("#3873: a check only looks, a download is begun and not waited for, and nothing here ever restarts", async () => {
     const { update, service, launch } = await app();
     expect(await update("check")).toEqual({ update: { state: "offered", version: "1.1.0" } });

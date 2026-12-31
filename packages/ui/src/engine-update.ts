@@ -1,16 +1,20 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type {
-  ClawtrateState,
-  EngineUpdateDetail,
-  EngineUpdateFailure,
-  EngineUpdateSsh,
-  EngineUpdateState,
+import {
+  longRestartLine,
+  notBackLine,
+  type BotHome,
+  type ClawtrateState,
+  type EngineUpdateDetail,
+  type EngineUpdateFailure,
+  type EngineUpdateSsh,
+  type EngineUpdateState,
 } from "@clawtrate/core";
 import {
   ENGINE_REASONS,
   MAKE_ROOM,
+  UPDATE_BOT_WAIT_MINUTES,
   UPDATE_REASONS,
   updateBackSaid,
   updateBusy,
@@ -21,6 +25,7 @@ import {
   updateUnfinished,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
+import { BACKGROUND_WORDS, onBackground } from "./background-engine.ts";
 import { botsElsewhere, hereOf, machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -37,9 +42,14 @@ export const updatedElsewhere = (connection: ClawtrateState["connection"]): stri
 
 /** The restart in the window's own lines: over a chat, and at the foot of the bots' list. */
 export const restartingSaid = (connection: ClawtrateState["connection"]): string => {
+  if (onBackground(connection)) return BACKGROUND_WORDS.restarting;
   const there = updatedElsewhere(connection);
   return there === null ? ENGINE_RESTARTING : restartingOn(there);
 };
+
+/** Of a computer that isn't connected: it restarts on its update, so nothing is to be pressed. */
+export const restarts = ({ engineUpdate }: Pick<BotHome, "engineUpdate">): boolean =>
+  engineUpdate?.phase === "restarting";
 
 /** An update that went through, with the name of the computer it was on (`updatedElsewhere`). */
 export type EngineResult = { to: string; there: string | null };
@@ -137,8 +147,8 @@ const FAILURES: Record<
     retry: true,
   },
   "not-running": {
-    why: () => "The engine hasn't come back after 5 minutes.",
-    there: (on) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
+    why: () => notBackLine("The engine"),
+    there: (on) => notBackLine(`Clawtrate on ${on}`),
     retry: true,
   },
   // The command refuses an engine not installed from a release too.
@@ -156,6 +166,8 @@ const FAILURES: Record<
   },
 };
 
+export const canRetryEngineCheck = (reason: EngineUpdateFailure): boolean => FAILURES[reason].retry;
+
 const whyOf = (reason: EngineUpdateFailure, connection: ClawtrateState["connection"]): string => {
   const { why, there } = FAILURES[reason];
   const say = updatedElsewhere(connection) === null ? why : (there ?? why);
@@ -169,6 +181,32 @@ const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefin
   unfinished: (on) => updateUnfinished(`on ${on}`),
   unexpected: (on) => updateUnexpected(on),
 };
+
+/**
+ * Whether the card has something to press, to wait for, or to say of an update that was asked. A place
+ * that says itself why the engine has to be updated shows no other one.
+ */
+export const updateOffered = (card: EngineCard, update: EngineUpdateState | undefined): boolean =>
+  card.actions.length > 0 ||
+  card.busy === true ||
+  update?.phase === "updated" ||
+  (update?.phase === "failed" && (update.asked === true || update.ssh !== undefined));
+
+/**
+ * Whether such a place leads to Settings › Updates instead: the app itself has to be updated first,
+ * or that page has another way. Not while the engine is still asked, and never for a person who may
+ * not update it.
+ */
+export function updateElsewhere(
+  behind: Behind | null | undefined,
+  state: Parameters<typeof engineCard>[1],
+): boolean {
+  if (!runsComputer(state.connection) || engineCheckDue(behind, state)) return false;
+  const card = engineCard(behind, state);
+  return (
+    state.engineUpdate?.phase !== "checking" && !(card && updateOffered(card, state.engineUpdate))
+  );
+}
 
 /** Trying again goes the way the update went. `stops`: the card names the bots that stops. */
 const tryAgain = (update: { ssh?: EngineUpdateSsh }, stops: boolean): EngineCard["actions"][0] => ({
@@ -184,7 +222,7 @@ const checkFailed = (
   { reason, detail }: Extract<EngineUpdateState, { phase: "failed" }>,
   connection: ClawtrateState["connection"],
 ): EngineCard => {
-  const { retry, otherWays } = FAILURES[reason];
+  const { otherWays } = FAILURES[reason];
   const on = machineName(connection);
   const there = updatedElsewhere(connection);
   const line =
@@ -197,7 +235,9 @@ const checkFailed = (
     title: there ? `Couldn't check for updates on ${there}.` : "Couldn't check for updates.",
     ...(line !== undefined && { line }),
     ...(otherWays && { otherWays: on }),
-    actions: retry ? [{ label: "Try again", send: "check", filled: true }] : [],
+    actions: canRetryEngineCheck(reason)
+      ? [{ label: "Try again", send: "check", filled: true }]
+      : [],
   };
 };
 
@@ -257,8 +297,8 @@ export function workingBots(
 }
 
 /**
- * The card for where the update stands; null while the engine isn't behind and none is under way,
- * and for a person who may not update it.
+ * An engine behind the app, the result of a check, or an update under way.
+ * A person who may not update it sees no card.
  */
 export function engineCard(
   behind: Behind | null | undefined,
@@ -301,7 +341,8 @@ export function engineCard(
         return {
           title: `Updating ${it ?? `the engine on ${on}`}…`,
           line: update.waitsForBots
-            ? "Waiting for the bots to finish before restarting. Updating now stops them."
+            ? `Waiting up to ${UPDATE_BOT_WAIT_MINUTES} minutes for runs to finish. The restart stops any runs still in progress.` +
+              (state.connection.status === "connected" ? " Update now stops them immediately." : "")
             : "Downloading and checking the new version.",
           ...(update.stopsBots && {
             still: it
@@ -316,7 +357,12 @@ export function engineCard(
           busy: true,
         };
       case "restarting":
-        return { title: it ? restartingOn(on) : "Restarting the engine…", actions: [], busy: true };
+        return {
+          title: it ? restartingOn(on) : "Restarting the engine…",
+          ...(update.long && { line: longRestartLine() }),
+          actions: [],
+          busy: true,
+        };
       case "rolled-back":
         return {
           title: it
@@ -377,10 +423,39 @@ export function engineCard(
         };
       }
     }
-  if (!behind) return null;
-  const title = it
-    ? `Clawtrate ${behind.version} on ${on} is older than this app (${behind.app})`
-    : `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  let title: string;
+  if (behind) {
+    title = it
+      ? `Clawtrate ${behind.version} on ${on} is older than this app (${behind.app})`
+      : `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  } else {
+    // A check on the computer's page can find a release newer than the app too.
+    const { connection } = state;
+    if (
+      !connection.engine ||
+      connection.bundledEngine ||
+      connection.status !== "connected" ||
+      connection.saved ||
+      !connection.canManage ||
+      !connection.serverVersion
+    )
+      return null;
+    if (
+      update?.phase === "failed" &&
+      !update.asked &&
+      !update.ssh &&
+      !canRetryEngineCheck(update.reason)
+    )
+      return checkFailed(update, connection);
+    if (
+      update?.phase !== "available" ||
+      update.current !== connection.serverVersion ||
+      !update.newest ||
+      update.newest === update.current
+    )
+      return null;
+    title = `Engine ${update.newest} is available`;
+  }
   // The check is out: nothing is offered until the engine answers it.
   if (update === undefined || unasked(update) || update.phase === "checking")
     return { title, actions: [] };
@@ -397,7 +472,9 @@ export function engineCard(
       title: `${update.to} is installed. ${it ?? "The engine"} starts on it the next time it restarts.`,
       actions: [],
     };
-  const line = stops ?? `Updating restarts ${it ?? `the engine on ${on}`} for about a minute.`;
+  const line =
+    stops ??
+    `Updating restarts ${it ?? `the engine on ${on}`}. This usually takes about a minute. With a long chat history it can take longer.`;
   const press = it ? `Update ${it}` : "Update engine";
   if (overSsh)
     return {

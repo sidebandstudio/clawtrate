@@ -11,9 +11,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { filledUpdate, shownUpdateAction, Updates, showUpdateFooter } from "../src/Updates.tsx";
+import { UpdateButton } from "../src/TitleBar.tsx";
+import { updateEntry } from "../src/update-entry.ts";
 import { versionLabel } from "../src/version-label.ts";
 import {
   attemptLine,
+  chatStillSending,
   cleanupLine,
   inspectionFailureDetails,
   inspectionFailureLine,
@@ -44,10 +47,26 @@ const withBridge = (children: ReturnType<typeof createElement>) =>
     } as unknown as ClawtrateBridge,
     children,
   });
+const idleReading = {
+  localChoice: null,
+  computer: { name: "this Mac", own: true },
+  working: false,
+  message: null,
+  retryRead: async () => {},
+  chooseTrack: async () => {},
+  check: async () => {},
+  restart: async () => {},
+  download: async () => {},
+  setBackgroundDownload: async () => {},
+  setIdleInstall: async () => {},
+  moveToApplications: async () => {},
+};
+
 function render(
   state: DesktopUpdateState,
   extra: Partial<DesktopUpdateSnapshot> = {},
   pending: UpdateTrack | null = null,
+  onOpenSending: (() => void) | null = null,
 ) {
   const s = { ...snapshot, ...extra, state };
   const html = renderToStaticMarkup(
@@ -55,18 +74,8 @@ function render(
       createElement(Updates, {
         pending: pending ?? s.pendingTrack,
         snapshot: s,
-        localChoice: null,
-        computer: { name: "this Mac", own: true },
-        working: false,
-        message: null,
-        retryRead: async () => {},
-        chooseTrack: async () => {},
-        check: async () => {},
-        restart: async () => {},
-        download: async () => {},
-        setBackgroundDownload: async () => {},
-        setIdleInstall: async () => {},
-        moveToApplications: async () => {},
+        ...idleReading,
+        onOpenSending,
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -314,12 +323,89 @@ it.each(restartFailures)("F-231: explains the installer refusal %s", (reason, li
   expect(failed.footer).toBe(true);
   if (reason === "attempt-not-saved" || reason === "installer-failed") return;
   const unavailable = render(verified, { install: { kind: "unavailable-in-this-build", reason } });
-  expect(unavailable.actions).toEqual(reason === "artifact-changed" ? ["Check for updates"] : []);
+  expect(unavailable.actions).toEqual(
+    reason === "artifact-changed" || reason === "inspection-failed" ? ["Check for updates"] : [],
+  );
   expect(unavailable.html).toContain(line);
   const spoken = unavailable.html.match(/role="status">([^<]*)</)?.[1];
   expect(spoken?.split(line)).toHaveLength(2);
 });
-it("#309: only a copy refused for a quote in its folder says to run the new installer by hand", () => {
+it("#5946: an all-users Windows copy opens Updates with the installer page instead of Download or Restart", () => {
+  const install = { kind: "unavailable-in-this-build", reason: "windows-all-users" } as const;
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  for (const state of [snapshot.state, offered, verified]) {
+    const { actions, html } = render(state, { install, backgroundDownload: true });
+    expect(html).toContain("Installed for everyone on this PC");
+    expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+    expect(html).toContain(
+      'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
+    );
+    expect(html).not.toMatch(/background-download|Restart to Update|Ready to install/);
+    expect(actions).not.toContain("Download");
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  }
+  const shared = { ...snapshot, state: offered, install };
+  expect(updateEntry(shared)?.press).toBe("updates");
+  expect(filledUpdate(shownUpdateAction(shared, null))).toBe("app");
+  const current = render({ kind: "nothing-newer" }, { install });
+  expect(current.html).toContain("Open download page");
+  expect(current.html).not.toContain('data-variant="primary"');
+  expect(current.actions).toEqual(["Check for updates"]);
+  const personal = render(offered);
+  expect(personal.actions).toEqual(["Download"]);
+  expect(personal.html).not.toContain("Open download page");
+});
+const failedRegistration = {
+  kind: "unavailable-in-this-build",
+  reason: "windows-registration-failed",
+} as const;
+it("#5946: a failed Windows check with an update offers both a retry and the installer", () => {
+  const state = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  const { actions, html } = render(state, { install: failedRegistration });
+  expect(actions).toEqual(["Try again"]);
+  expect(html).not.toContain("update-source-fact");
+  expect(html).toContain(
+    "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet.",
+  );
+  expect(html).toContain("Install the update yourself");
+  expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+  expect(html).toContain(
+    'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
+  );
+  expect(html).not.toMatch(/Installed for everyone|Restart to Update/);
+  expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+    "Open download page",
+  );
+});
+it("#5946: a failed Windows check without a known update offers a retry alone", () => {
+  for (const state of [
+    snapshot.state,
+    { kind: "nothing-newer" },
+    { kind: "failed", stage: "check", reason: "unreachable" },
+  ] as const) {
+    const { actions, html } = render(state, { install: failedRegistration });
+    expect(actions).toEqual(["Try again"]);
+    expect(html).toContain("Clawtrate couldn't check how it's installed on this PC.");
+    expect(html).not.toMatch(
+      /can't download the update yet|Installed for everyone|Install the update yourself|Open download page/,
+    );
+    expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+      "Try again",
+    );
+  }
+});
+it("#309: a copy refused for a quote in its folder says to run the new installer by hand", () => {
   const steps =
     "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.";
   const failed = render({
@@ -500,6 +586,18 @@ const failure = {
   durationMs: 84,
   system: "macOS 27.2.1",
 } as const;
+it("#1903: Updates reports the download and the unfinished check when inspection fails", () => {
+  for (const details of [{ failure }, {}]) {
+    const { html } = render(verified, {
+      install: { kind: "unavailable-in-this-build", reason: "inspection-failed", ...details },
+    });
+    expect(firstRow(html)).toContain("Clawtrate 1.1.0 was downloaded.");
+    expect(html).toContain(
+      `role="status">Clawtrate 1.1.0 was downloaded. Couldn't finish checking the downloaded update.`,
+    );
+    expect(html).not.toContain("downloaded and checked");
+  }
+});
 it("F-231: a failed inspection says where it stopped, under the message it explains", () => {
   const install = {
     kind: "unavailable-in-this-build",
@@ -513,7 +611,7 @@ it("F-231: a failed inspection says where it stopped, under the message it expla
   );
   expect(message).toBeGreaterThan(-1);
   expect(reason).toBeGreaterThan(message);
-  expect(shown.actions).toEqual(["Copy details"]);
+  expect(shown.actions).toEqual(["Copy details", "Check for updates"]);
   const failed = render(
     { kind: "handoff-failed", version: "1.1.0", reason: "inspection-failed", failure },
     { install },
@@ -526,7 +624,7 @@ it("F-231: a failed inspection says where it stopped, under the message it expla
   const bare = render(verified, {
     install: { kind: "unavailable-in-this-build", reason: "inspection-failed" },
   });
-  expect(bare.actions).toEqual([]);
+  expect(bare.actions).toEqual(["Check for updates"]);
   expect(bare.html).not.toContain("update checker");
 });
 it.each([
@@ -594,15 +692,15 @@ it("F-231: says when the check left a copy it couldn't remove, and that it tries
 it.each([
   [
     { quit: "not-finished" },
-    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update, and macOS installs it only after the app quits. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update. The installer waits for the app to quit. Check for updates to try again.",
   ],
   [
     { quit: "finished", quitMs: 23_400 },
-    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit for the update after 23 s, but macOS didn't install it. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit for the update after 23 s. Check for updates to try again.",
   ],
   [
     { quit: "finished" },
-    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit, but macOS didn't install the update. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. The app finished quitting. Check for updates to try again.",
   ],
   [{}, "Clawtrate 1.0.0 is running, not 1.1.0. Check for updates to try again."],
 ] as const)(
@@ -830,6 +928,55 @@ it("F-231: offers background downloads only where Download itself is offered", (
     ).not.toContain(label);
 });
 
+it("#5864: an update that installs by itself says that it waits for a message, with a way to its chat", () => {
+  const state = { kind: "verified", version: "1.1.0", size: 9, offerId: "o" } as const;
+  const install = { kind: "restart-available", offerId: "o" } as const;
+  const waits = { install, backgroundDownload: true, idleInstall: true } as const;
+  const line = "Waiting for a message that hasn't been sent yet.";
+  const byItself = { ...waits, installsByItself: true } as const;
+  const shown = render(state, byItself, null, () => {});
+  expect(shown.html).toContain(line);
+  expect(shown.actions).toEqual(expect.arrayContaining(["Restart to Update", "Open chat"]));
+  // With none on its way, or an update left for Restart to Update, nothing waits for one.
+  expect(render(state, byItself).html).not.toContain(line);
+  expect(render(state, waits, null, () => {}).html).not.toContain(line);
+});
+
+it("#8342: the idle install switch names the screen saver as well as a locked screen", () => {
+  const { html } = render(
+    { kind: "nothing-newer" },
+    { backgroundDownload: true, idleInstall: true },
+  );
+  expect(html).toContain("the screen is locked or the screen saver is on");
+  expect(html).toContain("no bot on this Mac");
+});
+
+it("#7455: where an install asks for a password, the switch says that the update waits for the person", () => {
+  const on = { backgroundDownload: true, idleInstall: true } as const;
+  const waits = "an update needs an administrator's password";
+  const idle = "Only when the screen is locked";
+  const asks = render({ kind: "nothing-newer" }, { ...on, asksPassword: true }).html;
+  expect([asks.includes(waits), asks.includes(idle)]).toEqual([true, false]);
+  const free = render({ kind: "nothing-newer" }, on).html;
+  expect([free.includes(waits), free.includes(idle)]).toEqual([false, true]);
+});
+
+it("#5864: the chat an update waits for is the one with a message still on its way", () => {
+  const at = (...outbox: object[]) =>
+    chatStillSending({
+      connection: { ...initialState.connection, engine: true },
+      bots: [{ id: "ada" }, { id: "otto" }],
+      tasksByBot: { ada: [{ key: "t1" }], otto: [{ key: "t2" }] },
+      transcripts: { t1: { outbox: [] }, t2: { outbox } },
+    } as never);
+  expect(at({ status: "sending", onItsWay: true })).toEqual({ botId: "otto", key: "t2" });
+  expect(at()).toBeNull();
+  // The engine has these already.
+  expect(
+    at({ status: "queued" }, { status: "sending", onItsWay: true, unanswered: true }),
+  ).toBeNull();
+});
+
 it("Settings › Updates as cards: one card, this build and its action first; Credits and licenses are in Advanced (#3888)", () => {
   const html = renderToStaticMarkup(
     withBridge(
@@ -975,4 +1122,46 @@ it("one filled button on the page: Restart to Update, else Download, else Update
     filled(render({ kind: "verified", offerId: "o", version: "1.1.0", size: 100 }, available).html),
   ).toEqual(["Restart to Update"]);
   expect(filled(render({ kind: "not-checked" }).html)).toEqual([]);
+});
+
+it("#6836: the panel shows three changes and counts only the remaining changes across upcoming builds", () => {
+  const tip =
+    "If it says “Couldn't install”: quit Clawtrate, drag it to Applications and open it again";
+  for (const count of [3, 4, 27]) {
+    for (const prefix of [[], [tip]]) {
+      const items = Array.from({ length: count }, (_, i) => `Change ${i + 1}`);
+      const html = renderToStaticMarkup(
+        withBridge(
+          createElement(UpdateButton, {
+            reading: {
+              ...idleReading,
+              pending: null,
+              snapshot: {
+                ...snapshot,
+                state: { kind: "verified", version: "1.2.0", size: 100, offerId: "A" },
+                install: { kind: "restart-available", offerId: "A" },
+                whatsNew: {
+                  coming: [
+                    { version: "1.2.0", items: [...prefix, ...items.slice(0, 2)] },
+                    { version: "1.1.0", items: [...prefix, ...items.slice(2)] },
+                  ],
+                  running: ["Old change"],
+                },
+              },
+            },
+            waitingMessages: "",
+            onOpenUpdates: () => {},
+          }),
+        ),
+      ).replaceAll("&#x27;", "'");
+      expect([...html.matchAll(/<li>(.*?)<\/li>/g)].map((match) => match[1])).toEqual([
+        ...prefix,
+        ...items.slice(0, 3),
+      ]);
+      expect(html).toContain('data-variant="primary"');
+      expect(html).toContain(">Restart</button>");
+      if (count === 3) expect(html).not.toContain("more change");
+      else expect(html).toContain(`>${count - 3} more change${count === 4 ? "" : "s"}</button>`);
+    }
+  }
 });

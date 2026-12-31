@@ -6,6 +6,7 @@ export type ChatMenuRow = {
     | "details"
     | "home"
     | "back"
+    | `app-${string}`
     | `visit:${string}`
     | `bot:${string}`
     | `task:${string}`

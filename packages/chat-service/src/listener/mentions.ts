@@ -17,12 +17,13 @@ import {
 import { randomToken } from "../crypto.ts";
 import { cardText, discordTime, PRIVATE, toDiscordText } from "../discord.ts";
 import { cardId, isOver, outcome, pressOf, SAID, wait, type Link } from "../installation-room.ts";
-import { KEEP_MS, MINUTE } from "../room.ts";
+import { HOLD_MS, KEEP_MS, MINUTE } from "../room.ts";
 import type { Delivered, Parts, RoomHost } from "../room.ts";
 import { record, stableId, type CallAnswer } from "../slack.ts";
 import { failedLine, LINES } from "../words.ts";
 import {
   CONTENT_MAX,
+  madeAt,
   snowflake,
   type Button,
   type Deleted,
@@ -73,10 +74,10 @@ interface Card extends Posted {
   /** Its line says that there is no answer. One that is posted from Clawtrate still takes it away. */
   over?: boolean;
 }
-/** The last of a line: it goes, or says that the computer can't be reached, or that no answer comes. */
+/** The last of a line: it goes, or says why the computer didn't answer, or that no answer comes. */
 interface Last {
   remove?: true;
-  away?: true;
+  away?: true | "outdated";
 }
 /** A line that still has to have its last. */
 interface Untold extends Posted, Last {
@@ -127,8 +128,6 @@ const lane = (linkId: string, thread: string) => `${linkId} ${thread}`;
 const untoldKey = (one: Posted) => `untold:${one.message ?? one.asked?.nonce}`;
 /** Discord writes the person's name there. No post of the app's notifies anyone. */
 const named = (user: string) => `<@${user}>`;
-/** Discord's ids say when each was made. */
-const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
 /** What Discord's clock and this one may be apart. */
 const APART_MS = 5_000;
 /** Whether a message is older than this link, so that a card on it belongs to one before. */
@@ -206,6 +205,11 @@ export class Mentions {
     // A thread Discord opens under a message has that message's id.
     const thread = server === null || inThread ? channel : id;
     const bot = link.face.name;
+    // It was too long on its way. What else runs there keeps its line.
+    if (madeAt(id) + HOLD_MS <= this.#now()) {
+      const content = LINES.serverCouldnt();
+      return void (await this.#call({ call: "post", channel, content, hourly: user }));
+    }
     // Nothing is opened or written for it, and more of them get no other line for an hour.
     if (!this.#room.events(linkId)) {
       const content = server === null ? LINES.busy(bot) : LINES.serverCouldnt();
@@ -283,11 +287,11 @@ export class Mentions {
     if (result === "waiting") return this.#newLine(link, thread, "waiting");
     const key = lineKey(linkId, thread);
     const line = this.#kept.get<Line>(key);
-    if ((result !== "away" && result !== "silent") || !line)
+    if ((result !== "away" && result !== "silent" && result !== "outdated") || !line)
       return this.#say(linkId, thread, this.#no(link, result));
     // In its place, and until it gets there: the listener may be away too.
     this.#kept.delete(key);
-    await this.#lastly(line, { away: true });
+    await this.#lastly(line, { away: result === "outdated" ? result : true });
   }
   /** In a server, "see why in Clawtrate" is only for what the engine surely answered itself. */
   #no({ audience, face, senderId }: Link, result: keyof typeof SAID): string {
@@ -356,8 +360,7 @@ export class Mentions {
     }
     const link = linkOf((one) => one.linkId === card.linkId);
     if (!link) return "ended";
-    // Its line already says that there was no answer. The answer itself is still in Clawtrate.
-    if (card.over && press !== "dont") return "over";
+    // One whose line says that there was no answer too: only the engine knows whether it still waits.
     const message = record(action.message)?.id;
     const heeded = () => {
       if (press === "see") {
@@ -479,7 +482,7 @@ export class Mentions {
     const before = this.#kept.get<Untold>(key);
     const at = { channel: thread, message };
     const link = away && this.#room.links().find((link) => link.linkId === linkId);
-    const content = link ? this.#no(link, "away") : LINES.noAnswer();
+    const content = link ? this.#no(link, away === true ? "away" : away!) : LINES.noAnswer();
     const answer = await this.#call(
       remove ? { call: "remove", ...at } : { call: "edit", ...at, content },
     );

@@ -32,15 +32,15 @@
   - 'button "See what''s different: Marlow"': See what's different
   - group "On these bots":
     - heading "On these bots" [level=4]
-    - text: Juniper
+    - text: Juniper research
     - switch "Juniper" [checked]
     - text: Marlow Follows its own changes.
     - switch "Marlow" [checked]
-    - text: Otto
+    - text: Otto home server operations
     - switch "Otto"
     - text: Pip Has its own trip-costs.
     - switch "Pip"
-    - text: Quartermaster of the Family Calendar and Errands
+    - text: Quartermaster of the Family Calendar and Errands household logistics
     - switch "Quartermaster of the Family Calendar and Errands"
     - paragraph: A change here reaches Juniper.
   - group "What it says":
@@ -51,7 +51,7 @@
       - text: Adds up what a trip cost, from its receipts
     - text: Instructions
     - textbox "Instructions": Read every receipt.
-    - paragraph: Juniper follows this from its next run. Marlow keeps its own.
+    - paragraph: Juniper follows this from the next run that starts on its own. Marlow keeps its own.
     - button "Cancel"
     - button "Save"
   - status

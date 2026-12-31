@@ -3,12 +3,25 @@
 // named), the bound it is collected to, cell text that is only ever text, and that the passage
 // stays with the task, the gateway and the session it was made in. The table is made up.
 
-import { MAX_QUOTE_CHARS, quotedMessage, splitQuotes, type Quote } from "@clawtrate/core";
+import {
+  MAX_QUOTE_CHARS,
+  quoteCell,
+  quotedMessage,
+  splitQuotes,
+  type Quote,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { composedText, quotesRefusal } from "../src/Composer.tsx";
-import { addQuote, bindQuotes, quotesAt, takeQuotes, type QuotePlace } from "../src/quotes.ts";
+import {
+  addQuote,
+  bindQuotes,
+  quotesAt,
+  recalled,
+  takeQuotes,
+  type QuotePlace,
+} from "../src/quotes.ts";
 import { QuoteChips, QuotedText } from "../src/SentQuotes.tsx";
 import { cellsQuote } from "../src/work/cells-quote.ts";
 import type { CellRange } from "../src/work/table-copy.ts";
@@ -75,6 +88,88 @@ describe("a passage of a table's cells", () => {
     expect(splitQuotes(sent).quotes).toEqual([quote]);
   });
 
+  it("#1593: keeps blank columns and rows when a passage is sent and reopened", () => {
+    const quote = cellsQuote({
+      title: LOG,
+      head: ["", ""],
+      rows: [
+        ["1", ""],
+        ["", ""],
+      ],
+      range: range(0, 0, 1, 1),
+      ...asShown,
+    })!;
+    expect(quote.text).toBe("\t\n1\t\n\t");
+    expect(quote.cut).toBe(false);
+    const sent = composedText([], [quote], "");
+    expect(sent).toBe(`> Quoting "${LOG}", rows 2–3:\n> \t\n> 1\t\n> \t`);
+    expect(recalled(sent)).toEqual({ words: "", quotes: [quote] });
+  });
+
+  it("#1593: counts spaces and blank rows at the cut and keeps a whole character", () => {
+    const selected = (cell: string, last = "", heading = "A") =>
+      cellsQuote({
+        title: LOG,
+        head: [heading],
+        rows: [[cell], [last]],
+        range: range(0, 0, 1, 0),
+        ...asShown,
+      });
+    const spaces = " ".repeat(MAX_QUOTE_CHARS - 3);
+    expect(selected(spaces)).toMatchObject({ text: `A\n${spaces}\n`, cut: false });
+    expect(selected(" ", "", "")).toBeNull();
+    expect(selected(`${" ".repeat(MAX_QUOTE_CHARS - 1)}x`, "", "")).toBeNull();
+    expect(selected("", "", `e${"\u0301".repeat(MAX_QUOTE_CHARS)}`)).toBeNull();
+    expect(selected(`${spaces}e\u0301`)).toMatchObject({ text: `A\n${spaces}`, cut: true });
+    const quote = selected(" ".repeat(MAX_QUOTE_CHARS), "after")!;
+    expect(quote).toMatchObject({ text: `A\n${spaces} `, cut: true });
+    const sent = composedText([], [quote], "Why?");
+    expect(sent).toContain("cut to its first 1,000 characters:");
+    expect(splitQuotes(sent).quotes).toEqual([quote]);
+  });
+
+  it("#1593: one large cell stops at the remaining space plus a whole code point", () => {
+    const tail = "x".repeat(100_000);
+    expect(quoteCell("a\r\n\tb\u0007💡" + tail, 3)).toBe("a b💡");
+    const prefix = "x".repeat(MAX_QUOTE_CHARS - 5);
+    const select = (value: string) =>
+      cellsQuote({
+        title: LOG,
+        head: ["A", "B"],
+        rows: [[value, ""]],
+        range: range(0, 0, 0, 1),
+        ...asShown,
+      });
+    expect(select(prefix)).toMatchObject({ text: "A\tB\n" + prefix + "\t", cut: false });
+    expect(select(prefix + "e\u0301" + tail)).toMatchObject({ text: "A\tB\n" + prefix, cut: true });
+    expect(select(prefix + "\t\r\n" + tail)).toMatchObject({
+      text: "A\tB\n" + prefix + " ",
+      cut: true,
+    });
+  });
+
+  it("#1593: stops reading a wide row at the first cell that overflows the passage", () => {
+    let read = 0;
+    const row = Array.from({ length: 50 }, () => "x".repeat(32_767));
+    const cells = new Proxy(row, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) read += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const quote = cellsQuote({
+      title: "trail-log.xlsx",
+      sheet: "Week 2",
+      head: row.map(() => "H"),
+      rows: [cells],
+      range: range(0, 0, 0, 49),
+      ...asShown,
+    })!;
+    expect(read).toBe(1);
+    expect(quote.text).toHaveLength(MAX_QUOTE_CHARS);
+    expect(quote.cut).toBe(true);
+  });
+
   it("keeps each row on one line: a cell's line breaks and tabs are spaces", () => {
     const rows = [["1", "Lake\nloop", "12", "Clear\tand\r\ncold"]];
     expect(
@@ -139,6 +234,26 @@ describe("a passage of a table's cells", () => {
       `<b>trail-log.xlsx</b><span title="sheet Week 2, 3 rows">sheet Week 2, 3 rows</span>`,
     );
     expect(splitQuotes(quotedMessage([quote], "")).quotes).toEqual([quote]);
+  });
+
+  it("#1593: the chip, Remove and sent quote name the same sheet, including commas and breaks", () => {
+    for (const sheet of ["Jan, Feb", "Jan Feb", ",", "Jan\nFeb", "\\n", "Jan， Feb"]) {
+      const quote = cellsQuote({
+        title: "book.xlsx",
+        sheet,
+        head: HEAD,
+        rows: ROWS,
+        range: range(0, 0, 0, 0),
+        ...asShown,
+      })!;
+      const place = "sheet " + sheet.replace("\n", "↵") + ", 1 row";
+      expect(chip(quote)).toContain(">" + place + "</span>");
+      expect(chip(quote)).toContain("Remove the quote of " + place + " from book.xlsx");
+      const text = composedText([], [quote], "Why?");
+      expect(recalled(text).quotes).toEqual([quote]);
+      const html = renderToStaticMarkup(createElement(QuotedText, { text, words: (rest) => rest }));
+      expect(html).toContain("book.xlsx · " + place);
+    }
   });
 
   it("collects no more than one passage carries, and is cut with the sentence that says so", () => {

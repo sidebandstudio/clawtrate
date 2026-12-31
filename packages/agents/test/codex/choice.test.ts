@@ -374,7 +374,7 @@ describe("Codex's models, as a look reports them", () => {
     ["1.0.0", false],
   ])("#5741: Codex %s, too old for a bot that asks before changes: %s", async (version, old) => {
     const userAgent = `Clawtrate/${version} (Mac OS 15.6.0; arm64)`;
-    const needs = old ? { needs: "asks", tooOld: version } : {};
+    const needs = old ? { version, needs: "asks", tooOld: version } : { version };
     const usable = { found: true, signedIn: true, plan: "plus" };
     expect(await look(standIn({ userAgent }).adapter)).toEqual({ ...usable, ...needs });
     const signedOut = { account: null, requiresOpenaiAuth: true };
@@ -385,7 +385,7 @@ describe("Codex's models, as a look reports them", () => {
   });
 
   it("#5741: a Codex that names no version is not called too old", async () => {
-    for (const userAgent of ["Codex", undefined])
+    for (const userAgent of ["Codex", "Codex/0.bad", undefined])
       expect(
         await look(standIn({ ...(userAgent !== undefined && { userAgent }) }).adapter),
       ).toEqual({ found: true, signedIn: true, plan: "plus" });

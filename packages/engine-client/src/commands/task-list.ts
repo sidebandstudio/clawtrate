@@ -8,6 +8,7 @@ import {
   taskLabel,
   type ArchivedTask,
   type ArchivedTogether,
+  type BridgeResultByType,
   type ChatServiceName,
   type GatewayStamp,
   type MessageHit,
@@ -18,7 +19,7 @@ import {
 } from "@clawtrate/core";
 import type { Payload, Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED, type Committed } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { randomHex } from "../start-recovery.ts";
@@ -105,6 +106,7 @@ type Hit = {
   role: string;
   checkInId?: string;
   fromBot?: string;
+  teamAnswerIn?: string | null;
   from?: PersonShown;
   via?: ChatServiceName;
   writerUnknown?: true;
@@ -130,13 +132,18 @@ function archived(task: Task): ArchivedTask {
     updatedAt: task.updatedAt,
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
+    ...(task.cantWrite === true && { cantWrite: true as const }),
   };
 }
 
 export const TASK_LIST_COMMANDS = {
   async renameTask(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
+    await client.command("task.rename", {
+      taskId: command.key,
+      title: taskLabel(command.label),
+      ...(command.seen !== undefined && { seen: command.seen }),
+    });
   },
   // The engine sends the shell of its commit before this answer, unless an earlier one is still on
   // its way: a new name is listed by now, or by the shell after that one.
@@ -149,17 +156,74 @@ export const TASK_LIST_COMMANDS = {
     const reason = known ? (answer.reason as keyof typeof REGENERATE_FAILED) : "noModel";
     return { status: "failed", reason: REGENERATE_FAILED[reason] };
   },
+  async dismissSuggestions(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("task.suggestions.dismiss", {
+      taskId: command.key,
+      messageId: command.messageId,
+    });
+  },
   async pinTask(command, { client }) {
     heldTo(client, command.stamp);
     await client.command("task.pin", { taskId: command.key, pinned: command.pinned });
   },
   async markTask(command, { client }) {
     if (command.opened) {
-      // The read of opening a task: only while this connection writes, and only of an unread one.
-      if (!client.state.connection.canOperate || listed(client, command.key)?.unread !== true)
-        return;
-    } else heldTo(client, command.stamp);
-    await client.command("task.mark", { taskId: command.key, unread: command.unread });
+      // Another device may have marked it unread since the viewer opened it.
+      if (!client.state.connection.canOperate) return;
+      const task = listed(client, command.key);
+      if (!task?.unread || (task.unreadMarker ?? undefined) !== command.unreadMarker) return;
+      // A reply can arrive after this device leaves. Never replay the old read on reconnect.
+      await client.commandOnce(
+        "task.mark",
+        {
+          taskId: command.key,
+          unread: command.unread,
+          ifMarkedAt: command.unreadMarker ?? null,
+          readThrough: command.readThrough ?? task.readThrough,
+        },
+        `read:${randomHex()}`,
+      );
+      return;
+    }
+    heldTo(client, command.stamp);
+    // Sent again after a reconnect, it reads only what the person had seen.
+    const seen = command.unread ? undefined : listed(client, command.key);
+    await client.command("task.mark", {
+      taskId: command.key,
+      unread: command.unread,
+      ...(seen && { ifMarkedAt: seen.unreadMarker ?? null, readThrough: seen.readThrough }),
+    });
+  },
+  async waitingToSettle({ key, stamp }, { client }) {
+    heldTo(client, stamp);
+    const waiting = await client.read("task.waiting", { taskId: key }).catch((error: unknown) => {
+      if (!(error instanceof NotAvailable)) throw error;
+      // An older engine still includes every queued turn in the open chat, even one whose
+      // message is off the page. Without the record or that message we cannot rule a loss out.
+      heldTo(client, stamp);
+      const record = client.record(key);
+      if (!record?.task || !client.sendsNow()) throw new ActiveRunError();
+      for (const turn of record.turns) {
+        if (turn.status !== "queued" || turn.retryOf !== undefined) continue;
+        const message = record.messages.find((each) => each.id === turn.messageId);
+        if (
+          !message ||
+          (message.role === "person" &&
+            !message.fromBot &&
+            !message.checkInId &&
+            !message.answers &&
+            !message.via &&
+            !message.broughtOver &&
+            !record.task.cantWrite &&
+            (!message.from || message.from.you || message.from.unknown))
+        )
+          throw new ActiveRunError();
+      }
+      return { count: 0, last: null, older: true };
+    });
+    heldTo(client, stamp);
+    return waiting as BridgeResultByType["waitingToSettle"];
   },
   async archiveTask(command, { client }) {
     heldTo(client, command.stamp);
@@ -211,17 +275,80 @@ export const TASK_LIST_COMMANDS = {
       }
     return restored;
   },
+  async readTaskDelete({ stamp }, { client }) {
+    heldTo(client, stamp);
+    return { seen: client.seen() };
+  },
   async deleteTask(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("task.delete", { taskId: command.key });
+    // An engine from before `seen` ignores it and deletes.
+    const { key: taskId, seen, reviewedApps, reviewedAppIds } = command;
+    await client.command("task.delete", {
+      taskId,
+      ...(seen !== undefined && { seen }),
+      ...(reviewedApps !== undefined && {
+        reviewedApps,
+        ...(reviewedAppIds && { reviewedAppIds }),
+      }),
+    });
   },
-  async listArchived({ botId, after }, { client }) {
-    const { tasks, next } = (await client.read("tasks.archived", {
+  async missingTasks({ keys, stamp }, { client }) {
+    heldToHello(client, stamp);
+    const asked = client.readNow("tasks.missing", { taskIds: keys });
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { missing } = (await asked) as { missing: unknown };
+    heldToHello(client, stamp);
+    return Array.isArray(missing) ? keys.filter((key) => missing.includes(key)) : [];
+  },
+  async listArchived({ botId, after, stamp }, { client }) {
+    const payload = {
       botId,
       limit: MAX_ARCHIVED_LISTED,
       ...(after && { after: { at: after.archivedAt, id: after.key } }),
-    })) as { tasks: Task[]; next: unknown };
+    };
+    if (stamp) heldToHello(client, stamp);
+    const asked = stamp
+      ? client.readNow("tasks.archived", payload)
+      : client.read("tasks.archived", payload);
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { tasks, next } = (await asked) as { tasks: Task[]; next: unknown };
+    if (stamp) heldToHello(client, stamp);
     return { tasks: tasks.map(archived), more: next !== null };
+  },
+
+  async saveAnswer(command, { client }) {
+    const { stamp, messageId } = command;
+    heldToHello(client, stamp);
+    await client.call("message.save", {
+      messageId,
+      saved: command.saved,
+      ...(!command.saved && { saveId: command.saveId }),
+    });
+    heldToHello(client, stamp);
+  },
+
+  async readSavedAnswers({ stamp, messageId, after, offset }, { client }) {
+    heldToHello(client, stamp);
+    const once = client.readNow("messages.saved", { messageId, after, offset, limit: 20 });
+    if (once === null) throw new Error(NOT_CONNECTED);
+    const { answers, next } = (await once) as BridgeResultByType["readSavedAnswers"];
+    heldToHello(client, stamp);
+    return {
+      answers: answers.map((answer) => ({
+        ...answer,
+        ...(answer.title !== undefined && {
+          title: titleOf(client.hideOwnExcerpt(answer.title)),
+        }),
+        ...(answer.archivedTitle !== undefined && {
+          archivedTitle: titleOf(client.hideOwnExcerpt(answer.archivedTitle)),
+        }),
+        text:
+          offset || answer.nextOffset
+            ? client.hideOwnExcerpt(answer.text)
+            : client.hideOwn(answer.text),
+      })),
+      next,
+    };
   },
 
   /**
@@ -253,16 +380,21 @@ export const TASK_LIST_COMMANDS = {
     const bots = new Set(client.state.bots.map((bot) => bot.id));
     if (command.settled && command.botId === null && command.after === undefined) {
       const named = await read(
-        { text: command.query, limit: MAX_ARCHIVED_LISTED },
+        {
+          text: command.query,
+          limit: MAX_ARCHIVED_LISTED,
+          ...(command.settledAfter && { after: command.settledAfter }),
+        },
         "tasks.archived",
       ).catch((error: unknown) => {
         // An older engine looks for none by name.
-        if (error instanceof EngineRefusal) return { tasks: [] };
+        if (!command.settledAfter && error instanceof EngineRefusal) return { tasks: [] };
         throw error;
       });
-      found.settled = (named as { tasks: Task[] }).tasks
-        .filter((task) => bots.has(task.botId))
-        .map(archived);
+      const { tasks, next } = named as { tasks: Task[]; next?: SearchedTo | null };
+      found.settled = tasks.filter((task) => bots.has(task.botId)).map(archived);
+      if (next) found.settledNext = next;
+      if (command.settledAfter) return found;
     }
     // The list holds every task that is not archived: a hit in any other is left out and counted,
     // but for one the engine says is archived when those are asked for too.
@@ -297,6 +429,7 @@ export const TASK_LIST_COMMANDS = {
           role,
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
+          ...(hit.teamAnswerIn !== undefined && { teamAnswerIn: hit.teamAnswerIn }),
           ...(hit.from && { from: personOf(hit.from) }),
           ...viaOf(hit),
           ...(hit.writerUnknown === true && { writerUnknown: true as const }),

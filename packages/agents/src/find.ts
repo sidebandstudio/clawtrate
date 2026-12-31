@@ -32,6 +32,21 @@ export class CantAskEveryTimeError extends Error {
   override readonly name = "CantAskEveryTimeError";
 }
 
+/**
+ * On this system the agent offers no session that asks before changes yet (`AcpAgent.asksNotOn`):
+ * one asked for isn't opened, and nothing is started.
+ */
+export class AsksNotYetError extends Error {
+  override readonly name = "AsksNotYetError";
+  /** The computer it works on doesn't let a bot have full access either. */
+  readonly fullNotAllowed: boolean;
+
+  constructor(line: string, fullNotAllowed = false) {
+    super(line);
+    this.fullNotAllowed = fullNotAllowed;
+  }
+}
+
 /** How a program doesn't run by the rules of asking first (`TurnFailure`). */
 export const RULES_NOT_TAKEN = ["rulesNotTaken", "rulesOverruled"] as const;
 
@@ -72,6 +87,26 @@ export class ProgramNeedsError extends Error {
   constructor(line: string, needs: ProgramNeeds) {
     super(line);
     this.needs = needs;
+  }
+}
+
+/**
+ * What `look` gives, or `signal`'s reason as soon as it aborts, and before `look` begins when it
+ * already has. A file read that never answers can't be ended: nobody waits for it any more.
+ */
+export async function untilStopped<T>(
+  signal: AbortSignal | undefined,
+  look: () => Promise<T>,
+): Promise<T> {
+  if (signal === undefined) return look();
+  signal.throwIfAborted();
+  const stopped = Promise.withResolvers<never>();
+  const stop = (): void => stopped.reject(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([look(), stopped.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
 }
 
@@ -374,7 +409,7 @@ export async function launchedFile(
  * of a package's program below `node_modules` (`["@anthropic-ai", "claude-code", "bin",
  * "claude.exe"]`), and starts as a Windows program does (`isProgramImage`). Undefined otherwise.
  */
-async function launchedProgram(
+export async function launchedProgram(
   launcher: string,
   program: readonly string[],
   files: WindowsFiles,

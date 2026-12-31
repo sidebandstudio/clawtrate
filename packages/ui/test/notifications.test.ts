@@ -25,6 +25,7 @@ import { NotificationsPage } from "../src/settings/NotificationsPage.tsx";
 import {
   arriveAtCard,
   botOnScreen,
+  botRefusal,
   clockText,
   DEVICE_NOTIFY_LINE,
   DEVICE_NOTIFY_NOTE,
@@ -97,20 +98,35 @@ describe("a bot's Notifications row", () => {
     expect(html).not.toContain("b-hint");
   });
 
-  it("F-204 with the system's notifications off: a mark, and where to turn them on behind the i", () => {
+  it("F-204 with the system's notifications off: a warning in the row even on hosts without Turn on", () => {
     const html = row({ ...ON, system: "off" });
     expect(html).toContain('data-testid="system-notify-off"');
     expect(notificationsNote({ system: "off", platform: "darwin" })).toBe(
-      "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.",
+      "macOS has notifications off for Clawtrate. Kept on this device.",
     );
     expect(notificationsNote({ system: "off", platform: "win32" })).toBe(
-      "Your system has notifications off for Clawtrate. Turn them on in Settings › System › Notifications › Clawtrate. Kept on this device.",
+      "Windows has notifications off for Clawtrate. Kept on this device.",
     );
     expect(notificationsNote({ system: "off", platform: "other" })).toBe(
-      "Your system has notifications off for Clawtrate. Turn them on in your system's settings. Kept on this device.",
+      "Your system has notifications off for Clawtrate. Kept on this device.",
     );
+    expect(html).toContain("macOS has notifications off for Clawtrate.");
+    expect(html).not.toContain("open notification settings on this device.");
+    expect(html).not.toContain('role="alert"');
+    expect(html).not.toContain("Turn on");
     // The switch stays as the person set it.
     expect(html).toContain('aria-checked="true"');
+  });
+
+  it("#5949: Settings reports the one notification Windows couldn't show and leaves the switch on", () => {
+    const failed = { ...ON, platform: "win32", system: "failed" } as const;
+    const warning = "Windows couldn't show the last notification.";
+    expect(notificationsNote(failed)).toBe(`${warning} Kept on this device.`);
+    expect(notificationsNote(failed, DEVICE_NOTIFY_NOTE)).toBe(`${warning} ${DEVICE_NOTIFY_NOTE}`);
+    const html = row(failed);
+    expect(html).toContain('data-testid="system-notify-off"');
+    expect(html).toContain('aria-checked="true"');
+    expect(notificationsNote({ ...failed, enabled: false })).toBe("Kept on this device.");
   });
 
   it("F-788 while notifications are off on this Mac, the bot switch keeps its value, is disabled and says why", () => {
@@ -141,9 +157,27 @@ describe("a bot's Notifications row", () => {
   });
 
   it("F-202 a switch the host couldn't keep says so", () => {
-    expect(row(ON, "Couldn't keep this: disk full")).toContain(
-      '<p class="b-field-error" role="alert">Couldn&#x27;t keep this: disk full</p>',
+    expect(row(ON, botRefusal(new Error("disk full")))).toContain(
+      '<p class="b-field-error" role="alert">Couldn&#x27;t keep this on this device.</p>',
     );
+  });
+
+  it("#1414: a failed bot switch or pause shows only the bot limit or a plain refusal", () => {
+    const limit = "Too many bots have notifications off on this device.";
+    for (const method of ["set", "off-for"]) {
+      const wrapped = (words: string) =>
+        new Error(
+          `Error invoking remote method 'clawtrate:notifications:${method}': Error: ${words}`,
+        );
+      for (const failure of [wrapped("EACCES: rename 'notifications.json.partial'"), "not kept"]) {
+        expect(botRefusal(failure)).toBe(NOT_KEPT);
+        expect(botRefusal(failure, "Otto")).toBe("Couldn't keep this for Otto.");
+      }
+      for (const failure of [wrapped(limit), new Error(limit)]) {
+        expect(botRefusal(failure)).toBe(limit);
+        expect(botRefusal(failure, "Otto")).toBe(`Couldn't keep this for Otto. ${limit}`);
+      }
+    }
   });
 
   it("F-202 where the host shows no notifications (web preview, iPhone), there is no row", () => {

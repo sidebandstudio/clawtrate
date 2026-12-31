@@ -6,7 +6,15 @@ import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.
 import { test, type Page } from "@playwright/test";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -121,6 +129,47 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`chart-line-dark-${size.name}.png`);
     });
 
+    test("#1584: year marks on a line chart include years 0 to 99", async ({ page }) => {
+      const text = "date,count\n0000-01-01,8\n0040-01-01,16\n0099-01-01,12\n";
+      await chartOf(page, "artifact-table", "trail-log.csv", "table", "dark", text);
+      await expect(box(page).locator("path.chart-line")).toHaveCount(1);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      // The SVG is hidden from the text record, which reads the table instead.
+      await pictureOnly(page).toHaveScreenshot(`chart-early-years-dark-${size.name}.png`);
+      await expect(box(page).locator(".chart-svg > text.chart-tick")).toHaveText([
+        "0",
+        "20",
+        "40",
+        "60",
+        "80",
+      ]);
+    });
+
+    test("#1584: a line with more rows than fit explains which end of the axis it draws", async ({
+      page,
+    }) => {
+      const text = [
+        "north,day,south,east,west",
+        ...Array.from({ length: 252 }, (_, row) => `1,${252 - row},2,3,4`),
+      ].join("\n");
+      await chartOf(page, "artifact-table", "trail-log.csv", "table", "dark", text);
+      await chart(page).getByRole("radio", { name: "Line" }).click();
+      await expect(column(page)).toHaveAccessibleName("Along the horizontal axis: day");
+      for (const name of ["south", "east", "west"])
+        await chart(page)
+          .getByRole("button", { name: `${name} values`, exact: true })
+          .click();
+      const days = chart(page).locator("tbody th");
+      await expect(days).toHaveCount(250);
+      await expect(days.first()).toHaveText("1");
+      await expect(days.last()).toHaveText("250");
+      await settle(page);
+      await expect(chart(page).locator(".reader-why")).toHaveScreenshot(
+        `chart-cut-dark-${size.name}.png`,
+      );
+    });
+
     test("#1584: more bars than fit stay apart and scroll sideways, the scale and the value shown in view", async ({
       page,
     }) => {
@@ -184,15 +233,31 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`chart-dense-dark-${size.name}.png`);
     });
 
-    test("F-640: a table with nothing to chart says so, and matches its baseline", async ({
+    test("F-640 #1903: a table with nothing to chart centres the message below the controls", async ({
       page,
     }) => {
       await chartOf(page, "artifact-chart", "crew-rota.csv", "table");
-      await expect(reader(page).locator(".chart-none")).toHaveText(
-        "This table has no column of numbers to chart.",
-      );
+      const message = reader(page).locator(".chart-none");
+      await expect(message).toHaveText("This table has no column of numbers to chart.");
       await page.mouse.move(0, 0);
       await settle(page);
+      // Measure the words, since the paragraph itself can fill the width.
+      const offset = await message.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const words = range.getBoundingClientRect();
+        const pane = element.closest(".work-sections")!;
+        const { left, right, bottom } = pane.getBoundingClientRect();
+        const controls = element.parentElement!.querySelector(".table-filter")!;
+        const top = controls.getBoundingClientRect().bottom;
+        const end = bottom - parseFloat(getComputedStyle(pane).paddingBottom);
+        return {
+          x: (words.left + words.right - left - right) / 2,
+          y: (words.top + words.bottom - top - end) / 2,
+        };
+      });
+      expect(Math.abs(offset.x)).toBeLessThan(2);
+      expect(Math.abs(offset.y)).toBeLessThan(6);
       await expect(page).toHaveScreenshot(`chart-none-dark-${size.name}.png`);
     });
   });

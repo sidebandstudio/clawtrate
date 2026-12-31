@@ -77,7 +77,7 @@ test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first con
   await dialog.getByRole("textbox", { name: "Name" }).fill("Maple");
   // Next without a job stays, and says what's missing.
   await dialog.getByRole("button", { name: "Next" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("Say what it's for.");
+  await expect(dialog.getByRole("alert")).toHaveText("A job is required.");
   const job = dialog.getByRole("textbox", { name: "What is it for?" });
   await expect(job).toBeFocused();
   await job.fill(JOB);

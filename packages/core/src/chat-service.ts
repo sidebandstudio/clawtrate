@@ -7,8 +7,13 @@
 // who it is by signing the service's first frame, so knowing an engine's id gives nothing.
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
-/** Raised with every change that one side alone would misread. An unknown one never signs in. */
-export const CHAT_PROTOCOL = 5;
+/**
+ * Raised with every change that one side alone would misread. An engine signs in with its own, also
+ * at a newer service, which decides. At an older one it doesn't.
+ */
+export const CHAT_PROTOCOL = 6;
+/** The close code for an engine whose version is too old. It stays the same in every version. */
+export const CHAT_OUTDATED = 4426;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -153,7 +158,10 @@ export interface ChatFace {
 
 // --- Signing in ------------------------------------------------------------------------------
 
-/** First, from the service. */
+/**
+ * First, from the service. These four fields, `ChatSignIn` and `chatSignInText` stay as they are in
+ * every later version, as an older engine has to be able to say that it is one.
+ */
 export interface ChatHello {
   t: "hello";
   protocol: number;
@@ -167,6 +175,7 @@ export interface ChatHello {
  */
 export interface ChatSignIn {
   t: "engine";
+  /** The engine's own. */
   protocol: number;
   key: string;
   signature: string;
@@ -186,8 +195,11 @@ export function chatEngineId(key: string): string | null {
 }
 /** Where an engine opens its socket. The key it signs with must be the one this id is made from. */
 export const chatEnginePath = (engineId: string): string => `/engine/${engineId}`;
-export const chatSignInText = ({ origin, nonce }: Pick<ChatHello, "origin" | "nonce">): string =>
-  `clawtrate chat service ${CHAT_PROTOCOL}\n${origin}\n${nonce}`;
+/** `protocol` is the engine's own version. */
+export const chatSignInText = (
+  { origin, nonce }: Pick<ChatHello, "origin" | "nonce">,
+  protocol = CHAT_PROTOCOL,
+): string => `clawtrate chat service ${protocol}\n${origin}\n${nonce}`;
 /**
  * The service's answer to a sign-in: the links it holds for this engine. The engine ends each of
  * its own that isn't there, and sends `end` for each it doesn't know.
@@ -465,8 +477,9 @@ export interface ChatGot {
   /**
    * `running` keeps the working line. Each other one is said in the service's fixed words.
    * `changed`: it was asked before its person linked or changed the bot there, or what that may do.
+   * `let-go`: pressed on a card whose answer waits no more, though nobody pressed there before.
    */
-  result: "running" | "waiting" | "refused" | "changed" | "duplicate" | "full" | "gone";
+  result: "running" | "waiting" | "refused" | "changed" | "duplicate" | "let-go" | "full" | "gone";
 }
 /**
  * The answer to a `got` nobody waits for any more, because it took too long, its person took it back
@@ -585,9 +598,9 @@ export interface ChatSend {
      */
     | { as: "offer"; card: string; text: string }
     /**
-     * Settled, here or in Clawtrate: a card goes. An offer keeps its line, `text`, and loses its
-     * button. `posted` is false after Don't post, or once the copy its person could see ran out.
-     * The service does nothing with `posted`, except for a line with "See it".
+     * Settled, here or in Clawtrate: a card goes, or `text` replaces it privately with the result
+     * of Post. An offer keeps its line, `text`, and loses its button. `posted` is false after
+     * Don't post or once the copy ran out. True means approved, not confirmed.
      */
     | { as: "card-gone"; card: string; text?: string; posted?: boolean }
     /** The working line and its Stop. */
@@ -632,6 +645,46 @@ export type ChatSendFailure =
   /** The person isn't there now, so a card would not be seen. */
   | "away"
   | "refused";
+
+const WHY: Record<ChatSendFailure, (name: string, place: string | null) => string> = {
+  "not-linked": () => "This chat isn't linked any more.",
+  "app-removed": (name) => `Clawtrate was removed in ${name}.`,
+  "sign-in-ended": (name) => `Clawtrate's sign-in to ${name} ended.`,
+  "permission-missing": (name) => `Clawtrate is missing a permission in ${name}.`,
+  "place-gone": (name, place) =>
+    `${place === "this channel" ? "This channel" : (place ?? "The place")} is gone in ${name}.`,
+  "too-long": (name) => `It's too long for ${name}.`,
+  "too-late": (name) => `${name} stopped waiting for it.`,
+  "slow-down": (name) => `${name} asked Clawtrate to slow down.`,
+  away: (name) => `${name} couldn't deliver it.`,
+  refused: (name) => `${name} refused it.`,
+};
+
+export function chatPostWords(
+  outcome: "posted" | "uncertain" | "failed" | "ended",
+  name: string,
+  place: string | null,
+  { part, why }: { part: boolean; why: ChatSendFailure | null } = { part: false, why: null },
+  again = false,
+): { title: string; line: string | null } {
+  if (outcome === "posted") return { title: `Posted in ${place ?? name}.`, line: null };
+  if (outcome === "uncertain")
+    return {
+      title: `${name} didn't confirm it`,
+      line: `Look ${place === null ? "there" : `in ${place}`} before you post it yourself.`,
+    };
+  const title = `Only part of this was posted in ${place ?? name}`;
+  const look = "Look there before you post the rest.";
+  if (outcome === "ended")
+    return part ? { title, line: look } : { title: "Not posted.", line: null };
+  const reason =
+    why !== null && Object.hasOwn(WHY, why) ? WHY[why](name, place) : `It didn't get to ${name}.`;
+  if (!part) return { title: "Not posted", line: reason };
+  return {
+    title,
+    line: `${reason} ${again ? "Try again sends only what isn't there yet." : look}`,
+  };
+}
 
 export type ChatAnswer =
   | {

@@ -5,6 +5,7 @@ import {
   FAST_MODE_LABEL,
   fastModeFailure,
   isFast,
+  modelsThere,
   offersFastMode,
   parseModelRef,
   taskFastAnnouncement,
@@ -62,7 +63,9 @@ import {
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
+  afterLast,
   liveRead,
+  modelChangeFailed,
   modelChangeWords,
   rowAfter,
   unconfirmed,
@@ -79,7 +82,6 @@ import {
 } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 const TOO_OLD = "This gateway is too old to change a chat's model.";
 const FILTER_AT = 12;
@@ -109,9 +111,7 @@ export function TaskModel({
   const { client, send, redact, redactExcerpt = redact } = runtime;
   const { key, botId, sessionId } = task;
   const { connectedAt } = connection;
-  // On the engine a model goes by the name its agent's list gives it, never its id (desk rule 16).
   const engine = connection.engine === true;
-  const nameOf = (ref: string) => modelName(client.store.get().accounts.models, ref);
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<CatalogRead | null>(null);
   const [saving, setSaving] = useState<{ status: string; patch: TaskModelPatch } | null>(null);
@@ -185,27 +185,28 @@ export function TaskModel({
           receipt.patch,
           read,
         );
-        if (!confirmed) throw new Error(unconfirmed(engineMachine(client.store.get().connection)));
+        // The engine's answer is its yes: a reconnect or a newer change may keep the row from showing it.
+        if (!confirmed && !engine) throw new Error(unconfirmed());
+        const mode = confirmed ? (confirmed.fast?.mode ?? null) : (receipt.patch.fastMode ?? null);
         const after = client.store.get().transcripts[key]?.runs ?? [];
         const text = modelChangeWords(
           receipt.patch,
           bot.name,
           receipt.previousEffort,
-          confirmed.effort ?? null,
+          confirmed?.effort ?? null,
           waits && after.some((run) => !before.has(run.id)),
-          confirmed.fast?.mode ?? null,
+          mode,
         );
         rememberModelChange(runtime, target, opened, receipt, text);
         if (shown.current && here())
-          AccessibilityInfo.announceForAccessibilityWithOptions(
-            taskFastAnnouncement(confirmed.fast?.mode),
-            { queue: true },
-          );
+          AccessibilityInfo.announceForAccessibilityWithOptions(taskFastAnnouncement(mode), {
+            queue: true,
+          });
       } else {
         const effort = patch.thinkingLevel !== undefined ? patch.thinkingLevel : task.effort;
         const text = engine
           ? modelChangeWords(
-              patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
+              patch.model ? { ...patch, model: modelName(models, patch.model) } : patch,
               redact(bot.name),
               receipt.previousEffort,
               effort ?? null,
@@ -220,8 +221,20 @@ export function TaskModel({
         onSaved();
       }
     } catch (error) {
-      if (!shown.current || !here()) return;
       const reason = refusalWords(error, redactExcerpt);
+      // Nobody sees this page now: the chat, whose messages keep the old model, says it.
+      if (!shown.current || !here()) {
+        const at = afterLast(client.store.get(), target);
+        const receipt = { at, patch, previousEffort: null };
+        rememberModelChange(
+          runtime,
+          target,
+          opened,
+          receipt,
+          modelChangeFailed(patch, error, reason),
+        );
+        return;
+      }
       setFailure({ patch, reason });
       if (!fast) AccessibilityInfo.announceForAccessibilityWithOptions(reason, { queue: true });
     } finally {
@@ -292,6 +305,7 @@ export function TaskModel({
           ? { reason: failure.reason, retry: () => void choose(failure.patch) }
           : null
       }
+      held={bot.google?.choice}
       onChoose={(model) =>
         void choose(
           // On the engine the model alone; its bot's is the bot's choice again.
@@ -358,9 +372,9 @@ export function TaskModel({
 
 /**
  * A bot's own model on the engine, as the model menu of its settings on the Mac (`BotSettings`):
- * the models of the subscription it runs on, its effort kept where the model chosen offers it. One
- * that doesn't count where the bot runs is shown as none chosen, and the agent's own pick is no
- * choice there (#5230). `shown` null: the person may not change bots, and nothing can be pressed.
+ * the models of the machine or the subscription it runs on, its effort kept where the model chosen
+ * offers it. One that doesn't count where the bot runs is shown as none chosen, and the agent's own
+ * pick is no choice there (#5230). `shown` null: the person may not change bots, and nothing can be pressed.
  */
 export function BotModel({
   bot,
@@ -378,8 +392,10 @@ export function BotModel({
   const [failure, setFailure] = useState<{ model: CatalogModel; reason: string } | null>(null);
   const pressing = useRef(false);
   const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  // Its program's models on the machine it works on, once known; else its own subscription's.
+  const there = modelsThere(state.workMachines, bot.worksOn, binding?.provider);
   const models = binding?.provider
-    ? modelsOf(withModelsOf(state.accounts, binding.account), binding.provider).filter(
+    ? modelsOf(withModelsOf(state.accounts, binding.account, there), binding.provider).filter(
         (model) => binding.modelChoice === undefined || model.id !== DEFAULT_MODEL,
       )
     : [];
@@ -420,6 +436,7 @@ export function BotModel({
       busy={saving || shown === null}
       saving={saving ? "Saving…" : null}
       failure={failure && { reason: failure.reason, retry: () => void choose(failure.model) }}
+      held={bot.google?.choice}
       onChoose={(model) => void choose(model)}
       footer={BOT_MODEL_NOTE}
     />
@@ -429,7 +446,8 @@ export function BotModel({
 /**
  * A model list, a chat's or a bot's: a filter once it is long, what a choice is doing or why it
  * failed, the chosen model first where the list doesn't have it, then a row a model. `footer` is a
- * grey note under the rows, and `children` go under that.
+ * grey note under the rows, and `children` go under that. `held`: why the bot can't have a model
+ * marked `noGoogle` (`Bot.google.choice`), which is held with that line, as on the Mac.
  */
 function ModelChoices({
   models,
@@ -439,6 +457,7 @@ function ModelChoices({
   busy,
   saving,
   failure,
+  held,
   onChoose,
   footer,
   children,
@@ -450,6 +469,7 @@ function ModelChoices({
   busy: boolean;
   saving: string | null;
   failure: { reason: string; retry: () => void } | null;
+  held?: string | undefined;
   onChoose: (model: CatalogModel) => void;
   footer?: string;
   children?: ReactNode;
@@ -540,14 +560,14 @@ function ModelChoices({
           >
             {models.map((model) => {
               // What the agent's default runs today, and what to read before choosing it (#5406).
-              const note = engine ? modelNote(model) : undefined;
+              const note = engine ? modelNote(model, held) : undefined;
               return (
                 <ChoiceRow
                   key={model.id}
                   label={redact(engine ? (model.name ?? model.id) : model.id)}
                   detail={note && redact(note)}
                   selected={model === current}
-                  disabled={busy || !model.available}
+                  disabled={busy || !model.available || (held !== undefined && !!model.noGoogle)}
                   unavailable={!model.available}
                   testID="task-model-choice"
                   onPress={() => onChoose(model)}

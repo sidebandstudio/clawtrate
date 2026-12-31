@@ -74,7 +74,9 @@ export function useUntilField(
     },
     close: () => setOpen(null),
     /** The host didn't keep it: a field with nothing kept goes. */
-    refused: useCallback(() => setOpen((was) => (was?.kept ? was : null)), []),
+    refused: useCallback((whose: string) => {
+      setOpen((was) => (was?.whose === whose && !was.kept ? null : was));
+    }, []),
     /** Whether the field takes the keyboard: once for a press, and only from where that left it. */
     takesKeyboard() {
       const from = press.current;

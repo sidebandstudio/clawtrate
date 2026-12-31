@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { BotError, createBot, listBots, moveBot, type FolderCalls } from "../../src/index.ts";
+import { untilDiskClockMoves } from "../clock-tick.ts";
 
 type Calls = Partial<FolderCalls>;
 
@@ -143,6 +144,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
     const rename = windows({
       before: (to, call) => {
         if (call !== 1) return;
+        untilDiskClockMoves();
         rmdirSync(to);
         mkdirSync(to);
       },

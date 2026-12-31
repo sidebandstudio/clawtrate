@@ -1,9 +1,11 @@
 // The engine's look at the agents' programs, their install and the start of their sign-in. No
 // program is ever started: each test gives its own stand-in starters, and the programs it finds
 // are files in temporary folders that nothing runs.
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -15,6 +17,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,14 +48,20 @@ import {
   installLaunch,
   installLockFile,
   LOCK_BUSY,
+  outputOf,
   ownRuntime,
   startRecord,
+  stepSaid,
   type InstallerGet,
   type InstallerResponse,
 } from "../src/agents/install.ts";
 import {
   createAgentWork,
+  INSTALL_SETTLE_MS,
+  INSTALL_SLOW_MS,
+  INSTALL_STEP_MS,
   setUpStarter,
+  type StartAwayProgram,
   type StartSetUpProgram,
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
@@ -71,6 +80,7 @@ import {
   SIGN_IN_LIMIT_MS,
   LOOK_DEADLINE_MS,
   ownEnvironment,
+  SIGN_IN_FIND_MS,
   SIGN_IN_LOOK_MS,
   startEngine,
   homeChangedLine,
@@ -79,7 +89,7 @@ import {
 } from "../src/index.ts";
 import { MODEL_DESCRIPTION_MAX_CHARS, offerUnreleased } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 /** Something a check printed that must never be passed on. */
@@ -118,7 +128,7 @@ function claudeChecks() {
     queries: 0,
     /** What `--version` prints first, and the plan `auth status` names. */
     version: "2.1.326",
-    plan: "max",
+    plan: "max" as string | null,
     /** The look's waits for the models, each released by the test. */
     waits: [] as (() => void)[],
     keychains: SCREEN_KEYCHAINS,
@@ -253,7 +263,12 @@ function codexChecks() {
 
 /** Stands in for the installer's and the sign-in's start; each child ends when the test says. */
 function setUpStand() {
-  type Child = SetUpChild & { exit(code: number | null): void; ends: number };
+  type Child = SetUpChild & {
+    exit(code: number | null): void;
+    /** Prints a line, as an installer does. */
+    print(line: string): void;
+    ends: number;
+  };
   const launches: ProgramLaunch[] = [];
   const children: Child[] = [];
   /** Linux's lock: how each try of it ends, free unless a test says else, and the waits for it. */
@@ -264,7 +279,7 @@ function setUpStand() {
     stalled: [] as Child[],
     waits: [] as (Child & { launch: ProgramLaunch })[],
   };
-  const start = (launch: ProgramLaunch) => {
+  const start = (launch: ProgramLaunch, output?: number) => {
     const { command, args } = launch;
     const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
     const waits = args[0] === "-w";
@@ -274,6 +289,7 @@ function setUpStand() {
     const child = {
       exited,
       exit: (code: number | null) => ended({ code, signal: null, started: true }),
+      print: (line: string) => void writeSync(output!, `${line}\n`),
       ends: 0,
       end: async () => {
         child.ends += 1;
@@ -351,6 +367,8 @@ function setUpWork(
     cwd?: string;
     /** Starts the installers and sign-ins in place of the stand-in. */
     start?: StartSetUpProgram;
+    /** Starts the sign-ins from another device; none of the tests here runs a real program. */
+    startAway?: StartAwayProgram;
     /** Stand-in adapters in place of the two over stand-in programs. */
     agents?: ReadonlyMap<string, AgentAdapter>;
     /** On Windows, the computer's programs, made up. */
@@ -371,6 +389,7 @@ function setUpWork(
   const platform = options.platform ?? "darwin";
   const setUp = {
     start: options.start ?? stand.start,
+    ...(options.startAway === undefined ? {} : { startAway: options.startAway }),
     platform,
     home,
     fetch: fetcher.get,
@@ -985,6 +1004,16 @@ describe("an install", () => {
     expect(records("claude").names()).toEqual([]);
   });
 
+  /** Claude Code's installer ends well, and the look after it has ended too. */
+  const endedWell = async (
+    { clock, entry }: Pick<ReturnType<typeof setUpWork>, "clock" | "entry">,
+    installer: { exit(code: number): void },
+  ) => {
+    clock.advance(1);
+    installer.exit(0);
+    await until(() => expect(entry("claude").lookedAt).toBe(clock.now()));
+  };
+
   /** An install whose looks answer what `looks.now` says, each once `looks.gate` settles. */
   const steered = () => {
     const looks = {
@@ -1095,6 +1124,73 @@ describe("an install", () => {
     expect(await before).toMatchObject({ value: { state: "not-found" } });
     expect(await installing).toEqual({ value: { result: "installed" } });
     expect(steps).toEqual(["look", "fetch", "look", "start", "look", "look"]);
+  });
+
+  it("#5785: a look after the installer's end that doesn't finish never says the program is missing", async () => {
+    for (const checkFailed of ["timed-out", "failed"] as const) {
+      const { looks, stand, clock, call, entry, work } = steered();
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      const gate = Promise.withResolvers<void>();
+      looks.now = { found: true, signedIn: true };
+      looks.gate = gate.promise;
+      stand.children[0]!.exit(0);
+      await until(() => expect(looks.begun).toBe(3));
+      if (checkFailed === "failed") gate.reject(new Error("The program could not be started."));
+      else clock.advance(LOOK_DEADLINE_MS);
+      expect(await installing).toEqual({ value: { result: "installed" } });
+      const unchecked = { state: "unchecked", checkFailed, canInstall: false };
+      expect(entry("claude")).toMatchObject(unchecked);
+      // Nor does the next one that doesn't finish.
+      looks.gate = Promise.reject(new Error("The program could not be started."));
+      looks.gate.catch(() => undefined);
+      await work.lookAll();
+      expect(entry("claude")).toMatchObject({ ...unchecked, checkFailed: "failed" });
+      looks.gate = undefined;
+      await work.lookAll();
+      expect(entry("claude").state).toBe("ready");
+    }
+  });
+
+  it("#5785: a program that shows up a moment after its installer's end is installed", async () => {
+    const { looks, stand, clock, call, entry } = steered();
+    // Two windows, one press each: both get the one install's answer.
+    const presses = [1, 2].map(() => call("agent.install", { agent: "claude" }));
+    await until(() => expect(stand.children).toHaveLength(1));
+    await endedWell({ clock, entry }, stand.children[0]!);
+    // Its row goes on saying that the engine looks.
+    expect(entry("claude")).toMatchObject({ state: "not-found", installStep: "check" });
+    looks.now = { found: true, signedIn: false };
+    clock.advance(INSTALL_SETTLE_MS);
+    for (const press of presses) expect(await press).toEqual({ value: { result: "installed" } });
+    expect(entry("claude").state).toBe("not-signed-in");
+    expect(stand.children).toHaveLength(1);
+  });
+
+  it("#5785: a program that never shows up is looked for once more, and then said to be missing", async () => {
+    const { looks, stand, clock, call, entry } = steered();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    await endedWell({ clock, entry }, stand.children[0]!);
+    // A second end of the same installer changes nothing.
+    stand.children[0]!.exit(0);
+    clock.advance(INSTALL_SETTLE_MS);
+    expect(await installing).toEqual({
+      value: { result: "failed", reason: "still-not-found" },
+    });
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(looks.begun).toBe(4);
+    expect(entry("claude")).toMatchObject({ state: "not-found", canInstall: true });
+  });
+
+  it("#5785: an engine that closes while it waits to look once more ends the wait", async () => {
+    const { looks, stand, clock, call, entry, work } = steered();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    await endedWell({ clock, entry }, stand.children[0]!);
+    await work.close();
+    expect(await installing).toHaveProperty("refused");
+    expect(looks.begun).toBe(3);
   });
 
   it("gives Codex's installer its own address, lock and one variable", async () => {
@@ -1354,7 +1450,7 @@ describe("an install", () => {
   });
 
   it("says why it failed, with nothing the installer printed", async () => {
-    const { stand, clock, call, attempts } = setUpWork();
+    const { stand, clock, call, entry, attempts } = setUpWork();
     const errored = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(1));
     stand.children[0]!.exit(1);
@@ -1362,7 +1458,8 @@ describe("an install", () => {
 
     const missing = call("agent.install", { agent: "claude" });
     await until(() => expect(stand.children).toHaveLength(2));
-    stand.children[1]!.exit(0);
+    await endedWell({ clock, entry }, stand.children[1]!);
+    clock.advance(INSTALL_SETTLE_MS);
     expect(await missing).toEqual({ value: { result: "failed", reason: "still-not-found" } });
     expect(attempts()).toEqual([]);
 
@@ -1713,6 +1810,21 @@ describe("an install", () => {
       expect(e.work.isInstalling("claude")).toBe(false);
       expect(e.records("claude").names()).toEqual([]);
       expect(e.attempts()).toEqual([]);
+    });
+
+    it("#5785: once it has ended, a look that doesn't finish never says its program is missing", async () => {
+      const e = await startedAgain();
+      await e.work.lookAll();
+      expect(e.entry("claude").state).toBe("not-found");
+      placeProgram(e.folder, "claude");
+      e.claude.state.signed = "slow";
+      e.free();
+      e.stand.lock.waits[0]!.exit(0);
+      await until(() => expect(e.claude.state.calls).toHaveLength(2));
+      e.clock.advance(LOOK_DEADLINE_MS);
+      await until(() =>
+        expect(e.entry("claude")).toMatchObject({ state: "unchecked", checkFailed: "timed-out" }),
+      );
     });
 
     it("#5459: one that ends with no program there was cut off, as after a logout, and the next press installs it", async () => {
@@ -2168,6 +2280,81 @@ describe("a sign-in", () => {
     expect(stand.launches).toEqual([]);
   });
 
+  it("#6713: a stop by its mark ends that sign-in or none, never the one started after it", async () => {
+    const { folder, stand, call, entry } = setUpWork();
+    placeProgram(folder, "codex");
+    const [first, second] = [randomUUID(), randomUUID()];
+    const start = (attempt: string) => call("agent.sign-in", { agent: "codex", attempt });
+    const stop = (payload: Record<string, unknown>) => call("agent.sign-in.stop", payload);
+    expect(entry("codex").signingInId).toBeNull();
+    expect(await start(first)).toEqual({ value: { result: "started", id: first } });
+    expect(entry("codex")).toMatchObject({ signingIn: true, signingInId: first });
+    expect(await stop({ attempt: first })).toEqual({ value: { result: "stopped" } });
+    expect(entry("codex")).toMatchObject({ signingIn: false, signingInId: null });
+    expect(await start(second)).toEqual({ value: { result: "started", id: second } });
+
+    // The old one's stop, pressed late: the one that runs now goes on, and the row still names it.
+    expect(await stop({ attempt: first })).toEqual({ value: { result: "none" } });
+    expect(stand.children.map(({ ends }) => ends)).toEqual([1, 0]);
+    expect(entry("codex")).toMatchObject({
+      ...{ signingIn: true, signingInId: second },
+      ...{ lastSignIn: "not-finished", lastSignInId: first },
+    });
+    // Named with its agent, or by no mark at all, it is refused rather than guessed.
+    for (const payload of [{ agent: "codex", attempt: first }, { attempt: "codex" }])
+      expect(await stop(payload)).toEqual({ refused: "No sign-in of yours is running." });
+    expect(stand.children[1]!.ends).toBe(0);
+    expect(await stop({ attempt: second })).toEqual({ value: { result: "stopped" } });
+    expect(stand.children[1]!.ends).toBe(1);
+  });
+
+  it("#6713: a stop by its mark ends a sign-in still starting, and its mark starts no other", async () => {
+    const { folder, claude, stand, call, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    claude.state.signed = "slow";
+    const attempt = randomUUID();
+    const starting = call("agent.sign-in", { agent: "claude", attempt });
+    await until(() => expect(claude.state.calls).toHaveLength(2));
+    // Not shown before its program starts.
+    expect(entry("claude")).toMatchObject({ signingIn: false, signingInId: null });
+    for (const used of [attempt, "not-a-mark"])
+      expect(await call("agent.sign-in", { agent: "codex", attempt: used })).toEqual({
+        refused: "Name a new sign-in attempt.",
+      });
+    expect(await call("agent.sign-in.stop", { attempt })).toEqual({ value: { result: "stopped" } });
+    expect(await starting).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+    expect(stand.launches).toEqual([]);
+  });
+
+  it("#6713: a named subscription names its own sign-in that runs, and each new one is told to the apps", async () => {
+    const { folder, stand, work, call, entry, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    const { id } = addSubscription("claude");
+    const named = () => work.signInOf({ id, agent: "claude", isDefault: false })!;
+    /** What an app was told runs, each time something changed. */
+    const told: (string | null | undefined)[] = [];
+    onTestFinished(work.subscribe(() => void told.push(named().signingInId)));
+    const [first, second] = [randomUUID(), randomUUID()];
+    const start = (attempt: string) => call("agent.sign-in", { subscription: id, attempt });
+    const stop = (attempt: string) => call("agent.sign-in.stop", { attempt });
+    expect(named().signingInId).toBeNull();
+    expect(await start(first)).toEqual({ value: { result: "started", id: first } });
+    expect(named()).toMatchObject({ signingIn: true, signingInId: first });
+    // Never on its agent's row, which is of the agent's own.
+    expect(entry("claude")).toMatchObject({ signingIn: false, signingInId: null });
+    expect(await stop(first)).toEqual({ value: { result: "stopped" } });
+    expect(named()).toMatchObject({ signingIn: false, signingInId: null });
+    expect(await start(second)).toEqual({ value: { result: "started", id: second } });
+    expect(await stop(first)).toEqual({ value: { result: "none" } });
+    expect(stand.children.map(({ ends }) => ends)).toEqual([1, 0]);
+    expect(named()).toMatchObject({
+      ...{ signingIn: true, signingInId: second },
+      ...{ lastSignIn: "not-finished", lastSignInId: first },
+    });
+    expect(told).toEqual(expect.arrayContaining([first, null, second]));
+    expect(await stop(second)).toEqual({ value: { result: "stopped" } });
+  });
+
   it("ends not finished when stopped, when its program ends, or at ten minutes", async () => {
     const { folder, stand, clock, call, entry } = setUpWork();
     placeProgram(folder, "codex");
@@ -2193,6 +2380,376 @@ describe("a sign-in", () => {
     await until(() => expect(entry("codex").signingIn).toBe(false));
     expect(entry("codex").lastSignIn).toBe("not-finished");
     expect(stand.children[2]!.ends).toBe(1);
+  });
+
+  /**
+   * Claude Code's sign-in under way, on this computer or `away`, by code from another device, and
+   * of a `named` subscription or its own; then a look that has its answer from before the sign-in
+   * was saved, and gives it when the test says: the engine's own, or a person's Check again.
+   */
+  async function lookedTooEarly({ away = false, named = false, checkAgain = false } = {}) {
+    const stand = setUpStand();
+    const e = setUpWork({
+      start: stand.start,
+      startAway: (launch) =>
+        Object.assign(stand.start(launch), {
+          address: Promise.resolve("https://claude.ai/oauth/authorize?code=true"),
+          write: () => true,
+        }),
+    });
+    placeProgram(e.folder, "claude");
+    const work = named ? e.addSubscription("claude") : undefined;
+    const target = work === undefined ? { agent: "claude" } : { subscription: work.id };
+    const started = await e.call(away ? "agent.sign-in.away" : "agent.sign-in", target);
+    expect(started).toMatchObject({ value: { result: "started" } });
+    const row = () =>
+      work === undefined
+        ? e.entry("claude")
+        : e.work.signInOf({ id: work.id, agent: "claude", isDefault: false })!;
+    const looks = () => e.claude.state.calls.filter(({ args }) => args[0] === "auth").length;
+    const before = looks();
+    const early = gate();
+    e.claude.state.gate = early.promise;
+    if (checkAgain) void e.call("agents.look", { subscription: work?.id ?? "claude", fresh: true });
+    else e.clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(looks()).toBe(before + 1));
+    e.claude.state.gate = undefined;
+    const child = stand.children[0]!;
+    /** How many looks began after that one. */
+    const later = () => looks() - before - 1;
+    return { ...e, child, early, target, row, later, home: work?.home };
+  }
+  const WAYS = [false, true].flatMap((away) =>
+    [false, true].flatMap((named) =>
+      [false, true].map((checkAgain) => ({ away, named, checkAgain })),
+    ),
+  );
+
+  it.each(WAYS)(
+    "#5858: a look that began before a sign-in was saved never says it didn't finish (away $away, named $named, Check again $checkAgain)",
+    async (way) => {
+      const { claude, call, child, early, target, row, later } = await lookedTooEarly(way);
+      if (way.away)
+        expect(await call("agent.sign-in.code", { ...target, code: "a-code" })).toEqual({
+          value: { result: "sent" },
+        });
+      claude.state.signed = "yes";
+      child.exit(0);
+      await settle();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      expect(row()).toMatchObject({ state: "ready", lastSignIn: "finished" });
+      expect(later()).toBe(1);
+    },
+  );
+
+  it("#6507: a named subscription's row says when its own last finished look ended, never its agent's", async () => {
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    const { id, home } = e.addSubscription("claude");
+    const row = () => e.work.signInOf({ id, agent: "claude", isDefault: false })!;
+    const look = (subscription: string) => e.call("agents.look", { subscription, fresh: true });
+    await look("claude");
+    expect(row()).not.toHaveProperty("lookedAt");
+    e.clock.advance(1_000);
+    e.claude.state.signed = "yes";
+    await look(id);
+    const first = row().lookedAt!;
+    expect(first).toBeGreaterThanOrEqual(1_000);
+    expect(row().state).toBe("ready");
+    // A later look that says the same is newer evidence; one of the agent's own is none.
+    e.clock.advance(1_000);
+    await look("claude");
+    expect(row().lookedAt).toBe(first);
+    await look(id);
+    expect(row().lookedAt).toBeGreaterThan(first);
+    // The agent's own has its time on its agent's row alone.
+    expect(e.work.signInOf({ id: "claude", agent: "claude", isDefault: true })).not.toHaveProperty(
+      "lookedAt",
+    );
+    // Another folder at its path: what the one before was found to be says nothing of it.
+    renameSync(home, join(tempDir("before-"), "home"));
+    mkdirSync(home);
+    await look(id);
+    expect(row()).not.toHaveProperty("lookedAt");
+  });
+
+  /** What the app is told of a missing plan, on the agent's own Claude Code; `look` asks it again. */
+  const unpaid = () => {
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    e.claude.state.signed = "yes";
+    const look = async (plan: string | null) => {
+      e.claude.state.plan = plan;
+      await e.call("agents.look", { subscription: "claude", fresh: true });
+    };
+    const said = () =>
+      e.work.signInOf({ id: "claude", agent: "claude", isDefault: true })!.namesNoPaidPlan === true;
+    const commit = (kind: string, payload: Record<string, unknown>) =>
+      expect(e.record.commit({ id: randomUUID(), kind, payload, at: 5 }).receipt.error).toBeNull();
+    /** A run that ended so, on `subscriptionId` where the record says one. */
+    const ran = (end: Record<string, unknown>, subscriptionId?: string) => {
+      const taskId = taskIdOf(createTask(e.record, randomUUID()));
+      sendMessage(e.record, taskId, randomUUID());
+      const turnId = e.record.snapshot(taskId).turns[0]!.id;
+      commit("turn.begin", { turnId, ...(subscriptionId && { subscriptionId }) });
+      commit("turn.end", { turnId, ...end });
+    };
+    return { ...e, look, said, commit, ran };
+  };
+  const FAILED = { status: "failed", failureKind: "not-signed-in", failureMessage: "No." };
+
+  it("#7464: Setup and fresh and cached looks agree when signed-in Claude Code needs a paid plan", async () => {
+    const e = unpaid();
+    const own = { id: "claude", agent: "claude", isDefault: true } as const;
+    await e.look(null);
+    expect(e.entry("claude").state).toBe("needs-plan");
+    expect(e.work.signInOf(own)).toMatchObject({ state: "needs-plan", namesNoPaidPlan: true });
+    expect(e.work.isSignedIn("claude")).toBe(true);
+    const { id } = e.addSubscription("claude");
+    for (const subscription of ["claude", id]) {
+      for (const fresh of [true, false])
+        expect(
+          await e.call("agents.look", { subscription, ...(fresh && { fresh }) }),
+        ).toMatchObject({
+          value: { state: "needs-plan" },
+        });
+    }
+    await e.look("pro");
+    expect(e.entry("claude")).toMatchObject({ state: "ready", plan: "pro" });
+    expect(e.work.signInOf({ ...own, id, isDefault: false })?.state).toBe("needs-plan");
+    await e.look(null);
+    expect(e.entry("claude").state).toBe("ready");
+  });
+
+  it("#7464: an account for which no paid plan was ever named is said so, also after a run on it failed", async () => {
+    const e = unpaid();
+    expect(e.said()).toBe(false);
+    await e.look(null);
+    expect(e.said()).toBe(true);
+    e.ran(FAILED, "claude");
+    // Another subscription's run says nothing of this one.
+    e.ran({ status: "finished" }, "codex");
+    expect(e.said()).toBe(true);
+    // A named one's own account is its own.
+    const { id } = e.addSubscription("claude");
+    const named = () => e.work.signInOf({ id, agent: "claude", isDefault: false })!;
+    expect(named()).not.toHaveProperty("namesNoPaidPlan");
+    e.claude.state.plan = "pro";
+    await e.call("agents.look", { subscription: id, fresh: true });
+    expect(named()).toMatchObject({ state: "ready", plan: "pro" });
+    expect(named()).not.toHaveProperty("namesNoPaidPlan");
+    expect(e.said()).toBe(true);
+  });
+
+  it.each<[string, (e: ReturnType<typeof unpaid>) => void | Promise<void>]>([
+    ["an earlier look named a plan", (e) => e.look("pro")],
+    [
+      "the engine before this one kept a plan",
+      (e) => {
+        const db = new DatabaseSync(e.path);
+        db.prepare(
+          "INSERT INTO subscription_state (subscription_id, models_seen_json) VALUES ('claude', ?)",
+        ).run(JSON.stringify({ version: "2.1.1", signedIn: true, plan: "max" }));
+        db.close();
+      },
+    ],
+    [
+      "a session's limits named a plan",
+      (e) =>
+        e.commit("subscription.limits", {
+          subscriptionId: "claude",
+          limits: { windows: [{ id: "five_hour", usedPercent: 3 }], plan: "max" },
+        }),
+    ],
+    ["a run on it finished", (e) => e.ran({ status: "finished" }, "claude")],
+    ["a run that doesn't say what it ran on finished", (e) => e.ran({ status: "finished" })],
+  ])("#7464: somebody with a paid plan never gets it, once %s", async (_, before) => {
+    const e = unpaid();
+    await before(e);
+    await e.look(null);
+    expect(e.said()).toBe(false);
+    // What is kept of that account is replaced by later looks, and it still counts.
+    await e.look("free");
+    expect(e.said()).toBe(false);
+  });
+
+  it("#7464: a plan bought meanwhile ends it at the next look, for good", async () => {
+    const e = unpaid();
+    await e.look(null);
+    await e.look("max");
+    expect(e.said()).toBe(false);
+    await e.look(null);
+    expect(e.said()).toBe(false);
+  });
+
+  it("#7464: signed out, or with a look that couldn't finish, nothing is said of a missing plan", async () => {
+    const e = unpaid();
+    await e.look(null);
+    e.claude.state.signed = "no";
+    await e.look(null);
+    expect(e.said()).toBe(false);
+    e.claude.state.signed = "yes";
+    await e.look(null);
+    expect(e.said()).toBe(true);
+    e.claude.state.signed = "slow";
+    const slow = e.look(null);
+    await settle();
+    e.clock.advance(LOOK_DEADLINE_MS);
+    await slow;
+    expect(e.said()).toBe(false);
+  });
+
+  it("#7464: after a failed run only an account with no paid plan named is looked at again, and its newer look is told", async () => {
+    const e = unpaid();
+    await e.look("max");
+    let asked = e.claude.state.calls.length;
+    await e.work.lookAtUnpaid("claude");
+    expect(e.claude.state.calls).toHaveLength(asked);
+
+    const free = unpaid();
+    await free.look(null);
+    asked = free.claude.state.calls.length;
+    const before = free.entry("claude").lookedAt!;
+    let told = 0;
+    free.work.subscribe(() => (told += 1));
+    free.clock.advance(1_000);
+    await free.work.lookAtUnpaid("claude");
+    expect(free.claude.state.calls.length).toBeGreaterThan(asked);
+    expect(free.entry("claude").lookedAt).toBeGreaterThan(before);
+    expect(told).toBeGreaterThan(0);
+    expect(free.said()).toBe(true);
+  });
+
+  it("#5858: a sign-in that ended with no one signed in still says so, after one look from after its end", async () => {
+    for (const [away, lastSignIn] of [
+      [false, "not-finished"],
+      [true, "failed"],
+    ] as const) {
+      const { child, early, row, later } = await lookedTooEarly({ away });
+      child.exit(1);
+      await settle();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      expect(row()).toMatchObject({ state: "not-signed-in", lastSignIn });
+      expect(later()).toBe(1);
+    }
+  });
+
+  it("#5858: a sign-in is looked at once after its end when no look was under way, or when that one says signed in", async () => {
+    const alone = await lookedTooEarly();
+    alone.early.open();
+    await until(() => expect(alone.entry("claude").lookedAt).toBe(SIGN_IN_LOOK_MS));
+    alone.child.exit(0);
+    await until(() => expect(alone.row().signingIn).toBe(false));
+    expect(alone.row().lastSignIn).toBe("not-finished");
+    expect(alone.later()).toBe(1);
+
+    // Saved before that look asked, which gives its answer after the end: nothing is left to ask.
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    await e.call("agent.sign-in", { agent: "claude" });
+    e.claude.state.signed = "yes";
+    const held = gate();
+    e.claude.state.gate = held.promise;
+    const looks = () => e.claude.state.calls.filter(({ args }) => args[0] === "auth").length;
+    const before = looks();
+    void e.call("agents.look", { subscription: "claude", fresh: true });
+    await until(() => expect(looks()).toBe(before + 1));
+    e.stand.children[0]!.exit(0);
+    await settle();
+    held.open();
+    await until(() => expect(e.entry("claude").signingIn).toBe(false));
+    expect(e.entry("claude").lastSignIn).toBe("finished");
+    await settle();
+    expect(looks()).toBe(before + 1);
+  });
+
+  it.each([
+    ["stopped", false, "not-finished"],
+    ["stopped", true, "not-finished"],
+    ["out of time", false, "not-finished"],
+    ["out of time", true, "expired"],
+    ["on a folder since replaced", false, null],
+    ["on a folder since replaced", true, null],
+    ["left as the engine closes", false, null],
+    ["left as the engine closes", true, null],
+  ] as const)(
+    "#5858: a sign-in %s while a look after its end is waited for ends as it did before (away %s)",
+    async (how, away, lastSignIn) => {
+      const e = await lookedTooEarly({ away, named: true });
+      const { work, clock, call, claude, child, early, target, row, later } = e;
+      claude.state.signed = "yes";
+      child.exit(0);
+      await settle();
+      expect(row().signingIn).toBe(true);
+      if (how === "stopped")
+        expect(await call(away ? "agent.sign-in.away.stop" : "agent.sign-in.stop", target)).toEqual(
+          { value: { result: "stopped" } },
+        );
+      // The look's own deadline is over first: then the one after the sign-in's end is under way.
+      if (how === "out of time") {
+        claude.state.gate = new Promise(() => {});
+        clock.advance(LOOK_DEADLINE_MS);
+        await until(() => expect(later()).toBe(1));
+        clock.advance(SIGN_IN_LIMIT_MS);
+      }
+      if (how === "on a folder since replaced") {
+        renameSync(e.home!, join(tempDir("before-"), "home"));
+        mkdirSync(e.home!);
+      }
+      if (how === "left as the engine closes") await work.close();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      // Long enough for a look too many to have asked.
+      for (let i = 0; i < 5; i += 1) await settle();
+      expect(row().lastSignIn).toBe(lastSignIn);
+      expect(later()).toBe(how === "out of time" ? 1 : 0);
+    },
+  );
+
+  it("#5858: a login completed by code on another device is looked at again at once after an early look", async () => {
+    const looks = {
+      now: { found: true, signedIn: false } as AgentLook,
+      gate: undefined as Promise<void> | undefined,
+      begun: 0,
+    };
+    const login = Promise.withResolvers<"completed" | "expired" | "failed">();
+    const adapter = {
+      kind: "codex",
+      async look() {
+        const { now, gate } = looks;
+        looks.begun += 1;
+        await gate;
+        return now;
+      },
+      deviceSignIn: async () => ({
+        started: {
+          url: "https://auth.openai.com/codex/device",
+          code: "ABCD-EFGH",
+          ended: login.promise,
+          stop: async () => {},
+          exited: Promise.resolve(),
+        },
+      }),
+    } as unknown as AgentAdapter;
+    const { call, entry } = setUpWork({ agents: new Map([["codex", adapter]]) });
+    expect(await call("agent.sign-in.away", { agent: "codex" })).toMatchObject({
+      value: { result: "started", way: "device" },
+    });
+    const early = gate();
+    looks.gate = early.promise;
+    void call("agents.look", { subscription: "codex", fresh: true });
+    await until(() => expect(looks.begun).toBe(2));
+    looks.now = { found: true, signedIn: true };
+    looks.gate = undefined;
+    login.resolve("completed");
+    await settle();
+    early.open();
+    // No time passes on the engine's clock: its next look every few seconds isn't waited for.
+    await until(() => expect(entry("codex").signingIn).toBe(false));
+    expect(entry("codex")).toMatchObject({ state: "ready", lastSignIn: "finished" });
+    expect(looks.begun).toBe(3);
   });
 
   it("ended for a removal, is waited for only so long: a program that won't end is said not to have", async () => {
@@ -2238,10 +2795,12 @@ describe("a sign-in", () => {
     const child = e.stand.children[0]!;
     child.end = async () => void (child.ends += 1);
     expect(await stop()).toEqual({ value: { result: "stopped" } });
-    await settle();
-    expect(child.ends).toBe(1);
     /** How many times Codex was started to be looked at. */
     const looks = () => e.codex.state.launches.length;
+    // The sign-in looked once, and its Stop looks once more, a moment later.
+    await vi.waitFor(() => expect(looks()).toBe(2));
+    await settle();
+    expect(child.ends).toBe(1);
     return { ...e, id, home, signIn, stop, exit: () => child.exit(0), looks };
   }
   const NOT_STARTED = { value: { result: "failed", reason: "could-not-start" } };
@@ -2627,6 +3186,18 @@ describe("a look cut short", () => {
   const never = () => new Promise<AgentLook>(() => {});
   const failing = () => Promise.reject(new Error("The program could not be started."));
 
+  it("#7464: a failed check cannot turn a missing paid plan into Ready", async () => {
+    const { work, entry, look } = stubbed();
+    look.next = async () => ({ found: true, signedIn: true, noPlanNamed: true });
+    await work.lookAll();
+    look.next = failing;
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "needs-plan", checkFailed: "failed" });
+    expect(work.signInOf({ id: "claude", agent: "claude", isDefault: true })).not.toHaveProperty(
+      "namesNoPaidPlan",
+    );
+  });
+
   it("keeps a finished ready look's state, plan and models through one cut short, failed or that could not look", async () => {
     const { work, clock, entry, look } = stubbed();
     look.next = async () => ({ found: true, signedIn: true, plan: "max", models: [MODEL] });
@@ -2933,6 +3504,182 @@ describe("an install's start on record", () => {
   });
 });
 
+describe("what an install says while it runs", () => {
+  /** Codex's install begun with the stand-in installer, whose row is read a second later. */
+  const begun = async (options: Parameters<typeof setUpWork>[0] = {}) => {
+    const work = setUpWork(options);
+    const pressed = work.call("agent.install", { agent: "codex" });
+    await until(() => expect(work.stand.children).toHaveLength(1));
+    const child = work.stand.children[0]!;
+    const shows = () => {
+      const { installing, installStep, installSize, installSlow } = work.entry("codex");
+      return { installing, installStep, installSize, installSlow };
+    };
+    const print = (line: string) => {
+      child.print(line);
+      work.clock.advance(INSTALL_STEP_MS);
+      return shows();
+    };
+    return { ...work, pressed, child, shows, print };
+  };
+  const running = (
+    installStep?: string,
+    installSize?: string,
+    installSlow?: true,
+  ): Record<string, unknown> => ({ installing: true, installStep, installSize, installSlow });
+
+  it("#6602: a quick install says each step as it comes, and nothing once it is over", async () => {
+    const work = setUpWork();
+    const { folder, stand, fetcher, clock, call, entry } = work;
+    const fetched = gate();
+    fetcher.answer = () => ({
+      ...answer(200),
+      body: (async function* () {
+        await fetched.promise;
+        yield SCRIPT;
+      })(),
+    });
+    const seen: string[] = [];
+    work.work.subscribe(() => {
+      const { installStep, installSlow } = entry("codex");
+      const now = `${installStep}${installSlow ? " slow" : ""}`;
+      if (seen.at(-1) !== now) seen.push(now);
+    });
+    const pressed = call("agent.install", { agent: "codex" });
+    await until(() => expect(entry("codex").installStep).toBe("fetch"));
+    expect(entry("codex").installing).toBe(false);
+    fetched.open();
+    await until(() => expect(stand.children).toHaveLength(1));
+    const child = stand.children[0]!;
+    // Its installer has said nothing yet, so neither does the row.
+    expect(entry("codex")).toMatchObject({ installing: true });
+    expect(entry("codex")).not.toHaveProperty("installStep");
+    for (const line of ["==> Installing Codex CLI", "==> Downloading Codex CLI"]) child.print(line);
+    clock.advance(INSTALL_STEP_MS);
+    child.print("==> Installing standalone package to /srv/someone/private");
+    clock.advance(INSTALL_STEP_MS);
+    expect(JSON.stringify(entry("codex"))).not.toContain("someone");
+    placeProgram(folder, "codex");
+    child.exit(0);
+    expect(await pressed).toEqual({ value: { result: "installed" } });
+    expect(seen.filter((step) => step !== "undefined")).toEqual([
+      "fetch",
+      "download",
+      "place",
+      "check",
+    ]);
+    expect(entry("codex")).not.toHaveProperty("installStep");
+    expect(clock.armed()).toBe(0);
+  });
+
+  it("#6602: a download's size shows only when the installer gives it, and goes with that step", async () => {
+    const { print, child, pressed } = await begun();
+    expect(print("==> Downloading Codex CLI")).toEqual(running("download"));
+    expect(print("==> Downloading Codex CLI (187.5 MB)")).toEqual(running("download", "187.5 MB"));
+    expect(print("==> Installing standalone package to /x")).toEqual(running("place"));
+    child.exit(1);
+    await pressed;
+  });
+
+  it("#6602: an install says it is slow after thirty seconds, whatever its step, and not before", async () => {
+    const { clock, shows, print, child, pressed, entry } = await begun();
+    clock.advance(INSTALL_SLOW_MS - 1);
+    expect(shows()).toEqual(running());
+    clock.advance(1);
+    expect(shows()).toEqual(running(undefined, undefined, true));
+    expect(print("==> Downloading Codex CLI")).toEqual(running("download", undefined, true));
+    child.exit(1);
+    await pressed;
+    expect(entry("codex")).not.toHaveProperty("installSlow");
+    // The next one starts anew.
+    const again = await begun();
+    expect(again.shows()).toEqual(running());
+    again.child.exit(1);
+    await again.pressed;
+  });
+
+  it("#6602: an install that fails says the last step its installer named, and Try again starts one more", async () => {
+    const { child, pressed, call, stand, attempts } = await begun();
+    child.print("==> Downloading Codex CLI");
+    child.exit(1);
+    expect(await pressed).toEqual({
+      value: { result: "failed", reason: "installer-failed", during: "download" },
+    });
+    const again = call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(2));
+    expect(stand.launches).toHaveLength(2);
+    stand.children[1]!.exit(1);
+    // One that named none says none, never the step of the try before.
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+    expect(attempts()).toEqual([]);
+  });
+
+  it("#6602: Try again on a stalled install starts no second one while it runs, and a late end shows by itself", async () => {
+    const { folder, child, clock, pressed, call, stand, entry, print } = await begun();
+    print("==> Downloading Codex CLI");
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await pressed).toEqual({
+      value: { result: "failed", reason: "timed-out", during: "download" },
+    });
+    expect(await call("agent.install", { agent: "codex" })).toEqual({
+      value: { result: "failed", reason: "busy" },
+    });
+    expect(stand.launches).toHaveLength(1);
+    expect(child.ends).toBe(0);
+    // It still runs, so no row says that it was cut off.
+    expect(entry("codex").installUnfinished).toBe(false);
+    placeProgram(folder, "codex");
+    child.exit(0);
+    await until(() => expect(entry("codex").state).toBe("not-signed-in"));
+    expect(await call("agent.install", { agent: "codex" })).toEqual({
+      value: { result: "already" },
+    });
+    expect(stand.launches).toHaveLength(1);
+  });
+
+  it("#6602: a stalled install whose installer then fails says so by itself, and Try again starts one more", async () => {
+    const { child, clock, pressed, call, stand, entry } = await begun();
+    clock.advance(INSTALL_LIMIT_MS);
+    expect(await pressed).toEqual({ value: { result: "failed", reason: "timed-out" } });
+    expect(entry("codex").installUnfinished).toBe(false);
+    child.exit(1);
+    await until(() => expect(entry("codex").installUnfinished).toBe(true));
+    const again = call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(2));
+    stand.children[1]!.exit(1);
+    expect(await again).toEqual({ value: { result: "failed", reason: "installer-failed" } });
+  });
+
+  it("#6602: what an installer prints has no name in its folder, and only a whole line's step and size leave it", async () => {
+    const script = join(tempDir("attempt-"), "install.sh");
+    writeFileSync(script, "");
+    const output = outputOf(script)!;
+    onTestFinished(() => closeSync(output));
+    expect(readdirSync(dirname(script))).toEqual(["install.sh"]);
+    const codex = INSTALLERS.codex!;
+    expect(stepSaid(output, codex)).toBeUndefined();
+    const child = setUpStarter()(
+      {
+        command: "/bin/sh",
+        args: ["-c", "echo someone private; echo '==> Downloading Codex CLI (2 GB)' >&2"],
+        cwd: dirname(script),
+        env: {},
+      },
+      output,
+    );
+    expect(await child.exited).toMatchObject({ code: 0 });
+    expect(stepSaid(output, codex)).toEqual({ step: "download", size: "2 GB" });
+    writeSync(output, "==> Installing standalone package");
+    expect(stepSaid(output, codex)).toEqual({ step: "download", size: "2 GB" });
+    writeSync(output, " to /x\n");
+    expect(stepSaid(output, codex)).toEqual({ step: "place" });
+    // An installer with no lines of its own names none, whatever it prints.
+    expect(stepSaid(output, INSTALLERS.opencode!)).toBeUndefined();
+    // A folder that can't take the file: the install goes on without steps.
+    expect(outputOf(join(dirname(script), "gone", "install.sh"))).toBeUndefined();
+  });
+});
+
 describe("a sign-in stopped before it started", () => {
   it("keeps no end for it", async () => {
     const { folder, claude, stand, call, entry } = setUpWork();
@@ -3218,6 +3965,92 @@ describe("a sign-in on Windows", () => {
     expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
     expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
       value: { result: "started" },
+    });
+  });
+
+  const LATE = "Couldn't check Codex in time. Try again.";
+
+  /** Codex on a made-up Windows computer whose first `answers` searches answer, and no later one. */
+  async function searches(answers: number) {
+    const there = windowsComputer({ codex: CODEX_EXE });
+    const search = { asked: 0, answers, signals: [] as AbortSignal[] };
+    const windows: WindowsPrograms = {
+      ...there,
+      find: (agent, env, signal) => {
+        search.asked += 1;
+        if (signal !== undefined) search.signals.push(signal);
+        return search.asked > search.answers ? new Promise(() => {}) : there.find(agent, env);
+      },
+    };
+    const agents = new Map<string, AgentAdapter>([["codex", windowsAgent("codex", windows)]]);
+    const set = setUpWork({ platform: "win32", windows, agents });
+    await set.work.lookAll();
+    expect(set.entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    return { ...set, search };
+  }
+
+  // The look at every start searched once. A press looks, asks for what to start, and checks it.
+  it.each([
+    ["its look", 1, LOOK_DEADLINE_MS],
+    ["what it starts", 2, SIGN_IN_FIND_MS],
+    ["the check before its start", 3, SIGN_IN_FIND_MS],
+  ])(
+    "#5623: Sign in says so when the search for %s doesn't answer in time, and the next press starts",
+    async (_, answers, deadline) => {
+      const { work, clock, call, entry, stand, search } = await searches(answers);
+      for (const bot of [false, true]) {
+        const asked = search.asked;
+        const pressed = bot
+          ? work.signInUntilEnded("codex", new AbortController().signal)
+          : call("agent.sign-in", { agent: "codex" });
+        await until(() => expect(search.asked).toBe(asked + answers));
+        clock.advance(deadline);
+        expect(await pressed).toEqual(
+          bot
+            ? { line: LATE }
+            : { value: { result: "failed", reason: "could-not-start", line: LATE } },
+        );
+        // The search is told that nobody waits for it, and nothing holds the sign-in's place.
+        if (answers !== 2) expect(search.signals.at(-1)?.aborted).toBe(true);
+        expect(entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
+        search.answers = search.asked + answers - 1;
+      }
+      expect(stand.launches).toEqual([]);
+      search.answers = Infinity;
+      expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+        value: { result: "started" },
+      });
+    },
+  );
+
+  it.each([
+    ["what it starts", 2],
+    ["the check before its start", 3],
+  ])(
+    "#5623: a Stop ends a sign-in whose search for %s doesn't answer, at once",
+    async (_, answers) => {
+      const { call, entry, stand, search } = await searches(answers);
+      const pressed = call("agent.sign-in", { agent: "codex" });
+      await until(() => expect(search.asked).toBe(answers + 1));
+      expect(await call("agent.sign-in.stop", { agent: "codex" })).toEqual({
+        value: { result: "stopped" },
+      });
+      // No time passes on the engine's clock. A person's own Stop needs no reason.
+      expect(await pressed).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+      expect(stand.launches).toEqual([]);
+      expect(entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
+    },
+  );
+
+  it("#5623: a sign-in with a code whose search for Codex took too long says so", async () => {
+    const adapter = {
+      kind: "codex",
+      look: async () => ({ found: true, signedIn: false }),
+      deviceSignIn: async () => ({ failed: "find-late" }),
+    } as unknown as AgentAdapter;
+    const { call } = setUpWork({ agents: new Map([["codex", adapter]]) });
+    expect(await call("agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: { result: "failed", reason: "could-not-start", line: LATE },
     });
   });
 

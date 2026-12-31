@@ -8,7 +8,7 @@
 import { scrollOffset, splash } from "./row-gestures.ts";
 import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { impactAsync } from "expo-haptics";
-import { createElement } from "react";
+import { createElement, useEffect, useState, type ComponentProps, type ComponentType } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ import { machineLabel } from "../src/machine.ts";
 import { LIST_WORDS } from "../src/presentation/summary.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Dot } from "../src/components/ui.tsx";
+import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
 import { NO_BOTS_WORDS } from "../../../packages/ui/src/whose.ts";
@@ -113,6 +114,9 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!native.copied.push(text),
 }));
+vi.mock("../src/screens/FirstBot.tsx", () => ({
+  FirstBot: () => createElement("View", { testID: "first-bot-name" }),
+}));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
@@ -159,6 +163,7 @@ async function home(
   selected = false,
   shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
   recent = true,
+  Screen: ComponentType<ComponentProps<typeof Home>> = Home,
 ): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
@@ -185,7 +190,7 @@ async function home(
     chat,
     (drawnState) => {
       const state = shape(drawnState);
-      return createElement(Home, {
+      return createElement(Screen, {
         state: editable ? { ...state, sidebar: { status: "ok", prefs: null } } : state,
         seen: {},
         selectedKey: selected ? chat.key : null,
@@ -494,6 +499,60 @@ describe("Home on the engine", () => {
     await act(async () => native.motion.forEach((change) => change(false)));
     expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
   });
+
+  it.each(["Edit order", "Make your first bot"])(
+    "#6262: when %s replaces the list as Reduce Motion turns off, Home never starts following the detached list",
+    async (screen) => {
+      native.reduceMotion = true;
+      let drawn: Drawn;
+      let replace: () => void;
+      function Joining(props: ComponentProps<typeof Home>) {
+        const [ready, setReady] = useState(false);
+        replace = () => setReady(true);
+        const state = {
+          ...props.state,
+          bots: [],
+          discovery: { ...props.state.discovery, ...(!ready && { status: "loading" as const }) },
+        };
+        const firstBot = useFirstBot(state, vi.fn());
+        return createElement(Home, { ...props, state, firstBot });
+      }
+      const observed: boolean[] = [];
+      // Reanimated looks up the list's native node in an effect, after refs have detached.
+      await scrollOffset.withImplementation(
+        function useOffset(ref) {
+          useEffect(() => {
+            if (ref) observed.push(has(drawn, "home"));
+          }, [ref]);
+          return { value: 0 };
+        },
+        async () => {
+          drawn =
+            screen === "Edit order"
+              ? await home()
+              : await home([], undefined, false, false, undefined, true, Joining);
+          expect(has(drawn, "home")).toBe(true);
+          if (screen === "Edit order") {
+            await act(async () => one(drawn, "home-sort").props.onPress({ nativeEvent: {} }));
+            const sheet = native.sheets.at(-1)!;
+            replace = () => sheet.choose(sheet.options.options.indexOf("Edit order"));
+          }
+          await act(async () => {
+            replace();
+            native.reduceMotion = false;
+            native.motion.forEach((change) => change(false));
+          });
+          expect(has(drawn, "home")).toBe(false);
+          expect(has(drawn, screen === "Edit order" ? "order-done" : "first-bot-name")).toBe(true);
+          expect(observed).toEqual([]);
+          if (screen === "Edit order") {
+            await act(async () => one(drawn, "order-done").props.onPress({ nativeEvent: {} }));
+            expect(observed).toEqual([true]);
+          }
+        },
+      );
+    },
+  );
 
   it("#5746: the wave stops following a list Edit order took away, and follows the list that comes back", async () => {
     const drawn = await home();

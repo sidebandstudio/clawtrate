@@ -163,6 +163,8 @@ export async function startToolProxy(
   };
 
   const http = createServer((request, response) => {
+    // After a pause the program could reuse a socket just as its idle timeout closes it.
+    response.shouldKeepAlive = false;
     serve(request, response).catch(() => {
       if (!response.headersSent) response.writeHead(502).end();
       else response.destroy();

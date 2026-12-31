@@ -4,7 +4,7 @@
 
 /** A name that reads the same in YAML without quotes. */
 const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const FRONT = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const FRONT = /^\ufeff?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 export type SkillParts = { description: string; body: string };
 
@@ -18,13 +18,29 @@ function cut(text: string): { front: string[] | null; body: string } {
   };
 }
 
-/** Where the `description:` line is, and how many indented lines go on with it. */
+/**
+ * Where the `description:` line is, and how many lines go on with it: the indented ones, and the
+ * empty ones between them, as a description of several paragraphs has.
+ */
 function descriptionAt(front: readonly string[]): [number, number] | undefined {
   const at = front.findIndex((line) => line.startsWith("description:"));
   if (at < 0) return undefined;
   let more = 0;
-  while (/^[ \t]+\S/.test(front[at + 1 + more] ?? "")) more += 1;
+  for (const [index, line] of front.slice(at + 1).entries()) {
+    if (/^[ \t]+\S/.test(line)) more = index + 1;
+    else if (line.trim() !== "") break;
+  }
   return [at, more];
+}
+
+/** Whether `value` alone is a string `joinSkill` wrote. */
+function isWritten(value: string): boolean {
+  if (!value.startsWith('"')) return false;
+  try {
+    return typeof JSON.parse(value) === "string";
+  } catch {
+    return false;
+  }
 }
 
 function unquote(value: string): string {
@@ -47,7 +63,11 @@ export function splitSkill(text: string): SkillParts {
   if (front === null || found === undefined) return { description: "", body };
   const [at, more] = found;
   const first = (front[at] as string).slice("description:".length).trim();
-  const rest = front.slice(at + 1, at + 1 + more).map((line) => line.trim());
+  const rest = front.slice(at + 1, at + 1 + more).flatMap((line) => line.trim() || []);
+  // Before #7433 a save left the later paragraphs behind the first one it wrote: read together again,
+  // and whole from the next save.
+  if (rest.length > 0 && isWritten(first))
+    return { description: [unquote(first), ...rest].join(" "), body };
   // A block (`>` or `|`) is its indented lines; either way it is shown as one line.
   const value = /^[>|][-+]?$/.test(first) ? rest.join(" ") : [first, ...rest].join(" ").trim();
   return { description: unquote(value), body };

@@ -5,12 +5,13 @@ import {
   botMainConversation,
   GIVE_UP_MS,
   initialState,
+  RESTART_WAIT_MS,
   shownKeyOf,
   type ClawtrateState,
   type MachineRun,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -38,7 +39,6 @@ import {
   createEngineClient,
   createEngineSession,
   createStartRecovery,
-  RESTART_WAIT_MS,
   engineLink,
   parseEngineLink,
   START_ELSEWHERE,
@@ -737,6 +737,29 @@ describe("a machine reached over SSH", () => {
     expect(done.map((row) => row?.unread)).toEqual([false, true]);
   });
 
+  it("#6091: the machine's engine hears which of its chats somebody is at, and when nobody is", async () => {
+    const said: unknown[] = [];
+    const { runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
+      const socket = throughSocket(socketPath, url);
+      const send = socket.send.bind(socket);
+      socket.send = (data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.kind === "task.present") said.push(frame.payload.taskId);
+        send(data);
+      };
+      return socket;
+    });
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    const window = runtime.session({});
+    onTestFinished(() => window.dispose());
+    const ada = runtime.client.state.bots[0]!.id;
+    const { key } = await window.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await window.apply({ type: "openSession", key });
+    window.present!(key);
+    window.present!(null);
+    expect(said).toEqual([key, null]);
+  });
+
   it("#4730: tells the machine's engine it reads the mark on a bot's notes, as it pairs and once it is kept", async () => {
     /** What each socket to the machine said, in the order dialled: how it was let in, and of the mark. */
     const said: { pairs?: boolean; progress?: unknown }[] = [];
@@ -844,8 +867,9 @@ describe("a machine reached over SSH", () => {
       expect(runtime.client.state.connection.status).not.toBe("connected");
       expect(runtime.checkLink()).toBe(PAGE);
       const opened: string[] = [];
+      const check = runtime.client.state.connection.machine!.check!;
       await answerMachineCommand(
-        { type: "machineVerify" },
+        { type: "machineVerify", homeId: check.id!, key: check.key },
         runtime,
         () => true,
         async (page) => {
@@ -875,8 +899,9 @@ describe("a machine reached over SSH", () => {
       expect(failed.machine?.check?.state).toBe("ended");
       expect(runtime.checkLink()).toBeNull();
       const opened: string[] = [];
+      const check = runtime.client.state.connection.machine!.check!;
       await answerMachineCommand(
-        { type: "machineVerify" },
+        { type: "machineVerify", homeId: check.id!, key: check.key },
         runtime,
         () => true,
         async (page) => {
@@ -1586,6 +1611,121 @@ describe("a machine reached over SSH", () => {
     expect(await box.devices()).toEqual([]);
   });
 
+  it("#7436: Remove checks the installation again even with a live connection", async () => {
+    const { fake, runtime, box } = await inUse();
+    fake.say.engineId = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+    const before = fake.calls.length;
+    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+    expect(await box.devices()).toHaveLength(1);
+    expect(keptOf(runtime)?.current).toBe(true);
+    expect(await runtime.forgetHere()).toMatchObject({ state: "removed" });
+    expect(fake.calls.slice(before)).not.toContain("tunnel-off");
+    expect(fake.calls).not.toContain("uninstall");
+    expect(fake.calls).not.toContain("remove");
+  });
+
+  it("#7436: a replacement with the same id must show the original engine's key", async () => {
+    const box = await engineBox();
+    const fake = boxTransport(box, { key: box.owner.engineKey! });
+    const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const none = undefined;
+    const runtime = await app(
+      await thisMac(),
+      fake.transport,
+      store,
+      20,
+      none,
+      none,
+      none,
+      none,
+      none,
+      true,
+    );
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    await onMachine(runtime);
+    const stranger = await engineBox();
+    fake.say.leadsTo = fake.say.port = stranger.engine.port;
+    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+    expect(fake.calls).not.toContain("tunnel-off");
+    expect(await box.devices()).toHaveLength(1);
+  });
+
+  it.each([
+    ["a different record", { engineId: "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f" }],
+    ["no readable record", { missingRecord: true }],
+    ["no program", { missingProgram: true }],
+  ] as const)(
+    "#7862: Remove leaves a stopped installation with %s alone and offers Forget here",
+    async (_what, change) => {
+      const { fake, runtime, box } = await inUse();
+      Object.assign(fake.say, { stopped: true }, change);
+      const before = fake.calls.length;
+      expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+      expect(keptOf(runtime)?.current).toBe(true);
+      expect(await box.devices()).toHaveLength(1);
+      expect(await runtime.forgetHere()).toMatchObject({ state: "removed" });
+      for (const step of ["tunnel-off", "uninstall", "remove", "pair", "service"])
+        expect(fake.calls.slice(before)).not.toContain(step);
+    },
+  );
+
+  it("#7862: a crash before removal keeps the restart hint without ending the pairing", async () => {
+    const { fake, runtime, box } = await inUse();
+    Object.assign(fake.say, { stopped: true, unsettled: true });
+    const before = fake.calls.length;
+    const failed = { state: "installation-unverified", at: "unsettled" };
+    expect(await runtime.remove()).toEqual(failed);
+    expect(keptOf(runtime)?.removal).toEqual(failed);
+    expect(await box.devices()).toHaveLength(1);
+    expect(fake.calls.slice(before)).toEqual(["status"]);
+  });
+
+  it("#7862: a disconnected entry requests no pairing code from a running replacement", async () => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    await runtime.useMachine("this");
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
+    fake.say.engineId = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+    const before = fake.calls.length;
+    expect(await runtime.remove()).toEqual({ state: "installation-unverified" });
+    expect(fake.calls.slice(before)).toEqual(["status"]);
+  });
+
+  it("#7862: losing SSH after checking the stopped engine leaves the service and program alone", async () => {
+    const { fake, runtime } = await inUse();
+    fake.say.stopped = true;
+    const run = fake.transport.run.bind(fake.transport);
+    fake.transport.run = async (...args) => {
+      const answer = await run(...args);
+      if (fake.calls.at(-1) === "status") fake.say.down = true;
+      return answer;
+    };
+    expect(await runtime.remove()).toEqual({ state: "remove-failed", at: "reach" });
+    expect(fake.calls).not.toContain("uninstall");
+    expect(fake.calls).not.toContain("remove");
+    expect(keptOf(runtime)).not.toBeNull();
+  });
+
+  it("#7436: Remove still uninstalls a stopped engine without starting or pairing it", async () => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    await runtime.useMachine("this");
+    fake.say.stopped = true;
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
+    const before = fake.calls.length;
+    expect(await runtime.remove()).toEqual(REMOVED);
+    const calls = fake.calls.slice(before);
+    expect(calls.slice(-4)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
+    expect(calls).not.toContain("service");
+    expect(calls).not.toContain("pair");
+    expect(keptOf(runtime)).toBeNull();
+  });
+
   it("removes: revokes this Mac there first, then removes Clawtrate, then forgets the machine", async () => {
     const { fake, path, runtime } = await inUse();
     expect(await runtime.remove()).toEqual(REMOVED);
@@ -1629,9 +1769,43 @@ describe("a machine reached over SSH", () => {
     expect(
       await answerMachineCommand({ type: "machineRemove" }, runtime, () => true, noOpen),
     ).toEqual(REMOVED);
-    expect(fake.calls.slice(before)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
+    expect(fake.calls.slice(before)).toEqual([
+      "status",
+      "tunnel-off",
+      "uninstall",
+      "status",
+      "remove",
+    ]);
     expect(fake.codes).toHaveLength(1);
     expect(keptOf(runtime)).toBeNull();
+  });
+
+  it.each([
+    [{ result: "cut" }, "no-answer"],
+    [{ result: "remove-failed", at: "program" }, "program"],
+  ] as const)("#7443: a failed reconnect cannot hide the removal's %s result", async (last, at) => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    await runtime.useMachine("this");
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
+    // The reconnect misses the machine. The next SSH call reaches it again.
+    const run = fake.transport.run;
+    fake.transport.run = async (...args) => {
+      fake.transport.run = run;
+      fake.say.down = true;
+      try {
+        return await run(...args);
+      } finally {
+        fake.say.down = false;
+      }
+    };
+    fake.say.remove = last;
+    const result = await runtime.remove();
+    expect(fake.calls).toContain("remove");
+    expect(result).toEqual({ state: "remove-failed", at });
+    expect(keptOf(runtime)?.removal).toEqual(result);
   });
 
   it("says a removal couldn't reach the machine when neither the revoke nor the removal got there", async () => {
@@ -1821,6 +1995,73 @@ describe("a machine reached over SSH", () => {
       });
       fake.say.phone = { code: 1, stdout: '{"refused":"key-gone"}\n' };
       expect(await ask(runtime)).toEqual({ kind: "no-key", why: "gone" });
+    });
+
+    it("#7445: a lost renewal answer lets the phone code continue without replacing the live connection", async () => {
+      const box = await engineBox();
+      await box.restart(() => rmSync(join(box.home, "lan"), { recursive: true, force: true }));
+      await until(box.owner.store, (state) => state.connection.status === "connected");
+      const fake = boxTransport(box, { newKey: "cut" });
+      const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+      const none = undefined;
+      const runtime = await app(
+        await thisMac(),
+        fake.transport,
+        store,
+        20,
+        none,
+        none,
+        none,
+        none,
+        none,
+        true,
+      );
+      runtime.add("box");
+      expect((await ended(runtime)).status).toBe("done");
+      await onMachine(runtime);
+      // A frame on the live connection can advance both activity times.
+      const pairings = async () =>
+        (await box.devices()).map(({ activeAt: _active, lastSeenAt: _seen, ...device }) => device);
+      const devices = await pairings();
+      const { client, self } = runtime.devicesOn()!;
+      const { hello } = client.state.connection;
+      expect(devices).toMatchObject([{ id: self, connected: true }]);
+      const before = fake.calls.length;
+      expect(await runtime.makeKey()).toEqual({ state: "done" });
+      expect(fake.say.key).toBeDefined();
+      expect(fake.calls.slice(before)).toEqual(["new-key", "status", "forward", "pair", "close"]);
+      expect(runtime.client.state.connection.status).toBe("connected");
+      const live = runtime.devicesOn()!;
+      expect(live.client).toBe(client);
+      expect(live.client.state.connection.hello).toBe(hello);
+      expect(live.self).toBe(self);
+      expect(await pairings()).toEqual(devices);
+    });
+
+    it("#7445: a new key made for a phone's code leaves the connection there as it is", async () => {
+      const { box, fake, runtime } = await inUse();
+      const before = fake.calls.length;
+      const make = () =>
+        answerMachineCommand(
+          { type: "machineConnectAgain", newKey: true, by: "window-one" },
+          runtime,
+          () => true,
+          noOpen,
+        );
+      expect(await make()).toEqual({ state: "done" });
+      fake.say.newKey = "refused";
+      delete fake.say.key;
+      expect(await make()).toEqual({ state: "no-new-key" });
+      expect(fake.calls.slice(before)).toEqual([
+        "new-key",
+        "new-key",
+        "status",
+        "forward",
+        "pair",
+        "close",
+      ]);
+      expect(runtime.client.state.connection.status).toBe("connected");
+      expect(await box.devices()).toHaveLength(1);
     });
 
     it("#3617: says that the phone will wait to be marked, and why there is no code where none can be", async () => {
@@ -2364,6 +2605,28 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     // Three times the dial's wait: it never came, and the usual waits take over from the first.
     await pause(1_500);
     expect(away.dials).toBe(from);
+  });
+
+  it("#5984: goes on trying over SSH while the engine restarts on its update, past the time an ordinary wait ends, and gives up once the restart's own wait is over", async () => {
+    const { fake, runtime, session } = await updating({ giveUpMs: 0 });
+    const waits = heldWaits(RESTART_WAIT_MS);
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // SSH goes too: each try over it fails, and an ordinary wait would end at the first.
+    fake.say.down = true;
+    await fake.drop();
+    await until(runtime.client.store, (state) => (state.connection.wait?.failed ?? 0) >= 3);
+    expect(runtime.client.state.connection.wait?.gaveUp).toBeUndefined();
+    expect(runtime.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    waits.pass(RESTART_WAIT_MS);
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
+    await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp?.why === "unreachable",
+    );
   });
 
   it("dials again through the forward it holds on the usual waits after an ordinary restart, and is back with no press", async () => {

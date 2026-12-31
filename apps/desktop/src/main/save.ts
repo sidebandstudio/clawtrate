@@ -10,7 +10,10 @@
 
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
+import type { Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { numberedFileName, type SaveResult } from "@clawtrate/core";
 import { safeFileName } from "@clawtrate/engine/safe-file-name";
@@ -24,7 +27,7 @@ export type SaveFs = {
   writeFile(path: string, data: Uint8Array, options: { flag: "wx"; mode: number }): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   rm(path: string, options: { force: true }): Promise<void>;
-  stat(path: string): Promise<{ size: number; ino: number; isFile(): boolean }>;
+  stat(path: string): Promise<Stats>;
 };
 
 /** What a save of pieces uses besides a save's own: a new file it writes to as they come. */
@@ -110,10 +113,20 @@ export function markDownloaded(
 }
 
 /** What is at `path` now: absent, a digest of its bytes, or present but not read. */
-async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" | string> {
+async function look(
+  fs: SaveFs,
+  path: string,
+  written = false,
+): Promise<"absent" | "unreadable" | string> {
   try {
     const info = await fs.stat(path);
-    if (!info.isFile() || info.size > MAX_REMEMBERED_BYTES) return "unreadable";
+    if (!info.isFile()) return "unreadable";
+    if (info.size > MAX_REMEMBERED_BYTES) {
+      if (!written) return "unreadable";
+      const hash = createHash("sha256");
+      for await (const part of createReadStream(path, { end: info.size - 1 })) hash.update(part);
+      return fileVersion(info) === (await versionOf(fs, path)) ? hash.digest("hex") : "unreadable";
+    }
     return digest(await fs.readFile(path));
   } catch (error) {
     return (error as { code?: string }).code === "ENOENT" ? "absent" : "unreadable";
@@ -127,29 +140,174 @@ async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" |
 const besideOf = (target: string) =>
   join(dirname(target), `.${randomBytes(6).toString("hex")}.part`);
 
-/**
- * Write `data` to `target` exactly, marked (`mark`) before it takes its name, and say what is
- * there afterwards when it fails.
- */
+const CHANGED = "The file or its folder changed. Choose where to save it again.";
+const HELD = "Another program may have this file open. Close it there and try again.";
+const CHECK_FAILED = "Couldn't check the file. Choose where to save it again.";
+
+function held(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "EBUSY" || code === "EPERM" || code === "EACCES";
+}
+
+// A folder's reported birth time can change when we create the part file inside it.
+const identity = (entry: Stats) => `${entry.dev}:${entry.ino}`;
+
+async function folderOf(fs: SaveFs, target: string) {
+  try {
+    const folder = await fs.stat(dirname(target));
+    return folder.isDirectory() ? identity(folder) : null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
+  }
+}
+
+/** One folder for the whole batch. Once it goes away, never continue at its old name. */
+export async function chosenFolder(fs: Pick<SaveFs, "stat">, folder: string) {
+  const current = async () => {
+    const info = await fs.stat(folder).catch(() => null);
+    return info?.isDirectory() ? identity(info) : null;
+  };
+  let chosen = await current();
+  return async () => {
+    if (chosen === null || (await current()) !== chosen) {
+      chosen = null;
+      throw new Error(CHANGED);
+    }
+  };
+}
+
+type CheckFolder = () => Promise<void>;
+
+/** The identity and last edit are available even for a file too large to read back. */
+const fileVersion = (file: Stats) =>
+  `${identity(file)}:${file.birthtimeMs}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+
+async function versionOf(fs: SaveFs, target: string) {
+  try {
+    return fileVersion(await fs.stat(target));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
+    if (held(error)) throw error;
+    throw new Error(CHECK_FAILED, { cause: error });
+  }
+}
+
+/** Only the final check and rename take turns. Other saves can finish during a retry's wait. */
+const replacing = new Map<string, Promise<void>>();
+
+async function replace(
+  fs: SaveFs,
+  temp: string,
+  target: string,
+  original: { folder: string; version: string; before: string },
+  signal?: AbortSignal,
+): Promise<void> {
+  const check = async () => {
+    if (
+      (await folderOf(fs, target)) !== original.folder ||
+      (await versionOf(fs, target)) !== original.version
+    )
+      throw new Error(CHANGED);
+  };
+  const name = basename(target);
+  const key =
+    original.folder + "/" + (process.platform === "linux" ? name : name.normalize().toLowerCase());
+  for (let retries = 0; ; retries++) {
+    signal?.throwIfAborted();
+    const previous = replacing.get(key);
+    const turn = Promise.withResolvers<void>();
+    // A cancelled waiter can clean up now. The next save still waits for the one ahead of it.
+    const tail = previous?.then(() => turn.promise) ?? turn.promise;
+    replacing.set(key, tail);
+    try {
+      if (previous && signal) {
+        const cancelled = Promise.withResolvers<void>();
+        const stop = () => cancelled.resolve();
+        signal.addEventListener("abort", stop, { once: true });
+        try {
+          await Promise.race([previous, cancelled.promise]);
+        } finally {
+          signal.removeEventListener("abort", stop);
+        }
+      } else await previous;
+      signal?.throwIfAborted();
+      await check();
+      let current = original.before;
+      if (retries > 0 && original.before !== "unreadable") {
+        current = await look(fs, target);
+        if (current !== "unreadable" && current !== original.before) throw new Error(CHANGED);
+        // A read can return the old bytes even after another program replaced the file.
+        await check();
+      }
+      signal?.throwIfAborted();
+      if (current === original.before) return await fs.rename(temp, target);
+      // An exclusive hold can prevent a second read. Wait until the bytes can be checked again.
+      if (retries === 5) throw new Error(HELD);
+    } catch (error) {
+      if (!held(error)) throw error;
+      if (retries === 5) throw new Error(HELD, { cause: error });
+    } finally {
+      turn.resolve();
+      void tail.then(() => {
+        if (replacing.get(key) === tail) replacing.delete(key);
+      });
+    }
+    await delay(100, undefined, { signal });
+  }
+}
+
+/** Remember the chosen destination before a write starts, including while pieces are arriving. */
+async function save(
+  fs: SaveFs,
+  target: string,
+  mark: Mark,
+  signal: AbortSignal | undefined,
+  write: (temp: string) => Promise<string | void>,
+  wanted = "",
+): Promise<SaveResult> {
+  const folder = await folderOf(fs, target);
+  if (folder == null) {
+    return { status: "failed", message: CHANGED, target: folder === null ? "absent" : "unknown" };
+  }
+  let version: string;
+  try {
+    version = await versionOf(fs, target);
+  } catch (error) {
+    return { status: "failed", message: held(error) ? HELD : CHECK_FAILED, target: "unknown" };
+  }
+  const before = await look(fs, target);
+  const temp = besideOf(target);
+  let failure: unknown = null;
+  try {
+    signal?.throwIfAborted();
+    wanted = (await write(temp)) ?? wanted;
+    await mark(temp);
+    await replace(fs, temp, target, { folder, version, before }, signal);
+  } catch (error) {
+    if ((await folderOf(fs, target)) !== folder)
+      return { status: "failed", message: CHANGED, target: "unknown" };
+    failure = error;
+    await fs.rm(temp, { force: true }).catch(() => {});
+  }
+  return outcome(fs, target, before, wanted, failure);
+}
+
+/** Write exactly the supplied bytes, marked before taking the chosen name. */
 export async function writeExactly(
   fs: SaveFs,
   target: string,
   data: Uint8Array,
   mark: Mark,
+  signal?: AbortSignal,
 ): Promise<SaveResult> {
-  const wanted = digest(data);
-  const before = await look(fs, target);
-  const temp = besideOf(target);
-  let failure: unknown = null;
-  try {
-    await fs.writeFile(temp, data, { flag: "wx", mode: 0o644 });
-    await mark(temp);
-    await fs.rename(temp, target);
-  } catch (error) {
-    failure = error;
-    await fs.rm(temp, { force: true }).catch(() => {});
-  }
-  return outcome(fs, target, before, wanted, failure);
+  return save(
+    fs,
+    target,
+    mark,
+    signal,
+    (temp) => fs.writeFile(temp, data, { flag: "wx", mode: 0o644 }),
+    digest(data),
+  );
 }
 
 /** Write all of `data` where `file` is at. */
@@ -166,7 +324,7 @@ async function writeAll(file: Awaited<ReturnType<PiecesFs["open"]>>, data: Uint8
 async function receive(
   fs: PiecesFs,
   path: string,
-  size: number,
+  size: number | null,
   pieces: AsyncIterable<Uint8Array>,
 ): Promise<string> {
   const hash = createHash("sha256");
@@ -175,11 +333,11 @@ async function receive(
     let at = 0;
     for await (const piece of pieces) {
       at += piece.length;
-      if (at > size) throw new Error(NOT_THE_FILE);
+      if (size !== null && at > size) throw new Error(NOT_THE_FILE);
       await writeAll(file, piece);
       hash.update(piece);
     }
-    if (at !== size) throw new Error(INCOMPLETE);
+    if (size !== null && at !== size) throw new Error(INCOMPLETE);
   } finally {
     await file.close();
   }
@@ -198,13 +356,20 @@ const taken = (error: unknown) => (error as { code?: string } | null)?.code === 
  * the name is that empty file, never a part of this one. Something else there by then is kept, and
  * this throws.
  */
-async function nameNew(fs: NewFileFs, from: string, target: string): Promise<boolean> {
+async function nameNew(
+  fs: NewFileFs,
+  from: string,
+  target: string,
+  check: CheckFolder,
+): Promise<boolean> {
+  await check();
   try {
     await fs.link(from, target);
     return true;
   } catch (error) {
     if (taken(error)) return false;
   }
+  await check();
   let claim: number;
   try {
     const file = await fs.open(target, "wx", 0o644);
@@ -219,6 +384,7 @@ async function nameNew(fs: NewFileFs, from: string, target: string): Promise<boo
   }
   const stillClaimed = async () => {
     const now = await fs.stat(target).catch(() => null);
+    await check();
     return now !== null && now.ino === claim && now.size === 0;
   };
   if (!(await stillClaimed())) throw new Error(NAME_LOST);
@@ -244,22 +410,38 @@ export async function writeNew(
   size: number,
   pieces: AsyncIterable<Uint8Array>,
   mark: Mark,
+  checkFolder?: CheckFolder,
 ): Promise<string> {
+  const check = checkFolder ?? (await chosenFolder(fs, folder));
+  await check();
   const temp = besideOf(join(folder, name));
+  const clean = async () => {
+    // A namesake in a replacement folder is never ours to clean up.
+    await check();
+    await fs.rm(temp, { force: true }).catch(() => {});
+  };
   try {
     const wanted = await receive(fs, temp, size, pieces);
+    await check();
     if ((await look(fs, temp)) !== wanted) throw new Error(NOT_SAME_BYTES);
+    await check();
     await mark(temp);
     for (let number = 1; ; number += 1) {
       const next = number === 1 ? name : numberedFileName(name, number);
-      if (await nameNew(fs, temp, join(folder, next))) return next;
+      if (await nameNew(fs, temp, join(folder, next), check)) {
+        // If the folder moves now, stop cleanup and later saves. This file moved with it.
+        await clean().catch(() => {});
+        return next;
+      }
     }
-  } finally {
-    await fs.rm(temp, { force: true }).catch(() => {});
+  } catch (error) {
+    await clean();
+    throw error;
   }
 }
 
 /**
+ * For a generated export, size is null: only the generator knows when the last page arrives.
  * Write a file that arrives a piece at a time to `target`: each piece to a new file beside it as it
  * comes, marked (`mark`) and moved over the target only once exactly `size` bytes have come, then
  * read back. A piece that fails, fewer bytes than `size` or more, and the file beside it is removed
@@ -268,23 +450,12 @@ export async function writeNew(
 export async function writePieces(
   fs: PiecesFs,
   target: string,
-  size: number,
+  size: number | null,
   pieces: AsyncIterable<Uint8Array>,
   mark: Mark,
+  signal?: AbortSignal,
 ): Promise<SaveResult> {
-  const before = await look(fs, target);
-  const temp = besideOf(target);
-  let wanted = "";
-  let failure: unknown = null;
-  try {
-    wanted = await receive(fs, temp, size, pieces);
-    await mark(temp);
-    await fs.rename(temp, target);
-  } catch (error) {
-    failure = error;
-    await fs.rm(temp, { force: true }).catch(() => {});
-  }
-  return outcome(fs, target, before, wanted, failure);
+  return save(fs, target, mark, signal, (temp) => receive(fs, temp, size, pieces));
 }
 
 /**
@@ -319,6 +490,43 @@ export async function* untilStopped(
   }
 }
 
+const NO_ROOM = "There isn't enough room on the disk. Free some space, then save it again.";
+const NO_QUOTA = "You've used up your space on that disk. Free some of it, then save it again.";
+const NOT_ALLOWED = "Clawtrate isn't allowed to write there. Choose where to save it again.";
+const FOLDER_GONE = "The folder isn't there anymore. Choose where to save it again.";
+const SAID: Readonly<Record<string, string>> = {
+  ENOSPC: NO_ROOM,
+  EDQUOT: NO_QUOTA,
+  EACCES: NOT_ALLOWED,
+  EPERM: NOT_ALLOWED,
+  EROFS: "That disk can only be read. Choose a folder on another one.",
+  ENOENT: FOLDER_GONE,
+  ENOTDIR: FOLDER_GONE,
+  ENAMETOOLONG: "Its name is too long to save there. Save it under a shorter one.",
+  EBUSY: HELD,
+};
+
+/** Words with a path or a system's error code in them: no sentence of the app's or the engine's. */
+const NOT_OURS = /[\\/]|\bE[A-Z]{3,}\b/;
+
+/**
+ * Why a save failed, and what to do about it. The system's own words name the call and the folder,
+ * so they are never shown, also where they come without their code, as from the read of the file.
+ * Windows refuses a file another program holds open with `EPERM` too.
+ */
+export function saveFailure(
+  failure: unknown,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const code = (failure as { code?: unknown } | null)?.code;
+  if (typeof code !== "string" || !/^E[A-Z0-9]+$/.test(code)) {
+    const said = failure instanceof Error ? failure.message : String(failure);
+    return NOT_OURS.test(said) ? NOT_THE_FILE : said;
+  }
+  if (platform === "win32" && held(failure)) return HELD;
+  return SAID[code] ?? "Something went wrong as it was saved. Choose where to save it again.";
+}
+
 /** How a write ended, said from what is at `target` now. */
 async function outcome(
   fs: SaveFs,
@@ -327,17 +535,11 @@ async function outcome(
   wanted: string,
   failure: unknown,
 ): Promise<SaveResult> {
-  const after = await look(fs, target);
+  const after = await look(fs, target, failure === null);
   if (failure === null && after === wanted) return { status: "saved", name: basename(target) };
-  const message =
-    failure instanceof Error
-      ? failure.message
-      : failure === null
-        ? NOT_SAME_BYTES
-        : String(failure);
   return {
     status: "failed",
-    message,
+    message: failure === null ? NOT_SAME_BYTES : saveFailure(failure),
     target:
       after === wanted
         ? "saved-anyway"

@@ -10,6 +10,7 @@ import {
   MAX_ERROR_JSON_CHARS,
   type OutgoingMessage,
   type OutgoingStatus,
+  type QuestionCard,
   type Run,
   type Task,
   type TaskCreation,
@@ -37,6 +38,8 @@ import {
 import type { ChatRow } from "../src/transcript.ts";
 
 const KEY = "agent:otto:disk";
+const waiting = (id: string) =>
+  ({ id, status: "pending", questions: [{ id: "q" }] }) as unknown as QuestionCard;
 
 function message(status: OutgoingStatus, extra: Partial<OutgoingMessage> = {}): OutgoingMessage {
   return {
@@ -281,6 +284,32 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
     for (const status of ["sending", "awaiting-access"] as const)
       expect(said(outgoingRow(message(status), false))).toBe("waiting | Sends when reconnected");
     expect(said(outgoingRow(message("sent"), false))).toBe("yours");
+  });
+
+  it("#6527: one on its way says the Mac's words: Still sending… with Take back once it has gone unanswered, Sending again… after a reconnect, Taking it back… with nothing to press", () => {
+    const going = (extra: Partial<OutgoingMessage>, still = false) =>
+      said(
+        outgoingRow(
+          message("sending", { onItsWay: true, ...extra }),
+          true,
+          true,
+          false,
+          false,
+          undefined,
+          undefined,
+          still,
+        ),
+      );
+    expect(going({})).toBe("waiting | Sending");
+    expect(going({}, true)).toBe("waiting | Still sending… | Take back=cancelQueued");
+    expect(going({ carried: "waiting" })).toBe(
+      "waiting | Sends when reconnected | Take back=cancelQueued",
+    );
+    expect(going({ carried: "again" })).toBe("waiting | Sending again…");
+    expect(going({ takingBack: true }, true)).toBe("waiting | Taking it back…");
+    expect(going({ carried: "waiting", takingBack: true })).toBe("waiting | Taking it back…");
+    // VoiceOver hears Sent once one sent again is in the chat.
+    expect(spokenState(undefined, true, "Sending again…", true)).toBe("Sent");
   });
 });
 
@@ -604,6 +633,7 @@ describe("drafts (F-073)", () => {
       drafts: Record<string, string>;
       held: Array<[string, string]>;
       returned: string[];
+      lost?: string[];
     } | null;
   /** Core's state as the drafts follow it, changed by the test. */
   function core(gatewayId: string | null = "gw-1", target = 1, gatewayUrl: string | null = null) {
@@ -657,20 +687,113 @@ describe("drafts (F-073)", () => {
     expect(storage.data.has(DRAFTS_KEY)).toBe(false);
   });
 
-  it("written before the kept ones are read win over them, an emptied one too", async () => {
+  it("#5919: words typed before the kept ones are read go after them; only Delete takes a kept one away", async () => {
     const storage = memoryStorage({
-      [DRAFTS_KEY]: JSON.stringify({ drafts: { [A]: "kept", other: "also kept" } }),
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "kept", other: "also kept", sent: "kept too", gone: "deleted" },
+      }),
     });
     const drafts = createDrafts(storage);
-    drafts.set(A, "");
+    drafts.set(A, "typed");
+    drafts.set("other", "typed, then cleared");
+    drafts.set("other", "");
+    drafts.set("sent", "sent before the read");
+    drafts.hold("sent", "sent before the read");
+    void drafts.drop("gone");
     drafts.set("third", "new");
     await drafts.ready;
     await sleep(0);
-    expect(drafts.get(A)).toBe("");
+    expect(drafts.get(A)).toBe("kept\ntyped");
     expect(drafts.get("other")).toBe("also kept");
-    expect(stored(storage)!.drafts).toEqual({ other: "also kept", third: "new" });
+    expect(drafts.get("sent")).toBe("kept too");
+    expect(drafts.get("gone")).toBe("");
+    expect(stored(storage)!.drafts).toEqual({
+      [A]: "kept\ntyped",
+      other: "also kept",
+      sent: "kept too",
+      third: "new",
+    });
     // Newest last, so the oldest gives way first.
-    expect(Object.keys(stored(storage)!.drafts)).toEqual(["other", "third"]);
+    expect(Object.keys(stored(storage)!.drafts)).toEqual([A, "other", "sent", "third"]);
+  });
+
+  it("#5919: a Keychain that couldn't be read at launch is read again at the next write, and drafts are saved from then on", async () => {
+    const storage = memoryStorage({ [DRAFTS_KEY]: JSON.stringify({ drafts: { other: "kept" } }) });
+    let refused = 0;
+    const drafts = createDrafts({
+      ...storage,
+      get: (key) => (refused++ === 0 ? Promise.reject(new Error("locked")) : storage.get(key)),
+    });
+    await drafts.ready;
+    expect(drafts.get("other")).toBe("");
+    drafts.set(A, "Typed after");
+    await sleep(0);
+    expect(drafts.get("other")).toBe("kept");
+    expect(stored(storage)!.drafts).toEqual({ other: "kept", [A]: "Typed after" });
+  });
+
+  it("#5919: reload reads a Keychain that failed at launch, and writes again a change the Keychain refused", async () => {
+    const storage = memoryStorage({ [DRAFTS_KEY]: JSON.stringify({ drafts: { other: "kept" } }) });
+    let locked = true;
+    const drafts = createDrafts({
+      get: (key) => (locked ? Promise.reject(new Error("locked")) : storage.get(key)),
+      set: (key, value) => (locked ? Promise.reject(new Error("locked")) : storage.set(key, value)),
+      delete: storage.delete,
+    });
+    await drafts.ready;
+    locked = false;
+    await drafts.reload();
+    expect(drafts.get("other")).toBe("kept");
+    locked = true;
+    drafts.set(A, "Last words");
+    await sleep(0);
+    expect(stored(storage)!.drafts).toEqual({ other: "kept" });
+    locked = false;
+    await drafts.reload();
+    await sleep(0);
+    expect(stored(storage)!.drafts).toEqual({ other: "kept", [A]: "Last words" });
+  });
+
+  it("#5919: answer bars closed with no words don't count among the fifty drafts, so they never push one out", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    drafts.set(A, "A real draft");
+    const closed = (i: number) => draftKey({ gatewayId: "gw-1", target: 1 }, `closed-${i}`);
+    for (let i = 0; i <= MAX_DRAFTS; i += 1)
+      drafts.set(closed(i), "", undefined, undefined, { separateFor: `question-${i}` });
+    expect(drafts.get(A)).toBe("A real draft");
+    // They give way among themselves, so they never pile up.
+    expect(drafts.separateFor(closed(0))).toBeNull();
+    expect(drafts.separateFor(closed(MAX_DRAFTS))).toBe(`question-${MAX_DRAFTS}`);
+  });
+
+  it("#8271: another question's answer behind an empty box is never pushed out by closed answer bars", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    const cards = ["first", "second"].map(waiting);
+    drafts.set(A, "Only the first", undefined, undefined, "first");
+    drafts.switchAnswer(A, cards, "second");
+    for (let i = 0; i <= MAX_DRAFTS; i += 1)
+      drafts.set(`gw-1|closed-${i}`, "", undefined, undefined, { separateFor: `question-${i}` });
+    drafts.switchAnswer(A, cards, "first");
+    expect(drafts.get(A)).toBe("Only the first");
+  });
+
+  it("#8271: words an earlier version closed over a question are never offered as another's answer", async () => {
+    const drafts = createDrafts(
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: { [A]: "Older words" },
+          answers: { [A]: { separateFor: "older" } },
+        }),
+      }),
+    );
+    await drafts.ready;
+    const [first, second] = ["first", "second"].map(waiting);
+    drafts.switchAnswer(A, [first!, second!], "second");
+    drafts.switchAnswer(A, [first!, { ...second!, status: "answered" }], null);
+    expect(drafts.get(A)).toBe("Older words");
+    expect(drafts.separateFor(A)).not.toBeNull();
   });
 
   it("are written one at a time, the latest last, so an earlier write never wins", async () => {
@@ -877,6 +1000,25 @@ describe("drafts (F-073)", () => {
     expect(refused.tracked()).toBe(false);
   });
 
+  it("#1282: a task started from a chat's words that is refused later brings them back with the line about their files", async () => {
+    const state = core();
+    const lost = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({ drafts: { [A]: "Check the shelf" }, held: [], lost: [A] }),
+    });
+    const drafts = createDrafts(lost, state);
+    await drafts.ready;
+    const held = drafts.hold(A, "Check the shelf", "otto");
+    held.backIfRefused();
+    const creation: TaskCreation = {
+      ...{ id: "c-1", botId: "otto", text: "Check the shelf", label: null, status: "checking" },
+      ...{ createdAt: 1, error: null, key: null, gatewayBootId: null, gatewayId: "gw-1" },
+    };
+    state.change((s) => ({ ...s, creations: [creation] }));
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["", false]);
+    state.change((s) => ({ ...s, creations: [{ ...creation, status: "failed", error: "Full" }] }));
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["Check the shelf", true]);
+  });
+
   it("bring back a new task's first message whose creation core dropped before it asked the gateway, and nothing of a forgotten or dropped draft", async () => {
     const state = core();
     const drafts = createDrafts(memoryStorage(), state);
@@ -900,6 +1042,9 @@ describe("drafts (F-073)", () => {
     expect(held.tracked()).toBe(true);
     state.change((s) => ({ ...s, creations: [] }));
     expect(held.tracked()).toBe(false);
+    held.back();
+    expect([drafts.get(slot), drafts.lostFiles(slot)]).toEqual(["Start a report", false]);
+    drafts.set(slot, "");
     // Dropped or forgotten meanwhile: nothing comes back.
     const dropped = drafts.hold(slot, "Start a report", "otto");
     void drafts.drop(slot);
@@ -908,6 +1053,65 @@ describe("drafts (F-073)", () => {
     void drafts.forget();
     expect(forgotten.tracked()).toBe(true);
   });
+
+  it.each([
+    ["with the line about their files", false],
+    ["without the line about their files once the box was emptied", true],
+  ])(
+    "#1282: a new task's words whose creation is gone before the gateway was asked come back %s",
+    async (_, emptied) => {
+      const state = core();
+      const slot = draftKey(state.get().connection, "new:otto");
+      const storage = memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          ...{ drafts: { [slot]: "Start a report" }, held: [], lost: [slot] },
+        }),
+      });
+      const drafts = createDrafts(storage, state);
+      await drafts.ready;
+      expect(drafts.lostFiles(slot)).toBe(true);
+      const held = drafts.hold(slot, "Start a report", "otto");
+      const creation: TaskCreation = {
+        ...{ id: "c-1", botId: "otto", text: "Start a report", label: null, status: "creating" },
+        ...{ createdAt: 1, error: null, key: null, gatewayBootId: null, gatewayId: null },
+      };
+      state.change((s) => ({ ...s, creations: [creation] }));
+      state.change((s) => ({ ...s, creations: [] }));
+      expect([held.tracked(), drafts.lostFiles(slot)]).toEqual([false, false]);
+      if (emptied) {
+        drafts.set(slot, "Another");
+        drafts.set(slot, "");
+      }
+      held.back();
+      expect([drafts.get(slot), drafts.lostFiles(slot)]).toEqual(["Start a report", !emptied]);
+      // Kept with the draft, as any line about files.
+      await sleep(0);
+      expect(stored(storage)?.lost).toEqual(emptied ? undefined : [slot]);
+    },
+  );
+
+  it.each(["dropped", "of a computer that is forgotten", "forgotten with all others"])(
+    "#1282: a new task's words whose creation is gone stay away once their draft is %s",
+    async (how) => {
+      const state = core();
+      const slot = draftKey(state.get().connection, "new:otto");
+      const kept = { drafts: { [slot]: "Start a report" }, held: [], lost: [slot] };
+      const drafts = createDrafts(memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) }), state);
+      await drafts.ready;
+      const held = drafts.hold(slot, "Start a report", "otto");
+      const creation: TaskCreation = {
+        ...{ id: "c-1", botId: "otto", text: "Start a report", label: null, status: "creating" },
+        ...{ createdAt: 1, error: null, key: null, gatewayBootId: null, gatewayId: null },
+      };
+      state.change((s) => ({ ...s, creations: [creation] }));
+      state.change((s) => ({ ...s, creations: [] }));
+      if (how === "dropped") await drafts.drop(slot);
+      else if (how === "forgotten with all others") await drafts.forget();
+      else await drafts.forgetGateway("gw-1");
+      held.back();
+      expect([drafts.get(slot), drafts.lostFiles(slot)]).toEqual(["", false]);
+    },
+  );
 
   it("hand sent words over in one store change: no write keeps them as both the draft and held", async () => {
     const storage = memoryStorage();

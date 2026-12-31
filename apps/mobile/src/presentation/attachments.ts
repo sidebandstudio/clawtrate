@@ -5,6 +5,8 @@
 // shows, Send is disabled and says why. Pure, so the unit tests cover it.
 
 import { isImageType, MAX_ATTACHMENTS_PER_MESSAGE, type SendLimits } from "@clawtrate/core";
+import { ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
+import type { Chip } from "../attached.ts";
 import { TOUCH } from "../theme/tokens.ts";
 import {
   DEFAULT_LIMITS,
@@ -26,6 +28,15 @@ export const ATTACH_WORDS = {
   noCamera: "This device has no camera. Choose Photos or Files instead.",
   /** A copy that couldn't be read as its message was sent. */
   unread: "Couldn't be read. Remove it and add it again.",
+  /** A file kept with its draft that is gone, as after 30 days: the desktop's words. */
+  notKept: "Wasn't kept. Add it again.",
+  alreadySent: "Already sent. Add it again to send it twice.",
+  together: `These files are over ${ENGINE_ATTACHMENTS.maxTotalBytes / 1_048_576} MB together. Send fewer at a time.`,
+  /** A file whose copy couldn't be kept with its draft; on a full iPhone or iPad, it says so. */
+  notKeptIfClosed: (device: "iPhone" | "iPad" | true) =>
+    device === true
+      ? "Won't be kept if Clawtrate closes."
+      : `Won't be kept if Clawtrate closes. This ${device} is full.`,
   /** A name or type the gateway can't be given (`validateAttachmentMeta`). */
   cannotName: "Its name or type can't be sent.",
   /** Send's reason while a file is over its limit: the desktop's words. */
@@ -36,6 +47,13 @@ export const ATTACH_WORDS = {
   filesNotKept:
     "Files sent just before the app closed weren't kept. Look in the task before you add them again.",
 } as const;
+
+/** Above the box, the files of its draft that weren't kept, as the desktop says them. */
+export function notKeptNote(names: readonly string[]): string {
+  if (names.length === 1) return `${names[0]} wasn't kept. Add it again, or send without it.`;
+  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+  return `${what} weren't kept. Add them again, or send without them.`;
+}
 
 /** The name of the button that takes a file away, the desktop's. */
 export const removeName = (name: string) => `Remove ${name}`;
@@ -61,6 +79,9 @@ export const CHIPS_SHARE = 0.2;
 /** The chosen files' tallest: a fifth of the window, never less than one row. */
 export const chipsMaxHeight = (windowHeight: number) =>
   Math.max(TOUCH.taskRow, Math.round(windowHeight * CHIPS_SHARE));
+
+export const fileCountLimit = (limits: SendLimits | null) =>
+  Math.min((limits ?? DEFAULT_LIMITS).files, MAX_ATTACHMENTS_PER_MESSAGE);
 
 /** A chosen file as drawn. */
 export type ChipRow = {
@@ -92,43 +113,49 @@ export type AttachedView = {
  * it goes in, and the message it replies to.
  */
 export function attachedView(
-  chips: ReadonlyArray<{
-    key: string;
-    name: string;
-    mimeType: string;
-    bytes: number;
-    uri: string;
-    error: string | null;
-  }>,
+  chips: readonly Chip[],
   message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,
 ): AttachedView {
   const limits = given ?? DEFAULT_LIMITS;
+  const most = fileCountLimit(limits);
   let overLimit = false;
+  // A gone one doesn't go: the message is sent without it.
+  const going = chips.filter((chip) => !chip.gone);
+  let refused = false;
   const rows = chips.map((chip): ChipRow => {
-    const over = refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, limits);
+    const over = chip.gone
+      ? null
+      : refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, limits);
     if (over) overLimit = true;
-    const refusal = chip.error ?? over;
+    const refusal =
+      chip.gone === "sent"
+        ? ATTACH_WORDS.alreadySent
+        : chip.gone
+          ? ATTACH_WORDS.notKept
+          : (chip.error ?? over);
+    if (refusal !== null && !chip.gone) refused = true;
     return {
       key: chip.key,
       name: chip.name,
-      line: refusal ?? size(chip.bytes),
+      line: refusal ?? (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : size(chip.bytes)),
       refused: refusal !== null,
-      picture: isImageType(chip.mimeType),
+      // One the engine keeps has no copy here to show.
+      picture: !chip.gone && !chip.engine && isImageType(chip.mimeType),
       uri: chip.uri,
     };
   });
-  const note =
-    chips.length === 0
+  let note =
+    going.length === 0
       ? null
       : messageRefusal(
           {
             sessionKey: message.taskKey,
-            text: message.text.trim(),
+            text: message.text,
             idempotencyKey: "x".repeat(36),
             queueMode: message.steer ? "steer" : "followup",
             replyToId: message.replyToId ?? null,
-            files: chips.map((chip) => ({
+            files: going.map((chip) => ({
               fileName: chip.name,
               mimeType: chip.mimeType,
               bytes: chip.bytes,
@@ -136,13 +163,14 @@ export function attachedView(
           },
           limits,
         );
-  const refused = rows.some((row) => row.refused);
+  const bytes = going.reduce((total, chip) => total + (chip.engine ? 0 : chip.bytes), 0);
+  if (!note && !overLimit && bytes > ENGINE_ATTACHMENTS.maxTotalBytes) note = ATTACH_WORDS.together;
   return {
     rows,
     note,
     sendReason:
       note ?? (overLimit ? ATTACH_WORDS.tooLarge : refused ? ATTACH_WORDS.cannotSend : null),
-    most: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE),
-    room: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE) - chips.length,
+    most,
+    room: most - going.length,
   };
 }

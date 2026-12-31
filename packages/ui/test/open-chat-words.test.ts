@@ -1,7 +1,15 @@
 // What a bot team's open chat says of who works (#4322), and what a screen reader hears of it.
-import type { Bot, TeamAtWork, TeamMember, TeamMemberState } from "@clawtrate/core";
+import {
+  openChat,
+  type Bot,
+  type TeamAtWork,
+  type TeamMember,
+  type TeamMemberState,
+  type Transcript,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { teamAtRows } from "../src/team-chat/at-team.tsx";
+import { runOf } from "../../engine-client/src/fold/runs.ts";
+import { teamAtRows } from "../src/team-chat/at-team.ts";
 import { atWorkSaid, fewNames, memberWord, teamSaid } from "../src/team-chat/words.ts";
 
 const name = (id: string) => id[0]!.toUpperCase() + id.slice(1);
@@ -38,7 +46,7 @@ describe("the words of a bot team's open chat", () => {
       { kind: "task", name: "Seed order", insert: "@Seed order" },
     ] as unknown as Parameters<typeof teamAtRows>[0];
     const listed = (query: string) =>
-      teamAtRows(rows, ["pip", "june", "gone"], bots, query).map((row) => [
+      teamAtRows(rows, ["pip", "june", "gone"], ["pip", "june"], bots, query).map((row) => [
         row.name,
         row.description,
       ]);
@@ -47,6 +55,21 @@ describe("the words of a bot team's open chat", () => {
       ["June", "Only June answers"],
     ]);
     expect(listed("s").at(-1)).toEqual(["Seed order", undefined]);
+  });
+
+  it('#6678: "@" in an earlier Team chat marks who left the team, the lead too, and says it still leads there', () => {
+    const bots = ["june", "pip"].map((id) => ({ id, name: name(id) }) as Bot);
+    const listed = (members: string[]) =>
+      teamAtRows([], ["pip", "june"], members, bots, "").map((row) => row.description);
+    expect(listed(["otto"])).toEqual([
+      "Not in this team. Still leads here, and answers when nobody is named",
+      "Not in this team. Only June answers",
+    ]);
+    // One that only leads no more is on the team.
+    expect(listed(["june", "pip"])).toEqual([
+      "Leads, and answers when nobody is named",
+      "Only June answers",
+    ]);
   });
 
   it("#4322: says who needs you first, then who works, then what is done, and nothing of a lead that waits", () => {
@@ -69,9 +92,7 @@ describe("the words of a bot team's open chat", () => {
     expect(teamSaid(asked, heard(failed), name)).toBe("June couldn't answer: its plan is used up.");
     const all = heard(work({ pip: "working", june: "answered", otto: "answered" }));
     expect(teamSaid(all, heard(null, "a1"), name)).toBe("Pip has answered, after June and Otto.");
-    expect(teamSaid(asked, heard(null, null, 1), name)).toBe(
-      "Stopped. Nobody on the team is working.",
-    );
+    expect(teamSaid(asked, heard(null, null, 1), name)).toBe("Asked the team to stop.");
     const alone = heard(work({ june: "working" }, true));
     expect(teamSaid(alone, heard(null, null, 0, 0, { answers: 1 }), name)).toBe(
       "June has answered.",
@@ -81,6 +102,72 @@ describe("the words of a bot team's open chat", () => {
     expect(teamSaid(heard(work({ june: "working" }, true)), heard(null, null, 0, 1), name)).toBe(
       "June couldn't answer.",
     );
+  });
+
+  it("#7894: a screen reader follows the named bot's exact run on another computer, even without a final answer", () => {
+    const taskKey = "t-june";
+    const botId = "june";
+    const transcript = {
+      sessionKey: "chat",
+      runs: [],
+      interSession: [],
+      items: [
+        {
+          id: "ask",
+          role: "user",
+          timestamp: 1,
+          blocks: [],
+          handedTo: { taskKey, botId, state: "open" },
+        },
+        {
+          id: "stop",
+          role: "system",
+          timestamp: 2,
+          blocks: [],
+          teamStopped: [{ taskKey, botId, runId: "one", was: "working" }],
+        },
+      ],
+    } as unknown as Transcript;
+    const report = (status: "running" | "finished" | "stopped" | "failed", id = "one") => {
+      const run = runOf(
+        {
+          id,
+          taskId: taskKey,
+          status,
+          worksOn: "spare",
+          stopRequested: true,
+          startedAt: 1,
+          endedAt: status === "running" ? null : 3,
+          failureKind: status === "failed" ? "machine-away" : null,
+        } as Parameters<typeof runOf>[0],
+        [],
+        [],
+        null,
+      );
+      const chat = openChat(transcript, "pip", {
+        entries: [],
+        asked: [
+          {
+            taskKey,
+            botId,
+            asked: { at: 1, runId: null, messageId: "ask" },
+            actions: 1,
+            state: status === "finished" ? "answered" : status === "running" ? "working" : status,
+            run,
+          },
+        ],
+      });
+      const stop = chat.items.find((item) => item.team?.kind === "stopped")!.team!;
+      if (stop.kind !== "stopped") throw new Error("Missing Stop card");
+      return { ...heard(chat.atWork, null, 1), stop: stop.rows };
+    };
+    const working = report("running");
+    expect(teamSaid(heard(null), working, name)).toBe("Asked June to stop.");
+    expect(teamSaid(working, working, name)).toBeNull();
+    expect(teamSaid(working, report("finished"), name)).toBe("June finished.");
+    expect(teamSaid(working, report("stopped"), name)).toBe("June stopped.");
+    for (const unknown of [report("failed"), report("finished", "retry")])
+      expect(teamSaid(heard(null), unknown, name)).toBe("Asked June to stop.");
   });
 
   it("#4322: a bot stopped in its own chat is heard to be stopped, never to have answered", () => {

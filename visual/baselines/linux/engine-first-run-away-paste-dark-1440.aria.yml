@@ -21,13 +21,13 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your bots run on an agent on your computer.
   - heading "What your bots run on" [level=3]
   - text: On studio
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Step 2 of 2
+      - paragraph: Step 2 of 2 · Needs a paid Claude plan
       - list:
         - listitem:
           - paragraph: Installed on studio
@@ -36,11 +36,12 @@
           - paragraph: Claude Code's sign-in page opens here. Sign in, then paste the code it shows.
           - textbox "Paste the code"
           - button "Sign in"
+          - paragraph: No paid Claude plan? Codex works with any ChatGPT plan, even the free one.
           - status: Waiting for the code
     - listitem:
       - paragraph: Codex
-      - paragraph: Not signed in
+      - paragraph: Works with any ChatGPT plan, even the free one. Not signed in.
       - button "Sign in"
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

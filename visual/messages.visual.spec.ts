@@ -563,6 +563,29 @@ async function toThreadEnd(page: Page, body: Locator): Promise<void> {
 test.describe("message actions", () => {
   test.use(contextFor(WIDE, "light"));
 
+  test("#1123: with a mouse as the primary pointer, holding a message by touch gives each action 44 px until dismissed", async ({
+    page,
+  }) => {
+    await open(page);
+    expect(await page.evaluate(() => matchMedia("(pointer: fine)").matches)).toBe(true);
+    const turn = answer(page);
+    const bubble = turn.locator(".msg > .bubble").last();
+    const actions = turn.getByTestId("message-actions");
+    await bubble.hover();
+    await expect(actions).toHaveCSS("gap", "2px");
+    await holdOn(turn);
+    const buttons = actions.getByRole("button");
+    await expect(buttons).toHaveCount(3);
+    for (const button of await buttons.all()) expect(await unreached(button)).toEqual([]);
+    await page.locator(".conversation-header").dispatchEvent("pointerdown", {
+      pointerType: "touch",
+    });
+    await expect(actions).not.toHaveAttribute("data-open", "true");
+    await bubble.hover();
+    await expect.poll(() => shown(actions)).toBe(true);
+    await expect(actions).toHaveCSS("gap", "2px");
+  });
+
   test("F-066: hovering a bot message whose words fill the column shows react, reply and more under its corner, and only while it is hovered", async ({
     page,
   }) => {
@@ -1657,6 +1680,49 @@ const barCovers = (message: Locator) =>
     return covered;
   });
 
+test.describe("scrolling with the pointer over a reply", () => {
+  test.use(
+    contextFor(
+      SIZES.find((each) => each.name === "1100")!,
+      "dark",
+    ),
+  );
+
+  test("#6656: a tall reply's actions move below it when scrolling makes room", async ({
+    page,
+  }) => {
+    await open(page, "message-actions", "dark");
+    const message = page
+      .getByTestId("message")
+      .filter({ hasText: "Done. The disk is now at 61%." });
+    const bubble = message.locator(".msg > .bubble").last();
+    const actions = message.getByTestId("message-actions");
+    // Leave too little room for the bar under the table.
+    await bubble.evaluate((el) => {
+      const chat = el.closest(".transcript")!;
+      chat.scrollTop +=
+        el.getBoundingClientRect().bottom + 32 - chat.getBoundingClientRect().bottom;
+    });
+    await settle(page);
+    const box = (await bubble.boundingBox())!;
+    await page.mouse.move(box.x + 24, box.y + 64);
+    await expect.poll(() => shown(actions)).toBe(true);
+    expect((await actions.boundingBox())!.y).toBeLessThan(box.y + box.height / 2);
+
+    // The same reply stays under the mouse. No second hover should be needed.
+    await page.mouse.wheel(0, 96);
+    await expect
+      .poll(async () => {
+        const reply = (await bubble.boundingBox())!;
+        return (await actions.boundingBox())!.y - (reply.y + reply.height);
+      })
+      .toBeGreaterThan(0);
+    expect(await shown(actions)).toBe(true);
+    expect(await barCovers(message)).toEqual([]);
+    await expect(actions).toHaveScreenshot("messages-scrolled-actions-dark-1100.png");
+  });
+});
+
 for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
   test.describe(`bot message actions at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -1823,6 +1889,40 @@ for (const width of [320, 390]) {
       const bar = (await actions.boundingBox())!;
       expect(bar.x).toBeGreaterThanOrEqual(0);
       expect(bar.x + bar.width).toBeLessThanOrEqual(width);
+    });
+
+    test("#1123: a tap at the edge of Reply beside More opens the held message's thread", async ({
+      page,
+    }) => {
+      await open(page);
+      const turn = answer(page);
+      await turn.scrollIntoViewIfNeeded();
+      await holdOn(turn);
+      const reply = turn.getByRole("button", { name: "Reply in a thread" });
+      const area = await touchSquare(reply);
+      await page.touchscreen.tap(area.right - 2, (area.top + area.bottom) / 2);
+      await expect(page.getByTestId("thread-message").first()).toContainText(
+        "Nothing alarming that I can see from here.",
+      );
+    });
+
+    test("#1123: a held reply's quote still opens the original message's thread", async ({
+      page,
+    }) => {
+      await open(page);
+      const quote = page.getByTestId("reply-quote");
+      const turn = page.getByTestId("transcript-turn").filter({ has: quote });
+      await turn.scrollIntoViewIfNeeded();
+      const before = await unreached(quote);
+      const points = await ownedLinkPoints(quote);
+      expect(points).toHaveLength(9);
+      await holdOn(turn);
+      expect(await lostLinkPoints(quote, points)).toEqual([]);
+      expect(await unreached(quote)).toEqual(before);
+      await quote.tap();
+      await expect(page.getByTestId("thread-message").first()).toContainText(
+        "Nothing alarming that I can see from here.",
+      );
     });
 
     test("F-283: reaction pills that wrap onto a second row each keep a 44 px hit area of their own", async ({

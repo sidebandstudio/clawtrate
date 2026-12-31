@@ -1,7 +1,10 @@
 // What a bot's Rules page says of its Ask first list (`packages/ui/src/bots/rule-words.ts`) and a bot
 // says too when it adds to its own (`tools/access-settings.ts`), once for both; so too why a bot
-// can't go to a computer whose Clawtrate can't ask yet, and what its chat says once it has moved
-// here from one. It imports nothing, so an app reads it without Node.
+// can't go to a computer whose Clawtrate can't ask yet, what its chat says once it has moved here from
+// one, and what its first chat says it does by itself. It imports nothing, so an app reads it
+// without Node.
+
+import type { BotAgent } from "../wire/frames.ts";
 
 export interface OwnTool {
   readonly tools: readonly string[];
@@ -140,13 +143,61 @@ export function tooOldToAskLine(
   return `Clawtrate on ${computer} is too old to ask first about ${what}. Update it there, then choose it.`;
 }
 
+/** That `program` can't hold a bot to asking first where it runs yet: so far one, on Windows alone. */
+export const asksNotYetFact = (program: string): string =>
+  `Asking before changes doesn't work with ${program} on Windows yet.`;
+
+/** Why the bot `name`, which asks before changes, doesn't run on `program` there, and the ways on. */
+export const asksNotYetLine = (program: string, name = "this bot"): string =>
+  `${asksNotYetFact(program)} Choose another agent, or give ${name} full access.`;
+
+/** The same where the computer it works on doesn't let a bot have full access: one way on is left. */
+export const fullNotAllowedLine = (program: string, name = "this bot"): string =>
+  `${asksNotYetFact(program)} This computer doesn't allow full access, so choose another agent for ${name}.`;
+
+/**
+ * Whether a bot on `agent` can't ask before changes where it works yet: on the computer `worksOn`, as
+ * that last said, or on this engine's (null). "limited": that one doesn't allow full access either.
+ */
+export type CantAskYet = (agent: BotAgent, worksOn: string | null) => boolean | "limited";
+
+/** What `CantAskYet` says of `agent` on a machine, by what is kept of that one. */
+export const notYetThere = (
+  said: { readonly agents: readonly string[]; readonly limited?: true } | undefined,
+  agent: string,
+): boolean | "limited" =>
+  said?.agents.includes(agent) === true && (said.limited ? "limited" : true);
+
+/** Either line, by what `CantAskYet` says. */
+export const notYetLine = (cant: true | "limited", program: string, name?: string): string =>
+  (cant === "limited" ? fullNotAllowedLine : asksNotYetLine)(program, name);
+
+/** Whom someone asks who can't change the bot `name` themselves, and for what. */
+const othersChoose = (name: string, limited: boolean): string =>
+  `Ask a Manager or the owner to choose another agent for ${name}${limited ? "" : `, or to give ${name} full access`}.`;
+
+/** Either line, whole, with the bot's name in it. */
+const NOT_YET =
+  /^(Asking before changes doesn't work with .+? on Windows yet\.) (?:Choose another agent, or give (.+) full access|This computer doesn't allow full access, so choose another agent for (.+))\.$/s;
+
+/** Why a run didn't start, as someone reads it who can't change the bot: any other line unchanged. */
+export function forOthers(line: string): string {
+  const [, fact, free, limited] = NOT_YET.exec(line) ?? [];
+  return fact === undefined
+    ? line
+    : `${fact} ${othersChoose((free ?? limited)!, free === undefined)}`;
+}
+
 /** A computer, to whoever isn't told its name. */
 export const ANOTHER_COMPUTER = "another computer";
 
 /**
  * What the main chat of the bot `name` says once it has moved here from the computer `from`, where
  * that has a name: whether it asks before changes, or that its program (`decides`) decides that;
- * whether it has rules, and how many of its routines are on.
+ * whether it has rules, and how many of its routines are on. `notYet`: its agent, where the bot's
+ * runs don't start yet, with what to do; `limited`: that computer doesn't allow full access.
+ * `others`: it is read by someone who can't change the bot. `everybody`: by any of them, so it says
+ * no way on, as that differs.
  */
 export function botMovedLine(
   name: string,
@@ -156,12 +207,20 @@ export function botMovedLine(
     decides,
     rules,
     routines,
+    notYet,
+    limited,
+    others,
+    everybody,
   }: {
     from?: string;
     permissions: "full" | "ask";
     decides?: string;
     rules?: true;
     routines: number;
+    notYet?: string;
+    limited?: true;
+    others?: true;
+    everybody?: true;
   },
 ): string {
   const moved = from === undefined ? "." : ` from ${from}, and keeps working there.`;
@@ -181,7 +240,75 @@ export function botMovedLine(
   const asks = permissions === "ask" ? "It asks before changes" : "It works without asking";
   const rest =
     on === null ? (has === null ? "" : ` and ${has}`) : `, ${has ? `${has}, ` : ""}and ${on}`;
-  return `${name} moved here${moved} ${asks}${rest}.`;
+  const ways = others
+    ? othersChoose(name, limited === true)
+    : `Choose another agent for ${name}${limited ? "" : `, or give ${name} full access`}.`;
+  const waits =
+    notYet === undefined
+      ? ""
+      : ` ${name}'s runs don't start yet, because asking before changes doesn't work with ${notYet} on Windows.${everybody ? "" : ` ${ways}`}`;
+  return `${name} moved here${moved} ${asks}${rest}.${waits}`;
+}
+
+/**
+ * Whether a bot on `agent` that asks before changes asks before every command, also one that changes
+ * nothing. OpenCode does, and nothing can be allowed for good there.
+ */
+export const asksEveryCommand = (agent: string | undefined): boolean => agent === "opencode";
+
+/**
+ * Which commands a bot that asks before changes asks about, by its agent, after "asks before it
+ * changes …, or": in its first chat, beside its switch and where it is made a team's lead. `isNew`:
+ * the bot isn't made yet, so nothing was allowed.
+ */
+export const asksAboutCommands = (agent: string, isNew = false): string => {
+  if (asksEveryCommand(agent)) return "runs a command";
+  return `runs a command that changes something${isNew ? "" : ", unless that was already allowed"}`;
+};
+
+/**
+ * What the first chat with the bot `name` says it does by itself and when it asks, as it is set: by
+ * its setting, what its agent asks about and its rules. For a bot held to its setting alone, never
+ * for one on an agent that decides by itself when it asks. `kept`: the line stays in the chat as it
+ * is, so what it says of asking holds only with the setting on, which it names.
+ */
+export function doesByItself(
+  name: string,
+  {
+    permissions,
+    agent,
+    rules,
+    askFirst = [],
+    kept,
+  }: {
+    permissions: "full" | "ask";
+    agent: string;
+    rules?: { readonly deny: readonly string[]; readonly writeOnly?: readonly string[] } | null;
+    askFirst?: readonly string[];
+    kept?: true;
+  },
+): string {
+  const deny = rules?.deny ?? [];
+  const ruled = deny.length > 0 || rules?.writeOnly !== undefined || askFirst.length > 0;
+  if (permissions === "full") {
+    const does = ruled
+      ? "works without asking, but its rules can still stop it or make it ask"
+      : "can read and change files and run commands without asking";
+    return `${name} ${does}. Some things, such as deleting a bot, still need a yes.`;
+  }
+  // OpenCode allows external directories and Codex's read-only sandbox allows reads outside
+  // the folder. Some files still ask, so never promise all of them.
+  let does = "can answer by itself";
+  if (!deny.includes("Read")) {
+    does =
+      agent === "opencode" || agent === "codex"
+        ? "can answer by itself and read most files on the computer it runs on"
+        : "can answer and read most files in its folder by itself";
+  }
+  const asks = `before it changes files or ${asksAboutCommands(agent)}.${ruled ? " Its rules can also stop it or make it ask." : ""}`;
+  return kept
+    ? `With Ask before changes on, ${name} ${does}, and asks ${asks}`
+    : `${name} ${does}. It asks ${asks}`;
 }
 
 /** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */
@@ -191,20 +318,20 @@ export const ONLY_FILES_LABEL = "Only these files";
 type Rules = { readonly deny: readonly string[]; readonly writeOnly?: unknown } | null | undefined;
 
 /**
- * For something on the list that the bot's program asks about, while the bot may change any file:
- * what it still needs to hold, Only these files alone or asking before programs too. Null once it
- * holds, and for Clawtrate's own tools.
+ * What something on the list still needs to hold on Claude Code (`askStatuses` in
+ * `packages/agents/src/rules.ts`): Only these files, asking before programs, or both. Null with both.
+ * `asksPrograms`: whether the bot is asked before running programs, not only set to be.
  */
 function stillNeeds(
   pattern: string,
   rules: Rules,
-  askFirst: readonly string[],
-): "files" | "files-and-programs" | null {
+  asksPrograms: boolean,
+): "files" | "programs" | "files-and-programs" | null {
   const deny = rules?.deny ?? [];
   const writesHeld =
     rules?.writeOnly !== undefined || FILE_TOOLS.every((tool) => deny.includes(tool));
-  if (pattern.startsWith(OWN) || writesHeld) return null;
-  const shellHeld = pattern === "shell" || deny.includes("shell") || askFirst.includes("shell");
+  const shellHeld = pattern === "shell" || deny.includes("shell") || asksPrograms;
+  if (writesHeld) return shellHeld ? null : "programs";
   return shellHeld ? "files" : "files-and-programs";
 }
 
@@ -212,11 +339,12 @@ function stillNeeds(
 export function holdsOnce(
   pattern: string,
   rules: Rules,
-  askFirst: readonly string[],
+  asksPrograms: boolean,
   name: string,
 ): string | null {
-  const needs = stillNeeds(pattern, rules, askFirst);
+  const needs = stillNeeds(pattern, rules, asksPrograms);
   if (needs === null) return null;
+  if (needs === "programs") return `Holds once ${name} asks before running programs.`;
   return `Holds once ${name} has ${ONLY_FILES_LABEL}${needs === "files" ? "" : " and asks before running programs"}.`;
 }
 
@@ -224,11 +352,12 @@ export function holdsOnce(
 export function setToHold(
   pattern: string,
   rules: Rules,
-  askFirst: readonly string[],
+  asksPrograms: boolean,
   name: string,
 ): string | null {
-  const needs = stillNeeds(pattern, rules, askFirst);
+  const needs = stillNeeds(pattern, rules, asksPrograms);
   if (needs === null) return null;
+  if (needs === "programs") return `For this to hold, have ${name} ask before running programs.`;
   return `For this to hold, set ${ONLY_FILES_LABEL} in ${name}'s Rules${needs === "files" ? "" : ", and have it ask before running programs"}.`;
 }
 

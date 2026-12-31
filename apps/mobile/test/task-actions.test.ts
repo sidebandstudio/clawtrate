@@ -194,7 +194,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
         { id: "task:rename", title: "Rename", symbol: "pencil" },
         { id: "task:regenerate", title: "Regenerate name", symbol: "arrow.triangle.2.circlepath" },
         { id: "task:pin", title: "Pin", symbol: "pin" },
-        { id: "task:mark", title: "Mark as unread", symbol: "message.badge" },
+        { id: "task:mark-unread", title: "Mark as unread", symbol: "message.badge" },
         { id: "task:copy", title: "Copy link", symbol: "link" },
         {
           id: "task:archive",
@@ -216,11 +216,11 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
         symbol: "arrow.triangle.2.circlepath",
         disabled: true,
       },
-      { id: "task:pin", title: "Unpin", symbol: "pin.slash" },
-      { id: "task:mark", title: "Mark as read", symbol: "message" },
+      { id: "task:unpin", title: "Unpin", symbol: "pin.slash" },
+      { id: "task:mark-read", title: "Mark as read", symbol: "message" },
       { id: "task:copy", title: "Copy link", symbol: "link" },
       {
-        id: "task:archive",
+        id: "task:stop-archive",
         title: "Stop and settle…",
         symbol: "checkmark.circle",
         subtitle: "Ends anything running in this task.",

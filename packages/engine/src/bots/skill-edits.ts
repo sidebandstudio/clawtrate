@@ -1,15 +1,26 @@
 // A person's own changes to a bot's skills from its settings: a new skill in `skills/<name>/`, one
 // removed to the bot's archive, and one put back from there. Nothing is deleted: Remove moves the
-// folder to `archive/skills/<name>-<time>` as Undo of a learned skill does, and its Undo moves it
-// back. Only the bot's own `skills/` changes, and the engine's links to it where the agents'
-// programs look; nothing outside the bot's folder is opened.
-import { readdirSync, renameSync } from "node:fs";
+// folder to `archive/skills/` as Undo of a learned skill does. Only the bot's own skills and
+// the links to them change. Nothing outside the bot's folder is opened.
+import { readdirSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { addSkillFile, linkBotSkills, ownSkillFiles, readBotFile } from "./index.ts";
+import {
+  addSkillFile,
+  linkAfterSkillEdit,
+  ownSkillFiles,
+  readBotFile,
+  skillMade,
+} from "./index.ts";
 import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
-import { undoLearned } from "./learned.ts";
+import { installedCopies, undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
-import { agentSkillFiles, folded, isSkillName } from "./skills.ts";
+import {
+  agentSkillFiles,
+  folded,
+  isEngineSkillEntry,
+  isSkillName,
+  SKILL_PLACES,
+} from "./skills.ts";
 import { withSkillFrom } from "./references.ts";
 import {
   BOT_FILE_MAX_BYTES,
@@ -45,7 +56,8 @@ function namesOf(folder: string): Set<string> {
  * Makes `skills/<name>/SKILL.md`. Refused for a name that is not plain, a description that is not
  * one line, text past `BOT_FILE_MAX_BYTES`, or a name in `taken` or already in the bot's folder, in
  * any case or Unicode form. Links it where the agents' programs look at once, so a session already
- * open can load it. `from`: the reference its steps came from, kept in its front matter.
+ * open can load it. `from`: the reference its steps came from, kept in its front matter. `noLinkAt`:
+ * where no link goes, as `linkBotSkills` takes it.
  */
 export function addSkill(
   root: string,
@@ -53,6 +65,7 @@ export function addSkill(
   skill: { name: string; description: string; text: string },
   taken: readonly string[],
   from?: ReferenceOrigin,
+  noLinkAt?: () => readonly string[],
 ): void {
   const { name, description, text } = skill;
   // A new skill's folder is made under its name: one short enough to be made.
@@ -80,51 +93,143 @@ export function addSkill(
   if (!addSkillFile(root, id, parts, new TextEncoder().encode(file))) {
     throw new BotError("invalid", asMessage(skillTaken(name)));
   }
-  linkBotSkills(root, id);
+  linkAfterSkillEdit(root, id, noLinkAt);
 }
 
-/**
- * Archives the bot's skill `name` of its `skills/` at `at`, as Undo of a made skill does: its folder
- * to `archive/skills/<name>-<time>`, and the engine's links to it go. Answers the archived folder's
- * name, which `restoreSkill` takes.
- */
-export function removeSkill(root: string, id: string, name: string, at: number): string {
-  const path = `skills/${name}/SKILL.md`;
-  if (!isSkillName(name) || ownSkillFiles(root, id, [name])[0] !== path) {
-    throw new BotError("not-found", "that bot has no such skill in its skills folder");
-  }
+/** The steps as the person saw them, with the folder's identity where the disk gives it. */
+export type ListedSkillRemoval = { hash: string; made?: string };
+
+export function skillToArchive(
+  root: string,
+  id: string,
+  name: string,
+  listed?: ListedSkillRemoval,
+) {
+  const [path] = isSkillName(name) ? ownSkillFiles(root, id, [name]) : [];
+  if (path === undefined) throw new BotError("not-found", "that bot has no such skill");
   const { hash } = readBotFile(root, id, path);
   if (hash === null) throw new BotError("not-found", "that bot has no such skill");
-  undoLearned(root, id, { name, path, change: "made", hash, before: null }, at);
-  return `${name}-${Math.floor(at)}`;
+  if (
+    listed &&
+    (listed.hash !== hash ||
+      (listed.made !== undefined && listed.made !== skillMade(root, id, path)))
+  ) {
+    throw new BotError("changed", "the skill changed");
+  }
+  return { path, hash };
 }
 
-/** A folder of the archive a removed skill is in: its name, and when it went there. */
-export const ARCHIVED = /^(.+)-(\d+)$/;
+/** With two real installations, the one shown is always the first place (.claude).
+ * The archive name remembers which destinations Undo needs, even after a restart. */
+export function removeSkill(
+  root: string,
+  id: string,
+  name: string,
+  at: number,
+  listed?: ListedSkillRemoval,
+  before?: (archived: string) => void,
+): string {
+  const { path, hash } = skillToArchive(root, id, name, listed);
+  const shown = { name, path, hash, change: "made" as const, before: null };
+  const fileIn = (place: readonly string[]) => [...place, name, "SKILL.md"].join("/");
+  const other = fileIn(SKILL_PLACES[1]);
+  if (path === fileIn(SKILL_PLACES[0]) && agentSkillFiles(join(root, id)).includes(other)) {
+    const pair = installedCopies(root, id, shown, other, at);
+    before?.(pair.archived);
+    pair.move();
+    return pair.archived;
+  }
+  const archived = `${name}-${Math.floor(at)}`;
+  before?.(archived);
+  undoLearned(root, id, shown, at);
+  return archived;
+}
+
+/** The second of a pair (-other) is never offered for a separate Undo. */
+export const ARCHIVED = /^(.+)-(\d+)(-claude|-both|c|b)?$/;
+
+/** Both archive folders have one receipt. A stop between moves can leave either one alone. */
+export const archiveKeys = (key: string) =>
+  key.endsWith("-both")
+    ? [key, key.replace(/-both$/, "-other")]
+    : /\db$/.test(key)
+      ? [key, key.slice(0, -1) + "o"]
+      : [key];
+
+export const removalResult = (archived: string) => ({
+  archived,
+  ...(/(-claude|\dc)$/.test(archived) && { keptOther: true as const }),
+});
 
 /** The command that records that the archive's folder `archived` is a skill removed whole. */
 export const removalId = (botId: string, archived: string): string =>
   `skill-removed:${botId}:${archived}`;
 
 /**
- * Puts the folder `archive/skills/<archived>` back as `skills/<name>`, and links it again. Refused
- * when the bot has a skill of that name again, in any case or form, or the folder is gone.
+ * An ordinary archive goes back into skills/. With two installations, check each original
+ * place before restoring either. A different copy left in the second place stays there.
  */
-export function restoreSkill(root: string, id: string, archived: string): string {
-  const name = ARCHIVED.exec(archived)?.[1];
+export function restoreSkill(
+  root: string,
+  id: string,
+  archived: string,
+  noLinkAt?: () => readonly string[],
+): string {
+  const [, name, , installed] = ARCHIVED.exec(archived) ?? [];
   if (name === undefined || !isSkillName(name) || !isSkillName(archived)) {
     throw new BotError("invalid", asMessage(NO_REMOVED_SKILL));
   }
   const folder = join(root, id);
-  const kept = walk(folder, ["archive", "skills", archived], false);
-  if (kept === undefined || entryAt(join(kept.at(-1)!.path, "SKILL.md"))?.isFile() !== true) {
-    throw new BotError("invalid", asMessage(NO_REMOVED_SKILL));
+  const missing = () => new BotError("invalid", asMessage(NO_REMOVED_SKILL));
+  const sources = archiveKeys(archived).map((key) => {
+    const kept = walk(folder, ["archive", "skills", key], false)?.at(-1)?.path;
+    if (kept && !entryAt(join(kept, "SKILL.md"))?.isFile()) throw missing();
+    return kept;
+  });
+  if (!sources.some(Boolean)) throw missing();
+  const taken = () => new BotError("invalid", asMessage(skillBackTaken(name)));
+  if (!installed) {
+    if (namesOf(folder).has(folded(name))) throw taken();
+    const skills = walk(folder, ["skills"], true)!;
+    renameSync(sources[0]!, join(skills.at(-1)!.path, name));
+  } else {
+    const own = walk(folder, ["skills"], false)?.at(-1)?.path;
+    if (own && readdirSync(own).some((item) => folded(item) === folded(name))) throw taken();
+    const moves = sources.flatMap((from, i) => {
+      const place = SKILL_PLACES[i]!;
+      // Remove or Undo stopped between moves. Leave the copy still in place exactly as it is.
+      if (!from) {
+        const there = walk(folder, [...place, name], false)?.at(-1)?.path;
+        if (!there || !entryAt(join(there, "SKILL.md"))?.isFile()) throw missing();
+        return [];
+      }
+      const dir = walk(folder, place, true)!.at(-1)!.path;
+      const to = join(dir, name);
+      // A run since Remove may have linked the remaining copy into the empty place.
+      const linked = () =>
+        (removalResult(archived).keptOther || sources.includes(undefined)) &&
+        isEngineSkillEntry(dir, place, name, "other");
+      if (readdirSync(dir).some((item) => folded(item) === folded(name)) && !linked())
+        throw taken();
+      return [{ from, to, linked }];
+    });
+    const done: typeof moves = [];
+    try {
+      for (const move of moves) {
+        if (move.linked()) {
+          // Remove just the junction on Windows, never the folder it points to.
+          if (process.platform === "win32") rmdirSync(move.to);
+          else unlinkSync(move.to);
+        }
+        if (entryAt(move.to)) throw taken();
+        renameSync(move.from, move.to);
+        done.push(move);
+      }
+    } catch (error) {
+      for (const { from, to } of done.reverse()) if (!entryAt(from)) renameSync(to, from);
+      throw error;
+    }
   }
-  if (namesOf(folder).has(folded(name))) {
-    throw new BotError("invalid", asMessage(skillBackTaken(name)));
-  }
-  const skills = walk(folder, ["skills"], true)!;
-  renameSync(kept.at(-1)!.path, join(skills.at(-1)!.path, name));
-  linkBotSkills(root, id);
+  linkAfterSkillEdit(root, id, noLinkAt);
   return name;
 }

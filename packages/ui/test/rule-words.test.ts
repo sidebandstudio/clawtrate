@@ -1,7 +1,9 @@
 // The words of a bot's rules, which the Mac and the iPhone both show: titles, statuses, how to make
 // a rule hold, what can be added, and the chat's row for a blocked call.
+import type { Bot } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { RULES_ENFORCED } from "../../agents/src/rules.ts";
+import { askStatus } from "../../engine/src/bots/can-ask.ts";
 import { engineLineWords } from "../src/engine-lines.ts";
 import {
   allowedLead,
@@ -17,7 +19,7 @@ import {
   cantAskNote,
   allowedAskedLine,
   askFirstAround,
-  askHoldsLine,
+  askHolds,
   moveLine,
   neverAskWords,
   pageSummary,
@@ -292,6 +294,21 @@ describe("#3548: a bot's rules in words", () => {
     });
   });
 
+  it("#5718: Rules distinguishes every file from one file and all reads below a folder", () => {
+    expect(allowedRow({ kind: "tool", tool: "Read" })).toEqual({
+      title: "Read any file",
+      detail: "Every file.",
+    });
+    expect(allowedRow({ kind: "read_folder", path: "/work/May" })).toEqual({
+      title: "Read files in this folder and its subfolders",
+      detail: "/work/May",
+    });
+    expect(allowedRow({ kind: "read_file", path: "/work/notes.txt" })).toEqual({
+      title: "Read this file only",
+      detail: "/work/notes.txt",
+    });
+  });
+
   it("#3548: offers Rules only on an agent the engine can hold a rule on, or to a bot that has rules", () => {
     expect([...RULES_AGENTS].sort()).toEqual(Object.keys(RULES_ENFORCED).sort());
     expect(rulesOffered({}, "claude")).toBe(true);
@@ -355,23 +372,52 @@ describe("#4315: what a bot does without asking, in words", () => {
     expect(allowedPageLead("studio", { kept: true })).toBe(`On studio: ${line}`);
   });
 
+  it("#7290: saved answers do not say the person looking at the list gave them", () => {
+    for (const line of [
+      allowedLead("Pip"),
+      allowedLead("Pip", false),
+      allowedLead("Pip", true, "kiro"),
+    ]) {
+      expect(line).toMatch(/^Answered with Always allow\./);
+    }
+  });
+
   it("#4315: a bot that never asks is never said to ask again once one is removed", () => {
     expect(allowedLead("Pip", true)).toBe(
-      "You answered Always allow for these. Remove one and Pip asks again.",
+      "Answered with Always allow. Remove one and Pip asks again.",
     );
     expect(allowedRemoved("Pip", true)).toBe("Pip asks again next time");
     const never = "Pip never asks: Ask before changes is off.";
-    expect(allowedLead("Pip", false)).toBe(`You answered Always allow for these. ${never}`);
+    expect(allowedLead("Pip", false)).toBe(`Answered with Always allow. ${never}`);
     expect(allowedRemoved("Pip", false)).toBe(`Removed. ${never}`);
   });
 
   it("#5080: on an agent that decides by itself when it asks, neither is said, whatever the bot is set to", () => {
     for (const asks of [true, false]) {
       expect(allowedLead("Pip", asks, "kiro")).toBe(
-        "You answered Always allow for these. Kiro decides by itself when it asks, whatever is on this list.",
+        "Answered with Always allow. Kiro decides by itself when it asks, whatever is on this list.",
       );
       expect(allowedRemoved("Pip", asks, "kiro")).toBe("Removed");
     }
+  });
+
+  it("#6492: with a rule to ask, no line says the bot never asks or surely asks again", () => {
+    const off = "Ask before changes is off for Pip. A rule can still make it ask.";
+    expect(allowedLead("Pip", false, undefined, true)).toBe(`Answered with Always allow. ${off}`);
+    expect(allowedRemoved("Pip", false, undefined, true)).toBe(`Removed. ${off}`);
+    // Asking first, or on an agent that decides that, the rule changes no words.
+    for (const [asks, decides] of [
+      [true, undefined],
+      [false, "kiro"],
+    ] as const) {
+      expect(allowedLead("Pip", asks, decides, true)).toBe(allowedLead("Pip", asks, decides));
+      expect(allowedRemoved("Pip", asks, decides, true)).toBe(allowedRemoved("Pip", asks, decides));
+    }
+    const { named, between, after } = neverAskWords(["Pip", "Otto"], true);
+    expect(named).toBe(2);
+    expect(`${between[0]}Pip${between[1]}Otto${after}`).toBe(
+      "Ask before changes is off for Pip and Otto. A rule can still make them ask.",
+    );
   });
 
   it("#4315: names the bots that never ask, and counts the rest past three", () => {
@@ -630,24 +676,137 @@ describe("#4320: the tools a bot asks about first", () => {
     ).toBeNull();
   });
 
-  it("#5080: while a bot may change any file, running programs, the web and connected tools on Ask first are bypassable, and the page says what makes them hold", () => {
-    const holds = (pattern: string, bot: Parameters<typeof askHoldsLine>[1] = {}) =>
-      askHoldsLine(askRows([pattern])[0]!, bot, "Ada");
-    expect(holds("shell")).toBe("Holds once Ada has Only these files.");
-    for (const pattern of ["web", "mcp__mail__send", "mcp__mail"]) {
-      expect(holds(pattern)).toBe(
+  /** How well the row for `pattern` holds, for a bot the engine says `status` of. */
+  const holds = (
+    pattern: string,
+    status: string | undefined,
+    bot: Pick<Bot, "rules" | "askStatus"> = {},
+    [agent, offer]: [string, AskOffer] = ["claude", claude],
+  ) => {
+    const askStatus = { ...bot.askStatus, ...(status !== undefined && { [pattern]: status }) };
+    const row = askRows([pattern], [], offer.held)[0]!;
+    return askHolds(row, agent, { ...bot, askStatus }, offer, "Ada");
+  };
+  const EACH = ["shell", "web", "mcp__mail__send", "mcp__mail", own("message_bot")];
+
+  it("#4320: a row says Enforced only where the engine says so, and Not known yet where it can't tell or is from before it says", () => {
+    const files = { deny: [], writeOnly: ["notes.md"], status: { deny: {} } };
+    const unknown = { word: "Not known yet", tone: null, line: null };
+    for (const pattern of EACH) {
+      expect(holds(pattern, "enforced")).toEqual({ word: "Enforced", tone: "ok", line: null });
+      // Also with all set that would make it hold.
+      for (const status of ["unknown", "newer-word", undefined])
+        expect(holds(pattern, status, { rules: files })).toEqual(unknown);
+    }
+    // The routines are one row, and one of them turned off has no status.
+    const routines = ["pause_routine", "remove_routine"].map(own);
+    const [row] = askRows(routines, [routines[0]!]);
+    const askStatus = { [routines[1]!]: "enforced" };
+    expect(askHolds(row!, "claude", { askStatus }, claude, "Ada").word).toBe("Enforced");
+  });
+
+  it("#5080: a bypassable row says what makes it hold, for Clawtrate's own tools too", () => {
+    const line = (pattern: string, bot?: Pick<Bot, "rules" | "askStatus">) => {
+      const said = holds(pattern, "bypassable", bot);
+      expect(said).toMatchObject({ word: "Bypassable", tone: "warn" });
+      return said.line;
+    };
+    expect(line("shell")).toBe("Holds once Ada has Only these files.");
+    const files = { deny: [], writeOnly: ["notes.md"], status: { deny: {} } };
+    const off = { deny: ["shell"], status: { deny: {} } };
+    for (const pattern of EACH.slice(1)) {
+      expect(line(pattern)).toBe(
         "Holds once Ada has Only these files and asks before running programs.",
       );
-      expect(holds(pattern, { askFirst: [pattern, "shell"] })).toBe(
+      expect(line(pattern, { askStatus: { shell: "bypassable" } })).toBe(
         "Holds once Ada has Only these files.",
       );
-      const off = { deny: ["shell"], status: { deny: {} } };
-      expect(holds(pattern, { rules: off })).toBe("Holds once Ada has Only these files.");
+      expect(line(pattern, { rules: off })).toBe("Holds once Ada has Only these files.");
+      expect(line(pattern, { rules: files })).toBe("Holds once Ada asks before running programs.");
     }
-    const files = { deny: [], writeOnly: ["notes.md"], status: { deny: {} } };
-    for (const pattern of ["shell", "web", "mcp__mail"])
-      expect(holds(pattern, { rules: files })).toBeNull();
-    expect(holds(own("message_bot"))).toBeNull();
+  });
+
+  const NOTES: NonNullable<Bot["rules"]> = {
+    deny: [],
+    writeOnly: ["notes.md"],
+    status: { deny: {}, writeOnly: "bypassable" },
+  };
+  const ASKED = [own("message_bot"), "mcp__mail__send", "web", "shell"];
+  type Says = ReturnType<Parameters<typeof askStatus>[0]["here"]>;
+  /** The rows of a bot on Claude Code, as the engine answers for a program that says `says`. */
+  const rowsOf = (askFirst: string[], rules: NonNullable<Bot["rules"]>, says: Says) => {
+    const status = askStatus({ here: () => says, there: () => says })();
+    const askStatusOf = status({ id: "ada", agent: "claude", rules, askFirst })!;
+    return askRows(askFirst, rules.deny, claude.held).map((row) => ({
+      pattern: row.patterns[0]!,
+      ...askHolds(row, "claude", { askStatus: askStatusOf, rules }, claude, "Ada"),
+    }));
+  };
+  const ASKS = { askFirst: true, asksShellAndWeb: true } as const;
+  const TOO_OLD: Says = { ...ASKS, asksEveryTime: "needs-update" };
+  const UNREADABLE: Says = { ...ASKS, asksEveryTime: false };
+  const OLDER_ENGINE: Says = { askFirst: true, asksEveryTime: true };
+
+  it.each([
+    ["Clawtrate's own tool, with Claude Code too old", own("message_bot"), TOO_OLD],
+    ["Clawtrate's own tool, with a version that can't be read", own("message_bot"), UNREADABLE],
+    ["Clawtrate's own tool, with an older engine there", own("message_bot"), OLDER_ENGINE],
+    ["a connected tool, with an older engine there", "mcp__mail__send", OLDER_ENGINE],
+  ])(
+    "#4320: with Only these files and programs on the list but not asked about yet, %s is bypassable and says what makes it hold",
+    (_, pattern, says) => {
+      expect(rowsOf(ASKED, NOTES, says).find((row) => row.pattern === pattern)).toMatchObject({
+        word: "Bypassable",
+        line: "Holds once Ada asks before running programs.",
+      });
+    },
+  );
+
+  it("#4320: no row reads Bypassable without what makes it hold, whatever the bot's rules, its list and its program", () => {
+    const file = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+    const programs: Says[] = [true, false, "needs-update", "unknown"].flatMap((asksEveryTime) => {
+      const says = { askFirst: true, asksEveryTime } as NonNullable<Says>;
+      return [says, { ...says, asksShellAndWeb: true }];
+    });
+    let bypassable = 0;
+    for (const deny of [[], ["shell"], file, [...file, "shell"]])
+      for (const files of [undefined, ["notes.md"]])
+        for (const list of [ASKED, ASKED.slice(0, 3)])
+          for (const says of [undefined, ...programs]) {
+            const rules = { deny, ...(files && { writeOnly: files }), status: { deny: {} } };
+            for (const row of rowsOf(list, rules, says)) {
+              if (row.word !== "Bypassable") continue;
+              bypassable += 1;
+              expect(row.line, JSON.stringify([rules, list, says])).toMatch(/^Holds once Ada /u);
+            }
+          }
+    expect(bypassable).toBeGreaterThan(50);
+  });
+
+  it("#4320: on Codex and OpenCode a bypassable row names no step, as none would make it hold", () => {
+    for (const [agent, program] of [
+      ["codex", "Codex"],
+      ["opencode", "OpenCode"],
+    ] as const)
+      expect(holds(own("message_bot"), "bypassable", {}, [agent, codex])).toEqual({
+        word: "Bypassable",
+        tone: "warn",
+        line: `${program} can't limit which files Ada changes, so this can be got around.`,
+      });
+  });
+
+  it("#4320: a row the bot can't run with says Not enforced with why, and why alone where the engine gives no status", () => {
+    const stops = "Codex can't ask before this. Ada won't run until you remove it.";
+    const word = "Not enforced on Codex";
+    const at: [string, AskOffer] = ["codex", codex];
+    expect(holds("web", "not-enforced", {}, at)).toEqual({ word, tone: "bad", line: stops });
+    expect(holds("web", undefined, {}, at)).toEqual({ word: null, tone: "bad", line: stops });
+    // To one who can't change it the engine doesn't say what to update.
+    expect(holds("web", "not-enforced", {}, ["claude", { ...claude, connected: false }])).toEqual({
+      word: "Not enforced on Claude Code",
+      tone: "bad",
+      line: "Ada won't run while this rule is set.",
+    });
   });
 
   it('#5080: behind the Ask first "i", that only the person answers on Claude Code, and what asking doesn\'t cover', () => {

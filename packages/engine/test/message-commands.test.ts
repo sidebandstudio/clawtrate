@@ -21,7 +21,7 @@ import { createSituation } from "../src/situation.ts";
 import { ALREADY_READ, LEFT_ITS_MACHINE } from "../src/turns/commands.ts";
 import { recoverRunning } from "../src/effects.ts";
 import { KEPT_FILES_MIGRATION } from "../src/schema.ts";
-import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
+import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import {
   BEFORE_HANDED,
   BEFORE_KEPT_FILES,
@@ -335,12 +335,18 @@ describe("taking a queued message back", () => {
     e.commit("files.expire", { before: at, keptBefore: 0 });
     expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
     expect(e.record.view((state) => half.every((id) => state.storedFile(id)))).toBe(true);
+    // As much again, taken back each time, until its own task is full.
+    while (e.record.view((state) => state.taskFileBytes(e.taskId)) < MAX_TASK_FILE_BYTES) {
+      const files = Array.from({ length: many }, (_, n) => e.put(`${n}.bin`, MAX_SENT_FILE_BYTES));
+      const messageId = e.send({ text: "Big", files });
+      expect(refusal(e.commit("queued.take-back", { messageId }))).toBe("accepted");
+    }
     for (const title of ["Fifth", "Sixth"]) {
       const task = e.task(title);
       for (let n = 0; n < many; n++) e.put(`${n}.bin`, MAX_SENT_FILE_BYTES, task);
     }
     // Their own task's room is what bounds them.
-    expect(oneMore(e.taskId)).toBe("This task has no room for more files.");
+    expect(oneMore(e.taskId)).toBe("This chat can't take more files. Send it in a new task.");
   });
 
   it("#4791: taken back, sent and taken back again, a file is one file, kept from the last time", async () => {
@@ -550,7 +556,8 @@ describe("a steered message", () => {
     await vi.waitFor(() => expect(e.turnOf(steered)).toBe("queued"));
     await e.release();
     await vi.waitFor(() => expect(e.given).toHaveLength(2));
-    const told = 'The person unlinked the thread "Budget": you can no longer read it.';
+    // Budget is the bot's own: it still reads it.
+    const told = 'The person unlinked the thread "Budget" from a message.';
     expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
     expect(e.given[1]?.context).toContain(told);
   });
@@ -673,7 +680,7 @@ describe("a steered message", () => {
     commit("request.answer", { turnId, requestId: "q1", answer: { text: "Friday" } });
     commit("turn.end", { turnId, status: "failed" });
 
-    commit("message.requeue", { messageId: steered });
+    commit("message.requeue", { messageId: steered, refused: true });
     const own = record.view((state) => state.turnOfMessage(steered));
     expect(own).toMatchObject({ status: "failed", failureMessage: LEFT_ITS_MACHINE });
     const before = record.snapshot(taskId).messages.length;

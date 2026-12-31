@@ -3,26 +3,35 @@
 import { fromBase64, type BridgeCommand, type ChatPicture } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
-import { BotFiles } from "../src/components/BotFiles.tsx";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { SentFiles } from "../src/components/SentFiles.tsx";
+import { BotFile, BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures, DISPLAY_PIXELS } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
-import { handedOverFiles } from "../src/transcript.ts";
+import { chatRows, handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
-import { said } from "./fixtures/run-model.ts";
+import { said, task, transcript } from "./fixtures/run-model.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+const openURL = vi.hoisted(() => vi.fn(async (_url: string) => {}));
+const screen = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: () => {} },
+  AccessibilityInfo: {
+    announceForAccessibility: () => {},
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => false,
+  },
+  Linking: { openURL },
   Image: "Image",
   Text: "Text",
   View: "View",
   Modal: "Modal",
   Pressable: "Pressable",
+  ScrollView: "ScrollView",
   StyleSheet: { absoluteFill: {} },
-  useWindowDimensions: () => ({ fontScale: 1 }),
+  useWindowDimensions: () => screen,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
@@ -66,6 +75,10 @@ afterEach(async () => {
   await act(async () => tree?.unmount());
   tree = undefined;
 });
+// The picture viewer's zooming view, as iOS's scroll view takes a zoom.
+const zoomTo = vi.fn();
+const createNodeMock = (element: { type: unknown }) =>
+  element.type === "ScrollView" ? { scrollResponderZoomTo: zoomTo } : null;
 function phone(
   send: (command: BridgeCommand) => Promise<unknown>,
   gatewayId: string | null = stamp.gatewayId,
@@ -111,7 +124,7 @@ function phone(
           fill,
         });
         if (tree) tree.update(el);
-        else tree = create(el);
+        else tree = create(el, { createNodeMock });
       }),
   };
 }
@@ -170,6 +183,83 @@ it("#1936: Share in the picture viewer hands the share sheet the bytes drawn, na
   app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.noSheet));
   await act(async () => share().props.onPress({ nativeEvent: {} }));
   expect(host("picture-viewer-share-error").props.children).toBe(SHARE_WORDS.noSheet);
+});
+
+it("#8489: with Photos refused, the picture viewer and a file's row open iPhone Settings", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  await app.show(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.notSavedToPhotos));
+  await act(async () => host("picture-viewer-share").props.onPress({ nativeEvent: {} }));
+  expect(() => host("open-iphone-settings")).toThrow();
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+  await act(async () => host("picture-viewer-share").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
+  await app.show(true, true, true, [
+    { artifactId, name: "leaf.png", mimeType: "image/png", sizeBytes: 4 } as never,
+  ]);
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+  await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+  expect(openURL.mock.calls).toEqual([["app-settings:"], ["app-settings:"]]);
+});
+
+it("#5878: the picture viewer opens fitted in a view that zooms, under Share and Close; a double tap zooms in around the tap and back to fit, and it opens fitted again", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  onTestFinished(() => now.mockRestore());
+  zoomTo.mockClear();
+  await app.show(true);
+  const open = async () => {
+    await act(async () =>
+      images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+    );
+    await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+    const zoomer = host("picture-viewer-zoom");
+    const picture = host("picture-viewer-picture").parent!;
+    await act(async () => {
+      zoomer.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } } });
+      picture.props.onLayout({
+        nativeEvent: { layout: { x: 16, y: 300, width: 368, height: 184 } },
+      });
+    });
+    const tap = (locationX: number, locationY: number) =>
+      act(async () => picture.props.onPress({ nativeEvent: { locationX, locationY } }));
+    return { zoomer, picture, tap };
+  };
+  let viewer = await open();
+  expect(viewer.zoomer.props).toMatchObject({ minimumZoomScale: 1, bouncesZoom: true });
+  expect(viewer.zoomer.props.maximumZoomScale).toBeGreaterThan(1);
+  for (const control of ["picture-viewer-share", "picture-viewer-close"])
+    expect(viewer.zoomer.findAll((n) => n.props.testID === control)).toHaveLength(0);
+  // One tap, or two too far apart, zooms nothing.
+  await viewer.tap(100, 50);
+  now.mockReturnValue(1_600);
+  await viewer.tap(100, 50);
+  expect(zoomTo).not.toHaveBeenCalled();
+  await viewer.tap(100, 50);
+  // 2.5x closer, centred on the tap: the picture's place in the view plus the point in it.
+  const closer = { x: 116 - 80, y: 350 - 160, width: 160, height: 320, animated: true };
+  expect(zoomTo).toHaveBeenLastCalledWith(closer, true);
+  await act(async () => viewer.zoomer.props.onScroll({ nativeEvent: { zoomScale: 2.5 } }));
+  await viewer.tap(10, 10);
+  await viewer.tap(10, 10);
+  const fit = { x: 0, y: 0, width: 400, height: 800, animated: true };
+  expect(zoomTo).toHaveBeenLastCalledWith(fit, true);
+  // Closed while zoomed, it opens fitted: a double tap zooms in again.
+  await act(async () => viewer.zoomer.props.onScroll({ nativeEvent: { zoomScale: 3 } }));
+  await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
+  viewer = await open();
+  await viewer.tap(100, 50);
+  await viewer.tap(100, 50);
+  expect(zoomTo).toHaveBeenLastCalledWith(closer, true);
+  // A tap beside the picture closes it, as the backdrop does.
+  await act(async () => viewer.picture.parent!.props.onPress({ nativeEvent: {} }));
+  expect(() => host("picture-viewer")).toThrow();
 });
 
 it("F-535: the inline image receives bytes only after the device checks their dimensions and frames", async () => {
@@ -255,6 +345,87 @@ it.each(["row leaves", "gateway changes"] as const)(
     expect(images()).toHaveLength(0);
   },
 );
+
+async function sentPdfs(ids: string[]) {
+  const attachments = ids.map((fileId) => ({
+    fileId,
+    fileName: "Map.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 4,
+  }));
+  const history = transcript(key, [said("user", "sent", "", { attachments, timestamp: 42 })]);
+  const rows = chatRows(task({ key, botId: "pip" }), history, "Pip", 100, {
+    connected: true,
+    closed: false,
+  });
+  const row = rows.find((each) => each.kind === "user")!;
+  const onOpen = vi.fn();
+  phone(vi.fn());
+  await act(async () => {
+    tree = create(
+      createElement(SentFiles, {
+        taskKey: key,
+        messageKey: row.messageKey,
+        files: row.files,
+        sentAt: row.sentAt,
+        onScreen: false,
+        renderDocument: (file, place) =>
+          createElement(BotFile, {
+            key: file.artifactId,
+            file,
+            place,
+            taskKey: key,
+            drawnOn: stamp,
+            canLoad: true,
+            onScreen: false,
+            fill: false,
+            onOpen,
+          }),
+      }),
+    );
+  });
+  return onOpen;
+}
+
+it("#8423: two sent documents of one name and size show and announce their places", async () => {
+  await sentPdfs([artifactId, "second"]);
+  const labels = (id: string) =>
+    tree!.root
+      .findAll((n) => typeof n.type === "string" && n.props.testID === id)
+      .map((node) => node.props.accessibilityLabel);
+  expect(labels("bot-file-info")).toEqual(["Map.pdf, 1 of 2, 1 KB", "Map.pdf, 2 of 2, 1 KB"]);
+  expect(labels("bot-file-save")).toEqual(["Save Map.pdf, 1 of 2", "Save Map.pdf, 2 of 2"]);
+  for (const place of ["1 of 2", "2 of 2"]) {
+    expect(
+      tree!.root.findAll(
+        (n) => (n.type as unknown) === "Text" && n.children.join("").includes(place),
+      ),
+    ).toHaveLength(1);
+  }
+});
+
+it.each([
+  [1.35, "row"],
+  [1.65, "column"],
+])("#8423: at %s times the text size a file's name and Save stand in a %s", async (scale, way) => {
+  screen.fontScale = scale;
+  onTestFinished(() => void (screen.fontScale = 1));
+  await sentPdfs([artifactId]);
+  expect(host("bot-file-row").props.style.flexDirection).toBe(way);
+});
+
+it("#8423: the reader gets the time of the message you sent the document with", async () => {
+  const onOpen = await sentPdfs([artifactId]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
+});
+
+it("#8423: a document you sent opens beside chat by its stored id and offers Save", async () => {
+  const onOpen = await sentPdfs([artifactId]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, name: "Map.pdf" }));
+  expect(host("bot-file-save").props.accessibilityLabel).toBe("Save Map.pdf");
+});
 
 it("F-115: opening a file beside chat carries its send time to the reader", async () => {
   const onOpen = vi.fn();

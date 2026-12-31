@@ -1,14 +1,16 @@
 // Duplicate, Share and Import a bot on iPhone (F-048, F-049, F-265), on an engine, in the desktop's
 // words (packages/ui/src/bots/copy-words.ts and file-words.ts). Duplicate asks only for the copy's
 // name and opens the copy; a refused name says why under the field and keeps what was typed.
-// Share writes the bot's Clawtrate file, its instruction files left out as Export leaves them
-// unless chosen, and hands it to the system's share sheet: it goes only where the person sends it.
+// Share first shows what the bot's Clawtrate file holds, its instruction files left out as Export
+// leaves them unless chosen, and Share there hands exactly that to the system's share sheet: it
+// goes only where the person sends it.
 // Import reads a chosen file in core's order and shows what Add Bot would make; nothing is made
 // before Add Bot, and then the engine reads the file again itself.
 
 import {
   botFileName,
   cleanJob,
+  selectedForCopy,
   copyName,
   fromBase64,
   gatewayStamp,
@@ -26,11 +28,27 @@ import {
   type ImportModelCheck,
   type ReadStamp,
 } from "@clawtrate/core";
+import { HStack, Host, List, RNHostView, Section, Spacer, Toggle, VStack } from "@expo/ui/swift-ui";
+import {
+  background,
+  listRowBackground,
+  listStyle,
+  scrollContentBackground,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image, Modal, Pressable, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import {
+  addNotYetLine,
+  asksNotYetFact,
+  botNotYet,
+  notYetOn,
+} from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import {
   copyOffer,
   defaultCopyName,
+  duplicateReason,
   NAME_LABEL,
   unconfirmedLine,
 } from "../../../../packages/ui/src/bots/copy-words.ts";
@@ -53,12 +71,18 @@ import {
   settingsRow,
   sizeRefusal,
 } from "../../../../packages/ui/src/bots/file-words.ts";
-import { JOB_PROMPT, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { JOB_PROMPT, JOB_ROW, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
-import type { ShareFile, Viewer } from "../host/share.ts";
+import type { PickedFile } from "../host/pickers.ts";
+import { createViewer } from "../host/share.ts";
+import { refusalWords } from "../presentation/composer.ts";
+import { modelName } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { BotJobInput } from "./BotJobInput.tsx";
+import { Words } from "./FormWords.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
@@ -76,22 +100,22 @@ const openedOn = (connection: ConnectionState): ReadStamp => ({
 });
 
 /**
- * Share…: the bot's Clawtrate file, as Export writes it with no instruction file chosen, offered
- * in the share sheet, its picture drawn again by `draw` (PictureAgain.tsx). Throws with the
- * words to show.
+ * What Share… offers: the bot's Clawtrate file, as Export writes it with no instruction file
+ * chosen, its picture drawn again by `draw` (PictureAgain.tsx). `personalityLeftOut`: the bot's
+ * Personality is longer than a job, so the file holds none of it (#5908). Throws with the words to
+ * show.
  */
-export async function shareBot(
+export async function readShare(
   send: Send,
-  share: ShareFile,
   botId: string,
-  viewer: Viewer,
   draw: (url: string) => Promise<string | null>,
 ) {
   // Loaded only now: the host module starts Expo's runtime, which screens drawn alone don't have.
   const { APP_VERSION } = await import("../host/index.ts");
   const read = await send({ type: "readBotExport", botId });
   const { picture } = read;
-  const bytes = writeBotFile({
+  const soul = read.files["SOUL.md"];
+  const file: BotFile = {
     writtenBy: `Clawtrate ${APP_VERSION}`,
     name: read.name,
     label: read.label,
@@ -101,8 +125,181 @@ export async function shareBot(
     effort: read.effort,
     job: read.job,
     instructions: {},
-  });
-  return share(botFileName(read.name), bytes, viewer);
+  };
+  return {
+    file,
+    personalityLeftOut:
+      read.job === null &&
+      soul.state !== "missing" &&
+      !(soul.state === "present" && soul.text.trim() === ""),
+    defaultModel: read.defaultModel ?? null,
+  };
+}
+
+/** The file Share hands on: what the sheet shows, its job left out when the switch is off. */
+export const sharedFile = (file: BotFile, withJob: boolean): BotFile =>
+  withJob ? file : { ...file, job: null };
+
+/**
+ * Share <Bot>: one sheet before the system's share sheet, with exactly what the file will hold:
+ * the bot's picture, name and model, and its whole job, which a switch leaves out. A longer
+ * Personality is never in it, and the sheet says so. The share sheet closed without sending comes
+ * back here; sent or saved, this closes too.
+ */
+export function ShareSheet({
+  bot,
+  draw,
+  onClose,
+}: {
+  bot: Pick<Bot, "id" | "name">;
+  draw: (url: string) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const { send, shareFile, redact, client } = useRuntime();
+  const { c, scheme } = useTheme();
+  const animation = useSheetAnimation();
+  const [read, setRead] = useState<Awaited<ReturnType<typeof readShare>> | null>(null);
+  const [withJob, setWithJob] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The share sheet is presented over this one: once this has gone, none is.
+  const [viewer] = useState(createViewer);
+  const live = useRef(true);
+  useEffect(
+    () => () => {
+      live.current = false;
+      viewer.leave();
+    },
+    [viewer],
+  );
+  const failed = (failure: unknown) => {
+    if (live.current) setError(`Couldn't share ${bot.name}. ${refusalWords(failure, redact)}`);
+  };
+  useEffect(() => {
+    readShare(send, bot.id, draw).then((each) => live.current && setRead(each), failed);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const share = async () => {
+    if (read === null || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const bytes = writeBotFile(sharedFile(read.file, withJob));
+      if ((await shareFile(botFileName(read.file.name), bytes, viewer)) !== "dismissed")
+        return onClose();
+    } catch (failure) {
+      failed(failure);
+    }
+    if (live.current) setBusy(false);
+  };
+  const file = read?.file;
+  const model =
+    file?.model == null
+      ? read?.defaultModel
+      : modelName(client.store.get().accounts.models, file.model);
+  const line = [file?.label, model, file?.effort && levelWord(file.effort)]
+    .filter(Boolean)
+    .join(" · ");
+  const rows = [listRowBackground(c["bg-bubble"])];
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      presentationStyle="pageSheet"
+      animationType={animation}
+      allowSwipeDismissal
+      onRequestClose={onClose}
+    >
+      <ScreenFrame
+        testID="share-bot"
+        top={false}
+        accessibilityViewIsModal
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        <SheetHeader
+          id="share-bot"
+          bodyID="share-bot-body"
+          title={redact(`Share ${bot.name}`)}
+          // The name is whole in the first row: at large text sizes the title gives the body room.
+          titleLines={2}
+          cancel={{ testID: "share-bot-cancel", label: "Cancel", onPress: onClose }}
+          action={{
+            testID: "share-bot-send",
+            label: "Share",
+            disabled: file === undefined,
+            busy,
+            onPress: () => void share(),
+          }}
+        />
+        <Host testID="share-bot-body" style={{ flex: 1 }} colorScheme={scheme}>
+          <List
+            modifiers={[
+              listStyle("insetGrouped"),
+              scrollContentBackground("hidden"),
+              background(c.bg),
+              tint(c.accent),
+            ]}
+          >
+            {file && (
+              <Section
+                modifiers={rows}
+                {...(read?.personalityLeftOut && {
+                  footer: (
+                    <Words color="text-muted" sub testID="share-bot-personality">
+                      Personality isn't included.
+                    </Words>
+                  ),
+                })}
+              >
+                <HStack spacing={12}>
+                  {file.picture !== null && (
+                    <RNHostView matchContents>
+                      <Image
+                        testID="share-bot-picture"
+                        source={{ uri: file.picture }}
+                        accessibilityIgnoresInvertColors
+                        style={{
+                          width: TOUCH.avatarRow,
+                          height: TOUCH.avatarRow,
+                          borderRadius: TOUCH.avatarRow / 2,
+                        }}
+                      />
+                    </RNHostView>
+                  )}
+                  <VStack alignment="leading" spacing={2}>
+                    <Words testID="share-bot-name">{redact(file.name)}</Words>
+                    {line !== "" && (
+                      <Words color="text-muted" sub testID="share-bot-model">
+                        {redact(line)}
+                      </Words>
+                    )}
+                  </VStack>
+                  <Spacer />
+                </HStack>
+              </Section>
+            )}
+            {file?.job != null && (
+              <Section modifiers={rows}>
+                <Toggle
+                  testID="share-bot-job"
+                  label={JOB_ROW}
+                  isOn={withJob}
+                  onIsOnChange={setWithJob}
+                />
+                {withJob && <Words testID="share-bot-job-text">{redact(file.job)}</Words>}
+              </Section>
+            )}
+            {error !== null && (
+              <Section modifiers={rows}>
+                <Words color="danger" testID="share-bot-error">
+                  {error}
+                </Words>
+              </Section>
+            )}
+          </List>
+        </Host>
+      </ScreenFrame>
+    </Modal>
+  );
 }
 
 /** A pageSheet with Cancel, a title and the sheet's one filled button, and the body below. */
@@ -151,7 +348,9 @@ function Sheet({
         }}
         action={{ testID: `${id}-send`, busy, ...action }}
       />
-      <ScrollView
+      <KeyboardAwareScrollView
+        enabled={id === "import"}
+        bottomOffset={S["space-3"]}
         testID={`${id}-body`}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
@@ -161,7 +360,7 @@ function Sheet({
         }}
       >
         {children}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </ScreenFrame>
   );
   if (onStack) return body;
@@ -195,7 +394,7 @@ function NameField({
   onChange: (value: string) => void;
   onSubmit?: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   return (
     <View style={{ gap: S["space-2"] }}>
       <Txt size={S["text-sm"]} color="text-faint">
@@ -213,7 +412,6 @@ function NameField({
         returnKeyType="done"
         submitBehavior="blurAndSubmit"
         {...(onSubmit && { onSubmitEditing: onSubmit })}
-        keyboardAppearance={scheme}
         style={{
           minHeight: TOUCH.large,
           paddingHorizontal: S["space-3"],
@@ -243,7 +441,7 @@ export function DuplicateSheet({
   onClose,
 }: {
   state: ClawtrateState;
-  bot: Pick<Bot, "id" | "name">;
+  bot: Bot;
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
 }) {
@@ -266,6 +464,16 @@ export function DuplicateSheet({
     close.current = onClose;
   });
   const named = copyName(name);
+  const machine = state.workMachines?.find((each) => each.id === bot.worksOn);
+  const here = state.bots.find((each) => each.id === bot.id);
+  const notYet =
+    !here || here.worksOn !== bot.worksOn || here.botSequence !== bot.botSequence
+      ? `${bot.name} changed. Close this sheet and open Duplicate again.`
+      : (duplicateReason(here, state.connection, state.workMachines) ??
+        (here.permissions === "ask" || machine?.asksNotYet?.limited
+          ? botNotYet(state, here)
+          : null));
+  const [selection] = useState(() => selectedForCopy(bot, state.connection.gatewayId));
   const ended = (outcome: BotCopyOutcome) => {
     if (!live.current) return;
     if (outcome.kind === "made") return close.current(outcome.plan.botId);
@@ -285,9 +493,18 @@ export function DuplicateSheet({
   };
   const refusedName = error?.name === true;
   const duplicate = () => {
-    if (named === null || phase !== "form" || refusedName) return;
+    if (named === null || phase !== "form" || refusedName || notYet !== null) return;
     setPhase("making");
-    send({ type: "duplicateBot", botId: bot.id, stamp, name: named, copy: [], job: "" }).then(
+    send({
+      type: "duplicateBot",
+      botId: bot.id,
+      ...(selection.source && { source: selection.source }),
+      ...(bot.worksOn && { worksOn: bot.worksOn }),
+      stamp,
+      name: named,
+      copy: [],
+      job: "",
+    }).then(
       ended,
       // No outcome came back: nothing says the copy wasn't made, so nothing is sent again.
       () => ended({ kind: "unconfirmed", name: named, listed: null, botId: null }),
@@ -301,7 +518,7 @@ export function DuplicateSheet({
       done={phase === "unconfirmed"}
       action={{
         label: phase === "making" ? "Duplicating…" : "Duplicate",
-        disabled: phase !== "form" || named === null || refusedName,
+        disabled: phase !== "form" || named === null || refusedName || notYet !== null,
         onPress: duplicate,
       }}
       onCancel={() => onClose(null)}
@@ -310,7 +527,7 @@ export function DuplicateSheet({
         id="duplicate"
         label={NAME_LABEL}
         value={name}
-        error={error && redact(error.text)}
+        error={error ? redact(error.text) : notYet && redact(notYet)}
         editable={phase === "form"}
         onChange={(text) => {
           setName(text);
@@ -318,6 +535,9 @@ export function DuplicateSheet({
         }}
         onSubmit={duplicate}
       />
+      {machine && !notYet && (
+        <Txt color="text-muted">{redact(`The copy will also work on ${machine.name}.`)}</Txt>
+      )}
     </Sheet>
   );
 }
@@ -327,7 +547,7 @@ type Chosen = { fileName: string; content: string; size: number; file: BotFile }
 type ImportPhase =
   | { at: "choose"; refused: string | null; reading?: true }
   | { at: "review"; chosen: Chosen; check: ImportModelCheck | null; note: string | null }
-  | { at: "adding"; chosen: Chosen }
+  | { at: "adding"; chosen: Chosen; check: ImportModelCheck | null }
   | { at: "unconfirmed"; chosen: Chosen; line: string };
 
 /** On the engine a bot's job is its `SOUL.md`: the file's, when it has one, becomes it. */
@@ -374,10 +594,13 @@ function Unfold({ id, title, lines }: { id: string; title: string; lines: readon
 /** Import a bot file: choose a file, review what Add Bot would make, then Add Bot. */
 export function ImportSheet({
   state,
+  opened,
   onClose,
   onStack = false,
 }: {
   state: ClawtrateState;
+  /** A file opened in Clawtrate from another app, read as one chosen here. */
+  opened?: PickedFile;
   onStack?: boolean;
   /** `open`: the new bot, once it is made. */
   onClose: (open: string | null) => void;
@@ -387,6 +610,8 @@ export function ImportSheet({
   const [phase, setPhase] = useState<ImportPhase>({ at: "choose", refused: null });
   const [name, setName] = useState("");
   const [job, setJob] = useState("");
+  // Full access, chosen by the person where the file's agent can't ask before changes yet.
+  const [free, setFree] = useState(false);
   const live = useRef(true);
   useEffect(
     () => () => {
@@ -397,12 +622,12 @@ export function ImportSheet({
   const offer = copyOffer(state.connection);
 
   // The file read in core's order; nothing of a refused file is used or shown but its reason.
-  const choose = async () => {
+  const choose = async (given?: PickedFile) => {
     setPhase({ at: "choose", refused: null, reading: true });
     const refuse = (reason: string) => live.current && setPhase({ at: "choose", refused: reason });
     let picked;
     try {
-      picked = await pickers.files();
+      picked = given ? ({ status: "picked", files: [given] } as const) : await pickers.files();
     } catch (error) {
       return refuse(message(error));
     }
@@ -426,6 +651,7 @@ export function ImportSheet({
     const chosen = { fileName: first.name, content, size: bytes.length, file: read.file };
     setName(read.file.name);
     setJob(read.file.job ?? "");
+    setFree(false);
     setPhase({ at: "review", chosen, check: null, note: null });
     const settled = (check: ImportModelCheck) =>
       live.current &&
@@ -442,6 +668,9 @@ export function ImportSheet({
     );
   };
 
+  // A file opened in Clawtrate is read once, as the sheet opens.
+  useEffect(() => void (opened && choose(opened)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const ended = (chosen: Chosen, check: ImportModelCheck | null, outcome: BotCopyOutcome) => {
     if (!live.current) return;
     if (outcome.kind === "made") return onClose(outcome.plan.botId);
@@ -455,11 +684,11 @@ export function ImportSheet({
   };
 
   // Add Bot: the file handed to core's store, which the engine's command reads again; sent once.
-  const add = (chosen: Chosen, check: ImportModelCheck | null) => {
+  const add = (chosen: Chosen, check: ImportModelCheck | null, permissions?: "full") => {
     const named = copyName(name);
     const soul = soulOf(chosen.file);
     if (named === null || (soul === null && !jobGiven(job))) return;
-    setPhase({ at: "adding", chosen });
+    setPhase({ at: "adding", chosen, check });
     const lost = () =>
       ended(chosen, check, { kind: "unconfirmed", name: named, listed: null, botId: null });
     let id: string;
@@ -478,6 +707,9 @@ export function ImportSheet({
       stamp,
       name: named,
       job: soul === null ? cleanJob(job) : "",
+      ...(permissions !== undefined && { permissions }),
+      // As the review showed it: the choice of full access is for that agent.
+      ...(permissions !== undefined && check?.runsOn && { runsOn: check.runsOn }),
     }).then((outcome) => ended(chosen, check, outcome), lost);
   };
 
@@ -519,10 +751,12 @@ export function ImportSheet({
     const { chosen } = phase;
     const { file } = chosen;
     const adding = phase.at === "adding";
-    const check = phase.at === "review" ? phase.check : null;
+    const { check } = phase;
     const soul = soulOf(file);
     const settings = settingsRow(file, check, true);
     const unavailable = importUnavailable(offer, state.connection);
+    // The agent it would run on, where its bots can't ask before changes yet: the person chooses.
+    const notYet = notYetOn(state, check?.runsOn?.agent, null);
     title = reviewTitle(file.name);
     action = {
       label: adding ? "Adding…" : "Add Bot",
@@ -531,8 +765,9 @@ export function ImportSheet({
         offer !== "ready" ||
         check === null ||
         copyName(name) === null ||
-        (soul === null && !jobGiven(job)),
-      onPress: () => add(chosen, check),
+        (soul === null && !jobGiven(job)) ||
+        (notYet !== null && !free),
+      onPress: () => add(chosen, check, notYet === null ? undefined : "full"),
     };
     body = (
       <>
@@ -568,6 +803,19 @@ export function ImportSheet({
             <Txt testID="import-job">{soul}</Txt>
           )}
         </View>
+        {notYet !== null && (
+          <AskFirstChoice
+            id="import"
+            value={free ? "full" : "ask"}
+            why={
+              free
+                ? asksNotYetFact(notYet)
+                : addNotYetLine(notYet, redact(name.trim()) || undefined)
+            }
+            disabled={adding}
+            onChoose={(value) => setFree(value === "full")}
+          />
+        )}
         {phase.at === "review" && phase.note !== null && (
           <Txt testID="import-note" color="danger" accessibilityRole="alert">
             {redact(phase.note)}

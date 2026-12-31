@@ -92,6 +92,19 @@ describe("F-524: the update button", () => {
     ).toBeNull();
   });
 
+  it("#5946: a failed Windows check opens Updates for Try again and a Mac offer keeps its Download panel", () => {
+    const state = { kind: "offered", releaseDate: "2026-11-01", ...offer } as const;
+    expect(
+      at(state, {
+        install: { kind: "unavailable-in-this-build", reason: "windows-registration-failed" },
+      }),
+    ).toMatchObject({ press: "updates", name: "Update available: Clawtrate 1.1.0. Open Updates" });
+    expect(at(state, { idleInstall: true })).toMatchObject({
+      press: "panel",
+      name: "Update available: Clawtrate 1.1.0",
+    });
+  });
+
   it("opens Updates for an offer this build can't download", () => {
     expect(
       at(

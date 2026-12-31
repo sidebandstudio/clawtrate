@@ -1,8 +1,7 @@
 // Whether a turn's message reached the agent's program, as the engine says it live: a turn that
 // failed after its message was given has it, and its card is the ordinary failed one; one whose
-// program never started doesn't, and its card is the one for a message that never ran, which
-// removes it. The turns here are made after the task opened, so the client knows them from events
-// alone.
+// program never started doesn't, and its card is the one for a message that never ran. The turns
+// here are made after the task opened, so the client knows them from events alone.
 import type { ScriptStep } from "@clawtrate/agents";
 import type { Bot, ClawtrateBridge } from "@clawtrate/core";
 import { createElement } from "react";
@@ -11,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { endingOf } from "../../ui/src/live.ts";
 import { RunEnding } from "../../ui/src/LiveTurn.tsx";
-import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const FAIL: ScriptStep[] = [
   { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },
@@ -74,7 +73,7 @@ describe("a turn's message given to the agent, live on the engine", () => {
     expect(card(me, key, run.id)).not.toContain("data-not-run");
   });
 
-  it("is not so for a turn whose program never started: the not-run card, which removes it", async () => {
+  it("is not so for a turn whose program never started: the not-run card", async () => {
     const { me, key, turn, run } = await failedTurn(false);
     expect(turn.handed).toBe(false);
     expect(endingOf(run)?.kind).toBe("not-run");
@@ -83,8 +82,5 @@ describe("a turn's message given to the agent, live on the engine", () => {
     expect(drawn).toContain("This message didn&#x27;t run");
     expect(drawn).toContain(">Try again<");
     expect(drawn).toContain('aria-label="Dismiss this error"');
-    // Its dismiss removes the message that never ran.
-    await me.apply({ type: "dismissNotRun", key, runId: run.id, stamp: stamp(me.client) });
-    await until(me.client, () => me.client.record(key)?.messages.length === 0);
   });
 });

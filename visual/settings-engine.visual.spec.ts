@@ -342,8 +342,134 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ).toBeChecked();
     });
 
-    // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by
-    // machines-settings.visual.spec.ts; here only This Mac's Details.
+    test("#7046: This Mac says that a bot asks except in the task allowed on its own", async ({
+      page,
+    }) => {
+      const settings = await inSettings(page, "dark", ["Computers"], "&platform=darwin");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, macComputer: true, macTaskAccess: true },
+          bots: state.bots.map((bot) => ({ ...bot, canUseMac: false })),
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task, index) =>
+              index === 0 ? { ...task, mayUseMac: true as const } : task,
+            ),
+          },
+        }));
+      });
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      await expect(
+        settings.getByTestId("machine-page").getByRole("button", { name: /^Computer use/ }),
+      ).toContainText("Asks, except in 1 task");
+    });
+
+    test("#5505: This Mac shows computer use and checks the app for its bundled engine", async ({
+      page,
+    }) => {
+      const settings = await inSettings(
+        page,
+        "dark",
+        ["Computers"],
+        "&platform=darwin&updates=not-checked",
+      );
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, macComputer: true, bundledEngine: true },
+          bots: state.bots.map((bot) => ({ ...bot, canUseMac: bot.id === "otto" })),
+        }));
+      });
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      const computer = settings.getByTestId("machine-page");
+      const use = computer.getByRole("button", { name: /^Computer use/ });
+      await expect(use).toContainText("1 bot can start a session without asking.");
+      await use.scrollIntoViewIfNeeded();
+      await picture(page, `settings-engine-mac-use-dark-${size.name}.png`);
+      const check = computer.getByRole("button", { name: "Check for updates" });
+      await expect(computer.getByText("Engine 0.1.0", { exact: true })).toBeVisible();
+      await check.scrollIntoViewIfNeeded();
+      await picture(page, `settings-engine-version-dark-${size.name}.png`);
+      await check.click();
+      await expect(settings.getByTestId("update-line")).toContainText("0.2.0 is available");
+      await settings.getByTestId("updates-computer").click();
+      await use.click();
+      await expect(settings.getByTestId("computer-use")).toBeVisible();
+    });
+
+    test("#5505: a separate engine answers its own update check", async ({ page }) => {
+      const settings = await inSettings(page, "dark", ["Computers"], "&engineupdate=check-no-feed");
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      const computer = settings.getByTestId("machine-page");
+      await expect(computer.getByText("Engine 0.0.9", { exact: true })).toBeVisible();
+      await computer.getByRole("button", { name: "Check for updates" }).click();
+      await expect(computer.getByText("Update available", { exact: true })).toBeVisible();
+    });
+
+    test("#5505: View updates opens the release offered by an engine on the app's version", async ({
+      page,
+    }) => {
+      const settings = await inSettings(
+        page,
+        "dark",
+        ["Computers"],
+        "&updates=nothing-newer&engineupdate=ready",
+      );
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["owner", "manage"], serverVersion: "0.1.0" },
+          engineUpdate: { phase: "available", current: "0.1.0", newest: "0.2.0" },
+        }));
+      });
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      await settings
+        .getByTestId("machine-page")
+        .getByRole("button", { name: "View updates" })
+        .click();
+      const card = settings.locator(".engine-update");
+      await expect(card).toContainText("Engine 0.2.0 is available");
+      await expect(card.getByRole("button")).toHaveText(["Update engine"]);
+    });
+
+    test("#5505: when a computer cannot check, View updates leads to its SSH option", async ({
+      page,
+    }) => {
+      const settings = await inSettings(
+        page,
+        "dark",
+        ["Computers"],
+        "&updates=nothing-newer&engineupdate=older-ssh",
+      );
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, computer: "Devbox" },
+          engineUpdate: { phase: "failed", reason: "not-available" },
+        }));
+      });
+      await settings.locator('[data-machine="ssh"] .mh-open').click();
+      const computer = settings.getByTestId("machine-page");
+      await expect(computer).toContainText("Couldn't check for updates.");
+      await computer.getByRole("button", { name: "View updates" }).click();
+      await expect(settings.locator(".engine-update").getByRole("button")).toHaveText([
+        "Update Clawtrate on Devbox",
+      ]);
+    });
+
     test("Machines › This Mac › Details: its version alone", async ({ page }) => {
       const settings = await openSettings(page, "Computers");
       await settings.locator('[data-machine="here"] .mh-open').click();
@@ -513,8 +639,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await opener.focus();
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
-      // It opens on Your plan: wide, with the keyboard on its heading; at phone width, where the
-      // list stands alone, on Your plan in the list.
+      // It opens on General: wide, with the keyboard on its heading; at phone width, where the
+      // list stands alone, on General in the list.
       await expect(
         size.phone
           ? settings.locator(".b-nav-item[aria-current]").first()
@@ -1054,7 +1180,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const toggle = tab.getByRole("switch", { name: "Ask before changes" });
         await expect(toggle).not.toBeChecked();
         await expect(tab.getByTestId("bot-ask-first-line")).toHaveText(
-          "Otto asks you before it changes anything or runs a command that changes something.",
+          "Otto can change or delete files and run commands without checking with you. " +
+            "A change here applies from the next run. To end a run, open its chat and press Stop.",
         );
         await row.scrollIntoViewIfNeeded();
         await picture(page, `bot-settings-ask-off-engine-${theme}-${size.name}.png`);

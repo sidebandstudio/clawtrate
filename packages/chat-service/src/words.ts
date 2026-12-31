@@ -13,6 +13,9 @@ export const LINES = {
   restarted: (bot: string) => `${bot} couldn't finish this because Clawtrate restarted. Ask again.`,
   unreachable: (bot: string) =>
     `${bot}'s computer can't be reached right now, so this won't run. Try again when it's awake.`,
+  /** Its engine is too old for this service, so waiting wouldn't help. */
+  outdated: (bot: string) =>
+    `${bot}'s computer needs an update of Clawtrate before it can answer here. Update it there, then ask again.`,
   /** Until then (`HOLD_MS`). */
   held: (bot: string) =>
     `${bot}'s computer can't be reached right now. If it's back within two minutes, the answer comes here.`,
@@ -26,7 +29,10 @@ export const LINES = {
   refused: (bot: string) => `${bot} can't answer right now. You can see why in Clawtrate.`,
   /** The engine never gets such a message, so there is nothing to see in Clawtrate. */
   tooLong: (bot: string) => `This is too long for ${bot}. Send it shorter or in parts.`,
+  askQuestion: () => "Write your question after @Clawtrate.",
   settled: () => "This was already settled.",
+  /** To a press on a card whose answer waits no more, though nobody pressed there. */
+  letGo: () => "This answer isn't waiting any more. Ask again if you still need it.",
   /** To a press on a card whose link is gone or was replaced: one with an answer, and any other. */
   cardEnded: () => "This can't be posted anymore. The bot was changed or unlinked.",
   pressEnded: () => "This doesn't work anymore. The bot was changed or unlinked.",
@@ -43,6 +49,7 @@ export const LINES = {
   /** To "Ask" by someone with no bot in that workspace. */
   askNotLinked: () =>
     "No bot of yours is linked in Slack. Link one in Clawtrate › Settings › Connections › Slack.",
+  askElsewhere: () => "No bot of yours is linked in this channel. Ask in one you linked.",
   chosen: () => "Go back to Clawtrate to finish linking this channel.",
   /** The same where a bot of theirs is already: what they wrote there went to none. */
   chosenLinked: () =>
@@ -129,6 +136,7 @@ export const PAGES = {
   refused: {
     title: "Nothing was linked",
     text: "You can start again in Clawtrate whenever you like.",
+    button: "Go back to Clawtrate",
   },
   over: {
     title: "This link can't be used any more",

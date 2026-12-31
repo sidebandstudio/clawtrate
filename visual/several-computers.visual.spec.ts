@@ -69,6 +69,7 @@ async function open(page: Page, theme: Theme, machines: string[]) {
       current: false,
       connected: true,
       gatewayId: `${id}-engine`,
+      tasksRead: true,
       bots: [],
       tasksByBot: {},
     });
@@ -246,6 +247,27 @@ async function inUse(page: Page, name: string) {
       };
     });
   }, name);
+}
+
+/** The computer in use, where the bots live, is away: it restarts on its update, or didn't in time. */
+async function away(page: Page, how: "restarting" | "late") {
+  await page.evaluate((how) => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const engineUpdate =
+      how === "restarting"
+        ? ({ phase: "restarting" } as const)
+        : ({ phase: "failed", reason: "not-running", asked: true } as const);
+    fixture.setState((state) => ({
+      ...state,
+      engineUpdate,
+      botHomes: state.botHomes!.map((home) =>
+        home.current
+          ? { ...home, connected: false, engineUpdate, bots: state.bots }
+          : { ...home, bots: [], tasksByBot: {} },
+      ),
+      connection: { ...state.connection, status: "reconnecting" as const, retryAt: null },
+    }));
+  }, how);
 }
 
 /** Settings › Computers once the window has gone to the computer now in use: opened again if closed. */
@@ -753,6 +775,43 @@ async function switchEach(settings: Locator, names: string[]) {
   }
 }
 
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`a computer that restarts on its update, dark, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6441: the list of bots, its foot and Settings all say that it restarts, with no Retry until that took too long", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["mini"]);
+      await inUse(page, "mini");
+      const settings = await computersAgain(page);
+      await away(page, "restarting");
+      const retry = page.getByRole("button", { name: /Retry/ }).filter({ visible: true });
+      await expect(row(settings, "mini")).toContainText("Restarting…");
+      await expect(retry).toHaveCount(0);
+      await expect(settings.getByText(/offline|Reconnecting/i)).toHaveCount(0);
+      await picture(page, `computer-restarting-settings-dark-${size.name}.png`);
+      await toBots(page);
+      await showList(page);
+      const line = page.locator(".rail-offline");
+      const juniper = page
+        .getByTestId("bot")
+        .filter({ hasText: "Juniper" })
+        .locator(".bot-machine");
+      await expect(line).toHaveText("Restarting Clawtrate on mini…");
+      await expect(juniper).toHaveText("mini · Restarting…");
+      await expect(page.locator(".gateway-pill:visible")).toContainText("Restarting…");
+      await expect(retry).toHaveCount(0);
+      await expect(page.locator(".rail").getByText(/offline|Reconnecting/i)).toHaveCount(0);
+      await picture(page, `computer-restarting-list-dark-${size.name}.png`);
+      await away(page, "late");
+      await expect(line).toHaveText(/^mini offline/);
+      await expect(line.getByRole("button", { name: "Retry mini" })).toBeVisible();
+      await expect(juniper).toHaveText("mini · Offline");
+    });
+  });
+}
+
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     const name = (scene: string) => `several-computers-${scene}-${theme}-${size.name}.png`;
@@ -912,9 +971,16 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away).toContainText(
           "Bots here work while Clawtrate is open and this Mac is awake.",
         );
-        await expect(away.locator("small")).toHaveText(
-          "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands",
-        );
+        await expect(
+          detail.getByRole("list", { name: "Bots" }).locator(".settings-card-title"),
+        ).toHaveText([
+          "main",
+          "Juniper",
+          "Marlow",
+          "Otto",
+          "Pip",
+          "Quartermaster of the Family Calendar and Errands",
+        ]);
         await expect(away.getByTestId("machine-state")).toHaveText("Connected");
         await expect(detail.getByRole("button")).toHaveText(["Switch"]);
         await picture(page, name("here-away"));
@@ -1012,7 +1078,7 @@ for (const theme of ["dark", "light"] as const) {
           await row(settings, each).locator(".mh-open").click();
           await settings.getByRole("button", { name: button }).click();
           const sheet = page.getByTestId("machine-remove");
-          await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+          await sheet.getByRole("button", { name: "Delete and remove", exact: true }).click();
           await expect(sheet).toHaveCount(0);
         }
         const drafts = await page.evaluate(() =>
@@ -1070,6 +1136,36 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("away"));
       });
 
+      test("#6053: Settings on Windows explains a locked SSH key and retries only that computer", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["box", "mini"]);
+        await page.evaluate(() => {
+          const fixture = (window as unknown as Fixture).clawtrateFixture;
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, computer: "this PC" },
+            botHomes: state.botHomes!.map((home) =>
+              home.kind === "here"
+                ? { ...home, name: "this PC" }
+                : home.id === "home-mini"
+                  ? { ...home, connected: false, passphrase: true as const }
+                  : home,
+            ),
+          }));
+        });
+        await expect(row(settings, "mini")).toContainText("Passphrase needed");
+        await expect(row(settings, "box")).not.toContainText("Passphrase needed");
+        await picture(page, name("passphrase-list"));
+        await row(settings, "mini").locator(".mh-open").click();
+        const card = settings.getByTestId("machine-away");
+        await expect(card).toContainText("Your SSH key for mini is locked");
+        await expect(card.locator(".command code")).toBeHidden();
+        await picture(page, name("passphrase-away"));
+        await card.getByRole("button", { name: "Check again" }).click();
+        expect(await calls(page)).toEqual([{ type: "retryBotHome", homeId: "home-mini" }]);
+      });
+
       test("#4082: another computer over SSH connects again from its own page, says its own check, and Retry when offline", async ({
         page,
       }) => {
@@ -1113,7 +1209,7 @@ for (const theme of ["dark", "light"] as const) {
         await away.getByRole("button", { name: "Verify" }).click();
         await prompt.getByRole("button", { name: "Verify with Tailscale" }).click();
         expect((await calls(page)).slice(1)).toEqual([
-          { type: "machineVerify", homeId: "home-box" },
+          { type: "machineVerify", homeId: "home-box", key: 77 },
         ]);
 
         // Another computer, offline: Retry on its page, for it alone.
@@ -1571,7 +1667,7 @@ for (const theme of ["dark", "light"] as const) {
           sheet.getByRole("heading", { name: "Remove Clawtrate from mac-mini?" }),
         ).toBeVisible();
         await expect(sheet.locator("#machine-remove-line")).toHaveText(
-          "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+          "Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
         );
         await picture(page, name("away-remove"));
         await sheet.getByRole("button", { name: "Remove", exact: true }).click();
@@ -1883,6 +1979,67 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+/**
+ * Install again of `box`, not in use, held by Tailscale's check, or stopped once it ran out, as the
+ * host says it.
+ */
+async function installHeld(page: Page, state: "waiting" | "ended") {
+  await page.evaluate((held) => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => {
+      const machine = state.connection.machine!;
+      const check = { state: held, name: "box", key: 88, id: "home-box", target: "box" };
+      const run: MachineRun = {
+        name: "box",
+        step: "installing",
+        status: held === "waiting" ? "running" : "stopped",
+        results: {},
+      };
+      const list = machine.list!.map((each) => (each.target === "box" ? { ...each, check } : each));
+      return {
+        ...state,
+        connection: { ...state.connection, machine: { ...machine, list, run, check } },
+      };
+    });
+  }, state);
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`Install again held by Tailscale's check, dark, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#5680: once the check ran out, Try again installs again on that computer, from the prompt and from its page", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", ["box", "mini"]);
+      await endBox(page, { current: false, checking: false });
+      await row(settings, "box").locator(".mh-open").click();
+      const away = settings.getByTestId("machine-away");
+      const prompt = page.getByTestId("tailscale-check");
+      const installs = { type: "machineAdd", name: "box", by: expect.any(String) };
+
+      await installHeld(page, "waiting");
+      await expect(prompt.getByRole("heading", { name: "Verify access to box" })).toBeVisible();
+      await installHeld(page, "ended");
+      await expect(prompt.getByRole("heading")).toHaveText("Tailscale's check for box ended");
+      await prompt.getByRole("button", { name: "Later" }).click();
+      await expect(prompt).toHaveCount(0);
+
+      // Closed, its page says it, with the same way on.
+      await expect(away).toContainText("Tailscale's check for box ended");
+      await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+      await expect(away.getByRole("button")).toHaveText(["Try again"]);
+      await picture(page, `several-computers-install-check-ended-dark-${size.name}.png`);
+      await away.getByRole("button", { name: "Try again" }).click();
+      await expect.poll(() => calls(page)).toEqual([installs]);
+
+      await installHeld(page, "waiting");
+      await installHeld(page, "ended");
+      await prompt.getByRole("button", { name: "Try again" }).click();
+      await expect.poll(() => calls(page)).toEqual([installs, installs]);
+    });
+  });
+
 // The card comes while someone types (#4281): a key still being typed never presses its button.
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
   test.describe(`The computer in use ends its session while someone types, dark, at ${size.name}`, () => {
@@ -1960,7 +2117,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeFocused();
       await expect(card(page)).toHaveCount(0);
 
+      // The words aren't saved: it asks first, also with the computer gone, starting on the answer
+      // that keeps them, which goes back to where the person was.
+      await page.keyboard.press("Escape");
+      await expect(editor.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("Water the plants");
       await editor.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(editor.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await editor.getByRole("button", { name: "Discard" }).click();
       await expect(editor).toHaveCount(0);
       await expect(card(page)).toBeInViewport({ ratio: 1 });
       expect(await calls(page)).toEqual([]);
@@ -2447,7 +2613,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(sheet.getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(sheet.getByRole("alert")).toHaveCount(0);
     await expect(sheet.locator("#machine-remove-line")).toHaveText(
-      "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+      "Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
     );
     expect(await calls(page)).toHaveLength(1);
     await remove.click();

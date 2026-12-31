@@ -135,8 +135,15 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
     kind === "ready" || kind === "offered" || kind === "inspecting" || params.get("signed") === "1";
   // `place=hidden`: macOS runs this copy from its hidden place; `place=finder`: and only the person
   // can move it to Applications; `place=arrived`: the person did, while it was open.
+  // On Windows, all-users needs a new installer. registration-failed lets the person retry.
+  // download=registration-failed gives that same answer after a press in the update panel.
   const place = params.get("place");
+  let registrationFailed = place === "registration-failed";
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
+    if (place === "all-users")
+      return { kind: "unavailable-in-this-build", reason: "windows-all-users" };
+    if (registrationFailed && state.kind === "offered")
+      return { kind: "unavailable-in-this-build", reason: "windows-registration-failed" };
     if (place === "hidden" || place === "finder" || place === "arrived")
       return {
         kind: "unavailable-in-this-build",
@@ -237,6 +244,16 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       (state.kind === "failed" && state.stage === "check")
     )
       return rest;
+    // One Mac update with its installation tip and a short or long list of changes.
+    const count = params.get("whatsNew");
+    if ("version" in state && (count === "3" || count === "4" || count === "27")) {
+      const items = [
+        "If it says “Couldn't install”: quit Clawtrate, drag it to Applications and open it again",
+        ...FIXTURE_BETA_NOTES[0]!.items,
+        ...Array.from({ length: Number(count) - 3 }, (_, i) => `Another change ${i + 4}`),
+      ];
+      return { ...rest, whatsNew: { coming: [{ version: state.version, items }], running: null } };
+    }
     const [offered, skipped] = notes;
     const coming =
       "version" in state && state.version === offered!.version ? [offered!, skipped!] : [];
@@ -316,6 +333,11 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
     download: async (id) => {
       if (snapshot.pendingTrack) return reply("busy");
       if (snapshot.state.kind !== "offered" || snapshot.state.offerId !== id) return reply("stale");
+      if (!registrationFailed && params.get("download") === "registration-failed") {
+        registrationFailed = true;
+        publish({});
+        return reply("invalid");
+      }
       // `download=hold`: the transfer runs and its request stays unanswered, as a long one does.
       if (params.get("download") === "hold") {
         publish({ state: { ...states.downloading, version: snapshot.state.version } });

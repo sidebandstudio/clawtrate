@@ -559,14 +559,14 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     }
   });
 
-  it("says a missing key in the key's own words, with Make a new key in place of Try again", () => {
+  it("#5752: says a missing key in the key's own words, with Try again only for one that can't be read", () => {
     for (const why of ["gone", "unreadable"] as const) {
       const html = withTailscale({ kind: "no-key", answer: { kind: "no-key", why } });
       expect(html).toContain(
         `<p class="phone-stop" role="alert" data-testid="tailscale-problem">${keyLine({ kind: "no-key", why })}</p>`,
       );
       expect(button(html, "Make a new key")).toBeDefined();
-      expect(button(html, "Try again")).toBeUndefined();
+      expect(button(html, "Try again") !== undefined).toBe(why === "unreadable");
     }
   });
 

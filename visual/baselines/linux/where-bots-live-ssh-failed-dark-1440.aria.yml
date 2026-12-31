@@ -24,14 +24,15 @@
 - dialog "Clawtrate couldn't use your SSH setup.":
   - button "Back"
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
+  - paragraph: Your bots work on a computer you choose, with your own plan or free models.
   - heading "Where your bots live" [level=3]
   - list:
     - listitem:
       - heading "Clawtrate couldn't use your SSH setup." [level=2]
-      - paragraph:
-        - text: Check that
-        - code: ssh homelab
-        - text: works in Terminal, then press Try again.
+      - paragraph: Clawtrate tried homelab over SSH.
+      - button "Check name and user"
+      - button "Connect with a code"
       - button "Try again"
+      - paragraph: Clawtrate has to be running on that computer already.
+      - group: Other ways
 - status

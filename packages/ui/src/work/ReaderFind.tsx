@@ -15,7 +15,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
+import { focusNextFrame } from "../chat-focus.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { useOutline } from "./MarkdownOutline.tsx";
 import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
@@ -128,17 +131,17 @@ export function useReaderTools({
     setOpen(false);
     const back = opener.current;
     opener.current = null;
-    requestAnimationFrame(() => {
-      if (back?.isConnected) back.focus();
-      else (buttonRef.current ?? bodyRef.current)?.focus();
-    });
+    focusNextFrame(() => (back?.isConnected ? back : (buttonRef.current ?? bodyRef.current)));
   }, [bodyRef]);
 
   const onKeyDown = (event: KeyboardEvent): boolean => {
-    if (!scope || !isFindKey(event, isMac())) return false;
+    if (!scope || composing(event) || !isFindKey(event, isMac())) return false;
+    // Find belongs to this reader's outline too. Other menus keep the shortcut.
+    if (menuHasKeyboard() && !document.activeElement?.closest(".reader-outline-list")) return false;
     // The reader's own: the conversation's Find, which takes the key elsewhere, never sees it.
     event.preventDefault();
     event.stopPropagation();
+    outline.dismiss();
     start();
     return true;
   };
@@ -255,6 +258,7 @@ function ReaderFindBar({
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Found>({ ranges: [], more: false });
   const [current, setCurrent] = useState(0);
+  const [keepPlace, setKeepPlace] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
   const queryRef = useRef(query);
 
@@ -277,7 +281,10 @@ function ReaderFindBar({
     if (!body) return;
     let live = true;
     queueMicrotask(() => {
-      if (live && queryRef.current) search(queryRef.current);
+      if (!live || !queryRef.current) return;
+      // Back from Compare, mark the file again but keep its place through automatic redraws.
+      setKeepPlace(body.matches(".reader-body"));
+      search(queryRef.current);
     });
     const observer = new MutationObserver(() => search(queryRef.current));
     observer.observe(body, { childList: true, characterData: true, subtree: true });
@@ -286,6 +293,9 @@ function ReaderFindBar({
       observer.disconnect();
     };
   }, [bodyRef, search]);
+
+  // Switching views or toggling Wrap lines should show the current match again.
+  useLayoutEffect(() => setKeepPlace(false), [layout]);
 
   // Mark every match, the current one more strongly, and bring the current one into view.
   useLayoutEffect(() => {
@@ -299,13 +309,13 @@ function ReaderFindBar({
       if (match) registry.set(CURRENT_MARK, new HighlightClass(...marksOf(found, match)));
       else registry.delete(CURRENT_MARK);
     }
-    if (!match) return;
+    if (!match || keepPlace) return;
     // Clear of what is held at the top: the title row and this bar.
     const top = heldHeight(barRef.current);
     const chunk = undrawnChunk(match);
     bringIntoView(match, top);
     if (chunk) return againOnceDrawn(chunk, match, top);
-  }, [found, current, layout]);
+  }, [found, current, layout, keepPlace]);
 
   useEffect(
     () => () => {
@@ -317,7 +327,9 @@ function ReaderFindBar({
 
   const total = found.ranges.length;
   const step = (by: number) => {
-    if (total > 0) setCurrent((index) => (index + by + total) % total);
+    if (total === 0) return;
+    setKeepPlace(false);
+    setCurrent((index) => (index + by + total) % total);
   };
 
   return (
@@ -331,6 +343,7 @@ function ReaderFindBar({
       onQuery={(words) => {
         queryRef.current = words;
         setQuery(words);
+        setKeepPlace(false);
         setCurrent(0);
         search(words);
       }}
@@ -373,6 +386,7 @@ export function FindBar({
       role="search"
       data-testid="reader-find"
       onKeyDown={(event) => {
+        if (composing(event)) return;
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
@@ -387,7 +401,7 @@ export function FindBar({
           value={query}
           onChange={(event) => onQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (event.key !== "Enter" || composing(event)) return;
             event.preventDefault();
             onStep(event.shiftKey ? -1 : 1);
           }}

@@ -2,7 +2,13 @@
 // model, and a bot made through one of them, against a real engine in this process.
 import { realpathSync } from "node:fs";
 import type { AgentLook } from "@clawtrate/agents";
-import { initialState, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import {
+  enforceState,
+  initialState,
+  type CatalogModel,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import type { Shell, ShellAgent, ShellBot, ShellSubscription } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -13,7 +19,7 @@ import {
   engineState,
   firstBotModel,
 } from "../../ui/src/bots/words.ts";
-import { foldAccounts } from "../src/fold/accounts.ts";
+import { foldAccounts, machineCatalog } from "../src/fold/accounts.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
@@ -125,6 +131,56 @@ describe("accounts' words on the engine", () => {
     );
   });
 
+  it("#6461: only OpenCode's own pick names the model it starts on, whole in every list the app keeps", () => {
+    // As many as the engine lists, each with the longest id it takes: 100 characters, escaped.
+    const models = Array.from({ length: 50 }, (_, at) => ({
+      id: `${"\u0001".repeat(98)}${String(at).padStart(2, "0")}`,
+      name: `Model ${at}`,
+      isDefault: false,
+      efforts: [],
+      defaultEffort: null,
+      fast: false,
+    }));
+    const lists = { models, modelsListed: true, modelsAt: 1 };
+    const shell = shellOf(
+      [
+        subscription("opencode"),
+        subscription("opencode", {
+          ...lists,
+          id: "w1",
+          name: "Work",
+          isDefault: false,
+          home: "/w",
+          models: models.toReversed(),
+        }),
+        subscription("codex"),
+      ],
+      [agentRow("opencode", lists), agentRow("codex", lists)],
+    );
+    const there = machineCatalog([
+      { agent: "codex", models },
+      { agent: "opencode", models },
+    ] as Parameters<typeof machineCatalog>[0]);
+    const folded = foldAccounts(welcomedOn(MAC), shell, READ, 10);
+    const kept = enforceState({
+      ...folded,
+      workMachines: [{ id: "m1", name: "Den", connected: true, lastSeenAt: 1, models: there }],
+    });
+    expect(kept.accounts).toEqual(folded.accounts);
+    expect(kept.workMachines?.[0]?.models).toEqual(there);
+    const starts = (rows: readonly CatalogModel[] | undefined) =>
+      rows
+        ?.filter((row) => row.startingModelId !== undefined)
+        .map((row) => [row.provider, row.id, row.startingModelId]);
+    expect(starts(kept.accounts.models)).toEqual([["opencode", DEFAULT_MODEL, models[0]!.id]]);
+    expect(
+      starts(kept.accounts.accounts.find((each) => each.subscription === "w1")?.models),
+    ).toEqual([["opencode", DEFAULT_MODEL, models[49]!.id]]);
+    expect(starts(kept.workMachines?.[0]?.models)).toEqual([
+      ["opencode", DEFAULT_MODEL, models[0]!.id],
+    ]);
+  });
+
   it("names the computer as this Mac or this PC to its owner, by its name to a paired app, and as this computer when not told", () => {
     const where = (state: ClawtrateState) => state.connection.computer;
     expect(where(welcomedOn(MAC))).toBe("this Mac");
@@ -185,7 +241,7 @@ describe("accounts' words on the engine", () => {
       { state: "ready" },
     ] as const) {
       const now = seen(row, offered);
-      expect(waits(now)).toEqual([undefined, null]);
+      expect(waits(now)).toEqual(["freeModels" in row ? row.freeModels : undefined, null]);
       expect(firstBotModel(now.accounts, null)?.account.id).toBe("opencode:opencode");
     }
   });
@@ -237,6 +293,23 @@ describe("accounts' words on the engine", () => {
     expect(says(seen({ state: "ready" }, second))).toEqual([null, true]);
   });
 
+  it("OpenCode where its bots can't ask before changes yet says so to New bot, and can still be chosen", () => {
+    const seen = (more: Partial<ShellAgent>) => {
+      const shell = shellOf([subscription("opencode")], [agentRow("opencode", more)]);
+      return foldShell(foldAccounts(welcomedOn(MAC), shell, READ, 10), shell, READ);
+    };
+    const cant = seen({ state: "ready", asksNotYet: true });
+    expect(cant.engineAgents?.[0]).toMatchObject({ asksNotYet: true });
+    const [account] = cant.accounts.accounts;
+    expect(engineState(account!, "this PC")).toBeNull();
+    expect(cantAskLine(account!, "this PC", "Ada")).toBe(
+      "Asking before changes doesn't work with OpenCode on Windows yet. Choose another agent, or give Ada full access.",
+    );
+    const can = seen({ state: "ready" });
+    expect(can.engineAgents?.[0]).not.toHaveProperty("asksNotYet");
+    expect(cantAskLine(can.accounts.accounts[0]!, "this PC", "Ada")).toBeNull();
+  });
+
   it("#5658: an old OpenCode's row carries how it is updated, and where that stands", () => {
     const seen = (more: Partial<ShellAgent>) =>
       foldShell(
@@ -260,6 +333,15 @@ describe("accounts' words on the engine", () => {
     const theirs = ["updateCommand", "homebrewAhead", "updateTo", "updateFrom"];
     for (const none of ["canUpdate", "updateWaits", "updating", "updateBroke", ...theirs])
       expect(seen({})).not.toHaveProperty(none);
+  });
+
+  it("#6602: an install's step, its download's size and that it goes on reach the row only when the engine gives them", () => {
+    const seen = (more: Partial<ShellAgent>) =>
+      foldShell(welcomedOn(MAC), shellOf([subscription("codex")], [agentRow("codex", more)]), READ)
+        .engineAgents?.[0];
+    const steps = { installStep: "download", installSize: "187 MB", installSlow: true } as const;
+    expect(seen(steps)).toMatchObject(steps);
+    for (const none of Object.keys(steps)) expect(seen({})).not.toHaveProperty(none);
   });
 
   it("places a program on the computer only once a look has found it there", () => {

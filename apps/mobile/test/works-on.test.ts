@@ -310,6 +310,110 @@ describe("F-046: on iPhone, a bot's profile", () => {
     }
   });
 
+  it("#8362: on iPhone, Move names only skills in the bot's folder and given files it still has", async () => {
+    const state = stateWith();
+    const bot = state.bots[0]!;
+    const base = W.moveLead("Pip", "Spare laptop", "Garden Mac");
+    for (const [skills, files, sentence] of [
+      [true, true, " Its skills and the files you gave it stay where they are."],
+      [true, false, " Its skills stay where they are."],
+      [false, true, " The files you gave it stay where they are."],
+      [false, false, ""],
+    ] as const) {
+      send.mockResolvedValueOnce({
+        own: skills ? [{ name: "tides" }] : [],
+        agent: [{ name: "plan" }],
+      });
+      send.mockResolvedValueOnce({ files: [{ name: "trip.txt", missing: !files }] });
+      await draw(createElement(MoveSheet, { bot, to: "m-air", state, onClose: vi.fn() }));
+      expect(textOf(byId("move-bot-lead"))).toBe(base + sentence);
+    }
+  });
+
+  it("#7845: changing agents warns which chats go back to the bot's model before Move", async () => {
+    const bot = { ...stateWith().bots[0]!, ownModels: { chats: 1 } };
+    const state = stateWith({ bots: [bot] });
+    await draw(createElement(MoveSheet, { bot, to: "m-mini", state, onClose: vi.fn() }));
+    expect(found("move-bot-models")).toEqual([]);
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models").map(textOf)).toEqual([
+      "1 chat has its own model. It goes back to Pip's.",
+    ]);
+    expect(moves()).toEqual([]);
+    await act(async () => byId("move-bot-choice-codex").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models")).toEqual([]);
+  });
+
+  it("#7845: Runs on omits the model warning for a subscription the bot cannot use with Google", async () => {
+    const bot = {
+      ...stateWith().bots[0]!,
+      ownModels: { chats: 1 },
+      google: { choice: "Choose a model that works with Google." },
+    };
+    const state = stateWith({ bots: [bot] });
+    state.accounts.accounts[1]!.noGoogle = true;
+    await draw(createElement(MoveSheet, { bot, to: null, state, onClose: vi.fn() }));
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models")).toEqual([]);
+  });
+
+  it.each(["the agent", "all models", "one model"])(
+    "#7845: Works on checks Google access on the destination when it rules out %s",
+    async (blocked) => {
+      const why = "Choose a model that works with Google.";
+      const bot = {
+        ...stateWith().bots[0]!,
+        ownModels: { chats: 1 },
+        google: { choice: why, ...(blocked === "the agent" && { agents: { claude: why } }) },
+      };
+      const model = {
+        provider: "claude",
+        id: "small",
+        name: null,
+        available: true,
+        levels: [],
+        defaultLevel: null,
+      };
+      const machine = { ...MACHINES[0]! };
+      if (blocked !== "the agent") {
+        machine.models = [{ ...model, noGoogle: true }];
+        if (blocked === "one model") machine.models.push({ ...model, id: "large" });
+      }
+      const state = stateWith({ bots: [bot], workMachines: [machine] });
+      await draw(createElement(MoveSheet, { bot, to: machine.id, state, onClose: vi.fn() }));
+      expect(found("move-bot-models")).toHaveLength(blocked === "one model" ? 1 : 0);
+    },
+  );
+
+  it("#7845: Runs on counts chats with their own effort too", async () => {
+    const bot = { ...stateWith().bots[0]!, ownModels: { chats: 2, effort: true as const } };
+    const state = stateWith({ bots: [bot], workMachines: [] });
+    await draw(createElement(MoveSheet, { bot, to: null, state, onClose: vi.fn() }));
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models").map(textOf)).toEqual([
+      "2 chats have their own model or effort. They go back to Pip's.",
+    ]);
+    expect(changes()).toEqual([]);
+  });
+
+  it("#5920: on iPhone, Runs on says another subscription counts from the next message on, in existing chats too, and under the list what a new program reads", async () => {
+    const state = stateWith({ workMachines: [] });
+    await draw(
+      createElement(MoveSheet, { bot: state.bots[0]!, to: null, state, onClose: vi.fn() }),
+    );
+    const lead =
+      "Pip uses this from the next message on, also in the chats you already have. What's running now finishes where it started.";
+    expect(textOf(byId("move-bot-lead"))).toBe(lead);
+    expect(found("move-bot-reads")).toEqual([]);
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    expect(found("move-bot-models")).toEqual([]);
+    // Under the list, so the list stays put under the finger.
+    expect(textOf(byId("move-bot-lead"))).toBe(lead);
+    expect(textOf(byId("move-bot-reads"))).toBe(
+      "Claude Code then reads the earlier messages of a chat you continue.",
+    );
+  });
+
   it("#2535: on iPhone, a bot already set to work on another computer keeps Works on where the engine says nothing, with only that computer and the way back here", async () => {
     const { botsElsewhere: _yes, ...silent } = stateWith({
       bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],

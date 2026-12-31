@@ -20,9 +20,14 @@ export interface WindowsProgram {
 export interface WindowsPrograms {
   /**
    * The program a session of `agent` with the environment `env` starts, and the environment it
-   * starts it with; undefined when there is none, or for another kind.
+   * starts it with; undefined when there is none, or for another kind. It may stop looking, and
+   * reject, once `signal` aborts.
    */
-  find(agent: BotAgent, env: Readonly<Record<string, string>>): Promise<WindowsProgram | undefined>;
+  find(
+    agent: BotAgent,
+    env: Readonly<Record<string, string>>,
+    signal?: AbortSignal,
+  ): Promise<WindowsProgram | undefined>;
   /**
    * The file's real path, as the file system gives it, read off the engine's own thread; it
    * rejects when there is none.
@@ -31,13 +36,13 @@ export interface WindowsPrograms {
 }
 
 export const THIS_WINDOWS: WindowsPrograms = {
-  find: async (agent, env) => {
+  find: async (agent, env, signal) => {
     if (agent === "claude") {
       const path = await findClaude(env).catch(() => undefined);
       return path === undefined ? undefined : { path, env: { ...env } };
     }
     if (agent !== "codex") return undefined;
-    const codex = await findCodexProgram(env);
+    const codex = await findCodexProgram(env, undefined, undefined, signal);
     return codex === undefined
       ? undefined
       : { path: codex.path, env: codexStartEnv(codex, env, undefined) };
@@ -59,8 +64,9 @@ export async function windowsSignInProgram(
   agent: BotAgent,
   env: Readonly<Record<string, string>>,
   programs: WindowsPrograms,
+  signal?: AbortSignal,
 ): Promise<WindowsProgram | undefined> {
-  const found = await programs.find(agent, env).catch(() => undefined);
+  const found = await programs.find(agent, env, signal).catch(() => undefined);
   if (found === undefined || !ROOTED.test(found.path) || !isExe(found.path)) return undefined;
   try {
     return isExe(await programs.realpath(found.path)) ? found : undefined;

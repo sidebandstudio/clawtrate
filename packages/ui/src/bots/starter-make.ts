@@ -1,6 +1,7 @@
 import {
   STARTER_BOTS,
   type GatewayStamp,
+  type ReviewedStart,
   type StarterBot,
   type StarterBotId,
 } from "@clawtrate/core";
@@ -24,9 +25,15 @@ export type StarterUse = {
   provider: string;
   model: string;
   effort: string | null;
+  /** Whether they ask before changes, as the first bot was made. Left out, the engine's own: ask. */
+  permissions?: "full" | "ask";
+  /** All of it as the first bot's press showed it, which the engine holds each of them to. */
+  reviewed?: ReviewedStart | undefined;
   stamp: GatewayStamp;
 };
 
 export function starterCommand(starter: StarterBot, use: StarterUse, avatar: string | null) {
-  return { type: "createBot" as const, name: starter.name, job: starter.job, avatar, ...use };
+  const { reviewed, ...on } = use;
+  const bot = { type: "createBot" as const, name: starter.name, job: starter.job, avatar, ...on };
+  return reviewed === undefined ? bot : { ...bot, reviewed };
 }

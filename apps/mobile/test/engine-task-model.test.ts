@@ -35,7 +35,7 @@ const LISTED = [
 
 /** A task of a bot on an engine whose agent lists `LISTED`, and the phone's session on it. */
 async function opened() {
-  const { address } = await engine([], {
+  const { address, clock } = await engine([], {
     look: async () => ({ found: true, signedIn: true, models: LISTED }),
   });
   const me = await peer(address);
@@ -48,7 +48,7 @@ async function opened() {
     (state) => state.accounts.models.some((each) => each.id === "loam") && row(),
   );
   const target = { key, botId, sessionId: row()!.sessionId };
-  return { me, session, row: () => row()!, target };
+  return { me, session, row: () => row()!, target, clock };
 }
 
 const sent = (me: Peer) =>
@@ -93,6 +93,43 @@ describe("F-045 on the engine: the phone changes one chat's settings", () => {
       { taskId: target.key, effort: "high" },
       { taskId: target.key, model: null, effort: null },
     ]);
+  });
+
+  it("#1383: a change is told with the engine's time, as the messages around it, whatever this device's clock says", async () => {
+    const { me, session, target, clock } = await opened();
+    const save = (thinkingLevel: string) =>
+      session.apply({
+        type: "setTaskModel",
+        task: target,
+        stamp: stamp(me.client),
+        patch: { thinkingLevel },
+      });
+    expect((await save("low")).at).toBe(clock.now());
+    clock.step(60_000);
+    expect((await save("high")).at).toBe(clock.now());
+  });
+
+  it("#1383: a change the engine took counts as made when the connection is lost before the chat shows it", async () => {
+    const { me, session, target, clock } = await opened();
+    const answered = Promise.withResolvers<void>();
+    me.hold.when = (frame) => {
+      if (frame.t === "result") answered.resolve();
+      return String(frame.t).startsWith("shell");
+    };
+    const save = session.apply({
+      type: "setTaskModel",
+      task: target,
+      stamp: stamp(me.client),
+      patch: { model: "codex/clay" },
+    });
+    await answered.promise;
+    // The answer itself is handed over a turn of the event loop later.
+    for (let i = 0; i < 3; i += 1) await new Promise((done) => setImmediate(done));
+    me.client.stop();
+    await expect(save).resolves.toMatchObject({
+      at: clock.now(),
+      patch: { model: "codex/clay" },
+    });
   });
 
   it("requires the engine the chat was opened on, and sends nothing for another", async () => {

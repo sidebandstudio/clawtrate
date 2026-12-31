@@ -9,7 +9,13 @@ import { nextRun } from "../checkins/schedule.ts";
 import { readMeta, USAGE_COUNTED_FROM } from "../schema.ts";
 import type { Reader, StoredEvent } from "../types.ts";
 import type { RunUsed } from "./usage.ts";
-import type { UsageBucketRow, UsageBuckets, UsageRange } from "../wire/frames.ts";
+import {
+  MAX_ANSWER_BYTES,
+  MAX_NAME_CHARS,
+  type UsageBucketRow,
+  type UsageBuckets,
+  type UsageRange,
+} from "../wire/frames.ts";
 
 /** The most rows one answer has: the newest whole buckets are kept, and `cut` says where they start. */
 export const USAGE_ROWS_MAX = 10_000;
@@ -90,8 +96,21 @@ export function bucketStarts(range: UsageRange, timeZone: string, now: number): 
   if (every === "hour") {
     return Array.from({ length: count + 1 }, (_, index) => current + (index - count + 1) * HOUR);
   }
+  const clock = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    timeStyle: "medium",
+    hourCycle: "h23",
+  });
   const starts = [current];
-  while (starts.length < count) starts.unshift(atOrBefore(starts[0]! - 1));
+  while (starts.length < count) {
+    const end = starts[0]!;
+    const previous = end - 24 * HOUR;
+    // A midnight can occur twice. Check the start of the same 26-hour search window too,
+    // leaving shifted or repeated midnights to the scheduler.
+    const ordinary =
+      clock.format(previous) === "00:00:00" && clock.format(end - 26 * HOUR) === "22:00:00";
+    starts.unshift(ordinary ? previous : atOrBefore(end - 1));
+  }
   return [...starts, next(current)];
 }
 
@@ -102,6 +121,7 @@ export const BUCKETS = `WITH buckets (bucket, start, end) AS (
   )
   SELECT buckets.bucket AS bucket, bot_id, agent, subscription_id, subscription_name, model,
     COUNT(*) AS runs, SUM(reported) AS counted,
+    COUNT(CASE WHEN reported = 1 AND tokens_read IS NULL THEN 1 END) AS cost_only,
     SUM(part) AS partly, COALESCE(SUM(tokens_read), 0) AS read,
     COALESCE(SUM(tokens_reread), 0) AS reread, COALESCE(SUM(tokens_written), 0) AS written,
     COUNT(CASE WHEN cost_unit = 'USD' THEN 1 END) AS costed, SUM(CASE WHEN cost_unit = 'USD'
@@ -111,6 +131,7 @@ export const BUCKETS = `WITH buckets (bucket, start, end) AS (
     COALESCE(SUM(CASE WHEN cost_unit = 'USD' THEN tokens_written END), 0) AS costed_written
   FROM buckets JOIN run_use ON run_use.ended_at >= buckets.start
     AND run_use.ended_at < buckets.end
+  WHERE :kinds IS NULL OR run_use.agent IN (SELECT value FROM json_each(:kinds))
   GROUP BY 1, 2, 3, 4, 5, 6
   ORDER BY 1 DESC, 2, 3, 4, 5, 6
   LIMIT :limit`;
@@ -139,6 +160,7 @@ const bucketRow = (row: Row): UsageBucketRow => ({
   model: row.model == null ? null : String(row.model),
   runs: Number(row.runs),
   counted: Number(row.counted),
+  ...(Number(row.cost_only) > 0 && { costOnly: Number(row.cost_only) }),
   partly: Number(row.partly),
   unreported: Number(row.runs) - Number(row.counted),
   tokens: { read: Number(row.read), reread: Number(row.reread), written: Number(row.written) },
@@ -163,6 +185,11 @@ const everRan = (db: DatabaseSync): boolean =>
     (sql) => db.prepare(sql).get() !== undefined,
   );
 
+// The reader doesn't see the request id. Each UTF-16 unit can take six bytes in JSON.
+const longestId = "\u0000".repeat(MAX_NAME_CHARS);
+const answerBytes = (value: UsageBuckets) =>
+  Buffer.byteLength(JSON.stringify({ t: "answer", id: longestId, ok: true, value }));
+
 export const USE_READERS: Record<string, Reader> = {
   /**
    * What runs used in each hour of the last 24, or each day of the last 7, 30 or 90, in `zone`:
@@ -174,22 +201,45 @@ export const USE_READERS: Record<string, Reader> = {
     if (!isRange(range) || !usableZone(zone) || typeof now !== "number" || !Number.isFinite(now))
       return { refused: "Bad read." };
     const starts = bucketStarts(range, zone, now);
-    const rows = db
-      .prepare(BUCKETS)
-      .all({ starts: JSON.stringify(starts), limit: USAGE_ROWS_MAX + 1 })
-      .map(bucketRow);
-    // Past the limit, the oldest bucket read isn't whole: it and every older one are left out.
-    const partial = rows.length > USAGE_ROWS_MAX ? rows[USAGE_ROWS_MAX]!.bucket : undefined;
     const from = Number(readMeta(db, USAGE_COUNTED_FROM));
     const value: UsageBuckets = {
       range,
       zone,
       starts,
       countedFrom: Number.isFinite(from) ? from : null,
-      ran: rows.length > 0 || everRan(db),
-      rows: partial === undefined ? rows : rows.filter((row) => row.bucket > partial),
-      ...(partial !== undefined && { cut: starts[partial + 1]! }),
+      ran: true,
+      rows: [],
     };
+    const { rows } = value;
+    const room = MAX_ANSWER_BYTES - answerBytes(value);
+    let bytes = 0;
+    let keep = 0;
+    let cut = starts.at(-1)!;
+    const groups = db.prepare(BUCKETS).iterate({
+      starts: JSON.stringify(starts),
+      // Only the server supplies a Set. Direct reads include every kind.
+      kinds: payload.kinds instanceof Set ? JSON.stringify([...payload.kinds]) : null,
+      limit: USAGE_ROWS_MAX + 1,
+    });
+    for (const group of groups) {
+      const row = bucketRow(group);
+      if (row.bucket !== rows.at(-1)?.bucket) {
+        // If this bucket has to go, the answer must also have room to say where it was cut.
+        const boundary = starts[row.bucket + 1]!;
+        if (bytes + answerBytes({ ...value, rows: [], cut: boundary }) <= MAX_ANSWER_BYTES) {
+          keep = rows.length;
+          cut = boundary;
+        }
+      }
+      bytes += Buffer.byteLength(JSON.stringify(row)) + (rows.length ? 1 : 0);
+      if (rows.length === USAGE_ROWS_MAX || bytes > room) {
+        rows.length = keep;
+        value.cut = cut;
+        return { value };
+      }
+      rows.push(row);
+    }
+    if (!rows.length) value.ran = everRan(db);
     return { value };
   },
 };

@@ -34,7 +34,7 @@ const on = (device: string | undefined) => `Clawtrate on ${at(device)}`;
 const elsewhere = (device: string | undefined) =>
   `The person can change it in Settings on ${at(device)}, or ask in a new chat with you.`;
 
-/** Where the person has updates download and install by themselves. */
+/** Where the person has updates download and install by themselves: only a Mac's app does that. */
 const installs =
   "installs by itself once that Mac is idle. The person can also restart sooner in " +
   `${APP_UPDATES_PLACE} there.`;
@@ -117,11 +117,12 @@ export const APP_SETTINGS_TOOL_WORDS = {
     " Nothing tells you when it is ready.",
   downloading: (version: string | undefined, device: string | undefined) =>
     `Clawtrate ${version} is being downloaded on ${at(device)} already.`,
+  // A manual download may already be with the installer, even when the handoff is unconfirmed.
   ready: (version: string | undefined, device: string | undefined, byItself = false) =>
-    `Clawtrate ${version} is ready on ${at(device)}. ` +
-    (byItself
-      ? `It ${installs}`
-      : `Only the person can restart to update: the button is in ${APP_UPDATES_PLACE} there.`),
+    byItself
+      ? `Clawtrate ${version} is ready on ${at(device)}. It ${installs}`
+      : `Clawtrate ${version} was downloaded on ${at(device)}. ` +
+        `The person can check ${APP_UPDATES_PLACE} there and restart if offered.`,
   updateFailed: (device: string | undefined) =>
     `That didn't work on ${at(device)}. ${APP_UPDATES_PLACE} there says why.`,
   updateBusy: (device: string | undefined) =>
@@ -157,7 +158,8 @@ export const SPEECH_KEY_WORDS = {
 export const NO_SPEECH_KEY_WORDS = {
   late: NO_KEY_YET,
   cant: "Clawtrate can't use a speech service on this computer.",
-  phone: "That key is kept on your Mac. Ask again in Clawtrate there.",
+  /** To a person on an iPhone. No other system's app has a speech service (`macSpeech`), so Mac. */
+  phone: "Clawtrate keeps that key only on a Mac. Ask again in Clawtrate there.",
 } as const;
 const showMicrophone = (where: string) =>
   `To get the Dictate button beside Send, turn on Show microphone ${where}.`;

@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent, OpenSessionInput } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
-import { RETIRED_EXIT_MS } from "../../src/acp/session.ts";
+import { CANCEL_WAIT_MS, CLOSED_EXIT_MS, RETIRED_EXIT_MS } from "../../src/acp/session.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
 import { CONFIG, flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
@@ -808,5 +808,81 @@ describe("a retired program behind the real transport", () => {
       expect(ended).toMatchObject({ outcome: "finished" });
       expect(agents.map(prompts)).toEqual([0, 1]);
     }
+  });
+});
+
+describe("#3024: a closed session's program", () => {
+  /** Closes `session` twice, and counts the closes that are done. */
+  const closing = (session: { close(): Promise<void> }) => {
+    const done = { count: 0 };
+    const both = [session.close(), session.close()].map((close) => close.then(() => done.count++));
+    return { done, both: Promise.all(both) };
+  };
+  const lingers = (agent: ScriptedAcp) => (agent.exitsOnStop = false);
+
+  it("#3024: is waited for by every close, though the session's end is said at once", async () => {
+    const { session, heard, agents } = await restartable({}, lingers);
+    const { done, both } = closing(session);
+    expect(sessionEvents(heard)).toEqual(["ready", "closed"]);
+    await flush();
+    expect([agents[0]!.stops, done.count]).toEqual([1, 0]);
+    agents[0]!.exit({ status: "cancelled" });
+    await both;
+    expect(done.count).toBe(2);
+  });
+
+  it("#3024: that never ends holds a close no longer than its limit", async () => {
+    const { session, clock } = await restartable({}, lingers);
+    const { done, both } = closing(session);
+    await flush();
+    expect(done.count).toBe(0);
+    clock.pass(CLOSED_EXIT_MS);
+    await both;
+  });
+
+  it("#3024: is waited for after a Stop it never answered", async () => {
+    const { session, heard, agents, clock } = await restartable({}, (agent) => {
+      lingers(agent);
+      agent.on("session/prompt", undefined);
+    });
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next("session/prompt");
+    const stopping = session.interruptTurn();
+    clock.pass(CANCEL_WAIT_MS);
+    await stopping;
+    expect(heard.of("turn_ended")).toMatchObject([{ outcome: "stopped" }]);
+    const { done, both } = closing(session);
+    await flush();
+    expect([agents[0]!.stops, done.count]).toEqual([1, 0]);
+    agents[0]!.exit({ status: "cancelled" });
+    await both;
+  });
+
+  it("#3024: that replaced a retired one and couldn't open is waited for too", async () => {
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) return agent.on(SET, undefined);
+        lingers(agent);
+        agent.on("session/load", (call) => call.fail(-32603, "no"));
+      },
+    );
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await vi.waitFor(() => expect(sessionEvents(heard).at(-1)).toBe("closed retired"));
+    const { done, both } = closing(session);
+    await flush();
+    expect([agents[1]!.stops, done.count]).toEqual([1, 0]);
+    agents[1]!.exit({ status: "cancelled" });
+    await both;
+  });
+
+  it("#3024: that ended by itself is waited for no more", async () => {
+    const { session, agents } = await restartable();
+    agents[0]!.exit({ status: "error", error: "spawn ENOENT" });
+    await session.close();
+    expect(agents[0]!.stops).toBe(0);
   });
 });

@@ -526,7 +526,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ["Don’t send", "Space", record("answered", "declined", { optionId: "decline" })],
       ] as const) {
         const card = await show(page, record("open", "waiting"), OWNER, "dark");
-        await card.getByRole("button", { name: button, exact: true }).focus();
+        const decision = card.getByRole("button", { name: button, exact: true });
+        await expect(decision).toBeEnabled();
+        await decision.focus();
         await page.keyboard.press(key);
         await expect.poll(pressed).toBe(1);
         await fold(page, ended, OWNER);

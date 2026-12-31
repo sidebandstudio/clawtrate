@@ -199,7 +199,9 @@ export async function copyOf(
       const folders =
         typeof installed === "string"
           ? [dirname(file)]
-          : [join(home, installed.versions), dirname(join(home, installed.link))];
+          : spec.program === "codex"
+            ? [dirname(join(home, installed.link))]
+            : [join(home, installed.versions), dirname(join(home, installed.link))];
       for (const folder of folders) await access(folder, constants.W_OK);
       if (own === undefined) return "script" as const;
       const settings = Object.fromEntries(
@@ -233,11 +235,19 @@ const onlyTo = ({ version, from }: UpdateSpec): Pick<Copy, "updateTo" | "updateF
 async function fromScript(
   program: string,
   file: string,
-  { installed }: UpdateSpec,
+  { installed, program: kind }: UpdateSpec,
   home: string,
 ): Promise<boolean> {
   if (typeof installed === "string") return file === join(await realpath(home), installed);
   const { versions, link } = installed;
+  // Recognize the standalone executable by its resolved path. Never probe the Codex home.
+  if (kind === "codex") {
+    const root = await realpath(home);
+    return (
+      file.startsWith(join(root, versions) + "/") &&
+      (await realpath(dirname(program))) === join(root, dirname(link))
+    );
+  }
   const [folder, links] = await Promise.all(
     [versions, dirname(link)].map((each) => realpath(join(home, each)).catch(() => undefined)),
   );

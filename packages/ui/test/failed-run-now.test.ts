@@ -36,7 +36,7 @@ const routine = {
 const connection = {
   ...initialState.connection,
   ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
-  ...{ canOperate: true, canManage: true, gatewayId: "engine-a" },
+  ...{ canOperate: true, canManage: true, gatewayId: "engine-a", retryTargets: true },
 };
 const failed: Run = {
   ...newRun("run-1", { state: "running", origin: "local", bound: true }, 11),
@@ -68,10 +68,16 @@ async function drawn(
   const state = {
     ...initialState,
     connection,
+    workMachines: [],
     bots: [bot],
+    accounts: {
+      ...initialState.accounts,
+      // Keep the ordinary failure card here. Codex and Claude have their own Set up card.
+      bindings: [{ botId: bot.id, provider: "opencode", account: "opencode:opencode" }],
+    },
     routines: { ...initialState.routines, routines: held, listedOn: 4 },
     transcripts: { "chat-1": transcript },
-  } as ClawtrateState;
+  } as unknown as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const bridge = {
     info: { kind: "desktop", version: "0.1.0" },
@@ -209,12 +215,13 @@ describe("Try again beside a message no person wrote", () => {
     }
   });
 
-  it("#5682: putting its card away asks the engine for nothing, as its message stays", async () => {
-    const own = await drawn([], true, neverRan);
-    await own.dismiss();
-    expect(own.sent).toMatchObject([{ type: "dismissNotRun", runId: "run-1" }]);
-    const card = await drawn([], { sender: "bot" }, neverRan);
-    await card.dismiss();
-    expect(card.sent).toEqual([]);
+  it("#5899: closing its card asks the engine for nothing, whoever wrote the message", async () => {
+    for (const asked of [true, { sender: "bot" }]) {
+      const card = await drawn([], asked, neverRan);
+      await card.dismiss();
+      expect(card.sent).toEqual([]);
+      // The one line left in its place, which opens it again.
+      expect(card.names()).toHaveLength(1);
+    }
   });
 });

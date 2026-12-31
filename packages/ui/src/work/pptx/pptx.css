@@ -115,6 +115,7 @@
 }
 
 .pptx-body[data-across] {
+  container-type: size;
   flex-direction: column;
 }
 
@@ -185,11 +186,37 @@
 
 .pptx-thumb-box {
   display: block;
+  width: 100%;
+  aspect-ratio: var(--pptx-aspect);
   overflow: hidden;
   border-radius: 3px;
   background: var(--bg-bubble);
   box-shadow: 0 0 0 1px var(--border);
   pointer-events: none;
+}
+
+/* Leave half the reader for slides, allowing for the number and padding.
+   Only the picture shrinks, so buttons stay a full step apart. */
+.pptx-strip[data-across] .pptx-thumb-box {
+  max-width: calc((50cqh - 40px) * var(--pptx-aspect));
+}
+
+/* When a 32px preview and its number no longer fit, put them side by side.
+   Keep enough padding for the focus ring. */
+@container (height < 144px) {
+  .pptx-strip[data-across] .pptx-strip-slides {
+    padding-block: 5px;
+  }
+
+  .pptx-strip[data-across] .pptx-thumb {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .pptx-strip[data-across] .pptx-thumb-box {
+    max-width: calc(min(32px, 50cqh - 12px) * var(--pptx-aspect));
+  }
 }
 
 .pptx-thumb-box .pptx-card {

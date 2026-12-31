@@ -68,6 +68,7 @@
       - button "Reply in a thread to your message"
       - button "More for your message"
     - group: Messaged Marlow Replied
+    - button "Open this message in Marlow's task": Open in Marlow
     - group "Otto":
       - paragraph: I asked Marlow.
     - toolbar "Actions for Otto's message":
@@ -76,6 +77,7 @@
       - button "More for Otto's message"
     - group:
       - text: Message from Marlow · The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB. Completed
+      - button "Open this message in Marlow's task": Open in Marlow
       - list:
         - listitem:
           - text: Marlow sent
@@ -84,7 +86,6 @@
         - listitem:
           - text: Otto
           - paragraph: This run has finished.
-      - button "Open this message in Marlow's task": Open in Marlow
     - group "Otto":
       - paragraph: "The data disk is the tight one: 18 GB left for a 25 GB backup."
     - toolbar "Actions for Otto's message":
@@ -95,5 +96,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto: The data disk is the tight one: 18 GB left for a 25 GB backup."
+  - status: "Otto: I asked Marlow. Otto: The data disk is the tight one: 18 GB left for a 25 GB backup."
 - status

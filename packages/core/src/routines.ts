@@ -44,7 +44,7 @@ export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
 /** Where a brief goes: always its bot's chat, the routine's task; with `phone`, a notification too. */
 export type BriefDelivery = { chat: true; phone: boolean };
 /**
- * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, the engine wasn't running when it
+ * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, nothing ran it when it
  * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
  * `no-subscription`, its bot has no subscription chosen on this machine; `away`, the machine its
  * bot works on wasn't connected; `run-limit`, its bot had used its runs for the day;
@@ -62,6 +62,13 @@ export const ROUTINE_SKIPS = [
   "plan-out",
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
+/**
+ * What a run on the engine that hasn't begun waits for: `work`, its chat's earlier work to end;
+ * `answer` and `approval`, what that work asks the person for; `place`, one of the chats that work
+ * at once; `start`, only to be started.
+ */
+export const RUN_WAITS = ["work", "answer", "approval", "place", "start"] as const;
+export type RunWait = (typeof RUN_WAITS)[number];
 /**
  * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine
  * could not start it (its bot wasn't ready, its agent can't run here), its reason the engine's own
@@ -84,6 +91,41 @@ export const ROUTINE_FAILURES = [
 ] as const;
 export type RoutineFailure = (typeof ROUTINE_FAILURES)[number];
 
+/** Files one routine keeps, at most (the engine's `MAX_MESSAGE_FILES`). */
+export const MAX_ROUTINE_FILES = 10;
+
+/** A file an engine's routine keeps and gives to each of its runs, by the id of those exact bytes. */
+export type RoutineFile = {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  /** Its bytes are gone: the routine doesn't run until it is chosen again or removed. */
+  lost?: true;
+  /** The file it was copied from, as the save named it. */
+  from?: string;
+};
+
+/** A file of a chat a routine could be given. */
+export type RoutineChatFile = Omit<RoutineFile, "lost" | "from"> & {
+  /** When it came into the chat. */
+  at: number;
+  by: "person" | "bot";
+};
+
+/**
+ * The files of a chat an instruction names: `uses`, each the only one of its name, and `choose`, the
+ * files of one name that differ, which only the person can tell apart. `more` counts what is past the
+ * most the engine lists: names, and older files of one name. `held`: those of these files and the ones
+ * asked about that the bot can't run with on what it runs on now, and `why`, in the engine's words.
+ */
+export type RoutineFilesNamed = {
+  uses: RoutineChatFile[];
+  choose: { name: string; files: RoutineChatFile[]; more?: number }[];
+  more?: number;
+  held?: { why: string; files: string[] };
+};
+
 export type RoutineSchedule = {
   kind: "cron" | "every" | "at" | "other";
   /** `cron`: the expression as written. */
@@ -104,6 +146,12 @@ export type RoutineSchedule = {
   /** `other`: the gateway's kind (`on-exit`, `stream`, …). */
   name: string | null;
 };
+
+export const isRoutineRunGuard = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+
+/** Only an explicit review can return a guard. It never belongs to a listed routine. */
+export type RoutineDetail = Routine & { runGuard?: string };
 
 export type Routine = {
   /** Last change recorded by the engine, for Undo. */
@@ -128,8 +176,13 @@ export type Routine = {
   delivery: "none" | "announce" | "webhook" | "other";
   deliveryChannel: string | null;
   nextRunAt: number | null;
+  skipAt?: number;
+  skipAction?: "skip" | "undo";
   lastRunAt: number | null;
-  /** When the last run ended: its start plus its duration, when the gateway gives both. */
+  /**
+   * When the last run ended: its start plus its duration, when the gateway gives both. On the
+   * engine, when the turn it started ended; absent where the engine doesn't say.
+   */
   lastEndedAt?: number | null;
   lastStatus: "ok" | "error" | "skipped" | null;
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
@@ -149,19 +202,40 @@ export type Routine = {
   lastError: string | null;
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
-   * `lastStatus: "error"` with the engine's sentence.
+   * `lastStatus: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
    */
-  lastTurn?: "running" | "done" | "stopped";
+  lastTurn?: "running" | "done" | "no-brief" | "stopped";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
-  /** The task of the turn waiting for an answer, even across later skipped runs. */
+  /** On the engine, while that turn hasn't begun: what it waits for, and its chat's title. */
+  waitsOn?: RunWait;
+  waitsIn?: string;
+  /** With them, when it was due, for one the schedule started; and that turn's id. */
+  waitsDue?: number;
+  waitsTurn?: string;
+  /**
+   * On the engine, how many starts and ends the turns of its runs still have ahead; none when no run
+   * is under way. Another number means one of them began or ended, not only its last.
+   */
+  runsToCome?: number;
+  /** The chat waiting for an answer, including a helper's, even across later skipped runs. */
   waitingSessionKey?: string;
+  /** The chat belongs to a helper. Never open it as the routine's own bot. */
+  waitingOnHelper?: true;
   /** On the engine: its own bot made it, with its tool. */
   madeBy?: "bot";
-  /** On the engine: paused because it came over with its bot, until the person turns it on. */
-  pausedReason?: "imported";
+  /**
+   * On the engine, why it is paused, where that isn't the person's own pause. `imported`: it came
+   * over with its bot, until the person turns it on. Read only: `team`, the bot team or the chat it
+   * was made for changed; `team-lost`, that chat is gone or couldn't be confirmed.
+   */
+  pausedReason?: "imported" | "team" | "team-lost";
+  /** The person paused it and the engine still needs to check the original team. */
+  unconfirmedTeam?: true;
   /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */
   importedFrom?: "openclaw" | "hermes";
+  /** On the engine: it came with its bot from another computer. */
+  movedHere?: true;
   /**
    * On an engine that keeps briefs: `brief`, a routine whose runs write the person a brief in its
    * bot's chat. Absent on every other routine, as are `reads` and `deliver`.
@@ -171,6 +245,8 @@ export type Routine = {
   reads?: BriefRead[];
   /** A brief's: where it goes. */
   deliver?: BriefDelivery;
+  /** On an engine that keeps them: the files each run is given; absent for none. */
+  files?: RoutineFile[];
   /**
    * On an engine several people share, its words are another person's: they can't be changed here,
    * nor the routine run now.
@@ -223,9 +299,13 @@ export const initialRoutinesState: RoutinesState = {
 };
 
 export type RoutineRun = {
+  /** The local subscription the engine says could not sign in. */
+  signIn?: string;
   jobId: string;
   runId: string | null;
   runAt: number;
+  /** On the engine: when it was due, which a run decided late (`runAt`) can be a day before. */
+  dueAt?: number;
   status: "ok" | "error" | "skipped" | "other";
   /** On the engine, for a skipped run: why. */
   skip?: RoutineSkip;
@@ -242,16 +322,25 @@ export type RoutineRun = {
   totalTokens: number | null;
   /** The session the gateway used for this run, when it reports one. */
   sessionKey: string | null;
-  /** Started with `cron.run` (Run now and the like), told by the id the gateway gave it: `isManualRunId`. */
+  /** Run now started it, or tried to: the engine says so, or the id a gateway gave it (`isManualRunId`). */
   manual: boolean;
   /**
    * On the engine: how the turn this run started went, while that turn is kept. A failed one is
-   * `status: "error"` with the engine's sentence.
+   * `status: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
    */
-  turn?: "running" | "done" | "stopped";
+  turn?: "running" | "done" | "no-brief" | "stopped";
   waiting?: true;
+  /** The helper's chat when it holds the decision. The run's own conversation stays in sessionKey. */
+  waitingSessionKey?: string;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
+  /** On the engine, while that turn hasn't begun: what it waits for, and its chat's title. */
+  waitsOn?: RunWait;
+  waitsIn?: string;
+  /** With them, when it was due, for one the schedule started. */
+  waitsDue?: number;
+  /** On the engine, that turn's id, which its run in the task goes by. */
+  turnId?: string;
 };
 
 const CRON_REQUEST_RUN_ID =
@@ -290,7 +379,7 @@ export type RunConversation =
        * On the engine: the run has ended, its reply is here in full and its chat holds nothing
        * newer. Whoever is shown it has read that chat.
        */
-      readsChat?: true;
+      readThrough?: number;
       omitted: number;
     }
   | { status: "none"; reason: "no-session" | "not-kept" | "too-long"; error: string | null };
@@ -307,8 +396,11 @@ export type RoutineHistoryRun = RoutineRun & { name: string; botId: string };
 /** Every routine's runs, or one bot's, newest first, and where the next older page starts. */
 export type RoutineHistory = { runs: RoutineHistoryRun[]; nextOffset: number | null };
 
-/** The calendar's recorded runs for its dates, and whether older ones in them were left unread. */
-export type CalendarRuns = { runs: RoutineRun[]; partial: boolean };
+/**
+ * The calendar's recorded runs for its dates, and whether some in them were left unread. `ids` are
+ * the routines whose runs were read, which the screen holds against those it shows.
+ */
+export type CalendarRuns = { runs: RoutineRun[]; partial: boolean; ids: string[] };
 
 const str = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
@@ -582,6 +674,11 @@ export type RoutineFields = {
   schedule: RoutineSchedule;
   target: Routine["target"];
   delivery: Routine["delivery"];
+  /**
+   * The files it keeps, in order; absent for none. In an edit, absent leaves the ones it has, as from
+   * an editor that doesn't show them.
+   */
+  files?: RoutineFile[];
 };
 
 export type NewRoutine = RoutineFields & { botId: string };
@@ -621,7 +718,12 @@ export type ProposalPress = {
 export type BriefRoutineEdit = Partial<
   Pick<NewBriefRoutine, "name" | "text" | "schedule" | "reads" | "deliver">
 >;
-export type RoutineRevision = RoutineFields & { updatedAt: number | null };
+/**
+ * What an edit is held to. `change`: the version shown (`Routine.change`). On an engine that keeps
+ * guards, a write goes only while it is still the routine's last change; never filled in with a
+ * newer one.
+ */
+export type RoutineRevision = RoutineFields & { updatedAt: number | null; change?: string };
 
 /** How a write ended. Only `saved` says the gateway shows the change. */
 export type RoutineWrite =
@@ -638,7 +740,10 @@ export type RoutineWrite =
   | { status: "refused"; error: string }
   /** Sent, with no answer that settles it: it may or may not have landed. */
   | { status: "unknown"; error: string }
-  /** It was changed elsewhere since the editor opened; nothing was written. */
+  /**
+   * It was changed elsewhere since the editor opened: nothing was written, or, where `current` is
+   * newer than this write, it changed again after it.
+   */
   | { status: "conflict"; current: Routine }
   | { status: "deleted" };
 
@@ -669,7 +774,7 @@ export function savedAs(routine: Routine, text: string, sent: SentRoutine): Rout
   let wholeText = true;
   if (!("input" in sent)) {
     // As `update` writes it: the target is never changed, only fields edited from the original.
-    const fields = { ...sent.edit, target: sent.original.target };
+    const fields = { ...withFilesOf(sent.original, sent.edit), target: sent.original.target };
     const written = changedFields(sent.original, fields);
     wrote = { ...wrote, ...Object.fromEntries(written.map((key) => [key, fields[key]])) };
     wholeText = written.includes("text");
@@ -684,6 +789,32 @@ export function savedAs(routine: Routine, text: string, sent: SentRoutine): Rout
 /** A routine whose last `runs` runs nobody opened, and its last change then (`Routine.change`). */
 export type UnreadRoutine = { id: string; change?: string; runs: number };
 
+/** What isn't as it was when a team routine was scheduled, with the bot it is about. */
+export type RoutineTeamChange =
+  | { kind: "removed" | "goal" | "route" }
+  | { kind: "lead" | "joined" | "left" | "job"; botId: string };
+
+/** What the engine says now of a routine it holds for its bot team's chat (`readRoutineTeam`). */
+export type RoutineTeamCheck =
+  /** An engine from before it could say. */
+  | { status: "unsupported" }
+  /** It isn't held any more. */
+  | { status: "not-held" }
+  | {
+      status: "read";
+      /** What keeps it from running, in the engine's words; null once its chat can be used again. */
+      hold: { kind: "team" | "team-lost"; reason: string } | null;
+      changes: RoutineTeamChange[];
+      /** Only for a proven original chat this person may confirm now. */
+      confirmation?: { proof: string; chat: string; lead: string };
+      /** The very chat it was scheduled in, while that is known and there. */
+      chat: { key: string; botId: string; settled: boolean; mayReopen: boolean } | null;
+      /** When Resume would run it next, or why this person's Resume is refused. */
+      resume: { at: number } | { refused: string };
+      /** Run now would start a run. */
+      mayRun: boolean;
+    };
+
 /** How keeping one on ended (`keepRoutine`). */
 export type RoutineKeep =
   | { status: "kept" }
@@ -692,7 +823,12 @@ export type RoutineKeep =
   | { status: "unknown"; error: string };
 
 export type RoutineRunNow =
-  | { status: "started"; runId: string | null }
+  /**
+   * A retry can confirm a run that already finished before this press. `runId`: the run this press
+   * made, or null where the engine's answer doesn't say. `sessionKey`: the chat that run was sent
+   * to; absent when that isn't known.
+   */
+  | { status: "started"; runId: string | null; sessionKey?: string; retried?: true }
   | { status: "already-running" }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /** `weekLimit`: refused because its bot has used its tokens for the week. */
@@ -712,7 +848,9 @@ export type RoutineRemove =
     }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | { status: "refused"; error: string }
-  | { status: "unknown"; error: string };
+  | { status: "unknown"; error: string }
+  /** Held to a version that is no longer its last change (`removeRoutine.ifChange`): kept, as now. */
+  | { status: "conflict"; current: Routine };
 
 /** Undo of a delete (`restoreRoutine`): put back, gone for good, or not something this end can do. */
 export type RoutineRestore =
@@ -739,20 +877,41 @@ export function sameSchedule(a: RoutineSchedule, b: RoutineSchedule): boolean {
   return a.expr === b.expr && a.tz === b.tz && a.everyMs === b.everyMs && a.name === b.name;
 }
 
-export function fieldsOf(routine: Routine): RoutineFields {
+/** Its fields, with the version they were read at (`change`), which no field comparison reads. */
+export function fieldsOf(routine: Routine): RoutineFields & Pick<Routine, "change"> {
   return {
     name: routine.name,
     text: routine.text,
     schedule: routine.schedule,
     target: routine.target,
     delivery: routine.delivery,
+    ...(routine.files === undefined ? {} : { files: routine.files }),
+    ...(routine.change === undefined ? {} : { change: routine.change }),
   };
 }
 
+/** An edit with the files of what it was made from, when it says nothing of them. */
+export const withFilesOf = (original: RoutineFields, edit: RoutineFields): RoutineFields =>
+  edit.files === undefined && original.files !== undefined
+    ? { ...edit, files: original.files }
+    : edit;
+
+/** The same files in the same order: a saved one is also the file it was copied from, never a namesake. */
+export const sameRoutineFiles = (a: RoutineFile[] = [], b: RoutineFile[] = []): boolean =>
+  a.length === b.length &&
+  a.every((file, at) => {
+    const other = b[at]!;
+    return file.id === other.id || file.from === other.id || file.id === other.from;
+  });
+
 /** The fields of `b` that differ from `a`. */
 export function changedFields(a: RoutineFields, b: RoutineFields): Array<keyof RoutineFields> {
-  return (["name", "text", "schedule", "target", "delivery"] as const).filter((key) =>
-    key === "schedule" ? !sameSchedule(a.schedule, b.schedule) : a[key] !== b[key],
+  return (["name", "text", "schedule", "target", "delivery", "files"] as const).filter((key) =>
+    key === "schedule"
+      ? !sameSchedule(a.schedule, b.schedule)
+      : key === "files"
+        ? !sameRoutineFiles(a.files, b.files)
+        : a[key] !== b[key],
   );
 }
 

@@ -1,32 +1,39 @@
 import {
   AttachmentStore,
   botMainConversation,
+  encodeAvatarChoice,
   firstChoice,
   initialState,
   STARTER_BOTS,
   type BridgeCommand,
   type ClawtrateState,
   type GatewayAccount,
+  type EngineAgent,
 } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
+import { Linking } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { FirstBot } from "../src/screens/FirstBot.tsx";
 import { StarterCard } from "../src/components/StarterCard.tsx";
-import { createDrafts } from "../src/drafts.ts";
+import { createDrafts, draftKey, DRAFTS_KEY, MAX_DRAFTS } from "../src/drafts.ts";
+import { questionKey } from "../src/question-drafts.ts";
 import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { randomLook } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
+vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Linking: { openURL: vi.fn(async () => {}) },
   View: "View",
   Text: "Text",
   Pressable: "Pressable",
@@ -39,6 +46,7 @@ vi.mock("react-native", async () => ({
   },
   useWindowDimensions: () => ({ scale: 3, fontScale: 1, width: 390, height: 844 }),
 }));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
@@ -73,13 +81,29 @@ const account = (provider: string): GatewayAccount => ({
   logoutSupported: false,
 });
 
-async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarScreenValue) {
+async function phone(
+  providers = ["codex"],
+  gatewayId = "garden",
+  bar?: NavBarScreenValue,
+  {
+    kept,
+    storage = memoryStorage(kept && Object.fromEntries(kept.data)),
+    pairingId,
+    cant = [],
+  }: {
+    kept?: ReturnType<typeof memoryStorage>;
+    storage?: ReturnType<typeof memoryStorage>;
+    pairingId?: string;
+    cant?: string[];
+  } = {},
+) {
   const stamp = { gatewayId, target: 1, connectedAt: 3 };
   let state: ClawtrateState = {
     ...initialState,
     connection: {
       ...initialState.connection,
       ...stamp,
+      ...(pairingId && { pairingId }),
       engine: true,
       computer: "Garden Mac",
       status: "connected",
@@ -92,7 +116,10 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       readOn: stamp,
       status: "ready",
       modelsStatus: "ready",
-      accounts: providers.map(account),
+      accounts: providers.map((provider) => ({
+        ...account(provider),
+        ...(cant.includes(provider) && { asksNotYet: true as const }),
+      })),
       models: providers.map((provider) => ({
         provider,
         id: "model",
@@ -103,15 +130,12 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       })),
     },
   };
-  const drafts = createDrafts({
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
-  });
+  const read = () => state;
+  // As the app's: following the client's state, so a message that went is no longer kept.
+  const drafts = createDrafts(storage, { get: read, subscribe: () => () => {} });
   await drafts.ready;
   const key = drafts.place(state.connection, "first-bot").key;
 
-  const read = () => state;
   const failed = new Set<string>();
   const bot = (id: string) => {
     const listed = state.bots.find((each) => each.id === id);
@@ -125,11 +149,12 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       }
     );
   };
-  const send = vi.fn(async (command: BridgeCommand) => {
+  const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "readBotDelete")
       return {
         botId: command.botId,
         name: bot(command.botId)?.name,
+        seen: 8,
         createdAt: 1,
         listed: true,
         sharedWith: [],
@@ -159,7 +184,7 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
     }),
     drafts,
     send,
-    redact: String,
+    redact: (value: string) => value.replaceAll("held-code", "••••"),
     engine: true,
   });
   const asks = createSetupAsks(read, send as Parameters<typeof createSetupAsks>[1], vi.fn());
@@ -181,7 +206,7 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
   const host = (id: string) =>
     view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
   const press = (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} }));
-  await act(async () => host("composer-field").props.onChangeText(text));
+  if (!kept) await act(async () => host("composer-field").props.onChangeText(text));
   const redraw = () => act(async () => view.update(createElement(Screens, { layout: "folded" })));
   const capture = async () => creaturePng;
   return {
@@ -202,7 +227,17 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
     submit: () => press("send"),
     words: () => drafts.get(key),
     ask: () => asks.forTask(botMainConversation("juniper", undefined), state),
+    drafts,
+    storage,
   };
+}
+
+/** iOS ends the app: the next launch's drafts, over a copy of what `storage` kept by then. */
+async function relaunch(storage: ReturnType<typeof memoryStorage>) {
+  const kept = memoryStorage(Object.fromEntries(storage.data));
+  const drafts = createDrafts(kept);
+  await drafts.ready;
+  return { drafts, kept };
 }
 
 it("F-005: only a current empty engine roster with manage access offers a first bot", async () => {
@@ -286,6 +321,226 @@ it("F-005: two ready agents need a choice and a fold keeps the picture, name, ch
   );
 });
 
+it("#8387: a held credential in the first bot's name stays in memory only", async () => {
+  const p = await phone();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip held-code"));
+  expect(p.flow.first?.name).toBe("Pip held-code");
+  expect(p.storage.data.get(DRAFTS_KEY)).not.toContain("held-code");
+  const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+  expect(back.flow.first?.name).toBe("Juniper");
+  expect(back.words()).toBe(text);
+});
+
+it("#8387: a failed Keychain read leaves first bot setup usable and recovery keeps the new name", async () => {
+  const storage = memoryStorage();
+  const read = vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+  const p = await phone([], "garden", undefined, { storage });
+  const row = { agent: "codex", state: "not-signed-in", canSignIn: true } as EngineAgent;
+  await p.revise({ engineAgents: [row] });
+  expect(p.flow.first?.setup?.rows).toEqual([row]);
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  expect(p.flow.first?.name).toBe("Pip");
+  expect(storage.data.size).toBe(0);
+  read.mockRestore();
+  await act(async () => p.drafts.reload());
+  const back = await phone(["codex"], "garden", undefined, { kept: storage });
+  expect(back.flow.first?.name).toBe("Pip");
+});
+
+it("#8313: naming the first bot without a message leaves all fifty message drafts on disk", async () => {
+  const p = await phone(["codex"], "garden", undefined, { kept: memoryStorage() });
+  for (let i = 0; i < MAX_DRAFTS; i++) p.drafts.set(`garden|task-${i}`, "Draft");
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+  expect(back.flow.first?.name).toBe("Pip");
+  for (let i = 0; i < MAX_DRAFTS; i++) expect(back.drafts.get(`garden|task-${i}`)).toBe("Draft");
+});
+
+it("#8313: opening an older first message leaves it first to give way to the next draft", async () => {
+  const kept = memoryStorage();
+  const drafts = createDrafts(kept);
+  await drafts.ready;
+  drafts.set("garden|first-bot", text);
+  for (let i = 1; i < MAX_DRAFTS; i++) drafts.set(`garden|task-${i}`, "Draft");
+  await drafts.saveBeforePairing();
+  const p = await phone(["codex"], "garden", undefined, { kept, pairingId: "phone" });
+  expect(p.host("composer-field").props.value).toBe(text);
+  await act(async () => p.drafts.set("garden|next", "Next"));
+  const back = await relaunch(p.storage);
+  expect(back.drafts.get("garden|task-1")).toBe("Draft");
+  expect(back.drafts.get("garden|first-bot")).toBe("");
+});
+
+it("#8313: the previous app can still read a paired phone's first message", async () => {
+  const p = await phone(["codex"], "garden", undefined, { pairingId: "phone" });
+  const back = await relaunch(p.storage);
+  expect(back.drafts.get("garden|first-bot")).toBe(text);
+});
+
+it("#8313: saving the first bot leaves the stored messages, chips, files and questions untouched", async () => {
+  const p = await phone(["codex"], "garden", undefined, { kept: memoryStorage() });
+  const key = "garden|agent:otto:main";
+  p.drafts.set(key, "Tomorrow", {
+    kind: "skill",
+    name: "notes",
+    insert: "/notes",
+    description: "",
+  });
+  p.drafts.setFiles(key, [
+    { copy: "copy", name: "note.txt", mimeType: "text/plain", bytes: 5, at: 1 },
+  ]);
+  p.drafts.questions.update(questionKey(key, "ask_1"), (entry) => ({
+    ...entry,
+    keepOwn: true,
+    choices: { route: { picked: [], own: "Via town" } },
+  }));
+  await p.drafts.saveBeforePairing();
+  const stored = () => JSON.parse(p.storage.data.get(DRAFTS_KEY)!);
+  const before = stored();
+  expect(before).toMatchObject({
+    cards: expect.any(Array),
+    chips: expect.any(Object),
+    files: expect.any(Object),
+  });
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  expect(stored()).toEqual({ ...before, firstBots: expect.any(Object) });
+});
+
+it("#8313: a space after the name keeps a Create in doubt under its own id", async () => {
+  const p = await phone();
+  p.send.mockImplementation(engineCreates(p.send.getMockImplementation()!));
+  await p.submit();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Juniper "));
+  expect(p.flow.first?.name).toBe("Juniper ");
+  await p.submit();
+  const [first, again] = creates(p.send);
+  expect(again!.commandId).toBe(first!.commandId);
+  expect(p.read().bots.map((bot) => bot.name)).toEqual(["Juniper"]);
+  expect(p.ask()).toMatchObject({ firstMessage: text });
+});
+
+it.each([false, true])(
+  "#8313: after an uncertain Create a changed name survives restart, including after a refusal (%s)",
+  async (refused) => {
+    const p = await phone();
+    p.send.mockRejectedValueOnce(new OutcomeUnknownError());
+    await p.submit();
+    await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+    if (refused) {
+      p.send.mockRejectedValueOnce(new Error("Refused"));
+      await p.submit();
+    }
+    await p.revise({ bots: [plainBot("juniper", "Juniper")] });
+    expect(p.ask()).toBeNull();
+    const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+    expect(back.flow.first?.name).toBe("Pip");
+    expect(back.words()).toBe(text);
+  },
+);
+
+it("#8313: the first bot and its message reopen on the same computer and pairing until Create succeeds", async () => {
+  const providers = ["codex", "opencode"];
+  const options = { pairingId: "phone", cant: ["opencode"] };
+  const p = await phone(providers, "garden", undefined, options);
+  const picture = firstChoice("clawling", "green");
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  await act(async () => p.flow.first!.patch({ picture }));
+  await p.press("first-bot-opencode");
+  await p.press("first-bot-full");
+  const restart = (kept = p.storage, gateway = "garden", pairingId = "phone") =>
+    phone(providers, gateway, undefined, { ...options, kept, pairingId });
+  const other = await restart(p.storage, "shed");
+  expect(other.host("composer-field").props.value).toBe("");
+  expect(other.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
+  const paired = await restart(p.storage, "garden", "new");
+  expect(paired.host("composer-field").props.value).toBe(text);
+  expect(paired.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
+  // Its new picture is kept with the message, in place of the earlier pairing's form.
+  expect(JSON.parse(paired.storage.data.get(DRAFTS_KEY)!).firstBots["garden|first-bot"]).toEqual({
+    picture: encodeAvatarChoice(paired.flow.first!.picture),
+    pairingId: "new",
+    name: "Juniper",
+    account: null,
+    full: false,
+  });
+  const back = await restart();
+  const { accounts } = back.read();
+  await back.revise({ accounts: { ...accounts, readOn: null } });
+  expect(back.flow.first).toMatchObject({ account: null, full: false });
+  await back.revise({ accounts });
+  expect(back.host("composer-field").props.value).toBe(text);
+  expect(back.flow.first).toMatchObject({
+    name: "Pip",
+    picture,
+    account: "opencode:plan",
+    full: true,
+  });
+  await back.submit();
+  expect(creates(back.send)).toMatchObject([
+    { name: "Pip", account: "opencode:plan", permissions: "full" },
+  ]);
+  const empty = await restart(back.storage);
+  expect(empty.host("composer-field").props.value).toBe("");
+  expect(empty.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
+});
+
+it("#8313: permission to work without asking belongs only to the offered account that still needs it", async () => {
+  const cant = ["codex", "opencode"];
+  const p = await phone(["opencode"], "garden", undefined, { cant });
+  await p.press("first-bot-full");
+  const kept = p.storage;
+  const back = await phone(cant, "garden", undefined, { kept, cant });
+  expect(back.flow.first).toMatchObject({ account: "opencode:plan", full: true });
+  await back.press("first-bot-codex");
+  expect(back.flow.first).toMatchObject({ account: "codex:plan", full: false });
+  expect(back.host("send").props.disabled).toBe(true);
+  const canAsk = await phone(cant, "garden", undefined, { kept });
+  expect(canAsk.flow.first).toMatchObject({ account: "opencode:plan", full: false });
+  await canAsk.revise({ accounts: back.read().accounts });
+  expect(canAsk.flow.first?.full).toBe(false);
+  const gone = await phone(["codex", "claude"], "garden", undefined, { kept, cant });
+  expect(gone.flow.first).toMatchObject({ account: null, full: false });
+  await gone.revise({ accounts: back.read().accounts });
+  expect(gone.flow.first?.account).toBeNull();
+});
+
+it("#8313: a refused first bot stays even if its message is cleared, but an uncertain Create can be retried only in this launch", async () => {
+  const p = await phone();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  await p.submit();
+  await act(async () => p.host("composer-field").props.onChangeText(""));
+  const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+  expect(back.flow.first?.name).toBe("Pip");
+  await act(async () => back.host("composer-field").props.onChangeText(text));
+  back.send.mockRejectedValueOnce(new OutcomeUnknownError());
+  await back.submit();
+  expect(back.flow.first?.name).toBe("Pip");
+  const restarted = await phone(["codex"], "garden", undefined, { kept: back.storage });
+  expect(restarted.flow.first?.name).toBe("Juniper");
+});
+
+it("where the agent's bots can't ask before changes yet, the first bot waits for the person's choice and is made with it", async () => {
+  const p = await phone(["opencode"]);
+  const { accounts } = p.read();
+  const cant = accounts.accounts.map((each) => ({ ...each, asksNotYet: true as const }));
+  await p.revise({ accounts: { ...accounts, accounts: cant } });
+  const fact = "Asking before changes doesn't work with OpenCode on Windows yet.";
+  const line = `${fact} Choose another agent, or give Juniper full access.`;
+  expect(p.flow.first?.disabled).toBe(line);
+  expect(p.host("first-bot-asks-not-yet").props.children).toBe(line);
+  await p.submit();
+  expect(p.send.mock.calls.some(([cmd]) => cmd.type === "createBot")).toBe(false);
+  await p.press("first-bot-full");
+  expect(p.host("first-bot-asks-not-yet").props.children).toBe(fact);
+  await p.submit();
+  expect(p.send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "createBot", name: "Juniper", permissions: "full" }),
+  );
+  // Starter bots would ask, so none is offered.
+  expect(p.flow.starters).toBeNull();
+});
+
 it("F-005: with nothing ready, Read again keeps the text until a subscription can answer", async () => {
   const p = await phone();
   const { accounts } = p.read();
@@ -294,7 +549,7 @@ it("F-005: with nothing ready, Read again keeps the text until a subscription ca
   });
   expect(p.host("send").props.disabled).toBe(true);
   await p.press("first-bot-refresh");
-  expect(p.send).toHaveBeenLastCalledWith({ type: "refreshAccounts" });
+  expect(p.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", named: true });
   await p.revise({ accounts });
   expect(p.host("composer-field").props.value).toBe(text);
   expect(p.host("send").props.disabled).toBe(false);
@@ -420,6 +675,51 @@ it("F-005: one Send makes the bot once, then a refusal leaves the person's messa
   );
 });
 
+it("#5927: a first message not in its chat yet when iOS ends the app comes back once to the bot's main chat box", async () => {
+  const p = await phone();
+  await p.submit();
+  expect(p.words()).toBe("");
+  expect(p.ask()).toMatchObject({ state: "send", firstMessage: text });
+  const box = draftKey(p.read().connection, botMainConversation("juniper", undefined).key);
+  // iOS ends the app before the main chat has loaded and sent it.
+  const back = await relaunch(p.storage);
+  expect(back.drafts.get(box)).toBe(text);
+  expect(back.drafts.returned(box)).toBe(true);
+  // Once: the launch after that has it as the box's draft, not twice.
+  expect((await relaunch(back.kept)).drafts.get(box)).toBe(text);
+
+  // Refused, it is offered again in the chat, and still kept.
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  await p.ask()!.ask();
+  expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe(text);
+  // In the chat, nothing of it comes back.
+  await p.ask()!.ask();
+  expect(p.ask()).toBeNull();
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe("");
+});
+
+it("#5927: words typed in the bot's main chat before its first message is offered there stay in its box, after it", async () => {
+  const p = await phone();
+  const { connection, discovery } = p.read();
+  p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["juniper"]));
+  await p.submit();
+  await p.revise({
+    connection: { ...connection, status: "disconnected" },
+    bots: [plainBot("juniper", "Juniper")],
+  });
+  await p.revise({ connection: { ...connection, connectedAt: 4 } });
+  // Listed before this connection's bot list is read: its main chat can be written in meanwhile.
+  const box = draftKey(connection, botMainConversation("juniper", undefined).key);
+  p.drafts.set(box, "And the logs.");
+  await p.revise({
+    discovery: { ...discovery, botsRead: { ...discovery.botsRead!, connectedAt: 4 } },
+  });
+  expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+  expect(p.drafts.get(box)).toBe("And the logs.");
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe(`${text}\nAnd the logs.`);
+});
+
 it("F-714: starters begin unticked, run in order on the first subscription, and retry only the failed row", async () => {
   const p = await phone();
   await p.submit();
@@ -483,11 +783,12 @@ it.each(["failed", "unconfirmed"])(
         : new OutcomeUnknownError(),
     );
     await act(async () => p.flow.starters!.add(p.capture));
+    p.send.mockClear();
     p.failed.add("scout-2");
     await p.revise({
       bots: [...p.read().bots, plainBot("scout-2", "Scout")],
     });
-    p.send.mockClear();
+    expect(p.send).not.toHaveBeenCalled();
     expect(p.host("starter-retry-scout").props.disabled).toBe(true);
     await act(async () => p.host("starter-confirm-scout").props.onChangeText("Scout"));
     await p.press("starter-retry-scout");
@@ -500,6 +801,7 @@ it.each(["failed", "unconfirmed"])(
       botId: "scout-2",
       deleteFiles: false,
       typed: "Scout",
+      seen: 8,
     });
     expect(p.flow.starters!.rows.scout?.at).toBe("added");
   },
@@ -548,4 +850,84 @@ it("#5740: on a first bot only the owner can choose OpenCode's free models; anyo
   await p.revise({ connection: { ...p.read().connection, cantRunComputer: true } });
   expect(p.free()).toBe("Not set up. Only the owner can do this.");
   expect(() => p.host("first-bot-free-models-use")).toThrow();
+});
+
+it("#8262: the first bot keeps its message, name and picture across the browser and a reconnect, and sends the pasted code once", async () => {
+  const p = await phone(["claude"]);
+  const { accounts, connection } = p.read();
+  const row = { agent: "claude", state: "not-signed-in", canSignIn: true } as EngineAgent;
+  await p.revise({
+    accounts: {
+      ...accounts,
+      accounts: [{ ...account("claude"), id: "claude:claude", status: "missing" }],
+    },
+    engineAgents: [row],
+  });
+  const picture = firstChoice("clawling", "green");
+  await act(async () => p.flow.first!.patch({ name: "Pip", picture }));
+  const url = "https://example.invalid/sign-in";
+  p.send.mockResolvedValueOnce({
+    result: "started",
+    id: "s1",
+    url,
+    way: "paste",
+    expiresAt: Date.now() + 60_000,
+  });
+  await p.press("setup-sign-in-claude");
+  expect(p.send).toHaveBeenLastCalledWith({ type: "signInAgent", agent: "claude", away: true });
+  expect(Linking.openURL).toHaveBeenCalledWith(url);
+  await p.revise({ connection: { ...connection, status: "disconnected" } });
+  expect(p.flow.first).toBeNull();
+  await p.revise({ connection });
+  await act(async () => p.host("setup-paste").props.onChangeText(" code-123 "));
+  const button = p.host("setup-send");
+  await act(async () => {
+    button.props.onPress({ nativeEvent: {} });
+    button.props.onPress({ nativeEvent: {} });
+  });
+  expect(p.send.mock.calls.filter(([cmd]) => cmd.type === "sendAgentSignInCode")).toEqual([
+    [{ type: "sendAgentSignInCode", agent: "claude", code: "code-123" }],
+  ]);
+  await p.revise({
+    accounts,
+    engineAgents: [{ ...row, state: "ready", lastSignIn: "finished", lastSignInId: "s1" }],
+  });
+  expect(p.flow.first).toMatchObject({
+    name: "Pip",
+    picture,
+    account: "claude:plan",
+    disabled: null,
+  });
+  expect(p.host("composer-field").props.value).toBe(text);
+  expect(p.host("send").props.disabled).toBe(false);
+  expect(p.send.mock.calls.some(([cmd]) => cmd.type === "stopAgentSignIn")).toBe(false);
+});
+
+it("#8262: the first bot waits for its device sign-in even when another agent becomes ready", async () => {
+  const p = await phone(["codex", "claude"]);
+  const { accounts } = p.read();
+  const row = { agent: "codex", state: "not-signed-in", canSignIn: true } as EngineAgent;
+  const codex = { ...account("codex"), id: "codex:codex", status: "missing" } as const;
+  await p.revise({ accounts: { ...accounts, accounts: [codex] }, engineAgents: [row] });
+  p.send.mockResolvedValueOnce({
+    result: "started",
+    id: "s1",
+    way: "device",
+    code: "ABCD-5678",
+    url: "https://example.invalid/code",
+    expiresAt: Date.now() + 60_000,
+  });
+  await p.press("setup-sign-in-codex");
+  await p.revise({
+    accounts: { ...accounts, accounts: [codex, account("claude")] },
+    engineAgents: [{ ...row, signingIn: true }],
+  });
+  expect(p.flow.first?.setup?.doing).toMatchObject({ step: "device", code: "ABCD-5678" });
+  expect(p.host("send").props.disabled).toBe(true);
+  await p.revise({
+    accounts,
+    engineAgents: [{ ...row, state: "ready", lastSignIn: "finished", lastSignInId: "s1" }],
+  });
+  expect(p.flow.first?.choices).toHaveLength(2);
+  expect(p.flow.first?.setup).toBeNull();
 });

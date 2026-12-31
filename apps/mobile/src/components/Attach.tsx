@@ -8,9 +8,15 @@
 // word: files past the message's limit, the camera off for the app, a device with no camera, or a
 // picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
 // While the field is focused, images pasted into it, Paste or Command+V, are added the same way
-// to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read.
+// to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read. Beside words
+// typed for a secret, none is added, and the line says why (#5923).
 
-import type { SendLimits } from "@clawtrate/core";
+import {
+  botMainConversation,
+  type Bot,
+  type ClawtrateState,
+  type SendLimits,
+} from "@clawtrate/core";
 import {
   useEffect,
   useLayoutEffect,
@@ -19,25 +25,45 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import {
+  Alert,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { botListStamp, sameShown } from "../../../../packages/ui/src/stamp.ts";
+import { draftKey } from "../drafts.ts";
+import { machineLabel, sharedMachineLabel } from "../machine.ts";
+import { shortcutId, tappedRoute, type Route } from "../navigation.ts";
+import { chatHere } from "../presentation/composer.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
-import type { Picked } from "../host/pickers.ts";
+import type { Picked, PickedFile } from "../host/pickers.ts";
 import {
   ATTACH_WORDS as W,
   attachedView,
   chipsMaxHeight,
   couldNotOpen,
+  fileCountLimit,
   notAdded,
+  notKeptNote,
   pastedLine,
   removeName,
   type AttachedView,
   type ChipRow,
 } from "../presentation/attachments.ts";
-import { useRuntime } from "../runtime.ts";
+import { SECRET_IN_BOX } from "../question-drafts.ts";
+import { useRuntime, type Runtime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { Avatar } from "./Avatar.tsx";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { CloseIcon, FileIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { useSheetAnimation } from "./motion.ts";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
+import { Button, PhoneSettings, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const MENU = [
   { what: "photos", title: W.photos, symbol: "photo.on.rectangle" },
@@ -54,11 +80,12 @@ export function useAttach(
   /** The field is focused, so a paste of images is the draft's. */
   pasting: boolean,
 ) {
-  const { attached, pickers, redact } = useRuntime();
+  const { attached, drafts, pickers, redact } = useRuntime();
   const chips = useSyncExternalStore(attached.subscribe, () => attached.get(draft));
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
+  const gone = chips.filter((chip) => chip.gone === true);
   // The file limit as it is now, for a pick that comes back to this draft.
   const latest = useRef({ draft, most: view.most });
   useLayoutEffect(() => {
@@ -68,11 +95,15 @@ export function useAttach(
     if (!pasting) return;
     return pickers.pasted(({ files, unread }) => {
       const { draft: to, most } = latest.current;
+      if (drafts.secret(to)) {
+        for (const file of files) pickers.remove(file.uri);
+        return setSaid({ draft: to, line: SECRET_IN_BOX });
+      }
       const cut = attached.add(to, files, { generation: attached.generation(), most });
       const line = pastedLine(unread, cut, most);
       setSaid(line === null ? null : { draft: to, line });
     });
-  }, [pasting, pickers, attached]);
+  }, [pasting, pickers, attached, drafts]);
 
   const choose = async (
     item: (typeof MENU)[number],
@@ -104,7 +135,9 @@ export function useAttach(
       rows: view.rows.map((row) => ({ ...row, name: redact(row.name) })),
     } satisfies AttachedView,
     chips,
-    count: chips.length,
+    /** The files that go with the message: not those gone (`notKept`). */
+    count: chips.filter((chip) => !chip.gone).length,
+    notKept: gone.length === 0 ? null : notKeptNote(gone.map((chip) => redact(chip.name))),
     line: said?.draft === draft ? said.line : null,
     /** "+"'s menu; `chosen` hears a choice before its picker opens. */
     menu: (chosen: () => void): MenuActions => ({
@@ -236,6 +269,7 @@ export function AttachedFiles({
           {line}
         </Txt>
       )}
+      {line === W.cameraOff && <PhoneSettings />}
       {(view.rows.length > 0 || tasks.length > 0) && (
         <ScrollView
           testID="attached-list"
@@ -267,5 +301,162 @@ export function AttachedFiles({
         </View>
       )}
     </View>
+  );
+}
+
+function writable(state: ClawtrateState, bot: Bot) {
+  if (bot.cantChat || !canOperate(state.connection)) return false;
+  const task = botMainConversation(bot.id, state.tasksByBot[bot.id]);
+  return chatHere(task, state.connection, false).writes;
+}
+
+type ChooseChat = (machine: Runtime, route: Extract<Route, { name: "task" }>) => void;
+
+function FileBots({ machine, choose }: { machine: Runtime; choose: ChooseChat }) {
+  const { c } = useTheme();
+  const { client, drafts, engineSession, redact } = machine;
+  const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+  const restored = useSyncExternalStore(drafts.subscribe, () => drafts.files() !== null);
+  const { connection, bots, discovery } = state;
+  const listed = botListStamp(connection, discovery);
+  const engineId = engineSession?.engineId ?? connection.gatewayId;
+  const computer = engineSession ? machineLabel(machine) : connection.computer;
+  // A cached list can belong to an earlier connection, with different permissions or chat keys.
+  if (
+    !restored ||
+    !engineId ||
+    listed?.gatewayId !== engineId ||
+    !discovery.tasksRead ||
+    !sameShown(listed, discovery.tasksRead)
+  )
+    return <Txt color="text-muted">Waiting for {computer ?? "your computer"}…</Txt>;
+  const choices = bots.filter((bot) => writable(state, bot));
+  if (!choices.length)
+    return <Txt color="text-muted">No bots you can message on {computer ?? "this computer"}.</Txt>;
+  const subtitle = sharedMachineLabel(machine);
+  return choices.map((bot) => {
+    const id = shortcutId(bot);
+    const name = redact(bot.name);
+    return (
+      <Pressable
+        key={id}
+        testID="file-bot"
+        accessibilityRole="button"
+        accessibilityLabel={`Open chat with ${name}${subtitle ? ` · ${subtitle}` : ""}`}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-3"],
+          padding: S["space-3"],
+          borderRadius: S["radius-md"],
+          backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+        })}
+        onPress={() => {
+          const now = client.store.get();
+          if (machine.machines && !machine.machines.get().includes(machine)) return;
+          const current = now.bots.find((each) => each.id === bot.id);
+          if (!current || !writable(now, current) || !botListStamp(now.connection, now.discovery))
+            return;
+          const route = tappedRoute({ engineId, botId: id, write: true }, now);
+          if (route?.name === "task") choose(machine, route);
+        }}
+      >
+        <Avatar bot={bot} size={TOUCH.avatarRow} primary={bot.isDefault} animate={false} />
+        <View style={{ flex: 1 }}>
+          <Txt weight="strong" size={TOUCH.bodyText}>
+            {name}
+          </Txt>
+          {subtitle && <Txt color="text-muted">{subtitle}</Txt>}
+        </View>
+      </Pressable>
+    );
+  });
+}
+
+export function FileBotSheet({
+  file,
+  machines,
+  onClose,
+  onOpen,
+}: {
+  file: PickedFile;
+  machines: readonly Runtime[];
+  onClose: () => void;
+  onOpen: ChooseChat;
+}) {
+  const { pickers, redact } = useRuntime();
+  const { c } = useTheme();
+  const sheet = useSheetAnimation();
+  // A new sheet, an alert or a change of computer must wait until UIKit releases this one.
+  const after = useRef<(() => void) | null>(null);
+  const [visible, setVisible] = useState(true);
+  const cancel = () => {
+    if (after.current) return;
+    after.current = onClose;
+    pickers.remove(file.uri);
+    setVisible(false);
+  };
+  const choose: ChooseChat = (machine, route) => {
+    if (after.current) return;
+    const { attached, drafts, client } = machine;
+    const { connection } = client.store.get();
+    const key = draftKey(connection, route.key);
+    if (drafts.secret(key)) return Alert.alert(SECRET_IN_BOX);
+    const most = fileCountLimit(connection.sendLimits);
+    const cut = attached.add(key, [file], { generation: attached.generation(), most });
+    after.current = () => {
+      if (cut) Alert.alert(notAdded(cut, most));
+      onClose();
+      if (!machine.machines || machine.machines.get().includes(machine)) onOpen(machine, route);
+    };
+    setVisible(false);
+  };
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible={visible}
+      onDismiss={() => after.current?.()}
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      onRequestClose={cancel}
+    >
+      <ScreenFrame top={false} accessibilityViewIsModal style={{ flex: 1, backgroundColor: c.bg }}>
+        <ScreenScrollHeader bodyID="file-bots">
+          <ClockRow
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              padding: S["space-4"],
+            }}
+          >
+            <Txt
+              accessibilityRole="header"
+              weight="strong"
+              size={TOUCH.bodyText}
+              style={{ flexShrink: 1 }}
+            >
+              Which bot is this for?
+            </Txt>
+            <Button label="Cancel" testID="file-cancel" variant="quiet" onPress={cancel} />
+          </ClockRow>
+        </ScreenScrollHeader>
+        <ScrollView
+          testID="file-bots"
+          onAccessibilityEscape={cancel}
+          contentContainerStyle={{
+            paddingHorizontal: S["space-4"],
+            paddingBottom: S["space-6"],
+            gap: S["space-3"],
+          }}
+        >
+          <Txt color="text-muted">{redact(file.name)}</Txt>
+          {machines.map((machine) => (
+            <FileBots key={machine.generation} machine={machine} choose={choose} />
+          ))}
+        </ScrollView>
+      </ScreenFrame>
+    </Modal>
   );
 }

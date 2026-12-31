@@ -3,10 +3,7 @@
 
 import {
   cleanJob,
-  refusedWeekLimit,
   setupMessage,
-  unansweredSend,
-  type BridgeCommand,
   type ClawtrateBridge,
   type ConnectionState,
   type GatewayStamp,
@@ -31,6 +28,11 @@ export type SetupAsk = {
   id?: string;
   /** On the engine, why its last send was refused, in the engine's words: shown under its button. */
   refused?: string;
+  /**
+   * A first request nobody could say of, on a device with no room to keep it: it may have arrived, so
+   * it goes again only under its own `id`.
+   */
+  unsure?: true;
   /** With `refused`: that was for the bot's weekly limit, so it can go once past it. */
   week?: WeekLimitRefused;
   /**
@@ -43,6 +45,8 @@ export type SetupAsk = {
    * to set up: a line that it wasn't sent says so in its own words, and shows it.
    */
   request?: true;
+  /** With `request`, the form it is from, by its id (`bot-forms.ts`). */
+  form?: string;
 };
 
 export const JOB_PROMPT = "What is it for?";
@@ -91,47 +95,6 @@ export function setupAskFor(
 ): SetupAsk | undefined {
   if (!jobGiven(job)) return undefined;
   return { botId, text: setupMessage(job), stamp, state: stamp ? "send" : "unasked" };
-}
-
-/**
- * Send the first message once: on the dialog's connection for an ask that waits (`send`), on the
- * one a press of its button is made on (`now`) for one that wasn't sent. What it leaves: nothing
- * once sent, the line when it was refused or there was nowhere to send it. Never tried again.
- * On the engine (`engine`) a refusal is kept in its words, and the engine says why it can't send.
- * A first request that went and whose answer was lost is in the chat: it is never said to be unsent.
- * `past`: once anyway, though its bot has used its tokens for the week.
- */
-export async function sendSetup(
-  ask: SetupAsk,
-  key: string,
-  now: GatewayStamp | null,
-  invoke: (command: Extract<BridgeCommand, { type: "sendSetupMessage" }>) => Promise<unknown>,
-  engine = false,
-  past = false,
-): Promise<SetupAsk | null> {
-  const { week: _before, ...asked } = ask;
-  const unasked: SetupAsk = { ...asked, state: "unasked" };
-  if (ask.state === "sending") return ask;
-  const stamp = ask.state === "send" ? ask.stamp : now;
-  if (!stamp || (stamp.gatewayId === null && !engine)) return unasked;
-  try {
-    const receipt = (await invoke({
-      type: "sendSetupMessage",
-      key,
-      text: ask.text,
-      stamp,
-      ...(ask.id ? { id: ask.id } : {}),
-      ...(past && { pastWeekLimit: true as const }),
-    })) as { messageId: string; sent?: false } | undefined;
-    // An offer's ask the gateway didn't take: its next press goes under the id this one ended on.
-    return receipt?.sent === false ? { ...unasked, id: receipt.messageId } : null;
-  } catch (error) {
-    if (ask.request && unansweredSend(error)) return null;
-    if (!engine) return unasked;
-    const week = refusedWeekLimit(error);
-    const reason = error instanceof Error ? error.message : String(error);
-    return { ...unasked, refused: reason, ...(week && { week }) };
-  }
 }
 
 // Asking from outside the conversation: Settings' "Ask <Bot> to set up" hands its ask to the

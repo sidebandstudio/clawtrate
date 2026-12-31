@@ -1,0 +1,19 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: desk@example.com Google account
+  - button "Switch, desk@example.com": Switch
+  - group "Permissions":
+    - heading "Permissions" [level=4]
+    - tablist "Bot":
+      - tab "main"
+      - tab "Juniper"
+      - tab "Marlow"
+      - tab "Otto"
+      - tab "Quartermaster of the Family Calendar and Errands"
+    - tabpanel "Permissions":
+      - paragraph: That bot is gone. Choose another.
+  - status: That bot is gone. Choose another.
+- status

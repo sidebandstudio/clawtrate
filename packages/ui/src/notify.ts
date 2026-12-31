@@ -20,7 +20,8 @@ import {
   type Task,
   type TaskNotify,
 } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useBridge } from "./bridge.tsx";
 import { liveRead } from "./TaskModel.tsx";
 
 /** The host's switches and the system's answer, once read; null before, and where there are none. */
@@ -45,13 +46,6 @@ export function useNotificationsSnapshot(
   }, [host]);
   return host ? snapshot : null;
 }
-
-/** Where the system's own switch for Clawtrate is. */
-const SYSTEM_PLACE: Record<NotificationsSnapshot["platform"], string> = {
-  darwin: "in System Settings › Notifications › Clawtrate",
-  win32: "in Settings › System › Notifications › Clawtrate",
-  other: "in your system's settings",
-};
 
 /** This computer, as the notifications rows name it. */
 const DEVICE_NAME: Record<NotificationsSnapshot["platform"], string> = {
@@ -123,9 +117,19 @@ export function notificationsNote(
   snapshot: Pick<NotificationsSnapshot, "system" | "platform"> & { enabled?: boolean },
   kept = "Kept on this device.",
 ) {
-  return snapshot.enabled !== false && snapshot.system === "off"
-    ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
-    : kept;
+  if (snapshot.enabled === false) return kept;
+  const warning = systemNotificationWarning(snapshot);
+  return warning ? `${warning} ${kept}` : kept;
+}
+
+export function systemNotificationWarning({
+  system,
+  platform,
+}: Pick<NotificationsSnapshot, "system" | "platform">) {
+  if (system === "failed") return "Windows couldn't show the last notification.";
+  if (system !== "off") return null;
+  const name = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Your system";
+  return `${name} has notifications off for Clawtrate.`;
 }
 
 /** The grey line under "Notifications on this Mac". */
@@ -142,8 +146,103 @@ export const QUIET_HOURS_NOTE =
 /** What the "i" beside a task's own Notifications says. */
 export const TASK_NOTIFY_NOTE = "For this task only. Quiet hours still apply. Kept on this device.";
 
-/** A change of quiet hours or of a task's own setting the host didn't keep. */
+/** A notification setting the host didn't keep. */
 export const NOT_KEPT = "Couldn't keep this on this device.";
+
+/** Show only the bot limit from a host error, which may also contain file or IPC details. */
+export function botRefusal(failure: unknown, name?: string): string {
+  const limit = "Too many bots have notifications off on this device.";
+  const text = failure instanceof Error ? failure.message : String(failure);
+  const full = text.endsWith(limit);
+  if (name === undefined) return full ? limit : NOT_KEPT;
+  return `Couldn't keep this for ${name}.${full ? ` ${limit}` : ""}`;
+}
+
+const notificationHome = ({ botHomeId, connection }: ClawtrateState) =>
+  botHomeId ?? connection.gatewayId;
+
+/** The same bot id can be listed on more than one computer. */
+export const botNotificationKey = (state: ClawtrateState, botId: string): string =>
+  JSON.stringify([notificationHome(state), botId]);
+
+// Settings can open over a bot's own settings. A retry in either retires the other's earlier save.
+const botSaveStarts = new WeakMap<DesktopNotifications, Set<(id: string) => void>>();
+
+// A choice kept from the sidebar, which has no line for a refusal where the setting itself is shown.
+const keptListeners = new WeakMap<DesktopNotifications, Set<(id: string) => void>>();
+
+/** Tells each `listenChoiceKept` of `id`, a `botNotificationKey` or a `taskIdentity`. */
+export function tellChoiceKept(host: DesktopNotifications, id: string): void {
+  for (const listener of keptListeners.get(host) ?? []) listener(id);
+}
+
+/** Each choice the sidebar had kept, until the returned stop: an earlier refusal of it is over. */
+export function listenChoiceKept(
+  host: DesktopNotifications,
+  listener: (id: string) => void,
+): () => void {
+  const listeners = keptListeners.get(host) ?? new Set<(id: string) => void>();
+  keptListeners.set(host, listeners);
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** The switch and "Off for a while" change the same setting. Only its latest save speaks. */
+export function useBotNotificationSaves(
+  host: DesktopNotifications | undefined,
+  refused: (id: string) => void,
+) {
+  const bridge = useBridge();
+  const pending = useRef(new Map<string, Promise<NotificationsSnapshot>>());
+  const [errors, setErrors] = useState(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (!host) return;
+    const listeners = botSaveStarts.get(host) ?? new Set<(id: string) => void>();
+    botSaveStarts.set(host, listeners);
+    const requests = pending.current;
+    const forget = (id: string) =>
+      setErrors((was) => {
+        if (!was.has(id)) return was;
+        const next = new Map(was);
+        next.delete(id);
+        return next;
+      });
+    const clear = (id: string) => {
+      requests.delete(id);
+      forget(id);
+    };
+    listeners.add(clear);
+    const stop = listenChoiceKept(host, forget);
+    return () => {
+      stop();
+      listeners.delete(clear);
+      requests.clear();
+    };
+  }, [host]);
+  const save = async (id: string, request: Promise<NotificationsSnapshot>, name?: string) => {
+    const from = bridge.getState();
+    if (host) for (const clear of botSaveStarts.get(host) ?? []) clear(id);
+    pending.current.set(id, request);
+    try {
+      const kept = await request;
+      const here = bridge.getState();
+      return pending.current.get(id) === request &&
+        notificationHome(from) === notificationHome(here) &&
+        from.connection.target === here.connection.target
+        ? kept
+        : null;
+    } catch (failure) {
+      if (pending.current.get(id) === request) {
+        refused(id);
+        setErrors((was) => new Map(was).set(id, botRefusal(failure, name)));
+      }
+      return null;
+    } finally {
+      if (pending.current.get(id) === request) pending.current.delete(id);
+    }
+  };
+  return { errors, save };
+}
 
 /** A task's own setting refused at the bound. */
 export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have their own notification setting on this device.`;

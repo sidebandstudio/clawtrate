@@ -142,7 +142,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       starters = dialog.getByRole("group", { name: "Starter bots" });
       await expect(starters.locator('[data-starter="keeper"]')).toContainText("Added");
       await expect(starters.getByRole("alert")).toHaveText(
-        "Couldn’t add Sol. The engine didn't confirm it.Try again",
+        "Couldn’t add Sol. Your bots' computer didn't confirm this. Check whether it changed before you try again.Try again",
       );
       await expect(dialog.getByRole("button", { name: "Try again to add Sol" })).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Open Juniper" })).toBeEnabled();
@@ -213,7 +213,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await hidden(job)).toBe(0);
         const apart = async () => {
           const field = (await job.boundingBox())!;
-          const plans = (await dialog.getByRole("radiogroup").boundingBox())!;
+          const plans = (await dialog
+            .getByRole("radiogroup", { name: "Subscription" })
+            .boundingBox())!;
           return plans.y - (field.y + field.height);
         };
         // Clear of the ring around the field that is typed in.
@@ -256,10 +258,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const request = dialog.getByRole("textbox", { name: "First request" });
       await request.fill("Tell me which three things to read first.");
       await expect(dialog.getByTestId("first-request-line")).toHaveText(
-        "Create and ask sends this to Juniper once. Create bot doesn't.",
+        "Create and ask sends this to Juniper once. Create only doesn't.",
       );
       await expect(dialog.getByTestId("first-request-line")).toBeInViewport({ ratio: 1 });
-      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+      await expect(dialog.getByRole("button", { name: "Create only" })).toBeEnabled();
       await dialog.getByRole("button", { name: "Create and ask" }).click();
       await expect(dialog).toHaveCount(0);
       await expect

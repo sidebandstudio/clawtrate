@@ -58,8 +58,27 @@ describe("the docs page (site/docs/index.html)", () => {
     }
     const guide = page.match(/<section\b[^>]*id="iphone-beta"[\s\S]*?<\/section>/)?.[0] ?? "";
     expect(values(guide, "href")).toContain(invite);
-    expect(guide).toMatch(/Phones and other apps[\s\S]*Make a code[\s\S]*Scan a setup code/);
+    expect(guide).toMatch(/Connect a phone or computer[\s\S]*Make a code[\s\S]*Scan a setup code/);
     expect(values(home, "href")).toContain("docs/#iphone-beta");
+  });
+
+  it("#2112: every page says which sign-ins and keys stay behind when bots come over, and which keys can come", () => {
+    const words = (path: string) =>
+      readFileSync(new URL(path, DOCS), "utf8")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\s+/g, " ");
+    const said =
+      "The sign-ins and keys that OpenClaw or Hermes keeps stay behind. " +
+      "A key saved in a chat, note, routine or skill can come along.";
+    const times = (path: string) => words(path).split(said).length - 1;
+    // Under Bring your bots over and Sign-ins and keys; the answer on the home page, and its data.
+    expect(times("index.html")).toBe(2);
+    expect(times("../index.html")).toBe(2);
+    expect(times("../llms.txt")).toBe(1);
+    // A card on Hermes alone, which leads to the docs.
+    expect(words("../integrations/index.html")).toContain(
+      "The sign-ins and keys that Hermes keeps stay behind.",
+    );
   });
 
   it("lands every link inside the page on something", () => {
@@ -213,5 +232,51 @@ it("#5730: the download page and the docs say to move Clawtrate to Applications,
   const updates = page.split('id="update-mac"')[1]!.split("</section>")[0]!;
   expect(plain(updates)).toContain(
     "If it says “Couldn’t install”, quit Clawtrate, drag it from Downloads to Applications and open it again. Your bots, chats and settings stay.",
+  );
+});
+
+it("#6644: the Mac download page and the setup guide say OpenCode's free models need no plan", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const download = readFileSync(new URL("../download/mac/index.html", DOCS), "utf8");
+  const plans = download.split('class="own-plan"')[1]!.split("</p>")[0]!;
+  expect(plain(plans)).toContain(
+    "a paid Claude plan, or any ChatGPT plan. OpenCode also has free models that don't need a plan.",
+  );
+  expect(plain(page)).toContain(
+    "OpenCode. Choose Set up, then Use free models. You don’t need a plan for these.",
+  );
+});
+
+it("the Mac guide says a new bot works without asking, and has Apps, then Bot teams, right after the daily work", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const section = (id: string) => page.split(` id="${id}"`)[1]!.split("</section>")[0]!;
+  expect(plain(section("make-a-bot"))).toContain(
+    "a new bot starts on Let it work without asking, so it can change or delete files and run commands on its computer without checking with you. Choose Ask me first if you want it to ask before changes.",
+  );
+  expect(section("make-a-bot")).toContain('<a href="#bot-teams">bot team</a>');
+  const sections = tags("sec").map(idOf);
+  const daily = sections.indexOf("daily-work");
+  expect(sections.slice(daily + 1, daily + 3)).toEqual(["apps", "bot-teams"]);
+  expect(plain(section("bot-teams"))).toContain(
+    "Each bot keeps its own permissions; joining shares no logins, accounts, memory or other chats. In some team chats, though, any bot on the team may see the messages there, including details from your accounts.",
+  );
+});
+
+it("the Mac guide says when a team routine can go on, and that closing Find keeps the chat where it is", () => {
+  const plain = (id: string) =>
+    page
+      .split(` id="${id}"`)[1]!
+      .split("</section>")[0]!
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ");
+  const daily = plain("daily-work");
+  expect(daily).toContain(
+    "If its original chat is settled, choose Reopen original chat first. Reopening the chat doesn’t resume the routine.",
+  );
+  expect(daily).toContain(
+    "An older team routine may also pause after an update if Clawtrate couldn’t confirm its team. Only then does its page offer Keep using this team.",
+  );
+  expect(plain("search")).toContain(
+    "Closing Find doesn’t take you back to the line you were reading before.",
   );
 });

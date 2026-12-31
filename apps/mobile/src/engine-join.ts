@@ -117,7 +117,8 @@ export type EngineJoin = {
     device: PairedDevice,
     name: string,
     engineId: string,
-    pin?: string,
+    pin: string | undefined,
+    saved: () => void,
   ) => Promise<void>;
   /** A code read from a link, to be scrubbed wherever it could show. */
   learn: (code: string) => void;
@@ -181,9 +182,12 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         done = true;
         clearTimeout(timer);
         stop();
-        client.stop();
         cancel = null;
-        resolve(outcome);
+        if (outcome instanceof Promise) resolve(outcome.finally(() => client.stop()));
+        else {
+          client.stop();
+          resolve(outcome);
+        }
       };
       cancel = () => {
         const went = sent;
@@ -195,11 +199,24 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         const { status, error, gatewayId, join: wait } = client.state.connection;
         if (status === "connected" && paired && gatewayId) {
           const device = paired;
+          // Once the session is saved, even a failure showing the next screen must leave it usable.
+          let saved = false;
           end(
-            join.joined(host, device, name, gatewayId, pin).then(
-              () => "paired" as const,
-              () => "failed" as const,
-            ),
+            join
+              .joined(host, device, name, gatewayId, pin, () => {
+                saved = true;
+              })
+              .then(
+                () => "paired" as const,
+                async () => {
+                  if (!saved) {
+                    timer = setTimeout(() => client.stop(), REVOKE_WAIT_MS);
+                    await client.call("device.revoke", { deviceId: device.id }).catch(() => {});
+                    clearTimeout(timer);
+                  }
+                  return "failed" as const;
+                },
+              ),
           );
         } else if (status === "error")
           end(
@@ -260,13 +277,15 @@ export type DialGate = (dials: number | null) => number | null;
  * Let go of a session: what the phone keeps goes first, whatever else happens (`drop`). Then the
  * engine is told to revoke it, if it can be reached: at once when connected, or once the dial
  * under way or one more lets it in, within `wait`. Nothing is dialled after that, and the client
- * stops. Nothing waits on the engine's answer.
+ * stops. Nothing waits on the engine's answer. A revoke that didn't go through calls `untold`, after
+ * the client stopped.
  */
 export async function forgetEngine(
   engine: Pick<EngineClient, "state" | "store" | "call" | "retry" | "stop">,
   deviceId: string,
   drop: () => Promise<void>,
   dials: DialGate,
+  untold: () => void,
   wait = REVOKE_WAIT_MS,
 ): Promise<void> {
   const { status } = engine.state.connection;
@@ -280,7 +299,10 @@ export async function forgetEngine(
     dials(before);
     throw error;
   }
-  if (!live) return engine.stop();
+  if (!live) {
+    engine.stop();
+    return untold();
+  }
   if (status === "reconnecting") engine.retry();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const gone = new Promise<void>((resolve) => (timer = setTimeout(resolve, wait)));
@@ -294,10 +316,14 @@ export async function forgetEngine(
     check();
     void gone.then(stop);
   });
-  void Promise.race([connected.then(() => engine.call("device.revoke", { deviceId })), gone])
-    .catch(() => {})
-    .finally(() => {
+  void Promise.race([
+    connected.then(() => engine.call("device.revoke", { deviceId })).then(() => true),
+    gone.then(() => false),
+  ])
+    .catch(() => false)
+    .then((told) => {
       clearTimeout(timer);
       engine.stop();
+      if (!told) untold();
     });
 }

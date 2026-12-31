@@ -50,11 +50,25 @@ const RECORD = {
   ],
 } as unknown as TaskRecord;
 
+/** The same two messages, each long enough to fill its lines at phone width. */
+const LONG = {
+  ...RECORD,
+  messages: RECORD.messages.map((each) => ({
+    ...each,
+    text: `${each.text} Downloads and the old phone backups grew too, by a few GB each.`,
+  })),
+} as TaskRecord;
+
 /**
- * Otto's disk task as the engine client folds that record, the chats changed by `more`, on a device
+ * Otto's disk task as the engine client folds `record`, the chats changed by `more`, on a device
  * that is nobody's with `onlyReads`.
  */
-async function shared(page: Page, more: Partial<Task> = {}, onlyReads?: true): Promise<void> {
+async function shared(
+  page: Page,
+  more: Partial<Task> = {},
+  onlyReads?: true,
+  record = RECORD,
+): Promise<void> {
   await openFixture(page, OPEN, "dark");
   await onEngine(page);
   await page.evaluate(
@@ -75,7 +89,7 @@ async function shared(page: Page, more: Partial<Task> = {}, onlyReads?: true): P
         },
       }));
     },
-    { task: TASK, folded: transcriptOf(TASK, RECORD, AT), more, onlyReads },
+    { task: TASK, folded: transcriptOf(TASK, record, AT), more, onlyReads },
   );
 }
 
@@ -169,6 +183,20 @@ test.describe("who reacted, by touch", () => {
     ]);
     await expect(menu.getByRole("menuitem")).toHaveText(["Copy text", "Copy message ID"]);
     await expect(menu).toBeInViewport({ ratio: 1 });
+  });
+
+  test("#6243: More's menu shows whole at phone width, on a short or long message, yours or the bot's", async ({
+    page,
+  }) => {
+    for (const record of [RECORD, LONG]) {
+      await shared(page, {}, undefined, record);
+      for (const id of ["asked", "answer"]) {
+        const menu = await holdMore(page, page.locator(`[data-message="${id}"]`));
+        await expect(menu).toBeInViewport({ ratio: 1 });
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+      }
+    }
   });
 
   test("#3617: that menu shows whole where a section of the history ends", async ({ page }) => {
@@ -324,10 +352,29 @@ test.describe("who reacted, by keyboard and pointer", () => {
     expect(await marks(page)).toEqual([]);
   });
 
-  for (const whose of ["one's own", "someone else's"] as const)
-    test(`#3617: a reply in a chat held open unseen ${whose === "one's own" ? "marks it unread" : "marks nothing when the chat is someone else's"}`, async ({
-      page,
-    }) => {
+  for (const { title, older, theirs, unread, sends } of [
+    {
+      title: "#3617: a reply in a chat held open unseen marks it unread on an older engine",
+      older: true,
+      sends: true,
+    },
+    {
+      title:
+        "#3617: a reply in a chat held open unseen marks nothing when the chat is someone else's",
+      older: true,
+      theirs: true,
+    },
+    {
+      title: "#6646: a reply in a chat held open unseen leaves the mark to the current engine",
+      older: false,
+    },
+    {
+      title: "#6646: a reply in a chat held open unseen needs no second mark on an older engine",
+      older: true,
+      unread: true,
+    },
+  ])
+    test(title, async ({ page }) => {
       const left = "agent:pip:week";
       await openFixture(page, `scene=main&bot=pip&task=${left}&search=on&routines=on`, "dark");
       await page.keyboard.press("ControlOrMeta+k");
@@ -340,7 +387,7 @@ test.describe("who reacted, by keyboard and pointer", () => {
         .click();
       await expect(page.getByTestId("way-back")).toHaveCount(1);
       await page.evaluate(
-        ({ left, theirs }) => {
+        ({ left, older, theirs, unread }) => {
           const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
           clawtrateFixture.sent.length = 0;
           clawtrateFixture.setState((state) => {
@@ -352,10 +399,11 @@ test.describe("who reacted, by keyboard and pointer", () => {
             const mark = theirs ? { cantWrite: true as const, whose: { name: "Sam" } } : {};
             return {
               ...state,
+              connection: older ? { ...state.connection, needsUnreadMark: true } : state.connection,
               tasksByBot: {
                 ...state.tasksByBot,
                 pip: state.tasksByBot.pip!.map((each) =>
-                  each.key === left ? { ...each, ...mark } : each,
+                  each.key === left ? { ...each, ...mark, unread } : each,
                 ),
               },
               transcripts: {
@@ -365,12 +413,12 @@ test.describe("who reacted, by keyboard and pointer", () => {
             };
           });
         },
-        { left, theirs: whose === "someone else's" },
+        { left, older, theirs: !!theirs, unread: !!unread },
       );
       await settle(page);
       const own = [{ key: left, unread: true }];
       const sent = (await marks(page)).filter(({ key }) => key === left);
-      expect(sent).toEqual(whose === "one's own" ? own : []);
+      expect(sent).toEqual(sends ? own : []);
     });
 });
 

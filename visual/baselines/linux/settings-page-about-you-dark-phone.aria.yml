@@ -7,7 +7,9 @@
   - list:
     - listitem:
       - paragraph: Accepted a summer internship in Lisbon, starting in June.
-      - text: Pip in Plan the week · 3:10 PM
+      - text: Pip in
+      - button "Open chat Plan the week": Plan the week
+      - text: · 3:10 PM
       - button "Edit"
       - button "Forget"
     - listitem:

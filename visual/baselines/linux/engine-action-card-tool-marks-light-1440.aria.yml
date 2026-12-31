@@ -97,5 +97,5 @@
   - textbox "Message Otto"
   - button "Stop Otto"
   - button "Tell it now" [disabled]
-  - status: Otto is working
+  - status: Stopped. Otto is working
 - status

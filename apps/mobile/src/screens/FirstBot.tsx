@@ -11,8 +11,14 @@ import {
   View,
 } from "react-native";
 import type Svg from "react-native-svg";
-import { FIRST_BOT_NAME, uncheckedAgent } from "../../../../packages/ui/src/bots/words.ts";
+import { asksNotYetFact, asksNotYetLine } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
+import {
+  ASK_FIRST_CHOICES,
+  FIRST_BOT_NAME,
+  uncheckedAgent,
+} from "../../../../packages/ui/src/bots/words.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
+import { AgentSetup } from "../components/AgentSetup.tsx";
 import { Composer } from "../components/Composer.tsx";
 import {
   capturePicture,
@@ -43,7 +49,7 @@ export function FirstBot({
   first: NonNullable<FirstBotFlow["first"]>;
   active: boolean;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const navBar = useNavBar();
   const { send, redact } = useRuntime();
   const { connection } = state;
@@ -139,7 +145,6 @@ export function FirstBot({
               onChangeText={(name) => patch({ name })}
               placeholder="Name"
               placeholderTextColor={c["text-faint"]}
-              keyboardAppearance={scheme}
               editable={!working}
               maxLength={40}
               selectTextOnFocus
@@ -252,10 +257,31 @@ export function FirstBot({
               </Txt>
             </View>
           )}
+          {first.notYet !== null && (
+            <View style={{ ...rule, gap: S["space-2"], paddingVertical: S["space-2"] }}>
+              <Txt testID="first-bot-asks-not-yet" size={S["text-sm"]} color="text-muted">
+                {first.full
+                  ? asksNotYetFact(first.notYet)
+                  : asksNotYetLine(first.notYet, redact(name))}
+              </Txt>
+              <View style={{ alignItems: "flex-start" }}>
+                <Button
+                  testID="first-bot-full"
+                  label={ASK_FIRST_CHOICES[1].name}
+                  small
+                  checked={first.full}
+                  disabled={working}
+                  onPress={() => patch({ full: !first.full })}
+                />
+              </View>
+            </View>
+          )}
           {choices.length ? (
             <Txt size={S["text-sm"]} color="text-muted">
               You can change the name and picture in Profile.
             </Txt>
+          ) : first.setup ? (
+            <AgentSetup state={state} setup={first.setup} />
           ) : first.free ? (
             <FreeModels
               account={first.free}

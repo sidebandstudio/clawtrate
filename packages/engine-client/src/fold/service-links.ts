@@ -3,7 +3,6 @@
 // engine may offer, is left out with everything of it.
 import {
   CHAT_SERVICES,
-  MAX_BOTS,
   MAX_SERVICE_LINKS,
   type ChatServiceName,
   type ClawtrateState,
@@ -21,12 +20,14 @@ const known = (service: ChatServiceName) => CHAT_SERVICES.includes(service);
  */
 export function serviceLinksOf(state: ClawtrateState, shell: Shell): ServiceLinksState | undefined {
   if (shell.serviceLinks === undefined) return undefined;
-  const { cannotLink, linking, links, offered, reachable } = shell.serviceLinks;
+  const { cannotLink, linking, links, offered, outdated, reachable } = shell.serviceLinks;
   const said = {
     offered: offered.filter(known),
     reachable,
+    ...(outdated === true && { outdated }),
     links: links.filter(({ service }) => known(service)).slice(0, MAX_SERVICE_LINKS),
-    cannotLink: cannotLink.slice(0, MAX_BOTS),
+    // Every one: a bot left out would be offered as one that can be linked.
+    cannotLink,
     linking: linking && known(linking.service) ? linking : null,
   };
   const { reviewed: _, ...held } = state.serviceLinks ?? { reviewed: 0 };
@@ -45,34 +46,43 @@ const CARD_STANDS: readonly ServiceWaitCard["stands"][] = [
   "expired",
 ];
 
+/** The workspace of a Slack channel, where the engine gave its name. */
+const workspaceOf = (link: ServiceLinksState["links"][number] | undefined) =>
+  link?.service === "slack" && !link.direct && link.workspace ? { workspace: link.workspace } : {};
+
 /**
  * What waits for this device's person from Slack and Discord, by the task it is in, oldest first.
  * What a newer engine tells of and this app can't show is left out: it would lead to no card.
  */
-export function serviceWaitsIn({ serviceLinks }: Shell): Map<string, TaskServiceWait[]> {
+export function serviceWaitsIn(
+  { serviceLinks }: Shell,
+  showsWorkspaces = false,
+): Map<string, TaskServiceWait[]> {
   const links = new Map(serviceLinks?.links.map((link) => [link.id, link]));
   const byTask = new Map<string, TaskServiceWait[]>();
   for (const { at, linkId, seq, stands, taskId } of serviceLinks?.waiting ?? []) {
     const link = links.get(linkId);
     if (link === undefined || !known(link.service) || !STANDS.includes(stands)) continue;
     const { place, service } = link;
-    byTask.set(taskId, [...(byTask.get(taskId) ?? []), { seq, stands, service, place, at }]);
+    const wait = { seq, stands, service, place, ...(showsWorkspaces && workspaceOf(link)), at };
+    byTask.set(taskId, [...(byTask.get(taskId) ?? []), wait]);
   }
   return byTask;
 }
 
 /**
  * One card's words as the engine gives them; undefined for one this app can't show. `links`: the
- * person's own, which say whether it came in their direct messages.
+ * person's own, which say whether it came in their direct messages, and a channel's workspace.
  */
 export function serviceWaitCardOf(
   waiting: ServiceWaiting,
-  links: ServiceLinksState["links"],
+  links: readonly ServiceLinksState["links"][number][],
   hideOwn: (text: string) => string,
 ): ServiceWaitCard | undefined {
   const { cameAt: at, messageId, place, reply, sentAt, seq, service, stands, turnId } = waiting;
   const { read, readFirst } = waiting;
   if (!known(service) || !CARD_STANDS.includes(stands)) return undefined;
+  const link = links.find(({ id }) => id === waiting.linkId);
   const text = hideOwn(reply?.text ?? "");
   const hidden = reply !== undefined && text !== reply.text;
   return {
@@ -80,11 +90,12 @@ export function serviceWaitCardOf(
     stands,
     service,
     place,
+    ...workspaceOf(link),
     at,
     messageId,
     turnId,
     sentAt,
-    ...(links.find(({ id }) => id === waiting.linkId)?.direct && { direct: true as const }),
+    ...(link?.direct && { direct: true as const }),
     ...(reply && {
       reply: {
         text,

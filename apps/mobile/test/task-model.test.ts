@@ -9,7 +9,6 @@ import {
   chosenModelPatch,
   modelChangeWords,
   modelGroups,
-  requestedTaskEffort,
   taskModelSummary,
   type ModelChange,
 } from "../src/presentation/task-model.ts";
@@ -72,7 +71,7 @@ describe("F-044 F-045: phone model words and confirmed changes", () => {
     expect(chosenModelPatch({ ...dev2, levels: [] }, "off").thinkingLevel).toBeNull();
   });
 
-  it("says only a confirmed change for this chat and keeps earlier effort ahead of the change", () => {
+  it("says only a confirmed change for this chat", () => {
     const stamp = { target: 1, gatewayId: "same" };
     const change: ModelChange = {
       id: 1,
@@ -95,7 +94,5 @@ describe("F-044 F-045: phone model words and confirmed changes", () => {
     expect(modelChangeWords({ model: null, thinkingLevel: null }, "Otto")).toBe(
       "Using Otto's own model and how hard it thinks.",
     );
-    expect(requestedTaskEffort([change], 9, "high")).toBe("low");
-    expect(requestedTaskEffort([change], 11, "low")).toBe("high");
   });
 });

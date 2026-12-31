@@ -4,7 +4,7 @@
 // week, Marlow 562,000 and the others none.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, WeekLimit } from "../packages/core/src/index.ts";
-import { contextFor, expect, picture, SIZES, type Theme } from "./fixture.ts";
+import { contextFor, escapeSettings, expect, NOW, picture, SIZES, type Theme } from "./fixture.ts";
 import { heading, openUsage, WIDE } from "./usage-helpers.ts";
 
 /** When the week that has `NOW`, a Monday, begins and ends. */
@@ -114,6 +114,30 @@ for (const size of [WIDE, PHONE]) {
         await shot(page, "list");
       });
 
+      test("#5506: an idle bot without an account shows its description in Usage", async ({
+        page,
+      }) => {
+        const usage = await openLimits(page, {}, { theme });
+        const idle = usage.locator('.u-bot[data-bot="quartermaster"]');
+        await expect(idle.locator("small")).toHaveText("Codex");
+        const description = "householdlogisticsandcalendarcoordination";
+        await page.evaluate((theme) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) => (bot.id === "quartermaster" ? { ...bot, theme } : bot)),
+            accounts: {
+              ...state.accounts,
+              bindings: state.accounts.bindings.filter(({ botId }) => botId !== "quartermaster"),
+            },
+          }));
+        }, description);
+        await expect(idle.locator("small")).toHaveText(description);
+        await expect(idle).toHaveAccessibleName(`${LONG}, ${description}, 0. Open its usage.`);
+        const name = idle.locator(".u-bot-name");
+        expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      });
+
       test(`#4832: a bot with no use in a time not all counted says so, never 0 (${theme}, ${size.name})`, async ({
         page,
       }) => {
@@ -175,13 +199,17 @@ for (const size of [WIDE, PHONE]) {
         await expect(dialog(page)).toBeVisible();
         await expect(field(page)).toBeFocused();
         await expect(field(page)).toHaveValue("");
-        await expect(says(page)).toContainText("Choose how many tokens Otto can use in a week.");
+        await expect(says(page)).toContainText(
+          "Choose how many tokens Otto can use in a week across all its subscriptions.",
+        );
         await expect(says(page)).toContainText("1.64M used");
         await expect(dialog(page).getByText(/^Used last week: (at least )?[\d,]+$/)).toBeVisible();
         await expect(dialog(page).getByRole("button", { name: "Remove limit" })).toHaveCount(0);
         await shot(page, "new");
         await field(page).fill("5,000,000");
-        await expect(says(page)).toContainText("Otto can use up to 5,000,000 tokens.");
+        await expect(says(page)).toContainText(
+          "Otto can use up to 5,000,000 tokens across all its subscriptions.",
+        );
         await expect(says(page)).toContainText("3,360,000 tokens left this week.");
         await expect(page.getByTestId("week-limit-ends")).toHaveText(
           /^Resets Mon, Nov 23, 12:00\sAM\. Runs that have already started, or are waiting, still finish\.$/,
@@ -204,7 +232,9 @@ for (const size of [WIDE, PHONE]) {
         await openLimits(page, { otto: limit(1_500_000) }, { theme });
         const rows = await openBot(page, "otto");
         await expect(rows).toContainText("New work paused");
-        await expect(rows).toContainText("1.64M of 1.5M tokens · Pause new work");
+        await expect(rows).toContainText(
+          "1.64M of 1.5M tokens across all its subscriptions · Pause new work",
+        );
         await expect(rows).toContainText("1,640,000 tokens");
         await expect(button(page, "otto")).toHaveText("Edit limit");
         await shot(page, "bot-paused");
@@ -237,10 +267,14 @@ for (const size of [WIDE, PHONE]) {
       await expect(button(page, "otto")).toHaveText("Edit limit");
       let rows = await openBot(page, "otto");
       await expect(rows).toContainText("Limit reached");
-      await expect(rows).toContainText("1.64M of 1.5M tokens · Warn only");
+      await expect(rows).toContainText(
+        "1.64M of 1.5M tokens across all its subscriptions · Warn only",
+      );
       await button(page, "otto").click();
       await expect(menu(page, "At the limit: Warn me")).toBeVisible();
-      await expect(says(page)).toContainText("Warn me when Otto reaches 1,500,000 tokens.");
+      await expect(says(page)).toContainText(
+        "Warn me when Otto reaches 1,500,000 tokens across all its subscriptions.",
+      );
       await expect(says(page)).toContainText("Otto has already used this many this week.");
       await page.keyboard.press("Escape");
       await expect(dialog(page)).toHaveCount(0);
@@ -284,7 +318,9 @@ for (const size of [WIDE, PHONE]) {
     }) => {
       await openLimits(page, { otto: limit(4_000_000) }, { week: "uncounted" });
       const rows = await openBot(page, "otto");
-      await expect(rows).toContainText("At least 1.64M of 4M tokens · Pause new work");
+      await expect(rows).toContainText(
+        "At least 1.64M of 4M tokens across all its subscriptions · Pause new work",
+      );
       await expect(rows).toContainText("2 runs weren't counted");
       await expect(rows).toContainText("At least 1,640,000 tokens");
       await button(page, "otto").click();
@@ -326,7 +362,9 @@ for (const size of [WIDE, PHONE]) {
       const who = "Only an Owner or a Manager can change a bot's limit.";
       await expect(usage).toContainText(who);
       const rows = await openBot(page, "otto");
-      await expect(rows).toContainText("1.64M of 1.5M tokens · Pause new work");
+      await expect(rows).toContainText(
+        "1.64M of 1.5M tokens across all its subscriptions · Pause new work",
+      );
       await expect(usage).toContainText(who);
       await expect(rows.getByRole("button")).toHaveCount(0);
       await picture(page, `settings-page-usage-limit-member-dark-${size.name}.png`);
@@ -338,7 +376,9 @@ for (const size of [WIDE, PHONE]) {
       await openLimits(page, { quartermaster: limit(1_000_000_000_000) });
       await button(page, "quartermaster").click();
       await expect(field(page)).toHaveValue("1,000,000,000,000");
-      await expect(says(page)).toContainText(`${LONG} can use up to 1,000,000,000,000 tokens.`);
+      await expect(says(page)).toContainText(
+        `${LONG} can use up to 1,000,000,000,000 tokens across all its subscriptions.`,
+      );
       const fits = () => dialog(page).evaluate((shown) => shown.scrollWidth <= shown.clientWidth);
       expect(await fits()).toBe(true);
       expect(await field(page).evaluate((input) => input.scrollWidth <= input.clientWidth)).toBe(
@@ -431,6 +471,43 @@ for (const size of [WIDE, PHONE]) {
       expect(await sent(page)).toHaveLength(1);
     });
 
+    test(`#7083: Return holds the weekly limit and keeps the keyboard through a refusal (${size.name})`, async ({
+      page,
+    }) => {
+      await openLimits(page, { marlow: limit(3_000_000, { until: NEXT_MONDAY }) });
+      type Pending = { clawtrateFixture: Fixture; refuseLimit(): void };
+      await page.evaluate(() => {
+        const host = window as unknown as Pending;
+        const fixture = host.clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "setBotWeekLimit"
+            ? new Promise((_, reject) => {
+                host.refuseLimit = () => reject(new Error("The disk is full."));
+              })
+            : invoke(command);
+      });
+      await button(page, "marlow").click();
+      await field(page).fill("4,000,000");
+      await field(page).press("Enter");
+      await expect(field(page)).not.toBeEditable();
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.type("9");
+      await expect(field(page)).toHaveValue("4,000,000");
+      const atLimit = menu(page, "At the limit: Pause new work");
+      const duration = menu(page, "Duration: This week only");
+      await expect(atLimit).toBeDisabled();
+      await expect(duration).toBeDisabled();
+      await picture(dialog(page), `settings-page-usage-limit-saving-dark-${size.name}.png`);
+      await page.evaluate(() => (window as unknown as Pending).refuseLimit());
+      await expect(dialog(page).getByRole("alert")).toHaveText("The disk is full.");
+      await expect(field(page)).toBeFocused();
+      await expect(field(page)).toBeEditable();
+      await expect(field(page)).toHaveValue("4,000,000");
+      await expect(atLimit).toBeEnabled();
+      await expect(duration).toBeEnabled();
+    });
+
     test(`#4659: a limit the engine refuses stays in the dialog with its reason (${size.name})`, async ({
       page,
     }) => {
@@ -449,6 +526,106 @@ for (const size of [WIDE, PHONE]) {
       await expect(dialog(page).getByRole("alert")).toHaveText("The disk is full.");
       await expect(field(page)).toHaveValue("4,000,000");
       await expect(dialog(page).getByRole("button", { name: "Set limit" })).toBeEnabled();
+    });
+  });
+}
+
+/** Three Codex plans' five-hour limits, by how much of each is used. */
+const PLANS = { home: 100, work: 95, spare: 14 };
+type Plan = keyof typeof PLANS;
+/** The engine's three plans, with Otto on `on`; `read`, how many minutes ago each was read. */
+const ottoOn = (page: Page, on: Plan, read: Partial<Record<Plan, number>> = {}) =>
+  page.evaluate(
+    ({ on, plans, read, now }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const names = Object.keys(plans).map((id) => ({
+        id: `codex:${id}`,
+        label: id[0]!.toUpperCase() + id.slice(1),
+        usedPercent: plans[id as keyof typeof plans],
+        ago: read[id as keyof typeof plans],
+      }));
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: names.map(({ id, label }) => ({ ...state.accounts.accounts[0]!, id, label })),
+          bindings: state.accounts.bindings.map((binding) =>
+            binding.botId === "otto"
+              ? { ...binding, provider: "codex", account: `codex:${on}` }
+              : binding,
+          ),
+        },
+        usage: {
+          ...state.usage!,
+          limits: {
+            ...state.usage!.limits,
+            providers: names.map(({ id, label, usedPercent, ago }) => ({
+              provider: "codex",
+              account: id,
+              displayName: label,
+              windows: [
+                {
+                  label: "5-hour",
+                  usedPercent,
+                  resetAt: now + 2 * 3_600_000,
+                  ...(ago === undefined ? {} : { readAt: now - ago * 60_000 }),
+                },
+              ],
+              error: null,
+            })),
+          },
+        },
+      }));
+    },
+    { on, plans: PLANS, read, now: NOW.getTime() },
+  );
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`A plan's limit in a chat at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test(`#6732: a chat warns only about the plan its bot runs on, and Usage keeps all three (${size.name})`, async ({
+      page,
+    }) => {
+      const usage = await openUsage(page);
+      await ottoOn(page, "spare");
+      const left = usage.getByTestId("limit").locator(".u-quota b");
+      await expect(left).toHaveText(["0%", "5%", "86%"]);
+      await escapeSettings(page);
+      const note = page.getByTestId("limit-note");
+      await expect(page.locator(".composer")).toBeVisible();
+      await expect(note).toHaveCount(0);
+      await ottoOn(page, "home");
+      await expect(note).toHaveText(/^Codex\u00a0·\u00a0Home reports its 5-hour limit reached/);
+      await ottoOn(page, "work");
+      await expect(note).toHaveText(/^Codex\u00a0·\u00a0Work reports 95% of its 5-hour limit used/);
+      await ottoOn(page, "spare");
+      await expect(note).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+,");
+      const row = page.locator(".b-nav-item", { hasText: "Usage" });
+      if (!(await usage.isVisible())) await row.click();
+      await expect(left).toHaveText(["0%", "5%", "86%"]);
+    });
+
+    test(`#6734: a chat's limit warning has the time of its own plan's reading (${size.name})`, async ({
+      page,
+    }) => {
+      const usage = await openUsage(page);
+      await ottoOn(page, "home", { home: 20, work: 60, spare: 40 });
+      const read = usage.getByTestId("limit").locator(".u-plan-name small");
+      await expect(read).toHaveText([/Read 5:20 PM$/, /Read 4:40 PM$/, /Read 5:00 PM$/]);
+      await escapeSettings(page);
+      const note = page.getByTestId("limit-note");
+      await expect(note).toContainText("limit reached, as of 5:20 PM. It resets Nov 16.");
+      // Only another plan is read again.
+      await ottoOn(page, "home", { home: 20, work: 0, spare: 40 });
+      await expect(note).toContainText("limit reached, as of 5:20 PM. It resets Nov 16.");
+      await picture(page, `limit-note-own-reading-dark-${size.name}.png`);
+      await ottoOn(page, "work", { home: 20, work: 60, spare: 40 });
+      await expect(note).toContainText("5-hour limit used, as of 4:40 PM.");
+      // With no time known for it, none is said.
+      await ottoOn(page, "home", { work: 0 });
+      await expect(note).toContainText("limit reached. It resets Nov 16.");
     });
   });
 }

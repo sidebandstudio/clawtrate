@@ -7,9 +7,10 @@ import { followAtChat, LOOK_MS } from "../src/main/at-chat.ts";
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-function mac() {
+/** A Mac; or, with `asked`, a Windows PC, where the system is also asked whether it is in use. */
+function mac(asked = false) {
   const app = new EventEmitter();
-  const now = { front: true, idle: 0, driven: 0 };
+  const now = { front: true, idle: 0, driven: 0, inUse: true };
   const power = Object.assign(new EventEmitter(), { getSystemIdleTime: () => now.idle });
   const said: (string | null)[] = [];
   const { show, look } = followAtChat({
@@ -17,6 +18,7 @@ function mac() {
     power,
     inFront: () => now.front,
     driven: () => now.driven,
+    ...(asked && { inUse: () => now.inUse }),
     tell: (chat) => said.push(chat),
   });
   /** What was told since the last look. */
@@ -90,6 +92,26 @@ it("#5276: nobody is at a chat that isn't on screen, with another window in fron
   expect(told()).toEqual([]);
   power.emit("resume");
   expect(told()).toEqual(["trip"]);
+});
+
+it("#6091: on Windows nobody is at a chat while the system doesn't say that the PC is in use, and somebody is again once it does", () => {
+  const { app, now, show, told } = mac(true);
+  // Locked since before the app started, so no event says it.
+  now.inUse = false;
+  show("plan");
+  app.emit("browser-window-focus");
+  vi.advanceTimersByTime(LOOK_MS * 3);
+  expect(told()).toEqual([]);
+  now.inUse = true;
+  vi.advanceTimersByTime(LOOK_MS);
+  expect(told()).toEqual(["plan"]);
+  // The screen saver comes on while the last use is still recent.
+  now.inUse = false;
+  vi.advanceTimersByTime(LOOK_MS * 2);
+  expect(told()).toEqual([null]);
+  now.inUse = true;
+  vi.advanceTimersByTime(LOOK_MS);
+  expect(told()).toEqual(["plan"]);
 });
 
 it("#5276: while a bot or a paired device has the Mac nobody is there, nor until what was used since can't be its own", () => {

@@ -8,7 +8,16 @@ import { test, type Locator, type Page } from "@playwright/test";
 import type { TranscriptItem } from "../packages/core/src/index.ts";
 import { newRun } from "../packages/core/src/runs.ts";
 import { BUDGET } from "../tools/budget-page.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  holdClock,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 const AT = NOW.getTime();
@@ -92,6 +101,22 @@ async function pressAsTheLineGoes(
 
 test.describe("a press as the working line goes", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#7286: Allow works at once while another run writes below the request and the chat follows", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=approval-run-ended");
+    const card = page.getByTestId("approval-card");
+    const allow = card.getByRole("button", { name: "Allow once", exact: true });
+    await expect(allow).toBeEnabled();
+    await holdClock(page);
+    const before = (await allow.boundingBox())!.y;
+    await working(page, "agent:otto:transcode-cache");
+    await expect(allow).toBeInViewport({ ratio: 1 });
+    expect(Math.abs((await allow.boundingBox())!.y - before)).toBeGreaterThan(2);
+    await allow.click();
+    await expect(card).toHaveAttribute("data-state", "allowed");
+  });
 
   for (const [motion, query] of [
     ["", ""],

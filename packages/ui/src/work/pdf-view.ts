@@ -32,6 +32,16 @@ export type Zoom = "fit" | number;
 export type PageSize = { width: number; height: number };
 
 /**
+ * Only pages up to the first missing size can form a continuous selection. Wait for the
+ * opening page too, so a saved position is never fitted to a temporary page height.
+ */
+export function readyPageSizes(measured: readonly PageSize[], opening: number): PageSize[] | null {
+  const gap = measured.findIndex((size) => !size);
+  const end = gap < 0 ? measured.length : gap;
+  return opening < end ? measured.slice(0, end) : null;
+}
+
+/**
  * The zoom that fits the widest page to `available` CSS pixels, never wider than `widest` (the
  * pane's `FIT_WIDEST`; the reading view's page opens at its full width, so has none).
  */
@@ -90,12 +100,14 @@ export function scrollKeeping(
     }
   if (page < 0 || after.tops[page] === undefined) return { left: 0, top: 0 };
   const down = (y - before.tops[page]!) / before.heights[page]!;
+  const top = after.tops[page]! + down * after.heights[page]! - at.y;
   const leftBefore = (Math.max(viewWidth, before.width) - before.widths[page]!) / 2;
   const across = (scroll.left + at.x - leftBefore) / before.widths[page]!;
   const leftAfter = (Math.max(viewWidth, after.width) - after.widths[page]!) / 2;
   return {
     left: Math.max(0, Math.round(leftAfter + across * after.widths[page]! - at.x)),
-    top: Math.max(0, Math.round(after.tops[page]! + down * after.heights[page]! - at.y)),
+    // The gap above page one stays the same size when a wider page changes the fit.
+    top: y === 0 ? 0 : Math.max(0, Math.round(top)),
   };
 }
 

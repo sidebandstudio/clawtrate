@@ -12,15 +12,20 @@ import {
   type Typed,
 } from "../computer.ts";
 import { macPipe, screenPreview } from "./preview.ts";
-import { CaptureConfirmationRequired, startDriver, type Driver } from "./driver.ts";
+import { CaptureConfirmationRequired, NotInFront, startDriver, type Driver } from "./driver.ts";
 import {
+  askLast,
   keyboardOf,
   outsideClawtrate,
+  sameReceiver,
+  seenIn,
+  type AskLast,
+  type FrontWindows,
   type HeldKeyboard,
   type Landing,
   type OutsideClawtrate,
 } from "./own-window.ts";
-import { inputUse, personWatch, type ReadInputUse } from "./person.ts";
+import { inputUse, personWatch, type InputUse, type ReadInputUse } from "./person.ts";
 
 const target = { kind: "desktop", display_id: "primary" };
 // The keyboard can take a moment to move after a shortcut or a Return. Look again until it has.
@@ -33,8 +38,12 @@ const PIECE = 16;
 const TYPE_MS = 25000;
 // A controlling device still has to hear the answer before its picture expires.
 const REPLY_MS = 200;
+// System Settings can be too slow to answer while it loads a page. Ask it again until it has.
+const SETTINGS_MS = 2000;
+const SETTINGS_STEP_MS = 100;
 type Availability =
   | "failed"
+  | "slow"
   | "dialog"
   | "ready"
   | "locked"
@@ -50,9 +59,25 @@ type Picture = {
   /** One pixel of the picture in screen points, as the driver works it out. */
   across: number;
   down: number;
-  /** When it was asked for: anything later may not be in it. */
-  at: number;
 };
+/** What a bot goes by until it looks again. */
+type Look = {
+  /** When the picture was asked for: anything later may not be in it. */
+  at: number;
+  /** The windows there right before the picture and still right after it. Undefined if never asked. */
+  windows: FrontWindows | undefined;
+  /** Somebody used the Mac since. It stays so until the next look, whatever can still be told. */
+  used?: true;
+};
+/**
+ * So many actions held up because it can't be told what is in front, with none sent in between, and
+ * the bot stops using the Mac for its turn. A picture that works out doesn't start it anew.
+ */
+const UNTOLD = 2;
+/** How often it is asked again after a press while windows still move, as when it brought one forward. */
+const SETTLES = 10;
+/** How often it is asked where the keyboard is while the driver types a piece. */
+const FOLLOW_MS = 20;
 type Input = Exclude<ComputerAction, { action: "check" | "quiet" | "screenshot" | "settings" }>;
 
 function input(action: Input): [string, Record<string, unknown>] {
@@ -150,7 +175,7 @@ function typedOf(text: string, sent: string, sending: boolean): Typed | undefine
 }
 
 export function macComputer(
-  check: (botInput?: boolean) => Promise<Availability>,
+  check: (botInput?: boolean, stop?: AbortSignal) => Promise<Availability>,
   outside: OutsideClawtrate,
   start: (signal: AbortSignal) => Promise<Driver>,
   open?: (permission: "recording" | "accessibility") => Promise<void>,
@@ -158,25 +183,162 @@ export function macComputer(
   keyboard?: ReturnType<typeof keyboardOf>,
   /** A bot waits while the person uses the keyboard or mouse. Without it nothing waits. */
   use?: ReadInputUse,
+  /** A bot looks again once another window is where its input goes. Without it that goes unseen. */
+  last?: AskLast,
 ): ComputerHost {
-  const person = use && personWatch(use);
+  /** What the last question before an input said of the Mac's use, for the watch to take in. */
+  let said: InputUse | undefined;
+  const person = use && personWatch(async (signal) => said ?? (await use(signal)));
+  /** Where the last answer said a press would go: for each point the window that gets it. */
+  let aim:
+    | {
+        points: Point[];
+        windows: FrontWindows["windows"];
+        before: FrontWindows["windows"];
+      }
+    | undefined;
+  let untold = 0;
+  const giveUp = () => (++untold >= UNTOLD ? "capture-failed" : "stale");
   let driver: Driver | undefined;
   let picture: Picture | undefined;
+  // Kept when only the driver ends: what it goes by is no newer for that.
+  let look: Look | undefined;
   let active: AbortController | undefined;
+  /** Until each driver closed here is gone. */
+  let leaving: Promise<unknown> | undefined;
   // Set by a run's first action, even one that fails. A driver can start again within the run, so
   // only the end of the run clears it.
   let begun = false;
   function close() {
     active?.abort();
+    const gone = driver?.gone;
     driver?.close();
     driver = picture = undefined;
+    if (!gone) return;
+    const all: Promise<void> = Promise.all([leaving, gone]).then(() => {
+      if (leaving === all) leaving = undefined;
+    });
+    leaving = all;
+  }
+  /** Whether anybody used the Mac since the bot's look, or it has none. */
+  function used(): boolean {
+    if (look && person?.since(look.at)) look.used = true;
+    return !look || look.used === true;
+  }
+  async function askNow(stop: AbortSignal, points: readonly Point[] = []) {
+    const answer = await last!(points, stop).catch(() => undefined);
+    stop.throwIfAborted();
+    return answer;
+  }
+  /**
+   * The last question before an input, answered as one: has anybody used the Mac since the bot's look,
+   * and is what this goes to what the bot saw there? Undefined if it may go in. No answer is never a
+   * yes, and one missing now is not the same as one missing at the look.
+   */
+  async function changed(where: Landing[], stop: AbortSignal) {
+    aim = undefined;
+    if (!last) return;
+    if (!look?.windows) return "stale";
+    const points = where.filter((each) => each !== "keyboard");
+    const asked = macTime();
+    const answer = await askNow(stop, points);
+    if (!answer) return giveUp();
+    if (answer === "old") return answer;
+    if (answer === "moving") return "stale";
+    if (answer.use) {
+      // The watch counts back from now. The answer is from when it was asked: on its way for a while,
+      // it would make the bot's own last key look like one after it.
+      said = { ...answer.use, idle: answer.use.idle + (macTime() - asked) };
+      const busy = await person?.busy(stop).finally(() => (said = undefined));
+      const since = used();
+      if (busy) return "person";
+      if (since) return "stale";
+    }
+    const { windows } = look;
+    if (where.includes("keyboard")) {
+      if (!answer.windows.told) return giveUp();
+      // It has come into the picture since.
+      if (!windows.told) return "stale";
+    }
+    if (windows.keys !== answer.windows.keys) return "stale";
+    for (const [i, point] of points.entries())
+      if (!sameReceiver(windows, answer.windows, point, answer.hits[i]!)) return "stale";
+    if (points.length > 0) {
+      // Each was just found to be in the picture, so none is missing.
+      const before = answer.windows.windows;
+      const under = answer.hits.map((hit) => before.find(({ id }) => id === hit)!);
+      aim = { points, windows: under, before };
+    }
+    untold = 0;
+  }
+  /**
+   * After a press: whether the window moved, closed or was covered. The press itself can do any
+   * of those things. A menu can open or close with a press, so only ordinary windows count.
+   */
+  async function missed(stop: AbortSignal): Promise<boolean> {
+    if (!aim) return false;
+    const { points, windows, before } = aim;
+    let answer = await askNow(stop, points);
+    for (let again = 0; answer === "moving" && again < SETTLES; again++) {
+      await pause(FOCUS_STEP_MS, stop);
+      answer = await askNow(stop, points);
+    }
+    if (!answer || typeof answer === "string") return true;
+    const now = answer.windows.windows;
+    if (windows.some(({ id, ordinary }) => ordinary && !now.some((each) => each.id === id)))
+      return true;
+    // Dragging a window away can reveal one that was already underneath. A new window over
+    // the start, or a different one there while the original stayed put, is another matter.
+    if (points.length === 2 && windows[0]!.ordinary) {
+      const start = now.find(({ id }) => id === answer.hits[0]);
+      if (!start) return true;
+      if (start.ordinary && start.id !== windows[0]!.id) {
+        if (now.some(({ at }) => at === windows[0]!.at)) return true;
+        if (!before.some(({ at, holds }) => at === start.at && holds(points[0]!))) return true;
+      }
+    }
+    // Where a click went, or the end of a drag. The window it was for can have come along with it.
+    if (!windows.at(-1)!.ordinary) return false;
+    const there = now.find(({ id }) => id === answer.hits.at(-1));
+    if (!there) return true;
+    if (!there.ordinary) return false;
+    if (points.length === 1) return there.at !== windows[0]!.at;
+    return !windows.some(({ id }) => id === there.id);
+  }
+  /** After a piece of text: whether it surely went where the bot saw the keyboard. */
+  async function strayed(stop: AbortSignal) {
+    if (!last) return;
+    const answer = await askNow(stop);
+    if (!answer) return giveUp();
+    if (answer === "old") return answer;
+    return answer !== "moving" && look?.windows?.keys === answer.windows.keys ? undefined : "stale";
+  }
+  /** While the driver types a piece: whether the keyboard was elsewhere at any time it was asked. */
+  function follow(stop: AbortSignal) {
+    const typed = new AbortController();
+    const until = AbortSignal.any([stop, typed.signal]);
+    const left = (async () => {
+      for (;;) {
+        await pause(FOLLOW_MS, until);
+        const astray = await strayed(stop);
+        if (astray) return astray;
+      }
+    })().catch(() => undefined);
+    return () => {
+      typed.abort();
+      return left;
+    };
   }
   return {
     close() {
       begun = false;
+      look = undefined;
+      untold = 0;
       close();
     },
     async perform(action, signal, until): Promise<ComputerResult> {
+      // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
+      if (leaving) await leaving;
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
       const stop = AbortSignal.any([signal, active.signal]);
@@ -195,7 +357,7 @@ export function macComputer(
           action.action !== "settings" &&
           action.action !== "quiet" &&
           action.action !== "screenshot";
-        const status = await check(botInput);
+        const status = await check(botInput, stop);
         stop.throwIfAborted();
         if (action.action === "settings") {
           if (status === action.permission) await open?.(status);
@@ -207,7 +369,7 @@ export function macComputer(
           const quiet = !person || (await person.quiet(stop));
           stop.throwIfAborted();
           if (!quiet) return { status: "person" };
-          return { status: !picture || person?.since(picture.at) ? "stale" : "ready" };
+          return { status: !picture || used() ? "stale" : "ready" };
         }
         stop.throwIfAborted();
         const takeBack = !begun && action.action === "screenshot" ? keyboard?.held() : undefined;
@@ -235,21 +397,37 @@ export function macComputer(
         }
         // Starting the driver or checking geometry can span a lock, revocation or new dialog.
         // Check focus again at the last await before sending bot input.
-        const now = await check(botInput);
+        const now = await check(botInput, stop);
         stop.throwIfAborted();
         if (now !== "ready") {
           close();
           return { status: now };
         }
         if (action.action === "screenshot") {
-          await person?.looked(stop);
-          const at = macTime();
-          // The driver binds the capped PNG to the session and maps its pixels back on Retina.
-          const { details, png } = await session.call(
-            "get_desktop_state",
-            { max_image_dimension: 1440 },
-            stop,
-          );
+          let at = 0;
+          let windows: FrontWindows | undefined;
+          // The one before counts no more, also if this one doesn't work out.
+          if (last) look = undefined;
+          let shot: Awaited<ReturnType<Driver["call"]>>;
+          for (let again = false; ; again = true) {
+            await person?.looked(stop);
+            // From before the picture: what a person does while it is taken may not be in it.
+            at = macTime();
+            const before = last && (await askNow(stop));
+            // The driver binds the capped PNG to the session and maps its pixels back on Retina.
+            shot = await session.call("get_desktop_state", { max_image_dimension: 1440 }, stop);
+            const then = last && (await askNow(stop));
+            if (!last) break;
+            if (before === "old" || then === "old") return { status: "old" };
+            // No picture without its windows: the bot would go by one that nothing can be checked against.
+            if (!before || !then) return { status: giveUp() };
+            if (before !== "moving" && then !== "moving")
+              windows = seenIn(before.windows, then.windows);
+            if (windows) break;
+            // A window came, went or moved meanwhile: which one the picture shows can't be known.
+            if (again) return { status: "stale" };
+          }
+          const { details, png } = shot;
           const {
             screenshot_width: width,
             screenshot_height: height,
@@ -286,8 +464,8 @@ export function macComputer(
             scale,
             across: fullWidth / width / scale,
             down: fullHeight / height / scale,
-            at,
           };
+          look = { at, windows };
           // The person may be writing in Clawtrate. Only the driver in front has the keyboard taken
           // back from it, never an app the person or the bot has gone to.
           if (takeBack && (await keyboard!.taken(stop).catch(() => false)) && !stop.aborted)
@@ -295,19 +473,25 @@ export function macComputer(
           return { status: "picture", width, height, png };
         }
         const recheck = async (): Promise<ComputerResult | undefined> => {
-          const now = await check(botInput);
+          const now = await check(botInput, stop);
           stop.throwIfAborted();
           if (now === "ready") return;
           close();
           return { status: now };
         };
-        // Clawtrate's own windows are only for the person. Asking where this would land is the last
-        // thing awaited before each piece of input, right after whether the person is using the Mac.
+        // Clawtrate's own windows are only for the person. Asking where this would land comes right
+        // after whether the person is using the Mac, before each piece of input. What anybody did since
+        // the bot's look, or another window where this goes, whoever brought it there, means that the
+        // bot looks again first. That is the last thing awaited, so a window that came forward during
+        // the other questions counts too.
         const refusal = async (where: Landing[]): Promise<ComputerResult | undefined> => {
           const end = Math.min(macTime() + FOCUS_MS, (until ?? Infinity) - REPLY_MS);
           let checked = true;
           for (;;) {
-            if (await person?.busy(stop)) return { status: "person" };
+            const busy = await person?.busy(stop);
+            const stale = last && used();
+            if (busy) return { status: "person" };
+            if (stale) return { status: "stale" };
             let clear = true;
             for (const each of where) clear &&= await outside(each, stop).catch(() => false);
             stop.throwIfAborted();
@@ -317,6 +501,8 @@ export function macComputer(
               await pause(FOCUS_STEP_MS, stop);
               checked = false;
             } else if (checked) {
+              const other = await changed(where, stop);
+              if (other) return { status: other };
               // A busy event loop can defer the abort timer until after these checks.
               return until !== undefined && macTime() >= until ? { status: "stale" } : undefined;
             } else {
@@ -348,17 +534,41 @@ export function macComputer(
           const [name, args] = input(part);
           sending = true;
           person?.sending(part);
-          const { details } = await session.call(name, { ...args, target }, stop);
+          const followed = last && part.action === "type" ? follow(stop) : undefined;
+          const { details } = await session
+            .call(name, { ...args, target }, stop)
+            .catch((error: unknown) => {
+              void followed?.();
+              throw error;
+            });
+          const left = await followed?.();
           const meanwhile = await person?.sent(stop);
+          // Kept with the look as it is seen, whatever the times say or a later question can't.
+          if (look && (meanwhile || used())) look.used = true;
           if (
             details.effect !== "confirmed" &&
             details.effect !== "unverifiable" &&
             details.effect !== "partial"
           )
             return partly({ status: "failed" });
+          if (await missed(stop)) {
+            if (look) look.used = true;
+            return { status: "elsewhere" };
+          }
           // Some of this piece may never have arrived, so it doesn't count as typed for sure.
           if (meanwhile === "dropped" && part.action === "type")
             return partly({ status: "person" });
+          // Nor does it unless the same window was in front all along.
+          const astray = part.action === "type" && (left ?? (await strayed(stop)));
+          if (astray) return partly({ status: meanwhile ? "person" : astray });
+          // The driver says how many characters of it went in. The rest of the piece isn't sure.
+          if (part.action === "type" && details.effect === "partial") {
+            const some = Number(details.delivered_chars);
+            done += [...part.text]
+              .slice(0, Number.isInteger(some) ? Math.max(0, some) : 0)
+              .join("");
+            return partly({ status: "stale" });
+          }
           sending = false;
           confirmed &&= details.effect === "confirmed";
           if (part.action === "type") done += part.text;
@@ -367,6 +577,11 @@ export function macComputer(
         }
         return { status: confirmed ? "confirmed" : "sent" };
       } catch (error) {
+        if (error instanceof NotInFront && !stop.aborted) {
+          // The driver refused this piece before sending it. Earlier pieces still count.
+          sending = false;
+          return partly({ status: "behind" });
+        }
         close();
         if (sending) person?.over();
         if (error instanceof CaptureConfirmationRequired) return { status: "confirmation" };
@@ -434,11 +649,25 @@ export function appComputer(
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
   const host = macComputer(
-    async () => {
+    async (botInput, stop) => {
       const state = await screenState(helpers);
       if (state === "locked" || state === "display") return state;
       if (state !== "ready" && state !== "recording") return "locked";
-      return accessible() ? state : "accessibility";
+      if (!accessible()) return "accessibility";
+      if (!botInput || state !== "ready") return state;
+      // A prompt or a sheet in System Settings is only the person's, whether or not the bot saw it.
+      const end = macTime() + SETTINGS_MS;
+      let answer = await helper.read("i");
+      while ((answer === "settings" || answer === "nobody") && macTime() < end) {
+        await pause(SETTINGS_STEP_MS, stop!);
+        answer = await helper.read("i");
+      }
+      if (answer === "clear") return state;
+      if (answer === "dialog") return answer;
+      if (answer === "settings") return "slow";
+      // A stray line must never answer the next question.
+      helper.close();
+      return "failed";
     },
     outsideClawtrate(helper),
     (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId }),
@@ -446,6 +675,7 @@ export function appComputer(
     false,
     keyboardOf(held, helper),
     inputUse(helper),
+    askLast(helper),
   );
   return {
     perform: host.perform,

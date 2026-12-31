@@ -61,6 +61,30 @@ describe("#1370 F-307: Find searches every page of a PDF", () => {
     expect(MAX_PDF_SEARCH_CHARS).toBe(2_097_152);
   });
 
+  it("#1530: Find names the preview limit only when the PDF has more pages", async () => {
+    const state = await settled(new PdfSearch(100, pages(["ridge"]).read), "lake");
+    expect(searchNote(state, 100)).toBeNull();
+    expect(searchNote(state, 120)).toBe(
+      "Find searches only the preview, which shows the first 100 of 120 pages.",
+    );
+    expect(searchNote({ ...state, done: false }, 120)).toBeNull();
+    expect(searchNote({ ...state, query: "" }, 120)).toBeNull();
+  });
+
+  it("#1530: Find reports missing text only for the pages in the preview", async () => {
+    const state = await settled(new PdfSearch(100, pages([]).read), "ridge");
+    expect(searchNote(state, 1_200)).toBe(
+      "Find searches only the preview, which shows the first 100 of 1,200 pages. This preview has no text to search.",
+    );
+  });
+
+  it("#1530: Find distinguishes the preview limit from an earlier text limit", async () => {
+    const state = await settled(new PdfSearch(100, pages(["a", "b", "c"]).read, 2), "c");
+    expect(searchNote(state, 120)).toBe(
+      "Find searches only the preview, which shows the first 100 of 120 pages. The search covers pages 1 to 2 of 100: the rest is past the text Clawtrate reads of a document.",
+    );
+  });
+
   it("F-307: a page's text is read once; a new query stops the last search, and nothing of it is reported after", async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));

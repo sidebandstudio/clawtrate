@@ -164,6 +164,7 @@ function BotChoices({
     <div className="cx-choices" role="radiogroup" aria-label={label} onKeyDown={keys}>
       {bots.map((bot) => {
         const cannot = cannotWords(state, bot.id);
+        const line = cannot ?? note?.(bot) ?? bot.theme;
         const on = bot.id === chosen;
         return (
           <button
@@ -181,7 +182,7 @@ function BotChoices({
             <Avatar bot={bot} className="cx-avatar" />
             <span className="cx-choice-words">
               <span>{bot.name}</span>
-              {(cannot ?? note?.(bot)) && <small>{cannot ?? note?.(bot)}</small>}
+              {line && <small>{line}</small>}
             </span>
           </button>
         );

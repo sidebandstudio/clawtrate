@@ -13,8 +13,9 @@
 //   `session/set_config_option`. A new session's answer leaves it out, and an update gives it a
 //   few milliseconds later, as when its model list has not loaded yet.
 // - `session/delete` deletes a conversation.
-// - A prompt that says "shell" asks for permission first with its four options, then says what it
-//   did; any other prompt is answered with the model it ran on.
+// - A prompt whose last line says "shell" asks for permission first with its four options, then
+//   says what it did; one cancelled meanwhile ends with no answer. Any other prompt is answered with
+//   the model it ran on.
 import { createInterface } from "node:readline";
 
 const signedOut = process.env.FAKE_KIRO_SIGNED_OUT === "1";
@@ -70,6 +71,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send({ id: prompt.id, result: { stopReason: "end_turn" } });
     return;
   }
+  if (method === "session/cancel") {
+    for (const [ask, prompt] of waiting) {
+      if (prompt.sessionId !== params.sessionId) continue;
+      waiting.delete(ask);
+      send({ id: prompt.id, result: { stopReason: "cancelled" } });
+    }
+    return;
+  }
   if (method === "initialize") {
     send({
       id,
@@ -122,7 +131,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send({ id, result: { configOptions: configOptions() } });
   } else if (method === "session/prompt") {
     const words = params.prompt.map((block) => block.text).join(" ");
-    if (!words.includes("shell")) {
+    // The engine's own note, before the message, can say it too.
+    if (!words.trimEnd().split("\n").at(-1).includes("shell")) {
       say(params.sessionId, `On ${model}.`);
       send({ id, result: { stopReason: "end_turn" } });
       return;

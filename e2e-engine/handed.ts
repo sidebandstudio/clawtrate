@@ -19,6 +19,22 @@ import { HANDED_OVER } from "../apps/desktop/src/engine/scripted-agents.ts";
 
 export { HANDED_OVER };
 
+/** Choose files through the composer's own input in the web and packaged apps. */
+export async function attachFiles(
+  page: Page,
+  files: { name: string; mimeType: string; buffer: Buffer }[],
+) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("composer").getByRole("button", { name: "Attach files" }).click();
+  await (await chooser).setFiles(files);
+}
+
+/** The one file change waiting in the chat, answered on its own card. */
+export async function answerFileChange(page: Page, choice: "Allow" | "Don't allow") {
+  const card = page.getByTestId("approval-card");
+  await card.getByRole("button", { name: choice, exact: true }).click();
+}
+
 /** A picture larger than the window, so the viewer opens it fitted below its actual size. */
 export const MEADOW = Buffer.from(solidPng(1600, 1000, [64, 140, 90]));
 

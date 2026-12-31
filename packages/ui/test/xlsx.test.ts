@@ -12,13 +12,20 @@ import {
   MAX_XLSX_SHEETS,
   MAX_XLSX_TEXT,
   type ChatFile,
+  type ClawtrateBridge,
 } from "@clawtrate/core";
 import { deflateRawSync } from "node:zlib";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { htmlTable } from "../src/rich-copy.ts";
 import { ARTIFACT_WORDS, bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
+import { cellsQuote } from "../src/work/cells-quote.ts";
+import { downloadBytes } from "../src/work/download.ts";
+import { rangeText } from "../src/work/table-copy.ts";
 import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
-import { readXlsxOffThread, readXlsxPhase } from "../src/work/xlsx/XlsxBody.tsx";
+import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "../src/work/xlsx/XlsxBody.tsx";
 import { cellRef, dateText, readXlsx, shapeOf, sheetHead } from "../src/work/xlsx/xlsx.ts";
 import { zip } from "./docx-fixtures.ts";
 import { budgetXlsx, longXlsx, sheetXml, workbookFiles } from "./xlsx-fixtures.ts";
@@ -76,6 +83,305 @@ describe("a spreadsheet read into tables", () => {
     ]);
   });
 
+  it("#8422: hidden and filtered rows and hidden columns stay out of the table, merges, copies and quotes", async () => {
+    const xml = sheetXml([], ["A1:C1", "C3:D4"])
+      .replace(
+        "<sheetData>",
+        `<sheetViews><sheetView><pane ySplit="2" state="frozen"/></sheetView></sheetViews>
+      <cols><col min="2" max="2" hidden="1"/></cols><sheetData>
+      <row r="1"><c t="str"><v>Name</v></c><c r="C1"><v>12</v></c></row>
+      <row hidden='true'><c r="A2"><v>900</v></c></row>
+      <row><c t="str"><v>Travel</v></c><c><v>999</v></c><c><v>200</v></c><c><f>1</f></c></row>
+      <row hidden="1" r="4"><c><f>2</f></c></row>
+      <row r="5"><c t="str"><v>Due</v></c><c r="C5"><f>1</f></c><c><v>7</v></c></row>`,
+      )
+      .replace("</sheetData>", '</sheetData><autoFilter ref="A1:D5"/>');
+    const workbook = await one(xml);
+    const { table, unsaved, name } = workbook.sheets[0]!;
+    expect(table).toEqual({
+      rows: [
+        ["Name", "", ""],
+        ["Travel", "200", ""],
+        ["Due", "", "7"],
+      ],
+      columns: 3,
+      widest: 3,
+      totalRows: 3,
+    });
+    expect([...unsaved]).toEqual(["2:1"]);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain("2 hidden rows and 1 hidden column aren&#x27;t shown.");
+    const rows = table.rows.slice(1);
+    const range = { anchor: { row: 0, column: 0 }, focus: { row: 1, column: 2 } };
+    expect(rangeText(rows, range)).toBe("Travel\t200\t\nDue\t\t7");
+    expect(htmlTable(null, rows)).toBe(
+      "<table><tbody><tr><td>Travel</td><td>200</td><td></td></tr><tr><td>Due</td><td></td><td>7</td></tr></tbody></table>",
+    );
+    expect(
+      cellsQuote({
+        title: "fees.xlsx",
+        sheet: name,
+        head: table.rows[0]!,
+        rows,
+        range,
+        filtered: false,
+        sorted: false,
+      })?.text,
+    ).toBe("Name\t\t\nTravel\t200\t\nDue\t\t7");
+  });
+
+  it("#8422: a sheet with only hidden rows says why there are no visible values", async () => {
+    const xml = sheetXml([[{ n: "900" }]]).replace("<row ", '<row hidden="1" ');
+    const workbook = await one(xml);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain("1 hidden row isn&#x27;t shown.");
+    expect(markup).toContain("This sheet has no visible values.");
+    expect(markup).not.toContain("900");
+  });
+
+  it("#8422: only visible rows use the preview limit, including when hidden rows follow it", async () => {
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS + 3 }, (_, i) => [{ n: String(i + 1) }]),
+    )
+      .replace('<row r="2">', '<row hidden="1" r="2">')
+      .replace(`<row r="${MAX_TABLE_ROWS + 3}">`, '<row hidden="1">');
+    const { table } = (await one(xml)).sheets[0]!;
+    expect(table.rows).toHaveLength(MAX_TABLE_ROWS);
+    expect(table.rows.at(-1)).toEqual([String(MAX_TABLE_ROWS + 1)]);
+    expect(table.totalRows).toBe(MAX_TABLE_ROWS + 1);
+  });
+
+  it("#8422: Excel escapes are read once in names, shared and inline text and saved results", async () => {
+    const literal = "_x005F_x0041_";
+    const xml = sheetXml([
+      [{ s: 0 }, { inline: literal }, { str: literal, f: "A1" }, { inline: "_x0041__x000A_B" }],
+    ]);
+    const book = await one(xml, [literal], { sheets: [{ name: "_x0041_", xml }] });
+    expect(book.sheets[0]!.name).toBe("A");
+    expect(book.sheets[0]!.table.rows[0]).toEqual(["_x0041_", "_x0041_", "_x0041_", "A\nB"]);
+  });
+
+  async function formattedRows(cases: readonly (readonly [string, string, ...string[]])[]) {
+    const xml = sheetXml(
+      cases.map(([, n], i) => [
+        { n, style: i + 1 },
+        { n: "-" + n, style: i + 1 },
+        { n: "0", style: i + 1 },
+        { s: 0, style: i + 1 },
+      ]),
+    );
+    const formats = cases
+      .map(
+        ([code], i) =>
+          `<numFmt numFmtId="${164 + i}" formatCode="${code.replaceAll('"', "&quot;")}"/>`,
+      )
+      .join("");
+    const styles = cases.map((_, i) => `<xf numFmtId="${164 + i}"/>`).join("");
+    const files = workbookFiles({ sheets: [{ name: "One", xml }], strings: ["Text"] });
+    const file = files.find((file) => file.name === "xl/styles.xml")!;
+    file.data = `<styleSheet><numFmts>${formats}</numFmts><cellXfs><xf/>${styles}</cellXfs></styleSheet>`;
+    const { table } = (await readXlsx(zip(files))).sheets[0]!;
+    return table.rows;
+  }
+
+  it("#8422: text sections, colours and signs preserve dates, percentages and accounting amounts", async () => {
+    const cases = [
+      ["m/d/yy;@", "46021.5", "2025-12-30", "-46021.5", "1899-12-31"],
+      ["[$-409]mmmm d, yyyy;@", "46021.5", "2025-12-30", "-46021.5", "1899-12-31"],
+      ["yyyy\\-mm\\-dd;@", "46021.5", "2025-12-30", "-46021.5", "1899-12-31"],
+      ["h:mm;@", "0.5", "12:00", "-0.5", "00:00"],
+      ["[$-409]h:mm\\ AM/PM;@", "0.5", "12:00", "-0.5", "00:00"],
+      ["[h]:mm:ss;@", "1.5", "36:00:00", "-1.5", "0:00:00"],
+      ["yyyy-mm-ddThh:mm", "46021.5", "2025-12-30 12:00", "-46021.5", "00:00"],
+      ["h:mm a/p", "0.5", "12:00", "-0.5", "00:00"],
+      ["0.0%;-0.0%", "0.123", "12.3%", "-12.3%", "0.0%"],
+      ["0.00%;[Red]-0.00%", "0.123", "12.30%", "-12.30%", "0.00%"],
+      ["[Blue]0.0%", "0.123", "12.3%", "-12.3%", "0.0%"],
+      ["0.0\\ %", "0.123", "12.3 %", "-12.3 %", "0.0 %"],
+      ["0.00%;[Red](0.00%);0.00%;@", "0.123", "12.30%", "(12.30%)", "0.00%"],
+      ["#,##0.00_);[Red]\\(#,##0.00\\)", "1234.5", "1,234.50", "(1,234.50)", "0.00"],
+      ["#,##0.00;(#,##0.00)", "1234.5", "1,234.50", "(1,234.50)", "0.00"],
+      ["[$€-407]#,##0.00", "1234.5", "€1,234.50", "-€1,234.50", "€0.00"],
+      ["#,##0.00\\ [$€-407]", "1234.5", "1,234.50 €", "-1,234.50 €", "0.00 €"],
+      ["\\$#,##0", "1234", "$1,234", "-$1,234", "$0"],
+      [
+        '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)',
+        "1234.5",
+        "$1,234.50",
+        "$(1,234.50)",
+        "$-",
+      ],
+      ['0.00;0.00" kg"', "1234.5", "1234.5", "-1234.5", "0"],
+      ["[>100]0.00;0.0", "1234.5", "1234.5", "-1234.5", "0"],
+    ] as const;
+    const rows = await formattedRows(cases);
+    cases.forEach(([code, , positive, negative, zero], i) => {
+      expect(rows[i], code).toEqual([positive, negative, zero, "Text"]);
+    });
+  });
+
+  it("#8422: decimals, percentages and times round at the last place shown, and unknown formats keep the stored number", async () => {
+    const cases = [
+      ["0.0#%", "0.12345", "12.35%"],
+      ["0.0#%", "0.12", "12.0%"],
+      ["0.##", "2.675", "2.68"],
+      ["0.##", "12", "12"],
+      ["#,##0.0#", "2500.05", "2,500.05"],
+      ["#,##0.0#", "2500", "2,500.0"],
+      ["$#,##0.00", "2500", "$2,500.00"],
+      ['0.00 "USD"', "123", "123.00 USD"],
+      ["mm:ss.00", "0.00075", "01:04.80"],
+      ["mm:ss.00", String(59.996 / 86400), "01:00.00"],
+      ["[h]:mm:ss.0", "1.00075", "24:01:04.8"],
+      ["[ss].00", "1.5", "129600.00"],
+      ["yyyy-mm-dd hh:mm:ss.00", String(46000 + 86399.996 / 86400), "2025-12-10 00:00:00.00"],
+      ["[>100]0%;0.00", "101", "10100%"],
+      ["0.00E+00", "123.45", "123.45"],
+      ["0.00 USD", "123", "123"],
+    ] as const;
+    const rows = await formattedRows(cases);
+    expect(rows.map((row) => row[0])).toEqual(cases.map(([, , shown]) => shown));
+  });
+
+  it("#6464: a formula with no saved result is marked in its cell and stays an empty string; a blank, zeros and saved empty text aren't marked", async () => {
+    const formula = (type: string, saved: string) => `<c${type}><f>A1*2</f>${saved}</c>`;
+    const cells: Array<[string, string, boolean]> = [
+      // No result, or an empty one where the cell's type has no empty value, as some writers leave it.
+      [formula("", ""), "", true],
+      [formula("", "<v></v>"), "", true],
+      [formula("", "<v/>"), "", true],
+      [formula(' t="b"', "<v/>"), "", true],
+      [formula(' t="str"', ""), "", true],
+      [formula(' t="inlineStr"', ""), "", true],
+      ['<c><f t="shared" si="0"/></c>', "", true],
+      // A saved empty text is a result, and so is a zero.
+      [formula(' t="str"', "<v></v>"), "", false],
+      [formula(' t="inlineStr"', "<is><t></t></is>"), "", false],
+      [formula("", "<v>0</v>"), "0", false],
+      // A saved result that can't be read isn't said to be missing.
+      [formula(' t="s"', "<v>99</v>"), "", false],
+      ["<c/>", "", false],
+      ["<c><v>0</v></c>", "0", false],
+    ];
+    const book = await one(
+      sheetXml([[{ inline: "Fee" }]]).replace(
+        "</sheetData>",
+        `${cells.map(([xml]) => `<row>${xml}</row>`).join("")}</sheetData>`,
+      ),
+    );
+    const { table, unsaved } = book.sheets[0]!;
+    expect(table.rows).toEqual([["Fee"], ...cells.map(([, text]) => [text])]);
+    expect(cells.map((_, at) => unsaved.has(`${at + 1}:0`))).toEqual(
+      cells.map(([, , marked]) => marked),
+    );
+    expect(unsaved.size).toBe(cells.filter(([, , marked]) => marked).length);
+    // The formula itself never leaves the reader.
+    expect(JSON.stringify({ ...book, unsaved: [...unsaved] })).not.toContain("A1*2");
+  });
+
+  it("#6464: marks count from the table's own first cell, a merged range marks only its first cell, and none falls outside the table", async () => {
+    const none = "<f>1+1</f>";
+    // Start at B4. The formula on the distant row is outside the preview.
+    const far = MAX_TABLE_ROWS + 4;
+    const xml = sheetXml([], ["C5:D5", "C6:D6"]).replace(
+      "<sheetData>",
+      `<sheetData>
+        <row r="1"><c r="A1"/></row>
+        <row r="4"><c r="B4"><v>1</v></c><c r="D4"><v>2</v></c></row>
+        <row r="5"><c r="B5"><v>3</v></c><c r="C5">${none}</c><c r="D5">${none}</c></row>
+        <row r="6"><c r="C6"><v>4</v></c><c r="D6">${none}</c></row>
+        <row r="${far}"><c r="Z${far}">${none}</c></row>`,
+    );
+    const { table, unsaved } = (await one(xml)).sheets[0]!;
+    expect(table.rows).toEqual([
+      ["1", "", "2"],
+      ["3", "", ""],
+      ["", "4", ""],
+    ]);
+    expect([...unsaved]).toEqual(["1:1"]);
+  });
+
+  it("#6464: a sheet of nothing but formulas with no saved results isn't called empty", async () => {
+    const shown = async (xml: string) =>
+      renderToStaticMarkup(
+        createElement(XlsxBody, { workbook: await one(xml), name: "fees.xlsx" }),
+      );
+    const bare = sheetXml([[{ n: "471365", f: "1+1" }]]).replace("<v>471365</v>", "");
+    expect(await shown(bare)).toContain("The formulas in this sheet have no saved results.");
+    expect(await shown(sheetXml([]))).toContain("This sheet is empty.");
+  });
+
+  it("#6464: past the preview's rows, a sheet of formulas with no saved results says so, what the preview covers, and that Save has the rest", async () => {
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS + 1 }, () => [{ n: "471365", f: "1+1" }]),
+    ).replaceAll("<v>471365</v>", "");
+    const workbook = await one(xml);
+    const [sheet] = workbook.sheets;
+    expect(sheet!.table).toMatchObject({ rows: [], totalRows: MAX_TABLE_ROWS + 1 });
+    expect(sheet).toMatchObject({ empty: false });
+    expect(sheet!.unsaved.size).toBe(MAX_TABLE_ROWS);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain(
+      `The formulas in the first ${MAX_TABLE_ROWS} rows have no saved results. Save gives the whole file.`,
+    );
+  });
+
+  it("#6464: a heading that is a formula with no saved result says so, and still names its column", async () => {
+    const xml = sheetXml([
+      [{ inline: "Shipment" }, { n: "471365", f: "1+1" }, null],
+      [{ inline: "East" }, { n: "2" }, { n: "3" }],
+    ]).replace("<v>471365</v>", "");
+    const markup = renderToStaticMarkup(
+      createElement(XlsxBody, { workbook: await one(xml), name: "fees.xlsx" }),
+    );
+    expect(markup).toContain('aria-label="Column 2, formula with no saved result"');
+    expect(markup).toContain('aria-label="Column 3"');
+    expect(markup.match(/No saved result/g)).toHaveLength(1);
+  });
+
+  it("#6554: a formula alone in the last column keeps its heading and explains the missing result", async () => {
+    const xml = sheetXml([[{ n: "7" }, { n: "", f: "A1*2" }]]).replace("<v></v>", "");
+    const workbook = await one(xml);
+    const { table, unsaved } = workbook.sheets[0]!;
+    expect(table.rows).toEqual([["7", ""]]);
+    expect([...unsaved]).toEqual(["0:1"]);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain('aria-label="Column 2, formula with no saved result"');
+    expect(markup.match(/No saved result/g)).toHaveLength(1);
+  });
+
+  it("#6554: a formula alone in the last row explains the missing result and leaves its neighbour blank", async () => {
+    const workbook = await one(
+      sheetXml([
+        [{ n: "7" }, { n: "0" }],
+        [{ n: "", f: "A1*2" }, null],
+      ]),
+    );
+    const { table, unsaved } = workbook.sheets[0]!;
+    expect(table.rows).toEqual([
+      ["7", "0"],
+      ["", ""],
+    ]);
+    expect([...unsaved]).toEqual(["1:0"]);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toMatch(
+      /data-cell="0:0"[^>]*aria-label="Formula with no saved result"[^>]*><span[^>]*>No saved result<\/span>/,
+    );
+    expect(markup).toMatch(/data-cell="0:1"[^>]*><\/td>/);
+    expect(markup.match(/Formula with no saved result/g)).toHaveLength(1);
+  });
+
+  it("#6554: missing results can start the table and reach its column limit without marking cells beyond it", async () => {
+    const formula = { n: "", f: "B2*2" };
+    const gap = Array.from({ length: MAX_TABLE_COLUMNS - 3 }, () => null);
+    const workbook = await one(sheetXml([[formula], [null, { n: "7" }, ...gap, formula, formula]]));
+    const { table, unsaved } = workbook.sheets[0]!;
+    expect(table.columns).toBe(MAX_TABLE_COLUMNS);
+    expect(table.widest).toBe(MAX_TABLE_COLUMNS + 1);
+    expect(table.rows[1]![1]).toBe("7");
+    expect([...unsaved]).toEqual(["0:0", `1:${MAX_TABLE_COLUMNS - 1}`]);
+  });
+
   it("F-651: dates in the 1900 and 1904 calendars, the day that never was, and the formats it recognises", () => {
     const date = { kind: "date", date: true, time: false, seconds: false } as const;
     expect(dateText(1, date, false)).toBe("1900-01-01");
@@ -94,6 +400,17 @@ describe("a spreadsheet read into tables", () => {
     expect(shapeOf(164, "0.00%")).toEqual({ kind: "percent", decimals: 2 });
     expect(shapeOf(9, undefined)).toEqual({ kind: "percent", decimals: 0 });
     expect(shapeOf(0, "General")).toEqual({ kind: "plain" });
+  });
+
+  it("#1531: spreadsheet formats 32 and 33 show a clock, with seconds only for 33", () => {
+    const minutes = shapeOf(32, undefined);
+    const seconds = shapeOf(33, undefined);
+    if (minutes.kind !== "date" || seconds.kind !== "date") throw new Error("clock");
+    expect([dateText(0.5, minutes, false), dateText(46_000.51, seconds, false)]).toEqual([
+      "12:00",
+      "12:14:24",
+    ]);
+    expect(shapeOf(32, "yyyy-mm-dd")).toMatchObject({ date: true, time: false });
   });
 
   it("F-651: dates at the calendars' edges: the last day, a time rounding up to midnight, and day zero", () => {
@@ -260,6 +577,72 @@ describe("a spreadsheet, bounded", () => {
     const single = sheetHead(quoted(long));
     expect(single.lastRow).toBe(MAX_TABLE_ROWS + 5);
     expect(single.text).toBe(quoted(sheetHead(long).text));
+  });
+
+  it("#1531: cell addresses place unnumbered rows and the cells that follow them", async () => {
+    const xml = sparse(10, () => "").replace(
+      "</sheetData>",
+      "<row><c><v>11</v></c></row></sheetData>",
+    );
+    const table = (await one(xml)).sheets[0]!.table;
+    expect(table.totalRows).toBe(11);
+    expect(table.rows[0]).toEqual(["1"]);
+    expect(table.rows.slice(9)).toEqual([["10"], ["11"]]);
+    const far = (await one(sparse(701, () => ""))).sheets[0]!.table;
+    expect(far.totalRows).toBe(701);
+    expect(far.rows).toEqual([["1"]]);
+  });
+
+  it("#1531: only rows inside sheet data count towards the preview limit", async () => {
+    const xml = sheetXml([[{ n: "1" }]])
+      .replace("<sheetData>", '<!-- <row r="800"/> --><sheetData>')
+      .replace(
+        "</sheetData>",
+        '<!-- <row r="900"/> --></sheetData><extLst><ext><row r="1000"/></ext></extLst>',
+      );
+    expect((await one(xml)).sheets[0]!.table.totalRows).toBe(1);
+  });
+
+  it("#1531: nested sheet data and rows leave the worksheet's own row limit intact", async () => {
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS + 1 }, (_, i) => [{ n: String(i + 1) }]),
+    )
+      .replace(
+        "<sheetData>",
+        '<sheetPr><extLst><ext xmlns:vendor="urn:example"><vendor:sheetData/></ext></extLst></sheetPr><sheetData>',
+      )
+      .replace("</row>", '<extLst><ext><row r="900"/></ext></extLst></row>');
+    const head = sheetHead(xml);
+    expect(head.truncated).toBe(true);
+    expect(head.lastRow).toBe(MAX_TABLE_ROWS + 1);
+    expect(head.text).not.toContain(`r="A${MAX_TABLE_ROWS + 1}"`);
+    const table = (await one(xml)).sheets[0]!.table;
+    expect(table.rows).toHaveLength(MAX_TABLE_ROWS);
+    expect(table.rows.at(-1)).toEqual([String(MAX_TABLE_ROWS)]);
+    expect(table.totalRows).toBe(MAX_TABLE_ROWS + 1);
+  });
+
+  it("#1531: XML character references put cells and rows at the decoded address", async () => {
+    const xml = sparse(10, () => "").replace('r="A10"', 'r="A&#49;0"');
+    const table = (await one(xml)).sheets[0]!.table;
+    expect(table.rows[9]).toEqual(["10"]);
+    expect(table.totalRows).toBe(10);
+    const far = sparse(701, (n) => (n === 1 ? 'r="1"' : 'r="&#x37;01"'));
+    expect(sheetHead(far).lastRow).toBe(701);
+  });
+
+  it("#1531: a sheet with no values before the row limit keeps its cutoff notice", async () => {
+    const blank = Array.from({ length: MAX_TABLE_ROWS }, () => []);
+    const xml = sheetXml([...blank, [{ n: "12" }]]).replace(
+      `<row r="${MAX_TABLE_ROWS + 1}"><c r="A${MAX_TABLE_ROWS + 1}">`,
+      '<row><c r="A701">',
+    );
+    const full = (await one(xml)).sheets[0]!;
+    expect(full.table.totalRows).toBe(701);
+    expect(full.table.rows).toEqual([]);
+    expect(full.empty).toBe(false);
+    const empty = (await one(sheetXml(blank))).sheets[0]!;
+    expect(empty.empty).toBe(true);
   });
 
   it("F-651: a row's number is never taken from another attribute, its name or its value, and stays within a sheet's rows", async () => {
@@ -435,6 +818,28 @@ describe("a spreadsheet in the reader", () => {
   afterEach(() => vi.useRealTimers());
   const file = (name: string): ChatFile =>
     ({ name, mimeType: null, sizeBytes: null, artifactId: "a" }) as unknown as ChatFile;
+
+  it("#6554: Save hands the host the original workbook bytes after previewing a formula at the edge", async () => {
+    const xml = sheetXml([[{ n: "7" }], [null, { n: "", f: "A1*2" }]]);
+    const bytes = zip(workbookFiles({ sheets: [{ name: "Fees", xml }], strings: [], deflate }));
+    const original = Uint8Array.from(bytes);
+    const name = "fees.xlsx";
+    const phase = contentPhase(file(name), null, bytes);
+    if (phase.status !== "content") throw new Error("content");
+    const preview = await readXlsxPhase(phase, readXlsx, () => true);
+    if (!preview?.xlsx) throw new Error("workbook");
+    expect([...preview.xlsx.sheets[0]!.unsaved]).toEqual(["1:1"]);
+    const save = vi.fn(async ({ name }: { name: string; data: ArrayBuffer }) => ({
+      status: "saved" as const,
+      name,
+    }));
+    const result = await downloadBytes({ save } as unknown as ClawtrateBridge, name, preview.data);
+    expect(result?.ok).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+    const [saved] = save.mock.calls[0]!;
+    expect(saved.name).toBe(name);
+    expect(new Uint8Array(saved.data)).toEqual(original);
+  });
 
   it("F-651: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {
     const phase = contentPhase(file("trail-budget.xlsx"), null, budgetXlsx());

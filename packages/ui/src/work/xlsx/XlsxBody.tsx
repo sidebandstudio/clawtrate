@@ -46,9 +46,9 @@ export async function readXlsxPhase(
 export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string }) {
   const [chosen, setChosen] = useState(0);
   const sheet = workbook.sheets[chosen] ?? workbook.sheets[0];
-  const left = XLSX_WORDS.left(workbook.left);
+  const left = XLSX_WORDS.left(workbook.left, sheet);
   // Save gives the whole workbook; Copy has no whole file to give.
-  const cut = sheet ? ARTIFACT_WORDS.tableCut(sheet.table, null, false) : null;
+  const cut = sheet?.table.rows.length ? ARTIFACT_WORDS.tableCut(sheet.table, null, false) : null;
   // The sheets are tabs of one panel: each tab names the panel, and the panel its tab.
   const ids = useId();
   const tabId = (index: number) => `${ids}-sheet-${index}`;
@@ -107,9 +107,17 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
           ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": tabId(chosen) }
           : {})}
       >
-        {!sheet || sheet.empty ? (
+        {!sheet || !sheet.table.rows.length ? (
           <p className="reader-why" data-testid="xlsx-empty">
-            {XLSX_WORDS.empty}
+            {sheet && !sheet.empty
+              ? sheet.unsaved.size
+                ? XLSX_WORDS.unsavedPreview
+                : XLSX_WORDS.blankPreview
+              : sheet?.unsaved.size
+                ? XLSX_WORDS.onlyUnsaved
+                : sheet?.hiddenRows || sheet?.hiddenColumns
+                  ? XLSX_WORDS.noVisibleValues
+                  : XLSX_WORDS.empty}
           </p>
         ) : (
           <TableView
@@ -117,6 +125,7 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
             table={sheet.table}
             name={tabbed ? `${name}, ${sheet.name}` : name}
             sheet={sheet.name}
+            unsaved={sheet.unsaved}
             partial={sheet.table.totalRows > sheet.table.rows.length}
           />
         )}

@@ -41,6 +41,7 @@ import {
   besideShown,
   carriesCredential,
   columnWidths,
+  createStreamingMarkdown,
   inlineText,
   LINK_WORDS,
   parseMarkdown,
@@ -527,7 +528,7 @@ function SelectableMarkdown({
   const threadLinks = useContext(ThreadLinksContext);
   const fileOpenerVersion = useSyncExternalStore(
     fileLinks?.subscribe ?? noSubscribe,
-    () => fileLinks?.opener ?? null,
+    () => fileLinks?.version() ?? 0,
   );
   const hasThreadLinks = Boolean(threadLinks);
   const doc = useMemo(
@@ -665,10 +666,14 @@ export function Markdown({
   /** Called when the person picks Quote on a native text selection inside this reply. */
   onSelectQuote?: ((passage: Passage) => void) | null;
 }) {
+  const stream = useMemo(() => (streaming ? createStreamingMarkdown() : null), [streaming]);
   const blocks = useMemo(
-    () => (selectable && !streaming && !filePreview ? [] : parseMarkdown(text, mark)),
+    () => {
+      if (stream && !mark) return stream(text);
+      return selectable && !streaming && !filePreview ? [] : parseMarkdown(text, mark);
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- by its place, not its object
-    [text, mark?.start, mark?.end, selectable, streaming, filePreview],
+    [text, mark?.start, mark?.end, selectable, streaming, filePreview, stream],
   );
   if (selectable && !streaming && !filePreview) {
     return (

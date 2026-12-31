@@ -10,12 +10,14 @@ import {
   LIVE_UPDATES_NOT_STARTED,
   READ_SCOPES,
   startQueuedRun,
+  type Bot,
   type ClawtrateState,
   type ConnectionState,
   type OutgoingMessage,
   type QuestionCard,
   type Run,
   type Step,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -24,6 +26,7 @@ import { messageRefusal, refusalFor, size } from "../src/Composer.tsx";
 import { stoppedWithLines } from "../src/LiveTurn.tsx";
 import { handoffLines, handoffWords } from "../src/live.ts";
 import type { HandoffStop } from "@clawtrate/core";
+import { availableScreen } from "../src/format.ts";
 import { liveFlags, type SyncPhase } from "../src/StatusStrip.tsx";
 import {
   composerFor,
@@ -32,8 +35,10 @@ import {
   elapsed,
   endingOf,
   folderExplains,
+  folderNotice,
   folderWords,
   outgoingBubbles,
+  pausedOn,
   sendName,
   shelfMessages,
   statusLineFor,
@@ -152,6 +157,49 @@ describe("the status line", () => {
     expect(at({ connected: false }).phrase).toBe(
       "Reconnecting. Last seen waiting while you use the Mac",
     );
+  });
+
+  it("#6835: a run that waits for the Mac someone has control of says where it is paused", () => {
+    const using = run({ steps: [step("computer", { action: "click", x: 1, y: 2 })] });
+    const at = (options: Partial<Parameters<typeof statusLineFor>[2]>, each = using) =>
+      statusLineFor(each, transcript([each]), { ...live, pausedOn: "this Mac", ...options });
+    for (const quiet of [true, false])
+      expect(at({ quiet, nothingNewFor: 2 })).toMatchObject({
+        phrase: "Paused on this Mac",
+        tone: "muted",
+        callId: null,
+      });
+    expect(at({ nothingNewFor: 2 }).nothingNew).toBeUndefined();
+    expect(at({ pausedOn: "Devbox" }).phrase).toBe("Paused on Devbox");
+    // Taking control uses the mouse too. Who has the Mac is what counts.
+    expect(at({ personAtMac: true }).phrase).toBe("Paused on this Mac");
+    expect(at({}, run({ ...using, state: "stopping" })).phrase).toBe("Stopping…");
+    expect(at({ connected: false }).phrase).toBe("Reconnecting. Last seen paused on this Mac");
+  });
+
+  it("#6835: the computer is named as the computer view names it, and only while the bot waits for it", () => {
+    const bot = { id: "otto", name: "Otto", canUseMac: true } as Bot;
+    const own = { engine: true, computer: "this Mac", scopes: ["owner"] };
+    const paired = { engine: true, computer: "Devbox", scopes: ["manage"], macComputer: true };
+    const on = (task: Pick<Task, "macPaused" | "macWaits">, connection: object) =>
+      pausedOn(task, bot, connection as ConnectionState);
+    const waits = { macPaused: true, macWaits: true } as const;
+    for (const [connection, name] of [
+      [own, "this Mac"],
+      [paired, "Devbox"],
+    ] as const) {
+      expect(on(waits, connection)).toBe(name);
+      expect(availableScreen(connection as unknown as ConnectionState, bot)).toBe(name);
+      // Someone has control, and the bot goes on with work that doesn't need the Mac.
+      expect(on({ macPaused: true }, connection)).toBeUndefined();
+    }
+    const reading = run({ steps: [step("read", { path: "a.log" })] });
+    expect(
+      statusLineFor(reading, transcript([reading]), {
+        ...live,
+        pausedOn: on({ macPaused: true }, own),
+      }).phrase,
+    ).toBe("Reading a.log");
   });
 
   it("F-081 F-085 F-083: a run with nothing to report says Thinking, never empty and with no bot name", () => {
@@ -1193,6 +1241,21 @@ describe("#592: once the connection is up, nothing says offline, whatever the lo
 });
 
 describe("F-762 a missing folder's refusal", () => {
+  it("#2112: Check again replaces the missing folder directions when its links couldn't be checked", () => {
+    const words = folderWords({ name: "Otto", missingFolder: "bots/otto" })!;
+    const title = "The folder is back.";
+    const reason = "Clawtrate couldn't check its skill links yet.";
+    const message = `${title} ${reason}`;
+    for (const line of [
+      message,
+      `Error invoking remote method 'clawtrate:command': Error: ${message}`,
+    ]) {
+      expect(folderNotice(words, line)).toEqual({ title, reason, error: null });
+    }
+    expect(folderNotice(words, null)).toEqual({ ...words, error: null });
+    expect(folderNotice(words, "Not connected.")).toEqual({ ...words, error: "Not connected." });
+  });
+
   it("is the card's own sentence, as the engine says it and across the desktop's IPC", () => {
     const words = folderWords({ name: "Otto", missingFolder: "/Volumes/Work/otto" });
     const sentence = "Otto's folder is missing. Put it back at /Volumes/Work/otto, or remove Otto.";
