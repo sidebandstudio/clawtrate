@@ -65,6 +65,7 @@ async function drawn(
     items: [{ id: "m1", role: "user", timestamp: 9, blocks: [], model: null, ...asked }, ...after],
     runs: [run],
     outbox: [],
+    status: "ready",
   } as unknown as Transcript;
   const here = { ...connection, ...on };
   const state = {

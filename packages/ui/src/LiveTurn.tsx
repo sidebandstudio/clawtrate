@@ -855,7 +855,7 @@ function RunEndingCard({
   // An engine from before sends the first message alone, so no number is named for it.
   const sendsAgain = connection?.sendsRunAgain === true ? run.sendsAgain : undefined;
   // The bot was given what was said into a run, and may have done it. The run's own reason can say so.
-  const checked = run.error?.message.includes("before you send it again.");
+  const checked = own && run.error?.message.includes("before you send it again.");
   const sends = !own
     ? sendsAllWords(sendsAgain)
     : checked
