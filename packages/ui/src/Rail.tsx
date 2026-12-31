@@ -2097,6 +2097,7 @@ export const Rail = memo(function Rail({
       reviewed || !connection.apps ? (reviewed?.unsavedApps ?? 0) : null,
       task.cantWrite === true,
       !!discardRecording,
+      bot.arriving,
     );
     if (asking.current !== nth) return;
     setDialog(

@@ -624,6 +624,16 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(unconfirmed()).toBe(UNCONFIRMED);
   });
 
+  it("#8772: while a bot is moving here, the question before a chat is deleted says its original goes too", () => {
+    const body = (arriving?: boolean) =>
+      deleteQuestion("Disk", "Otto", false, "this Mac", 0, false, false, arriving).body;
+    expect(body(true)).toEqual([
+      ...body(),
+      "Otto hasn't finished moving here. Once it has, the original of this task goes too, on the computer Otto came from.",
+    ]);
+    expect(body()).toHaveLength(1);
+  });
+
   it("#7291: an answered engine card draws no conclusion about the sending device from missing gateway events", () => {
     for (const on of ["this Mac", "Studio"])
       expect(settlingRaw(true, [], [], on)).toEqual({ events: [], notes: [] });
