@@ -67,12 +67,14 @@ const persons = (me: Peer, key: string) =>
 
 /**
  * `command` is refused at Ada's limit and leaves nothing; with `pastWeekLimit` it goes, as a new
- * `kind` command of the engine's.
+ * `kind` command of the engine's. Try again (`asks` 5) can't tell this refusal from one the engine
+ * kept from before, so each press goes under every id a press may have had, and then one of its own.
  */
 async function refusedThenOnce(
   at: Awaited<ReturnType<typeof atLimit>>,
   command: BridgeCommand,
   kind: string,
+  asks = 1,
 ) {
   const { me, ada, bo, key } = at;
   const tasks = () => [ada, bo].map((id) => me.client.state.tasksByBot[id]?.length ?? 0);
@@ -97,11 +99,12 @@ async function refusedThenOnce(
 
   // As the screen sends it, through the bridge's check of a command.
   const answer = await me.apply(parseBridgeCommand({ ...command, pastWeekLimit: true }));
-  const [first, once, ...rest] = commands(me, kind).slice(from);
-  expect(rest).toEqual([]);
-  expect(first!.payload).not.toHaveProperty("pastWeekLimit");
-  expect(once!.payload).toMatchObject({ pastWeekLimit: true });
-  expect(once!.id).not.toBe(first!.id);
+  const sent = commands(me, kind).slice(from);
+  expect(sent).toHaveLength(2 * asks);
+  const [first, once] = [sent.slice(0, asks), sent.at(-1)!];
+  for (const { payload } of first) expect(payload).not.toHaveProperty("pastWeekLimit");
+  expect(once.payload).toMatchObject({ pastWeekLimit: true });
+  expect(first.map(({ id }) => id)).not.toContain(once.id);
   return answer;
 }
 
@@ -206,7 +209,7 @@ describe("#4659: new work at a bot's weekly limit", () => {
     const at = await atLimit();
     const { me, key, agent } = at;
     const messageId = persons(me, key)[0]!.id;
-    await refusedThenOnce(at, { type: "sendAgain", key, messageId }, "message.send");
+    await refusedThenOnce(at, { type: "sendAgain", key, messageId }, "message.send", 5);
     await until(me.client, () => me.client.record(key)?.turns[1]?.status === "finished");
 
     const open = agent.openSession.bind(agent);
@@ -226,6 +229,7 @@ describe("#4659: new work at a bot's weekly limit", () => {
       { ...at, key: other.key },
       { type: "retryNotRun", key: other.key, runId: turn.id, stamp: stamp(me.client) },
       "message.send",
+      5,
     );
     await until(me.client, () => persons(me, other.key).length === 1);
   });

@@ -3,14 +3,15 @@
 // person's sent message, each a bar that jumps back to the passage in its reply.
 
 import { MAX_QUOTE_CHARS, QUOTE_CUT_WORDS, type ReplyQuote } from "@clawtrate/core";
-import { createContext, useContext, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import type { HeldQuote } from "../../../../packages/ui/src/quotes.ts";
 import { QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
 import { Button, lineHeight, Txt } from "./ui.tsx";
+import { VerticalBarHost } from "./VerticalBar.tsx";
 
 /** The chat's jump to a sent quote's passage, and what it says under the quote it couldn't open. */
 export const QuoteJumpContext = createContext<{
@@ -19,6 +20,15 @@ export const QuoteJumpContext = createContext<{
   /** The reply whose passage is highlighted now, and where in its Markdown. */
   marked: { messageId: string; range: { start: number; end: number } } | null;
 } | null>(null);
+
+/** A passage being quoted, or the message a reply answers: a quiet fill, no coloured edge. */
+export const passageFill = (c: { "bg-selected": string }) => ({
+  // See-through, so it shows as much on the bar's raised card as on the chat and the sheet.
+  backgroundColor: c["bg-selected"],
+  borderRadius: S["radius-md"],
+  paddingHorizontal: 10,
+  paddingVertical: 6,
+});
 
 export const useQuoteMark = (messageId: string | undefined) => {
   const marked = useContext(QuoteJumpContext)?.marked;
@@ -65,7 +75,7 @@ function DraftQuote({
   onEdit: (comment: string) => void;
   onRemove: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const { redact } = useRuntime();
   const comment = quote.reply?.comment ?? "";
   const bot = redact(quote.title);
@@ -76,12 +86,7 @@ function DraftQuote({
           accessible
           testID="composer-quote"
           accessibilityLabel={`${bot}: ${redact(quote.text)}`}
-          style={{
-            flex: 1,
-            borderLeftWidth: 2,
-            borderLeftColor: c["accent-line"],
-            paddingLeft: S["space-2"],
-          }}
+          style={{ flex: 1, ...passageFill(c) }}
         >
           <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
             {bot}
@@ -123,7 +128,6 @@ function DraftQuote({
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel="Edit comment"
-          keyboardAppearance={scheme}
           onChangeText={onEdit}
           style={{
             fontFamily: FONTS.regular,
@@ -222,6 +226,7 @@ export function InlineQuoteBar({
   sends,
   canUse,
   onAdd,
+  onKeep,
   onSend,
   onCancel,
 }: {
@@ -229,15 +234,59 @@ export function InlineQuoteBar({
   passage: Passage;
   sends: boolean;
   canUse?: (() => boolean) | undefined;
-  onAdd: (comment: string) => boolean;
-  onSend: (comment: string) => Promise<string | null>;
+  /** Why the draft didn't take it, or null once added. */
+  onAdd: (comment: string) => string | null;
+  /** Where an unsent comment and its passage wait once the bar goes. */
+  onKeep: (comment: string) => void;
+  /** Why it didn't go, or null once sent; `shown` says whether this bar is still there. */
+  onSend: (comment: string, shown: () => boolean) => Promise<string | null>;
   onCancel: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
+  const shape = useContext(VerticalBarHost)?.shape;
+  const { fontScale } = useWindowDimensions();
+  // At the largest text sizes on the folded Duo, with the keyboard up, the passage and three stacked
+  // pills pushed the comment field up under the header. There the passage, still marked in the chat
+  // and read out with the field, gives way, and smaller pills put Send beside Cancel.
+  const tight = !!shape?.hasHinge && shape.sizeClass === "compact" && stacked(fontScale);
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // A comment typed here is kept with its passage (`onKeep`) if the bar goes while it holds it, as
+  // when the chat is left (#5864). Cancel, Add to draft and Send end it.
+  const unsent = useRef<(() => void) | null>(null);
+  useEffect(() => () => unsent.current?.(), []);
 
+  const send = sends && (
+    <Button
+      testID="quote-send"
+      label={QUOTE_WORDS.send}
+      disabled={sending}
+      small={tight}
+      style={{ minHeight: TOUCH.taskRow }}
+      onPress={() => {
+        if (canUse?.() === false) return;
+        setSending(true);
+        setNote(null);
+        const kept = unsent.current;
+        unsent.current = null;
+        void onSend(comment, () => mounted.current).then((refused) => {
+          if (!mounted.current) return;
+          setSending(false);
+          if (refused === null) return onCancel();
+          unsent.current = kept;
+          setNote(refused);
+        });
+      }}
+    />
+  );
   return (
     <View style={{ paddingHorizontal: S["space-3"], paddingBottom: S["space-2"] }}>
       <View
@@ -251,23 +300,21 @@ export function InlineQuoteBar({
           gap: S["space-2"],
         }}
       >
-        <View
-          testID="quote-excerpt"
-          accessible
-          accessibilityLabel={`${bot}: ${passage.text}`}
-          style={{
-            borderLeftWidth: 2,
-            borderLeftColor: c["accent-line"],
-            paddingLeft: S["space-2"],
-          }}
-        >
-          <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
-            {bot}
-          </Txt>
-          <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
-            {passage.text}
-          </Txt>
-        </View>
+        {!tight && (
+          <View
+            testID="quote-excerpt"
+            accessible
+            accessibilityLabel={`${bot}: ${passage.text}`}
+            style={passageFill(c)}
+          >
+            <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
+              {bot}
+            </Txt>
+            <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+              {passage.text}
+            </Txt>
+          </View>
+        )}
         {note && (
           <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
             {note}
@@ -278,12 +325,18 @@ export function InlineQuoteBar({
           autoFocus
           multiline
           value={comment}
+          // The bar closes once it is sent: words typed meanwhile would go with it.
+          editable={!sending}
           maxLength={MAX_QUOTE_CHARS}
-          placeholder={QUOTE_WORDS.comment}
+          // VoiceOver hears the label, then the placeholder: tight, the label keeps the longer words.
+          placeholder={tight ? "Comment" : QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
-          accessibilityLabel="Comment"
-          keyboardAppearance={scheme}
-          onChangeText={setComment}
+          accessibilityLabel={tight ? QUOTE_WORDS.comment : "Comment"}
+          {...(tight && { accessibilityHint: `${bot}: ${passage.text}` })}
+          onChangeText={(text) => {
+            setComment(text);
+            unsent.current = text.trim() ? () => onKeep(text) : null;
+          }}
           style={{
             maxHeight: 84,
             fontFamily: FONTS.regular,
@@ -311,39 +364,30 @@ export function InlineQuoteBar({
             label="Cancel"
             variant="quiet"
             disabled={sending}
+            small={tight}
             style={{ minHeight: TOUCH.taskRow }}
-            onPress={onCancel}
+            onPress={() => {
+              unsent.current = null;
+              onCancel();
+            }}
           />
+          {tight && send}
           <Button
             testID="quote-add"
             label={QUOTE_WORDS.add}
             variant="primary"
             disabled={sending}
+            small={tight}
             style={{ minHeight: TOUCH.taskRow }}
             onPress={() => {
               if (canUse?.() === false) return;
-              if (onAdd(comment)) onCancel();
-              else setNote(QUOTE_WORDS.full);
+              const refused = onAdd(comment);
+              if (refused !== null) return setNote(refused);
+              unsent.current = null;
+              onCancel();
             }}
           />
-          {sends && (
-            <Button
-              testID="quote-send"
-              label={QUOTE_WORDS.send}
-              disabled={sending}
-              style={{ minHeight: TOUCH.taskRow }}
-              onPress={() => {
-                if (canUse?.() === false) return;
-                setSending(true);
-                setNote(null);
-                void onSend(comment).then((refused) => {
-                  setSending(false);
-                  if (refused === null) onCancel();
-                  else setNote(refused);
-                });
-              }}
-            />
-          )}
+          {!tight && send}
         </View>
       </View>
     </View>

@@ -286,6 +286,15 @@ export const AppsIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** The apps made with the bots, each its own thing: a triangle, a square and a circle. */
+export const ShapesIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8 2.5 5.35 6.9h5.3Z" />
+    <rect x="2.5" y="9.25" width="4.25" height="4.25" rx="1" />
+    <circle cx="11.4" cy="11.4" r="2.15" />
+  </Icon>
+);
+
 /** A bot: a head with two eyes and an antenna. */
 export const BotIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -648,6 +657,13 @@ export const BellIcon = (props: IconProps) => (
   <Icon24 {...props}>
     <path d="M10.268 21a2 2 0 0 0 3.464 0" />
     <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+  </Icon24>
+);
+
+/** Lucide bell-off: notifications that are off. */
+export const BellOffIcon = (props: IconProps) => (
+  <Icon24 {...props}>
+    <path d="M10.268 21a2 2 0 0 0 3.464 0M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742M2 2l20 20M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05" />
   </Icon24>
 );
 

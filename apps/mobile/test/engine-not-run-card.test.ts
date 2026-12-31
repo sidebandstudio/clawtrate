@@ -26,6 +26,9 @@ import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const motion = (await import("./animated-native.ts")).animatedNative();
@@ -252,7 +255,7 @@ describe("a failed turn's card on the engine, on iPhone: its presses", () => {
     expect(sent).toEqual([{ type: "retryNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
   });
 
-  it("Dismiss removes a message that never ran, held to the engine the chat was opened on", async () => {
+  it("Dismiss of a message that never ran is held to the engine the chat was opened on", async () => {
     const { sent, press } = await drawn(false);
     await press("turn-error-dismiss");
     expect(sent).toEqual([{ type: "dismissNotRun", key: KEY, runId: "u1", stamp: OPENED }]);

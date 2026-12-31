@@ -71,6 +71,33 @@ describe("reach", () => {
     }
   });
 
+  it("#6066: keeps the network error on Windows when ssh-keygen is missing", async () => {
+    const missing = { code: null, missing: true } as const;
+    const said = "ssh: connect to host box port 22: Network unreachable\r\r\n";
+    const transport = fakeTransport(failing(said, missing));
+    expect(await reach(transport, "box")).toEqual({ state: "unreachable" });
+    for (const other of [
+      UNKNOWN,
+      "Host key for box has changed.\r\nHost key verification failed.\r\n",
+      "Permission denied (publickey).\r\n",
+    ]) {
+      const mixed = fakeTransport(failing(other + said, missing));
+      expect(await reach(mixed, "box")).toEqual({ state: "ssh-failed" });
+    }
+  });
+
+  it("#6066: ignores network errors in a sign-in banner when ssh-keygen is missing", async () => {
+    const missing = { code: null, missing: true } as const;
+    const banner = "Connection refused outside office hours.\r\r\n";
+    for (const line of [
+      "Connection closed by box port 22",
+      "ssh: connect to host box port 22: Bad configuration",
+    ]) {
+      const transport = fakeTransport(failing(banner + line + "\r\r\n", missing));
+      expect(await reach(transport, "box")).toEqual({ state: "ssh-failed" });
+    }
+  });
+
   it("reaches a box the settings know, as their user, without a lookup", async () => {
     const transport = fakeTransport(ALL_GOOD);
     expect(await reach(transport, "studio")).toEqual({
@@ -208,6 +235,141 @@ describe("reach", () => {
     }
     const denied = "sam@box: Permission denied (publickey,keyboard-interactive).\r\n";
     expect(await reach(fakeTransport(failing(denied)), "box")).toEqual({ state: "sign-in-failed" });
+  });
+
+  describe("a refused sign-in on a Mac or Windows", () => {
+    const DENIED = "sam@box: Permission denied (publickey).\r\n";
+    const KEY = "C:\\\\Users\\\\sam/.ssh/id_ed25519";
+    const OFFERED = `debug1: Offering public key: ${KEY} ED25519 SHA256:abc`;
+    const ACCEPTED = `debug1: Server accepts key: ${KEY} ED25519 SHA256:abc`;
+    const SIGNING = [
+      "debug3: sign_and_send_pubkey: using publickey-hostbound-v00@openssh.com with ED25519 SHA256:abc",
+      "debug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:abc",
+    ];
+    const NEXT = ["debug2: we did not send a packet, disable method"];
+    const DONE = "debug1: No more authentication methods to try.";
+    const GOES_ON = "debug1: Authentications that can continue: publickey";
+    const OTHER = "debug1: Trying private key: C:\\\\Users\\\\sam/.ssh/id_rsa";
+    const tried = (...lines: string[]) => ({
+      code: 255,
+      stderr: `${lines.join("\r\n")}\r\n${DENIED}`,
+    });
+    const asked = async (triedKeys: Partial<Answer>) => {
+      const transport = fakeTransport({ ...failing(DENIED), triedKeys });
+      const result = await reach(transport, "box");
+      expect(methods(transport)).toEqual(["resolve", "run", "known", "triedKeys"]);
+      return result;
+    };
+
+    it("#5657: says a key needs its passphrase when the computer takes it and ssh goes on without it", async () => {
+      const locked = { state: "sign-in-failed", why: "passphrase" };
+      expect(await asked(tried(OFFERED, ACCEPTED, ...SIGNING, ...NEXT, DONE))).toEqual(locked);
+      expect(await asked(tried(OFFERED, ACCEPTED, ...SIGNING, OTHER, ...NEXT, DONE))).toEqual(
+        locked,
+      );
+      // OpenSSH 8.1, which Windows 10 may have, says less.
+      expect(await asked(tried(OFFERED, ACCEPTED, OFFERED, GOES_ON, DONE))).toEqual(locked);
+    });
+
+    it("#7863: says a key needs its passphrase after a Mac's ssh looked for it in the keychain", async () => {
+      // Its query is one message over several lines, as `ssh` writes it: only its end has a `\r`.
+      const file = "/keys/id_ed25519";
+      const query = [
+        "debug3: Search for item with query: {",
+        `    acct = "${file}";`,
+        '    agrp = "com.apple.ssh.passphrases";',
+        "    class = genp;",
+        `    labl = "SSH: ${file}";`,
+        "    nleg = 1;",
+        '    "r_Data" = 1;',
+        "    svce = OpenSSH;",
+        '    "u_AuthUI" = "u_AuthUIF";',
+        "}",
+      ].join("\n");
+      const none = "debug2: Passphrase not found in the keychain.";
+      const looked = (...then: string[]) =>
+        asked(tried(OFFERED, ACCEPTED, ...SIGNING, query, ...then));
+      expect(await looked(none, ...NEXT, DONE)).toEqual({
+        state: "sign-in-failed",
+        why: "passphrase",
+      });
+      // It had the passphrase, and the computer refused the signature.
+      expect(await looked("debug2: using passphrase from keychain", GOES_ON, DONE)).toEqual({
+        state: "sign-in-failed",
+      });
+    });
+
+    it("#5657: claims nothing of a key when ssh can't tell, or says something else became of it", async () => {
+      for (const [what, answer] of [
+        ["a key it doesn't take", tried(OFFERED, GOES_ON, DONE)],
+        ["a key that is never offered", tried(OTHER, ...NEXT, DONE)],
+        ["a signature it refused", tried(OFFERED, ACCEPTED, ...SIGNING, GOES_ON, DONE)],
+        [
+          "an agent that said no",
+          tried(OFFERED, ACCEPTED, 'sign_and_send_pubkey: signing failed for ED25519 "x"', DONE),
+        ],
+        [
+          "a file that is gone from its usual place",
+          tried(
+            OFFERED,
+            ACCEPTED,
+            ...SIGNING,
+            `debug3: no such identity: ${KEY}: No such file`,
+            DONE,
+          ),
+        ],
+        [
+          "a file that is gone, which the settings name",
+          tried(OFFERED, ACCEPTED, ...SIGNING, `no such identity: ${KEY}: No such file`, DONE),
+        ],
+        [
+          "a file that went as it was read",
+          tried(OFFERED, ACCEPTED, `debug2: Load key "${KEY}": No such file`, ...NEXT, DONE),
+        ],
+        [
+          "a file others can read",
+          tried(OFFERED, ACCEPTED, "Permissions for 'x' are too open.", DONE),
+        ],
+        ["words that stop there", { code: 255, stderr: ACCEPTED }],
+        ["a second try that got in", { ...tried(OFFERED, ACCEPTED, DONE), code: 0 }],
+        ["one cut short", { ...tried(OFFERED, ACCEPTED, DONE), code: null, cut: true }],
+        ["one out of time", { ...tried(OFFERED, ACCEPTED, DONE), code: null, timedOut: true }],
+      ] as const)
+        expect(await asked(answer), what).toEqual({ state: "sign-in-failed" });
+    });
+
+    it("#7863: doesn't ask for a touch or an agent's yes again after one that didn't come", async () => {
+      for (const why of [
+        ' for ED25519 "/keys/id_ed25519" from agent: agent refused operation',
+        ' for ED25519-SK "/keys/id_ed25519_sk": device not found',
+        // OpenSSH 8.1, which Windows 10 may have.
+        ": agent refused operation",
+      ]) {
+        const declined = fakeTransport({
+          ...failing(`sign_and_send_pubkey: signing failed${why}\r\n${DENIED}`),
+          triedKeys: tried(OFFERED, ACCEPTED, ...SIGNING, ...NEXT, DONE),
+        });
+        expect(await reach(declined, "box"), why).toEqual({ state: "sign-in-failed" });
+        expect(methods(declined), why).toEqual(["resolve", "run", "known"]);
+      }
+    });
+
+    it("#5657: asks about the keys only after a refused sign-in", async () => {
+      const refused = fakeTransport({
+        ...failing("ssh: connect to host box port 22: Connection refused\r\n"),
+        triedKeys: tried(OFFERED, ACCEPTED, DONE),
+      });
+      expect(await reach(refused, "box")).toEqual({ state: "unreachable" });
+      expect(methods(refused)).toEqual(["resolve", "run", "known"]);
+    });
+  });
+
+  it("#5657: says this computer has no ssh when the transport found none, and not when it couldn't start it", async () => {
+    const none = fakeTransport({ resolve: { code: null, missing: true } });
+    expect(await reach(none, "box")).toEqual({ state: "ssh-failed", why: "no-ssh" });
+    expect(methods(none)).toEqual(["resolve"]);
+    const unstarted = fakeTransport({ resolve: { code: null } });
+    expect(await reach(unstarted, "box")).toEqual({ state: "ssh-failed" });
   });
 
   it("F-716: reads none of Tailscale SSH's banner as ssh's own words, and ssh's lines after it", async () => {

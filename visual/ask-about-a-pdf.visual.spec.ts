@@ -3,7 +3,17 @@
 // page let go under the selection while the person scrolls keeps its text, and so the passage. Dark,
 // at 1440 and phone width, on a connection that can send.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { fieldGuidePdf } from "../apps/desktop/src/fixture/bot-guide.ts";
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -19,8 +29,25 @@ const pdfPage = (page: Page, number: number) =>
     .locator(".pdf-page")
     .nth(number - 1);
 
-async function openGuide(page: Page) {
+async function openGuide(page: Page, blankSecondPage = false) {
   await openFixture(page, `scene=artifact-guide&${OTTO_DISK}&panel=closed&access=write`, "dark");
+  if (blankSecondPage) {
+    // Omit the second page's contents without moving any of the PDF's object offsets.
+    const pdf = fieldGuidePdf().replace("/Contents 8 0 R", (ref) => " ".repeat(ref.length));
+    await page.evaluate((pdf) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: ClawtrateBridge };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+        command.type === "readChatFile"
+          ? {
+              status: "content",
+              mimeType: "application/pdf",
+              bytes: pdf.length,
+              transfer: { id: null, chunks: 1, data: btoa(pdf) },
+            }
+          : invoke(command as never)) as ClawtrateBridge["invoke"];
+    }, pdf);
+  }
   const opener = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(GUIDE, { exact: true }) })
@@ -73,6 +100,45 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`ask about a pdf ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#1573: Ask about this hides while a blank page fills the view between selected pages", async ({
+      page,
+    }) => {
+      await openGuide(page, true);
+      // Make one page taller than the viewer even on a phone.
+      const scroll = reader(page).getByTestId("pdf-scroll");
+      await scroll.focus();
+      const zoom = () => reader(page).getAttribute("data-zoom");
+      for (let at = await zoom(); at !== "80%"; at = await zoom()) {
+        await page.keyboard.press("ControlOrMeta+=");
+        await expect(reader(page)).not.toHaveAttribute("data-zoom", at ?? "");
+      }
+      const middle = pdfPage(page, 2);
+      const centre = () => middle.evaluate((item) => item.scrollIntoView({ block: "center" }));
+      await centre();
+      await expect(middle).toHaveAttribute("data-drawn", "true");
+      await expect(middle.locator(".pdf-text")).toBeEmpty();
+      // Wait for the zoomed text layers before selecting. Zoom replaces the old spans.
+      for (const number of [1, 3]) {
+        await expect(pdfPage(page, number).locator(".pdf-text")).toHaveAttribute(
+          "style",
+          /transform: scale\(1\)/,
+        );
+      }
+      await expect(pdfPage(page, 1).locator(".pdf-text")).toContainText("Tell someone");
+      await expect(pdfPage(page, 3).locator(".pdf-text")).toContainText("3. Water");
+      await select(page, 1, "Tell someone", 3, "3. Water");
+      await goTo(page, 3, "3. Water");
+      await expect(action(page)).toBeVisible();
+      await centre();
+      await still(page);
+      await pictureOnly(page).toHaveScreenshot(`ask-pdf-blank-dark-${size.name}.png`);
+      await expect(action(page)).toHaveCount(0);
+      await goTo(page, 3, "3. Water");
+      await action(page).click();
+      await expect(chips(page).locator(":scope > span")).toHaveText("pages 1–3");
+      await expect(chips(page)).toContainText("Tell someone");
+    });
+
     test("#1370: the action by a selection on a page, its chip with the page, and the sent quote match their baselines", async ({
       page,
     }) => {
@@ -113,6 +179,20 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("ask about a pdf behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1573: the action returns when a distant selected page draws its text", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await goTo(page, 1, "Tell someone");
+    // Select All ends at the last mounted text layer. Page 30 must be in the range before it draws.
+    await expect(pdfPage(page, 30).locator(".pdf-text")).toBeEmpty({ timeout: 20_000 });
+    await reader(page).getByTestId("pdf-scroll").focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(action(page)).toBeVisible();
+    await goTo(page, 30, "30. Camping");
+    await expect(action(page)).toBeVisible();
+  });
 
   test("#1370: a selection across two pages names both; one whose page is let go while scrolling keeps its passage", async ({
     page,

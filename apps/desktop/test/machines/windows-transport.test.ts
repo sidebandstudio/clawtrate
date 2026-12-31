@@ -4,7 +4,9 @@
 import { createEngineClient } from "@clawtrate/engine-client";
 import {
   SSH_CHECK_OPTIONS,
+  SSH_KEYS_OPTIONS,
   SSH_QUIET_OPTIONS,
+  SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
   SSH_STREAM_OPTIONS,
   type CallOptions,
@@ -12,7 +14,7 @@ import {
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { type AddressInfo, createServer } from "node:net";
+import { type AddressInfo, connect, createServer } from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -59,6 +61,14 @@ async function server(reply: string) {
   return (made.address() as AddressInfo).port;
 }
 const MISSING = "HTTP/1.1 404 Not Found\r\n\r\n";
+
+/** A port nothing answers at: a connection holds it, so the system gives it to no server meanwhile. */
+async function nobody() {
+  const holder = connect(await server(""), "127.0.0.1");
+  onTestFinished(() => void holder.destroy());
+  await once(holder, "connect");
+  return holder.localPort!;
+}
 
 async function forwarded(transport: Transport, port: number, options: CallOptions = call) {
   const held = await transport.forward("box", port, options);
@@ -120,12 +130,8 @@ describe("the forward on Windows", () => {
   });
 
   it("#2195: is no forward when `ssh` fails, or anything but an engine answers", async () => {
-    const free = createServer().listen(0, "127.0.0.1");
-    await once(free, "listening");
-    const { port: nobody } = free.address() as AddressInfo;
-    await new Promise((resolve) => free.close(resolve));
     for (const [what, port, ssh] of [
-      ["nobody there", nobody, {}],
+      ["nobody there", await nobody(), {}],
       ["nothing said", await server(""), {}],
       ["another program", await server("SSH-2.0-OpenSSH_9.6\r\n"), {}],
       ["another web server", await server("HTTP/1.1 200 OK\r\n\r\n"), {}],
@@ -250,6 +256,37 @@ describe("programs on Windows", () => {
     installFake(join(own, "ssh.exe"));
     expect(await transport.run("box", "true", call)).toMatchObject({ code: 0 });
     expect(programs(fake)).toEqual(["ssh", "ssh"]);
+  });
+
+  it("#5657: `ssh` in no place says so, on Windows alone", async () => {
+    const fake = fakes(["ssh-keygen"], true);
+    const none = { code: null, stdout: "", stderr: "", timedOut: false, cut: false };
+    const { transport } = setUp({}, { fake });
+    expect(await transport.resolve("box", call)).toEqual({ ...none, missing: true });
+    expect(await transport.run("box", "true", call)).toEqual({ ...none, missing: true });
+    for (const platform of ["darwin", "linux"] as const) {
+      const other = machineTransport({
+        env: { ...fake.env(), PATH: fake.dir },
+        home: fake.home,
+        platform,
+      });
+      expect(await other.resolve("box", call), platform).toEqual(none);
+    }
+  });
+
+  it("#5657: asks `ssh` what became of each key, with every other option as ever, on Windows and a Mac", async () => {
+    const { fake, transport } = setUp({ ssh: { stderr: "debug1: x\r\n", code: 255 } });
+    const said = await transport.triedKeys!("box", "true", call);
+    expect(said).toMatchObject({ code: 255, stderr: "debug1: x\r\n" });
+    const args = [
+      ...[...SSH_KEYS_OPTIONS, ...SSH_SAFE_OPTIONS, ...SSH_QUIET_OPTIONS, ...SSH_RUN_OPTIONS],
+      ...["--", "box", "true"],
+    ];
+    expect(fake.calls()).toEqual([{ program: "ssh", args, input: "" }]);
+    const keys = (platform: NodeJS.Platform) =>
+      machineTransport({ env: {}, home: fake.home, platform }).triedKeys;
+    expect(keys("darwin")).toBeDefined();
+    expect(keys("linux")).toBeUndefined();
   });
 
   it("#2195: end whole at a time limit or an abort, by Windows' own taskkill, and by their handle where it fails", async () => {

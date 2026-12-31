@@ -1,12 +1,13 @@
 // The words of Duplicate <Bot> (copy-words.ts, F-048): who may duplicate, the copy's name, each
 // row's word of a copy's result from its read-back, and the endings. Bots are made up.
-import type { CopyPlan, CopyRow } from "@clawtrate/core";
+import { initialState, type CopyPlan, type CopyRow } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   copyEnding,
   copyOffer,
   copyUnavailable,
   defaultCopyName,
+  duplicateReason,
   refusedLine,
   reviewLines,
   rowLabel,
@@ -41,6 +42,56 @@ describe("F-048 who may duplicate", () => {
     expect(copyOffer({ status: "disconnected", canManage: true })).toBe("offline");
     expect(copyUnavailable("Pip", "offline")).toBe(
       "Not connected to the gateway. Duplicating Pip needs the connection.",
+    );
+  });
+});
+
+describe("who can be duplicated", () => {
+  const connection = {
+    ...initialState.connection,
+    ...{ status: "connected" as const, canManage: true, engine: true as const },
+    computer: "this Mac",
+  };
+  const away = { name: "Ben", worksOn: "machine-1", createdAt: 0, botSequence: 1 };
+
+  it("#6247: on an older engine only a local bot can be duplicated", () => {
+    expect(duplicateReason(away, connection)).toBe(
+      "Ben works on another computer, so Clawtrate can't duplicate it yet.",
+    );
+    expect(duplicateReason({ name: "Ben" }, connection)).toBeNull();
+  });
+
+  it("#6247: only offers a copy on the source computer when that computer can run it", () => {
+    const machine = {
+      id: "machine-1",
+      name: "Air",
+      connected: true,
+      lastSeenAt: 0,
+      canDuplicate: true as const,
+    };
+    expect(duplicateReason(away, connection, [machine])).toBeNull();
+    expect(duplicateReason({ name: "Ben", worksOn: machine.id }, connection, [machine])).toBe(
+      "Clawtrate can't verify when Ben was created. Reconnect and try again.",
+    );
+    expect(duplicateReason(away, { ...connection, cantRunComputer: true }, [machine])).toContain(
+      "owner",
+    );
+    expect(duplicateReason(away, connection, [{ ...machine, id: "elsewhere" }])).toContain(
+      "can't duplicate",
+    );
+    expect(duplicateReason(away, connection, [{ ...machine, connected: false }])).toContain("Air");
+    expect(duplicateReason(away, connection, [{ ...machine, twoConnected: true }])).toBeTruthy();
+    expect(duplicateReason(away, { ...connection, canManage: false }, [machine])).toContain(
+      "admin",
+    );
+  });
+
+  it("the connection's own reason comes before the bot's", () => {
+    expect(duplicateReason(away, { ...connection, canManage: false })).toBe(
+      "Duplicating Ben needs admin access.",
+    );
+    expect(duplicateReason(away, { ...connection, status: "disconnected" })).toBe(
+      "Not connected to this Mac. Duplicating Ben needs the connection.",
     );
   });
 });

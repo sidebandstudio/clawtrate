@@ -140,14 +140,15 @@
     - button "Back to settings"
     - heading "Rules" [level=3]
     - paragraph: Clawtrate stops Otto from doing these, whatever its instructions say. A blocked call shows in the chat.
-    - paragraph: Instructions only ask. Rules are enforced.
+    - paragraph: Instructions only ask. Each rule says how well it holds.
     - list "Otto's rules":
       - listitem:
         - text: Can't use course to submit assignment Blocks course's submit assignment tool. Bypassable
         - 'button "About Can''t use course to submit assignment: Bypassable"'
         - button "Remove Can't use course to submit assignment": Remove
       - listitem:
-        - text: Can't make a bot A new bot with a job of its own. Enforced
+        - text: Can't make a bot A new bot with a job of its own. Bypassable
+        - 'button "About Can''t make a bot: Bypassable"'
         - button "Remove Can't make a bot": Remove
     - heading "Ask first" [level=4]
     - button "About Ask first"

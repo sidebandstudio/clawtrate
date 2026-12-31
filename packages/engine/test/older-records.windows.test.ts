@@ -42,7 +42,9 @@ import {
 } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { asReleaseWrote, recordAt } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+keepFolderHelper();
 
 /** v0.2.192's last migration. */
 const V0_2_192 = 96;
@@ -503,7 +505,8 @@ describe("#312: the app's engine started on the record an older release left", (
     expect(copies(home)).toEqual([copyName(V0_2_192, KEPT_MS)]);
     expect(kept(copy)).toEqual(before);
     expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
-  });
+    // Hundreds of flushes, one after another: a slow disk alone can pass the usual 15 seconds.
+  }, 60_000);
 
   it.each([74, 78, 80])(
     "from schema %i, keeps every bot, task, message, run and setting on two launches, and counts none of its runs",

@@ -18,6 +18,7 @@ import {
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { untilDiskClockMoves } from "./clock-tick.ts";
 import { flushFolder, hashText } from "../src/bots/files.ts";
 import {
   addReferenceFile,
@@ -121,8 +122,9 @@ function listed(folder: string, given: Parameters<typeof referenceFiles>[1]) {
   return { missing, bytes: disk.bytes };
 }
 
-/** The clock a minute on: what was written so far was written well before now. */
+/** The clock a minute on: what was written so far was written well before now, also on the disk. */
 function later() {
+  if (disk.still === undefined) untilDiskClockMoves();
   const now = Date.now() + 60_000;
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   onTestFinished(() => clock.mockRestore());

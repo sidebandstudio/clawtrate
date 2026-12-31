@@ -1,0 +1,160 @@
+/* An app running (AppSurface.tsx): its page, and under it one bar for what the page can't say. */
+.app-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.app-surface-page {
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.app-surface-wait {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  min-height: 160px;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+}
+.app-surface-wait p {
+  margin: 0;
+}
+.app-surface-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 8px 8px 8px var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  font-size: var(--text-sm);
+  animation: app-bar-in var(--dur-base) var(--ease-out);
+}
+.app-surface-bar[data-quiet] {
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  color: var(--text-muted);
+}
+.app-surface-bar p {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.app-surface-bar[data-review] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-height: min(32vh, 12rem);
+  overflow-y: auto;
+}
+.app-surface-bar[data-review] p {
+  flex: 0 0 100%;
+}
+/* Keep Copy and Discard in reach even for a note thousands of letters long. */
+.app-surface-bar[data-refused] {
+  max-height: min(38vh, 14rem);
+}
+.app-surface-bar[data-refused] span + b {
+  margin-top: var(--space-2);
+}
+.app-surface-bar[data-refused] p {
+  max-height: min(23vh, 9rem);
+  overflow-y: auto;
+  user-select: text;
+}
+.app-surface-bar[data-quiet] p {
+  flex: none;
+}
+.app-surface-bar b {
+  font-weight: var(--weight-medium);
+}
+.app-surface-bar span {
+  color: var(--text-muted);
+}
+.app-surface-bar .button {
+  flex: none;
+}
+@keyframes app-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (max-width: 620px) {
+  .app-surface-bar .button {
+    height: var(--tap-min);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-surface-bar {
+    animation: none;
+  }
+}
+
+/* An app a bot made, in its chat (AppCard.tsx). */
+.app-card {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.app-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 10px 8px 12px;
+}
+.app-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-medium);
+}
+.app-card-note {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.app-card-who {
+  margin: 0;
+  padding: 0 12px 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.app-card-head .button {
+  flex: none;
+}
+.app-card[data-beside] {
+  --app-tile: 20px;
+  font-size: var(--text-sm);
+  width: fit-content;
+  max-width: 100%;
+  color: var(--text-muted);
+}
+.app-card[data-beside] .app-card-head {
+  min-height: 0;
+  padding: 6px 10px;
+  gap: 8px;
+}
+.app-card-page[hidden] {
+  display: none;
+}
+.app-card-page {
+  display: grid;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 620px) {
+  .app-card-head .button {
+    height: var(--tap-min);
+  }
+}

@@ -20,6 +20,7 @@ import {
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 import { itemText } from "../message-words.ts";
+import { kindOf, sentDocument } from "./file-kind.ts";
 import type { Handed } from "./reader-steps.ts";
 
 /** A row as the question numbers them (the heading is row 1), or a page, from 1. */
@@ -46,11 +47,12 @@ export type Cited =
 export const loadedFiles = (cited: Cited): Handed[] =>
   cited.kind === "open" && cited.handed ? [cited.handed, ...(cited.earlier ?? [])] : [];
 
-/** A table the reader numbers as the question did: a CSV or TSV file, the heading row 1. */
-const HAS_ROWS = /\.(csv|tsv)$/i;
-const HAS_PAGES = /\.pdf$/i;
-/** Whether a file's own name says it has places such as `at`: a table's rows, or a PDF's pages. */
-const holds = (name: string, at: CitedAt) => ("row" in at ? HAS_ROWS : HAS_PAGES).test(name.trim());
+/** Use the same type as the reader once the file itself is known. */
+function holds(file: string | ChatFile, at: CitedAt) {
+  const kind =
+    typeof file === "string" ? kindOf(file.trim(), null) : kindOf(file.name.trim(), file.mimeType);
+  return "row" in at ? kind === "csv" || kind === "tsv" : kind === "pdf";
+}
 /**
  * Where a quote says it was made: in a table's rows (a workbook's name their sheet first), or in a
  * PDF's pages.
@@ -245,6 +247,14 @@ export function fileMentions(reply: string, known: readonly string[]): string[] 
   ].map(quoteTitle);
 }
 
+export function* citableFiles(item: TranscriptItem): Generator<Handed> {
+  for (const file of item.files ?? []) yield { file, sentAt: item.timestamp };
+  for (const attachment of item.attachments ?? []) {
+    const file = sentDocument(attachment, item.idempotencyKey ?? item.messageId);
+    if (file) yield { file, sentAt: item.timestamp, sender: null };
+  }
+}
+
 /** A message a run was given, by its id, and the files handed over before it, in order. */
 export type Asked = { id: string; text: string; before: readonly Handed[] };
 
@@ -276,7 +286,7 @@ export function runQuestions(
       } else if (item.intoRun !== undefined) given.get(item.intoRun)?.push(asked);
       else if (item.steered || item.answers) for (const id of latest) given.delete(id);
     }
-    for (const file of item.files ?? []) handed.push({ file, sentAt: item.timestamp });
+    for (const each of citableFiles(item)) handed.push(each);
   }
   return given;
 }
@@ -309,13 +319,12 @@ export function citedPlace(
   if (quoted.length === 0) return null;
   const sameName = (name: string) =>
     quotedIn.get(name)!.before.filter((each) => quoteTitle(each.file.name) === name);
-  // A quoted name that may be of the place's kind: by its own ending, or, when it was cut and its
-  // ending went with it, by its files' endings, or, only with none of them loaded, by where it was
-  // quoted (#4223).
+  // A quote may cut off the ending. Check the files themselves, and only with none loaded,
+  // where the quote came from (#4223).
   const fits = (name: string) => {
     if (holds(name, at)) return true;
     const files = sameName(name);
-    if (files.length > 0) return files.some((each) => holds(each.file.name, at));
+    if (files.length > 0) return files.some((each) => holds(each.file, at));
     const quotedAt = kind === "row" ? IN_ROWS : IN_PAGES;
     return (
       name.endsWith("…") &&
@@ -334,7 +343,7 @@ export function citedPlace(
   // name is cut to the same words, the question may be.
   const same = sameName(title);
   const all = known.filter((each) => quoteTitle(each) === title).length;
-  const unclear = ({ file }: Handed) => file.artifactId === null || !holds(file.name, at);
+  const unclear = ({ file }: Handed) => file.artifactId === null || !holds(file, at);
   if (all > same.length || same.some(unclear)) return null;
   const [handed = null, ...earlier] = same.toReversed();
   if (whole && !handed) return { kind: "not-here", name: title };
@@ -376,10 +385,11 @@ export function pressChoice(
         ...(each.document && { document: each.document }),
       },
       sentAt: each.at ?? null,
+      ...(each.own && { sender: null }),
     }));
   // The list is newest first, and what is loaded is newer than what isn't.
   const all = [...loaded, ...older];
-  const fitting = all.filter((each) => holds(each.file.name, cited.at));
+  const fitting = all.filter((each) => holds(each.file, cited.at));
   if (all.length > 1 && fitting.length > 0) return { many: fitting };
   if (list.total > list.files.length) return null;
   return fitting.length === 1 ? { open: fitting[0]! } : { notHere: true };
@@ -392,8 +402,24 @@ export function pressChoice(
 const gone = new Set<string>();
 const MAX_GONE = 200;
 const listeners = new Set<() => void>();
+let revision = 0;
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** A reader's neighbours can change even when the list stays the same size at MAX_GONE. */
+export function useGoneChanges(): void {
+  useSyncExternalStore(
+    subscribe,
+    () => revision,
+    () => 0,
+  );
+}
+
 /** The task's list gives a file's id and not its message: the same file, loaded later, is still gone. */
 const keyOf = (file: ChatFile) => `${file.artifactId ?? `\0${file.messageId ?? ""}`}\0${file.name}`;
+export const isGone = (file: ChatFile) => gone.has(keyOf(file));
 
 /** The engine answered that the file's content is no longer kept: it is never offered again. */
 export function markGone(file: ChatFile): void {
@@ -401,18 +427,16 @@ export function markGone(file: ChatFile): void {
   if (gone.has(key)) return;
   gone.add(key);
   if (gone.size > MAX_GONE) gone.delete(gone.values().next().value!);
+  revision += 1;
   for (const listener of [...listeners]) listener();
 }
 
 /** Those of `files` the engine hasn't answered are gone, drawn again when it does. */
 export function useKept(files: readonly Handed[]): Handed[] {
   useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => files.filter((each) => gone.has(keyOf(each.file))).length,
+    subscribe,
+    () => files.filter((each) => isGone(each.file)).length,
     () => 0,
   );
-  return files.filter((each) => !gone.has(keyOf(each.file)));
+  return files.filter((each) => !isGone(each.file));
 }

@@ -755,7 +755,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
       // paired one's offline, This Mac's not. The chat open is the paired computer's.
       for (const [bot, words] of [
         [remoteBot, `${computer}, offline`],
-        [control, here],
+        [control, "This Mac"],
       ] as const) {
         const row = view.getByTestId("bot-list").getByTestId("bot").filter({ hasText: bot });
         await expect(row, `${label}: one row for the bot on ${words}`).toHaveCount(1);

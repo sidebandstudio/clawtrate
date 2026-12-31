@@ -768,6 +768,13 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     expect(await e.lines()).toEqual([]);
   });
 
+  it("#8341: a downloaded update may already be with the system and have no restart button", () => {
+    const reply = W.ready("1.4.0", "Studio");
+    expect(reply).toContain("Clawtrate 1.4.0 was downloaded on Studio.");
+    expect(reply).toContain("Settings › Updates");
+    expect(reply).not.toContain("the button is");
+  });
+
   it("#3873: a check only tells the bot what there is, and a ready one is the person's to restart to", async () => {
     const e = await engineWith({ [READ]: update() });
     await carries(e.app);
@@ -1332,7 +1339,7 @@ describe("#5132: a bot has the app show the way to the page for a speech service
     await carriesKey(device);
     await e.say(ASK, device);
     expect(await e.said(2)).toBe(
-      'Tell the person: "That key is kept on your Mac. Ask again in Clawtrate there."',
+      'Tell the person: "Clawtrate keeps that key only on a Mac. Ask again in Clawtrate there."',
     );
     expect([askedEver(e.app), askedEver(device)]).toEqual([false, false]);
     const { device: pc } = await e.pairDevice("Desk PC");

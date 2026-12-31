@@ -30,9 +30,10 @@
     - button "New routine on Monday, November 16, 2026"
     - list "Today Nov 16":
       - listitem:
-        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, ran":
+        - button "Morning digest, Marlow, Mon Nov 16 8:00 AM, Started":
           - time: 8:00 AM
           - strong: Morning digest
+          - text: Started
       - listitem:
         - button "Plan the week, Pip, Mon Nov 16 4:40 PM, waits for Pip's folder":
           - time: 4:40 PM

@@ -3,14 +3,9 @@ import Foundation
 import UserNotifications
 
 /// Writes a notification's words from its sealed brief (docs/design/push.md, option B), and its
-/// title from the names the app keeps for the engine's bots, since the engine sends none. Anything
+/// title from the names the app keeps for each engine's bots, since the engine sends none. Anything
 /// missing or that won't open leaves the sender's fixed words as they came.
 final class NotificationService: UNNotificationServiceExtension {
-  private struct Names: Decodable {
-    let engineId: String
-    let names: [String: String]
-  }
-
   override func didReceive(
     _ request: UNNotificationRequest,
     withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
@@ -23,11 +18,9 @@ final class NotificationService: UNNotificationServiceExtension {
       let text = Brief.open(brief, key: key, auth: stored.suffix(16))
     else { return contentHandler(content) }
     shown.body = text
-    if let data = BriefKeychain.read("names"),
-      let kept = try? JSONDecoder().decode(Names.self, from: data),
-      kept.engineId == content.userInfo["engineId"] as? String,
+    if let engineId = content.userInfo["engineId"] as? String,
       let botId = content.userInfo["botId"] as? String,
-      let name = kept.names[botId]
+      let name = Brief.botName(engineId: engineId, botId: botId, kept: BriefKeychain.read)
     {
       shown.title = name
     }

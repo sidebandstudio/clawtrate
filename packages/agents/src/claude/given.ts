@@ -4,6 +4,7 @@
 
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { near } from "../paths.ts";
 
 /** The rules of a settings file that forbid a call or have it asked about, in Claude Code's words. */
 export interface GivenRules {
@@ -80,6 +81,8 @@ const TEXT_MAX_BYTES = 1024 * 1024;
  */
 async function textAt(folder: string, path: string): Promise<string | null | undefined> {
   try {
+    // One on another computer leads out, and isn't looked at.
+    if (near(folder).leads(path) !== undefined) return undefined;
     const [root, real] = await Promise.all([realpath(folder), realpath(path)]);
     const rest = relative(root, real);
     if (isAbsolute(rest) || rest.split(sep)[0] === "..") return undefined;

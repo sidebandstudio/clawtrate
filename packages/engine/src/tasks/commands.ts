@@ -1,6 +1,7 @@
-import { graphemes } from "@clawtrate/agents";
+import { titleFrom } from "./title.ts";
+import { unsaidApps } from "../bots/unsaid-apps.ts";
 import { BotError } from "../bots/files.ts";
-import { chatPerson } from "../devices/writes.ts";
+import { chatPerson, writesIn } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
 import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
@@ -10,6 +11,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAX_TASKS_AT_ONCE } from "./at-rest.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import { marksOf } from "./marks.ts";
+import { unseenMessages } from "./new-messages.ts";
 import type {
   Command,
   Decider,
@@ -21,40 +23,7 @@ import type {
   Task,
 } from "../types.ts";
 
-/** A title made from a message is cut to this many characters. */
-export const TITLE_MAX_CHARS = 60;
-/** The title of a task whose first message has no words. */
-export const UNTITLED = "New task";
-
-export { graphemes };
-
-const isSpace = (grapheme: string | undefined): boolean =>
-  grapheme !== undefined && /^\s+$/u.test(grapheme);
-
-/**
- * Cuts `text` to `max` characters, the mark included, between whole characters. At the last word
- * boundary when that keeps at least half of `max`; in the word otherwise.
- */
-export function cutAtWord(text: string, max: number): string {
-  const chars = graphemes(text);
-  if (chars.length <= max) return text;
-  let end = max - 1;
-  if (!isSpace(chars[end])) {
-    let space = end - 1;
-    while (space > 0 && !isSpace(chars[space])) space--;
-    if (space >= max / 2) end = space;
-  }
-  return `${chars.slice(0, end).join("").trimEnd()}…`;
-}
-
-/** A task's name from its first message: its first line with words, trimmed and cut. */
-export function titleFrom(text: string): string {
-  const line = text
-    .split("\n")
-    .map((each) => each.trim())
-    .find((each) => /[\p{L}\p{N}]/u.test(each));
-  return line === undefined ? UNTITLED : cutAtWord(line, TITLE_MAX_CHARS);
-}
+export { cutAtWord, graphemes, TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./title.ts";
 
 /**
  * The person's messages a task is named from: the first this many. While the task keeps its
@@ -122,6 +91,27 @@ function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effe
   return { events, effects };
 }
 
+/**
+ * Why a chat isn't settled while `count` of the person's own messages wait in it. In words of its
+ * own, not as a running turn: an app that doesn't ask about them first shows them as they are.
+ */
+export const messagesWait = (count: number): string =>
+  count === 1
+    ? "You have a message waiting in this chat. Edit or cancel it first."
+    : "You have messages waiting in this chat. Edit or cancel them first.";
+
+/** Only the chat writer's own messages go back in their box. */
+export function waitingToSettle(state: StateView, taskId: string): string[] {
+  const ids = state.queuedForSettle(taskId);
+  if (!ids.length || !state.team()) return ids;
+  const person = chatPerson(state, taskId);
+  const writers = state.writersOf(ids);
+  return ids.filter((id) => {
+    const writer = writers.get(id);
+    return person === null ? writer?.owners : writer?.person === person;
+  });
+}
+
 const archivedNow = (state: StateView, taskId: string): NewEvent[] => [
   { kind: "task.archived", taskId, payload: {} },
   ...notifySender(state, taskId, "archived"),
@@ -145,6 +135,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
     if (title === "") return { refused: "A name needs text." };
+    // Compare the name shown on the row, including the placeholder for an unnamed chat.
+    const seen = command.payload.seen;
+    if (seen !== undefined && seen !== (task.title || "New task") && title !== task.title)
+      return { refused: "The chat name changed elsewhere. Check the new name before renaming it." };
     const payload = { title, source: "person" };
     return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
   },
@@ -196,6 +190,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },
 
+  "task.suggestions.dismiss"(state, command) {
+    const task = taskOf(state, command);
+    const answer = state.firstSuggestions();
+    if (!answer) return NOTHING;
+    if (!task || task.id !== answer.taskId || command.payload.messageId !== answer.messageId)
+      return { refused: "These suggestions belong to a different answer." };
+    return {
+      events: [{ kind: "task.suggestions.dismissed", taskId: task.id, payload: {} }],
+      effects: [],
+    };
+  },
+
   "task.pin"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
@@ -215,11 +221,28 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const person =
       command.from === undefined ? chatPerson(state, task.id) : marksOf(team, senderOf(command));
     if (person === undefined) return NOTHING;
-    const was = person === null ? task.unread : state.unreadOf(person).has(task.id);
-    if (unread === was) return NOTHING;
-    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
-    // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
+    const marks = person === null ? null : state.unreadOf(person);
+    const was = marks === null ? task.unread : marks.has(task.id);
+    // A person can mark an unread task again. Only a repeated report keeps the old mark.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
+    if (unread === was && !byPerson) return NOTHING;
+    // A second device may have marked it unread while a read was in flight.
+    if (!unread && command.payload.ifMarkedAt !== undefined) {
+      const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
+      if (at !== command.payload.ifMarkedAt) return NOTHING;
+      const { readThrough } = command.payload;
+      if (readThrough !== undefined) {
+        if (
+          typeof readThrough !== "number" ||
+          !Number.isSafeInteger(readThrough) ||
+          readThrough < 0
+        )
+          return NOTHING;
+        if (readThrough < task.lastSequence && state.newsAfter(task.id, readThrough))
+          return NOTHING;
+      }
+    }
+    if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
     const speaker = person === null ? { owner: true } : { person };
     const payload = { unread, ...(byPerson ? { byPerson } : {}), ...(team && { speaker }) };
     return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };
@@ -230,12 +253,23 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     if (task.archivedAt !== null) return NOTHING;
+    const choice = state.serviceChoices?.().get(task.id);
+    if (choice === "post")
+      return { refused: "Open this chat and choose Post or Don’t post for the waiting answer." };
+    if (choice === "start")
+      return {
+        refused: "Open this chat and choose Answer or Don’t answer for the waiting message.",
+      };
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)
         return { refused: "That task has a turn running.", refusedKind: "active-run" };
       if (open.length > 0)
         return { refused: "That task has a question open.", refusedKind: "active-run" };
+    } else if (command.from === undefined || writesIn(state, command.from, task.id)) {
+      // A message may have arrived since the last take-back. Stop nothing until it is safe.
+      const waiting = waitingToSettle(state, task.id).length;
+      if (waiting > 0) return { refused: messagesWait(waiting) };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);
@@ -274,7 +308,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
   "tasks.archive"(state, command) {
     const named = tasksOf(command.payload);
     if (named === undefined) return { refused: "Name the tasks." };
-    const made = state.atRest(named, command.at);
+    const choices = state.serviceChoices?.();
+    const made = state.atRest(named, command.at).filter((id) => !choices?.has(id));
     return { events: made.flatMap((id) => archivedNow(state, id)), effects: [], made };
   },
 
@@ -295,6 +330,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    const unseen = unseenMessages(state, command, { taskId: task.id });
+    if (unseen !== undefined) return unseen;
+    const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));
+    if (refused !== undefined) return { refused };
     const { events, effects } = stopTurns(state, task.id);
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {
@@ -303,8 +342,16 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       payload: { botId: task.botId },
     };
     const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
+    const moved = state.hasWidgetInTask(task.id)
+      ? [
+          {
+            kind: "widget.moved",
+            payload: { from: task.id, taskId: state.mainTask(task.botId)!.id },
+          },
+        ]
+      : [];
     return {
-      events: [...events, ...gone, deleted, ...notifySender(state, task.id, "gone")],
+      events: [...events, ...gone, ...moved, deleted, ...notifySender(state, task.id, "gone")],
       effects,
     };
   },

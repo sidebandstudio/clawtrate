@@ -31,6 +31,7 @@
   - button "Switch to Kitchen Mac": Switch
   - text: Name Kitchen Mac Its own name is mac-mini.
   - button "Rename Kitchen Mac": Rename
+  - paragraph: No bots yet
   - button "Remove Clawtrate from Kitchen Mac…"
   - status: Renamed to Kitchen Mac
 - status

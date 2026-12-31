@@ -3,6 +3,7 @@
 // out, the model and effort this gateway lists or doesn't; and the refusal wrapper. Made up.
 import {
   madeWithout,
+  removedDuringImport,
   mayBeWithout,
   type BotExportRead,
   type BotFile,
@@ -25,6 +26,7 @@ import {
   sizeRefusal,
   importUnavailable,
   instructionFileLine,
+  jobLeftOut,
 } from "../src/bots/file-words.ts";
 
 const read = (over: Partial<BotExportRead> = {}): BotExportRead => ({
@@ -327,12 +329,36 @@ describe("F-627 F-049 the job in the file", () => {
   });
 });
 
+it("#5908: the Job row says when a longer Personality is left out, and how it comes along", () => {
+  const onEngine = (soul: BotExportRead["files"]["SOUL.md"]) => {
+    const files = { ...read().files, "SOUL.md": soul };
+    return { defaultModel: "Codex picks", files };
+  };
+  const longer = onEngine({ state: "present", text: "Garden.\n\nQuiet.\n", lines: 3 });
+  expect(jobLeftOut(longer, false)).toBe("Not included. Tick Personality to include it.");
+  expect(jobLeftOut(longer, true)).toBe("Included with Personality.");
+  // One that can't be ticked, and none at all.
+  expect(jobLeftOut(onEngine({ state: "too-large" }), false)).toBe("Not included.");
+  expect(jobLeftOut(onEngine({ state: "present", text: "\n", lines: 0 }), false)).toBe("None");
+  expect(jobLeftOut(onEngine({ state: "missing" }), false)).toBe("None");
+  expect(jobLeftOut(read(), false)).toBe("None");
+});
+
 describe("#3870 the files an owner gave the bot", () => {
   it("#3870: a reload that changes a chosen file, or the bot no longer has it, is a change to review", () => {
     const before = shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:15" }]);
     expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:15" }])).toBe(before);
     expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:45" }])).not.toBe(before);
     expect(shownBytesKey(read(), [], [])).not.toBe(before);
+  });
+
+  it("#7247: a removed bot's missing files come without directions to another bot", () => {
+    expect(removedDuringImport("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was removed during import. Clawtrate didn't add trip.txt and notes.txt.",
+    );
+    expect(removedDuringImport("Wren", ["trip.txt"], true)).toBe(
+      "Wren was removed during import. Clawtrate couldn't confirm it added trip.txt.",
+    );
   });
 
   it("#3870: a bot made without some of its files says which, one or several", () => {
@@ -349,10 +375,10 @@ describe("#3870 the files an owner gave the bot", () => {
 
   it("#3870: a bot that may have the files after all isn't said to be without them", () => {
     expect(mayBeWithout("Wren", ["trip.txt"])).toBe(
-      "Wren was made, but trip.txt may not have been added. Look on its Knowledge page.",
+      "Wren was made, but trip.txt may not have been added.",
     );
     expect(mayBeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
-      "Wren was made, but trip.txt and notes.txt may not have been added. Look on its Knowledge page.",
+      "Wren was made, but trip.txt and notes.txt may not have been added.",
     );
   });
 });

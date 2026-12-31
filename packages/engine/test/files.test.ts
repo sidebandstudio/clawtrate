@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -38,7 +38,8 @@ import {
   startEngine,
   type TaskFile,
   UPLOAD_IDLE_SECONDS,
-  UPLOAD_OPEN_MINUTES,
+  UPLOAD_LEAST_BYTES,
+  UPLOAD_LEAST_MINUTES,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
@@ -391,6 +392,35 @@ describe("putting a file", () => {
     expect(listed(join(home, "uploads"))).toEqual([]);
   });
 
+  it("#8486: an upload that keeps moving arrives however long it takes; one that brings next to nothing is removed", async () => {
+    const { home, port, clock } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const uploads = join(home, "uploads");
+    /** Pieces of `bytes`, 50 seconds apart, for as long as they are taken: the minutes that took. */
+    const slowly = async (size: number, bytes: number) => {
+      const begun = await call(peer, "file.put.begin", { taskId, name: "film.mov", size });
+      const { uploadId } = begun.value as { uploadId: string };
+      const piece = Buffer.alloc(bytes, "x");
+      let taken = 0;
+      for (; taken < size; taken += bytes) {
+        clock.advance(50_000);
+        await new Promise((resolve) => setImmediate(resolve));
+        const payload = { uploadId, offset: taken, bytes: piece.toString("base64") };
+        if (!(await call(peer, "file.put.piece", payload)).ok) break;
+      }
+      return { uploadId, taken, minutes: ((taken / bytes) * 50) / 60 };
+    };
+    const steady = await slowly(40 * 30_000, 30_000);
+    expect(steady.minutes).toBeGreaterThan(3 * UPLOAD_LEAST_MINUTES);
+    expect(await call(peer, "file.put.end", { uploadId: steady.uploadId })).toMatchObject({
+      ok: true,
+    });
+    const trickle = await slowly(UPLOAD_LEAST_BYTES, 4);
+    expect(trickle.minutes).toBeLessThanOrEqual(UPLOAD_LEAST_MINUTES);
+    expect(listed(uploads)).toEqual([]);
+  });
+
   it("keeps a place for the owner when devices hold the others", async () => {
     const { port } = await started();
     const peer = await owner(port);
@@ -495,7 +525,7 @@ describe("putting a file", () => {
     await vi.waitFor(() => expect(listed(uploads)).toEqual([]));
 
     const uploadId = await half(peer);
-    clock.advance(UPLOAD_OPEN_MINUTES * MINUTE);
+    clock.advance(UPLOAD_LEAST_MINUTES * MINUTE);
     expect(listed(uploads)).toEqual([]);
     expect(await call(peer, "file.put.end", { uploadId })).toMatchObject({ ok: false });
 
@@ -940,7 +970,7 @@ describe("the agent's files", () => {
     await command(peer, "message.send", { taskId, text: "Read", files: ids });
     await ended(peer, taskId, 1);
     const files = given[0]?.files ?? [];
-    expect(files.map((file) => [file.name, file.path.split("/").at(-1), file.bytes])).toEqual([
+    expect(files.map((file) => [file.name, basename(file.path), file.bytes])).toEqual([
       [names[0], "final v2.pdf", TEXT.toString("base64")],
       [names[1], "file", TEXT.toString("base64")],
       [names[2], "file.txt", TEXT.toString("base64")],
@@ -1157,7 +1187,7 @@ describe("a file the task holds, sent again by its id", () => {
     expect(given[1]?.files).toEqual(
       given[0]?.files.map((file, n) => ({
         ...file,
-        path: join(folder, files[n]!.id, file.path.split("/").at(-1)!),
+        path: join(folder, files[n]!.id, basename(file.path)),
       })),
     );
   });
@@ -1290,6 +1320,13 @@ describe("a file the task holds, sent again by its id", () => {
     return { record, commit, taskId, other, put, send, sent, reason, sql };
   }
 
+  it("#5843: a message of files alone stays its chat's preview under a line of Clawtrate's own", () => {
+    const { record, commit, taskId, put } = held();
+    commit("message.send", { taskId, files: [put("plan.txt"), put("map.txt")] });
+    commit("turn.line", { taskId, text: "Continued on Codex with the conversation so far." });
+    expect(record.shell().tasks.find(({ id }) => id === taskId)?.preview).toBe("plan.txt, map.txt");
+  });
+
   it("refuses every file but one a person's own client-sent message of the task carries, with one sentence", () => {
     const { commit, taskId, other, put, send, sent, reason, sql } = held();
     const ofOther = put("other.txt", 10, other);
@@ -1359,12 +1396,17 @@ describe("a file the task holds, sent again by its id", () => {
         hash: "c".repeat(64),
       }).receipt.error ?? "accepted";
     // A task at its room takes neither.
-    const full = Array.from({ length: MAX_TASK_FILE_BYTES / MAX_SENT_FILE_BYTES }, (_, n) =>
-      put(`${n}.bin`, MAX_SENT_FILE_BYTES),
+    const full: string[] = [];
+    while (full.length < MAX_TASK_FILE_BYTES / MAX_SENT_FILE_BYTES) {
+      full.push(put(`${full.length}.bin`, MAX_SENT_FILE_BYTES));
+      sent(full.slice(-1));
+    }
+    expect(putOf(taskId, MAX_SENT_FILE_BYTES)).toBe(
+      "This chat can't take more files. Send it in a new task.",
     );
-    sent(full);
-    expect(putOf(taskId, MAX_SENT_FILE_BYTES)).toBe("This task has no room for more files.");
-    expect(reason(send([full[0]!]))).toBe("This task has no room for more files.");
+    expect(reason(send([full[0]!]))).toBe(
+      "This chat can't take more files. Send it in a new task.",
+    );
 
     // The files waiting one file short of their limit take it, and one byte more takes neither.
     const big = put("big.bin", MAX_SENT_FILE_BYTES, other);

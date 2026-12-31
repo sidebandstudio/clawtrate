@@ -2,16 +2,38 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, linkSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
-import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
+import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
+const BEFORE_APP_WIDGETS =
+  "DROP INDEX app_records_by_collection; ALTER TABLE widgets DROP COLUMN app_json;";
+const BEFORE_WIDGETS = `${BEFORE_APP_WIDGETS} DROP TABLE widgets; ALTER TABLE devices DROP COLUMN shows_widgets;`;
+const BEFORE_SKIP = `${BEFORE_WIDGETS} ALTER TABLE check_ins DROP COLUMN skip_at;
+  ALTER TABLE check_ins DROP COLUMN skip_through;
+  ALTER TABLE check_ins DROP COLUMN moved_through;`;
+/** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
+export const BEFORE_ROUTINE_FILES = `${BEFORE_SKIP} DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;`;
+/** No message named the app it was written from. */
+const BEFORE_APP_MESSAGES = `${BEFORE_ROUTINE_FILES} ALTER TABLE messages DROP COLUMN app_id;`;
+/** No app was kept before its migration (`APPS_MIGRATION`). */
+const BEFORE_APPS = `${BEFORE_APP_MESSAGES} DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_removed_records; DROP TABLE app_records;
+  DROP TABLE app_versions; DROP TABLE apps;`;
+const BEFORE_SAVED_ANSWERS = `${BEFORE_APPS} DROP TABLE saved_answers;`;
+/** Before team chat receipts could be found by task id. */
+export const BEFORE_TEAM_CHAT_RECEIPT = `${BEFORE_SAVED_ANSWERS} DROP INDEX receipts_by_team_chat;`;
+/** Before a routine kept its original team destination. */
+export const BEFORE_TEAM_ROUTINE = `${BEFORE_TEAM_CHAT_RECEIPT} DROP VIEW team_routine_chats; ALTER TABLE check_ins DROP COLUMN team_hold; ALTER TABLE check_ins DROP COLUMN team_confirm_chat; ALTER TABLE check_ins DROP COLUMN team_target;`;
+/** Before each run kept what its program said it ran on. */
+export const BEFORE_RUN_REPORT = `${BEFORE_TEAM_ROUTINE} ALTER TABLE turns DROP COLUMN ran_model; ALTER TABLE turns DROP COLUMN ran_effort;`;
+/** No retry kept the weekly limit that stopped it before `RETRY_WEEK_MIGRATION`. */
+export const BEFORE_RETRY_WEEK = `${BEFORE_RUN_REPORT} ALTER TABLE retries DROP COLUMN week_json;`;
 /** A search went through every message for each page before `SEARCH_ORDER_MIGRATION`. */
-export const BEFORE_SEARCH_ORDER = "DROP INDEX messages_by_time;";
+export const BEFORE_SEARCH_ORDER = `${BEFORE_RETRY_WEEK} DROP INDEX messages_by_time;`;
 /** No record kept who made the code a device joined with before `MADE_BY_MIGRATION`. */
 export const BEFORE_MADE_BY = `${BEFORE_SEARCH_ORDER} ALTER TABLE devices DROP COLUMN made_by;`;
 /** Every mark was the chat's own, for everyone, before its migration (`UNREAD_CHATS_MIGRATION`). */
@@ -251,8 +273,8 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_SEARCH_ORDER;
+/** A record with only the latest migration undone: 135 changes no table. */
+export const BEFORE_LAST_MIGRATION = "";
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -729,4 +751,25 @@ export function othersKept(home: string, until: number): string[] {
   );
   writeFileSync(join(home, WRITTEN_FILE), JSON.stringify(list));
   return [copy, aside, link];
+}
+
+/**
+ * A disk with no room left for the last migration, as SQLite itself finds and says it: the record
+ * may grow by no page there. Gives what makes room again; the end of the test does too.
+ */
+export function noRoomToMigrate(): () => void {
+  const last = MIGRATIONS.at(-1)!.sql;
+  const { exec } = DatabaseSync.prototype;
+  const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+    this: DatabaseSync,
+    sql: string,
+  ) {
+    if (sql !== last) return exec.call(this, sql);
+    const pages = Number(this.prepare("PRAGMA page_count").get()!.page_count);
+    exec.call(this, `PRAGMA max_page_count = ${pages}`);
+    exec.call(this, "CREATE TABLE filler (x); INSERT INTO filler VALUES (zeroblob(10000000));");
+  });
+  const free = () => spy.mockRestore();
+  onTestFinished(free);
+  return free;
 }

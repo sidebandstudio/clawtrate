@@ -11,6 +11,7 @@ import {
   type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
+import { notificationAsync } from "expo-haptics";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
@@ -22,7 +23,8 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
-import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
+import { linkedOn } from "../src/engine.ts";
+import { BACK, SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -187,6 +189,8 @@ type Screen = {
   /** A task just created here: the chat opens with the field focused. */
   autoFocus?: boolean;
   newTask?: boolean;
+  starts?: string;
+  edit?: { id: string; remove: () => void };
   /** New task's Back with its menu of other tasks. */
   backMenu?: boolean;
   /** The screen's system navigation bar, which New task and a chat set. */
@@ -223,6 +227,8 @@ async function draw(
     task,
     bot,
     newTask,
+    edit,
+    starts,
     backMenu,
     autoFocus,
     state: shape,
@@ -237,6 +243,8 @@ async function draw(
     const state = shape ? shape(live) : live;
     return newTask
       ? createElement(NewTask, {
+          edit,
+          starts,
           state,
           bot: bot ?? BOT,
           choices: state.connection.engine ? state.bots : undefined,
@@ -246,6 +254,7 @@ async function draw(
           onOwnMark,
         })
       : createElement(Chat, {
+          edit,
           state,
           bot: BOT,
           task:
@@ -672,6 +681,42 @@ it("#3220: on the open iPhone Duo a chat under another page draws no controls of
 });
 
 describe("sending on the engine (F-106)", () => {
+  it("#8470: a new task sends the indented lines without the blank lines around them", async () => {
+    const chat = await working();
+    const drawn = await drawOn(chat, { newTask: true });
+    const code = "    if ready:\n        run()";
+    await sendText(drawn, ` \n${code}  \n`);
+    await settle(() => sentOn(chat).length > 0);
+    expect(sentOn(chat)).toEqual([code]);
+  });
+
+  for (const where of ["chat", "New task", "queue"]) {
+    it(`#8273: Send in ${where} leaves the last edit in the field if it hasn't been drawn yet`, async () => {
+      const chat = await working();
+      const drawn = await drawOn(chat, { newTask: where === "New task" });
+      if (where === "queue") {
+        await sendText(drawn, "Take your time");
+        await settle(() => chat.task().status === "running");
+      }
+      await type(drawn, "Book Friday");
+      await act(async () => {
+        field(drawn).props.onChangeText("Book Friday afternoon");
+        one(drawn, "send").props.onPress({ nativeEvent: {} });
+      });
+      expect(field(drawn).props.value).toBe("Book Friday afternoon");
+      await press(one(drawn, "send"));
+      if (where === "queue") {
+        await settle(() => outboxOf(chat).some((message) => message.status === "queued"));
+        expect(outboxOf(chat).find((message) => message.status === "queued")?.text).toBe(
+          "Book Friday afternoon",
+        );
+      } else {
+        await settle(() => sentOn(chat).length > 0);
+        expect(sentOn(chat)).toEqual(["Book Friday afternoon"]);
+      }
+    });
+  }
+
   it("F-106: the message shows at once from core's outbox, then once as the engine's record holds it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
     const drawn = await drawOn(chat);
@@ -1027,6 +1072,80 @@ describe("drafts on the engine (F-073)", () => {
 });
 
 describe("a new task on the engine (F-282)", () => {
+  it("#6634: New app starts the request once and keeps the person's edits", async () => {
+    const screen = { newTask: true, starts: "Make me an app: " };
+    const drawn = await drawOn(await engineChat([]), screen);
+    expect(field(drawn).props.value).toBe(screen.starts);
+    await type(drawn, "Track my workouts");
+    await drawn.update(screen);
+    expect(field(drawn).props.value).toBe("Track my workouts");
+  });
+
+  it.each(["Make me an app: ", "Track runs"])(
+    "#6634: switching New app with %s protects another bot’s draft",
+    async (words) => {
+      const chat = await engineChat([]);
+      const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+      await drafts.ready;
+      const where = draftKey(chat.me.client.state.connection, "app:pip");
+      drafts.set(where, "Grow herbs");
+      const drawn = await drawOn(
+        chat,
+        {
+          newTask: true,
+          starts: "Make me an app: ",
+          state: (state) => ({ ...state, bots: [BOT, { ...BOT, id: "pip", name: "Pip" }] }),
+        },
+        drafts,
+      );
+      await type(drawn, words);
+      await press(one(drawn, "new-task-bot"));
+      await press(one(drawn, "choose-pip"));
+      expect(drafts.get(where)).toBe("Grow herbs");
+      await act(async () => drawn.renderer.unmount());
+      expect(drafts.get(where)).toBe(
+        words === "Track runs" ? "Grow herbs\n\nTrack runs" : "Grow herbs",
+      );
+    },
+  );
+
+  it("#6634: an unavailable app leaves the tag and the person's own words in either composer", async () => {
+    for (const newTask of [false, true]) {
+      const chat = await engineChat([]);
+      const edit = { id: "gone", remove: vi.fn() };
+      const drawn = await drawOn(chat, { newTask, edit });
+      await sendText(drawn, "Use larger labels");
+      await settle(() => all(drawn, "composer-notice").length === 1);
+      expect(texts(drawn, "composer-notice").join("")).toContain(
+        "That app is no longer available.",
+      );
+      expect(field(drawn).props.value).toBe("Use larger labels");
+      expect(drawn.commands.find((c) => c.type === "sendMessage")).toMatchObject({
+        app: "gone",
+        text: "Use larger labels",
+      });
+      expect(drawn.commands.some((c) => c.type === "newTask")).toBe(newTask);
+      expect(edit.remove).not.toHaveBeenCalled();
+      await press(one(drawn, "composer-app"));
+      expect(edit.remove).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("#6634: a refused edit keeps its new task separate from another app's", async () => {
+    const chat = await engineChat([]);
+    const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+    const requests = [];
+    for (const id of ["one", "two", "one"]) {
+      const drawn = await drawOn(chat, { newTask: true, edit: { id, remove: vi.fn() } }, drafts);
+      await sendText(drawn, "Larger labels");
+      await settle(() => all(drawn, "composer-notice").length === 1);
+      requests.push(drawn.commands.find((command) => command.type === "sendMessage")!.key);
+      await act(async () => drawn.renderer.unmount());
+    }
+    expect(requests[0]).not.toBe(requests[1]);
+    expect(requests[2]).toBe(requests[0]);
+  });
+
   it("F-708: the bot picker has a 44-point touch target at normal text size", async () => {
     const drawn = await drawOn(await engineChat([]), { newTask: true });
     const picker = one(drawn, "new-task-bot");
@@ -1129,11 +1248,30 @@ describe("a new task on the engine (F-282)", () => {
     expect(native.announced).toEqual(["Sending"]);
   });
 
+  it("#1282: New task's first message takes the line about files that weren't kept with it once it went", async () => {
+    const chat = await engineChat([]);
+    const where = draftKey(chat.me.client.state.connection, "new:otto");
+    const kept = { drafts: { [where]: "Start a report" }, held: [], returned: [], lost: [where] };
+    const storage = memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) });
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const drawn = await drawOn(chat, { newTask: true }, drafts);
+    expect(all(drawn, "composer-files-lost")).toHaveLength(1);
+    await press(one(drawn, "send"));
+    await settle(() => drawn.created.length === 1);
+    expect([drafts.get(where), drafts.lostFiles(where)]).toEqual(["", false]);
+  });
+
   it("#3617: for a bot that takes no message of a Member's, New task says why in the message box's place", async () => {
     const chat = await engineChat([]);
     // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
     const drawn = await drawOn(chat, { newTask: true, bot: { ...chat.bot(), cantChat: true } });
     expect(texts(drawn, "cant-chat")).toEqual([CANT_ASK_REFUSED]);
+    // Where the bot runs for nobody yet, the engine says why and whom to ask.
+    const cantChatWhy = "Ask a Manager or the owner to choose another agent for Otto.";
+    const nobody = { ...chat.bot(), cantChat: true as const, cantChatWhy };
+    const other = await drawOn(chat, { newTask: true, bot: nobody });
+    expect(texts(other, "cant-chat")).toEqual([cantChatWhy]);
     expect(all(drawn, "new-task-hint")).toEqual([]);
     expect(all(drawn, "new-task-name")).not.toEqual([]);
     expect(all(drawn, "composer-field")).toEqual([]);
@@ -1204,5 +1342,265 @@ describe("a new task on the engine (F-282)", () => {
     expect(chat.sent("task.create")).toHaveLength(made);
     expect(sentOn(chat)).toEqual([]);
     expect(drawn.created).toEqual([]);
+  });
+
+  /**
+   * The connection in use dies but still looks open: what the phone writes that `drops` picks
+   * reaches nothing, though it is recorded as sent.
+   */
+  function goDead(chat: EngineChat, drops: (frame: Record<string, unknown>) => boolean) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (drops(frame)) sent.push(frame);
+      else send(data);
+    }) as typeof socket.send;
+    return socket;
+  }
+
+  /** iOS ends the app; the next launch opens New task over what the store kept. */
+  async function relaunch(
+    chat: EngineChat,
+    storage: ReturnType<typeof memoryStorage>,
+    drawn: Drawn,
+  ) {
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: linking(next.client),
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { newTask: true }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    return { back, next };
+  }
+  const RETURNED = "This may already have been sent. Look before you send it again.";
+  /** What New task sent to make its task, with no title, on every connection. */
+  const creates = (chat: EngineChat) =>
+    chat.me.sockets.flatMap(({ sent }) =>
+      sent.filter(
+        (frame) =>
+          frame.kind === "task.create" && (frame.payload as { title?: string }).title === "",
+      ),
+    );
+  /** The phone's client makes a chip's links from its own list (`engine.ts`). */
+  const linking = (client: EngineChat["me"]["client"]) =>
+    Object.assign(client, { linkTasks: (keys: readonly string[]) => linkedOn(client, keys) });
+
+  it("#5864: a new task's first message sent on a connection that died but looked open comes back to New task's box when iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    const tasks = chat.me.client.state.tasksByBot[chat.botId]!.length;
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    expect(field(drawn).props.value).toBe("");
+    const { back, next } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+    expect(texts(back, "composer-returned")).toEqual([RETURNED]);
+    await settle(() => next.client.state.tasksByBot[chat.botId] !== undefined);
+    expect(next.client.state.tasksByBot[chat.botId]).toHaveLength(tasks);
+  });
+
+  it("#5864: a new task made whose first message is lost on a dead connection comes back to New task's box when iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    goDead(chat, (frame) => frame.kind === "message.send");
+    await sendText(drawn, "Start a report");
+    await settle(() => sentOn(chat).length === 1);
+    expect(field(drawn).props.value).toBe("");
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+    expect(texts(back, "composer-returned")).toEqual([RETURNED]);
+  });
+
+  it("#5864: a new task cut off on two connections comes back to New task's box, once, also after iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    chat.held.hold(() => true);
+    const first = goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    chat.held.drop();
+    first.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
+    const second = goDead(chat, (frame) => frame.kind === "task.create");
+    await settle(() => creates(chat).length === 2);
+    second.terminate();
+    await settle(() => field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("Start a report");
+    // Gone once more under its own id, never as a second task.
+    expect(new Set(creates(chat).map((frame) => frame.id)).size).toBe(1);
+    expect(sentOn(chat)).toEqual([]);
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+  });
+
+  it("#5864: a new task's first message with a linked task comes back to New task's box after 10 minutes on a dead connection, and is there once after iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    linking(chat.me.client);
+    const drawn = await drawOn(chat, { newTask: true }, drafts);
+    const where = draftKey(chat.me.client.state.connection, "new:otto");
+    await act(async () => drafts.set(where, "", null, [chat.key]));
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    expect((creates(chat)[0]!.payload as { text?: string }).text).toContain("Start a report");
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("Start a report");
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+  });
+});
+
+describe("a message waiting for the connection on the engine (#5864)", () => {
+  /**
+   * The connection in use dies but still looks open: what the phone writes reaches nothing, though
+   * it is recorded as sent, and nothing comes back.
+   */
+  function goDead(chat: EngineChat) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    return socket;
+  }
+  /** A notice's title and the reason under it, in order. */
+  const notice = (drawn: Drawn) =>
+    one(drawn, "composer-notice")
+      .findAll((node) => node.type === ("Text" as never))
+      .map(textOf);
+
+  it("#5864: Take back puts its words back in the box once, nothing goes once the phone reconnects, and a relaunch brings no second copy", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    const dead = goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.reconnect]);
+    expect(texts(drawn, "outgoing-cancelQueued")).toEqual(["Take back"]);
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => outboxOf(chat).length === 0);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    // Without a connection nobody can say whether it arrived.
+    expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => chat.me.client.state.connection.status === "connected");
+    await act(() => sleep(50));
+    expect(sentOn(chat)).toEqual(["Check the disk"]);
+    expect(yours(drawn)).toEqual([]);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    // iOS ends the app: the next launch has the words once, as a draft.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { live: chat.key }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  it("#5864: Message taken back is a plain note with no error buzz, as the person chose it", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    // Only the message gets lost: the engine is there, and says that it hasn't got it.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const write = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (frame.kind === "message.send") sent.push(frame);
+      else write(data);
+    }) as typeof socket.send;
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    vi.mocked(notificationAsync).mockClear();
+    // Its row offers Take back only while it waits: this is a press as the connection comes back.
+    const messageId = outboxOf(chat)[0]!.id;
+    await act(() => chat.session.apply({ type: "cancelQueued", key: chat.key, messageId }));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Message taken back."]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["bg-inset"]);
+    expect(all(drawn, "notice-dismiss")).toHaveLength(1);
+    expect(notificationAsync).not.toHaveBeenCalled();
+  });
+
+  it("#5864: a send that comes back unsure says Couldn't confirm this message, above why", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    vi.mocked(notificationAsync).mockClear();
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["danger-soft"]);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
+    expect(field(drawn).props.value).toBe("Check the disk");
+  });
+
+  it("#5894: an empty chat on the engine waits for its machine by name, with the line under it", async () => {
+    const chat = await engineChat([]);
+    const drawn = await drawOn(chat);
+    chat.held.hold(() => true);
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => chat.me.client.state.connection.status !== "connected");
+    expect(
+      one(drawn, "chat-empty")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual([
+      "Waiting for your computer",
+      "This conversation loads when the connection returns.",
+    ]);
   });
 });

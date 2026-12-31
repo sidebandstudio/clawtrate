@@ -1,0 +1,54 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Use your own plan or use OpenCode without an account.
+  - heading "What your bots run on" [level=3]
+  - button "Set up Claude Code and Codex"
+  - list:
+    - listitem:
+      - paragraph: OpenCode
+      - paragraph: No account needed. OpenCode doesn't say what these models cost.
+      - button "Set up OpenCode": Set up
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Needs a paid Claude plan. Not on this Mac.
+      - button "Set up Claude Code": Set up
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
+      - button "Set up Codex": Set up
+  - heading "Bring your bots over" [level=3]
+  - text: After one is ready.
+  - paragraph: Found 4 in OpenClaw
+  - button "Skip for now"
+  - button "Set up your first bot" [disabled]
+- dialog "From OpenClaw":
+  - button "Back"
+  - heading "From OpenClaw" [level=2]
+  - button "Close"
+  - paragraph: Runs on
+  - list:
+    - listitem:
+      - checkbox "Otto" [checked]
+      - text: Otto 112 chats · 3 routines · 5 skills Not set up
+    - listitem:
+      - checkbox "Juniper" [checked]
+      - text: Juniper 48 chats · 1 routine · 2 skills Not set up
+    - listitem:
+      - checkbox "Marlow" [checked]
+      - text: Marlow 9 chats Not set up
+    - listitem:
+      - checkbox "Pip" [checked]
+      - text: Pip 2 routines · 1 skill Not set up
+  - paragraph:
+    - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. The sign-ins and keys that OpenClaw keeps stay behind. A key saved in a chat, note, routine or skill can come along.
+    - button "About Bring your bots over"
+  - status: OpenCode isn't set up on this Mac yet. Choose its free models or connect a provider, then bring your bots over.
+  - button "Set up OpenCode": Set up
+  - button "Bring 4 bots over" [disabled]
+- status

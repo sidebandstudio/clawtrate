@@ -122,6 +122,25 @@
   margin: 0;
 }
 
+.b-foot:has(.b-first-permission) {
+  gap: 6px;
+}
+
+.b-first-permission {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+.b-first-permission > .b-hint {
+  margin: 0;
+}
+
+.b-first-permission > .b-hint:only-child {
+  text-align: center;
+}
+
 /* New bot's Create, and Create and ask beside it once there is a request to send (#3734). */
 .b-create-pair {
   display: flex;
@@ -346,7 +365,8 @@ button.b-job-text {
   gap: var(--space-2);
 }
 
-.b-body > .b-job-label {
+.b-body > .b-job-label,
+.b-create-review > .b-job-label {
   margin: 14px 0 6px;
 }
 
@@ -368,6 +388,12 @@ button.b-job-text {
   field-sizing: content;
   height: auto;
   max-height: 35vh;
+}
+
+/* A long job scrolls inside its field so its permission stays in view before Next. */
+.b-sheet .b-body > .b-job:has(~ #b-job-permission) {
+  max-height: min(35vh, 8lh);
+  overflow-y: auto;
 }
 
 /* First setup's request: one line until more is typed, then as tall as its words, and it scrolls
@@ -463,6 +489,16 @@ button.b-job-text {
 .b-family[aria-checked="true"] {
   background: var(--bg-selected);
   box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  color: var(--text);
+}
+
+.b-free-choice {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.b-free-choice .b-hint {
   color: var(--text);
 }
 
@@ -1449,12 +1485,111 @@ button.b-choice[data-state="unready"]:hover {
   }
 }
 
+/* Keep the model, access and first request together even with a long list of subscriptions. */
+.b-create-options,
+.b-create-review {
+  min-width: 0;
+}
+
+.b-create-options .b-field > .b-hint {
+  margin-top: 0;
+}
+
+.b-create-review .b-model-plain {
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 860px) {
+  .b-dialog:has(.b-create-review #b-request) {
+    width: min(880px, calc(100vw - 48px));
+  }
+
+  .b-body:has(> .b-create-review #b-request) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-6);
+    align-content: start;
+    align-items: start;
+  }
+
+  .b-create-review:has(#b-request) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    position: sticky;
+    top: 0;
+  }
+
+  .b-body:has(> .b-create-review #b-request) > .b-starters {
+    grid-column: 1;
+  }
+
+  .b-sheet:has(.b-create-review #b-request) .b-create-pair {
+    width: min(100%, 440px);
+    justify-self: center;
+  }
+}
+
+/* On one column only the plan list needs its own scroll. It stops with a whole row or heading
+   at its top, so no slice of the one before shows. plan-stops.ts measures the room at its end. */
+@media (max-width: 859px) {
+  .b-create-options > [role="radiogroup"] {
+    max-height: 128px;
+    overflow-y: auto;
+    padding-bottom: var(--plan-rest, 0);
+    scroll-snap-type: y mandatory;
+  }
+
+  .b-create-options .b-choices {
+    overflow: clip;
+  }
+
+  .b-create-options .b-choices > li,
+  .b-sheet:not([data-first]) .b-create-options [role="radiogroup"] .b-group {
+    scroll-snap-align: start;
+  }
+
+  .b-sheet[data-first] .b-create-options > [role="radiogroup"] {
+    /* Too short for a heading with its plan, so only plans are stops here. */
+    max-height: 80px;
+    margin-top: 8px;
+  }
+
+  .b-create-options > .b-field,
+  .b-create-review > .b-group,
+  .b-create-review > .b-job-label {
+    margin-block: 6px 4px;
+  }
+
+  .b-sheet[data-first] .b-create-options .b-job:not(:placeholder-shown) {
+    min-height: 56px;
+  }
+
+  .b-create-options > .b-field:first-child {
+    margin-top: 0;
+  }
+
+  .b-create-review > .b-hint {
+    margin-top: 4px;
+  }
+
+  .b-sheet:has(.b-create-review #b-request) .b-foot {
+    gap: 6px;
+    padding-block: 8px 12px;
+  }
+}
+
 /* Settings → Advanced: a switch kept on this device and its name on one line. */
 .b-field-error {
   margin: 0;
   padding: 0 4px;
   font-size: var(--text-sm);
   color: var(--danger);
+}
+
+/* new: New bot's name and job have the keyboard as they say why: clear of the focus ring. */
+.b-create-options > .b-field-error,
+.b-job + .b-field-error {
+  padding-top: 4px;
 }
 
 /* new: a field's hint and its error in one place. The error covers the hint, which keeps
@@ -2253,6 +2388,7 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+.b-delete-lead + .b-delete-lead,
 [data-testid="delete-teams"] > .b-delete-lead {
   margin-top: 8px;
   overflow-wrap: anywhere;
@@ -2835,7 +2971,9 @@ button.b-open > .icon {
   }
 
   .b-nav-head {
-    margin: 0 0 14px -3px;
+    flex-direction: column;
+    align-items: flex-start;
+    margin: 0 0 14px;
   }
 
   .b-nav h2 {
@@ -3149,15 +3287,35 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+/* The chat it was saved in, in the middle of its line and no taller than it. */
+.memory-item .memory-chat {
+  display: inline;
+  min-height: 0;
+  font-size: inherit;
+  text-align: start;
+}
+
 .memory-item label {
   display: grid;
   gap: var(--space-2);
 }
 
-.memory-item textarea {
+/* Scrolled into view with why it wasn't saved, they stay whole and clear of the pane's edge. */
+.memory-item > .b-actions {
+  scroll-margin-block: 12px;
+}
+
+/* As tall as its text, from two lines to ten; a longer one scrolls. */
+.memory-item textarea.input {
   min-width: 0;
   width: 100%;
-  resize: vertical;
+  height: auto;
+  min-height: calc(2lh + 20px);
+  max-height: calc(10lh + 20px);
+  padding-block: 10px;
+  line-height: 1.45;
+  field-sizing: content;
+  resize: none;
 }
 
 /* Preview context: a part's name, and its size at the row's right end. */
@@ -3484,6 +3642,10 @@ button.b-open > .icon {
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-faint);
+}
+
+#bot-ask-first-line {
+  white-space: pre-line;
 }
 
 /* What the bot may do on its Mac, under that switch (MacLevel.tsx). */
@@ -3819,6 +3981,28 @@ pre.instructions-text {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+.b-skill-sample .b-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.b-skill-sample textarea.input {
+  height: auto;
+  resize: vertical;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+
+.b-skill-sample .b-actions,
+.b-sample-answer {
+  margin-top: 8px;
+}
+
+.b-sample-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .b-skill-removed .button {

@@ -115,6 +115,7 @@ const AFTER_SERVICE: readonly unknown[] = ["root", "home", "link", "program"];
 export type RemovalStop = "list" | "unknown" | "reach" | "half" | "there";
 export function removalStop(result: MachineResult): RemovalStop {
   if (result.state === "save-failed") return "list";
+  if (result.state === "installation-unverified") return "unknown";
   const { at } = result as { at?: unknown };
   if (result.state === "unconfirmed" || at === "no-answer") return "unknown";
   if (at === "reach") return "reach";
@@ -146,6 +147,16 @@ export type MachineState = {
 /** What a press on the computers says while a change to them runs, other than another window's setup. */
 export const COMPUTERS_BUSY = "A computer is being added or removed. Try again when that's done.";
 
+/** An Add or a pasted SSH link needs room for a device that might still need removing. */
+export function removalLimitWords(result: MachineResult) {
+  const { waiting } = result as { waiting?: unknown };
+  if (result.state !== "removals-full" || typeof waiting !== "string") return null;
+  return {
+    title: "Clawtrate can't add a computer right now.",
+    line: `It still has to remove devices from connections you cancelled, and it can't save that list on this computer. Connect to ${waiting} again so Clawtrate can finish removing them, then try again.`,
+  };
+}
+
 /**
  * Tailscale holds the try under way, on the machine called `name` here, for a check the person makes in the
  * browser (`waiting`), or that try ended with the check unanswered (`ended`) until the next try.
@@ -159,12 +170,15 @@ export type MachineCheck = {
   key: number;
   /** The id of the machine kept here that it is for; absent while that machine is first added. */
   id?: string;
-  /** In place of `id` then: the name `ssh` reaches it by, which an Add again takes. */
+  /**
+   * The name `ssh` reaches it by, while it is first added or an Add sets it up again: Try again is
+   * that Add again. Absent for a try that only connects.
+   */
   target?: string;
 };
 
-/** The most machines the window is told of. */
-export const MAX_KEPT_MACHINES = 64;
+/** The most machines the window is told the details of, the newest kept. */
+export const MAX_KEPT_MACHINES = 128;
 /** The longest name a machine command takes: `user@host` at its longest. */
 export const MAX_SSH_NAME_CHARS = 286;
 /** The longest fingerprint of a computer's key. */

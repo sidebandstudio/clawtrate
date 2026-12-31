@@ -32,6 +32,8 @@ export interface IdleFacts {
    * a field of it that keeps them nowhere.
    */
   unsent: boolean | number;
+  /** A message is on its way to a bot, on any computer (`createSendsGoing`). */
+  sending: boolean;
   /** `devices.list` as this Mac's engine answered it, [] with no engine; undefined when unread. */
   devices: unknown;
   /** The install would ask for an administrator's password. */
@@ -45,6 +47,7 @@ export type IdleHold =
   | "bot-working"
   | "run-waiting"
   | "unsent"
+  | "sending"
   | "device-in-use"
   | "engine-busy"
   | "asks-password";
@@ -104,19 +107,28 @@ export const restartHeld = (now: {
  * The quit's question for an install by itself, answered without a dialog: the app stays open for
  * work that began after the last look, and the update goes in at the next quit.
  */
-export const idleInstallQuit = (engine: IdleFacts["engine"]): "keep" | undefined =>
-  workHold(engine) ? "keep" : undefined;
+export const idleInstallQuit = (engine: IdleFacts["engine"], here: Here): "keep" | undefined =>
+  localHold(engine, here) ? "keep" : undefined;
 
-/** What holds the update now, or null when it may install. */
-export function idleInstallHold(facts: IdleFacts): IdleHold | null {
-  const { engine, devices, now } = facts;
+type Here = Pick<IdleFacts, "away" | "idleMs" | "unsent" | "sending" | "now">;
+
+/** What main can read again synchronously as macOS is about to quit. */
+function localHold(engine: IdleFacts["engine"], facts: Here): IdleHold | null {
   if (!facts.away) return "awake";
   if (facts.idleMs < IDLE_INSTALL_AFTER_MS) return "recently-used";
   const work = workHold(engine);
   if (work) return work;
   // Half a sentence left in a field for days never keeps an old version here.
-  if (typeof facts.unsent === "number" ? now - facts.unsent < LEFT_WORDS_MS : facts.unsent)
+  if (typeof facts.unsent === "number" ? facts.now - facts.unsent < LEFT_WORDS_MS : facts.unsent)
     return "unsent";
+  return facts.sending ? "sending" : null;
+}
+
+/** What holds the update now, or null when it may install. */
+export function idleInstallHold(facts: IdleFacts): IdleHold | null {
+  const { engine, devices, now } = facts;
+  const held = localHold(engine, facts);
+  if (held) return held;
   // An upload from a device sends a piece at least once a minute or ends, so a device quiet for
   // this long has none running.
   if (

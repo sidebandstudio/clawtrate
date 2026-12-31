@@ -125,6 +125,7 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - paragraph: Claude Code is used up for now.
+    - paragraph: If you move, your next message in this chat uses Claude Code · Work. The conversation so far goes along.
     - button "Move to Claude Code · Work"
     - button "View in Providers"
     - button "Get help"
@@ -132,5 +133,6 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
+  - text: Runs on Claude Code
   - status
 - status

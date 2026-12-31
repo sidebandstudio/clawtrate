@@ -4,7 +4,7 @@
 // apps/desktop/src/fixture/engine-update.ts). Devbox's engine is 0.0.9, the app 0.1.0. Dark at 1440
 // and at phone width; the strip while the engine restarts and on an ordinary drop in light too.
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
-import type { ClawtrateState, EngineUpdateState } from "../packages/core/src/types.ts";
+import type { BotHome, ClawtrateState, EngineUpdateState } from "../packages/core/src/types.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -109,6 +109,18 @@ async function report(page: Page, update: EngineUpdateState) {
   }, update);
 }
 
+/** Hold what the computer answers from reaching the window, or let it through. */
+const answers = (page: Page, change: "holdSnapshots" | "releaseSnapshots") =>
+  page.evaluate(
+    (name) =>
+      (
+        window as unknown as {
+          clawtrateFixture: Record<"holdSnapshots" | "releaseSnapshots", () => void>;
+        }
+      ).clawtrateFixture[name](),
+    change,
+  );
+
 /** An ordinary drop of Devbox's engine, with no update under way: its wait begins now. */
 async function dropped(page: Page) {
   await page.evaluate(() => {
@@ -140,7 +152,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const surface = await openPanel(page);
       await expect(surface).toContainText("Clawtrate 0.1.0 is available for Devbox");
       await expect(surface.locator("small")).toHaveText([
-        "Updating restarts Clawtrate on Devbox for about a minute.",
+        "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
       ]);
       await expect(surface.getByRole("button")).toHaveText(["Update Clawtrate on Devbox"]);
       await expect(filled(surface)).toHaveText(["Update Clawtrate on Devbox"]);
@@ -244,7 +256,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(surface.locator(".engine-scene")).toHaveAttribute("data-phase", "failed");
       await expect(surface.locator('[id$="-lights"]')).toHaveAttribute("opacity", "0");
       await expect(surface.locator('[id$="-oops"]')).toHaveAttribute("opacity", "1");
-      await expect(surface.getByRole("status")).toContainText("hasn't come back after 5 minutes");
+      await expect(surface.getByRole("status")).toContainText("hasn't come back after 25 minutes");
       await picture(surface, shot("timed-out"));
       await page.keyboard.press("Escape");
       await openPanel(page);
@@ -265,10 +277,174 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
       await expect(filled(surface)).toHaveText(["Update when it finishes"]);
       await picture(surface, shot("working"));
-      await surface.getByRole("button", { name: "Update when it finishes" }).click();
+      // Keyboard activation still closes the panel and returns focus to the title bar.
+      await surface.getByRole("button", { name: "Update when it finishes" }).press("Enter");
       expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
       await waiting(page);
       await expect(button(page)).toBeFocused();
+    });
+
+    for (const [app, offer] of [
+      ["nothing-newer", "only the engine update"],
+      ["offered", "both updates"],
+    ] as const)
+      test(`#6489: pressing twice with ${offer} keeps the wait open over the sidebar`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${app}&engineupdate=working`,
+        );
+        await showList(page);
+        const surface = await openPanel(page);
+        const defer = surface.getByRole("button", { name: "Update when it finishes" });
+        await defer.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = (await defer.boundingBox())!;
+        const point = { x: x + width * 0.35, y: y + height * 0.68 };
+        const press = () =>
+          size.phone ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y);
+        const railActions = () =>
+          page.evaluate(() =>
+            (
+              window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }
+            ).clawtrateFixture.sent.filter(({ type }) =>
+              ["newTask", "createBot", "openSession", "renameTask"].includes(type),
+            ),
+          );
+        const before = await railActions();
+
+        // Press the original coordinates again without reopening or finding another button.
+        await press();
+        await expect.poll(() => sent(page)).toEqual([{ type: "updateEngine" }]);
+        await press();
+        expect(await railActions()).toEqual(before);
+        await expect(page.getByRole("dialog", { name: "New bot" })).toHaveCount(0);
+        await expect(surface).toContainText("updates once Otto finishes");
+        expect(
+          await surface.evaluate(
+            (el, p) => el.contains(document.elementFromPoint(p.x, p.y)),
+            point,
+          ),
+        ).toBe(true);
+        expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+        await surface.getByRole("button", { name: "Cancel" }).click();
+        await expect(button(page)).toBeFocused();
+        expect((await sent(page)).slice(0, 2)).toEqual([
+          { type: "updateEngine" },
+          { type: "dismissEngineUpdate" },
+        ]);
+      });
+
+    test("#6489: pressing the same spot again keeps the update waiting for Otto", async ({
+      page,
+    }) => {
+      await open(page, "working");
+      await openUpdates(page);
+      const row = card(page);
+      const defer = row.getByRole("button", { name: "Update when it finishes" });
+      await defer.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = (await defer.boundingBox())!;
+      const press = (across: number, down: number) =>
+        size.phone
+          ? page.touchscreen.tap(x + width * across, y + height * down)
+          : page.mouse.click(x + width * across, y + height * down);
+
+      // Separate presses can both have click detail 1 when the target changes.
+      await press(0.5, 0.28);
+      const now = row.getByRole("button", { name: "Update now" });
+      const cancel = row.getByRole("button", { name: "Cancel" });
+      await expect(cancel).toBeVisible();
+      await press(0.5, 0.28);
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await expect(row).toContainText("updates once Otto finishes");
+
+      // A second bot starts while we wait. Even if the title wraps, both actions
+      // must stay clear of the whole area where the person chose to wait.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          tasksByBot: {
+            ...state.tasksByBot,
+            pip: state.tasksByBot.pip!.map((task, index) =>
+              index === 0 ? { ...task, status: "queued" } : task,
+            ),
+          },
+        }));
+      });
+      await expect(row).toContainText("Otto and Pip finish");
+      for (const choice of [now, cancel])
+        expect((await choice.boundingBox())!.x).toBeGreaterThanOrEqual(x + width);
+      await press(0.1, 0.15);
+      await press(0.9, 0.5);
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await now.click();
+      expect(await sent(page)).toEqual([
+        { type: "updateEngine" },
+        { type: "updateEngine", now: true },
+      ]);
+    });
+
+    test("#6489: repeating Enter after deferring leaves the wait in place until Cancel", async ({
+      page,
+    }) => {
+      await open(page, "working");
+      await openUpdates(page);
+      const row = card(page);
+      await row.getByRole("button", { name: "Update when it finishes" }).press("Enter");
+      await expect(row).toBeFocused();
+      await page.keyboard.press("Enter");
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+      await row.getByRole("button", { name: "Cancel" }).press("Space");
+      expect((await sent(page)).slice(0, 2)).toEqual([
+        { type: "updateEngine" },
+        { type: "dismissEngineUpdate" },
+      ]);
+    });
+
+    for (const by of ["pointer", "Enter", "Space"] as const)
+      test(`#6560: two ${by} presses before the computer answers only ask it to wait for Otto`, async ({
+        page,
+      }) => {
+        await open(page, "working");
+        await openUpdates(page);
+        const row = card(page);
+        const defer = row.getByRole("button", { name: "Update when it finishes" });
+        const press = () =>
+          by !== "pointer" ? defer.press(by) : size.phone ? defer.tap() : defer.click();
+        await answers(page, "holdSnapshots");
+        await press();
+        await expect.poll(() => sent(page)).toEqual([{ type: "updateEngine" }]);
+        // With no answer yet, the card still offers the same choice.
+        await expect(defer).toBeEnabled();
+        await press();
+        // Both ask to wait, never to update now. The engine's client makes one update of them
+        // (packages/engine-client/test/engine-update.test.ts).
+        await expect
+          .poll(() => sent(page))
+          .toEqual([{ type: "updateEngine" }, { type: "updateEngine" }]);
+        await answers(page, "releaseSnapshots");
+        await expect(row).toContainText("updates once Otto finishes");
+        await expect(row.getByRole("button")).toHaveText(["Update now", "Cancel"]);
+        expect(await sent(page)).toHaveLength(2);
+      });
+
+    test("#6560: Enter pressed twice in the panel before the computer answers asks once", async ({
+      page,
+    }) => {
+      await open(page, "working");
+      const surface = await openPanel(page);
+      await answers(page, "holdSnapshots");
+      await surface.getByRole("button", { name: "Update when it finishes" }).press("Enter");
+      await expect(button(page)).toBeFocused();
+      // The first press closed the panel, so the second opens it again.
+      await page.keyboard.press("Enter");
+      await expect(surface).toBeVisible();
+      await answers(page, "releaseSnapshots");
+      await expect(surface).toContainText("updates once Otto finishes");
+      expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
     });
 
     test("F-790: waiting: the button opens the wait, with Update now and Cancel", async ({
@@ -303,6 +479,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toContainText("Updating Clawtrate on Devbox…");
     });
 
+    for (const [app, label] of [
+      ["offered", "Download"],
+      ["ready", "Restart"],
+    ] as const)
+      test(`#6922: Enter pressed three times on the wait never presses the app's own ${label}`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `scene=main&engine=on&panel=closed&${OTTO_DISK}&updates=${app}&engineupdate=working`,
+        );
+        await showList(page);
+        const surface = await openPanel(page);
+        const own = surface.getByRole("button", { name: label, exact: true });
+        await expect(own).toBeFocused();
+        await surface.getByRole("button", { name: "Update when it finishes" }).press("Enter");
+        await expect(surface).toHaveCount(0);
+        await expect(button(page)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(surface).toBeFocused();
+        await expect(surface).toHaveAccessibleName("Clawtrate 0.2.0");
+        await page.keyboard.press("Enter");
+        await expect(surface).toContainText("updates once Otto finishes");
+        // Pressed, it would have closed the panel and gone on to its next step.
+        await expect(own).toBeVisible();
+        expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+        await page.keyboard.press("Tab");
+        await expect(own).toBeFocused();
+
+        // Opened at any other time, the panel starts on the app's own button.
+        await page.keyboard.press("Escape");
+        await expect(button(page)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(own).toBeFocused();
+      });
+
     test("older: an engine without the calls is asked, and the command is under Other ways", async ({
       page,
     }) => {
@@ -336,7 +548,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       for (const [scene, line, press] of [
         [
           "older-ssh",
-          "Updating restarts Clawtrate on Devbox for about a minute.",
+          "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
           "Update Clawtrate on Devbox",
         ],
         ["older-ssh-working", "Otto is working, so updating now stops it.", "Update now"],
@@ -520,6 +732,56 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toContainText("Restarting Clawtrate on Devbox…");
       await expect(card(page).locator(".engine-scene svg")).toBeVisible();
       await picture(page.locator(".settings-updates"), shot("restarting-updates"));
+    });
+
+    test("#5984: a long restart says that it may take a while, over the chat, in the panel and on Updates", async ({
+      page,
+    }) => {
+      const line =
+        "This is taking longer than usual. With a long chat history it can take up to 25 minutes. Your chats are safe.";
+      await open(page, "restarting-long");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "Restarting Clawtrate on Devbox…",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText([line]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(surface, shot("restarting-long-panel"));
+      await page.keyboard.press("Escape");
+      // `surface` matches the panel only while it is open, not as it fades.
+      await expect(page.locator('[data-testid="update-panel"]:visible')).toHaveCount(0);
+      if (size.phone)
+        await page
+          .getByTestId("bot")
+          .and(page.getByRole("button", { name: /^Otto\b/ }))
+          .click();
+      const strip = page.getByTestId("status-strip");
+      await expect(strip.locator("strong")).toHaveText("Restarting Clawtrate on Devbox…");
+      await expect(strip).toContainText(line);
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      // The whole line shows, inside the conversation, with nothing cut off.
+      expect(
+        await strip.evaluate((el) => {
+          const pill = el.getBoundingClientRect();
+          const around = el.closest(".conversation")!.getBoundingClientRect();
+          const words = [...el.querySelectorAll(".status-strip-text, .status-strip-text > *")];
+          return (
+            pill.left >= around.left &&
+            pill.right <= around.right &&
+            words.every(
+              (each) =>
+                each.scrollWidth <= each.clientWidth + 1 &&
+                each.scrollHeight <= each.clientHeight + 1,
+            )
+          );
+        }),
+      ).toBe(true);
+      await picture(page, shot("restarting-long"));
+      await openUpdates(page);
+      await expect(card(page)).toHaveAttribute("aria-busy", "true");
+      await expect(card(page).getByRole("status").locator("small")).toHaveText([line]);
+      await picture(page.locator(".settings-updates"), shot("restarting-long-updates"));
     });
 
     test("F-790: updated: the rail says so, and the button is gone", async ({ page }) => {
@@ -708,6 +970,88 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, shot("drop"));
       });
     });
+
+/** Another computer beside Devbox, so its row stands under the update's card. */
+async function withHomelab(page: Page) {
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    const home = (id: string, change: Partial<BotHome>): BotHome => ({
+      ...{ id, name: id, kind: "code", current: false, connected: true },
+      ...{ gatewayId: `${id}-engine`, bots: [], tasksByBot: {} },
+      ...change,
+    });
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      botHomeId: "Devbox",
+      botHomes: [
+        home("Devbox", {
+          current: true,
+          gatewayId: state.connection.gatewayId,
+          bots: state.bots,
+          tasksByBot: state.tasksByBot,
+        }),
+        home("homelab", { kind: "ssh", engineVersion: "0.0.9" }),
+      ],
+      connection: {
+        ...state.connection,
+        otherComputer: { name: "Devbox", host: "devbox.example", current: true, here: "this Mac" },
+      },
+    }));
+  });
+}
+
+for (const size of SIZES)
+  test.describe(`${size.name} dark: another computer under the update`, () => {
+    test.use(contextFor(size, "dark"));
+
+    for (const up of [2, 6, 12])
+      test(`#6489: a second press ${up}px above the button's lower edge opens nothing`, async ({
+        page,
+      }) => {
+        await open(page, "working");
+        await withHomelab(page);
+        await openUpdates(page);
+        const row = card(page);
+        const other = page.getByTestId("updates-other-computer");
+        const defer = row.getByRole("button", { name: "Update when it finishes" });
+        await defer.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = (await defer.boundingBox())!;
+        const next = (await other.boundingBox())!.y;
+        const tall = (await row.boundingBox())!.height;
+        const point = { x: x + width / 2, y: y + height - up };
+        const press = () =>
+          size.phone ? page.touchscreen.tap(point.x, point.y) : page.mouse.click(point.x, point.y);
+
+        await press();
+        const cancel = row.getByRole("button", { name: "Cancel" });
+        await expect(cancel).toBeVisible();
+        // On a phone the two buttons stand one above the other, so the card grows instead.
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(tall);
+        const after = (await other.boundingBox())!.y;
+        if (size.phone) expect(after).toBeGreaterThanOrEqual(next);
+        else expect(after).toBeCloseTo(next, 1);
+        // What the second press lands on: the card, and nothing in it to press.
+        expect(
+          await row.evaluate((el, p) => {
+            const hit = document.elementFromPoint(p.x, p.y);
+            return el.contains(hit) && !hit?.closest("button");
+          }, point),
+        ).toBe(true);
+        await press();
+        await expect(page.locator("#b-section-title")).toHaveText("Updates");
+        await expect(row).toContainText("updates once Otto finishes");
+        expect(await sent(page)).toEqual([{ type: "updateEngine" }]);
+
+        // Pressed on purpose, the row and the buttons still answer at once.
+        await cancel.click();
+        await expect(defer).toBeVisible();
+        expect((await sent(page))[1]).toEqual({ type: "dismissEngineUpdate" });
+        await other.click();
+        await expect(page.locator("#b-section-title")).toContainText("homelab");
+      });
+  });
 
 test("#3652: with app release notes in a short window the engine action and repair stay reachable", async ({
   page,

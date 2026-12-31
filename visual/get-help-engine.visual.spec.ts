@@ -4,9 +4,9 @@
 // (apps/desktop/src/fixture/engine-help.ts): Claude Code signed out, and the run failed for it.
 // Dark, at 1440 and phone width; then each other state once, at 1440, with its repair as the
 // person may make it, or what is said in its place. Every name here is made up.
-import type { ConnectionState } from "../packages/core/src/index.ts";
+import type { ConnectionState, RunError } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 import { onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
@@ -15,16 +15,23 @@ async function openHelp(
   page: Page,
   {
     state,
+    theme = "dark",
     access = "admin",
     owner,
     more = "",
-  }: { state?: string; access?: string; owner?: boolean; more?: string } = {},
+  }: {
+    state?: string;
+    theme?: "light" | "dark";
+    access?: string;
+    owner?: boolean;
+    more?: string;
+  } = {},
 ) {
   const asked = state === undefined ? "" : `&enginehelp=${state}`;
   await openFixture(
     page,
     `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=${access}${asked}${more}`,
-    "dark",
+    theme,
   );
   await onEngine(page);
   // The owner's own app, or someone's on another device: only the first confirms a moved folder.
@@ -59,6 +66,132 @@ for (const size of SHOWN) {
       await expect(page).toHaveScreenshot(`get-help-engine-dark-${size.name}.png`);
     });
   });
+}
+
+for (const theme of ["dark", "light"] as const) {
+  for (const size of SHOWN) {
+    test.describe(`${theme} ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#8241: writing privately copies the edit and opens the contact page without the report", async ({
+        page,
+      }) => {
+        const panel = await openHelp(page, { state: "model", theme });
+        await page.evaluate(() => {
+          const events: string[] = [];
+          Object.assign(window, { events, open: (url: string) => events.push(url) });
+          navigator.clipboard.writeText = async (text) => {
+            events.push(text);
+          };
+        });
+        await panel.getByRole("button", { name: "Report a problem" }).press("Enter");
+        const field = panel.getByRole("textbox", { name: "Problem report" });
+        const edited = "I tried again & it stopped.\nDo not put this in the link.";
+        await field.fill(edited);
+        const copy = panel.getByRole("button", { name: "Copy report" });
+        const github = panel.getByRole("button", { name: "Open on GitHub" });
+        const contact = panel.getByRole("button", { name: "Write to us privately" });
+        await field.press("Tab");
+        await expect(copy).toBeFocused();
+        await expect(copy).toHaveAttribute("data-variant", "primary");
+        await page.keyboard.press("Tab");
+        await expect(github).toBeFocused();
+        await expect(github).toHaveAccessibleDescription(
+          "GitHub reports are public. You need a GitHub account to post one.",
+        );
+        await page.keyboard.press("Tab");
+        await expect(contact).toBeFocused();
+        const note = "Only the Clawtrate team reads this. Paste the report there.";
+        await expect(contact).toHaveAccessibleDescription(note);
+        await expect(panel.getByText(note)).toBeInViewport({ ratio: 1 });
+        const githubBox = await github.boundingBox();
+        const contactBox = await contact.boundingBox();
+        if (size.phone) expect(contactBox!.y).toBeGreaterThan(githubBox!.y + githubBox!.height);
+        else expect(contactBox!.y).toBe(githubBox!.y);
+        await page.keyboard.press("Enter");
+        await expect(panel.getByRole("status")).toHaveText("Report copied.");
+        await expect(contact.locator("[data-copied]")).toBeVisible();
+        expect(
+          await page.evaluate(() => (window as unknown as { events: string[] }).events),
+        ).toEqual([edited, "https://sideband.studio/contact"]);
+        await field.fill("A new edit");
+        await expect(panel.getByRole("status")).toBeEmpty();
+        await expect(contact.locator("[data-copied]")).toHaveCount(0);
+      });
+
+      test("#8241: after a blocked copy the next private press opens the page unless the report changed", async ({
+        page,
+      }) => {
+        const panel = await openHelp(page, { state: "model", theme });
+        await page.evaluate(() => {
+          Object.assign(window, {
+            open: (url: string) => {
+              document.body.dataset.opened = url;
+            },
+          });
+          navigator.clipboard.writeText = () => Promise.reject(new Error("Denied"));
+          document.execCommand = () => false;
+        });
+        await panel.getByRole("button", { name: "Report a problem" }).click();
+        const field = panel.getByRole("textbox", { name: "Problem report" });
+        const contact = panel.getByRole("button", { name: "Write to us privately" });
+        const opened = () => page.evaluate(() => document.body.dataset.opened);
+        for (const edit of ["First edit", "Second edit"]) {
+          await field.fill(edit);
+          await contact.click();
+          await expect(panel.getByRole("status")).toContainText("Copy it with your keyboard");
+          await expect(field).toBeFocused();
+          expect(
+            await field.evaluate((el: HTMLTextAreaElement) =>
+              el.value.slice(el.selectionStart, el.selectionEnd),
+            ),
+          ).toBe(edit);
+          expect(await opened()).toBeUndefined();
+        }
+        await contact.press("Enter");
+        expect(await opened()).toBe("https://sideband.studio/contact");
+        await expect(panel.getByRole("status")).toBeEmpty();
+      });
+
+      test("#5792: a report can be edited before copying or opening a public GitHub issue", async ({
+        page,
+      }) => {
+        const panel = await openHelp(page, { state: "model", theme });
+        await page.evaluate(() => {
+          const events: string[] = [];
+          Object.assign(window, { events, open: (url: string) => events.push(url) });
+          navigator.clipboard.writeText = async (text) => {
+            events.push(text);
+          };
+        });
+        const events = () =>
+          page.evaluate(() => (window as unknown as { events: string[] }).events);
+        const report = panel.getByRole("button", { name: "Report a problem" });
+        await report.press("Enter");
+        const field = panel.getByRole("textbox", { name: "Problem report" });
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue(/^What happened\n\n\nRun: The agent refused the model\./);
+        await expect(panel).toContainText("GitHub reports are public. You need a GitHub account");
+        await picture(page, `get-help-report-${theme}-${size.name}.png`);
+        const edited = "I tried again & it stopped.";
+        await field.fill(edited);
+        expect(await events()).toEqual([]);
+        await panel.getByRole("button", { name: "Copy report" }).press("Space");
+        await expect(panel.getByRole("status")).toHaveText("Report copied.");
+        const github = panel.getByRole("button", { name: "Open on GitHub" });
+        await github.press("Enter");
+        const form = "https://github.com/sidebandstudio/clawtrate/issues/new?template=bug.yml";
+        expect(await events()).toEqual([edited, form + "&what=" + encodeURIComponent(edited)]);
+        const long = edited.repeat(100);
+        await field.fill(long);
+        await expect(panel).toContainText("open a blank form");
+        await github.click();
+        expect((await events()).slice(2)).toEqual([long, form]);
+        await panel.getByRole("button", { name: "Back" }).click();
+        await expect(report).toBeFocused();
+      });
+    });
+  }
 }
 
 /**
@@ -241,14 +374,18 @@ test.describe("each state", () => {
 /**
  * The bots as an engine that lets one check another has them: Otto on Claude Code, which is signed
  * out, and the rest on Codex, signed in or, with `none`, signed out too. With `limit`, Claude Code is
- * at its limit instead.
+ * at its limit instead; with `ready`, it is signed in.
  */
 const withTakers = (
   page: Page,
-  { none = false, limit = false }: { none?: boolean; limit?: boolean } = {},
+  {
+    none = false,
+    limit = false,
+    ready = false,
+  }: { none?: boolean; limit?: boolean; ready?: boolean } = {},
 ) =>
   page.evaluate(
-    ({ none, limit }) => {
+    ({ none, limit, ready }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
         const [account] = state.accounts.accounts;
@@ -268,7 +405,7 @@ const withTakers = (
                     ...own("claude", "ok"),
                     out: { until: Date.parse("2026-11-16T19:20:00-05:00") },
                   }
-                : own("claude", "missing"),
+                : own("claude", ready ? "ok" : "missing"),
               own("codex", none ? "missing" : "ok"),
             ],
             bindings: state.bots.map((bot) => {
@@ -283,8 +420,57 @@ const withTakers = (
         };
       });
     },
-    { none, limit },
+    { none, limit, ready },
   );
+
+/** The failed run's reason, as the engine recorded it. */
+const recorded = (page: Page, error: Partial<RunError>) =>
+  page.evaluate((error) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const { key, runId } = state.help!.subject!.run!;
+      const chat = state.transcripts[key]!;
+      const runs = chat.runs.map((run) =>
+        run.id === runId ? { ...run, error: { message: "", kind: "other", ...error } } : run,
+      );
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, runs } } };
+    });
+  }, error);
+
+const OPENS = "Asking opens a new chat with Otto, without attaching the error.";
+/** What the panel says of a failed run, by what the engine recorded of it. */
+const WHY: {
+  name: string;
+  title: string;
+  error: Partial<RunError>;
+  line: string;
+  instead?: string;
+  opens: string;
+}[] = [
+  {
+    name: "rules",
+    title: "a run stopped for the bot's rules says so, and where to change them",
+    error: { kind: "other", rules: true },
+    line: "The agent couldn't enforce the bot's rules for this run.",
+    instead: "Review Rules in the bot's settings, then try again.",
+    opens: `${OPENS} The message includes “The agent couldn't enforce the bot's rules for that run.”`,
+  },
+  {
+    name: "free-models",
+    title: "a run at the limit for free models says so, and what to do next",
+    error: { kind: "usage-limit", free: true },
+    line: "This run reached the limit for free models.",
+    instead: "Try again later or choose a model from another provider.",
+    opens: `${OPENS} The message includes “That run reached the limit for free models.”`,
+  },
+  {
+    name: "no-reason",
+    title: "a run with no recorded reason is said to have none, with no guess",
+    error: { kind: "other" },
+    line: "Get help couldn't determine why this run failed.",
+    opens: OPENS,
+  },
+];
 
 for (const size of SHOWN) {
   test.describe(`a bot takes over, ${size.name}`, () => {
@@ -317,6 +503,22 @@ for (const size of SHOWN) {
       await settle(page);
       await expect(page).toHaveScreenshot(`get-help-engine-limit-other-dark-${size.name}.png`);
     });
+
+    for (const { name, title, error, line, instead, opens } of WHY)
+      test(`#6495: ${title}`, async ({ page }) => {
+        const state = error.free ? "free-models" : "failed";
+        const panel = await openHelp(page, { state });
+        await withTakers(page, { ready: true });
+        await recorded(page, error);
+        await panel.getByTestId("help-check").click();
+        await expect(panel.getByTestId("help-attempt")).toContainText(line);
+        const next = panel.getByTestId("help-attempt-instead");
+        if (instead) await expect(next).toHaveText(instead);
+        else await expect(next).toHaveCount(0);
+        await expect(panel.getByTestId("help-ask-opens")).toHaveText(opens);
+        await expect(panel.getByTestId("help-ask")).toHaveText("Ask Otto to fix this");
+        await picture(panel, `get-help-engine-${name}-dark-${size.name}.png`);
+      });
 
     test("#1649: Get help says when no bot can answer, and keeps its own repairs", async ({
       page,

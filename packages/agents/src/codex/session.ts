@@ -1,8 +1,10 @@
 // One conversation with Codex over one `codex app-server` process.
 
+import { randomUUID } from "node:crypto";
 import type {
   AgentEvent,
   AgentSession,
+  LateAnswer,
   LimitWindow,
   OpenSessionInput,
   RequestAnswer,
@@ -15,6 +17,7 @@ import {
   MAX_SUBSCRIPTION_WINDOWS,
   refusalNow,
   STOP_TASKS_WAIT_MS,
+  UnansweredError,
   UNHEARD_NOTICES,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
@@ -57,6 +60,7 @@ import type { TurnInterruptParams } from "./protocol/v2/TurnInterruptParams.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import {
   APPROVE_TOOL_CALL,
+  askThere,
   type CodexAsk,
   DECLINE,
   describeAsk,
@@ -99,6 +103,7 @@ import {
   toolOn,
   TOOLS_MAX,
 } from "../rules.ts";
+import { homeOf } from "../paths.ts";
 import { OWN_SETTINGS_RULE, OwnSettings, WORK_SETTINGS_REFUSAL } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import { childEnded, type CodexProcess } from "./transport.ts";
@@ -184,6 +189,8 @@ export class CodexSession implements AgentSession {
   /** What answers Codex's hooks, for a bot that asks before changes. */
   readonly #asking: Asking | undefined;
   #endedItself = false;
+  /** Codex says of each message it takes which one it is. */
+  #saysTaken = false;
   /** The questions our own hook has open, by the id each has instead of Codex's. */
   readonly #hookAsks = new Map<RpcId, (result: unknown) => void>();
   #hookAsked = 0;
@@ -229,7 +236,9 @@ export class CodexSession implements AgentSession {
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#own =
       input.workSettings ??
-      (input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined);
+      (input.permissionMode === "ask"
+        ? new OwnSettings(input.cwd, undefined, [], homeOf(input.env))
+        : undefined);
     this.#engine = engineServer(input);
     this.#ownServers = ownServers;
     this.#ruled = ruledServers;
@@ -403,17 +412,56 @@ export class CodexSession implements AgentSession {
   async steerTurn(input: SteerInput): Promise<void> {
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
+    // Codex answers at once that it has the input, and says it took it as an item of its own under
+    // this id.
+    const id = randomUUID();
+    // The item can come though the answer never does.
+    const item = { came: false, ...Promise.withResolvers<LateAnswer>() };
+    const taken = turn.untaken.wait(id, () => {
+      item.came = true;
+      item.resolve({ took: true });
+      input.taken?.();
+    });
     try {
       const expectedTurnId = await turn.known;
       this.#input.beforeActing?.();
       await this.#rpc.request("turn/steer", {
         threadId: this.#threadId,
+        clientUserMessageId: id,
         input: turnInput(input),
         expectedTurnId,
       });
     } catch (error) {
-      throw this.#error(error);
+      // Sent, and not answered: Codex may have it, and has it once its item came. Its own refusal,
+      // or one never sent, is an error like any other.
+      if (error instanceof NoAnswerError) {
+        if (item.came) {
+          input.written?.();
+          return taken;
+        }
+        const answer = error.later.then(
+          () =>
+            taken.then(
+              () => ({ took: true as const }),
+              () => undefined,
+            ),
+          (late: unknown) =>
+            late instanceof RpcError
+              ? { took: false as const, why: this.#error(late).message }
+              : undefined,
+        );
+        throw new UnansweredError(error.message, Promise.race([item.promise, answer]));
+      }
+      // Its program or its session ended first: the turn's end says whether Codex can have it, but
+      // for one that finished before Codex said anything of this.
+      const finished =
+        turn.over !== undefined && "outcome" in turn.over && turn.over.outcome === "finished";
+      if (error instanceof UnansweredError && !finished) return taken;
+      const told = this.#error(error);
+      throw error instanceof UnansweredError ? new UnansweredError(told.message) : told;
     }
+    input.written?.();
+    return taken;
   }
 
   /**
@@ -447,11 +495,23 @@ export class CodexSession implements AgentSession {
   async respond(input: {
     readonly requestId: string;
     readonly answer: RequestAnswer;
-  }): Promise<void> {
+  }): Promise<readonly string[]> {
     this.#input.beforeActing?.();
-    const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    const { event, given, reply } = this.#asks.answer(input.requestId, input.answer);
+    if (reply?.result instanceof Promise) {
+      const { id, result } = reply;
+      const hook = this.#hookAsks.has(id);
+      void result.then((said: unknown) => {
+        // The call can have ended meanwhile, and a question of our hook's with it.
+        if (this.#state.status === "closed" || (hook && !this.#hookAsks.has(id))) return;
+        this.#reply(id, said);
+      });
+      this.#emit(event);
+      return given;
+    }
     if (reply) this.#reply(reply.id, reply.result);
     this.#emit(event);
+    return given;
   }
 
   async close(): Promise<void> {
@@ -765,9 +825,18 @@ export class CodexSession implements AgentSession {
     const { threadId, turn, item } = (params ?? {}) as {
       threadId?: unknown;
       turn?: { id?: unknown };
-      item?: { type?: unknown; id?: unknown };
+      item?: { type?: unknown; id?: unknown; clientId?: unknown };
     };
     if (typeof threadId !== "string" || this.#threadId === null) return;
+    if (
+      item?.type === "userMessage" &&
+      threadId === this.#threadId &&
+      item.clientId !== undefined
+    ) {
+      this.#saysTaken = true;
+      this.#turn?.untaken.took(String(item.clientId));
+      return;
+    }
     if (item?.type === "commandExecution") {
       const id = String(item.id);
       const commands = this.#commands.get(threadId) ?? new Map<string, string | null>();
@@ -950,10 +1019,26 @@ export class CodexSession implements AgentSession {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
       return this.#reply(rpcId, result);
     }
+    const there =
+      own === undefined
+        ? ask
+        : askThere(ask, method, params, own, {
+            folder: this.#input.cwd,
+            changed: (id) => turn.changes.get(id),
+            hook: this.#hookAsks.has(rpcId),
+            over: () => turn.stopping || this.#turn !== turn,
+            blocked: (row) =>
+              this.#emit({
+                ...{ type: "work_item", turnId: turn.id, id: `access-${rpcId}` },
+                ...{ kind: "tool_call", status: "failed", title: "request_permissions" },
+                blocked: row,
+              }),
+          });
+    if ("refused" in there) return this.#reply(rpcId, there.refused);
     // A card can omit a move's destination or shorten a path. Check the original again at reply.
     const pending: CodexAsk = this.#input.workSettings
-      ? { ...ask, reply: (answers) => refusal() ?? ask.reply(answers) }
-      : ask;
+      ? { ...there, reply: (answers) => refusal() ?? there.reply(answers) }
+      : there;
     const once = this.#hookAsks.has(rpcId)
       ? {
           ...pending,
@@ -985,6 +1070,10 @@ export class CodexSession implements AgentSession {
     if (this.#turn !== turn) return;
     this.#turn = null;
     this.#lastTurn = turn;
+    // It has said all it will of the turn once it ended by itself, or answered the Stop.
+    const stopped = turn.over !== undefined && "outcome" in turn.over;
+    const never = this.#saysTaken && (this.#endedItself || stopped);
+    turn.untaken.over("outcome" in ending && ending.outcome === "finished", () => never);
     // Ended before Codex had it: nothing is left running to stop.
     turn.stopWanted?.resolve();
     turn.stopWanted = undefined;

@@ -27,6 +27,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../src/agents/setup.ts";
 import type * as Writes from "../src/devices/writes.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
+import { RUNS_PAUSED_MS } from "../src/start.ts";
 import { addPerson } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -322,7 +323,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     const unasked = "This run changes things without asking, so it can't read a chat sam wrote in.";
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
       refused: true,
-      text: `${unasked} Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.`,
+      text: `${unasked} The person can ask you in that chat or turn on Ask before changes.`,
     });
     expect(await set("ask")).toMatchObject({ ok: true });
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
@@ -712,6 +713,70 @@ describe("#3617: a Member's turn asks before every change", () => {
       answer: { optionId: "accept" },
     });
   });
+});
+
+describe("#7965: Restart to Update while a claimed run checks its program", () => {
+  async function pausedAtCheck(startsOnly: boolean) {
+    const clock = manualClock();
+    const claude = playing([[[say("Done")]]], { asksEveryTime: true });
+    const checking = Promise.withResolvers<void>();
+    const checked = Promise.withResolvers<boolean>();
+    // The send already knows the program can ask. The run checks it again before it begins.
+    claude.agent.asksEveryTimeNow = () => {
+      checking.resolve();
+      return checked.promise;
+    };
+    const e = await shared({ claude }, { clock });
+    const messageId = made(await e.send(e.sam, "Plan the week"));
+    await checking.promise;
+    e.engine.pauseRuns!(true, startsOnly);
+    try {
+      // The app can catch up without waiting for the program.
+      expect(await request(e.me, "read", "devices.list", {})).toMatchObject({ ok: true });
+    } finally {
+      checked.resolve(true);
+    }
+    const { turns } = await e.when(() => true);
+    expect(turns).toMatchObject([{ messageId, status: "queued" }]);
+    expect(claude.opened).toEqual([]);
+    return { e, clock, claude, messageId, turnId: turns[0]!.id };
+  }
+
+  it.each(["cancel", "expiry", "restart"])(
+    "#7965: a run checked during the pause stays queued and starts once after %s",
+    async (end) => {
+      const { e, clock, claude, messageId, turnId } = await pausedAtCheck(end !== "restart");
+      let when = e.when;
+      if (end === "restart") {
+        await e.engine.close();
+        expect(claude.given).toEqual([]);
+        when = (await e.enterAll()).when;
+      } else if (end === "expiry") clock.advance(RUNS_PAUSED_MS);
+      else e.engine.pauseRuns!(false);
+      const { turns } = await when(ended(1));
+      expect(turns).toMatchObject([{ id: turnId, messageId, status: "finished" }]);
+      expect(claude.given).toHaveLength(1);
+      expect(everyTime(claude.opened)).toEqual([true]);
+    },
+  );
+
+  it.each(["turn.stop", "task.delete"])(
+    "#7965: %s during the pause keeps a claimed message from reaching the bot",
+    async (kind) => {
+      const { e, claude, turnId } = await pausedAtCheck(true);
+      const result =
+        kind === "turn.stop"
+          ? await command(e.sam, kind, { turnId })
+          : await command(e.me, kind, { taskId: e.taskId });
+      expect(result).toMatchObject({ ok: true });
+      e.engine.pauseRuns!(false);
+      const taskId = made(await command(e.me, "task.create", { botId: e.botId, title: "Next" }));
+      await command(e.me, "message.send", { taskId, text: "Plan the weekend" });
+      await e.when(ended(1), taskId);
+      expect(claude.given).toHaveLength(1);
+      expect(claude.given[0]!.text).toContain("Plan the weekend");
+    },
+  );
 });
 
 describe("#3617: a message waits behind someone else's turn", () => {

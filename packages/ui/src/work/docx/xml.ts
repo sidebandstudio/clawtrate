@@ -61,7 +61,7 @@ export const isXmlChar = (code: number) =>
   (code >= 0x10000 && code <= 0x10ffff);
 
 /** The text with its references read; throws on any other reference. */
-function unescape(text: string): string {
+export function unescape(text: string): string {
   if (!text.includes("&")) return text;
   return text.replace(/&([^;&\s]{1,10});|&/g, (whole, ref: string | undefined) => {
     if (ref === undefined) throw new XmlRefused("bare ampersand");

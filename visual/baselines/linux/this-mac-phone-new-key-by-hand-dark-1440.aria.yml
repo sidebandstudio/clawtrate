@@ -29,20 +29,27 @@
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while Clawtrate is open and this Mac is awake. Running
   - button "Bring your bots over None found on this Mac yet"
+  - heading "Bots" [level=4]
+  - list "Bots":
+    - listitem: main dev-1
+    - listitem: Juniper dev-1
+    - listitem: Marlow dev-1
+    - listitem: Otto dev-1
+    - listitem: Pip
+    - listitem: Quartermaster of the Family Calendar and Errands dev-1
   - heading "Phones and other computers" [level=4]
   - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
   - heading "Sharing" [level=4]
   - text: Not reachable on your Wi-Fi right now. Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.
+  - button "Try again"
   - button "Make a new key"
   - button "Turn off sharing…"
   - alertdialog "Make a new key?":
     - heading "Make a new key?" [level=2]
     - paragraph: Devices that check the old key stop connecting. Each needs a new setup code.
-    - alert: Clawtrate can't move the old key. Run this in Terminal on this Mac, then press Try again.
-    - code: sudo mv /Volumes/Bots/engine/lan/key.pem /Volumes/Bots/engine/lan/key-unreadable-1.pem
-    - button "Copy command"
-    - status
+    - alert: Clawtrate can't move the old key. Its file or folder may be locked.
+    - group: Other ways
     - button "Cancel"
     - button "Try again"
   - region "Paired devices":
@@ -51,6 +58,8 @@
     - text: iPhone Connected · Joined Nov 13, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

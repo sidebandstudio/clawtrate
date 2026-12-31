@@ -1,7 +1,8 @@
 // Settings › Computers on this Mac's engine with two computers that run its bots: the list, each
 // with its bots and its state; Add a computer with a work code made; a computer's page, connected
 // and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone;
-// and the list, the page and Remove where two computers have connected as each.
+// and the list, the page and Remove where two computers have connected as each, and that page in the
+// Windows app.
 // And the same on an engine that runs no bots on another computer: it offers none, and a computer
 // that joined stays listed and can be removed.
 // The engine's shell and answers are the test's; every name, address and code is made up.
@@ -48,6 +49,9 @@ const MACHINES: WorkMachine[] = [
   },
 ];
 
+/** The first of them as a PC, for the Windows app. */
+const PCS = MACHINES.map((each, index) => (index === 0 ? { ...each, name: "Office PC" } : each));
+
 /** How each bot works, and how many of its routines are on, as the engine's shell says them. */
 const HAS: Record<string, Pick<Bot, "permissions" | "routinesOn">> = {
   pip: { permissions: "ask", routinesOn: 2 },
@@ -76,12 +80,17 @@ const CODE = {
 /**
  * This Mac's engine with the computers above in its shell, each bot working on its own, and the
  * commands answered here; Settings opens on Computers. Without `owner`, the
- * engine is another computer's, which the app joined with a code.
+ * engine is another computer's, which the app joined with a code. `pc`: the Windows app, on its PC.
  */
-async function open(page: Page, theme: Theme, code: object = CODE, owner = true) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
+async function open(page: Page, theme: Theme, code: object = CODE, owner = true, pc = false) {
+  const host = pc ? "&host=windows" : "";
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin${host}`,
+    theme,
+  );
   await page.evaluate(
-    ({ machines, code, on, has, owner }) => {
+    ({ machines, code, on, has, owner, pc }) => {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
@@ -111,7 +120,7 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
         connection: {
           ...state.connection,
           engine: true,
-          computer: owner ? "this Mac" : "Mac mini",
+          computer: !owner ? "Mac mini" : pc ? "this PC" : "this Mac",
           scopes: owner
             ? [...state.connection.scopes, "owner"]
             : state.connection.scopes.filter((scope) => scope !== "owner"),
@@ -122,7 +131,7 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
         ),
       }));
     },
-    { machines: MACHINES, code, on: WORKS_ON, has: HAS, owner },
+    { machines: pc ? PCS : MACHINES, code, on: WORKS_ON, has: HAS, owner, pc },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -141,6 +150,26 @@ const twoConnected = (page: Page) =>
       ...state,
       workMachines: state.workMachines!.map((each) => ({ ...each, twoConnected: true as const })),
     })),
+  );
+
+/** The engine's next shell: each of these bots has a run in progress on that computer, and no other has. */
+const runsOn = (page: Page, on: Record<string, string>) =>
+  page.evaluate(
+    (on) =>
+      (window as unknown as Host).clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: Object.fromEntries(
+          Object.entries(state.tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map(({ runningOn: _was, ...task }, index) =>
+              index === 0 && on[botId]
+                ? { ...task, status: "running" as const, runningOn: on[botId] }
+                : { ...task, status: "idle" as const },
+            ),
+          ]),
+        ),
+      })),
+    on,
   );
 
 const workRow = (settings: ReturnType<Page["getByRole"]>, name: string) =>
@@ -264,6 +293,37 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("removed"));
       });
 
+      test("#6469: Remove while a bot's run is in progress there: the run comes first, and Cancel leaves it be", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme);
+        await runsOn(page, { marlow: "machine-air", pip: "machine-pro" });
+        await workRow(settings, "MacBook Pro").locator(".mh-open").click();
+        await settings.getByRole("button", { name: "Remove MacBook Pro from this Mac…" }).click();
+        const sheet = page.getByTestId("work-machine-remove");
+        // Marlow works there from its next task: the run it has now is on the other computer.
+        await expect(sheet.getByRole("paragraph")).toHaveText([
+          "Pip has a run in progress on MacBook Pro. Removing that computer can interrupt it.",
+          "Marlow and Pip need a subscription on this Mac before they can work there. Their working folders stay on MacBook Pro.",
+        ]);
+        await expect(sheet).toHaveAccessibleDescription(/^Pip has a run in progress .* Marlow and/);
+        await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await picture(page, name("remove-running"));
+
+        // The run ends while the question is open, and another begins.
+        await runsOn(page, {});
+        await expect(sheet.getByRole("paragraph")).toHaveCount(1);
+        await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await runsOn(page, { pip: "machine-pro" });
+        await expect(sheet.getByRole("alert")).toHaveText(/^Pip has a run in progress/);
+        await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+
+        await page.keyboard.press("Enter");
+        await expect(sheet).toHaveCount(0);
+        expect(await page.evaluate(() => (window as unknown as Host).workCalls)).toEqual([]);
+        await expect(settings.getByTestId("work-machine-page")).toBeVisible();
+      });
+
       test("#2531: two computers have connected as one: its row, its page and Remove's question say so, connected or not", async ({
         page,
       }) => {
@@ -300,6 +360,25 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`#5661: two computers have connected as one, in the Windows app, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5661: its page says that can happen after a PC is copied to a new one", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", CODE, true, true);
+      await twoConnected(page);
+      await workRow(settings, "Office PC").locator(".mh-open").click();
+      await expect(
+        settings.getByTestId("work-machine-page").locator(".settings-card-row").first(),
+      ).toHaveText(
+        "Two computers have connected as Office PC.That can happen after a PC is copied to a new one. Remove Office PC here, then connect the one you want to keep.",
+      );
+      await picture(page, `work-machines-two-page-windows-dark-${size.name}.png`);
+    });
+  });
 
 /** The engine's next shell: it says nothing of bots on another computer, and Pip and Marlow are back. */
 const runsNoneElsewhere = (page: Page) =>
@@ -363,10 +442,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
-  test.describe(`#4551: Add a computer while the engine's key is gone, at ${size.name}`, () => {
+  test.describe(`#4551: Add a computer while the engine's key is gone or can't be read, at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
-    const add = async (page: Page, owner: boolean) => {
-      const settings = await open(page, "dark", { kind: "no-key", why: "gone" }, owner);
+    const add = async (page: Page, owner: boolean, why: "gone" | "unreadable" = "gone") => {
+      const settings = await open(page, "dark", { kind: "no-key", why }, owner);
       await settings.getByRole("button", { name: /^Add computer/ }).click();
       const card = settings.getByTestId("work-code");
       await card.getByRole("button", { name: "Make a code" }).click();
@@ -378,6 +457,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("alert")).toContainText("This computer lost the key");
       await expect(card.getByRole("button", { name: "Make a new key" })).toBeVisible();
       await picture(page, `work-machines-no-key-dark-${size.name}.png`);
+    });
+
+    test("#5752: a key that can't be read has Try again as the main button, and Make a new key under it", async ({
+      page,
+    }) => {
+      const card = await add(page, true, "unreadable");
+      await expect(card.getByRole("button")).toHaveText(["Try again", "Make a new key"]);
+      await picture(page, `work-machines-key-unreadable-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Try again" }).click();
+      await expect(card.getByRole("alert")).toContainText("Tried again, with the same result.");
+      await expect(card.getByRole("button", { name: "Try again" })).toBeFocused();
+      await card.getByRole("button", { name: "Make a new key" }).click();
+      await expect(page.getByTestId("new-key").getByRole("heading")).toHaveText("Make a new key?");
     });
 
     test("#4551: on another computer's engine it names that computer, and how a key is made there", async ({

@@ -76,7 +76,7 @@ const LEFT_OUT = " Say in your reply what you left out.";
 
 const unasked = (
   who: string,
-  then = "Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.",
+  then = "The person can ask you in that chat or turn on Ask before changes.",
 ) => `This run changes things without asking, so it can't read a chat ${who} wrote in. ${then}`;
 
 /** What an engine leaves for the next one on its home. */
@@ -160,6 +160,22 @@ async function engine({
   onTestFinished(() => new Promise<void>((resolve) => http.close(() => resolve())));
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
   endpoint.listening(url);
+  /** The chat of each card a calendar read put up, as each does with a team. The owner allows it. */
+  const asked: string[] = [];
+  onTestFinished(
+    record.subscribe(({ kind, taskId, payload }) => {
+      const { turnId, requestId, prompt, status } = payload as Frame;
+      if (kind !== "request.changed" || status !== "open") return;
+      if (!String(prompt).startsWith("Read calendar")) return;
+      asked.push(String(taskId));
+      const answer = { optionId: "allow_once" };
+      queueMicrotask(() => {
+        commit("request.answer", { turnId, requestId, answer }, OWNERS);
+        // As the runner hands it to the call that waits.
+        endpoint.answer(String(turnId), String(requestId), answer);
+      });
+    }),
+  );
 
   const chat = () => taskIdOf(createTask(record, randomUUID(), ++at));
   const send = (taskId: string, from: From) =>
@@ -290,6 +306,7 @@ async function engine({
     begin,
     end,
     wrote,
+    asked,
     service,
     linked,
     mine,
@@ -332,10 +349,13 @@ it("#3617: a turn that read a chat someone else wrote in can't use the owner's a
   // Still so once it read another's.
   expect(await mine.read(e.wrote(KITS))).toMatchObject(OK);
   expect(await mine.calendar()).toEqual(refused(readBy("sam")));
+  // A read that is refused asks nobody.
+  expect(e.asked).toEqual([]);
 
   e.end(mine.turnId);
   e.begin(e.send(mine.taskId, OWNERS));
   expect(await mine.calendar()).toMatchObject(OK);
+  expect(e.asked).toEqual([mine.taskId]);
 });
 
 it("#3617: a turn that used the owner's accounts can't read a chat someone else wrote in, and the next message can", async () => {
@@ -457,6 +477,8 @@ const OWNERS_CALLS: Record<string, Frame> = {
   turn_sharing_off: {},
   send_to_t3_thread: { thread: "thread-1", message: "Go on." },
   start_t3_thread: { project: "/work/site", message: "Go on." },
+  make_widget: { design: {}, values: {} },
+  update_widget: { widget: "one", values: {} },
 };
 
 it("#3617: a run that read a chat anyone else wrote in changes nothing that is the owner's alone to ask for, still reads all of it, and the next message can change it", async () => {
@@ -2046,6 +2068,35 @@ describe("#3617: a phone nobody marked", () => {
     await says(false);
     expect(await next()).toEqual([{ ...line, works: "here" }]);
     expect(await e.lines(e.phone, taskId)).toEqual([line]);
+  });
+
+  it("#5913: a refresh cannot keep an old device name above a short opening page", async () => {
+    const e = await onPhone();
+    const mine = await e.mine();
+    const { taskId } = mine;
+    await e.words.message(mine);
+    e.commit("turn.end", { turnId: mine.turnId, status: "finished" });
+    await e.command(e.phone, "message.send", { taskId, text: "Next" });
+    const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+    e.commit("turn.begin", { turnId, subscriptionId: "codex" });
+    e.commit("turn.item", {
+      turnId,
+      itemId: "check",
+      kind: "command",
+      title: "check",
+      status: "completed",
+      detail: "x".repeat(512 * 1024),
+    });
+    e.phone.send({ t: "follow", stream: "task", taskId });
+    const next = async () => {
+      for (;;) {
+        const frame = await e.phone.next();
+        if (frame.t === "task.snapshot") return frame;
+      }
+    };
+    expect(await next()).toMatchObject({ earlier: true, messages: [{ text: "Next" }] });
+    await e.ask("device.rename", { deviceId: e.unmarkedId(), name: "Pocket" });
+    expect(await next()).not.toHaveProperty("upToDate");
   });
 
   it("#3617: once it is removed, its line says someone else wrote there, as it can't be marked", async () => {

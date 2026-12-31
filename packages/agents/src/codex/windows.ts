@@ -81,19 +81,22 @@ async function launchedCodex(
  * (`windowsPathFolders`), in order, `codex.exe` as it is, then `codex.cmd` when it is npm's or
  * pnpm's launcher of Codex's own package, the program that leads to (`launchedCodex`). A launcher
  * that leads nowhere it should is passed over for the next. Never a folder relative to the current
- * one, so never a bot's folder; and never `codex.bat`, `codex.com` or another `PATHEXT` name.
+ * one, so never a bot's folder; and never `codex.bat`, `codex.com` or another `PATHEXT` name. Once
+ * `signal` aborts, no further folder is read.
  */
 export async function codexOnWindows(
   env: Readonly<Record<string, string>>,
   codexPath: string | undefined,
   arch: string,
   files: WindowsFiles,
+  signal?: AbortSignal,
 ): Promise<CodexProgram | undefined> {
   if (codexPath !== undefined)
     return isQualified(codexPath) && /\.exe$/iu.test(codexPath) && (await files.isFile(codexPath))
       ? { path: codexPath }
       : undefined;
   for (const folder of windowsPathFolders(env)) {
+    signal?.throwIfAborted();
     const direct = win32.join(folder, "codex.exe");
     if (await files.isFile(direct)) return { path: direct };
     const launcher = win32.join(folder, "codex.cmd");

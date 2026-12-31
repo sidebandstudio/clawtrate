@@ -557,6 +557,8 @@ describe("migration 35", () => {
         used_account: 0,
         read_unproven: 0,
         files_before: null,
+        ran_model: null,
+        ran_effort: null,
       })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
@@ -594,6 +596,7 @@ describe("migration 35", () => {
       unproven: null,
       work: null,
       change_json: null,
+      app_id: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,
@@ -1132,12 +1135,12 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     expect(refusal(commit(r, "bot.update", { botId: "bot-1", subscription: work }))).toBeNull();
   });
 
-  it("keeps its row as it was when a start adopts a folder its list of who may message it names", () => {
+  it("keeps its row as it was when a start adopts a folder its list of who may message it names", async () => {
     const { record: r, root, db, row } = newer();
     db.prepare(`UPDATE bots SET closed_to_json = '["lost"]' WHERE id = 'oc'`).run();
     createBot(root, { id: "lost", name: "Lost", agent: "codex", permissions: "full", at: 2 });
     const before = row();
-    checkBots({ record: r, botsRoot: root, at: 5000 });
+    await checkBots({ record: r, botsRoot: root, at: 5000 });
     expect(r.shell().bots.map((each) => each.id)).toContain("lost");
     expect(row()).toEqual(before);
   });
@@ -1213,6 +1216,8 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     expect(refusal(commit(r, "checkin.update", { checkInId: id, name: "N" }))).toBe(
       NOT_OFFERED_LINE,
     );
+    const skip = { checkInId: id, ifChange: id, slot: schedule.anchor, skip: true };
+    expect(refusal(commit(r, "checkin.skip", skip))).toBe(NOT_OFFERED_LINE);
     expect(refusal(commit(r, "checkin.disable", { checkInId: id }))).toBeNull();
     expect(refusal(commit(r, "checkin.enable", { checkInId: id }))).toBe(NOT_OFFERED_LINE);
     expect(refusal(commit(r, "checkin.remove", { checkInId: id }))).toBeNull();

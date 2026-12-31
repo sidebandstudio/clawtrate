@@ -1,7 +1,7 @@
 // The line that says a bot can't use Clawtrate's tools, on the engine, against approved
 // baselines: at the end of Otto's task, for each program that says its tool servers' state, dark
 // and light at 1440 and dark at phone width. The item is the engine client's
-// (packages/engine-client/src/fold/transcript.ts). And the line that says what a bot works without
+// (packages/engine-client/src/fold/transcript.ts). And the line that says what a bot does by itself
 // while it asks before changes, which the engine writes in words.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
@@ -61,8 +61,7 @@ for (const [size, theme] of scenes) {
         await withLine(page, theme, { kind: "tools-shadowed", agent });
         const line = page.getByTestId("engine-line");
         await expect(line).toHaveText(
-          `Otto can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-            `Rename or remove that server in ${program}'s settings.`,
+          `Otto can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
         );
         // At the end of the conversation, in view: the transcript has settled on it.
         await expect(line).toBeInViewport();
@@ -76,8 +75,10 @@ for (const [size, theme] of scenes) {
   }
   test.describe(`The line for a bot that asks first at ${size.name} in ${theme}`, () => {
     test.use(contextFor(size, theme));
-    test("#5080: says what Otto works without on OpenCode", async ({ page }) => {
-      const words = "While Otto asks before changes, it works without helpers on OpenCode.";
+    test("#6641: says what Otto does by itself and when it asks", async ({ page }) => {
+      const words =
+        "With Ask before changes on, Otto can answer by itself and read most files on the " +
+        "computer it runs on, and asks before it changes files or runs a command.";
       await withLine(page, theme, words);
       await expect(page.getByText(words)).toBeInViewport();
       await page.mouse.move(0, 0);

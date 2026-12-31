@@ -12,10 +12,12 @@ import {
   type BridgeSession,
   type GatewayStamp,
   type OutgoingAttachmentInfo,
+  type RoutineRunNow,
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
 import { AGENT_COMMANDS } from "./commands/agents.ts";
+import { APP_COMMANDS } from "./commands/apps.ts";
 import { ASK_COMMANDS } from "./commands/ask.ts";
 import { BOT_ADMIN_COMMANDS } from "./commands/bot-admin.ts";
 import { BOT_COPY_COMMANDS } from "./commands/bot-copy.ts";
@@ -66,9 +68,13 @@ export interface Viewer {
     leave(): void;
     end(id: string, incomplete?: boolean): Promise<void> | undefined;
   };
+  /** Only this viewer knows which outstanding call its Cancel belongs to. */
+  question?: { sampleId: string | undefined; stop(): Promise<void> };
   /** Only subscriptions that offered image input on this connection. */
   imageOffers: Map<string, { agent: string; illustration?: true; connectedAt: number | null }>;
   policy: BridgePolicy;
+  /** Unconfirmed Run now presses on this phone, by engine and routine, across reconnects. */
+  routineStarts?: Map<string, { id: string; pending?: Promise<RoutineRunNow> }>;
   /** The key of a task this viewer has open; any other throws. */
   mine(key: string): string;
   /**
@@ -121,6 +127,7 @@ export const ANSWERED: Handlers = {
   ...TASK_LIST_COMMANDS,
   ...BOT_COMMANDS,
   ...BOT_TEAM_COMMANDS,
+  ...APP_COMMANDS,
   ...BOT_ADMIN_COMMANDS,
   ...BOT_COPY_COMMANDS,
   ...SKILL_COMMANDS,
@@ -145,7 +152,7 @@ export const ANSWERED: Handlers = {
 
 export function createEngineSession(
   client: EngineClient,
-  policy: BridgePolicy = {},
+  policy: BridgePolicy & { retryRoutineStarts?: boolean } = {},
   /** What times this viewer's waits (a search's turn and its answer); the system's by default. */
   clock: EngineClock = SYSTEM_CLOCK,
   /** The host's starts for this viewer's window, kept across the sessions the window is given. */
@@ -176,6 +183,7 @@ export function createEngineSession(
   const viewer: Viewer = {
     client,
     imageOffers: new Map(),
+    ...(policy.retryRoutineStarts && { routineStarts: new Map() }),
     policy,
     clock,
     mine(key) {
@@ -192,8 +200,8 @@ export function createEngineSession(
         // The preview's follow becomes the viewer's own: it reads the task from now on.
         client.follow(key, away);
         client.unfollow(key, true);
-      } else if (preview && spare && !previews.has(key)) {
-        // Left, and kept only for the way back: no one reads it from now on.
+      } else if (preview && !previews.has(key)) {
+        // Covered or left for a result: change the follow without dropping the transcript.
         previews.add(key);
         client.follow(key, true);
         client.unfollow(key, away);
@@ -269,6 +277,7 @@ export function createEngineSession(
       disposed = true;
       if (present) client.present(null);
       viewer.call?.leave();
+      void viewer.question?.stop().catch(() => {});
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key, previews.has(key) || away);
       opened.clear();
@@ -276,6 +285,7 @@ export function createEngineSession(
       spares.clear();
       viewer.transfers.release(viewer);
       viewer.pages.marks.clear();
+      viewer.routineStarts?.clear();
       gone.abort();
     },
   };

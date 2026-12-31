@@ -88,11 +88,10 @@ const SIGNED_IN_BY: Readonly<Record<KnownAgent, SignedInBy>> = {
 export const signedInBy = (agent: KnownAgent): SignedInBy => SIGNED_IN_BY[agent];
 
 /**
- * A turn's line when its agent refused it for want of a sign-in: where the person signs in, or
- * finds the agent's own command for it.
+ * A turn's line when its agent refused it for want of a sign-in.
  */
 export const signInNeededLine = (agent: KnownAgent): string =>
-  `${AGENT_NAMES[agent]} isn't signed in. Sign in to it in Settings, then try again.`;
+  `${AGENT_NAMES[agent]} isn't signed in.`;
 
 /** The same for a turn of `bot` that ran without the person's plugins, which can bring a sign-in. */
 export const signInWithoutPluginsLine = (agent: KnownAgent, bot: string): string =>

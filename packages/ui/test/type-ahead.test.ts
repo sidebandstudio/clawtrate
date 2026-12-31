@@ -70,6 +70,7 @@ const page = (labels: string[], checked: string | null = null) => {
         : (rows.find((each) => each.getAttribute("aria-checked")) ?? null),
     contains: () => true,
     matches: () => false,
+    style: {},
     getBoundingClientRect: () => ({ top: 0, height: 0 }),
   };
   return { createNodeMock: (element: { type: string }) => (element.type === "ul" ? menu : null) };

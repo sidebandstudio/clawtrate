@@ -1,6 +1,6 @@
 /* Settings › Appearance: the light and dark switch, the gallery of themes, your messages. */
 
-/* Choices side by side on a soft track; the one on is raised. */
+/* Choices side by side on a soft track; the one on is raised, and lighter than the track. */
 .ap-segments {
   display: inline-flex;
   flex: none;
@@ -34,10 +34,16 @@
 }
 
 .ap-segments button[aria-checked="true"] {
-  background: var(--bg-pane);
+  background: var(--button-fill);
   box-shadow: var(--shadow-button);
   color: var(--text);
   font-weight: var(--weight-medium);
+}
+
+/* One that can't be chosen, beside others that can. */
+.ap-segments button[data-off] {
+  color: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  cursor: default;
 }
 
 .ap-segments button:focus-visible {

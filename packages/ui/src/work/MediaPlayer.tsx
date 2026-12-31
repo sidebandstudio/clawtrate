@@ -56,37 +56,53 @@ export const playedHandlers = (keep: (seconds: number) => void) => ({
 /** Where a recording was paused or closed (seconds, or null), and where each is kept. */
 export type MediaPlace = { at: number | null; onPlayed: (seconds: number) => void };
 
-export function MediaPlayer({
-  kind,
-  url,
-  name,
-  onError,
-  place,
-}: {
+type PlayerProps = {
   kind: "audio" | "video";
   url: string;
   name: string;
   onError: () => void;
   place?: MediaPlace;
-}) {
+};
+
+export function MediaPlayer(props: PlayerProps) {
+  // A late event from the previous source must never seek the new element.
+  return <Recording key={`${props.kind}:${props.name}:${props.url}`} {...props} />;
+}
+
+function Recording({ kind, url, name, onError, place }: PlayerProps) {
   const media = useRef<HTMLAudioElement & HTMLVideoElement>(null);
-  // With a position kept, the player is hidden until it is there: its time and scrubber, and a
-  // video's frame, never show the start first. Its room is kept, so nothing moves.
-  const [seeking, setSeeking] = useState(() => (place?.at ?? 0) > 0);
-  // The position shown is the one to keep only once the kept one is put back.
+  const [saved] = useState(() => place?.at ?? 0);
+  const [hidden, setHidden] = useState(Number.isFinite(saved) && saved > 0);
+  // Showing controls after a stall doesn't make the player's initial zero a new place.
+  const restore = useRef<"metadata" | "seeking" | "stalled" | "ready">(
+    hidden ? "metadata" : "ready",
+  );
+  const stalledAt = useRef(0);
+  const reveal = useCallback((state: "ready" | "stalled") => {
+    if (state === "stalled") stalledAt.current = media.current?.currentTime ?? 0;
+    restore.current = state;
+    setHidden(false);
+  }, []);
+  useEffect(() => {
+    if (!hidden) return;
+    const timer = setTimeout(() => {
+      if (restore.current === "metadata" || restore.current === "seeking") reveal("stalled");
+    }, 3_000);
+    return () => clearTimeout(timer);
+  }, [hidden, reveal]);
   const onPlayed = place?.onPlayed;
   const keep = useCallback(
     (seconds: number) => {
-      if (!seeking) onPlayed?.(seconds);
+      if (restore.current === "ready") onPlayed?.(seconds);
     },
-    [seeking, onPlayed],
+    [onPlayed],
   );
   const played = useMemo(() => playedHandlers(keep), [keep]);
-  // Closing keeps where it was, playing or not.
+  // At the end currentTime is still the duration. Keep the start, as onEnded did.
   useEffect(() => {
     const element = media.current;
     return () => {
-      if (element) keep(element.currentTime);
+      if (element) keep(element.ended ? 0 : element.currentTime);
     };
   }, [keep]);
   const [speed, setSpeed] = useState<Speed>(sessionSpeed);
@@ -117,19 +133,44 @@ export function MediaPlayer({
     src: url,
     "aria-label": name,
     onError: () => {
-      setSeeking(false);
+      if (!media.current) return;
+      if (restore.current !== "ready") reveal("stalled");
       onError();
     },
     onLoadedMetadata: () => {
       apply();
       const element = media.current;
-      const at = element ? reopenedAt(place?.at ?? null, element.duration) : 0;
-      if (element && at > 0) element.currentTime = at;
-      else setSeeking(false);
+      if (!element || restore.current !== "metadata") return;
+      if (!Number.isFinite(element.duration)) return reveal("stalled");
+      const at = reopenedAt(saved, element.duration);
+      if (!at) return reveal("ready");
+      restore.current = "seeking";
+      try {
+        element.currentTime = at;
+      } catch {
+        reveal("stalled");
+      }
     },
-    onSeeked: () => setSeeking(false),
+    onSeeked: () => {
+      const element = media.current;
+      if (element && restore.current === "seeking") {
+        reveal(Math.abs(element.currentTime - saved) < 0.1 ? "ready" : "stalled");
+      }
+    },
+    onSeeking: () => {
+      // The pending automatic seek can still report its own target after the timeout.
+      const at = media.current?.currentTime;
+      if (
+        restore.current === "stalled" &&
+        at !== undefined &&
+        at !== stalledAt.current &&
+        at !== saved
+      )
+        reveal("ready");
+    },
+    onPlaying: () => reveal("ready"),
     ...played,
-    ...(seeking ? { style: { visibility: "hidden" as const } } : {}),
+    ...(hidden ? { style: { visibility: "hidden" as const } } : {}),
   } as const;
   return (
     <div className="media-player" data-testid="media-player" data-kind={kind}>

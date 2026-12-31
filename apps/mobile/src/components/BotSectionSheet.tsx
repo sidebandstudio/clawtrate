@@ -29,7 +29,7 @@ export function BotSectionSheet({
   onChoose: (choice: SectionChoice) => void;
 }) {
   const { redact } = useRuntime();
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [name, setName] = useState("");
   const chosen = useRef(false);
@@ -121,7 +121,6 @@ export function BotSectionSheet({
                   value={name}
                   onChangeText={setName}
                   maxLength={MAX_SECTION_NAME_CHARS}
-                  keyboardAppearance={scheme}
                   autoCorrect={false}
                   returnKeyType="done"
                   onSubmitEditing={create}

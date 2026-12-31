@@ -14,6 +14,8 @@ import type * as Frames from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
+type Runs = Parameters<typeof createTurnRunner>[0];
+
 const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
 
 vi.mock("../src/wire/frames.ts", async (actual) => {
@@ -109,7 +111,7 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
    * agent. The bot is resolved from the record as the engine resolves it, then `whileResolving`
    * changes the record before the runner goes on: what it was handed is then out of date.
    */
-  function engine(whileResolving: ((db: DatabaseSync) => void)[] = []) {
+  function engine(whileResolving: ((db: DatabaseSync) => void)[] = [], signIns?: Runs["signIns"]) {
     const path = recordPath();
     const record = testRecord(path, { newId: randomUUID });
     const db = new DatabaseSync(path);
@@ -125,16 +127,21 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
        VALUES ('oc', 'Otto', 'null', 'opencode', 'full', 1, 'ready', 'A', 'one/small', 'A')`,
     ).run();
     const taskId = madeId(commit(record, "task.create", { botId: "oc", title: "Plan" }));
-    const scripted = new ScriptedAgent({ turns: [[SAY], [SAY]], sessionId: "s-1" });
+    const permissionModes = ["ask", "full-access"] as const;
+    const scripted = new ScriptedAgent({
+      ...{ turns: [[SAY], [SAY]], sessionId: "s-1" },
+      capabilities: { permissionModes, asksEveryTime: true },
+    });
     let afterOpen: (() => void) | undefined;
     const adapter: AgentAdapter = {
       kind: "opencode",
       capabilities: () => scripted.capabilities(),
       openSession: (input) => (afterOpen?.(), scripted.openSession(input)),
     };
-    const resolveBot = async (botId: string): Promise<BotSetup | undefined> => {
-      const bot = record.shell().bots.find((each) => each.id === botId);
-      if (bot === undefined) return undefined;
+    const resolveBot: Runs["resolveBot"] = async (botId, _taskId, sent) => {
+      const found = record.shell().bots.find((each) => each.id === botId);
+      if (found === undefined) return undefined;
+      const bot = { ...found, ...sent };
       const resolved: BotSetup = {
         folder: tempDir("bot-"),
         agent: bot.agent,
@@ -142,6 +149,7 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
         ...(bot.model === null ? {} : { model: bot.model }),
         fast: bot.fast,
         ...(bot.askFirst !== undefined && { askFirst: bot.askFirst }),
+        permissions: bot.permissions === "ask" ? "ask" : "full-access",
         instructions: "",
       };
       whileResolving.shift()?.(db);
@@ -154,6 +162,7 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
       live: new Live(),
       clock: manualClock(),
       env: {},
+      ...(signIns && { signIns }),
     });
     onTestFinished(() => runner.close());
     const worker = record.startWorker({ handlers: runner.handlers });
@@ -162,7 +171,8 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
       await worker.drain();
       return record.snapshot(taskId).turns.at(-1)!;
     };
-    return { db, scripted, turn, taskId, onOpen: (fn: () => void) => (afterOpen = fn) };
+    const onOpen = (fn: () => void) => (afterOpen = fn);
+    return { db, record, worker, scripted, turn, taskId, onOpen };
   }
   const move = (to: string, model?: string, chosenOn?: string) => (db: DatabaseSync) =>
     db
@@ -177,24 +187,20 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
     expect(e.scripted.opened.map((each) => each.model)).toEqual(["one/small"]);
   });
 
-  it("moved to B while resolving, with nothing chosen there: nothing starts", async () => {
-    const e = engine([move("B")]);
-    expect(await e.turn()).toMatchObject({ status: "failed", failureKind: "choice-needed" });
-    expect(e.scripted.opened).toEqual([]);
+  it("#6726: moved to B while resolving, with a model chosen there or none: runs on A and the model it was sent for", async () => {
+    for (const moved of [move("B"), move("B", "two/selected", "B")]) {
+      const e = engine([moved]);
+      expect(await e.turn()).toMatchObject({ status: "finished", subscriptionId: "A" });
+      expect(e.scripted.opened.map((each) => each.model)).toEqual(["one/small"]);
+    }
   });
 
-  it("moved to B with a model chosen there while resolving: runs on B and that model, never A's", async () => {
-    const e = engine([move("B", "two/selected", "B")]);
-    expect(await e.turn()).toMatchObject({ status: "finished", subscriptionId: "B" });
-    expect(e.scripted.opened.map((each) => each.model)).toEqual(["two/selected"]);
-  });
-
-  it("a task's own model taken away while resolving: nothing starts on the bot's stale choice", async () => {
+  it("#6726: a task's own model taken away while resolving: runs on that one, never the bot's stale choice", async () => {
     const e = engine([(db) => db.prepare("UPDATE tasks SET model = NULL").run()]);
     e.db.prepare("UPDATE bots SET model_subscription = 'elsewhere' WHERE id = 'oc'").run();
     e.db.prepare("UPDATE tasks SET model = 'three/own' WHERE id = ?").run(e.taskId);
-    expect(await e.turn()).toMatchObject({ status: "failed", failureKind: "choice-needed" });
-    expect(e.scripted.opened).toEqual([]);
+    expect(await e.turn()).toMatchObject({ status: "finished", subscriptionId: "A" });
+    expect(e.scripted.opened.map((each) => each.model)).toEqual(["three/own"]);
   });
 
   it("moved once it has begun: keeps the subscription it began on", async () => {
@@ -205,7 +211,9 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
   });
 
   it("changing every time it is resolved: tries a few times, then starts nothing", async () => {
-    const flip = (db: DatabaseSync) => db.prepare("UPDATE bots SET fast = 1 - fast").run();
+    // What the bot may do is never as it was sent.
+    const flip = (db: DatabaseSync) =>
+      db.prepare("UPDATE bots SET permissions = iif(permissions = 'full', 'ask', 'full')").run();
     const e = engine(Array.from({ length: RESOLVE_TRIES }, () => flip));
     expect(await e.turn()).toMatchObject({
       status: "failed",
@@ -215,9 +223,37 @@ describe("a turn of an agent that needs a chosen model, started as the bot chang
   });
 
   it("changing once while resolving, then settled: resolves again and runs on the settled values", async () => {
-    const e = engine([(db) => db.prepare("UPDATE bots SET fast = 1 WHERE id = 'oc'").run()]);
+    const e = engine([(db) => db.prepare("UPDATE bots SET permissions = 'ask'").run()]);
     expect(await e.turn()).toMatchObject({ status: "finished", subscriptionId: "A" });
-    expect(e.scripted.opened).toHaveLength(1);
+    expect(e.scripted.opened.map((each) => each.permissionMode)).toEqual(["ask"]);
+  });
+
+  it("#6726: answered where to go while its own sign-in was looked at: runs once, on what the answer said", async () => {
+    const looking = Promise.withResolvers<void>();
+    const looked = Promise.withResolvers<void>();
+    let known = false;
+    const e = engine([], {
+      isSignedIn: (id) => id === "B" || known || "unchecked",
+      async lookAt() {
+        looking.resolve();
+        await looked.promise;
+        known = true;
+      },
+    });
+    commit(e.record, "message.send", { taskId: e.taskId, text: "Hello" });
+    move("B", "two/selected", "B")(e.db);
+    await looking.promise;
+    const [turn] = e.record.snapshot(e.taskId).turns;
+    commit(e.record, "turn.hold", { turnId: turn!.id });
+    const answer = { messageId: turn!.messageId, subscriptionId: "B", worksOn: null };
+    expect(refusal(commit(e.record, "queued.send-with", answer))).toBeNull();
+    looked.resolve();
+    await e.worker.drain();
+    expect(e.record.snapshot(e.taskId).turns).toMatchObject([
+      { id: turn!.id, status: "finished", subscriptionId: "B" },
+    ]);
+    expect(e.scripted.opened.map((each) => each.model)).toEqual(["two/selected"]);
+    expect(e.scripted.started).toHaveLength(1);
   });
 
   it("#4320: a tool the bot asks about, set while resolving, is one its session is opened with", async () => {

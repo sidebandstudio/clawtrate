@@ -23,6 +23,7 @@ import {
 } from "@expo/ui/swift-ui";
 import {
   accessibilityElement,
+  accessibilityHint,
   accessibilityLabel,
   autocorrectionDisabled,
   background,
@@ -41,26 +42,34 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { AccessibilityInfo, Linking, Modal } from "react-native";
+import { AccessibilityInfo, Linking, Modal, Platform, Share } from "react-native";
 import { signInOf, useAgentSignIn, type Doing } from "../agent-sign-in.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
-import { machineName } from "../../../../packages/ui/src/format.ts";
+import { mayUpdateAgent } from "../../../../packages/ui/src/setup/agent-update.ts";
 import { helpAsk, HELP_ASK_WORDS } from "../../../../packages/ui/src/help-ask.ts";
 import { fixLabel, HELP_WORDS, OUTCOME_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import {
   DEVICE_LINE,
   FIRST_RUN_WORDS as W,
-  INSTALL_ENDS,
   installerNote,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
+import {
+  helpReport,
+  offersReport,
+  reportLink,
+  REPORT_WORDS as R,
+} from "../../../../packages/ui/src/help-report.ts";
+import { APP_VERSION } from "../host/index.ts";
+import { copyAndSay } from "../screens/SelectText.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
+import { AgentUpdate, helpProgram } from "./AgentUpdate.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { mainButton, SHEET_TURNS } from "./ui.tsx";
+import { mainButton, MultilineField, SHEET_TURNS } from "./ui.tsx";
 import { MoveSheet } from "./WhereItWorks.tsx";
 
 const MARKS: Record<
@@ -98,11 +107,9 @@ export function HelpSheet({
   const help = state.help ?? null;
   const busy = !help || help.status !== "ready";
   const bot = state.bots.find((each) => each.id === subject.botId);
-  /**
-   * What an install said of the person's PATH. Kept until the sheet closes, whatever the checks say
-   * next: one that finds the program ready has no repair to say it under.
-   */
-  const [pathChanged, setPathChanged] = useState<string | null>(null);
+  const [report, setReport] = useState<string | null>(null);
+  // Back keeps what the person wrote until Get help closes.
+  const edited = useRef<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const field = useNativeState("");
   const [typed, setTyped] = useState("");
@@ -118,7 +125,7 @@ export function HelpSheet({
   const [refused, setRefused] = useState<string | null>(null);
   const checkAgain = () => void send({ type: "helpCheck" }).catch(() => {});
   const signIn = useAgentSignIn(state, checkAgain);
-  const { doing, setDoing, said } = signIn;
+  const { doing } = signIn;
   // Checks as the sheet opens, and again once the connection comes or goes, or its checks are gone,
   // so what it says stays true of the connection there is (the Mac's GetHelp).
   const connected = state.connection.status === "connected";
@@ -151,26 +158,7 @@ export function HelpSheet({
       return onModel?.();
     }
     if (key === undefined) return;
-    const { agent } = signInOf(key);
-    const name = ENGINE_AGENT_NAMES[agent] ?? agent;
-    const refused = (failure: unknown) => said(key, refusalWords(failure, redactExcerpt));
-    if (fix === "install") {
-      setDoing({ key, step: "busy", words: W.installing(name) });
-      void send({ type: "installAgent", agent }).then((end) => {
-        if (end.result === "failed") {
-          const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
-          const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
-          said(key, why ? `${title} ${why}` : title);
-        } else setDoing(null);
-        if (end.pathChanged) {
-          const words = W.pathChanged(name);
-          setPathChanged(words);
-          AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-        }
-        if (end.result !== "failed") checkAgain();
-      }, refused);
-      return;
-    }
+    if (fix === "install") return signIn.install(key);
     signIn.start(key);
   };
   const sendCode = (held: Extract<Doing, { step: "paste" }>) => {
@@ -187,7 +175,10 @@ export function HelpSheet({
     (fix === "model" && onModel !== undefined)
       ? fix
       : undefined;
-  const fixable = (help?.checks ?? []).some((check) => offeredFix(check) !== undefined);
+  const program = helpProgram(state, subject.botId);
+  const fixable =
+    (program?.canUpdate && mayUpdateAgent(state.connection)) ||
+    (help?.checks ?? []).some((check) => offeredFix(check) !== undefined);
   const taker = onOpenTask ? helpAsk(state) : null;
   // The person's own message, in a new chat with the bot. Closed meanwhile, the chat waits in the
   // list.
@@ -292,21 +283,17 @@ export function HelpSheet({
       ? null
       : note(held.words, held.step === "said" ? "danger" : "text-muted");
   };
-  return (
-    <Modal
-      supportedOrientations={SHEET_TURNS}
-      visible
-      presentationStyle="pageSheet"
-      animationType={sheet}
-      allowSwipeDismissal
-      onRequestClose={close}
-    >
-      <ScreenFrame
-        testID="help-sheet"
-        top={false}
-        accessibilityViewIsModal
-        style={{ flex: 1, backgroundColor: c.bg }}
-      >
+  const content =
+    report !== null ? (
+      <ReportPage
+        initial={report}
+        back={(text) => {
+          if (text !== report) edited.current = text;
+          setReport(null);
+        }}
+      />
+    ) : (
+      <>
         <SheetHeader
           id="help"
           bodyID="help-body"
@@ -341,17 +328,25 @@ export function HelpSheet({
               modifiers={[listRowBackground(c["bg-bubble"])]}
             >
               {(help?.checks ?? []).map((check, index) => {
-                const mark = MARKS[check.outcome];
+                const here = program && check.id === "program";
+                const old = here && program.programNeeds;
+                const outcome = old
+                  ? program.updateWaits || program.updating
+                    ? "waiting"
+                    : "problem"
+                  : check.outcome;
+                const mark = MARKS[outcome];
+                const reason = old && check.outcome === "ok" ? null : check.reason;
                 const from = HELP_WORDS.from(check.source);
                 const { account } = check;
                 const held = doing !== null && doing.key === account ? doing : null;
                 const offered = offeredFix(check);
-                const installs =
+                const missing =
                   offered === "install" && account !== undefined
                     ? state.engineAgents?.find((each) => each.agent === signInOf(account).agent)
                     : undefined;
-                const before = installs && installerNote("Install", installs);
-                const spoken = [check.line, check.instead, check.reason, from].filter(Boolean);
+                const before = missing && installerNote("Install", missing);
+                const spoken = [check.line, check.instead, reason, from].filter(Boolean);
                 return (
                   // The engine checks each of its programs under one id.
                   <VStack key={`${check.id}:${index}`} alignment="leading" spacing={8}>
@@ -361,7 +356,7 @@ export function HelpSheet({
                       spacing={MARK_GAP}
                       modifiers={[
                         accessibilityElement("ignore"),
-                        accessibilityLabel(`${OUTCOME_WORDS[check.outcome]}: ${spoken.join(" ")}`),
+                        accessibilityLabel(`${OUTCOME_WORDS[outcome]}: ${spoken.join(" ")}`),
                       ]}
                     >
                       <Image
@@ -372,12 +367,23 @@ export function HelpSheet({
                       <VStack alignment="leading" spacing={2}>
                         <UIText modifiers={[foregroundStyle(c.text)]}>{check.line}</UIText>
                         {check.instead ? note(check.instead, "text") : null}
-                        <UIText modifiers={[font({ textStyle: "subheadline" }), muted]}>
-                          {check.reason}
-                        </UIText>
+                        {reason && (
+                          <UIText modifiers={[font({ textStyle: "subheadline" }), muted]}>
+                            {reason}
+                          </UIText>
+                        )}
                         <UIText modifiers={[font({ textStyle: "footnote" }), muted]}>{from}</UIText>
                       </VStack>
                     </HStack>
+                    {here && (
+                      <AgentUpdate
+                        key={program.agent}
+                        row={program}
+                        state={state}
+                        subject={subject}
+                        busy={busy}
+                      />
+                    )}
                     {offered ? (
                       <VStack
                         alignment="leading"
@@ -399,8 +405,8 @@ export function HelpSheet({
                   </VStack>
                 );
               })}
-              {pathChanged === null ? null : (
-                <UIText modifiers={[foregroundStyle(c.text)]}>{pathChanged}</UIText>
+              {signIn.pathChanged === null ? null : (
+                <UIText modifiers={[foregroundStyle(c.text)]}>{signIn.pathChanged}</UIText>
               )}
             </Section>
             {taker === null ? null : (
@@ -423,6 +429,29 @@ export function HelpSheet({
                 )}
               </Section>
             )}
+            {help && offersReport(help) ? (
+              <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
+                {bordered(
+                  "help-report",
+                  R.title,
+                  () => {
+                    setReport(
+                      edited.current ??
+                        helpReport(
+                          help,
+                          {
+                            version: APP_VERSION,
+                            engine: true,
+                            system: { name: "iOS", version: String(Platform.Version) },
+                          },
+                          state.connection.serverVersion,
+                        ),
+                    );
+                  },
+                  busy || asking,
+                )}
+              </Section>
+            ) : null}
           </List>
         </Host>
         {choosing && bot ? (
@@ -436,7 +465,110 @@ export function HelpSheet({
             }}
           />
         ) : null}
+      </>
+    );
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      presentationStyle="pageSheet"
+      animationType={sheet}
+      allowSwipeDismissal
+      onRequestClose={close}
+    >
+      <ScreenFrame
+        testID="help-sheet"
+        top={false}
+        accessibilityViewIsModal
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        {content}
       </ScreenFrame>
     </Modal>
+  );
+}
+
+function ReportPage({ initial, back }: { initial: string; back: (text: string) => void }) {
+  const { c, scheme } = useTheme();
+  const field = useNativeState(initial);
+  const [text, setText] = useState(initial);
+  const [status, setStatus] = useState("");
+  const link = reportLink(text);
+  const notice = link.paste ? `${R.notice} ${R.paste}` : R.notice;
+  const failed = (words: string) => {
+    setStatus(words);
+    AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+  };
+  const copy = async () => {
+    const copied = await copyAndSay(text, R.copied);
+    setStatus(copied ? R.copied : "Couldn't copy the report.");
+    return copied;
+  };
+  const github = async () => {
+    if (link.paste && !(await copy())) return;
+    await Linking.openURL(link.url).catch(() => failed("Couldn't open GitHub."));
+  };
+  const rows = [listRowBackground(c["bg-bubble"])];
+  const buttons = [buttonStyle("bordered"), tint(c.accent)];
+  const muted = [font({ textStyle: "subheadline" }), foregroundStyle(c["text-muted"])];
+  return (
+    <>
+      <SheetHeader
+        id="help-report"
+        bodyID="help-report-body"
+        title={R.title}
+        cancel={{ testID: "help-report-back", label: R.back, onPress: () => back(text) }}
+        action={{ testID: "help-report-copy", label: R.copy, onPress: () => void copy() }}
+      />
+      <Host testID="help-report-body" style={{ flex: 1 }} colorScheme={scheme}>
+        <List
+          modifiers={[
+            listStyle("insetGrouped"),
+            scrollContentBackground("hidden"),
+            background(c.bg),
+            tint(c.accent),
+          ]}
+        >
+          <Section modifiers={rows}>
+            <UIText modifiers={muted}>{R.edit}</UIText>
+            <MultilineField
+              testID="help-report-text"
+              min={9}
+              max={16}
+              text={field}
+              onTextChange={(value) => {
+                setText(value);
+                setStatus("");
+              }}
+              modifiers={[accessibilityLabel(R.field), autocorrectionDisabled()]}
+            />
+            {status ? <UIText modifiers={muted}>{status}</UIText> : null}
+          </Section>
+          <Section modifiers={rows}>
+            <Button
+              testID="help-report-share"
+              label="Share report…"
+              modifiers={buttons}
+              onPress={() => {
+                void Share.share({ message: text }).catch(() =>
+                  failed("Couldn't share the report."),
+                );
+              }}
+            />
+            <VStack alignment="leading" spacing={8}>
+              <UIText testID="help-report-notice" modifiers={muted}>
+                {notice}
+              </UIText>
+              <Button
+                testID="help-report-github"
+                label={R.github}
+                modifiers={[...buttons, accessibilityHint(notice)]}
+                onPress={() => void github()}
+              />
+            </VStack>
+          </Section>
+        </List>
+      </Host>
+    </>
   );
 }

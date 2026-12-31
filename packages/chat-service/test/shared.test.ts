@@ -132,6 +132,15 @@ describe("a shared channel", () => {
     expect(engine.deliveries.map(({ threadId }) => threadId)).toEqual(["1700.01", "1700.02", ""]);
   });
 
+  it("#5846: a press on a card whose answer waits no more says that in the card's place", async () => {
+    const engine = await world.engine({ got: () => "let-go" });
+    await inChannel(engine);
+    await world.post(press("link-1 card-1", "post"));
+    await world.host.settled();
+    const { body } = world.slack.of("respond").at(-1)!;
+    expect(body).toMatchObject({ text: LINES.letGo(), replace_original: true, attachments: [] });
+  });
+
   it("#4187: a press on a card settled in Clawtrate puts that in the card's place, and leaves an offer as it is", async () => {
     const engine = await world.engine({ got: () => "duplicate" });
     await inChannel(engine);

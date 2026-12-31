@@ -1,4 +1,4 @@
 - dialog "Clawtrate update":
   - group "Clawtrate update":
-    - status: Clawtrate 0.1.0 is available for Devbox Updating restarts Clawtrate on Devbox for about a minute.
+    - status: Clawtrate 0.1.0 is available for Devbox Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.
     - button "Update Clawtrate on Devbox"

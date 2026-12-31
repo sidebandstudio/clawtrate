@@ -23,13 +23,13 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
+import { askedAgain, KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
 import { atStart } from "../format.ts";
 import { CheckIcon } from "../icons.tsx";
-import { isTailscaleHost } from "../OtherComputer.tsx";
+import { isTailscaleHost, MakeNewKeyThere, OtherWays } from "../OtherComputer.tsx";
 import { PhoneQr, PhoneSheetHead, useExpired } from "../PhoneCodeSheet.tsx";
 import { scheduleWords } from "../routines/schedule.ts";
-import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { keyByHand, MACHINES_WORDS } from "../setup/machine-words.ts";
 import { problemLine } from "../ThisMacPhone.tsx";
 import type { OpenCode } from "./people-codes.ts";
 import {
@@ -87,7 +87,18 @@ const whyNot = (answer: Exclude<PersonChange, { kind: "done" }>, failed: string)
   answer.kind === "refused" ? answer.reason : failed;
 
 /** Why there is no code, with Make a new key where that is what it takes. */
-function CodeStop({ problem, here, onKey }: { problem: Problem; here: string; onKey: () => void }) {
+function CodeStop({
+  problem,
+  here,
+  main,
+  onKey,
+}: {
+  problem: Problem;
+  here: string;
+  /** The button that asks again: it has the keyboard once Make a new key goes. */
+  main: RefObject<HTMLElement | null>;
+  onKey: () => void;
+}) {
   const { info } = useBridge();
   const { connection, botHomes } = useClawtrateState();
   const [asking, setAsking] = useState(false);
@@ -95,20 +106,26 @@ function CodeStop({ problem, here, onKey }: { problem: Problem; here: string; on
   if (problem.kind === "failed") return <Stop>{W.codeFailed}</Stop>;
   if (problem.kind === "no-way-in") return <Stop>{MACHINES_WORDS.noPhone(here)}</Stop>;
   if (problem.kind !== "no-key") return <Stop>{problemLine(problem, here)}</Stop>;
-  // Only the app on the engine's own computer can make the key again.
-  if (!makesKeyHere(info, connection, botHomes))
+  const named = problem.why === "gone" ? atStart(here) : here;
+  const ownKey = makesKeyHere(info, connection, botHomes);
+  // Where no key is made from here: on a computer added with a setup code.
+  if (!ownKey && connection.machine?.kept?.current !== true)
     return (
-      <Stop>{KEY_WORDS.there[problem.why](problem.why === "gone" ? atStart(here) : here)}</Stop>
+      <>
+        <Stop>{KEY_WORDS.there[problem.why](named)}</Stop>
+        <OtherWays others={keyByHand(here)} />
+      </>
     );
+  const asks = { after: main, onMade: onKey, onClose: () => setAsking(false) };
   return (
     <>
-      <Stop>{keyLine(problem)}</Stop>
+      <Stop>{ownKey ? keyLine(problem) : KEY_WORDS.overSsh[problem.why](named)}</Stop>
       <button type="button" className="button pp-key" onClick={() => setAsking(true)}>
         {KEY_WORDS.make}
       </button>
       {asking &&
         createPortal(
-          <MakeNewKey here={here} onMade={onKey} onClose={() => setAsking(false)} />,
+          ownKey ? <MakeNewKey here={here} {...asks} /> : <MakeNewKeyThere name={here} {...asks} />,
           document.body,
         )}
     </>
@@ -369,6 +386,7 @@ export function InviteSheet({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const main = useRef<HTMLButtonElement>(null);
   /** Under its field, with the keyboard there. */
   const refuse = (why: { name?: string; own?: string }) => {
     setWrong(why);
@@ -395,7 +413,7 @@ export function InviteSheet({
     if (why === null) return;
     setBusy(false);
     if (why.kind === "refused" && ofName(why.reason)) return refuse({ name: why.reason });
-    setProblem(why);
+    setProblem(askedAgain(problem, why));
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -450,12 +468,15 @@ export function InviteSheet({
             </p>
           )}
         </div>
-        {problem && <CodeStop problem={problem} here={here} onKey={() => void make()} />}
+        {problem && (
+          <CodeStop problem={problem} here={here} main={main} onKey={() => void make()} />
+        )}
         <div className="b-actions pp-foot">
           <button
             type="submit"
             className="button"
             data-variant="primary"
+            ref={main}
             aria-disabled={busy || undefined}
           >
             {busy ? W.making : problem ? W.tryAgain : W.makeCode}
@@ -570,11 +591,13 @@ export function CodeSheet({
         : own
           ? W.ownDevice
           : W.deviceFor(name);
+  const main = useRef<HTMLButtonElement>(null);
   const newCode = (
     <button
       type="button"
       className="button"
       data-variant="primary"
+      ref={main}
       aria-disabled={making || undefined}
       onClick={() => {
         if (!making) onMake();
@@ -629,14 +652,17 @@ export function CodeSheet({
         )}
         {screen === "making" && (
           <>
-            {problem && !making ? (
-              <CodeStop problem={problem} here={here} onKey={onMake} />
+            {problem && !making && (
+              <CodeStop problem={problem} here={here} main={main} onKey={onMake} />
+            )}
+            {/* Asked again, the button stays and says so: the keyboard keeps its place. */}
+            {problem ? (
+              <div className="b-actions phone-sheet-foot">{newCode}</div>
             ) : (
               <p className="phone-sheet-line" role="status">
                 {W.making}
               </p>
             )}
-            {problem && !making && <div className="b-actions phone-sheet-foot">{newCode}</div>}
           </>
         )}
         {(screen === "expired" || screen === "elsewhere") && (
@@ -644,7 +670,9 @@ export function CodeSheet({
             <p className="phone-sheet-line" role="status">
               {screen === "expired" ? W.expired : `${W.notHere} ${W.until(until)}`}
             </p>
-            {problem && !making && <CodeStop problem={problem} here={here} onKey={onMake} />}
+            {problem && !making && (
+              <CodeStop problem={problem} here={here} main={main} onKey={onMake} />
+            )}
             <div className="b-actions phone-sheet-foot">{newCode}</div>
           </>
         )}

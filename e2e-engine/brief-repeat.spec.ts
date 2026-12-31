@@ -100,7 +100,11 @@ test("#3606: Undo of Turn on leaves a later edit in place on the engine", async 
     listedOn: state.connection.hello,
     ifChange: made.change,
   }));
-  expect(undo).toEqual({ status: "refused", error: "the routine has changed since." });
+  // Kept, and given back as it is now for the Undo to say it changed (#6427).
+  expect(undo).toMatchObject({
+    status: "conflict",
+    current: { id, name: "Weekdays", change: edit.change },
+  });
   const kept = await seedCommand<BotRoutines>(url(), () => ({ type: "readBotRoutines", botId }));
   expect(kept.routines).toMatchObject([{ id, name: "Weekdays", change: edit.change }]);
 });

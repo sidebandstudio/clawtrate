@@ -2,7 +2,7 @@
 
 import { type ChildProcessByStdio, spawn as nodeSpawn } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { stopThenKill } from "../name.ts";
+import { endTree, stopThenKill } from "../name.ts";
 import type { AgentTransport, ProgramExit } from "../transport.ts";
 import type { CodexLaunch } from "./launch.ts";
 
@@ -10,6 +10,12 @@ import type { CodexLaunch } from "./launch.ts";
 export interface CodexProcess {
   readonly transport: AgentTransport;
   stop(): void;
+  /**
+   * Lets it end by itself: its input closes once `done` settles, as a program that ends at that
+   * could leave what it is still ending. It has `LEAVE_MS` in all, to put its things away too; then
+   * it is ended with every program it started.
+   */
+  leave?(done?: Promise<unknown>): void;
   /** Each JSON line of its error output, for a launch that has it read (`CodexLaunch.traces`). */
   onTrace?(listener: (line: unknown) => void): void;
 }
@@ -22,6 +28,23 @@ export interface CodexProcess {
  */
 export const childEnded = (exit: ProgramExit): boolean =>
   exit.status !== "error" || (typeof exit.error === "object" && exit.error !== null);
+
+/**
+ * Resolves once `process` itself has ended, whenever that is. A failure only of its transport (a
+ * kill that failed) proves no end: then this never resolves, and the wait's bound decides.
+ */
+export function exitOf(process: CodexProcess): Promise<true> {
+  return new Promise((resolve) => {
+    let heard = false;
+    const off = process.transport.onExit((exit) => {
+      if (!childEnded(exit)) return;
+      heard = true;
+      resolve(true);
+    });
+    // Heard at once (it had already ended): nothing more to hear.
+    if (heard) off();
+  });
+}
 
 /**
  * The longest line read from the program, in characters; past it, the program is ended. A line is
@@ -40,6 +63,9 @@ const MAX_TRACE_CHARS = 64 * 1024;
  * the pipe open, which may never close it, keeps it open longer.
  */
 export const OUTPUT_CLOSE_WAIT_MS = 2_000;
+
+/** How long a program that is let go has to end by itself (`CodexProcess.leave`). */
+export const LEAVE_MS = 2_000;
 
 export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSpawn): CodexProcess {
   const child = spawn(launch.command, [...launch.args], {
@@ -171,6 +197,14 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
         if (exited) guarded(() => listener(exited!));
         return () => exitListeners.delete(listener);
       },
+    },
+    leave(done = Promise.resolve()) {
+      if (exited || stopped) return;
+      if (ended) return reportEnd();
+      stopped = true;
+      setTimeout(() => endTree(child), LEAVE_MS).unref();
+      const closeInput = () => void child.stdin.end();
+      done.then(closeInput, closeInput);
     },
     stop() {
       if (exited || stopped) return;

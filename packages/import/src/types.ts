@@ -3,8 +3,10 @@ export type Skipped = {
   what: string;
   where: string;
   why: string;
+  /** The reader stopped here and counted the remaining messages for the next import. */
+  interrupted?: true;
   /** Set on what the summary counts: under which reason, how many, and for which bot. */
-  left?: LeftReason;
+  left?: LeftReason | GoneReason;
   count?: number;
   bot?: string;
 };
@@ -18,6 +20,8 @@ export type LeftReason =
    * way in a way reading again would not mend: such a chat comes with what was read.
    */
   | "unreadableChats"
+  /** Entries within a readable chat that could not be decoded. */
+  | "unreadableEvents"
   /** Chat stores, a bot's database or chat list, that could not be opened. */
   | "unreadableStores"
   /**
@@ -29,6 +33,8 @@ export type LeftReason =
   | "scheduleKinds"
   /** Workspace files that are links, symbolic or hard. */
   | "linkedFiles"
+  /** Ordinary files and folders in an OpenClaw workspace that don't come over, hidden ones aside. */
+  | "filesBeside"
   /**
    * Not read this time: messages archived or removed between the reader's two passes over a
    * chat, or written while it read the chat. The next import reads the chat again and brings them.
@@ -40,7 +46,15 @@ export type LeftReason =
    * Files not found: a bot's workspace that is missing or can't be read. Counted for every bot read,
    * one that doesn't come over included.
    */
-  | "workspacesNotFound";
+  | "workspacesNotFound"
+  /** Instruction and memory files that are there and can't be opened. The next import looks again. */
+  | "filesUnreadable";
+
+/**
+ * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
+ * its place by now, or it is gone. The next import looks again.
+ */
+export type GoneReason = "filesChanged" | "filesVanished" | "skillsUnreadable";
 
 export type OpenClawBotSummary = {
   id: string;
@@ -78,6 +92,8 @@ export type OpenClawHomeCandidate = {
   dir: string;
   /** `state-dir` is the folder `OPENCLAW_STATE_DIR` names. */
   from: "state-dir" | "default" | "profile" | "legacy";
+  /** The other paths that gave this folder. */
+  names?: string[];
 };
 
 export type OpenClawPicture =
@@ -89,6 +105,8 @@ export type OpenClawPicture =
 export type OpenClawFile = {
   name: string;
   path: string;
+  /** Which file was read (`entryId`): one put in its place since is another. */
+  id: string;
   size: number;
   sha256: string;
   /** Hash of the copy the engine would keep, when a gateway guide was left out. */
@@ -101,6 +119,8 @@ export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "
 export type OpenClawSkill = {
   name: string;
   dir: string;
+  /** Which folder was read (`entryId`): one put in its place since is another. */
+  id: string;
   from: OpenClawSkillSource;
   description?: string;
   /** Turned off in the source's settings (Hermes's `skills.disabled`). */
@@ -129,6 +149,8 @@ export type OpenClawToolCall = { id: string; name: string; arguments: unknown };
 
 export type OpenClawMessage = {
   source: SourceId;
+  /** The event within this session, even if the transcript moves from a file to the database. */
+  eventId?: string;
   role: "user" | "assistant" | "toolResult";
   /** Milliseconds since the epoch. */
   at: number;
@@ -190,12 +212,18 @@ export type OpenClawBot = {
    * `default`). None when they name none.
    */
   model?: string;
+  /** Kinds of limits only, for the preview. */
+  limits?: string[];
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
 };
 
+/** One warning for the whole home, independent of which bots the person chooses. */
+export type RoutineWarning = "unchecked" | { withoutBot: number };
+
 export type OpenClawHome = {
+  routineWarning?: RoutineWarning;
   dir: string;
   id: string;
   /** The OpenClaw version that last wrote `openclaw.json`. */
@@ -214,6 +242,8 @@ export type HermesHomeCandidate = {
   dir: string;
   /** `hermes-home` is the folder `HERMES_HOME` names; `local-app-data` is Windows's `%LOCALAPPDATA%\hermes`. */
   from: "hermes-home" | "default" | "local-app-data";
+  /** The other paths that gave this folder. */
+  names?: string[];
   /** The profile `HERMES_HOME` names: Hermes runs it whatever `active_profile` says. */
   profile?: string;
 };

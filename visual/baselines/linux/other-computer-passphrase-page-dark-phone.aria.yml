@@ -1,0 +1,12 @@
+- status
+- region "studio Your bots":
+  - button "Back to Computers": Computers
+  - heading "studio Your bots" [level=3]
+  - status: Your SSH key for studio is locked It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.
+  - button "Connect with a code"
+  - button "Check again"
+  - group: Other ways
+  - button "Details"
+  - button "Remove Clawtrate from studio…"
+  - status
+- status

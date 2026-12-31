@@ -10,7 +10,7 @@ import { test, type Page } from "@playwright/test";
 import { MAX_DOCX_NESTING } from "../packages/core/src/index.ts";
 import { DOCX_WORDS } from "../packages/ui/src/work/docx/words.ts";
 import { docxFiles, para, run, zip } from "../packages/ui/test/docx-fixtures.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -150,6 +150,33 @@ const outerOf = (page: Page) =>
   );
 
 for (const size of [WIDE, PHONE]) {
+  test.describe(`Word table with tracked changes at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1517: deleting the Crew column leaves each trail beside its day", async ({ page }) => {
+      const rows = [HEAD, ...BEFORE].map(([trail, crew, day], id) => {
+        const deleted = `<w:tcPr><w:cellDel w:id="${id}" w:author="Editor"/></w:tcPr>`;
+        const middle = `<w:tc>${deleted}${para(run(crew!))}</w:tc>`;
+        return `<w:tr>${cell(trail!)}${middle}${cell(day!)}</w:tr>`;
+      });
+      const body = para(run("Spring crew rota"), "Heading1") + `<w:tbl>${rows.join("")}</w:tbl>`;
+      await show(page, zip(docxFiles({ body })));
+      expect(await rowsOf(page)).toEqual([
+        ["Trail", "Day"],
+        ["Ridge loop", "Monday"],
+        ["Fern gully", "Tuesday"],
+        ["Lake path", "Wednesday"],
+      ]);
+      await expect(reader(page).getByTestId("docx-left")).toHaveText(
+        "Tracked changes are shown as accepted.",
+      );
+      await settle(page);
+      await expect(reader(page).getByRole("region", { name: NAME })).toHaveScreenshot(
+        `word-deleted-column-dark-${size.name}.png`,
+      );
+    });
+  });
+
   test.describe(`word table wrapped past the nesting ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 

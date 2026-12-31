@@ -3,6 +3,7 @@
 // The card is the engine's own request (`AgentRequest.stopAsking`), which no agent's program can
 // make, and it stands for the setting as it was when the bot asked: any change to it closes the
 // card in that change's own commit. The press, the setting and the line in the chat are one commit.
+import { settingRefusal } from "../setting-refusal.ts";
 import type { AgentRequest } from "../types.ts";
 import type { Command, Decision, NewEvent, Payload, StateView, Turn } from "../types.ts";
 import type { TaskLine } from "../wire/frames.ts";
@@ -14,8 +15,7 @@ const KEEP_ASKING = "decline";
 
 /** What the bot's refused call is told where only the switch turns it off. */
 const USE_THE_SWITCH =
-  "You can't ask for this here. Only the person can turn Ask before changes off, with its switch " +
-  "in your settings. Tell them where it is. Nothing was changed.";
+  "This run can't ask to turn off Ask before changes. Only the person can turn it off. Nothing was changed.";
 
 /** Every word of the engine's for this: the card's, the line's and what the bot is told. */
 export const STOP_ASKING_WORDS = {
@@ -71,13 +71,17 @@ export function goesOn(state: StateView, turn: Turn | undefined): turn is Turn {
 }
 
 /** Why the turn's bot can't put this card up now; undefined when it can. */
-export function stopAskingRefusal(state: StateView, turn: Turn): string | undefined {
-  if (!goesOn(state, turn)) return STOP_ASKING_WORDS.stopped;
+export function stopAskingRefusal(
+  state: StateView,
+  turn: Turn,
+): { refused: string; refusedDetail?: Payload } | undefined {
+  if (!goesOn(state, turn)) return { refused: STOP_ASKING_WORDS.stopped };
   const botId = state.task(turn.taskId)!.botId;
-  if (state.bot(botId)?.permissions !== "ask") return STOP_ASKING_WORDS.changed(false);
-  if (!personWroteTurn(state, turn)) return STOP_ASKING_WORDS.useTheSwitch;
-  if (state.stopAskingCard(botId) !== undefined) return STOP_ASKING_WORDS.waiting;
-  if (state.stopAskingRefused(turn.taskId)) return STOP_ASKING_WORDS.saidNo;
+  if (state.bot(botId)?.permissions !== "ask") return { refused: STOP_ASKING_WORDS.changed(false) };
+  if (!personWroteTurn(state, turn))
+    return settingRefusal(STOP_ASKING_WORDS.useTheSwitch, { part: "ask-first" });
+  if (state.stopAskingCard(botId) !== undefined) return { refused: STOP_ASKING_WORDS.waiting };
+  if (state.stopAskingRefused(turn.taskId)) return { refused: STOP_ASKING_WORDS.saidNo };
   return undefined;
 }
 

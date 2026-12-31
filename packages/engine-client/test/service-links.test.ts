@@ -29,7 +29,7 @@ async function linking({
 }: { rewrite?: Change; reshape?: Change; both?: boolean } = {}) {
   const service = await chatService();
   const e = await engine([], {
-    chat: { origin: service.origin, ...(both && { discordKey: discord().key }) },
+    chat: { origin: service.origin, work: true, ...(both && { discordKey: discord().key }) },
     agent: { capabilities: { answersOnly: true } },
   });
   const opened: ServicePage[] = [];
@@ -194,6 +194,16 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     service.mention(`${service.signedIn.at(-1)}.r2`, CHANNEL);
     await confirm(CHANNEL.placeId, bea);
     expect(links().links.map(({ offers }) => offers)).toEqual([undefined, undefined]);
+  });
+
+  it("#7817: with more than 32 bots that can't be linked, every one of them is said", async () => {
+    const cannotLink = Array.from({ length: 33 }, (_, at) => ({ botId: `bot-${at}`, why: "kiro" }));
+    const { links } = await linking({
+      reshape: ({ serviceLinks }) => {
+        if (serviceLinks) Object.assign(serviceLinks, { cannotLink });
+      },
+    });
+    expect(links().cannotLink).toEqual(cannotLink);
   });
 
   it("#4187: a page says whether its linking still waits for the browser, went on, or is over", async () => {
@@ -411,6 +421,24 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       expect(made).toMatchObject({ botId: bea, direct: false });
     },
   );
+
+  it("#5859: says that the engine is too old for the channel service, until that takes it again", async () => {
+    const { ada, confirm, e, links, me, service, start } = await linking();
+    const { finish } = await start();
+    await finish("good");
+    await confirm(DIRECT.placeId, ada);
+    expect(links()).not.toHaveProperty("outdated");
+    service.protocol += 1;
+    service.cut();
+    await until(me.client, () => !links().reachable);
+    e.clock.advance(2_000);
+    await until(me.client, () => links().outdated === true);
+    expect(links().reachable).toBe(false);
+    service.protocol -= 1;
+    await me.apply({ type: "retryServiceLinks", stamp: stampOf(me) });
+    await until(me.client, () => links().reachable);
+    expect(links()).not.toHaveProperty("outdated");
+  });
 
   it("#4726: Delete bot… says a link ends for the bot that has it, and not for another", async () => {
     const { ada, bea, confirm, me, start } = await linking();

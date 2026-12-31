@@ -1,13 +1,27 @@
 // The Files tab on the engine: the files a bot changed in a task and its own folder, listed and
 // read through the session, against a real engine in this process.
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING, type ClawtrateState, type FileRead } from "@clawtrate/core";
-import { FILE_GONE, FILE_NOT_ALLOWED } from "@clawtrate/engine/wire";
+import {
+  FILE_GONE,
+  FILE_NOT_ALLOWED,
+  FILE_UNREADABLE,
+  MAX_SENT_FILE_BYTES,
+} from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
-import { createEngineSession } from "../src/index.ts";
-import { bot, engine, peer, until, type Peer } from "./engine.ts";
+import { EngineRefusal } from "../src/requests.ts";
+import { createEngineSession, workFileForSave } from "../src/index.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const SAY: ScriptStep = { type: "say", pieces: ["Done."] };
 
@@ -54,6 +68,71 @@ const workspaceReads = (me: Peer) =>
   me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.workspace");
 
 describe("the files a bot changed in a task, on the engine", () => {
+  it("#2111: counts unchecked files across pages independently of files that did not fit", async () => {
+    const { me, botId, write } = await botWith([
+      [changed("w1", [{ path: "plan.md", kind: "changed" }]), SAY],
+    ]);
+    write("plan.md", "Plan");
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Write." });
+    await atRev(me, botId, key, 1);
+    const read = me.client.read.bind(me.client);
+    const page = (await read("task.files", { taskId: key })) as {
+      files: unknown[];
+      next: number | null;
+      complete: boolean;
+    };
+    // An older engine leaves the count out.
+    const { files, next, complete } = page;
+    me.client.read = async (kind, payload) =>
+      kind === "task.files" ? { files, next, complete } : read(kind, payload);
+    const original = await me.apply({ type: "listTaskFiles", key });
+    expect(original.files).toMatchObject([{ path: "plan.md" }]);
+    expect(original).not.toHaveProperty("unchecked");
+    const pages = [
+      { files: [], next: 2, complete: false, unchecked: 2 },
+      { files, next, complete, unchecked: 1 },
+    ];
+    const cursors: unknown[] = [];
+    me.client.read = async (kind, payload) => {
+      if (kind === "task.files.file") throw new EngineRefusal(FILE_UNREADABLE);
+      if (kind !== "task.files") return read(kind, payload);
+      cursors.push(payload.after);
+      return pages.shift();
+    };
+    const list = await me.apply({ type: "listTaskFiles", key });
+    expect(cursors).toEqual([null, 2]);
+    expect(list).toMatchObject({
+      files: original.files,
+      unchecked: 3,
+      incomplete: true,
+      omitted: 0,
+    });
+    expect(await me.apply({ type: "readTaskFile", key, path: "held.md" })).toEqual({
+      status: "failed",
+      message: FILE_UNREADABLE,
+      retryable: true,
+    });
+  });
+
+  it("#2111: a temporary read failure from an older engine keeps its message and allows another try", async () => {
+    const { me, botId, write } = await botWith([]);
+    write("plan.md", "Plan");
+    const read = me.client.read.bind(me.client);
+    me.client.read = async (kind, payload) => {
+      if (kind !== "bot.workspace.file") return read(kind, payload);
+      me.client.read = read;
+      throw new EngineRefusal(FILE_UNREADABLE);
+    };
+    const preview = () =>
+      me.apply({ type: "readWorkspaceFile", botId, path: "plan.md", size: null, key: null });
+    expect(await preview()).toEqual({
+      status: "failed",
+      message: FILE_UNREADABLE,
+      retryable: true,
+    });
+    expect(text(await preview())).toBe("Plan");
+  });
+
   it("lists each by its name, reads its bytes, and lists again when the list moves", async () => {
     const { me, botId, write } = await botWith([
       [
@@ -98,8 +177,9 @@ describe("the files a bot changed in a task, on the engine", () => {
     expect(again.files).toHaveLength(3);
   });
 
-  it("shows a name with a control character cleaned, and reads it by its path", async () => {
-    const odd = "bell\u0007notes.txt";
+  it("F-152: cleans an unseen character in the name and reads the exact path", async () => {
+    // Windows refuses a bell in a file name. A format character gets the same replacement.
+    const odd = process.platform === "win32" ? "bell\u200enotes.txt" : "bell\u0007notes.txt";
     const { me, botId, write } = await botWith([
       [changed("w1", [{ path: odd, kind: "made" }]), SAY],
     ]);
@@ -224,6 +304,148 @@ describe("the bot's own folder, on the engine", () => {
       status: "failed",
       message: "The file changed while it was read. Try again.",
     });
+  });
+
+  /** A table past what the reader shows, its last line naming this version of it. */
+  const table = (version: string) => `${"1,2,3,4\n".repeat(700_000)}last,${version}\n`;
+  const all = async (save: Awaited<ReturnType<typeof workFileForSave>>) => {
+    const got: Uint8Array[] = [];
+    for await (const piece of save.pieces()) got.push(piece);
+    return Buffer.concat(got).toString();
+  };
+
+  it.each(["preview", "save"])(
+    "#7321: %s stops when a replacement has the same size and modification time",
+    async (how) => {
+      const started = await engine([]);
+      let target = "";
+      let pieces = 0;
+      const me = await peer(started.address, {
+        rewrite(frame) {
+          if (frame.kind !== "bot.workspace.file") return;
+          // Save asks for one byte before streaming the first full piece.
+          if (++pieces === (how === "save" ? 3 : 2)) renameSync(target + ".next", target);
+        },
+      });
+      const botId = await bot(me);
+      const path = "draft.txt";
+      target = join(started.home, "bots", botId, path);
+      for (const name of [target, target + ".next"]) {
+        writeFileSync(name, Buffer.alloc(600_000, name === target ? 65 : 66));
+        utimesSync(name, 1700000000, 1700000000);
+      }
+      const message = "The file changed while it was read. Try again.";
+      if (how === "save") {
+        const save = await workFileForSave(me.client, stamp(me.client), {
+          kind: "workspace",
+          botId,
+          path,
+        });
+        await expect(all(save)).rejects.toThrow(message);
+      } else {
+        const read = await me.apply({
+          type: "readWorkspaceFile",
+          botId,
+          path,
+          size: null,
+          key: null,
+        });
+        expect(read).toMatchObject({ status: "failed", message });
+      }
+    },
+  );
+
+  it("#7321: preview and Save still read every piece from an older engine", async () => {
+    const started = await engine([]);
+    const me = await peer(started.address);
+    // A large answer arrives in parts. Omit the version after the client has joined them,
+    // both for the one-byte probe before Save and for every full piece.
+    const original = me.client.read.bind(me.client);
+    me.client.read = async (kind, payload) => {
+      const value = await original(kind, payload);
+      if (kind === "bot.workspace.file") delete (value as { version?: string }).version;
+      return value;
+    };
+    const botId = await bot(me);
+    const path = "draft.txt";
+    const contents = "a".repeat(600_000);
+    writeFileSync(join(started.home, "bots", botId, path), contents);
+    const read = await me.apply({ type: "readWorkspaceFile", botId, path, size: null, key: null });
+    expect(read).toMatchObject({ status: "content", bytes: contents.length });
+    const save = await workFileForSave(me.client, stamp(me.client), {
+      kind: "workspace",
+      botId,
+      path,
+    });
+    expect(await all(save)).toBe(contents);
+  });
+
+  it("#6742: a file too large to show saves whole, as it is now, from the workspace and from the task", async () => {
+    const { me, botId, write } = await botWith([
+      [changed("w1", [{ path: "out/counts.csv", kind: "made" }]), SAY],
+    ]);
+    write("out/counts.csv", table("first"));
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Count." });
+    await atRev(me, botId, key, 1);
+    const path = "out/counts.csv";
+    const size = table("first").length;
+    for (const read of [
+      await me.apply({ type: "readTaskFile", key, path }),
+      await me.apply({ type: "readWorkspaceFile", botId, path, size: null, key: null }),
+    ])
+      expect(read).toMatchObject({
+        status: "cannot-show",
+        limit: { code: "text-too-large", size, savable: true },
+      });
+    const places = [
+      { kind: "task", key, path },
+      { kind: "workspace", botId, path },
+    ] as const;
+    for (const version of ["first", "a later one"]) {
+      write(path, table(version));
+      for (const place of places) {
+        const save = await workFileForSave(me.client, stamp(me.client), place);
+        expect(save).toMatchObject({ name: "counts.csv", size: table(version).length });
+        expect((await all(save)) === table(version), version).toBe(true);
+      }
+    }
+  });
+
+  it("#6742: a file that changes or goes while it is saved ends the save, and never another engine's", async () => {
+    const { me, botId, home, write } = await botWith([]);
+    write("counts.csv", table("first"));
+    const place = { kind: "workspace", botId, path: "counts.csv" } as const;
+    const save = () => workFileForSave(me.client, stamp(me.client), place);
+    const changing = await save();
+    write("counts.csv", table("longer than it was"));
+    await expect(all(changing)).rejects.toThrow("The file changed while it was read. Try again.");
+    await expect(
+      workFileForSave(me.client, { ...stamp(me.client), gatewayId: "another" }, place),
+    ).rejects.toThrow();
+    await expect(
+      workFileForSave(me.client, stamp(me.client), { ...place, path: "../bot.json" }),
+    ).rejects.toThrow();
+    const gone = await save();
+    rmSync(join(home, "bots", botId, "counts.csv"));
+    await expect(all(gone)).rejects.toThrow(FILE_GONE);
+  });
+
+  it("#6742: a file past what the engine reads says it can't be saved here either", async () => {
+    const { me, botId, home, write } = await botWith([]);
+    write("huge.csv", "");
+    truncateSync(join(home, "bots", botId, "huge.csv"), MAX_SENT_FILE_BYTES + 1);
+    const read = await me.apply({
+      type: "readWorkspaceFile",
+      botId,
+      path: "huge.csv",
+      size: null,
+      key: null,
+    });
+    if (read.status !== "cannot-show") throw new Error(read.status);
+    expect(read.limit).not.toHaveProperty("savable");
+    await expect(
+      workFileForSave(me.client, stamp(me.client), { kind: "workspace", botId, path: "huge.csv" }),
+    ).rejects.toThrow("huge.csv is too large. Files can be up to 32 MB.");
   });
 
   it("never reads a page drawn on an earlier connection on this one", async () => {

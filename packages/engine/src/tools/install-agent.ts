@@ -115,11 +115,10 @@ export const installAgent = defineTool({
         : String(events[0]!.payload.text);
     };
     const signIn = () => agentRow(programs, agent)?.state;
-    /** Why it failed, by what the look after it could tell. */
-    const why = (reason: keyof typeof failed) => {
+    /** Whether it ended well and the look after it couldn't tell whether the program is there. */
+    const unchecked = () => {
       const seen = agentRow(programs, agent);
-      const looked = seen?.state === "not-found" && seen.checkFailed === undefined;
-      return reason === "still-not-found" && !looked ? "unchecked" : reason;
+      return seen?.state === "unchecked" && seen.checkFailed !== "could-not-look";
     };
     // Watched before it begins, so no Stop falls between.
     const stop = new AbortController();
@@ -148,19 +147,18 @@ export const installAgent = defineTool({
         .then((ended) => {
           const { pathChanged } = ended;
           const more = pathChanged && { pathChanged };
-          if (ended.result === "installed") say({ signIn: signIn(), ...more });
-          else if (ended.result === "failed") say({ failed: why(ended.reason), ...more });
+          if (ended.result === "installed")
+            say({ ...(unchecked() ? { failed: "unchecked" } : { signIn: signIn() }), ...more });
+          else if (ended.result === "failed") say({ failed: ended.reason, ...more });
         })
         .catch(() => undefined);
       return refuse(INSTALL_TOOL_WORDS.leftGoing(program));
     }
     if (answer.result === "already") return already();
     const { pathChanged } = answer;
-    if (answer.result === "failed")
-      return refuse(
-        failed[why(answer.reason)](program) +
-          (pathChanged ? INSTALL_WORDS.pathChanged(program) : ""),
-      );
+    const more = pathChanged ? INSTALL_WORDS.pathChanged(program) : "";
+    if (answer.result === "failed") return refuse(failed[answer.reason](program) + more);
+    if (unchecked()) return refuse(failed.unchecked(program) + more);
     const said = say({ signIn: signIn(), ...(pathChanged && { pathChanged }) });
     context.checks?.repaired(context, (bot) => bot.agent === agent);
     return `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;

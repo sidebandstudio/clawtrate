@@ -1,6 +1,7 @@
 // How a routine's last run ended, as a real engine's chats say it: by when the run ended, whatever
 // lines the chat got before or since.
 import type { ScriptStep } from "@clawtrate/agents";
+import { badgeCount, routinesEnded } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, stamp, until } from "./engine.ts";
 
@@ -43,6 +44,40 @@ async function routine(turns: ScriptStep[][]) {
 }
 
 describe("#5276: how a routine's last run ended", () => {
+  it.each([false, true])(
+    "#8447: a routine that fails before replying is unread and in the morning summary unless its chat is open (open: %s)",
+    async (open) => {
+      const { me, paused, chat, ended } = await routine([[{ type: "pause", ms: 1 }, FAILS]]);
+      await ended("running");
+      const { key } = chat();
+      if (open) {
+        await me.apply({ type: "openSession", key });
+        await until(me.client, (state) => state.transcripts[key]?.runs[0]);
+      }
+      paused.resolve();
+      await until(me.client, (state) => state.routines.routines[0]?.lastStatus === "error");
+      expect(chat().unread).toBe(!open);
+      expect(badgeCount(me.client.state.tasksByBot, {}, null)).toBe(open ? 0 : 1);
+      const summary = routinesEnded(me.client.state, [{ from: T0, to: T0 + HOUR }]);
+      expect(summary.map(({ notice }) => notice.event)).toEqual(open ? [] : ["failed"]);
+    },
+  );
+
+  it("#8447: a read from before a routine failed leaves the failure in the morning summary", async () => {
+    const { me, paused, chat, ended } = await routine([[{ type: "pause", ms: 1 }, FAILS]]);
+    await ended("running");
+    const { key, readThrough } = chat();
+    paused.resolve();
+    await until(me.client, (state) => state.routines.routines[0]?.lastStatus === "error");
+    const read = { type: "markTask", key, unread: false, opened: true } as const;
+    await me.apply({ ...read, readThrough: readThrough! });
+    expect(chat().unread).toBe(true);
+    const summary = routinesEnded(me.client.state, [{ from: T0, to: T0 + HOUR }]);
+    expect(summary.map(({ notice }) => notice.event)).toEqual(["failed"]);
+    await me.apply(read);
+    expect(chat().unread).toBe(false);
+  });
+
   it("#5276: a skipped run's line in the last run's chat changes nothing of it", async () => {
     const resetsAt = new Date(T0 + 99 * HOUR).toISOString();
     const usedUp = { kind: "usage_limit" as const, message: "Used up.", resetsAt };
@@ -87,12 +122,22 @@ describe("#5276: how a routine's last run ended", () => {
   });
 
   it("#5276: a program's own notice as the last line hides no failure", async () => {
-    const { id, chat, ended } = await routine([
-      [SAYS, { type: "notice", notice: { kind: "warning", text: "Slow today." } }, FAILS],
+    const notice: ScriptStep = {
+      type: "notice",
+      notice: { kind: "warning", text: "Slow today." },
+    };
+    const { id, clock, paused, chat, said, ended } = await routine([
+      [SAYS, { type: "pause", ms: 1 }, notice, FAILS],
     ]);
+    await said("Checked.");
+    clock.advance(60_000);
+    paused.resolve();
     await ended("failed");
-    // What the program said stands last, and it is nobody's in the list.
-    expect(chat().preview).toContain("Slow today.");
-    expect(chat().routineRun).toEqual({ id, endedAt: T0, failed: true });
+    // What the program said stands last, by its time, and it is nobody's in the list.
+    expect(chat()).toMatchObject({
+      updatedAt: T0 + 60_000,
+      preview: "Checked.",
+      routineRun: { id, endedAt: T0 + 60_000, failed: true },
+    });
   });
 });

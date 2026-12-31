@@ -7,7 +7,7 @@ import { initialState, MAX_MACHINE_MODELS, NO_FAST_MODE } from "@clawtrate/core"
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { WORK_MACHINE_COMMANDS } from "../src/commands/work-machines.ts";
-import { EngineRefusal } from "../src/index.ts";
+import { EngineRefusal, RETRY_FIRST_MS } from "../src/index.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import { createModelsThere } from "../src/machine-models.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -130,6 +130,144 @@ describe("#4240: the models of a computer that runs bots", () => {
     say();
     return socket;
   }
+
+  it("#6247: Duplicate keeps the source computer, including on a retry, or makes nothing if the source moved", async () => {
+    const { address } = await engine([], {
+      remoteTurns: true,
+      look: async () => ({ found: true, signedIn: true }),
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    await linked(me, address, { models: [] });
+    const machine = await until(me.client, (state) =>
+      state.workMachines?.find((each) => each.agents?.length),
+    );
+    await me.client.command("bot.relocate", { botId, worksOn: machine.id, subscription: "codex" });
+    await until(me.client, (state) => state.bots[0]?.worksOn === machine.id);
+    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const { createdAt, botSequence } = me.client.bot(botId)!;
+    const source = {
+      gatewayId: me.client.state.connection.gatewayId,
+      createdAt,
+      botSequence: botSequence!,
+    };
+
+    const press = {
+      type: "duplicateBot" as const,
+      botId,
+      stamp,
+      name: "Ada copy",
+      copy: [],
+      job: "",
+      worksOn: machine.id,
+      commandId: "first-copy",
+      source,
+    };
+    const made = await me.apply(press);
+    expect(made.kind).toBe("made");
+    if (made.kind !== "made") throw new Error(JSON.stringify(made));
+    expect(me.client.bot(made.plan.botId)?.worksOn).toBe(machine.id);
+    expect(machine.canDuplicate).toBe(true);
+    const once = vi.spyOn(me.client, "commandOnce");
+    const { commandId: _id, ...noId } = press;
+    expect(await me.apply({ ...noId, name: "Twin" })).toMatchObject({ kind: "made" });
+    expect(once).toHaveBeenCalledWith(
+      "bot.duplicate",
+      expect.objectContaining({ copySource: source }),
+      expect.any(String),
+      expect.anything(),
+    );
+    once.mockClear();
+    const { source: _created, ...unguarded } = press;
+    expect(await me.apply(unguarded)).toMatchObject({ kind: "not-sent", why: "unsent" });
+    const { worksOn: _machine, ...local } = press;
+    expect(await me.apply(local)).toMatchObject({ kind: "not-sent", why: "unsent" });
+    expect(
+      await me.apply({
+        ...press,
+        commandId: "stale",
+        name: "Late",
+        source: { ...source, createdAt: createdAt - 1 },
+      }),
+    ).toMatchObject({ kind: "not-sent" });
+    expect(once).not.toHaveBeenCalled();
+    await me.client.command("bot.relocate", { botId, worksOn: null, subscription: "codex" });
+    await until(me.client, () => !me.client.bot(botId)?.worksOn);
+    expect(await me.apply(press)).toMatchObject({ kind: "made", plan: { botId: made.plan.botId } });
+    expect(
+      await me.apply({ ...press, name: "Another copy", commandId: "second-copy" }),
+    ).toMatchObject({ kind: "not-sent" });
+    expect(me.client.state.bots).toHaveLength(3);
+  });
+
+  it("#6247: a reconnect never carries permission to duplicate to an older engine", async () => {
+    const { address } = await engine([], { remoteTurns: true });
+    const me = await peer(address);
+    const botId = await bot(me);
+    await linked(me, address, { models: [] });
+    const machine = await until(me.client, (state) =>
+      state.workMachines?.find((each) => each.canDuplicate),
+    );
+    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const { createdAt, botSequence } = me.client.bot(botId)!;
+    const source = {
+      gatewayId: me.client.state.connection.gatewayId,
+      createdAt,
+      botSequence: botSequence!,
+    };
+    const copy = {
+      type: "duplicateBot" as const,
+      botId,
+      stamp,
+      name: "Ada copy",
+      copy: [],
+      job: "",
+      worksOn: machine.id,
+      source,
+    };
+    // The second engine has welcomed this app but has yet to say what it supports.
+    me.hold.when = (frame) => frame.t === "shell";
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (state) => state.connection.status !== "connected");
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    const waiting = me.sockets.at(-1)!.sent;
+    const result = await me.apply({
+      ...copy,
+      commandId: "retry",
+      stamp: { ...stamp, connectedAt: me.client.state.connection.connectedAt },
+    });
+    expect(waiting.filter((frame) => frame.kind === "bot.duplicate")).toEqual([]);
+    expect(result).toMatchObject({ kind: "not-sent" });
+  });
+
+  it("#6247: an engine that no longer understands the computer never gets a remote retry", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { stamp } = await me.apply({ type: "readBotCopy", botId });
+    const { createdAt, botSequence } = me.client.bot(botId)!;
+    const source = {
+      gatewayId: me.client.state.connection.gatewayId,
+      createdAt,
+      botSequence: botSequence!,
+    };
+    const sent = vi.spyOn(me.client, "commandOnce");
+    const result = await me.apply({
+      type: "duplicateBot",
+      botId,
+      stamp,
+      name: "Ada copy",
+      copy: [],
+      job: "",
+      worksOn: "old-computer",
+      source,
+      commandId: "retry-copy",
+    });
+    expect(sent).not.toHaveBeenCalled();
+    expect(result.kind).toBe("not-sent");
+    expect(me.client.state.bots).toHaveLength(1);
+  });
 
   it("#4240: a bot on another computer goes by that computer's models, and Refresh asks it", async () => {
     const { address } = await engine([], {

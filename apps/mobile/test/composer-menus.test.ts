@@ -10,6 +10,8 @@ import {
   mentionRows,
   type AttachmentStore,
   THREAD_LINK_WORDS,
+  threadLinkHref,
+  threadLinkMarkdown,
   withThreadLinks,
   type BridgeCommand,
   type ClawtrateState,
@@ -29,6 +31,7 @@ import { createDrafts, draftKey, MAX_DRAFTS, returnedDraft, type Drafts } from "
 import { linkedOn } from "../src/engine.ts";
 import { homeThreadList } from "../src/lists.ts";
 import { menuMaxHeight, shownRows } from "../src/presentation/composer-menus.ts";
+import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
@@ -191,6 +194,7 @@ async function draw(
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
+    questions: createQuestionDrafts(client.store),
     pickers: { pasted: () => () => {} },
   } as unknown as Runtime;
   function Live({ task, newTask, state: shape, bot = BOT, live: key }: Screen) {
@@ -377,7 +381,11 @@ describe("a chip in the draft (F-073)", () => {
       "for Boston",
       WEATHER.insert,
     ]);
-    expect([second.get("g|taken"), second.chip("g|taken")]).toEqual(["kept", null]);
+    // What was kept stays, with its own chip (#5919).
+    expect([second.get("g|taken"), second.chip("g|taken")?.insert]).toEqual([
+      "kept",
+      STATUS.insert,
+    ]);
     // One more than the most kept: the oldest of what was kept gave way.
     expect(second.get("g|kept-1")).toBe("");
   });
@@ -546,6 +554,266 @@ async function slash(drawn: Drawn) {
   await waitFor(() => rows(drawn).length > 0);
 }
 
+describe("pasted chat links on iPhone", () => {
+  const away = threadLinkHref({ gateway: "22222222-2222-4222-8222-222222222222", key: "trip" })!;
+
+  it("#8190: pasting over a selection offers the same chat whether the selection arrives before or after the edit", async () => {
+    const store = memoryStorage();
+    const { chat, drawn, backups, mine, sent } = await onEngine(
+      {},
+      { drafts: (chat) => createDrafts(store, chat.me.client.store) },
+    );
+    const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    const words = `See ${threadLinkMarkdown(link, "Old title")} now`;
+    await focus(drawn);
+    for (const selectionFirst of [false, true]) {
+      await typeAt(drawn, "See this now");
+      if (selectionFirst)
+        await act(async () =>
+          field(drawn).props.onSelectionChange({
+            nativeEvent: { selection: { start: 4, end: 8 } },
+          }),
+        );
+      await typeAt(drawn, words, words.length - 4);
+      expect(field(drawn).props.value).toBe(words);
+      expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+      expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
+    }
+    await press(one(drawn, "link-chat"));
+    expect(one(drawn, "composer-task-remove").props.accessibilityLabel).toBe(
+      "Remove task, Backups",
+    );
+    expect(native.announced).toContain("Backups added");
+    await flush();
+    const restored = createDrafts(store);
+    await restored.ready;
+    expect(restored.get(mine())).toBe(words);
+    expect(restored.taskKeys(mine())).toEqual([backups]);
+    await press(one(drawn, "send"));
+    await drawn.answered();
+    expect(sent()).toMatchObject([
+      { links: [backups], text: withThreadLinks(words, [{ link, title: "Backups" }]) },
+    ]);
+  });
+
+  it("#8190: a lone address waits for Link chat, then becomes the chip, also when the message is full", async () => {
+    const { chat, drawn, backups, trip, mine } = await onEngine();
+    const gateway = chat.me.client.state.connection.gatewayId!;
+    const address = threadLinkHref({ gateway, key: backups })!;
+    await focus(drawn);
+    await typeAt(drawn, address);
+    expect(field(drawn).props.value).toBe(address);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    await press(one(drawn, "link-chat"));
+    expect(field(drawn).props.value).toBe("");
+    expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
+    await press(one(drawn, "composer-task-remove"));
+    await typeAt(drawn, "Read  later", 5);
+    await typeAt(drawn, `Read ${address} later`);
+    expect(field(drawn).props.value).toBe(`Read ${address} later`);
+    await press(one(drawn, "link-chat"));
+    await typeAt(drawn, `Read later ${address}`);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
+    expect(field(drawn).props.value).toBe(`Read later ${address}`);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+    const full = [backups, ...Array.from({ length: 7 }, (_, i) => `chat-${i}`)];
+    await act(async () => drawn.drafts.set(mine(), "", undefined, full));
+    const ninth = threadLinkHref({ gateway, key: trip })!;
+    await typeAt(drawn, ninth);
+    expect(drawn.drafts.taskKeys(mine())).toEqual(full);
+    expect(field(drawn).props.value).toBe(ninth);
+    await press(one(drawn, "link-chat"));
+    expect(field(drawn).props.value).toBe("");
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    expect(textOf(one(drawn, "task-command-refusal"))).toBe(
+      "One message can link 8 chats. Remove 1 to send it.",
+    );
+  });
+
+  it("#8190: undoing a deletion restores the dismissed address as words without granting access", async () => {
+    const { chat, drawn, backups, mine, sent } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await typeAt(drawn, "See ");
+    await typeAt(drawn, words);
+    expect(field(drawn).props.value).toBe(words);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    expect(one(drawn, "link-chat").props.accessibilityLabel).toBe("Link chat");
+    await press(one(drawn, "send"));
+    await drawn.answered();
+    expect(sent()[0]?.text).toBe(words);
+    expect(sent()[0]?.links).toBeUndefined();
+  });
+
+  it("#8190: a stale selection and one typed space never link a chat", async () => {
+    const { chat, drawn, backups, mine } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await act(async () =>
+      field(drawn).props.onSelectionChange({
+        nativeEvent: { selection: { start: 4, end: words.length } },
+      }),
+    );
+    await typeAt(drawn, `${words} `);
+    expect(field(drawn).props.value).toBe(`${words} `);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+  });
+
+  it("#8190: reconnecting and reloading the chat list keep a dismissal until the address leaves the draft", async () => {
+    const { chat, drawn, backups } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    const screen = { live: chat.key, bot: chat.bot() as typeof BOT, engine: true };
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, connection: { ...state.connection, status: "reconnecting" } }),
+    });
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, discovery: { ...state.discovery, tasksRead: null } }),
+    });
+    await drawn.update(screen);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+    await typeAt(drawn, "");
+    await typeAt(drawn, words);
+    expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
+  });
+
+  it("#8190: an address taken out of the draft while offline is offered again once it is back", async () => {
+    const { chat, drawn, backups } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    const screen = { live: chat.key, bot: chat.bot() as typeof BOT, engine: true };
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, connection: { ...state.connection, status: "reconnecting" } }),
+    });
+    await typeAt(drawn, "See ");
+    await typeAt(drawn, words);
+    await drawn.update(screen);
+    expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
+  });
+
+  it("#8190: typing offers a chat without taking the words, and dismissal lasts until the link leaves the draft", async () => {
+    native.window = { ...native.window, fontScale: 3.1 };
+    const { chat, drawn, backups, trip, mine } = await onEngine();
+    const gateway = chat.me.client.state.connection.gatewayId!;
+    const address = threadLinkHref({ gateway, key: backups })!;
+    await focus(drawn);
+    const most = () => field(drawn).props.style.maxHeight as number;
+    const before = most();
+    for (let end = 1; end <= address.length; end++) await typeAt(drawn, address.slice(0, end));
+    expect(most()).toBeLessThan(before / 2);
+    expect(field(drawn).props.value).toBe(address);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
+    expect(one(drawn, "link-chat").props.accessibilityLabel).toBe("Link chat");
+    expect(one(drawn, "link-dismiss").props.accessibilityLabel).toBe("Dismiss");
+    await press(one(drawn, "link-dismiss"));
+    await typeAt(drawn, `${address}. More`);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+    await typeAt(drawn, "");
+    const words = `Read ${address}, ${threadLinkMarkdown({ gateway, key: trip }, "Old")} and ${address}.`;
+    await typeAt(drawn, words);
+    expect(textOf(one(drawn, "link-offer"))).toBe("Link these 2 chats for Otto to read?");
+    expect(one(drawn, "link-chat").props.accessibilityLabel).toBe("Link chats");
+    await press(one(drawn, "link-chat"));
+    expect(drawn.drafts.taskKeys(mine())).toEqual([backups, trip]);
+    expect(field(drawn).props.value).toBe(words);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+  });
+
+  it("#8190: explains another computer and never links the open chat, a missing chat or a stale offer", async () => {
+    const { chat, drawn, backups, mine, remove } = await onEngine();
+    const gateway = chat.me.client.state.connection.gatewayId!;
+    const address = threadLinkHref({ gateway, key: backups })!;
+    await focus(drawn);
+    await typeAt(drawn, away);
+    expect(textOf(one(drawn, "link-away"))).toBe(
+      "That chat is on another computer, so Otto can't read it.",
+    );
+    expect(field(drawn).props.value).toBe(away);
+    const screen = { live: chat.key, bot: chat.bot() as typeof BOT, engine: true };
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, tasksByBot: {} }),
+    });
+    await typeAt(drawn, "");
+    await typeAt(drawn, address);
+    expect(field(drawn).props.value).toBe(address);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+    await drawn.update(screen);
+    expect(all(drawn, "link-away")).toHaveLength(0);
+    const stale = one(drawn, "link-chat").props.onPress;
+    await act(async () => {
+      await remove(backups);
+      stale({ nativeEvent: {} });
+    });
+    for (const key of [backups, chat.key, "missing"]) {
+      await typeAt(drawn, "");
+      const words = threadLinkHref({ gateway, key })!;
+      await typeAt(drawn, words);
+      expect(field(drawn).props.value).toBe(words);
+      expect(all(drawn, "link-offer")).toHaveLength(0);
+      expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    }
+  });
+
+  it("#8190: answers, secrets and offline drafts keep the words until a message can offer them", async () => {
+    const { chat, drawn, backups, mine } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    await focus(drawn);
+    for (const question of ["answer", { answer: "private", secret: true } as const]) {
+      await act(async () => drawn.drafts.set(mine(), "See ", undefined, undefined, question));
+      await typeAt(drawn, `See ${address}`);
+      expect(field(drawn).props.value).toBe(`See ${address}`);
+      await typeAt(drawn, `See ${address} ${away}`);
+      expect(all(drawn, "link-offer")).toHaveLength(0);
+      expect(all(drawn, "link-away")).toHaveLength(0);
+      expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    }
+    await act(async () => drawn.drafts.set(mine(), "", undefined, undefined, null));
+    const screen = { live: chat.key, bot: chat.bot() as typeof BOT, engine: true };
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, connection: { ...state.connection, status: "connecting" } }),
+    });
+    await typeAt(drawn, address);
+    expect(field(drawn).props.value).toBe(address);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+    await drawn.update(screen);
+    expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
+  });
+});
+
 describe("F-649: task keys in the iPhone composer, on the engine", () => {
   it("F-649: adds only listed keys, matches titles, and draws a lost key from the current list", async () => {
     const { drawn, backups, trip, mine, remove } = await onEngine();
@@ -685,6 +953,8 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     expect(restored.taskKeys(mine())).toEqual([trip, backups]);
     expect(JSON.stringify([...store.data.values()])).not.toContain("Backups");
     await act(() => remove(trip));
+    expect(textOf(all(drawn, "composer-task-chip")[0]!)).toBe(THREAD_LINK_WORDS.gone);
+    await press(all(drawn, "composer-task-remove")[0]!);
     await press(one(drawn, "send"));
     await waitFor(() => sent().length === 1);
     const backupsTask = {
@@ -695,8 +965,25 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
       text: withThreadLinks("Consult these", [backupsTask]),
       links: [backups],
     });
-    expect(drawn.drafts.taskKeys(mine())).toEqual([trip]);
-    expect(textOf(one(drawn, "composer-task-chip"))).toBe(THREAD_LINK_WORDS.gone);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+  });
+
+  it("#8429: a message whose linked chat is gone stays in the box with its chip, and says to remove it", async () => {
+    const { drawn, backups, mine, sent, remove } = await onEngine();
+    await focus(drawn);
+    await linkBackups(drawn, "Read this");
+    await act(() => remove(backups));
+    await press(one(drawn, "send"));
+    await waitFor(() => all(drawn, "composer-notice").length > 0);
+    expect(textOf(one(drawn, "composer-notice"))).toContain("Remove the unavailable link to send.");
+    expect(sent()).toEqual([]);
+    expect(field(drawn).props.value).toBe("Read this");
+    expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
+    await press(one(drawn, "composer-task-remove"));
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1);
+    expect(sent()[0]).toMatchObject({ text: "Read this" });
+    expect(sent()[0]).not.toHaveProperty("links");
   });
 
   it("#1894: a linked task renamed to hold a credential this device holds goes with it hidden, as its chip shows it", async () => {
@@ -1299,6 +1586,33 @@ describe("a chip in the draft on the engine (F-073)", () => {
     expect(writes[0]).toMatchObject({ chips: { [mine()]: { insert: "/weather" } } });
     // The draft is the chip alone, kept in its place with no words.
     expect(writes[0]!.drafts).toEqual({ [mine()]: "" });
+  });
+});
+
+describe("#5864: Message taken back, on the engine", () => {
+  it("#5864: with no reason, draws its title alone, on a send and on Start as new task", async () => {
+    const { drawn } = await onEngine({
+      refuse: (command) =>
+        command.type === "sendMessage" || command.type === "createTask"
+          ? Promise.reject(Object.assign(new Error(""), { kind: "send-taken-back" }))
+          : null,
+    });
+    const lines = () =>
+      one(drawn, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf);
+    await focus(drawn);
+    await typeAt(drawn, "Check the disk");
+    await press(one(drawn, "send"));
+    await drawn.answered();
+    expect(lines()).toEqual(["Message taken back."]);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Start as new task")));
+    await drawn.answered();
+    expect(drawn.commands.filter((each) => each.type === "createTask")).toHaveLength(1);
+    expect(lines()).toEqual(["Message taken back."]);
   });
 });
 

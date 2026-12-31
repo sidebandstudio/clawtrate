@@ -332,7 +332,7 @@ const OVERLAYS: [string, string, (page: Page) => Promise<void>][] = [
   ],
   [
     "the restart confirmation",
-    `scene=stopped-not-sent&${OTTO_DISK}&updates=ready`,
+    `gateway=on&scene=stopped-not-sent&${OTTO_DISK}&updates=ready`,
     async (page) => {
       await showList(page);
       await updateButton(page).click();

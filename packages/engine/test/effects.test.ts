@@ -1,6 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { claim, enqueueEffect, laneHeads, recoverRunning, settle } from "../src/effects.ts";
+import { turnView } from "../src/turns/state.ts";
 import {
+  EngineClosingError,
   ERROR_RETRY_MS,
   MAX_ATTEMPTS,
   reportCommandId,
@@ -72,6 +75,50 @@ const effectRows = (path: string) => {
 };
 
 describe("effects", () => {
+  it("#7207: the worker and recovery look only at open jobs and keep the first pending job per lane in queue order", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const a = taskIdOf(createTask(record, "first"));
+    const b = taskIdOf(createTask(record, "second"));
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(db, "prepare");
+    try {
+      const add = (id: string, taskId: string) =>
+        enqueueEffect(db, id, "first", { kind: "note.save", taskId, payload: {} }, 2000);
+      add("done", a);
+      claim(db, "done", 2001);
+      settle(db, "done", "succeeded", 2002);
+      add("active", b);
+      claim(db, "active", 2003);
+      add("z", a);
+      add("a", b);
+      add("later", a);
+
+      prepare.mockClear();
+      expect(laneHeads(db).map((job) => job.effectId)).toEqual(["z", "a"]);
+      const turns = turnView(db);
+      turns.unfinishedTurns();
+      turns.givingAtStop();
+      turns.waitingTurns({ id: "message", taskId: a, turnId: "turn" });
+      recoverRunning(db, 2010);
+      const queries = prepare.mock.calls
+        .map(([sql]) => sql)
+        .filter((sql) => /\beffects\b/.test(sql));
+      expect(queries[0]).toContain("ORDER BY rowid");
+      for (const sql of queries) {
+        const plan = db
+          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+          .all()
+          .map((row) => row.detail);
+        expect(plan.join("\n"), sql).toContain("effects_unsettled");
+      }
+      expect(laneHeads(db).map((job) => job.effectId)).toEqual(["active", "z"]);
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
   it("run after their command commits and report back as a command, once", async () => {
     const record = testRecord(recordPath(), { deciders: { "turn.reply": reply } });
     const taskId = withTask(record);
@@ -318,6 +365,82 @@ describe("effects", () => {
       { status: "failed", last_error: "The report failed: No decider for turn.unknown" },
     ]);
     await worker.stop();
+  });
+
+  const ODD = [
+    [
+      "an error whose message is an object",
+      Object.assign(new Error(), { message: {} }),
+      "[object Object]",
+    ],
+    ["an object with no prototype", Object.create(null) as object, "What was thrown has no text."],
+  ] as const;
+  it.each(
+    ODD.flatMap(([what, thrown, text]) => [
+      [what, "a handler", thrown, text, MAX_ATTEMPTS] as const,
+      [what, "a report", thrown, `The report failed: ${text}`, 1] as const,
+    ]),
+  )(
+    "#6125: writes that an effect failed, and runs the others, when %s is thrown by %s",
+    async (_what, by, thrown, text, tries) => {
+      const path = recordPath();
+      let clock = 3000;
+      const throws = () => {
+        throw thrown;
+      };
+      const record = testRecord(path, {
+        deciders: { "note.remember": remember, "note.odd": throws },
+      });
+      let calls = 0;
+      const worker = record.startWorker({
+        now: () => clock,
+        wait: async (ms) => void (clock += ms),
+        handlers: {
+          "note.save": async ({ payload }) => {
+            if (payload.odd !== true) return undefined;
+            calls += 1;
+            return by === "a report" ? { kind: "note.odd", payload: {} } : throws();
+          },
+        },
+      });
+      record.commit({ id: "note-1", kind: "note.remember", payload: { odd: true }, at: 3000 });
+      await worker.drain();
+      record.commit({ id: "note-2", kind: "note.remember", payload: {}, at: 3000 });
+      await worker.drain();
+      expect(calls).toBe(tries);
+      expect(effectRows(path)).toMatchObject([
+        { status: "failed", attempt_count: tries, last_error: text },
+        { status: "succeeded" },
+      ]);
+      await worker.stop();
+    },
+  );
+
+  it("#6125: puts work back, with no try counted, when the engine closes under it, and the next start does it", async () => {
+    const path = recordPath();
+    const record = testRecord(path, { deciders: { "note.remember": remember } });
+    let stopping: Promise<void> | undefined;
+    const worker = record.startWorker({
+      handlers: {
+        "note.save": async () => {
+          stopping = worker.stop();
+          throw new EngineClosingError();
+        },
+      },
+    });
+    record.commit({ id: "note-1", kind: "note.remember", payload: {}, at: 3000 });
+    await worker.drain();
+    await stopping;
+    expect(effectRows(path)).toMatchObject([
+      { status: "pending", attempt_count: 0, last_error: null },
+    ]);
+    record.close();
+
+    const after = testRecord(path, { deciders: { "note.remember": remember } });
+    const next = after.startWorker({ handlers: { "note.save": async () => undefined } });
+    await next.drain();
+    expect(effectRows(path)).toMatchObject([{ status: "succeeded", attempt_count: 1 }]);
+    await next.stop();
   });
 
   it("never loses a wake, whatever microtask a command lands in", async () => {

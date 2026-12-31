@@ -11,11 +11,14 @@ import { homeInside } from "../computer-title.ts";
 import { availableMac, machineName } from "../format.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { AllowedList, KeptList } from "./AllowedList.tsx";
+import { useMacChange } from "./mac-change.ts";
 import {
   ALLOWED_NONE,
   allowedDecides,
   allowedPageLead,
   allowedRemoved,
+  mayNotAskAgain,
+  hasAskRule,
   keptAlwaysLine,
   keptRuleRemoved,
   keptRulesLead,
@@ -51,6 +54,11 @@ export function AllowedSection({
   const { gatewayId, target, connectedAt } = connection;
   const here = useCallback((botId: string) => `${gatewayId} ${botId}`, [gatewayId]);
   const [error, setError] = useState<{ bot: string; text: string } | null>(null);
+  const macChange = useMacChange(
+    bots,
+    availableMac(connection) ?? machineName(connection),
+    announce,
+  );
 
   // By bot: null where it can't be told what was kept, as on an engine from before.
   const [kept, setKept] = useState<Readonly<Record<string, KeptRules | null>>>({});
@@ -118,7 +126,9 @@ export function AllowedSection({
     pressed.current = at === -1 ? null : { button: removes()[at]!, at };
     setBusy(true);
     setError(null);
-    screenStamp(bridge, shownStamp(connection))
+    macChange.clear();
+    const shown = shownStamp(connection);
+    screenStamp(bridge, shown)
       .then((stamp) => bridge.invoke({ ...change, botId: bot.id, stamp } satisfies BridgeCommand))
       .then(
         (left) => {
@@ -130,14 +140,13 @@ export function AllowedSection({
           // connection it isn't asked: coming back reads it again.
           if (change.type === "removeKeptRule" && stillHere()) await readKept(bot.id);
           if (pressed.current) pressed.current.refused = true;
+          if (change.type === "setBotComputer")
+            return macChange.refused(bot, { canUseMac: false }, failure, shown, () =>
+              announce(said),
+            );
           setError({
             bot: here(bot.id),
-            text:
-              change.type === "setBotComputer"
-                ? "Couldn't change Mac access."
-                : failure instanceof Error
-                  ? failure.message
-                  : String(failure),
+            text: failure instanceof Error ? failure.message : String(failure),
           });
         },
       )
@@ -154,7 +163,8 @@ export function AllowedSection({
     );
     return { found: found && found.rules.length > 0 ? found : undefined, others };
   };
-  const errorOf = (bot: Bot) => (error?.bot === here(bot.id) ? error.text : undefined);
+  const errorOf = (bot: Bot) =>
+    (error?.bot === here(bot.id) ? error.text : macChange.line(bot.id)) ?? undefined;
   // One whose Remove was refused stays for its error, also with nothing left to list.
   const listed = bots.filter((bot) => {
     const { found, others } = keptBy(bot);
@@ -167,7 +177,11 @@ export function AllowedSection({
     (runsComputer(connection) && bots.some((bot) => bot.canUseMac === true)) ||
     bots.some((bot) => bot.allowed !== undefined && decidesThere(state, bot) === undefined);
   const free = bots.filter((bot) => neverAsksNow(state, bot));
-  const never = neverAskWords(free.map((bot) => bot.name));
+  const isRuled = (bot: Bot) => hasAskRule(bot) && neverAsksNow(state, bot);
+  // One with a rule to ask is named apart: it is never said not to ask.
+  const lines = [free.filter((bot) => !isRuled(bot)), free.filter(isRuled)].filter(
+    (each) => each.length > 0,
+  );
   return (
     <div ref={page} className="b-allowed" data-testid="allowed-section">
       {listed.some(hasRows) && (
@@ -175,6 +189,11 @@ export function AllowedSection({
           {allowedPageLead(home && homeInside(home), {
             kept: listed.some((bot) => keptBy(bot).found !== undefined),
             removes: removable,
+            ruled: listed.some(
+              (bot) =>
+                (hasRows(bot) && isRuled(bot)) ||
+                bot.allowed?.some((action) => mayNotAskAgain(action, bot.rules)),
+            ),
           })}
         </p>
       )}
@@ -190,6 +209,7 @@ export function AllowedSection({
             </h4>
             {hasRows(bot) && (
               <AllowedList
+                asks={bot.permissions !== "full" && decides === undefined}
                 bot={bot}
                 label={bot.name}
                 from={bot.name}
@@ -200,7 +220,14 @@ export function AllowedSection({
                   remove(
                     bot,
                     { type: "removeAllowedAction", action },
-                    allowedRemoved(bot.name, bot.permissions !== "full", decides),
+                    allowedRemoved(
+                      bot.name,
+                      bot.permissions !== "full",
+                      decides,
+                      hasAskRule(bot),
+                      action,
+                      bot.rules,
+                    ),
                   )
                 }
                 mac={
@@ -221,7 +248,8 @@ export function AllowedSection({
               <p className="b-hint">{allowedDecides(decides)}</p>
             )}
             {errorOf(bot) !== undefined && (
-              <p className="b-field-error" role="alert">
+              // What Mac access says is announced as it is.
+              <p className="b-field-error" role={error?.bot === here(bot.id) ? "alert" : undefined}>
                 {errorOf(bot)}
               </p>
             )}
@@ -253,26 +281,37 @@ export function AllowedSection({
           </Fragment>
         );
       })}
-      {free.length > 0 && (
-        <p className="b-hint b-allowed-never" data-testid="never-ask">
-          {free.slice(0, never.named).map((bot, index) => (
-            <Fragment key={bot.id}>
-              {never.between[index]}
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => {
-                  onClose();
-                  requestBotSettings(bot.id, "rules");
-                }}
-              >
-                {bot.name}
-              </button>
-            </Fragment>
-          ))}
-          {never.after}
-        </p>
-      )}
+      {lines.map((named) => {
+        const ruled = named.some(isRuled);
+        const words = neverAskWords(
+          named.map((bot) => bot.name),
+          ruled,
+        );
+        return (
+          <p
+            key={ruled ? "ruled" : "never"}
+            className="b-hint b-allowed-never"
+            data-testid={ruled ? "rule-asks" : "never-ask"}
+          >
+            {named.slice(0, words.named).map((bot, index) => (
+              <Fragment key={bot.id}>
+                {words.between[index]}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    onClose();
+                    requestBotSettings(bot.id, "rules");
+                  }}
+                >
+                  {bot.name}
+                </button>
+              </Fragment>
+            ))}
+            {words.after}
+          </p>
+        );
+      })}
     </div>
   );
 }

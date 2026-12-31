@@ -74,6 +74,7 @@
     - listitem:
       - button "Show all 11 bots": All 11 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "Devbox, running."
   - button "Settings"

@@ -4,8 +4,10 @@
 import {
   initialState,
   type Bot,
+  type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type EngineUpdateState,
   type HostInfo,
   type ServiceLink,
   type ServiceLinking,
@@ -28,7 +30,10 @@ type Renderer = { root: Instance; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(
+    element: unknown,
+    options?: { createNodeMock(element: React.ReactElement): unknown },
+  ): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 // A plain stand-in for the modal: what it holds, under its test id.
@@ -48,6 +53,7 @@ vi.mock("../src/Avatar.tsx", async (actual) => ({
   ...(await actual<object>()),
   Avatar: () => null,
 }));
+vi.mock("../src/EngineScene.tsx", () => ({ EngineScene: () => null }));
 vi.stubGlobal("requestAnimationFrame", () => 0);
 vi.stubGlobal("document", { activeElement: null, querySelector: () => null });
 const { BridgeProvider } = await import("../src/bridge.tsx");
@@ -100,17 +106,26 @@ afterEach(async () => {
   tree = null;
 });
 
-/** What Connections shows on its list, for what the engine says; `says` has it say something else. */
+/**
+ * What Connections shows on its list, for what the engine says; `says` has it say something else.
+ * Asked for a service, what is on that one's own page.
+ */
 async function shows(
   said: Partial<ServiceLinksState>,
-  from: Pick<Parameters<typeof useServiceLinks>[0], "asked" | "first"> = {
+  from: Pick<
+    Parameters<typeof useServiceLinks>[0],
+    "asked" | "first" | "engine" | "openUpdates"
+  > = {
     asked: null,
     first: null,
   },
+  rest: Partial<ClawtrateState> = {},
+  createNodeMock: (element: React.ReactElement) => unknown = () => null,
 ) {
   const listeners = new Set<() => void>();
   const stateOf = (services: Partial<ServiceLinksState> | null): ClawtrateState => ({
     ...initialState,
+    ...rest,
     ...(services && {
       serviceLinks: {
         reviewed: 1,
@@ -124,6 +139,7 @@ async function shows(
     }),
   });
   let state = stateOf(said);
+  const invoke = vi.fn((_command: BridgeCommand) => new Promise(() => {}));
   const bridge = {
     info: { kind: "desktop", version: "1.0.0", readOnly: false } as HostInfo,
     getState: () => state,
@@ -131,21 +147,30 @@ async function shows(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    invoke: () => new Promise(() => {}),
+    invoke,
   } as unknown as ClawtrateBridge;
   const List = () => {
-    const { card, refused } = useServiceLinks({
+    const { card, refused, page } = useServiceLinks({
       bots: BOTS,
       announce: () => {},
       shown: true,
       ...from,
     });
-    return createElement(Fragment, null, refused(true), card);
+    return createElement(
+      Fragment,
+      null,
+      refused(true),
+      card,
+      from.asked?.service ? page?.body : null,
+    );
   };
   await act(() => {
-    tree = create(createElement(BridgeProvider, { bridge, children: createElement(List) }));
+    tree = create(createElement(BridgeProvider, { bridge, children: createElement(List) }), {
+      createNodeMock,
+    });
   });
   return {
+    invoke,
     /** Null: the connection is gone, with everything the engine said. */
     says: (next: Partial<ServiceLinksState> | null) =>
       act(() => {
@@ -233,4 +258,149 @@ it("#4187: once a channel in Discord is linked, the card says to use its command
   expect(SERVICE_WORDS.channelLine.discord).toBe(
     "Use /ask in a channel. You alone see each answer first.",
   );
+});
+
+/** The page of Slack or Discord, with the engine too old for the channel service. */
+async function outdated(
+  {
+    behind = true,
+    mayUpdate = true,
+    place = DIRECT,
+    update,
+  }: {
+    /** Whether its engine is older than the app. */
+    behind?: boolean;
+    /** Whether this person may update it, with several people on the engine. */
+    mayUpdate?: boolean;
+    place?: ServiceLinkPlace;
+    update?: EngineUpdateState;
+  } = {},
+  computer = "Devbox",
+) {
+  const engine = behind ? { computer, version: "0.0.9", app: "0.1.0" } : undefined;
+  const openUpdates = vi.fn();
+  const { invoke } = await shows(
+    { reachable: false, outdated: true, links: [linkIn(place)] },
+    { asked: { service: place.service }, first: null, engine, openUpdates },
+    {
+      connection: {
+        ...initialState.connection,
+        ...{ status: "connected", engine: true, computer },
+        ...(!mayUpdate && { cantRunComputer: true }),
+      },
+      ...(update && { engineUpdate: update }),
+    },
+  );
+  const row = tree!.root.findAllByProps({ "data-testid": "service-unreachable" })[0]!;
+  const updates = tree!.root
+    .findAllByType("div")
+    .filter(({ props }) => String(props.className).includes("engine-update"));
+  return {
+    invoke,
+    openUpdates,
+    said: words(row),
+    /** What can be pressed in that line, and beside it. */
+    buttons: [row, ...updates].map((one) => one.findAllByType("button").map(words)),
+  };
+}
+
+it("#5859: a service that the engine is too old for says that Clawtrate needs an update there, and for which", async () => {
+  expect((await outdated()).said).toBe(
+    "Slack can't reach your botsClawtrate on Devbox needs an update. After that your bots answer in Slack again.",
+  );
+  await act(() => tree!.unmount());
+  const place = { ...DIRECT, service: "discord", workspaceId: "@me" } as const;
+  expect((await outdated({ place }, "this Mac")).said).toBe(
+    "Discord can't reach your botsClawtrate on this Mac needs an update. After that your bots answer in Discord again.",
+  );
+});
+
+it("#5859: beside that line stands the computer page's own Update button, where the app can update that engine", async () => {
+  const update = { phase: "available", current: "0.0.9", newest: "0.1.0" } as const;
+  const { buttons, invoke } = await outdated({ update });
+  expect(buttons).toEqual([[], ["Update Clawtrate on Devbox"]]);
+  const [button] = tree!.root
+    .findAllByType("button")
+    .filter((one) => words(one) === "Update Clawtrate on Devbox");
+  await act(() => (button!.props.onClick as (event: object) => void)({}));
+  expect(invoke.mock.calls).toEqual([[{ type: "updateEngine" }]]);
+  await act(() => tree!.unmount());
+  // While it updates, as that page says it.
+  await outdated({ update: { phase: "updating" } });
+  expect(words(tree!.root)).toContain("Updating Clawtrate on Devbox…");
+});
+
+it("#5859: where the app can't update that engine from there, the line leads to Settings › Updates", async () => {
+  const leads = [["Open Updates"]];
+  // The engine is no older than the app, as this Mac's own never is: the app itself needs the update.
+  const { buttons, openUpdates } = await outdated({ behind: false }, "this Mac");
+  expect(buttons).toEqual(leads);
+  const [button] = tree!.root
+    .findAllByType("button")
+    .filter((one) => words(one) === "Open Updates");
+  await act(() => (button!.props.onClick as (event: object) => void)({}));
+  expect(openUpdates).toHaveBeenCalledTimes(1);
+  await act(() => tree!.unmount());
+  const refused = { phase: "failed", reason: "not-available" } as const;
+  expect((await outdated({ update: refused })).buttons).toEqual(leads);
+  await act(() => tree!.unmount());
+  const current = { phase: "current", current: "0.0.9" } as const;
+  expect((await outdated({ update: current })).buttons).toEqual(leads);
+});
+
+it("#5859: the keyboard goes to the page's title when Open Updates goes under it, once the app knows its own version", async () => {
+  const button: { contains(one: unknown): boolean } = { contains: (one) => one === button };
+  const title = { focus: vi.fn() };
+  const without = globalThis.document;
+  vi.stubGlobal("document", {
+    ...without,
+    activeElement: null,
+    getElementById: (id: string) => (id === "b-section-title" ? title : null),
+  });
+  try {
+    const from: NonNullable<Parameters<typeof shows>[1]> = {
+      asked: { service: "slack" },
+      first: null,
+      openUpdates: () => {},
+    };
+    const said: Partial<ServiceLinksState> = {
+      reachable: false,
+      outdated: true,
+      links: [linkIn(DIRECT)],
+    };
+    const connection = {
+      ...initialState.connection,
+      ...{ status: "connected" as const, engine: true as const, computer: "Devbox" },
+    };
+    const buttons = () => tree!.root.findAllByType("button").map(words);
+    const goes = async (focused: unknown) => {
+      delete from.engine;
+      const at = await shows(said, from, { connection }, ({ props }) =>
+        (props as { children?: unknown }).children === SERVICE_WORDS.openUpdates ? button : null,
+      );
+      expect(buttons()).toContain("Open Updates");
+      Object.assign(document, { activeElement: focused });
+      from.engine = { computer: "Devbox", version: "0.0.9", app: "0.1.0" };
+      await at.says(said);
+      expect(buttons()).not.toContain("Open Updates");
+      await act(() => tree!.unmount());
+    };
+    await goes(null);
+    expect(title.focus).not.toHaveBeenCalled();
+    await goes(button);
+    expect(title.focus).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.stubGlobal("document", without);
+  }
+});
+
+it("#5859: the line stands alone while that engine is asked, and for a person who may not update it", async () => {
+  const alone = [[]];
+  const { buttons, invoke } = await outdated();
+  expect(buttons).toEqual(alone);
+  expect(invoke.mock.calls).toEqual([[{ type: "checkEngineUpdate" }]]);
+  await act(() => tree!.unmount());
+  expect((await outdated({ update: { phase: "checking" } })).buttons).toEqual(alone);
+  await act(() => tree!.unmount());
+  expect((await outdated({ behind: false, mayUpdate: false })).buttons).toEqual(alone);
 });

@@ -2,7 +2,7 @@
 // bot's folder at the file it handed this task, `clawtrate://file/<engine>/<task>/<file>`. Each
 // file card in the chat offers its own open under that exact reference, so the link opens the
 // file as its card does. Any other reference is the link's words alone.
-import { createContext } from "react";
+import { createContext, type Dispatch, type RefObject } from "react";
 
 export const FILE_LINK = "clawtrate://file/";
 
@@ -12,7 +12,11 @@ export const fileReference = (engine: string, task: string, file: string) =>
 export function createFileLinks() {
   const opens = new Map<string, () => void>();
   const listeners = new Set<() => void>();
-  const changed = () => listeners.forEach((listener) => listener());
+  let version = 0;
+  const changed = () => {
+    version += 1;
+    listeners.forEach((listener) => listener());
+  };
   return {
     offer(reference: string, open: () => void) {
       opens.set(reference, open);
@@ -24,6 +28,8 @@ export function createFileLinks() {
       };
     },
     opener: (reference: string) => opens.get(reference) ?? null,
+    /** Changes with each open offered or taken back, for a view that reads many links at once. */
+    version: () => version,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -37,3 +43,19 @@ export const FileLinksContext = createContext<FileLinks | null>(null);
 
 /** Brings the chat to the page that begins with `page`, where its revisions are drawn. */
 export const ShowPageContext = createContext<((page: string, title: string) => void) | null>(null);
+
+export type AppField = {
+  page: RefObject<{
+    measureInWindow(done: (x: number, y: number, width: number, height: number) => void): void;
+  } | null>;
+  top: number;
+  bottom: number;
+};
+export type AppFieldReport =
+  | (AppField & { tapped: boolean })
+  | { page: AppField["page"]; blur: true }
+  | { page: AppField["page"]; layout: true };
+export const AppFieldContext = createContext<Dispatch<AppFieldReport> | null>(null);
+
+/** Opens a saved app over the chat it was made in. */
+export const OpenAppContext = createContext<((appId: string) => void) | null>(null);

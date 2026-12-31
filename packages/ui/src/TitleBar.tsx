@@ -64,12 +64,17 @@ const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
   warn: () => <WarnIcon />,
 };
 
-/** How many of the newest "What's new" lines the panel shows. */
-const PANEL_LINES = 4;
+/** Settings gives its heading the keyboard within a frame of opening. */
+const AFTER_FOCUS_MS = 100;
+
+/** The Mac installation tip arrives as the first plain line, separate from the changes. */
+const INSTALL_TIP =
+  /^If it says [“"]Couldn['’]t install[”"][:,] quit Clawtrate, drag it to Applications/;
+const PANEL_CHANGES = 3;
 
 /**
  * The update's panel under the button: the version, how far behind this copy is, the newest
- * lines of what it adds, and one button: Download, Restart, Move to Applications or
+ * lines of what it adds, a way to read the rest, and one main button: Download, Restart, Move to Applications or
  * Quit and open. A light-dismiss popover: Escape or a press outside closes it, and focus goes back to the button.
  */
 function UpdatePanel({
@@ -79,7 +84,9 @@ function UpdatePanel({
   onShown,
   result,
   reading,
+  onChanges,
   onRestart,
+  onDownload,
   onMove,
 }: {
   id: string;
@@ -88,7 +95,9 @@ function UpdatePanel({
   onShown: (shown: boolean) => void;
   result: EngineResult | null;
   reading: Reading;
+  onChanges: () => void;
   onRestart: (offerId: string) => void;
+  onDownload: (offerId: string) => void;
   onMove: () => void;
 }) {
   const s = reading.snapshot;
@@ -96,9 +105,18 @@ function UpdatePanel({
   const state = s?.state;
   const capability = s && restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
+  /** A choice about the engine closed the panel, and the keyboard is on the button that opens it. */
+  const engineChose = useRef(false);
   const app = !engineOnly && s && (state?.kind === "offered" || state?.kind === "verified");
   const coming = s?.whatsNew?.coming ?? [];
-  const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
+  // Several releases can repeat the same tip. Keep the newest one and count changes only.
+  const tip = coming[0]?.items[0];
+  const changes = coming.flatMap(({ items }) =>
+    INSTALL_TIP.test(items[0] ?? "") ? items.slice(1) : items,
+  );
+  const lines = changes.slice(0, PANEL_CHANGES);
+  if (tip && INSTALL_TIP.test(tip)) lines.unshift(tip);
+  const more = changes.length - PANEL_CHANGES;
   // Read again as runs start and end, while the panel is open too.
   const keepWorkingNow = useClawtrateSelector(keepWorkingLine);
   const stopsNow = useClawtrateSelector(restartStopsLine);
@@ -113,13 +131,18 @@ function UpdatePanel({
       role="dialog"
       aria-label={app ? undefined : updateName(result ? result.there : there)}
       aria-labelledby={app ? `${id}-title` : undefined}
-      tabIndex={app ? undefined : -1}
+      tabIndex={-1}
       data-testid="update-panel"
       style={{ positionAnchor: `--${id}` } as CSSProperties}
       onToggle={(event) => {
         const open = (event.nativeEvent as ToggleEvent).newState === "open";
         onShown(open);
-        if (open) (action.current ?? event.currentTarget).focus();
+        if (!open) return;
+        // Pressed again, the same key opens the panel. Once more, it must not start the app's own
+        // Download or Restart, so the panel itself has the keyboard (#6922).
+        const start = engineChose.current ? null : action.current;
+        engineChose.current = false;
+        (start ?? event.currentTarget).focus();
       }}
     >
       {app && (
@@ -134,6 +157,18 @@ function UpdatePanel({
                 <li key={index}>{line}</li>
               ))}
             </ul>
+          )}
+          {more > 0 && (
+            <button
+              type="button"
+              className="link-button update-panel-more"
+              onClick={(event) => {
+                event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+                onChanges();
+              }}
+            >
+              {`${more} more ${more === 1 ? "change" : "changes"}`}
+            </button>
           )}
           <div className="update-panel-foot">
             {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
@@ -160,7 +195,7 @@ function UpdatePanel({
                 if (reading.working) return;
                 (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
                 if (capability) onRestart(capability.offerId);
-                else if (state.kind === "offered") void reading.download(state.offerId);
+                else if (state.kind === "offered") onDownload(state.offerId);
               }}
             >
               {misplaced
@@ -174,7 +209,13 @@ function UpdatePanel({
           </div>
         </>
       )}
-      <EngineUpdate engine={reading.engine} quiet={!!app} visible={shown} result={result} />
+      <EngineUpdate
+        engine={reading.engine}
+        quiet={!!app}
+        visible={shown}
+        result={result}
+        onHide={() => (engineChose.current = true)}
+      />
     </div>
   );
 }
@@ -193,7 +234,7 @@ export function UpdateButton({
 }: {
   reading: Reading;
   waitingMessages: string;
-  onOpenUpdates: () => void;
+  onOpenUpdates: (row?: "update-changes") => void;
   /** The one-pane form: an icon, its words in the tooltip and the name. */
   round?: boolean;
 }) {
@@ -228,13 +269,22 @@ export function UpdateButton({
     restartAsked.current = false;
     if (reading.message) onOpenUpdates();
   }, [reading.working, reading.message, onOpenUpdates]);
+  // The Windows check can rule out Download after the person presses it in the panel.
+  const downloadAsked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!downloadAsked.current || reading.working) return;
+    const offerId = downloadAsked.current;
+    downloadAsked.current = null;
+    if (s?.state.kind === "offered" && s.state.offerId === offerId && entry?.press === "updates")
+      onOpenUpdates();
+  }, [reading.working, s, entry?.press, onOpenUpdates]);
   const engineOnly = !!entry?.state.startsWith("engine");
   const panelKey = entry?.press === "panel" ? (engineOnly ? "engine" : entry.state) : null;
   if (openPanel && panelKey !== openPanel) setOpenPanel(null);
   if (!entry) return null;
   const restart = (offerId: string) => {
     restartAsked.current = true;
-    void reading.restart(offerId);
+    void reading.restart(offerId, true);
   };
   const panelled = panelKey !== null;
   return (
@@ -278,9 +328,14 @@ export function UpdateButton({
           result={result}
           id={panel}
           reading={reading}
+          onChanges={() => onOpenUpdates("update-changes")}
           onMove={() => {
             if (waitingMessages) setConfirmMove(true);
             else void reading.moveToApplications();
+          }}
+          onDownload={(offerId) => {
+            downloadAsked.current = offerId;
+            void reading.download(offerId);
           }}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
         />
@@ -317,7 +372,9 @@ export function UpdateButton({
 
 /**
  * Says each new state of the update button once, politely, wherever the button is shown, and again
- * for another computer in the same state. Progress is left to Settings → Updates.
+ * for another computer in the same state. Progress is left to Settings → Updates. Also says why a
+ * restart asked for in the title bar didn't happen: a screen reader can skip the words on that page,
+ * which opens with them.
  */
 export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   const entry = updateEntry(
@@ -331,12 +388,27 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   );
   // An engine's words are the same until its state or its computer changes.
   const now = entry ? (entry.full ?? entry.state) : null;
-  const [said, setSaid] = useState<{ of: string | null; text: string }>({ of: now, text: "" });
+  const refused = reading.fromTitleBar && !reading.working ? reading.message : null;
+  const [said, setSaid] = useState<{ of: string | null; text: string; refusal?: true }>({
+    of: now,
+    text: "",
+  });
   if (said.of !== now)
     setSaid({
       of: now,
       text: entry ? (entry.full ?? entry.name.replace(/\. Open Updates$/, "")) : "",
     });
+  // Emptied for the next restart, so the same reason is said again.
+  else if (said.refusal && !refused) setSaid({ of: now, text: "" });
+  useEffect(() => {
+    if (!refused) return;
+    // Once Settings has the keyboard: reading out where that went would cut these words off.
+    const later = setTimeout(
+      () => setSaid(({ of }) => ({ of, text: refused, refusal: true })),
+      AFTER_FOCUS_MS,
+    );
+    return () => clearTimeout(later);
+  }, [refused]);
   return (
     <span className="visually-hidden" role="status" data-testid="update-announcer">
       {said.text}
@@ -419,7 +491,7 @@ export const TitleBar = memo(function TitleBar({
 }: {
   reading: Reading;
   waitingMessages: string;
-  onOpenUpdates: () => void;
+  onOpenUpdates: (row?: "update-changes") => void;
   /** Set while Settings covers the window. */
   inert?: boolean;
   /** The host's window menu, where it shows no menu bar of its own (Windows). */

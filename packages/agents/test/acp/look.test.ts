@@ -391,6 +391,14 @@ describe("`opencode auth list`, read", () => {
     expect(openCodeSignedIn(SIGNED_OUT)).toBe(false);
   });
 
+  it("#3024: reads the mark a Windows console gives each of them", () => {
+    const none = "T  Credentials \u001b[90mD:\\somewhere\\auth.json\n|\n—  0 credentials\n\n";
+    const kept = none.replace("—  0", "\u001b[34m•\u001b[39m  Bravo api\n|\n—  1");
+    const byEnvironment = `${none}T  Environment\n|\n•  Bravo BRAVO_KEY\n|\n—  1 environment variable\n`;
+    expect([none, kept, byEnvironment].map(openCodeSignedIn)).toEqual([false, true, true]);
+    expect(openCodeSignedIn("•  Bravo api\n")).toBeUndefined();
+  });
+
   it("reads nothing from output that isn't that list", () => {
     for (const stdout of ["", "Unknown command: auth\n", "●  Anthropic api\n"])
       expect(openCodeSignedIn(stdout), stdout).toBeUndefined();
@@ -519,7 +527,10 @@ describe("OpenCode's free models", () => {
     // OpenCode didn't say: a model the terms name, and one named free.
     expect(line("big-pickle")).toBe("Free. Its maker may use your chats.");
     expect(line("new-one-free")).toBe("Free. Its maker may use your chats.");
-    expect(line("new-one")).toBeUndefined();
+    expect(line("new-one")).toBe(
+      "OpenCode didn't say what it costs. Its maker may use your chats.",
+    );
+    expect(line("new-one", false)).toBeUndefined();
     expect(freeModelLine({ id: "local/new-one-free" })).toBeUndefined();
     // No longer free.
     expect(line("big-pickle", false)).toBeUndefined();
@@ -536,6 +547,9 @@ describe("OpenCode's free models", () => {
       `${line} Don't send anything private.`,
     );
     expect(pick("opencode/big-pickle", false)).toBeUndefined();
+    expect(pick("opencode/new-one")).toBe(
+      "OpenCode didn't say what it costs. The model's maker may use your chats.",
+    );
     expect(pick("bravo/large")).toBeUndefined();
   });
 

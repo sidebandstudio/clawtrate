@@ -47,6 +47,7 @@ export function HalfWay({
   needs,
   onFound,
   onRefused,
+  cannotRetry,
   onRetry,
   onClose,
   onSay,
@@ -60,6 +61,7 @@ export function HalfWay({
   /** The bot is there: the dialog goes on from here. */
   onFound: (botId: string) => void;
   onRefused: (message: string) => void;
+  cannotRetry?: string | null;
   /** The press to try again, with what is known by now. */
   onRetry: (earlier: HalfWayAt | undefined) => void;
   onClose: () => void;
@@ -88,6 +90,17 @@ export function HalfWay({
     const settled = (became: BotMade) => {
       if (!newest() || found.current) return;
       if (became.kind === "made") {
+        if (became.botSequence !== undefined) {
+          const now = bridge.getState();
+          const copy = now.bots.find((bot) => bot.id === became.botId);
+          if (now.connection.gatewayId !== gatewayId || copy?.botSequence !== became.botSequence) {
+            setLooking(false);
+            setAt(
+              copy === undefined || now.connection.gatewayId !== gatewayId ? "unread" : "removed",
+            );
+            return;
+          }
+        }
         found.current = true;
         return then.current.onFound(became.botId);
       }
@@ -115,7 +128,7 @@ export function HalfWay({
     return () => clearTimeout(timer);
   }, [at, now, looking, look]);
 
-  const { line, next } = halfWay({ ...press, at, file, now, needs });
+  const { line, next } = halfWay({ ...press, at, file, now, needs, cannotRetry });
   // A wait says its own line.
   const waits = at === "making" && (now === "here" || now === "offline");
   // Emptied as a look starts, so a result that is the same again is said again.

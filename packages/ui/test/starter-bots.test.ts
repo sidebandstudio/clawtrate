@@ -209,6 +209,19 @@ describe("F-676: starter bots at first setup", () => {
     ]);
   });
 
+  it("#6564: a starter is sent the first bot's choice in words, to ask first or not", async () => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    for (const permissions of ["full", "ask"] as const) {
+      const { bridge, sent } = bridgeFor();
+      await makeStarter(bridge, scout, { ...use, permissions }, "data:image/png;base64,AA==");
+      expect(sent[0]).toMatchObject({ type: "createBot", name: "Scout", permissions });
+    }
+    // One that gives none sends none, and the engine's own answer stands: it asks.
+    const { bridge, sent } = bridgeFor();
+    await makeStarter(bridge, scout, use, "data:image/png;base64,AA==");
+    expect(sent[0]).not.toHaveProperty("permissions");
+  });
+
   it("F-676: an unfinished starter keeps its creation, and no other is tried until it is finished", async () => {
     const { bridge, sent } = bridgeFor([], ["Sol"]);
     const rows: Partial<Record<StarterBotId, StarterRow>> = {};

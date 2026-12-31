@@ -1,0 +1,18 @@
+/* An app's picture (AppTile.tsx): its icon in a deep shade of its own colour, so it reads the same on
+   a dark and a light page. `--app-tile` is its size. */
+.chip .app-tile,
+.app-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--app-tile, 28px);
+  height: var(--app-tile, 28px);
+  border-radius: 27%;
+  background: var(--tint);
+  color: color-mix(in srgb, var(--tint) 22%, black);
+}
+
+.app-tile svg {
+  width: 58%;
+  height: 58%;
+}

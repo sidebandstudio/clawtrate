@@ -19,7 +19,7 @@
   width: 67px;
   padding: 4px 6px;
   border-radius: 9px;
-  background: var(--bg-hover);
+  background: light-dark(var(--bg-inset), var(--bg-hover));
   text-align: center;
   font-variant-numeric: tabular-nums;
 }

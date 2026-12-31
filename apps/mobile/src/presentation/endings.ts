@@ -110,8 +110,6 @@ export type RunLineRow = {
   text: string;
   /** The model the run used, as the gateway reported it. */
   model: string | null;
-  /** The session effort requested around this run, when this device recorded a change. */
-  effort?: string | null;
 };
 
 /**
@@ -259,14 +257,26 @@ export function turnErrorPlan(
 ) {
   const there = run.error?.worksOn;
   const ranOn = there === undefined ? on : ranOnComputer(machines, there);
-  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(ranOn));
+  const said = turnErrorOf(
+    run,
+    ending,
+    transcript,
+    transcript.sessionKey,
+    bot,
+    onEngine(ranOn),
+    "Conversation",
+  );
   // Only the person's own message: a routine's or another bot's is never sent again as theirs.
   const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
   const routineId = on === undefined ? null : (anchor?.routineId ?? null);
   if (routineId !== null) return { ...said, resend: null, retry: null, routineId };
   const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
   if (again === null) return { ...said, routineId };
-  const resend = isElses(transcript, again) ? null : ({ kind: "again", messageId: again } as const);
+  // Once its copy is in the chat, it isn't offered again (`Run.sentAgain`).
+  const resend =
+    isElses(transcript, again) || run.sentAgain
+      ? null
+      : ({ kind: "again", messageId: again } as const);
   return { ...said, resend, retry: null, routineId };
 }
 

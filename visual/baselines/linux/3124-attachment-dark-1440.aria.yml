@@ -94,7 +94,7 @@
     - button "Add to draft"
   - list:
     - listitem:
-      - text: timing.txt 1 KB
+      - text: timing.txt 9 B
       - button "Remove timing.txt"
   - button "Attach files"
   - textbox "Message Otto"

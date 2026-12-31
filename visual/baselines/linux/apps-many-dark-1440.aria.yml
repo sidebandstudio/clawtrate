@@ -1,0 +1,113 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 5 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - group "Apps":
+    - button "Apps"
+    - button "Workouts"
+    - button "Groceries"
+    - button "Books to read"
+    - button "Budget"
+    - button "Watering the plants"
+  - button "Routines"
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Apps":
+  - button "Back to conversation"
+  - heading "Apps" [level=1]
+  - button "New app"
+  - searchbox "Search apps"
+  - list "Apps":
+    - listitem:
+      - button "Workouts, Pip, changed 3:40 PM, pinned": Workouts Pip · 3:40 PM
+      - button "More for Workouts"
+    - listitem:
+      - button "Groceries, Marlow, changed 5:20 PM, pinned": Groceries Marlow · 5:20 PM
+      - button "More for Groceries"
+    - listitem:
+      - button "Books to read, Pip, changed Fri, pinned": Books to read Pip · Fri
+      - button "More for Books to read"
+    - listitem:
+      - button "Budget, Pip, changed Yesterday": Budget Pip · Yesterday
+      - button "More for Budget"
+    - listitem:
+      - button "Car service, Marlow, changed Fri": Car service Marlow · Fri
+      - button "More for Car service"
+    - listitem:
+      - button "Dog walks, Otto, changed Fri": Dog walks Otto · Fri
+      - button "More for Dog walks"
+    - listitem:
+      - button "Films, Otto, changed Fri": Films Otto · Fri
+      - button "More for Films"
+    - listitem:
+      - button "Gifts, Pip, changed Fri": Gifts Pip · Fri
+      - button "More for Gifts"
+    - listitem:
+      - button "House jobs, Marlow, changed Fri": House jobs Marlow · Fri
+      - button "More for House jobs"
+    - listitem:
+      - button "Recipes, Otto, changed Fri": Recipes Otto · Fri
+      - button "More for Recipes"
+    - listitem:
+      - button "School runs, Pip, changed Fri": School runs Pip · Fri
+      - button "More for School runs"
+    - listitem:
+      - button "Sleep, Marlow, changed Fri": Sleep Marlow · Fri
+      - button "More for Sleep"
+    - listitem:
+      - button "Trips, Otto, changed Fri": Trips Otto · Fri
+      - button "More for Trips"
+    - listitem:
+      - button "Watering the plants, Marlow, changed Tue": Watering the plants Marlow · Tue
+      - button "More for Watering the plants"
+  - status
+- status

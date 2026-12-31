@@ -14,7 +14,7 @@ import { dragFromSearch } from "./drag-from-search.ts";
 import { openRunActions } from "./run-actions.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
-import { HANDED_OVER } from "./handed.ts";
+import { attachFiles, HANDED_OVER } from "./handed.ts";
 import {
   HEDGE,
   LONG_REPLY,
@@ -24,7 +24,7 @@ import {
   SWEEP,
   type ScriptEngine,
 } from "./script-engine.ts";
-import { openViewer } from "./viewer.ts";
+import { openViewer, sendFrom } from "./viewer.ts";
 import { settingsPage } from "./settings-page.ts";
 
 let own: ScriptEngine;
@@ -927,7 +927,8 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
     const thread = page.getByRole("dialog", { name: "Thread" });
     await thread.getByTestId("thread-input").fill("Which part?");
     await page.keyboard.press("Enter");
-    await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
+    // #7782: the bot's answer is in the thread too.
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
     const replied = () =>
       viewer.state().transcripts[key]?.items.find((item) => item.replyTo !== undefined)?.replyTo;
     const quoted = { id: progressId, text: SAID.progress, sender: "Treecreeper" };
@@ -936,10 +937,149 @@ test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bu
     const quote = transcript(page).getByTestId("reply-quote");
     await expect(quote).toHaveText(`Treecreeper: ${SAID.progress}`);
     await quote.click();
-    await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
   } finally {
     viewer.close();
   }
+});
+
+test("#7782: the bot's answer to a question sent in a thread shows in the thread and in the chat, and counts, also after a reload; one to the chat stays out", async ({
+  page,
+}) => {
+  await botWithTask(page, "Serin", "Answers in a thread");
+  await send(page, "Two bubbles please");
+  await expect(said(page, SAID.final)).toBeVisible();
+  const root = transcript(page).getByTestId("message").filter({ hasText: SAID.final });
+  await root.locator(".msg > .bubble").hover();
+  await root
+    .getByTestId("message-actions")
+    .getByRole("button", { name: "Reply in a thread" })
+    .click();
+  const thread = page.getByRole("dialog", { name: "Thread" });
+  await thread.getByTestId("thread-input").fill("Which part?");
+  await page.keyboard.press("Enter");
+  const shown = async () => {
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
+    await expect(thread.getByTestId("thread-message")).toContainText([
+      SAID.final,
+      "Which part?",
+      HELLO,
+    ]);
+    await expect(root.getByTestId("replies-link")).toHaveText("2 replies");
+  };
+  await shown();
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(thread).toHaveCount(0);
+  await send(page, "And in the chat?");
+  await expect(said(page, HELLO)).toHaveCount(2);
+  await page.reload();
+  await expect(said(page, HELLO)).toHaveCount(2);
+  await root.getByTestId("replies-link").click();
+  await shown();
+});
+
+test("#6511: two draft replies can be compared without copying or sending either", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await botWithTask(page, "Kinglet", "Check the wording");
+  const cards = page.getByTestId("draft-card");
+  const compare = page.getByRole("button", { name: "Compare drafts" });
+  await send(page, "Draft one for me");
+  await expect(cards).toHaveCount(1);
+  await expect(compare).toHaveCount(0);
+  await send(page, "Draft another for me");
+  await expect(cards).toHaveCount(2);
+  await field(page).fill("Please keep the greeting.");
+  await page.evaluate(() => navigator.clipboard.writeText("Keep this."));
+  const turns = own.turns.length;
+  await expect(compare).toHaveCount(1);
+  await cards.last().getByTestId("draft-copy").focus();
+  await page.keyboard.press("Tab");
+  await expect(compare).toBeFocused();
+  await page.keyboard.press("Enter");
+  const changes = page.getByRole("region", { name: "Draft comparison" });
+  await expect(changes).toBeFocused();
+  await expect(changes.locator("del")).toHaveText("two");
+  await expect(changes.locator("ins")).toHaveText("three");
+  await expect(changes).not.toContainText("Prove me wrong.");
+  await page.keyboard.press("Escape");
+  await expect(compare).toBeFocused();
+  await expect(field(page)).toHaveValue("Please keep the greeting.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Keep this.");
+  expect(own.turns).toHaveLength(turns);
+  await cards.first().getByTestId("draft-discard").click();
+  await expect(page.getByTestId("draft-folded")).toBeVisible();
+  await expect(compare).toHaveCount(0);
+});
+
+test("#6511: Copy takes the whole draft when writeText is missing or denied", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await botWithTask(page, "Waxwing", "Copy the reply");
+  await send(page, "Draft one for me");
+  await expect(page.getByTestId("draft-card")).toHaveCount(1);
+  await send(page, "Draft another for me");
+  await page.getByRole("button", { name: "Compare drafts" }).click();
+  const changes = page.getByRole("region", { name: "Draft comparison" });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.evaluate(async () => {
+    await navigator.clipboard.writeText("Keep this.");
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: undefined,
+    });
+  });
+  await changes.locator("del").selectText();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("two");
+  const second = page.getByRole("button", { name: "Copy draft 2" });
+  await second.press("Enter");
+  await expect.poll(clipboard).toBe(SAID.draftAgain);
+  await expect(second).toBeFocused();
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      value: () => Promise.reject(new DOMException("Denied", "NotAllowedError")),
+    });
+  });
+  await page.getByRole("button", { name: "Copy draft 1" }).click();
+  await expect.poll(clipboard).toBe(SAID.draftText);
+});
+
+test("#6511: drafts 1 and 3 stay selected and copy exactly when a fourth arrives", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { key } = await botWithTask(page, "Redpoll", "Pick two replies");
+  const cards = page.getByTestId("draft-card");
+  await send(page, "Draft one for me");
+  await expect(cards).toHaveCount(1);
+  await send(page, "Draft another for me");
+  await expect(cards).toHaveCount(2);
+  await send(page, "Draft with four projects");
+  await cards.nth(2).getByRole("button", { name: "Compare drafts" }).click();
+  const chooser = page.getByRole("dialog", { name: "Choose two drafts" });
+  await chooser.getByRole("button", { name: /^Draft 1/ }).click();
+  await chooser.getByRole("button", { name: /^Draft 3/ }).click();
+  const changes = page.getByRole("region", { name: "Draft comparison" });
+  await expect(changes).toBeFocused();
+
+  const viewer = await openViewer(own.url);
+  try {
+    await viewer.call({ type: "openSession", key });
+    await sendFrom(viewer, key, "Draft with five projects");
+    await expect(cards.nth(3).getByLabel("Compare drafts")).toHaveCount(1);
+  } finally {
+    viewer.close();
+  }
+  await expect(changes.locator("del")).toHaveText("two");
+  await expect(changes.locator("ins")).toHaveText("four");
+  await page.evaluate(() => navigator.clipboard.writeText("Keep this."));
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.getByRole("button", { name: "Copy draft 1" }).click();
+  await expect.poll(clipboard).toBe(SAID.draftText);
+  await page.getByRole("button", { name: "Copy draft 3" }).click();
+  await expect.poll(clipboard).toBe(SAID.draftText.replace("two open", "four open"));
 });
 
 test("F-669: a bot's draft for somewhere else is a card whose Copy copies it exactly; discarded, it stays folded when the conversation is opened again", async ({
@@ -1660,11 +1800,7 @@ test("F-074 F-285: a file chosen with + reaches the agent; one over the engine's
   page,
 }) => {
   await botWithTask(page, "Moorhen", "Files and limits");
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByTestId("composer").getByRole("button", { name: "Attach files" }).click();
-  await (
-    await chooser
-  ).setFiles([
+  await attachFiles(page, [
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.alloc(1024 * 1024, 65) },
     { name: "film.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(33 * 1024 * 1024) },
   ]);
@@ -1824,7 +1960,16 @@ test("F-778: a quote and comment reach the agent once and survive a reconnect", 
     (state) => state.transcripts[key]!.items.find((item) => item.quotes)?.quotes,
   );
   expect(quotes).toEqual([
-    { messageId, at: 6, text: "from the", comment: "Keep this line", from: "Tern", cut: false },
+    // The offset counts visible tags even when the selected words contain none.
+    {
+      messageId,
+      at: 6,
+      text: "from the",
+      comment: "Keep this line",
+      from: "Tern",
+      cut: false,
+      tags: true,
+    },
   ]);
   await openTask(page, "Tern", "Reply quote");
   const sent = transcript(page).locator(".quoted-passage");

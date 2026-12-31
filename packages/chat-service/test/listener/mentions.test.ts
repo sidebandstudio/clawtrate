@@ -28,9 +28,11 @@ beforeEach(async () => {
 afterEach(() => server.close());
 
 const PERSON = `<@${BEA}>`;
+/** What the engine says to each thing it is handed. */
+type Got = Parameters<Server["engine"]>[0];
 /** From a mention to the line that says its answer is ready. */
-const ready = async (answer = "canary-answer") => {
-  const { engine, listener, message, delivery } = await mentioned();
+const ready = async (answer = "canary-answer", got?: Got) => {
+  const { engine, listener, message, delivery } = await mentioned(got);
   const thread = message.id;
   await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]));
   // Its id carries when it was written.
@@ -43,8 +45,8 @@ const ready = async (answer = "canary-answer") => {
   return { engine, listener, delivery, thread, card };
 };
 /** A mention that an engine has. */
-const mentioned = async () => {
-  const engine = await server.engine();
+const mentioned = async (got?: Got) => {
+  const engine = await server.engine(got);
   await server.link(engine, "channel");
   const listener = server.listen();
   await server.ready(listener);
@@ -184,12 +186,28 @@ describe("A mention in a server", () => {
     server.world.pass(16 * 60_000);
     await server.world.host.tick();
     await soon(() => expect(server.gateway.texts(at.thread)).toEqual([LINES.noAnswer()]));
+  });
+
+  it("#5846: a press on a copy that ran out is the engine's to answer, and a post takes the line away", async () => {
+    let says: ChatGot["result"] = "let-go";
+    const at = await ready(undefined, (one) =>
+      one.kind === "press" && one.press === "post" ? says : "running",
+    );
+    await see(at);
+    server.world.pass(16 * 60_000);
+    await server.world.host.tick();
+    await soon(() => expect(server.gateway.texts(at.thread)).toEqual([LINES.noAnswer()]));
     // The copy may still stand open at its person.
-    for (const button of ["post card-1", "see card-1"])
-      expect(await server.press(button, at.thread)).toMatchObject({
-        type: 4,
-        data: { content: LINES.settled() },
-      });
+    expect(await server.press("post card-1", at.thread)).toEqual({ type: 6 });
+    await soon(() => expect(server.theirs().at(-1)?.body.content).toBe(LINES.letGo()));
+    // It still waits, so this posts it.
+    says = "running";
+    await server.press("post card-1", at.thread);
+    const posts = () =>
+      at.engine.deliveries.filter((one) => one.kind === "press" && one.press === "post");
+    await soon(() => expect(posts()).toHaveLength(2));
+    await server.send(at.engine, posts()[1]!, { as: "post", text: "canary-answer" });
+    expect(server.gateway.texts(at.thread)).toEqual(["canary-answer"]);
   });
 
   it("#4187: someone else's press shows nothing and reaches no engine", async () => {
@@ -551,6 +569,12 @@ describe("A mention in a server", () => {
     server.gateway.happen("MESSAGE_CREATE", server.message(eve));
     const line = LINES.serverNotLinked(`<@${EVE}>`);
     await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([line]));
+    expect(server.gateway.asked.at(-1)!.body.components).toEqual([
+      {
+        type: 1,
+        components: [{ type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open/discord` }],
+      },
+    ]);
     server.gateway.happen("MESSAGE_CREATE", server.message(eve));
     server.gateway.happen("MESSAGE_CREATE", server.message({ channel_id: OTHER_CHANNEL }));
     await soon(() =>
@@ -819,6 +843,23 @@ describe("A mention in a server", () => {
     server.world.pass(2 * MINUTE);
     await server.world.host.tick();
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverCouldnt()]));
+  });
+
+  it("#6435: a mention that comes two minutes after it was written opens no thread and starts nothing, and what runs goes on", async () => {
+    const at = await ready();
+    const before = at.engine.deliveries.length;
+    // Its machine's clock is wrong, so it takes them for new.
+    await server.ready(server.listen({ behind: 5 * MINUTE }));
+    const heard = (ms: number) =>
+      server.gateway.happen("MESSAGE_CREATE", server.message({}, server.world.now() - ms));
+    heard(2 * MINUTE);
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.serverCouldnt()]));
+    await server.world.host.settled();
+    expect(server.gateway.asked.filter(({ call }) => call.endsWith("/threads"))).toHaveLength(1);
+    expect(server.gateway.texts(at.thread)).toEqual([LINES.ready(PERSON)]);
+    expect(at.engine.deliveries).toHaveLength(before);
+    heard(MINUTE);
+    await soon(() => expect(at.engine.deliveries).toHaveLength(before + 1));
   });
 
   it("#4187: an engine can post nowhere but where its person was heard", async () => {
@@ -1105,6 +1146,27 @@ describe("The role Discord made for the app", () => {
     names(OWN, { author: { id: EVE }, channel_id: OTHER_CHANNEL });
     await soon(() => expect(server.gateway.texts(OTHER_CHANNEL)).toHaveLength(1));
     expect(texts()).toHaveLength(1);
+  });
+
+  it("#6435: of two that came while the listener was away, one deleted since gets no line, and the other gets its own", async () => {
+    const first = await listens();
+    const session = first.session();
+    first.stop();
+    await first.done;
+    // Discord takes its time over what was missed, and tells of the deletion last.
+    server.gateway.control.replays = false;
+    const { d } = names(OWN, { author: { id: EVE } });
+    names(OWN, { channel_id: OTHER_CHANNEL });
+    server.gateway.happen("MESSAGE_DELETE", { id: (d as { id: string }).id, channel_id: CHANNEL });
+    const next = server.listen({ session });
+    await soon(() => expect(server.gateway.said.at(-1)?.op).toBe(6));
+    server.gateway.replay(2);
+    await soon(() => expect(next.session()!.seen).toBeGreaterThan(session!.seen + 1));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(server.gateway.asked.filter(({ body }) => body?.content !== undefined)).toEqual([]);
+    server.gateway.replay();
+    await soon(() => expect(server.gateway.texts(OTHER_CHANNEL)).toEqual([LINES.pickApp()]));
+    expect(texts()).toEqual([]);
   });
 });
 

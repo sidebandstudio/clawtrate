@@ -6,6 +6,8 @@
 
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "@clawtrate/core";
 
+export const EXCEL_SEPARATOR = /^sep=;(?:\r\n?|\n|$)/i;
+
 export type Table = {
   /** The rows drawn, the first one the header, each with exactly `columns` cells. */
   rows: string[][];
@@ -15,6 +17,8 @@ export type Table = {
   totalRows: number;
   /** The widest kept row's cells, drawn or not. */
   widest: number;
+  /** A padded row or a broken quote can be shown as read, but cannot be matched reliably. */
+  irregular?: true;
 };
 
 /** Where the unquoted part of a field that starts at `from` ends: its delimiter, a line end, or the text's end. */
@@ -27,17 +31,19 @@ function fieldEnd(text: string, from: number, delimiter: number): number {
 }
 
 /**
- * The table `text` holds, with `delimiter` between its fields ("," for CSV, a tab for TSV). A
+ * The table `text` holds, with `delimiter` between its fields ("," or ";" for CSV, a tab for TSV). A
  * record ends at `\r\n`, `\r` or `\n`; a line end that ends the text starts no record. Where the
  * text breaks the RFC's form, it is read as written: a quote inside an unquoted field is a quote,
  * what follows a closing quote up to the delimiter stays in the field, and a quote that never
  * closes takes the rest of the text (as when the preview was cut inside it).
  */
-export function tableOf(text: string, delimiter: "," | "\t"): Table {
+export function tableOf(text: string, delimiter: "," | ";" | "\t"): Table {
+  if (delimiter === ";") text = text.replace(EXCEL_SEPARATOR, "");
   const split = delimiter.charCodeAt(0);
   const rows: string[][] = [];
   let totalRows = 0;
   let widest = 0;
+  let irregular = false;
   let cells: string[] = [];
   let count = 0;
   const kept = () => totalRows < MAX_TABLE_ROWS;
@@ -47,6 +53,7 @@ export function tableOf(text: string, delimiter: "," | "\t"): Table {
   };
   const endRow = () => {
     if (kept()) {
+      if (totalRows && count !== widest) irregular = true;
       rows.push(cells);
       widest = Math.max(widest, count);
     }
@@ -57,11 +64,13 @@ export function tableOf(text: string, delimiter: "," | "\t"): Table {
   let at = 0;
   while (at < text.length) {
     let value = "";
-    if (text.charCodeAt(at) === 0x22) {
+    const quoted = text.charCodeAt(at) === 0x22;
+    if (quoted) {
       at += 1;
       for (;;) {
         const quote = text.indexOf('"', at);
         if (quote === -1) {
+          irregular = true;
           value += text.slice(at);
           at = text.length;
           break;
@@ -75,7 +84,9 @@ export function tableOf(text: string, delimiter: "," | "\t"): Table {
       }
     }
     const end = fieldEnd(text, at, split);
-    value += text.slice(at, end);
+    const tail = text.slice(at, end);
+    if (quoted ? tail.length > 0 : tail.includes('"')) irregular = true;
+    value += tail;
     at = end;
     endField(value);
     if (at >= text.length) {
@@ -96,7 +107,7 @@ export function tableOf(text: string, delimiter: "," | "\t"): Table {
   }
   const columns = Math.min(widest, MAX_TABLE_COLUMNS);
   for (const row of rows) while (row.length < columns) row.push("");
-  return { rows, columns, totalRows, widest };
+  return { rows, columns, totalRows, widest, ...(irregular ? { irregular: true } : {}) };
 }
 
 /** The delimiter of a table file, by its media type or its extension; null when it isn't one. */

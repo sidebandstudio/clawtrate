@@ -1,6 +1,7 @@
 // What the session knows about its running turn.
 
 import type { TokensUsed, TurnFailure } from "../adapter.ts";
+import { Untaken } from "../untaken.ts";
 import type { TurnError } from "./protocol/v2/TurnError.ts";
 
 /** How a turn ended. */
@@ -30,6 +31,8 @@ export interface Turn {
   readonly messages: Map<string, string>;
   /** The paths each file change names, moves' new paths included, by Codex's item id. */
   readonly changes: Map<string, readonly string[]>;
+  /** The steers Codex hasn't said it took, by the ids they went with. */
+  readonly untaken: Untaken;
   /** The engine's `start_task` and `message_task` calls this turn made, let through or asked. */
   startedTasks: number;
   /** Its conversation's running total before it, once Codex said one under its id. */
@@ -67,6 +70,7 @@ export function newTurn(id: string): Turn {
     late: false,
     messages: new Map(),
     changes: new Map(),
+    untaken: new Untaken(),
     startedTasks: 0,
     usedBefore: undefined,
     helped: false,

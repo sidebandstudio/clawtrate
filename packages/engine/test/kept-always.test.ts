@@ -146,7 +146,7 @@ describe("#4443: what Claude Code kept in a bot's folder", () => {
         data,
         (write) => {
           writeFileSync(file, '{"mine":true}');
-          before?.(write);
+          if (typeof before === "function") before(write);
         },
         mode,
       ),

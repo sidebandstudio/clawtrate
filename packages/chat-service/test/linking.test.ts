@@ -1,10 +1,10 @@
 import type { ChatBegun, ChatStarted } from "@clawtrate/core";
-import { CHAT_FRAME_MAX_BYTES } from "@clawtrate/core";
+import { CHAT_FRAME_MAX_BYTES, CHAT_PROTOCOL } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
 import { LINES, PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest, type StandInEngine } from "./stand-ins.ts";
-import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
+import { ANA, createWorld, declined, FACE, ORIGIN, TEAM, TEAM_NAME, type World } from "./world.ts";
 
 let world: World;
 beforeEach(async () => void (world = await createWorld()));
@@ -36,10 +36,14 @@ describe("an engine's socket", () => {
   });
 
   it("#4187: an engine of another version of what the two say to each other doesn't get in", async () => {
-    const refused = `closed ${CLOSED.refused}`;
-    await expect(connectEngine(world.host.port, engineKey(), { protocol: 1 })).rejects.toThrow(
-      refused,
-    );
+    const { port } = world.host;
+    for (const [protocol, code] of [
+      [CHAT_PROTOCOL - 1, CLOSED.outdated],
+      [CHAT_PROTOCOL + 1, CLOSED.refused],
+    ] as const)
+      await expect(connectEngine(port, engineKey(), { protocol })).rejects.toThrow(
+        `closed ${code}`,
+      );
   });
 
   it("#4187: a newer socket of the same engine takes over", async () => {
@@ -136,7 +140,7 @@ describe("linking", () => {
     expect(finished).toMatchObject({
       ok: true,
       value: {
-        workspace: "Team",
+        workspace: TEAM_NAME,
         // The way to that person's conversation with the app.
         appId: "A0CLAWTRATE",
         places: [
@@ -277,14 +281,14 @@ describe("linking", () => {
     expect(world.host.everything()).not.toMatch(/sign-in|hold:|request:/);
   });
 
-  it("#4187: the page behind 'Open Clawtrate' says the way in words and leaves a link being made alone", async () => {
+  it("#4187: the page behind 'Open Clawtrate' opens Slack in the app and leaves a link being made alone", async () => {
     const page = await world.get("/open/slack");
     expect(page.status).toBe(200);
     // What the browser needs for a link that is being made there.
     expect(page.headers.get("set-cookie")).toBeNull();
     const html = await page.text();
     expect(html).toContain('<a href="clawtrate://connections/slack">Open Clawtrate</a>');
-    expect(html).toContain("Settings › Connections › Slack");
+    expect(html).not.toContain("Settings");
     expect((await world.get("/open/slack?team=T0TEAM")).status).toBe(200);
     expect((await world.post({ path: "/open/slack", init: { method: "POST" } })).status).toBe(405);
     expect((await world.get("/open/other")).status).toBe(404);
@@ -294,6 +298,18 @@ describe("linking", () => {
     expect(opens).toContain('<a href="clawtrate://open">Open Clawtrate</a>');
     // Nothing of its own address goes into it.
     expect(await (await world.get("/open?bot=otto&text=hi")).text()).toBe(opens);
+  });
+
+  it("#8542: the Discord button opens Discord connections without passing along a conversation", async () => {
+    const page = await world.get("/open/discord");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("set-cookie")).toBeNull();
+    const html = await page.text();
+    expect(html).toContain('<a href="clawtrate://connections/discord">Open Clawtrate</a>');
+    expect(await (await world.get("/open/discord?channel=123")).text()).toBe(html);
+    expect((await world.post({ path: "/open/discord", init: { method: "POST" } })).status).toBe(
+      405,
+    );
   });
 
   describe("a channel, by the link of one's own conversation", () => {
@@ -426,13 +442,52 @@ describe("linking", () => {
       `/slack/return?${new URLSearchParams({ error: "access_denied", state })}`,
       { cookie: browser.cookie },
     );
-    expect(await back.text()).toContain("Nothing was linked");
-    expect(await engine.call({ kind: "finish", request, code: "any" })).toMatchObject({
+    const finish = { kind: "finish", ...(await declined(back)) };
+    expect(finish.request).toBe(request);
+    expect(world.host.everything()).not.toContain(finish.code);
+    expect(await engine.call({ ...finish, code: "wrong" })).toMatchObject({
       ok: false,
-      why: "expired",
+      why: "refused",
     });
+    expect(world.host.everything()).toContain("request:");
+    expect(await engine.call(finish)).toMatchObject({ ok: false, why: "refused" });
+    expect(world.host.everything()).not.toContain("request:");
+    expect(await engine.call(finish)).toMatchObject({ ok: false, why: "expired" });
     expect(world.slack.calls).toEqual([]);
   });
+
+  it.each(["slack", "discord"])(
+    "#5896: only the initiating browser and engine return a refusal once at %s",
+    async (service) => {
+      const key = engineKey();
+      const engine = await world.engine({}, key);
+      const link = await world.link(engine);
+      const calls = world.slack.calls.length;
+      const { value } = (await engine.call({ kind: "start", service })) as { value: ChatStarted };
+      const { there, cookie } = await world.open(value.url);
+      const state = there!.searchParams.get("state")!;
+      const back = (state: string, cookie: string) =>
+        world.get(`/${service}/return?${new URLSearchParams({ error: "access_denied", state })}`, {
+          cookie,
+        });
+      for (const invalid of [await back(state, ""), await back(state + "x", cookie)]) {
+        expect(invalid.status).toBe(410);
+        expect(await invalid.text()).not.toContain("clawtrate://");
+      }
+      const finish = { kind: "finish", ...(await declined(await back(state, cookie))) };
+      expect(finish.request).toBe(value.request);
+      expect((await back(state, cookie)).status).toBe(410);
+      expect(await (await world.engine()).call(finish)).toMatchObject({
+        ok: false,
+        why: "not-yours",
+      });
+      expect(await engine.call(finish)).toMatchObject({ ok: false, why: "refused" });
+      expect(await engine.call(finish)).toMatchObject({ ok: false, why: "expired" });
+      expect(world.slack.calls).toHaveLength(calls);
+      expect(world.discord.calls).toEqual([]);
+      expect((await world.engine({}, key)).ready.links).toEqual([link]);
+    },
+  );
 
   it("#4187: a picture from anywhere but Clawtrate's website is refused", async () => {
     const engine = await world.engine();

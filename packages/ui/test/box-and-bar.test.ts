@@ -1,15 +1,23 @@
 // The message box and the bar in its place, drawn in turn as they are in a chat whose bot starts and
 // stops taking this person's messages (#3617): nothing they were writing is lost, and ⌘. and Escape
 // stop the run there as in the box. The real composer on a real engine.
-import type { BridgeCommand, BridgeResultFor, ClawtrateBridge } from "@clawtrate/core";
+import {
+  HostReplyLost,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
+import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { focusChat } from "../src/chat-focus.ts";
 import { ClosedChat, type StopThere } from "../src/ClosedChat.tsx";
 import { Composer } from "../src/Composer.tsx";
+import { isKeptSend } from "../src/kept-sends.ts";
 import { shelfMessages } from "../src/live.ts";
+import { NO_ROOM_TO_SETTLE, takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { TAKEN_BACK_WORDS } from "../src/whose.ts";
 import {
@@ -53,12 +61,12 @@ async function chat() {
     ...real,
     invoke: async (command: BridgeCommand) => {
       const result = await real.invoke(command);
-      if (command.type !== "takeBackMessage") return result;
+      if (command.type !== "takeBackMessage" || command.look) return result;
       await answered;
       return { ...(result as BridgeResultFor<TakeBack>), attachments: [FILE] };
     },
   } as ClawtrateBridge;
-  const scope = `engine:${key}`;
+  const scope = `engine:${me.client.state.connection.gatewayId}`;
   const Here = ({ closed }: { closed: boolean }) => {
     const state = useClawtrateState();
     const transcript = state.transcripts[key];
@@ -105,6 +113,10 @@ async function chat() {
   });
   const field = () => tree.root.findAllByProps({ "data-testid": "composer-input" })[0];
   return {
+    me,
+    key,
+    real,
+    send,
     answer: () => act(async () => answer()),
     draw: (now: "box" | "bar") => act(() => tree.update(at(now === "bar"))),
     text: () => field()?.props.value,
@@ -256,4 +268,152 @@ it("#3617: ⌘. and Escape stop the run from the bar, and nothing while none run
   expect(await press(".", elsewhere, command)).toBe(0);
   await act(() => tree.unmount());
   expect(pressed.size).toBe(0);
+});
+
+it("with a bot that runs for nobody yet, the bar says why and whom to ask in place of who can use it", () => {
+  const bridge = { getState: () => ({}), subscribe: () => () => {} } as unknown as ClawtrateBridge;
+  const drawn = (why?: string) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(ClosedChat, {
+          ...{ bot: "Ada", stop: null, why, onAnnounce: () => {} },
+          waiting: {
+            ...{ messages: [], scope: null, offline: false, takesBack: true },
+            place: { gatewayId: null, taskKey: "task-1", sessionId: undefined },
+          },
+        }),
+      }),
+    );
+  const others = "only Managers and the owner can use it.";
+  expect(drawn()).toContain(others);
+  const why = "Ask a Manager or the owner to choose another agent for Ada.";
+  expect(drawn(why)).toContain(why);
+  expect(drawn(why)).not.toContain(others);
+});
+
+it("#7144: with no room for a copy, Edit on the bar explains why the message still waits on the engine", async () => {
+  const here = await chat();
+  await here.type("Half a thought");
+  await here.draw("bar");
+  const store = globalThis.localStorage;
+  vi.stubGlobal("localStorage", {
+    ...store,
+    setItem(name: string, value: string) {
+      if (isKeptSend(name)) throw new Error("QuotaExceededError");
+      store.setItem(name, value);
+    },
+  });
+  await here.edit();
+  await here.answer();
+  await waitUntil(
+    () => here.waiting() === 0 || here.all().some((line) => line.includes(NO_ROOM_TO_SETTLE)),
+    "the answer to Edit",
+  );
+  expect(here.waiting()).toBe(1);
+  expect(here.all().some((line) => line.includes(NO_ROOM_TO_SETTLE))).toBe(true);
+  await here.draw("box");
+  expect(here.text()).toBe("Half a thought");
+});
+
+it("#5884: a device with room for it only once has the words and the file of a message edited on the bar in the draft", async () => {
+  const kept = new Map<string, string>();
+  const names = (of: (name: string) => boolean) => [...kept.keys()].filter(of);
+  const isDraft = (name: string) => name.startsWith("clawtrate.draft-entry.");
+  const isFiles = (name: string) => name.startsWith("clawtrate.draft-engine-files.");
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      if ((isDraft(name) || isFiles(name)) && names(isKeptSend).length > 0)
+        throw new Error("QuotaExceededError");
+      kept.set(name, value);
+    },
+    removeItem: (name: string) => void kept.delete(name),
+  });
+  const here = await chat();
+  await here.draw("bar");
+  await here.edit();
+  expect(names(isKeptSend)).toHaveLength(1);
+  await here.answer();
+  await waitUntil(() => names(isKeptSend).length === 0, "its copy let go");
+  expect(names(isDraft).map((name) => kept.get(name))).toEqual(["null\nThen the pots."]);
+  expect(names(isFiles).map((name) => JSON.parse(kept.get(name)!))).toEqual([[FILE]]);
+});
+
+it("#5883: an open box shows two returned messages ahead of the draft and keeps them on Reopen", async () => {
+  const here = await chat();
+  const { real, me, key } = here;
+  await here.type("Half a thought");
+  const at = stamp(me.client);
+  await act(async () => {
+    await here.send("Then the path.");
+    await until(me.client, () => here.waiting() === 2);
+    const waiting = await real.invoke({ type: "waitingToSettle", key, stamp: at });
+    expect(waiting.count).toBe(2);
+    await takeBackBeforeSettling(real, key, at, waiting);
+  });
+  const words = "Then the pots.\n\nThen the path.\n\nHalf a thought";
+  expect(here.text()).toBe(words);
+  await act(async () => {
+    await real.invoke({ type: "archiveTask", key, stop: true, stamp: at });
+  });
+  await here.draw("bar");
+  expect(here.text()).toBeUndefined();
+  await act(async () => {
+    await real.invoke({ type: "restoreTask", key, stamp: at });
+  });
+  await here.draw("box");
+  expect(here.text()).toBe(words);
+  expect(here.waiting()).toBe(0);
+});
+
+it("#6649: with an answer to Stop and settle lost, the real engine's chat has both messages once, in order, on Reopen", async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return kept.size;
+    },
+    key: (at: number) => [...kept.keys()][at] ?? null,
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => void kept.set(name, value),
+    removeItem: (name: string) => void kept.delete(name),
+  });
+  const copies = () => [...kept.keys()].filter(isKeptSend);
+  const here = await chat();
+  const { real, me, key } = here;
+  await here.type("Half a thought");
+  const at = stamp(me.client);
+  await act(async () => {
+    await here.send("Then the path.");
+    await until(me.client, () => here.waiting() === 2);
+  });
+  await here.draw("bar");
+  // The engine takes the newest out, and its answer never comes.
+  let lost = false;
+  const losing = {
+    ...real,
+    invoke: async (command: BridgeCommand) => {
+      const answer = await real.invoke(command);
+      if (command.type !== "takeBackMessage" || command.look || lost) return answer;
+      lost = true;
+      throw new HostReplyLost();
+    },
+  } as ClawtrateBridge;
+  const settle = async () => {
+    const waiting = await real.invoke({ type: "waitingToSettle", key, stamp: at });
+    await takeBackBeforeSettling(losing, key, at, waiting);
+  };
+  await act(async () => {
+    await expect(settle()).rejects.toThrow(new HostReplyLost().message);
+    await settle();
+    await real.invoke({ type: "archiveTask", key, stop: true, stamp: at });
+  });
+  expect(copies()).toHaveLength(2);
+  await act(async () => {
+    await real.invoke({ type: "restoreTask", key, stamp: at });
+  });
+  await here.draw("box");
+  await waitUntil(() => copies().length === 0, "both back in the box");
+  expect(here.text()).toBe("Then the pots.\nThen the path.\nHalf a thought");
+  expect(here.waiting()).toBe(0);
 });

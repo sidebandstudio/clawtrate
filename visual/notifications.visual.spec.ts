@@ -108,15 +108,27 @@ test.describe("a bot's Notifications switch", () => {
     await expect(page.getByTestId("bot-notifications")).toHaveCount(0);
   });
 
-  test("F-204: with the system's notifications off, a mark and where to turn them on", async ({
+  test("#8502: Turn on shows a failed launch beside the bot switch without changing it", async ({
     page,
   }) => {
+    await openFixture(page, `${PANE}&notify=system-off`);
+    const row = page.getByTestId("bot-notifications");
+    await expect(
+      row.getByText("macOS has notifications off for Clawtrate.", { exact: true }),
+    ).toBeVisible();
+    await expect(row.getByRole("alert")).toHaveCount(0);
+    await row.getByRole("button", { name: "Turn on" }).click();
+    await expect(row.getByRole("alert")).toContainText("couldn't open notification settings");
+    await expect(row.getByRole("switch")).toBeChecked();
+  });
+
+  test("F-204: with the system's notifications off, a warning and Turn on", async ({ page }) => {
     await openFixture(page, `${PANE}&notify=system-off`);
     const toggle = page.getByRole("switch", { name: "Notifications" });
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("system-notify-off")).toBeVisible();
     await expect(toggle).toHaveAccessibleDescription(
-      "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.",
+      "macOS has notifications off for Clawtrate. Kept on this device.",
     );
   });
 });
@@ -538,14 +550,14 @@ for (const size of [WIDE, PHONE])
   test.describe(`quiet hours with the system's notifications off ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-204: quiet hours carry the mark and where to turn notifications on; From and Until line up (#2921)", async ({
+    test("F-204: quiet hours carry the system warning; From and Until line up (#2921)", async ({
       page,
     }) => {
       const settings = await notificationSettings(page, "system-off");
       const toggle = settings.getByRole("switch", { name: "Quiet hours" });
       await expect(settings.getByTestId("system-notify-off")).toBeVisible();
       await expect(toggle).toHaveAccessibleDescription(
-        "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you and what your routines did. Kept on this device.",
+        "macOS has notifications off for Clawtrate. No notifications from the start to the end time, by this device's clock. When they end, you get one for what still waits for you and what your routines did. Kept on this device.",
       );
       await toggle.click();
       const from = settings.getByLabel("From", { exact: true });
@@ -560,6 +572,30 @@ for (const size of [WIDE, PHONE])
       expect(name!.y).toBeLessThan(a!.y + a!.height / 2);
       expect(name!.y + name!.height).toBeGreaterThan(a!.y + a!.height / 2);
       await picture(page, `settings-quiet-hours-system-off-dark-${size.name}.png`);
+    });
+  });
+
+for (const size of [WIDE, PHONE])
+  test.describe(`Windows notifications ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5949: Settings warns about one failed Windows notification and keeps the switch on", async ({
+      page,
+    }) => {
+      const settings = await notificationSettings(page, "windows-failed");
+      const row = settings.getByTestId("device-notifications");
+      const toggle = row.getByRole("switch", { name: "Notifications on this PC" });
+      const message =
+        "Windows couldn't show the last notification. Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.";
+      await expect(row.getByTestId("system-notify-off")).toBeVisible();
+      await expect(toggle).toBeChecked();
+      await expect(row.getByRole("button", { name: "Open notification settings" })).toBeVisible();
+      await expect(toggle).toHaveAccessibleDescription(message);
+      await row.getByRole("button", { name: "About Notifications on this PC" }).focus();
+      const note = settings.locator("#device-notify-note");
+      await expect(note).toBeVisible();
+      await expect(note).toHaveText(message);
+      await picture(page, `settings-notifications-windows-failed-dark-${size.name}.png`);
     });
   });
 

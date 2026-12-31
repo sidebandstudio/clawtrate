@@ -4,12 +4,14 @@
 // Disconnect with what became of it. Wide and at phone width, dark and light.
 
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
@@ -65,6 +67,141 @@ async function disconnect(page: Page) {
   await expect(ask).toBeVisible();
   return ask;
 }
+
+test("#8427: Escape from Connect Google returns the keyboard to Add app", async ({ page }) => {
+  await connections(page, "on");
+  await connect(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Add app", exact: true })).toBeFocused();
+});
+
+test.describe("Google on a phone in landscape", () => {
+  test.use(contextFor({ name: "landscape", width: 844, height: 390, phone: true }));
+
+  // Only a swipe proves a finger can reach the row. A click can scroll hidden overflow.
+  async function swipe(page: Page, from: number, to: number) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y === undefined ? [] : [{ x: 422, y }],
+      });
+    await touch("touchStart", from);
+    for (let step = 1; step <= 5; step++) {
+      await touch("touchMove", from + ((to - from) * step) / 5);
+    }
+    await touch("touchEnd");
+    await cdp.detach();
+  }
+
+  test("#5506: scrolling Connect Google reaches the Calendar choice", async ({ page }) => {
+    await connections(page, "on");
+    await connect(page);
+    const choices = card(page).getByRole("group", { name: "What to connect" });
+    await expect(card(page)).toBeInViewport({ ratio: 1 });
+    await swipe(page, 335, 55);
+    await expect(google(page)).toBeInViewport({ ratio: 1 });
+    await swipe(page, 55, 335);
+    await expect(choices.locator("label").last()).toBeInViewport({ ratio: 1 });
+    const calendar = choices.getByRole("checkbox", { name: "Calendar" });
+    await calendar.tap();
+    await expect(calendar).toBeChecked();
+  });
+
+  test("#5506: scrolling Manage Google reaches the last account choice and the last access action", async ({
+    page,
+  }) => {
+    await connections(page, "granted");
+    await page.evaluate(() => {
+      type Fixture = { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const connections = state.connections!;
+        const extra = ["three", "four", "five", "six"].map((id) => ({
+          ...connections.accounts[0]!,
+          id,
+          address: `${id}@example.com`,
+        }));
+        return {
+          ...state,
+          connections: { ...connections, accounts: [...connections.accounts, ...extra] },
+        };
+      });
+    });
+    const shown = await account(page);
+    await shown.getByRole("button", { name: "Switch, desk@example.com" }).tap();
+    const lastAccount = page.getByTestId("connections-accounts").getByRole("button").last();
+    await expect(lastAccount).toHaveText("six@example.com");
+    await expect(page.getByTestId("connections-accounts")).toBeInViewport({ ratio: 1 });
+    await expect(lastAccount).not.toBeInViewport();
+    await swipe(page, 335, 55);
+    await expect(lastAccount).toBeInViewport({ ratio: 1 });
+    await lastAccount.tap();
+    await expect(shown.getByTestId("access-address")).toHaveText("six@example.com");
+
+    await page.getByRole("button", { name: "Manage Google" }).tap();
+    const more = page.getByTestId("connections-more");
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await expect(more.getByRole("button", { name: /^Disconnect Google/ })).not.toBeInViewport();
+    for (let i = 0; i < 3; i++) await swipe(page, 335, 55);
+    for (const name of ["Add another account", /^Disconnect Google/]) {
+      const last = more.getByRole("button", { name });
+      await expect(last).toBeInViewport({ ratio: 1 });
+    }
+  });
+});
+
+/** The engine offers just these to connect from now on. */
+const offers = (page: Page, groups: ("mail" | "calendar")[]) =>
+  page.evaluate((groups) => {
+    type Fixture = { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, google: { groups, disconnect: true } },
+    }));
+  }, groups);
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`What can be connected changes at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#6515: Gmail chosen and gone leaves Calendar to choose, says so, and a sign-in starts only on a press", async ({
+      page,
+    }) => {
+      await connections(page, "on", "dark", "&ends=timed-out");
+      await connect(page);
+      await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+      await offers(page, ["calendar"]);
+      const calendar = card(page).getByRole("checkbox", { name: "Calendar" });
+      await expect(card(page).getByRole("alert")).toHaveText(
+        "Gmail can't be connected here now. Check your choice.",
+      );
+      await expect(card(page).getByRole("checkbox")).toHaveCount(1);
+      await expect(calendar).not.toBeChecked();
+      await expect(google(page)).toHaveAttribute("aria-disabled", "true");
+      await pictureOnly(page).toHaveScreenshot(`connect-google-changed-dark-${size.name}.png`);
+      await calendar.check();
+      await google(page).click();
+      await expect(page.getByTestId("sign-in-ended")).toHaveText("Sign-in timed out. Try again.");
+      await offers(page, ["mail", "calendar"]);
+      await expect(page.getByTestId("sign-in-ended")).toHaveText("Sign-in timed out.");
+      await expect(card(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
+      const review = card(page).getByRole("button", { name: "Review choices" });
+      await expect(review).toBeFocused();
+      await pictureOnly(page).toHaveScreenshot(`connect-google-review-dark-${size.name}.png`);
+      await review.click();
+      await expect(calendar).toBeChecked();
+      await expect(card(page).getByRole("checkbox", { name: "Gmail" })).not.toBeChecked();
+      await offers(page, []);
+      await expect(card(page).getByRole("alert")).toHaveText("Google can't be connected here now.");
+      await expect(google(page)).toHaveCount(0);
+      await pictureOnly(page).toHaveScreenshot(`connect-google-none-dark-${size.name}.png`);
+      await card(page).locator(".cx-foot").getByRole("button", { name: "Close" }).click();
+      await expect(card(page)).toHaveCount(0);
+      await expect(title(page)).toHaveText("Connections");
+    });
+  });
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of ["dark", "light"] as const) {
@@ -527,6 +664,64 @@ test("#4249: Disconnect asks the engine first, and says when it couldn't", async
   await expect(shown.getByRole("alert")).toHaveText("That didn't go through. Try again.");
   await expect(page.getByTestId("connections-disconnect")).toHaveCount(0);
 });
+
+for (const [size, says] of [
+  [{ width: 320, height: 420 }, "small"],
+  [{ width: 450, height: 280 }, "at double size"],
+] as const)
+  test(`#6358: in a window that is ${says}, the question before Disconnect has the whole address and every answer`, async ({
+    page,
+  }) => {
+    const long = `${"allotment-society-newsletter-and-seed-swap-desk".padEnd(63, "x")}2@example.com`;
+    await connections(page, "granted", "dark", "&mail=3");
+    await page.evaluate((address) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connections: {
+          ...state.connections!,
+          accounts: state.connections!.accounts.map((each) =>
+            each.id === "account-desk" ? { ...each, address } : each,
+          ),
+        },
+      }));
+    }, long);
+    await account(page, long);
+    await page.setViewportSize(size);
+    const ask = await disconnect(page);
+    const heading = ask.getByRole("heading");
+    await expect(heading).toHaveText(`Disconnect ${long}?`);
+    // The question is read first, from its top: Cancel is the next stop.
+    await expect(heading).toBeFocused();
+    expect(await ask.locator(".cx-disconnect").evaluate((card) => card.scrollTop)).toBe(0);
+    const inside = (which: ReturnType<typeof ask.getByRole>) =>
+      which.evaluate((at) => {
+        const words = document.createRange();
+        words.selectNodeContents(at);
+        const text = words.getBoundingClientRect();
+        const dialog = at.closest("dialog")!.getBoundingClientRect();
+        return {
+          across: text.left >= dialog.left && text.right <= dialog.right,
+          down: text.top >= dialog.top - 1 && text.bottom <= dialog.bottom + 1,
+        };
+      });
+    expect((await inside(heading)).across).toBe(true);
+    for (const answer of ["Cancel", "Only on this computer", "Disconnect"]) {
+      await page.keyboard.press("Tab");
+      const button = ask.getByRole("button", { name: answer, exact: true });
+      await expect(button).toBeFocused();
+      await expect.poll(() => inside(button)).toEqual({ across: true, down: true });
+    }
+    expect(
+      await ask
+        .locator(".cx-disconnect")
+        .evaluate((question) => question.scrollWidth <= question.clientWidth),
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(ask).toHaveCount(0);
+  });
 
 test("#4249: Cancel keeps the account and its bots' access", async ({ page }) => {
   await connections(page, "granted", "dark", "&mail=3");

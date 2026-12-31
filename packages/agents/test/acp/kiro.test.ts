@@ -13,10 +13,13 @@ import {
   SignInNeededError,
 } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { COPILOT } from "../../src/acp/copilot.ts";
 import type { AcpSession } from "../../src/acp/session.ts";
 import { KIRO, kiroModels, kiroSignedIn } from "../../src/acp/kiro.ts";
-import { acpLaunch } from "../../src/acp/launch.ts";
+import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
+import { OPENCODE } from "../../src/acp/opencode.ts";
 import { spawnProgram } from "../../src/name.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-kiro.mjs", import.meta.url));
@@ -164,6 +167,29 @@ describe("a Kiro session", () => {
     expect(Object.keys(declared).sort()).toEqual(["fs", "terminal"]);
   });
 
+  it("#6491: each prompt reports the confirmed model after opening on auto, a refusal reports nothing", async () => {
+    const { session, heard, acp } = await open();
+    expect(heard.of("session")[0]).toMatchObject({ model: "auto" });
+    for (const turnId of ["one", "two"]) {
+      await session.startTurn({ turnId, text: "hi", files: [] });
+      const prompt = await acp.next("session/prompt");
+      acp.say("Hi.");
+      prompt.answer({ stopReason: "end_turn" });
+      await heard.ended(turnId);
+    }
+    await session.startTurn({
+      turnId: "three",
+      text: "hi",
+      files: [],
+      choice: { model: "missing", fast: false },
+    });
+    expect(await heard.ended("three")).toMatchObject({ failure: { kind: "model_refused" } });
+    expect(heard.of("turn_settings")).toEqual([
+      { type: "turn_settings", turnId: "one", model: "claude-sonnet" },
+      { type: "turn_settings", turnId: "two", model: "claude-sonnet" },
+    ]);
+  });
+
   it("reads its model setting, and sets the model chosen before the prompt", async () => {
     const { session, heard, acp } = await open();
     expect(session.settings.model).toEqual({
@@ -240,8 +266,8 @@ describe("a Kiro session", () => {
         kind: "approval",
         prompt: "npm run test",
         options: [
-          { id: "accept", label: "Allow" },
-          { id: "reject", label: "Deny" },
+          { id: "allow_once", label: "Allow once" },
+          { id: "decline", label: "Don't allow" },
         ],
         status: "open",
         itemId: "t1:tool:c1",
@@ -250,7 +276,7 @@ describe("a Kiro session", () => {
     await expect(
       session.respond({ requestId: "acp:7", answer: { optionId: "always-accept" } }),
     ).rejects.toThrow("does not take that answer");
-    await session.respond({ requestId: "acp:7", answer: { optionId: "accept" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "allow_once" } });
     expect((await answered).result).toEqual({
       outcome: { outcome: "selected", optionId: "accept" },
     });
@@ -454,10 +480,10 @@ describe("Kiro's stand-in program, run for real", () => {
       await session.startTurn({ turnId: "t2", text: "run the shell", files: [] });
       const request = await heard.nextOf("request");
       expect(request.options).toEqual([
-        { id: "accept", label: "Allow" },
-        { id: "reject", label: "Deny" },
+        { id: "allow_once", label: "Allow once" },
+        { id: "decline", label: "Don't allow" },
       ]);
-      await session.respond({ requestId: request.id, answer: { optionId: "accept" } });
+      await session.respond({ requestId: request.id, answer: { optionId: "allow_once" } });
       expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
       expect(heard.of("message").at(-1)).toMatchObject({ text: "I ran it." });
     } finally {
@@ -477,3 +503,128 @@ describe("Kiro's stand-in program, run for real", () => {
     await expect(opening).rejects.toThrow("Authentication required");
   });
 });
+
+describe("Kiro installed on Windows while the engine runs", () => {
+  const LOCAL = "D:\\Local Data";
+  const FOLDER = `${LOCAL}\\Kiro-Cli`;
+  const INSTALLED = `${FOLDER}\\kiro-cli.exe`;
+  /** The engine's own variables, from before the install: its PATH has no Kiro. */
+  const BEFORE = { Path: "D:\\Tools", LocalAppData: LOCAL };
+
+  /** A made-up Windows computer with only these files, whose names match in any case. */
+  const windows = (...files: string[]) => ({
+    platform: "win32" as const,
+    exists: (path: string) => files.some((file) => file.toLowerCase() === path.toLowerCase()),
+  });
+  const find = (env: Record<string, string>, ...files: string[]) =>
+    findAcpProgram(KIRO, env, undefined, windows(...files));
+
+  it("#3056: with no Kiro on the PATH, the one in its installer's folder is found, whatever the letter case, drive or share", async () => {
+    expect(await find(BEFORE)).toBeUndefined();
+    expect(await find(BEFORE, INSTALLED)).toBe(INSTALLED);
+    for (const name of ["LOCALAPPDATA", "localappdata"])
+      expect(await find({ [name]: LOCAL }, INSTALLED), name).toBe(INSTALLED);
+    expect(await find({ LOCALAPPDATA: LOCAL.toUpperCase() }, INSTALLED)).toBe(
+      "D:\\LOCAL DATA\\Kiro-Cli\\kiro-cli.exe",
+    );
+    const share = "\\\\server\\people\\Sam";
+    expect(await find({ LOCALAPPDATA: share }, `${share}\\Kiro-Cli\\kiro-cli.exe`)).toBe(
+      `${share}\\Kiro-Cli\\kiro-cli.exe`,
+    );
+  });
+
+  it("#3056: with no local app data named, the profile's own is looked in", async () => {
+    const program = "E:\\Sam\\AppData\\Local\\Kiro-Cli\\kiro-cli.exe";
+    for (const local of [{}, { LOCALAPPDATA: "" }, { LOCALAPPDATA: " " }])
+      expect(await find({ UserProfile: "E:\\Sam", ...local }, program)).toBe(program);
+    expect(await find({}, program)).toBeUndefined();
+  });
+
+  it("#3056: local app data that names no drive or share is never looked in", async () => {
+    const anywhere = {
+      platform: "win32" as const,
+      exists: (path: string) => /Kiro-Cli/u.test(path),
+    };
+    for (const local of ["Local", ".", "..\\Local", "\\Local", "D:Local", "/Local"])
+      expect(
+        await findAcpProgram(
+          KIRO,
+          { USERPROFILE: "E:\\Sam", LOCALAPPDATA: local },
+          undefined,
+          anywhere,
+        ),
+        local,
+      ).toBeUndefined();
+    expect(await findAcpProgram(KIRO, { USERPROFILE: "Sam" }, undefined, anywhere)).toBeUndefined();
+  });
+
+  it("#3056: only the .exe at that exact place is taken", async () => {
+    const others = [
+      `${FOLDER}\\kiro-cli.cmd`,
+      `${FOLDER}\\kiro-cli.com`,
+      `${FOLDER}\\bin\\kiro-cli.exe`,
+      `${LOCAL}\\kiro-cli.exe`,
+      `${LOCAL}\\Programs\\Kiro-Cli\\kiro-cli.exe`,
+      "C:\\Program Files\\Kiro-Cli\\kiro-cli.exe",
+    ];
+    expect(await find(BEFORE, ...others)).toBeUndefined();
+  });
+
+  it("#3056: a Kiro on the PATH comes first, and an explicit program never falls back", async () => {
+    const first = "D:\\Tools\\kiro-cli.cmd";
+    expect((await find(BEFORE, first, INSTALLED))?.toLowerCase()).toBe(first.toLowerCase());
+    const missing = "D:\\Other\\kiro-cli.exe";
+    expect(await findAcpProgram(KIRO, BEFORE, missing, windows(INSTALLED))).toBeUndefined();
+    expect(await findAcpProgram(KIRO, BEFORE, "kiro-cli", windows(INSTALLED))).toBeUndefined();
+  });
+
+  it("#3056: no other agent is looked for there, and no other system looks there", async () => {
+    const host = windows(INSTALLED, `${FOLDER}\\opencode.exe`, `${FOLDER}\\copilot.exe`);
+    for (const agent of [OPENCODE, COPILOT])
+      expect(await findAcpProgram(agent, BEFORE, undefined, host), agent.name).toBeUndefined();
+    for (const platform of ["darwin", "linux"] as const)
+      expect(
+        await findAcpProgram(KIRO, { PATH: "", LOCALAPPDATA: LOCAL }, undefined, {
+          ...host,
+          platform,
+        }),
+      ).toBeUndefined();
+  });
+});
+
+it.each([
+  ["they ask", true],
+  ["they don't", false],
+] as const)(
+  "#6589: Kiro holds a command that deletes another folder only as its own settings say: %s",
+  async (_, asksHere) => {
+    const { command, deletes, there } = otherFolder();
+    // The app can't choose it: no mode, and no asking about commands alone.
+    for (const permissionMode of ["ask", "full-access"] as const)
+      await expect(open(scriptedKiro(), { permissionMode })).rejects.toThrow("does not offer");
+    await expect(open(scriptedKiro(), { askFirst: ["shell"] })).rejects.toMatchObject({
+      name: "RulesNotHeldError",
+    });
+    const { adapter, session, heard, acp } = await open();
+    expect(adapter.capabilities()).toMatchObject({ permissionModes: [], ownPermissions: true });
+    await session.startTurn({ turnId: "t1", text: "Tidy up", files: [] });
+    await acp.next("session/prompt");
+    if (!asksHere) {
+      deletes();
+      await flush();
+      expect([heard.of("request"), there()]).toEqual([[], GONE]);
+      return;
+    }
+    const toolCall = { ...PERMISSION.toolCall, title: command };
+    const answered = acp.ask("session/request_permission", { ...PERMISSION, toolCall }, 7);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { id: "acp:7", kind: "approval", status: "open", prompt: command },
+    ]);
+    expect([acp.answered(7), there()]).toEqual([false, KEPT]);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
+    const { outcome } = (await answered).result as { outcome: { optionId?: string } };
+    if (outcome.optionId !== "reject") deletes();
+    expect([outcome.optionId, there()]).toEqual(["reject", KEPT]);
+  },
+);

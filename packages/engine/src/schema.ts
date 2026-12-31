@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { stmt } from "./statements.ts";
 
 /** The migration that made the shared skills' tables (`library/rows.ts`). */
 export const LIBRARY_MIGRATION = 93;
@@ -61,6 +62,24 @@ export const MADE_BY_MIGRATION = 122;
 
 /** The messages by when they were sent, for a search (`tasks/state.ts`). */
 export const SEARCH_ORDER_MIGRATION = 123;
+/** The weekly limit that stopped a retry at its time (`turns/retry.ts`). Its number is given here alone. */
+export const RETRY_WEEK_MIGRATION = 124;
+/** The program's report on the run itself, kept through event pruning. */
+export const RUN_REPORT_MIGRATION = 125;
+/** The original destination of a routine kept in a bot team's chat. */
+export const TEAM_ROUTINE_MIGRATION = 126;
+/** Look up an original team chat after its chat row has gone. */
+export const TEAM_CHAT_RECEIPT_MIGRATION = 127;
+/** Each person's saved replies, separate from the task's shared history. */
+export const SAVED_ANSWERS_MIGRATION = 128;
+
+/** The apps' tables (`apps/apps.ts`). */
+export const APPS_MIGRATION = 129;
+/** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
+export const ROUTINE_FILES_MIGRATION = 131;
+export const ROUTINE_SKIP_MIGRATION = 132;
+/** The migration that goes with `earlier-answers.ts`. Its number is given here alone. */
+export const EARLIER_ANSWERS_MIGRATION = 135;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2381,6 +2400,364 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // every message. The order they were stored in won't do: chats brought over are stored last.
     sql: "CREATE INDEX messages_by_time ON messages (created_at, id);",
   },
+  {
+    version: RETRY_WEEK_MIGRATION,
+    // Beside a retry cancelled as `not-runnable` because its bot had reached its weekly limit: that
+    // limit's tokens and when new work could start. Null for any other reason, and on a row from
+    // before, whose reason nothing kept.
+    sql: "ALTER TABLE retries ADD COLUMN week_json TEXT;",
+  },
+  {
+    version: RUN_REPORT_MIGRATION,
+    // Older starts kept the requested model but no effort. A startup report cannot
+    // establish what a turn override used. Recover only a default model, never effort.
+    sql: `
+      ALTER TABLE turns ADD COLUMN ran_model TEXT;
+      ALTER TABLE turns ADD COLUMN ran_effort TEXT;
+      WITH history AS (
+        SELECT task_id, sequence, kind, occurred_at,
+          CASE WHEN json_valid(payload_json) THEN payload_json END AS body
+        FROM events WHERE kind IN ('turn.began', 'turn.resumed', 'turn.afresh',
+          'turn.requeued', 'agent.session', 'turn.ended')
+      ), reports AS (
+        SELECT task_id, kind, occurred_at, body,
+          lag(CASE WHEN kind = 'agent.session' AND json_type(body, '$.model') = 'text'
+            AND json_type(body, '$.agentSessionId') = 'text'
+            AND trim(json_extract(body, '$.agentSessionId')) <> ''
+            THEN json_extract(body, '$.model') END) OVER w AS model,
+          lag(CASE WHEN kind IN ('turn.began', 'turn.resumed')
+            AND json_type(body, '$.model') IS NULL
+            THEN json_extract(body, '$.turnId') END, 2) OVER w AS begun
+        FROM history WINDOW w AS (PARTITION BY task_id ORDER BY sequence)
+      ), ends AS (
+        SELECT task_id, json_extract(body, '$.turnId') AS turn_id, occurred_at,
+          json_type(body, '$.handed') = 'true' AS handed,
+          CASE WHEN begun = json_extract(body, '$.turnId') THEN model END AS model,
+          count(*) AS copies
+        FROM reports WHERE kind = 'turn.ended'
+        GROUP BY task_id, json_extract(body, '$.turnId')
+      ), defaults AS (
+        SELECT t.id, coalesce(u.model, e.model) AS model
+        FROM turns t JOIN run_use u ON u.turn_id = t.id
+        JOIN turn_attempts a ON a.turn_id = t.id AND a.generation =
+          (SELECT max(generation) FROM turn_attempts WHERE turn_id = t.id)
+        JOIN messages m ON m.id = t.message_id AND m.handed_at IS NOT NULL
+        LEFT JOIN ends e ON e.turn_id = t.id AND e.task_id = t.task_id
+        WHERE a.model IS NULL AND a.started_at IS NOT NULL AND u.agent IN ('claude', 'codex')
+          AND t.failure_kind IS NOT 'model-refused' AND t.ended_at = u.ended_at
+          AND (e.turn_id IS NULL OR (e.copies = 1 AND e.handed AND e.occurred_at = t.ended_at))
+          AND (u.model IS NULL OR e.model IS NULL OR u.model = e.model)
+      )
+      -- Only plain ids can go into an end event. Exclude paths, addresses and long names.
+      UPDATE turns SET ran_model = defaults.model FROM defaults
+      WHERE turns.id = defaults.id AND length(defaults.model) BETWEEN 1 AND 100
+        AND instr(defaults.model, char(0)) = 0 AND defaults.model NOT GLOB '*[^a-zA-Z0-9_.-]*'
+        AND defaults.model NOT GLOB '.*' AND defaults.model NOT GLOB '*.'
+        AND defaults.model NOT GLOB '*.[^0-9]*'
+        AND (defaults.model GLOB '*[^0-9.]*' OR defaults.model NOT GLOB '*.*.*.*');
+
+      -- A follower with a cursor before this end must see the same report as a snapshot.
+      UPDATE events SET payload_json = json_set(payload_json, '$.ranModel', turns.ran_model)
+      FROM turns WHERE events.kind = 'turn.ended' AND events.task_id = turns.task_id
+        AND turns.id = CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.turnId') END
+        AND turns.ran_model IS NOT NULL;
+    `,
+  },
+  {
+    version: TEAM_ROUTINE_MIGRATION,
+    // The original task, people, bots and roles belong to the routine, even if its chat is
+    // deleted. Compare the material fields, not the team's name or its edit counter.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN team_target TEXT;
+      ALTER TABLE check_ins ADD COLUMN team_confirm_chat TEXT;
+      ALTER TABLE check_ins ADD COLUMN team_hold TEXT CHECK (team_hold IN ('team', 'team-lost'));
+      CREATE VIEW team_routine_chats AS
+        SELECT c.task_id, t.removed_at, t.revision,
+          json_array(c.task_id, c.team_id, t.lead_bot_id, t.route, t.goal,
+            a.person_id, p.role, (
+              SELECT json_group_array(json_array(m.bot_id, m.role, b.created_at, b.works_on)
+                ORDER BY m.position)
+              FROM bot_team_members m LEFT JOIN bots b ON b.id = m.bot_id
+              WHERE m.team_id = c.team_id
+            )) AS destination,
+          (a.bot_id = t.lead_bot_id AND c.route = t.route
+            AND json_array_length(c.members_json) =
+              (SELECT count(*) FROM bot_team_members WHERE team_id = c.team_id)
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(c.members_json) AS original
+              LEFT JOIN bot_team_members m ON m.team_id = c.team_id
+                AND m.bot_id = json_extract(original.value, '$.botId')
+              WHERE m.bot_id IS NULL
+            )) AS matches,
+          NOT EXISTS (
+            SELECT 1 FROM json_each(c.members_json) AS original JOIN bot_team_members m
+              ON m.team_id = c.team_id AND m.bot_id = json_extract(original.value, '$.botId')
+            WHERE m.role IS NOT json_extract(original.value, '$.role')
+          ) AS original_roles
+        FROM bot_team_chats c JOIN bot_teams t ON t.id = c.team_id
+          JOIN tasks a ON a.id = c.task_id LEFT JOIN people p ON p.id = a.person_id;
+
+      -- Older schedules remember the chat, not a team revision. Never ratify a different
+      -- roster on upgrade, or an earlier fallback to another task.
+      UPDATE check_ins AS i SET team_target = CASE
+        WHEN i.task_id = c.task_id AND c.matches AND (c.revision > 1 OR c.original_roles)
+          THEN c.destination
+        ELSE 'unconfirmed' END
+      FROM team_routine_chats c
+      -- A bot can schedule fresh tasks from a team chat. Switching to one task
+      -- before the first run leaves no destination. The origin alone is not one.
+      WHERE i.target = 'one-task' AND i.task_id IS NOT NULL AND c.task_id =
+        CASE WHEN i.made_by = 'bot' THEN i.started_by_task ELSE i.task_id END;
+
+      -- Deleting a task or purging a removed team drops its chat row. The creation
+      -- receipt still identifies a team chat even after its events have been pruned.
+      UPDATE check_ins SET team_target = 'unconfirmed'
+      WHERE target = 'one-task' AND task_id IS NOT NULL AND team_target IS NULL AND
+        CASE WHEN made_by = 'bot' THEN started_by_task ELSE task_id END IN
+          (SELECT json_extract(made_json, '$[0]') FROM receipts
+            WHERE kind = 'botTeam.chat' AND status = 'accepted');
+
+      -- A fresh-task routine may already have saved its first personal task after
+      -- switching to one task. Preserve the creation evidence before it is pruned.
+      INSERT OR IGNORE INTO meta(key, value)
+      SELECT 'routine-first-task:' || i.id, i.task_id
+      FROM events e JOIN check_ins i ON i.id = json_extract(e.payload_json, '$.checkIn.id')
+      WHERE e.kind = 'checkin.created' AND json_extract(e.payload_json, '$.checkIn.target') = 'new-task'
+        AND json_extract(e.payload_json, '$.checkIn.taskId') IS NULL
+        AND i.made_by = 'bot' AND i.team_target = 'unconfirmed' AND i.task_id <> i.started_by_task
+        AND NOT EXISTS (SELECT 1 FROM bot_team_chats WHERE task_id = i.task_id)
+        AND NOT EXISTS (SELECT 1 FROM receipts WHERE kind = 'botTeam.chat' AND status = 'accepted'
+          AND json_extract(made_json, '$[0]') = i.task_id);
+      UPDATE check_ins AS i SET team_target = NULL
+      WHERE team_target = 'unconfirmed' AND EXISTS (
+        SELECT 1 FROM meta WHERE key = 'routine-first-task:' || i.id AND value = i.task_id
+      );
+
+      -- A brief can already have replaced its task. Its creation event, or an older
+      -- run, can still name the original team chat. Do not bless the replacement.
+      WITH chats AS (
+        SELECT json_extract(made_json, '$[0]') AS task_id FROM receipts
+        WHERE kind = 'botTeam.chat' AND status = 'accepted'
+      ), originals AS (
+        SELECT json_extract(payload_json, '$.checkIn.id') AS id,
+               json_extract(payload_json, '$.checkIn.taskId') AS task_id
+        FROM events WHERE kind = 'checkin.created'
+        UNION ALL SELECT check_in_id, task_id FROM check_in_runs
+      )
+      UPDATE check_ins AS i SET team_target = 'unconfirmed'
+      FROM originals o JOIN chats c ON c.task_id = o.task_id
+      WHERE i.id = o.id AND i.target = 'one-task' AND i.task_id IS NOT o.task_id;
+
+      -- A chat's opening roles may differ from the ones in force at scheduling.
+      -- For an edited team, compare the last complete team event before the schedule,
+      -- even when several edits shared a clock time. Missing history proves nothing.
+      WITH made AS (
+        SELECT sequence, json_extract(payload_json, '$.checkIn.id') AS id,
+          json_extract(payload_json, '$.checkIn.taskId') AS task_id
+        FROM events WHERE kind = 'checkin.created'
+          AND json_extract(payload_json, '$.checkIn.target') = 'one-task'
+      ), revisions AS MATERIALIZED (
+        SELECT sequence, json_extract(payload_json, '$.team.id') AS team_id,
+          json_extract(payload_json, '$.team') AS team
+        FROM events WHERE kind IN ('botTeam.created', 'botTeam.changed')
+      )
+      UPDATE check_ins AS i SET team_target = 'unconfirmed'
+      FROM bot_team_chats c JOIN bot_teams t ON t.id = c.team_id
+      WHERE i.task_id = c.task_id AND i.team_target IS NOT NULL AND t.revision > 1
+        AND NOT coalesce((
+          SELECT made.task_id = c.task_id
+            AND json_extract(r.team, '$.leadBotId') = t.lead_bot_id
+            AND json_extract(r.team, '$.route') = t.route
+            AND json_type(r.team, '$.goal') IS NOT NULL
+            AND json_extract(r.team, '$.goal') IS t.goal
+            AND json_array_length(r.team, '$.members') =
+              (SELECT count(*) FROM bot_team_members WHERE team_id = t.id)
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(r.team, '$.members') AS member
+              LEFT JOIN bot_team_members m ON m.team_id = t.id AND m.position = member.key
+              WHERE m.bot_id IS NOT json_extract(member.value, '$.botId')
+                OR m.role IS NOT json_extract(member.value, '$.role')
+            )
+          FROM revisions r JOIN made ON made.id = i.id
+          WHERE r.team_id = t.id AND r.sequence < made.sequence
+          ORDER BY r.sequence DESC LIMIT 1
+        ), 0);
+
+      -- Only a known, surviving original chat can be offered for confirmation.
+      -- Remember its identity separately. It grants no permission to run.
+      UPDATE check_ins AS i SET team_confirm_chat = json_array(c.task_id, c.team_id)
+      FROM events e JOIN bot_team_chats c ON c.task_id = json_extract(e.payload_json, '$.checkIn.taskId')
+        JOIN tasks a ON a.id = c.task_id JOIN bot_teams t ON t.id = c.team_id
+      WHERE e.kind = 'checkin.created' AND json_extract(e.payload_json, '$.checkIn.id') = i.id
+        AND json_extract(e.payload_json, '$.checkIn.target') = 'one-task'
+        AND i.team_target = 'unconfirmed' AND i.task_id = c.task_id AND t.removed_at IS NULL
+        AND (i.made_by <> 'bot' OR i.started_by_task = c.task_id);
+    `,
+  },
+  {
+    version: TEAM_CHAT_RECEIPT_MIGRATION,
+    sql: `
+      CREATE INDEX receipts_by_team_chat ON receipts (json_extract(made_json, '$[0]'))
+      WHERE kind = 'botTeam.chat' AND status = 'accepted';
+    `,
+  },
+  {
+    version: SAVED_ANSWERS_MIGRATION,
+    sql: `
+      CREATE TABLE saved_answers (
+        person_id TEXT NOT NULL,
+        message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+        saved_at INTEGER NOT NULL,
+        save_id TEXT NOT NULL,
+        PRIMARY KEY (message_id, person_id)
+      );
+      CREATE INDEX saved_by_person ON saved_answers (person_id, saved_at, message_id);
+    `,
+  },
+  {
+    version: APPS_MIGRATION,
+    // An app, the versions of its page, its records, their changes for Undo and for a client that
+    // was away, and the other bots that may use them. All of it goes with the app's row.
+    sql: `
+      CREATE TABLE apps (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT,
+        file_id TEXT,
+        name TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        tint TEXT NOT NULL,
+        saved INTEGER NOT NULL,
+        collections_json TEXT NOT NULL,
+        values_json TEXT,
+        version INTEGER NOT NULL,
+        proposed INTEGER,
+        changed INTEGER NOT NULL DEFAULT 0,
+        shape_changed INTEGER NOT NULL DEFAULT 0,
+        record_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        pinned_at INTEGER,
+        opened_at INTEGER,
+        removed_at INTEGER
+      );
+      CREATE TABLE app_versions (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('jsx', 'html')),
+        source TEXT NOT NULL,
+        adds_json TEXT NOT NULL,
+        note TEXT NOT NULL,
+        made_at INTEGER NOT NULL,
+        made_by TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('used', 'proposed', 'set-aside')),
+        PRIMARY KEY (app_id, n)
+      );
+      CREATE TABLE app_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        values_json TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        mixed INTEGER NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
+      CREATE TABLE app_removed_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
+      CREATE TABLE app_changes (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        change INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        by_json TEXT NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('add', 'update', 'remove')),
+        record_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        before_json TEXT,
+        after_json TEXT,
+        PRIMARY KEY (app_id, change)
+      );
+      CREATE INDEX app_changes_by_record ON app_changes (app_id, record_id, change);
+      CREATE INDEX app_changes_by_time ON app_changes (at);
+      CREATE TABLE app_access (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('read', 'change')),
+        PRIMARY KEY (app_id, bot_id)
+      );
+    `,
+  },
+  {
+    version: APPS_MIGRATION + 1,
+    // The app a person wrote a message from.
+    sql: "ALTER TABLE messages ADD COLUMN app_id TEXT;",
+  },
+  {
+    version: ROUTINE_FILES_MIGRATION,
+    // The files each run of a routine is given, by the hash of their bytes: they stay when the chat
+    // they came from is deleted. `lost_at`: when their bytes were found gone. `from_id`: the file
+    // each was copied from, null for one that came with its routine. No routine from before has one.
+    // `for_routine`: a file put for a routine's save alone, which no message is to carry.
+    sql: `
+      CREATE TABLE check_in_files (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        lost_at INTEGER,
+        from_id TEXT
+      );
+      CREATE INDEX check_in_files_by_check_in ON check_in_files (check_in_id, ordinal);
+      CREATE INDEX check_in_files_by_hash ON check_in_files (hash);
+      ALTER TABLE files ADD COLUMN for_routine INTEGER;
+    `,
+  },
+  {
+    version: ROUTINE_SKIP_MIGRATION,
+    // The time a person chose to skip must survive a restart, even after the event is pruned.
+    sql: `ALTER TABLE check_ins ADD COLUMN skip_at INTEGER;
+          ALTER TABLE check_ins ADD COLUMN skip_through INTEGER;
+          ALTER TABLE check_ins ADD COLUMN moved_through INTEGER;`,
+  },
+  {
+    version: 133,
+    sql: `
+      CREATE TABLE widgets (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL,
+        design_json TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        as_of INTEGER NOT NULL,
+        made_at INTEGER NOT NULL,
+        changed_at INTEGER NOT NULL
+      );
+      CREATE INDEX widgets_by_bot ON widgets (bot_id);
+      ALTER TABLE devices ADD COLUMN shows_widgets INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 134,
+    sql: `
+      ALTER TABLE widgets ADD COLUMN app_json TEXT;
+      CREATE INDEX app_records_by_collection ON app_records (app_id, collection, created_at, id);
+    `,
+  },
+  {
+    version: EARLIER_ANSWERS_MIGRATION,
+    // Changes nothing by itself. `earlier-answers.ts` runs before a record is copied and migrated, so
+    // this gives every record one migration to do.
+    sql: "-- earlier-answers",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -2415,6 +2792,20 @@ export class RecordTooNewError extends Error {
   }
 }
 
+/** SQLite's own codes for a database that can't be written now: busy, locked, out of memory,
+ * read-only, a failed read or write, a full disk, a file that can't be opened. */
+const NOT_NOW: ReadonlySet<number> = new Set([5, 6, 7, 8, 10, 13, 14]);
+
+/**
+ * Whether `error` is SQLite refusing a write that may go through later, as on a full disk. An error
+ * of the write itself, or of a closed database, is none: it would only come again.
+ */
+export const isRefusedWrite = (error: unknown): boolean => {
+  const { errcode } = (error ?? {}) as { errcode?: unknown };
+  // The low byte is the code; the rest of it says more.
+  return typeof errcode === "number" && NOT_NOW.has(errcode & 0xff);
+};
+
 /** Runs `fn` in one transaction, a write one unless told; anything it throws rolls the whole of it back. */
 export function transaction<T>(
   db: DatabaseSync,
@@ -2427,13 +2818,14 @@ export function transaction<T>(
     db.exec("COMMIT");
     return result;
   } catch (error) {
-    db.exec("ROLLBACK");
+    // SQLite may have rolled it back itself, as it can on a full disk: `error` is what went wrong.
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }
 
 export function readMeta(db: DatabaseSync, key: string): string | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+  const row = stmt(db, "SELECT value FROM meta WHERE key = ?").get(key);
   return row === undefined ? undefined : String(row.value);
 }
 

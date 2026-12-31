@@ -3,24 +3,20 @@
 // Its questions and approvals are read through its task held open to look at, as a brief answers a
 // question. An email and access to a Mac open that task. The card opens by itself while that bot
 // waits and folds once it is answered, unless the person opened or folded it.
-import { takesAnswer, waitsForWords, type ApprovalCard, type Bot } from "@clawtrate/core";
+import { waitsForWords, type Bot } from "@clawtrate/core";
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useView } from "../actions/view-state.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
-import { allowedOn, engineMachine, machineName } from "../format.ts";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "./context.tsx";
-import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
-import { whoAllows } from "./model.ts";
+import { answeredThere, needsApproval, thereLine } from "./model.ts";
 import { cardDomId, openCards, refKey } from "./placement.ts";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { RequestBoundary } from "./RequestBoundary.tsx";
 
 /** What a card's line says while its bot waits on the person. */
 export const WAITING_WORD = "Waiting for you";
-
-const needsApproval = (bot: string) => `${bot} needs your approval.`;
 
 /**
  * A card that is open while its bot waits for the person, until they open or fold it: that then
@@ -112,7 +108,7 @@ export function BotRequests({
               {ref.kind === "question" ? (
                 <QuestionCardView card={question!} domId={domId} answerOnly />
               ) : answeredThere(approval!) ? (
-                <p className="exchange-note">{thereLine(approval!, bot, env)}</p>
+                <p className="exchange-note">{thereLine(approval!, bot, env.connection)}</p>
               ) : (
                 <ApprovalCardView card={approval!} domId={domId} />
               )}
@@ -122,32 +118,6 @@ export function BotRequests({
       })}
     </CardEnvContext.Provider>
   );
-}
-
-/**
- * An approval answered only in its own task: what became of an email, also one Gmail didn't confirm,
- * shows only there, and access to a Mac is allowed "for this task", which here would name another.
- */
-const answeredThere = (card: ApprovalCard): boolean =>
-  card.action?.mail !== undefined || card.action?.computer !== undefined;
-
-/**
- * What such an approval says here: an email someone else has to send says who can, as its card does,
- * and that this person can still decline it there when they may.
- */
-function thereLine(card: ApprovalCard, bot: Bot, env: CardEnv): string {
-  const mail = card.action?.mail;
-  const machine = engineMachine(env.connection);
-  if (!mail)
-    return takesAnswer(card)
-      ? needsApproval(bot.name)
-      : whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection));
-  if (maySend(env.connection.scopes, card)) return needsApproval(bot.name);
-  const shown = mailShown(card, mail);
-  const { line } = mailWords(shown, mail, bot.name, false, machine, card);
-  return shown === "waiting" && mayDecline(card, false, env.connection.canApprove)
-    ? `${line} You can still choose Don't send in ${bot.name}.`
-    : line;
 }
 
 /**

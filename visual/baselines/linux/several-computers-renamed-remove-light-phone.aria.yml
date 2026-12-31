@@ -6,11 +6,12 @@
   - button "Switch to Kitchen Mac": Switch
   - text: Name Kitchen Mac Its own name is mac-mini.
   - button "Rename Kitchen Mac": Rename
+  - paragraph: No bots yet
   - button "Remove Clawtrate from Kitchen Mac…"
   - alertdialog "Remove Clawtrate from Kitchen Mac?":
     - heading "Remove Clawtrate from Kitchen Mac?" [level=2]
     - paragraph: Its own name is mac-mini.
-    - paragraph: Clawtrate stops there and this Mac disconnects. Your bots and their files stay on Kitchen Mac. Install again to bring them back.
+    - paragraph: Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on Kitchen Mac. Install again to bring them back.
     - button "Cancel"
     - button "Remove"
   - status: Renamed to Kitchen Mac

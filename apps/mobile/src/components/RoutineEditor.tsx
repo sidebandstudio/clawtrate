@@ -1,6 +1,6 @@
 // The routine editor is a page sheet holding a SwiftUI navigation stack: its own bar with Cancel
 // and Save, a grouped form, and the time zones a page pushed inside the sheet. It lives with the
-// Routines page that opens it, so a save goes straight back to that page.
+// page that opens it: the Routines page, where a save goes straight back, or a chat's Make routine.
 
 import {
   changedFields,
@@ -46,11 +46,12 @@ import {
   font,
   foregroundStyle,
   keyboardType,
-  lineLimit,
   listRowBackground,
   navigationBarTitleDisplayMode,
   navigationTitle,
+  onGeometryChange,
   onSubmit,
+  padding,
   pickerStyle,
   scrollContentBackground,
   scrollDismissesKeyboard,
@@ -61,29 +62,38 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import {
+  use,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { AccessibilityInfo, Keyboard, Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
+  DAY_NAMES,
   draftOf,
   ENGINE_TARGETS,
   fieldsOfDraft,
   forBot,
   MAX_NAME_CHARS,
   mineOver,
+  mineSince,
   openingDraft,
   problems,
   SCHEDULE_KINDS,
+  scheduleOf,
   schedulePreview,
+  skipGuard,
+  skipPreview,
   WEEK_DAYS,
   whenWords,
+  withKind,
   type Draft,
 } from "../../../../packages/ui/src/routines/draft.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
@@ -94,15 +104,19 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
+import { keyboardNow } from "../keyboard-now.ts";
+import type { RoutineDraft } from "../drafts.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
+import { useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
-import { SHEET_TURNS } from "./ui.tsx";
+import { MultilineField, NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
+/** A new routine may start from a filled form: a message's words (#5961). */
 export type RoutineEditorTarget =
-  | { mode: "new"; botId: string }
+  | { mode: "new"; botId: string; from?: Draft }
   | { mode: "edit"; routine: Routine };
 
 const ANSWER_MS = 30_000;
@@ -119,7 +133,7 @@ type Check =
 
 type Save =
   | { status: "idle" }
-  | { status: "saving" }
+  | { status: "saving"; sent: RoutineFields; asked: Asked }
   | { status: "refused"; error: string }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | {
@@ -131,7 +145,26 @@ type Save =
     }
   | { status: "conflict"; current: Routine };
 
-type Asked = { key: string } | { id: string; original: RoutineFields; expected: RoutineFields };
+type Asked = NonNullable<RoutineDraft["pending"]>["asked"];
+
+function resumedSave(left?: RoutineDraft, current?: Routine): Save {
+  if (left?.conflict && current) return { status: "conflict", current };
+  return left?.pending
+    ? {
+        status: "unknown",
+        ...left.pending,
+        error: "This iPhone didn’t get confirmation.",
+        check: { status: "idle" },
+      }
+    : { status: "idle" };
+}
+
+function acceptedVersion(initial?: Routine, left?: RoutineDraft) {
+  if (!initial || !left?.accepted) return initial;
+  // Keep the old guard, even if the engine only started supplying one since the edit.
+  const { change: _change, files: _files, ...current } = initial;
+  return { ...current, ...left.accepted };
+}
 
 const nowMs = () => Date.now();
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -158,6 +191,8 @@ function Field({
   onChange: (text: string) => void;
 }) {
   const text = useNativeState(value);
+  if (props.axis === "vertical")
+    return <MultilineField {...props} min={3} max={12} text={text} onTextChange={onChange} />;
   return <TextField {...props} text={text} onTextChange={onChange} />;
 }
 
@@ -195,7 +230,13 @@ export function RoutineEditor({
   onSaved: (routine: Routine, created: boolean) => void;
 }) {
   const { c, scheme } = useTheme();
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, drafts, engine } = useRuntime();
+  use(drafts.ready);
+  const loaded = useSyncExternalStore(drafts.subscribe, drafts.loaded);
+  const [waiting, setWaiting] = useState(!loaded);
+  useEffect(() => {
+    if (!loaded) void drafts.reload().catch(() => {});
+  }, [drafts, loaded]);
   const { connection, bots, routines: store } = state;
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canManage;
@@ -218,33 +259,35 @@ export function RoutineEditor({
   const theirs = initial && othersRoutine(live ?? initial, connection);
   // In the Bot row's grey, so they don't look like fields to type in.
   const onlyRead = theirs ? [foregroundStyle({ type: "hierarchical", style: "secondary" })] : [];
+  const [pairingId] = useState(connection.pairingId);
+  const [left, setLeft] = useState(() =>
+    drafts.routine({
+      gatewayId: connection.gatewayId,
+      pairingId,
+      botId: target.mode === "new" ? target.botId : target.routine.botId,
+      from: target.mode === "new" ? target.from?.text : undefined,
+      id,
+    }),
+  );
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
-    initial ? fieldsOf(initial) : null,
+    left ? left.original : initial ? fieldsOf(initial) : null,
   );
-  const [accepted, setAccepted] = useState(initial);
+  const [accepted, setAccepted] = useState(() => acceptedVersion(initial, left));
   const complete = store.omitted === 0;
-  const [draft, setDraft] = useState<Draft>(() =>
-    openingDraft(
-      initial,
-      (target.mode === "new" && target.botId) ||
-        (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-        "main",
-      store.routines,
-      now,
-      complete,
-    ),
-  );
-  const [opened] = useState(draft);
+  const [draft, setDraft] = useState<Draft>(() => {
+    if (left) return left.draft;
+    if (target.mode === "new" && target.from) return target.from;
+    const botId = target.mode === "new" ? target.botId : target.routine.botId;
+    return openingDraft(initial, botId, store.routines, now, complete);
+  });
+  const [opened, setOpened] = useState(left?.opened ?? draft);
   // Bumped when the draft's words are replaced, so the text fields show the new ones.
   const [written, setWritten] = useState(0);
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
-  const key = useRef(randomId());
-  const [save, setSave] = useState<Save>({ status: "idle" });
+  const tried = useRef<{ key: string; form: string } | null>(null);
+  const [save, setSave] = useState<Save>(() => resumedSave(left, initial));
   const [gone, setGone] = useState(false);
-  const [mine, setMine] = useState<{
-    draft: Draft;
-    base: RoutineFields;
-  } | null>(null);
+  const [mine, setMine] = useState<RoutineDraft["mine"]>(left?.mine ?? null);
   const [gateway, setGateway] = useState(connection.gatewayId);
   const [openedTarget] = useState(connection.target);
   const stamp = { gatewayId: gateway, target: openedTarget };
@@ -261,6 +304,23 @@ export function RoutineEditor({
     const hidden = Keyboard.addListener("keyboardDidHide", () => setStackKey((key) => key + 1));
     return () => hidden.remove();
   }, [folded]);
+  const formBottom = useRef(0);
+  const [covered, setCovered] = useState(0);
+  const updateCovered = useCallback(() => {
+    const keyboard = keyboardNow();
+    setCovered(keyboard ? Math.max(0, formBottom.current - keyboard.screenY) : 0);
+  }, []);
+  useEffect(() => {
+    // A keyboard can resize alone. Wait for the form to finish shrinking before measuring its overlap.
+    const shown = Keyboard.addListener("keyboardDidShow", updateCovered);
+    const changed = Keyboard.addListener("keyboardDidChangeFrame", updateCovered);
+    const hidden = Keyboard.addListener("keyboardDidHide", updateCovered);
+    return () => {
+      shown.remove();
+      changed.remove();
+      hidden.remove();
+    };
+  }, [updateCovered]);
   const [path, setPath] = useState<string[]>([]);
   const [tzQuery, setTzQuery] = useState("");
   const tzSearch = useNativeState("");
@@ -286,10 +346,12 @@ export function RoutineEditor({
   useEffect(() => {
     if (gateway === null && connection.connectedAt !== openedAt) onClose();
   }, [gateway, connection.connectedAt, openedAt, onClose]);
+  const replaced =
+    (gateway !== null && connection.gatewayId !== null && connection.gatewayId !== gateway) ||
+    connection.pairingId !== pairingId;
   useEffect(() => {
-    if (gateway !== null && connection.gatewayId !== null && connection.gatewayId !== gateway)
-      onClose();
-  }, [gateway, connection.gatewayId, onClose]);
+    if (replaced) onClose();
+  }, [replaced, onClose]);
 
   const found = problems(draft, nowMs());
   // A field still as it opened, empty on a new routine, asks for nothing yet: Save waits for it.
@@ -306,19 +368,89 @@ export function RoutineEditor({
   const busy = saving || (!deleted && save.status === "unknown");
 
   const newBotMissing = mode.mode === "new" && !busy && !bot;
-  const closeMissingBot =
-    newBotMissing && (bots.length === 0 || (target.mode === "new" && target.botId === draft.botId));
-  const fallbackBotId =
-    newBotMissing && !closeMissingBot
-      ? ((shown.find((each) => each.isDefault) ?? shown[0])?.id ?? null)
-      : null;
   useEffect(() => {
-    if (closeMissingBot) onClose();
-  }, [closeMissingBot, onClose]);
-  if (fallbackBotId) setDraft((each) => forBot(each, fallbackBotId, store.routines, complete));
+    if (newBotMissing) onClose();
+  }, [newBotMissing, onClose]);
   useLayoutEffect(() => {
     if (deleted) attempt.current += 1;
   }, [deleted]);
+
+  const dirty = mine !== null || JSON.stringify(draft) !== JSON.stringify(opened);
+  const keep = !deleted && (dirty || busy);
+  const place = useMemo(
+    () => ({
+      gatewayId: gateway,
+      pairingId,
+      botId: draft.botId,
+      id,
+      from: id === null ? opened.text : undefined,
+    }),
+    [gateway, pairingId, draft.botId, id, opened.text],
+  );
+  const restore = (next: RoutineDraft) => {
+    setLeft(next);
+    setDraft(next.draft);
+    setOpened(next.opened);
+    setMine(next.mine);
+    setOriginal(next.original);
+    setAccepted(acceptedVersion(initial, next));
+    setSave(resumedSave(next, initial));
+    setMoreOpen(next.draft.cron.trim() !== "");
+    setWritten((each) => each + 1);
+  };
+  if (waiting && loaded) {
+    setWaiting(false);
+    const next = drafts.routine(place);
+    if (next && !keep && !deleted && !replaced) restore(next);
+  }
+  const kept = useRef(false);
+  useLayoutEffect(() => {
+    if (!loaded || replaced) return;
+    if (!keep) {
+      if (deleted || kept.current) drafts.setRoutine(place, null);
+      kept.current = false;
+      return;
+    }
+    kept.current = true;
+    drafts.setRoutine(place, {
+      draft,
+      opened,
+      original,
+      mine,
+      ...(save.status === "conflict" && { conflict: true }),
+      ...(accepted &&
+        place.id && {
+          accepted: {
+            ...fieldsOf(accepted),
+            payload: accepted.payload,
+            textCut: accepted.textCut,
+            updatedAt: accepted.updatedAt,
+          },
+        }),
+      ...((save.status === "saving" || save.status === "unknown") && {
+        pending: { sent: save.sent, asked: save.asked },
+      }),
+    });
+  }, [
+    drafts,
+    place,
+    draft,
+    opened,
+    original,
+    mine,
+    accepted,
+    save,
+    keep,
+    deleted,
+    replaced,
+    loaded,
+  ]);
+
+  const saved = (routine: Routine, created: boolean) => {
+    // A recreation was submitted from Edit, but its pending save belongs to New.
+    drafts.setRoutine(created ? { ...place, id: null, from: opened.text } : place, null);
+    onSaved(routine, created);
+  };
 
   const changed =
     save.status === "conflict"
@@ -330,10 +462,15 @@ export function RoutineEditor({
           !busy &&
           (accepted.textCut !== live.textCut ||
             accepted.payload !== live.payload ||
+            // On an engine that keeps guards, any change since, even one undone field by field.
+            (connection.routineGuards === true && accepted.change !== live.change) ||
             changedFields(fieldsOf(accepted), fieldsOf(live)).length > 0)
         ? live
         : null;
 
+  const current = changed ?? live ?? accepted;
+  const edit = !deleted && original && current ? { original, current } : undefined;
+  const guard = edit && skipGuard(connection, edit.current);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const submit = (against = accepted, asNew = mode.mode === "new") => {
@@ -345,7 +482,8 @@ export function RoutineEditor({
       if (first === "cron") setMoreOpen(true);
       return;
     }
-    const fields = fieldsOfDraft(draft);
+    const retry = !deleted && save.status === "unknown" ? save : null;
+    const fields = retry ? { ...retry.sent } : fieldsOfDraft(draft);
     if (original && against && (against.payload !== "agentTurn" || against.textCut))
       fields.text = original.text;
     setAccepted(against);
@@ -354,17 +492,13 @@ export function RoutineEditor({
       setGone(false);
       setOriginal(null);
     }
-    const asked: Asked =
-      !asNew && mode.mode === "edit" && original && against
-        ? { id: mode.routine.id, original, expected: fieldsOf(against) }
-        : { key: key.current };
+    let asked: Asked;
     const currentAttempt = (attempt.current += 1);
     const sentOn = connection.gatewayId;
-    setSave({ status: "saving" });
     const settle = (result: RoutineWrite) => {
       if (currentAttempt !== attempt.current || sentOn !== client.store.get().connection.gatewayId)
         return;
-      if (result.status === "saved") onSaved(result.routine, asNew);
+      if (result.status === "saved") saved(result.routine, asNew);
       else if (result.status === "deleted") {
         setSave({ status: "idle" });
         setGone(true);
@@ -380,7 +514,10 @@ export function RoutineEditor({
                 check: { status: "idle" },
               },
         );
-      else setSave(result);
+      else {
+        if (result.status === "refused") tried.current = null;
+        setSave(result);
+      }
     };
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     const timer = setTimeout(() => {
@@ -398,22 +535,26 @@ export function RoutineEditor({
         );
     }, ANSWER_MS);
     timerRef.current = timer;
-    const request =
-      !asNew && mode.mode === "edit" && original && against
-        ? send({
-            type: "updateRoutine",
-            id: mode.routine.id,
-            original,
-            edit: fields,
-            expected: { ...fieldsOf(against), updatedAt: against.updatedAt },
-            stamp,
-          })
-        : send({
-            type: "createRoutine",
-            input: { ...fields, botId: draft.botId },
-            key: key.current,
-            stamp,
-          });
+    let request: Promise<RoutineWrite>;
+    if (!asNew && mode.mode === "edit" && original && against) {
+      asked = { id: mode.routine.id, original, expected: fieldsOf(against) };
+      request = send({
+        type: "updateRoutine",
+        ...asked,
+        edit: fields,
+        expected: { ...asked.expected, updatedAt: against.updatedAt },
+        ...guard,
+        stamp,
+      });
+    } else {
+      const input = { ...fields, botId: draft.botId };
+      const form = JSON.stringify([stamp.gatewayId, input]);
+      if (retry && "key" in retry.asked) tried.current = { key: retry.asked.key, form };
+      if (tried.current?.form !== form) tried.current = { key: randomId(), form };
+      asked = { key: tried.current.key };
+      request = send({ type: "createRoutine", input, key: asked.key, reuseKey: true, stamp });
+    }
+    setSave({ status: "saving", asked, sent: fields });
     void request
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
       .finally(() => {
@@ -439,6 +580,7 @@ export function RoutineEditor({
           ? await send({
               type: "checkRoutineCreate",
               key: asked.key,
+              reuseKey: true,
               input: sent,
               stamp,
             })
@@ -456,9 +598,10 @@ export function RoutineEditor({
         return;
       }
       if (found.status === "unchanged") return at({ status: "unchanged" });
-      if (found.status === "matches" && "key" in asked) return onSaved(found.routine, true);
+      if (found.status === "matches" && "key" in asked) return saved(found.routine, true);
       if (found.status === "matches") return at({ status: "matches", routine: found.routine });
       if ("key" in asked) {
+        drafts.setRoutine(place, null);
         setMode({ mode: "edit", routine: found.routine });
         setOriginal(sent);
       }
@@ -470,8 +613,12 @@ export function RoutineEditor({
   };
 
   const showTheirs = (current: Routine) => {
-    setMine({ draft, base: original ?? fieldsOfDraft(draft) });
-    setDraft(draftOf(current, now));
+    const shown = { draft, base: original ?? fieldsOfDraft(draft) };
+    const kept = mine ? mineSince(mine, shown) : shown;
+    setMine(changedFields(kept.base, fieldsOfDraft(kept.draft)).length ? kept : null);
+    const next = draftOf(current, now);
+    setOpened(next);
+    setDraft(next);
     setWritten((each) => each + 1);
     setOriginal(fieldsOf(current));
     setAccepted(current);
@@ -504,32 +651,63 @@ export function RoutineEditor({
   const showZone =
     !draft.locked &&
     (draft.cron.trim() !== "" || (draft.when !== "every" && draft.when !== "once"));
+  const skip =
+    edit && !errors.when && !errors.cron
+      ? skipPreview(edit, scheduleOf(draft), openedNow ?? now, !!guard)
+      : null;
   const preview =
-    !draft.locked && !errors.when && !errors.cron ? schedulePreview(draft, now, on) : null;
+    skip?.next ??
+    (!draft.locked && !errors.when && !errors.cron
+      ? schedulePreview(draft, now, on, engine, edit).text
+      : null);
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 
-  const normalizeTime = () => {
-    setDraft((each) => {
-      const match = /^(\d):(\d{2})$/u.exec(each.time.trim());
-      return match ? { ...each, time: `0${match[1]}:${match[2]}` } : each;
-    });
+  // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
+  // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
+  const asks = (admin || deleted) && (dirty || busy);
+  const owner = useRef({});
+  useEffect(() => () => dismissSheet(owner.current), []);
+  const discard = () => {
+    drafts.setRoutine(place, null);
+    onClose();
   };
-
   const close = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    if (!asks) return onClose();
+    showSheet(
+      owner.current,
+      {
+        title: "Discard changes?",
+        message: "Your changes to this routine haven't been saved.",
+        options: ["Discard", "Keep editing"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) discard();
+      },
+    );
   };
 
   const rows = [listRowBackground(c["bg-bubble"])];
-  const look = [scrollContentBackground("hidden"), background(c.bg), tint(c.accent)];
+  const look = [scrollContentBackground("hidden"), background(c.bg), tint(NATIVE_ACCENT)];
   const muted = [foregroundStyle(c["text-muted"])];
   const danger = [foregroundStyle(c.danger)];
   const strong = [bold()];
   const off = [disabled(busy)];
-  const closeButton = <Button label="Close" onPress={onClose} />;
+  const fileCount = draft.files?.length ?? 0;
 
   const banners = (
     <>
+      {left && keep && (
+        <Section modifiers={rows}>
+          <Text testID="routine-editor-draft" modifiers={muted}>
+            Your draft from this iPhone.
+          </Text>
+        </Section>
+      )}
       {save.status === "refused" && (
         <Banner tone="danger" testID="routine-editor-refused">
           <Text modifiers={danger}>
@@ -568,8 +746,7 @@ export function RoutineEditor({
           ) : save.check.status === "missing" ? (
             <Text>
               <Text modifiers={strong}>{`${who} has no routine from this form yet.`}</Text> The save
-              may still arrive. Saving again makes a new routine, so if the first save arrives too,
-              there will be two.
+              may still arrive.
             </Text>
           ) : (
             <Text>
@@ -595,15 +772,12 @@ export function RoutineEditor({
               modifiers={[disabled(save.check.status === "checking")]}
             />
           )}
-          {save.check.status === "matches" && closeButton}
-          {save.check.status === "missing" && admin && (
+          {save.check.status === "matches" && <Button label="Close" onPress={discard} />}
+          {(save.check.status === "missing" || save.check.status === "unchanged") && admin && (
             <Button
               testID="routine-editor-save-again"
               label="Save again"
-              onPress={() => {
-                key.current = randomId();
-                submit();
-              }}
+              onPress={() => submit()}
             />
           )}
         </Banner>
@@ -634,13 +808,18 @@ export function RoutineEditor({
             <Text modifiers={strong}>This routine was deleted</Text> while you were editing.
           </Text>
           {admin && accepted?.canRecreate && (
-            <Button
-              testID="routine-editor-recreate"
-              label="Save as a new routine"
-              onPress={() => submit(undefined, true)}
-            />
+            <>
+              {fileCount > 0 && (
+                <Text>{`The new routine will include ${fileCount} ${fileCount === 1 ? "file" : "files"}.`}</Text>
+              )}
+              <Button
+                testID="routine-editor-recreate"
+                label="Save as a new routine"
+                onPress={() => submit(undefined, true)}
+              />
+            </>
           )}
-          {closeButton}
+          <Button label="Close" onPress={close} />
         </Banner>
       )}
     </>
@@ -655,9 +834,10 @@ export function RoutineEditor({
       )}
       {preview && (
         <Text testID="routine-preview" modifiers={muted}>
-          {preview.text}
+          {preview}
         </Text>
       )}
+      {skip && <Text modifiers={muted}>{skip.line}</Text>}
       {mode.mode === "new" && (
         <Text modifiers={muted}>
           It runs first at its next time; creating it doesn&apos;t run it.
@@ -695,7 +875,7 @@ export function RoutineEditor({
             testID="routine-when"
             label="When"
             selection={draft.when}
-            onSelectionChange={(kind) => set({ when: kind })}
+            onSelectionChange={(kind) => setDraft((each) => withKind(each, kind))}
             modifiers={off}
           >
             {SCHEDULE_KINDS.map(([kind, label]) => (
@@ -704,6 +884,21 @@ export function RoutineEditor({
               </Text>
             ))}
           </Picker>
+          {draft.when === "weekly" && (
+            <Picker
+              testID="routine-day"
+              label="Day"
+              selection={draft.days[0] ?? 1}
+              onSelectionChange={(day) => set({ days: [day] })}
+              modifiers={off}
+            >
+              {WEEK_DAYS.map(([day]) => (
+                <Text key={day} testID={`routine-day-${day}`} modifiers={[tag(day)]}>
+                  {DAY_NAMES[day]}
+                </Text>
+              ))}
+            </Picker>
+          )}
           {draft.when === "days" &&
             WEEK_DAYS.map(([day, label]) => {
               const selected = draft.days.includes(day);
@@ -771,17 +966,6 @@ export function RoutineEditor({
                   editable={!saving}
                   value={draft.time}
                   onChangeText={(time) => set({ time })}
-                  onBlur={normalizeTime}
-                  style={{
-                    minHeight: TOUCH.large,
-                    paddingHorizontal: S["space-3"],
-                    paddingVertical: S["space-3"],
-                    borderRadius: S["radius-md"],
-                    backgroundColor: c["bg-inset"],
-                    color: c.text,
-                    fontFamily: FONTS.regular,
-                    fontSize: TOUCH.bodyText,
-                  }}
                 />
               </GestureHandlerRootView>
             </RNHostView>
@@ -892,6 +1076,7 @@ export function RoutineEditor({
     </Section>
   );
 
+  if (replaced || newBotMissing) return null;
   return (
     // React Native's page sheet, not SwiftUI's: on the folded Duo's short screen SwiftUI's sheet
     // rose over the keyboard past the top of the screen and stayed there.
@@ -900,7 +1085,7 @@ export function RoutineEditor({
       supportedOrientations={SHEET_TURNS}
       animationType={animation}
       presentationStyle="pageSheet"
-      allowSwipeDismissal={!saving}
+      allowSwipeDismissal={!saving && !asks}
       onRequestClose={close}
     >
       <Host style={{ flex: 1, backgroundColor: c.bg }} colorScheme={scheme}>
@@ -919,100 +1104,122 @@ export function RoutineEditor({
                 navigationTitle(mode.mode === "new" ? "New routine" : "Edit routine"),
                 navigationBarTitleDisplayMode("inline"),
                 scrollDismissesKeyboard("immediately"),
+                // Done floats over the form. Measure outside the padding so the inset cannot feed back.
+                padding({ bottom: covered }),
+                onGeometryChange(({ y, height }) => {
+                  formBottom.current = y + height;
+                  updateCovered();
+                }),
                 ...look,
               ]}
             >
-              {banners}
-              <Section
-                modifiers={rows}
-                {...(mode.mode === "edit" && {
-                  footer: (
-                    <Text modifiers={muted}>To run it on another bot, make a new routine.</Text>
-                  ),
-                })}
-              >
-                {mode.mode === "new" ? (
-                  <Picker
-                    testID="routine-bot-picker"
-                    label="Bot"
-                    selection={draft.botId}
-                    onSelectionChange={(botId) =>
-                      setDraft((current) => forBot(current, botId, store.routines, complete))
-                    }
-                    modifiers={off}
+              {!loaded ? (
+                <Banner tone="warn" testID="routine-editor-unread">
+                  <Text>Couldn't read saved drafts on this iPhone.</Text>
+                  <Button
+                    testID="routine-editor-retry"
+                    label="Try again"
+                    onPress={() => drafts.reload().catch(() => {})}
+                  />
+                </Banner>
+              ) : (
+                <>
+                  {banners}
+                  <Section
+                    modifiers={rows}
+                    {...(mode.mode === "edit" && {
+                      footer: (
+                        <Text modifiers={muted}>To run it on another bot, make a new routine.</Text>
+                      ),
+                    })}
                   >
-                    {offered.map((each) => (
-                      <Text
-                        key={each.id}
-                        testID={`routine-bot-${redact(each.id)}`}
-                        modifiers={[tag(each.id)]}
+                    {mode.mode === "new" ? (
+                      <Picker
+                        testID="routine-bot-picker"
+                        label="Bot"
+                        selection={draft.botId}
+                        onSelectionChange={(botId) => {
+                          if (botId === draft.botId) return;
+                          const next = drafts.routine({ ...place, botId });
+                          if (next) {
+                            restore(next);
+                          } else {
+                            if (keep) drafts.setRoutine(place, null);
+                            setDraft(forBot(draft, botId, store.routines, complete));
+                          }
+                        }}
+                        modifiers={off}
                       >
-                        {redact(each.name)}
-                      </Text>
-                    ))}
-                  </Picker>
-                ) : (
-                  <LabeledContent label="Bot">
-                    <Text>{botName}</Text>
-                  </LabeledContent>
-                )}
-              </Section>
-              <Section modifiers={rows} title="Name">
-                <Field
-                  key={`name-${written}`}
-                  ref={nameRef}
-                  testID="routine-name"
-                  placeholder="Morning check-in"
-                  maxLength={MAX_NAME_CHARS}
-                  value={draft.name}
-                  onChange={(name) => set({ name })}
-                  modifiers={[
-                    submitLabel(mode.mode === "edit" ? "done" : "next"),
-                    onSubmit(() => {
-                      if (mode.mode === "new") void textRef.current?.focus();
-                    }),
-                    disabled(busy || !!theirs),
-                    ...onlyRead,
-                  ]}
-                />
-                {/* A row, not a footer: a footer coming and going rebuilds the section, and the
+                        {offered.map((each) => (
+                          <Text
+                            key={each.id}
+                            testID={`routine-bot-${redact(each.id)}`}
+                            modifiers={[tag(each.id)]}
+                          >
+                            {redact(each.name)}
+                          </Text>
+                        ))}
+                      </Picker>
+                    ) : (
+                      <LabeledContent label="Bot">
+                        <Text>{botName}</Text>
+                      </LabeledContent>
+                    )}
+                  </Section>
+                  <Section modifiers={rows} title="Name">
+                    <Field
+                      key={`name-${written}`}
+                      ref={nameRef}
+                      testID="routine-name"
+                      placeholder="Morning check-in"
+                      maxLength={MAX_NAME_CHARS}
+                      value={draft.name}
+                      onChange={(name) => set({ name })}
+                      modifiers={[
+                        submitLabel(mode.mode === "edit" ? "done" : "next"),
+                        onSubmit(() => {
+                          if (mode.mode === "new") void textRef.current?.focus();
+                        }),
+                        disabled(busy || !!theirs),
+                        ...onlyRead,
+                      ]}
+                    />
+                    {/* A row, not a footer: a footer coming and going rebuilds the section, and the
                 field being typed in loses the keyboard. */}
-                {errors.name && (
-                  <Text testID="routine-name-error" modifiers={danger}>
-                    {errors.name}
-                  </Text>
-                )}
-              </Section>
-              <Section modifiers={rows} title="Instruction">
-                <Field
-                  key={`text-${written}`}
-                  ref={textRef}
-                  testID="routine-instruction"
-                  placeholder={`What should ${botName} do each time?`}
-                  axis="vertical"
-                  value={draft.text}
-                  onChange={(text) => set({ text })}
-                  modifiers={[
-                    lineLimit({ min: 3, max: 12 }),
-                    disabled(busy || !!theirs),
-                    ...onlyRead,
-                  ]}
-                />
-                {errors.text && (
-                  <Text testID="routine-instruction-error" modifiers={danger}>
-                    {errors.text}
-                  </Text>
-                )}
-                {theirs && (
-                  <Text testID="routine-theirs" modifiers={muted}>
-                    {redact(theirs.why)}
-                  </Text>
-                )}
-              </Section>
-              {when}
-              {zone}
-              {more}
-              {yours}
+                    {errors.name && (
+                      <Text testID="routine-name-error" modifiers={danger}>
+                        {errors.name}
+                      </Text>
+                    )}
+                  </Section>
+                  <Section modifiers={rows} title="Instruction">
+                    <Field
+                      key={`text-${written}`}
+                      ref={textRef}
+                      testID="routine-instruction"
+                      placeholder={`What should ${botName} do each time?`}
+                      axis="vertical"
+                      value={draft.text}
+                      onChange={(text) => set({ text })}
+                      modifiers={[disabled(busy || !!theirs), ...onlyRead]}
+                    />
+                    {errors.text && (
+                      <Text testID="routine-instruction-error" modifiers={danger}>
+                        {errors.text}
+                      </Text>
+                    )}
+                    {theirs && (
+                      <Text testID="routine-theirs" modifiers={muted}>
+                        {redact(theirs.why)}
+                      </Text>
+                    )}
+                  </Section>
+                  {when}
+                  {zone}
+                  {more}
+                  {yours}
+                </>
+              )}
             </Form>
             <Toolbar.Content>
               {/* The instruction and the number pad have no key that puts the keyboard away. */}
@@ -1037,7 +1244,7 @@ export function RoutineEditor({
                   modifiers={[disabled(saving)]}
                 />
               </ToolbarItem>
-              {admin && save.status !== "unknown" && !deleted && !changed && (
+              {loaded && admin && save.status !== "unknown" && !deleted && !changed && (
                 <ToolbarItem placement="confirmationAction">
                   <Button
                     testID="routine-editor-save"

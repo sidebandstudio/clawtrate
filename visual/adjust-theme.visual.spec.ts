@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   enableExtended,
@@ -8,6 +8,7 @@ import {
   OTTO_DISK,
   settingsPage,
   SIZES,
+  THEMES,
 } from "./fixture.ts";
 
 test.beforeEach(async ({ page }) => enableExtended(page));
@@ -150,7 +151,8 @@ test("without Studio, a copy can be undone and closing or escaping leaves the se
   await press(page, "Save copy");
   await page.getByTitle("Undo new theme").click();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "clawtrate");
-  expect(await saved(page)).toBeNull();
+  // Empty, not gone: a list that is missing was lost (#6863).
+  expect(await saved(page)).toBe("[]");
 });
 
 test("Wallpaper exports a real full-size PNG without saving the draft", async ({ page }) => {
@@ -213,6 +215,56 @@ test("Apply says when the adjusted copy can only last for this session", async (
   await expect(page.locator("html")).toHaveAttribute("data-look-density", "airy");
   expect(await saved(page)).toBeNull();
 });
+
+/** How light a pressed button of a group looks, and one that isn't. */
+const shades = (group: Locator) =>
+  group.evaluate((bar) => {
+    // Paint each button over the bar so a translucent fill counts at its actual shade.
+    const paint = document.createElement("canvas").getContext("2d")!;
+    return [true, false].map((pressed) => {
+      const button = bar.querySelector(`button[aria-pressed="${pressed}"]`)!;
+      for (const part of [bar, button]) {
+        paint.fillStyle = getComputedStyle(part).backgroundColor;
+        paint.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = paint.getImageData(0, 0, 1, 1).data;
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    });
+  });
+
+for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
+  for (const theme of THEMES)
+    test.describe(`Adjust theme ${theme} ${size.name}`, () => {
+      test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+
+      test("#5506: the chosen button of each row is lighter than the others", async ({ page }) => {
+        await openFixture(page, scene, theme);
+        await appearance(page);
+        await adjust(page).click();
+        await press(page, "Interface");
+        for (const [name] of rows) {
+          const row = sheet(page).getByRole("group", { name, exact: true });
+          await expect(row.getByRole("button", { pressed: true })).toHaveCount(1);
+          const [chosen, other] = await shades(row);
+          expect.soft(chosen, name).toBeGreaterThan(other!);
+        }
+      });
+
+      test("#5506: the selected Scene or Interface tab is lighter than the other tab", async ({
+        page,
+      }) => {
+        await openFixture(page, scene, theme);
+        await appearance(page);
+        await adjust(page).click();
+        const tabs = sheet(page).getByRole("group", { name: "Adjust", exact: true });
+        for (const name of ["Interface", "Scene"]) {
+          await press(page, name);
+          await expect(tabs.getByRole("button", { pressed: true })).toHaveText(name);
+          const [selected, other] = await shades(tabs);
+          expect.soft(selected, name).toBeGreaterThan(other!);
+        }
+      });
+    });
 
 test.describe("Adjust at phone width", () => {
   test.use(contextFor(SIZES.find((s) => s.name === "phone")!));

@@ -217,6 +217,48 @@ describe("a bot on OpenCode's free models, once they are used up", () => {
     await vi.waitFor(async () => expect((await subscriptionOf(engine.port)).out).toBeNull());
   });
 
+  const marked = async (port: number) =>
+    vi.waitFor(async () => expect((await subscriptionOf(port)).out).not.toBeNull());
+  const unmarked = async (port: number) =>
+    vi.waitFor(async () => expect((await subscriptionOf(port)).out).toBeNull());
+
+  it("#5634: once OpenCode has another provider it is no longer used up, also after the engine started again", async () => {
+    const home = join(tempDir("engine-free-"), "home");
+    const first = await engineOn(home);
+    const { taskId } = await otto(first.peer);
+    await send(first.peer, "command", "message.send", { taskId, text: "used up until later" });
+    await ended(first.peer);
+    await marked(first.engine.port);
+    await first.engine.close();
+    const { engine } = await engineOn(home, {
+      look: { found: true, signedIn: true, models: FREE },
+    });
+    await unmarked(engine.port);
+  });
+
+  it.each([
+    ["a sign-in", { found: true, signedIn: true, models: FREE }],
+    [
+      "another provider's model",
+      { found: true, models: [...FREE, { ...FREE[0]!, id: "bravo/small", free: false }] },
+    ],
+  ] as [string, AgentLook][])(
+    "#5634: a check that couldn't tell leaves the used-up mark, and one that then finds %s takes it",
+    async (_, found) => {
+      const { engine, peer, looks } = await engineOn(join(tempDir("engine-free-"), "home"));
+      const { taskId } = await otto(peer);
+      await send(peer, "command", "message.send", { taskId, text: "used up until later" });
+      await ended(peer);
+      await marked(engine.port);
+      looks.now = { found: true, models: FREE };
+      await send(peer, "call", "agents.look", { fresh: true });
+      expect((await subscriptionOf(engine.port)).out).not.toBeNull();
+      looks.now = found;
+      await send(peer, "call", "agents.look", { fresh: true });
+      await unmarked(engine.port);
+    },
+  );
+
   it("#5467: a routine's run ends the same way, and isn't left waiting", async () => {
     const { peer, pids } = await engineOn(join(tempDir("engine-free-"), "home"));
     const { botId } = await otto(peer);
@@ -323,7 +365,7 @@ it("#5810: while OpenCode loads the person's tools the run is running, and Stop 
   expect(running(pids[0]!)).toBe(true);
 });
 
-it("#5080: a bot's chat says once what it works without on OpenCode while it asks first, and again once that was off", async () => {
+it("#6641: a bot's chat says once what it does by itself on OpenCode while it asks first, and again once that was off", async () => {
   const { peer } = await engineOn(join(tempDir("engine-free-"), "home"));
   const { botId, taskId } = await otto(peer);
   /** What the chat says of it, as it is opened anew. */
@@ -335,12 +377,14 @@ it("#5080: a bot's chat says once what it works without on OpenCode while it ask
         ? (frame as unknown as { messages: { role: string; text: string; line: unknown }[] })
         : undefined,
     );
-    return messages.filter(({ text }) => text.includes("asks before changes"));
+    return messages.filter(({ text }) => text.includes("by itself"));
   };
   // In words of its own, with no kind of line an older app wouldn't show.
   const line = {
     ...{ role: "system", line: null },
-    text: "While Otto asks before changes, it works without helpers on OpenCode.",
+    text:
+      "With Ask before changes on, Otto can answer by itself and read most files on the computer " +
+      "it runs on, and asks before it changes files or runs a command.",
   };
   for (const [permissions, lines] of [
     ["full", []],
@@ -450,6 +494,22 @@ describe("a chat whose conversation OpenCode doesn't have", () => {
     expect(lines).toEqual([carriedOnLine("opencode")]);
     expect(said).toContain("The launch is on Friday");
   });
+
+  it.each(["a step", "thinking", "words", "a question"])(
+    "#6070: a message isn't done twice when its run fails, only then says %s, and its conversation is gone",
+    async (late) => {
+      const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+        startEnv: itsOwn,
+      });
+      const { taskId } = await otto(peer);
+      await sends(peer, taskId, "The launch is on Friday");
+      const end = await sends(peer, taskId, `This chat is deleted and then says ${late}`);
+      expect(end).toMatchObject({ status: "failed" });
+      // No new conversation was begun for it.
+      expect(pids).toHaveLength(1);
+      expect((await chatOf(peer, taskId)).lines).toEqual([]);
+    },
+  );
 
   it.each([
     ["the new one is gone too", 2, ["The launch is on Friday", "This chat is deleted after this"]],

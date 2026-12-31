@@ -41,19 +41,19 @@
       - tab "Pip" [selected]
       - tab "Quartermaster of the Family Calendar and Errands"
     - tabpanel "Pip":
-      - text: Read Gmail Reads messages without asking each time.
-      - switch "Read Gmail"
-      - text: Save drafts
+      - text: Read Gmail, Pip, desk@example.com Reads messages without asking each time.
+      - switch "Read Gmail, Pip, desk@example.com"
+      - text: Save drafts, Pip, desk@example.com
       - button "About Save drafts"
       - text: Write drafts in Gmail without sending them.
-      - switch "Save drafts"
-      - text: Read calendar Reads events without asking each time.
-      - switch "Read calendar"
-      - text: Send email Turned off when Pip's setup changed. Choose Ask to turn it on again.
-      - combobox "Send email":
+      - switch "Save drafts, Pip, desk@example.com"
+      - text: Read calendar, Pip, desk@example.com Reads events without asking each time.
+      - switch "Read calendar, Pip, desk@example.com"
+      - text: Send email, Pip, desk@example.com Turned off when Pip's setup changed. Choose Ask to turn it on again.
+      - combobox "Send email, Pip, desk@example.com":
         - option "Off" [selected]
         - option "Ask"
-      - button "Remove Pip's access"
+      - button "Remove Pip's access, desk@example.com": Remove Pip's access
       - paragraph: Only the person who connected this account can approve an email. Every send needs a separate review.
   - status
 - status
