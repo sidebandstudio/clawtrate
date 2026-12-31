@@ -52,14 +52,15 @@ export function connectionHash(kind: string, payload: Payload): string | null {
     .digest("hex");
 }
 
-// Only simple mailbox addresses. In particular, never accept a URL or its user information.
+// Only simple mailbox addresses, with the apostrophe of an O'Brien: Google Workspace allows one.
+// In particular, never accept a URL or its user information.
 export function mailbox(address: unknown): address is string {
   if (typeof address !== "string" || address.length > 254) return false;
   const [local, domain, extra] = address.split("@");
   return (
     !!local &&
     local.length <= 64 &&
-    /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*$/i.test(local) &&
+    /^[a-z0-9_'+-]+(?:\.[a-z0-9_'+-]+)*$/i.test(local) &&
     extra === undefined &&
     !!domain &&
     domain.includes(".") &&
@@ -76,7 +77,7 @@ export const connectedAccounts = (scopes: readonly string[], deviceId: string | 
  * engine's computer by its name, `machine`, or by what it is when its name isn't known.
  */
 export const mailNotYours = (address: string, machine: string | undefined) =>
-  `Only Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
+  `Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
 
 /** An engine-issued reference for one person, independent of their role and devices. */
 export class ConnectionPerson {
@@ -450,6 +451,12 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
           : [];
       },
     );
+    // Google can keep the account connected for reading but take away sending.
+    // Close its waiting cards together with the grants that lose their scope.
+    if (id !== undefined && status === "connected" && !scopes.includes(required.send)) {
+      for (const request of state.waitingMail(id))
+        closed.push(mailChanged(request, request.action!.mail!, "refused", at));
+    }
     return {
       events: [
         {

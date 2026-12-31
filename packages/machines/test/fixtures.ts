@@ -1,14 +1,15 @@
 // What the step tests share: a package, a look, the commands each step runs, and an engine's answers.
 import {
+  ENGINE_KEY_SCRIPT,
   INSTALL_SCRIPT,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
-  REMOVE_SCRIPT,
+  CHECKED_REMOVE,
   scriptCommand,
   SERVICE_INSTALL_SCRIPT,
-  SERVICE_UNINSTALL_SCRIPT,
+  CHECKED_UNINSTALL,
   STATUS_SCRIPT,
-  TUNNEL_OFF_SCRIPT,
+  CHECKED_TUNNEL_OFF,
   TUNNEL_ON_SCRIPT,
   UPDATE_NOW_SCRIPT,
   UPDATE_SCRIPT,
@@ -54,13 +55,14 @@ export const TUNNEL_ON = scriptCommand(TUNNEL_ON_SCRIPT, []);
 export const STATUS = scriptCommand(STATUS_SCRIPT, []);
 export const PAIR = scriptCommand(PAIR_SCRIPT, []);
 export const PHONE_PAIR = scriptCommand(PHONE_PAIR_SCRIPT, []);
-export const TUNNEL_OFF = scriptCommand(TUNNEL_OFF_SCRIPT, []);
-export const UNINSTALL = scriptCommand(SERVICE_UNINSTALL_SCRIPT, []);
+export const ENGINE_ID = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+export const TUNNEL_OFF = scriptCommand(CHECKED_TUNNEL_OFF, [ENGINE_ID, "running"]);
+export const UNINSTALL = scriptCommand(CHECKED_UNINSTALL, [ENGINE_ID, "running"]);
 export const UPDATE_NOW = scriptCommand(UPDATE_NOW_SCRIPT, []);
 export const UPDATE = scriptCommand(UPDATE_SCRIPT, []);
-export const REMOVE = scriptCommand(REMOVE_SCRIPT, []);
+export const REMOVE = scriptCommand(CHECKED_REMOVE, [ENGINE_ID, "stopped"]);
 
-export const ENGINE_ID = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+export const ENGINE_KEY = scriptCommand(ENGINE_KEY_SCRIPT, [ENGINE_ID]);
 export const CODE = "ABCDEFGHJKMNPQRSTUV2";
 export const EXPIRES = "2026-12-09T18:30:00.000Z";
 export const RUNNING = JSON.stringify({

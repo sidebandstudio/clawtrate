@@ -33,6 +33,7 @@ import {
   writeBotFile,
   type DiskNames,
 } from "./bots/index.ts";
+import { checkFolder, type CheckedFolder } from "./bots/own-folder.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -42,7 +43,12 @@ import {
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
-import { skippedThrough, type CheckIn, type ListedCheckIn } from "./checkins/state.ts";
+import {
+  endRoutineLanding,
+  skippedThrough,
+  type CheckIn,
+  type ListedCheckIn,
+} from "./checkins/state.ts";
 import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
@@ -354,6 +360,8 @@ export interface Leaving {
   weekLimited: boolean;
   /** Some of this engine's bots may not message it, and others may (`Moved.closedToAll`). */
   closedToSome: boolean;
+  /** A chat of it holds only replies that must ask before an account is read (`readUnproven`). */
+  readUnproven: boolean;
   /** The join it was dropped for, when it was: only that one finishes it. */
   joinKey: string | null;
   /** Its folder here; none once dropped. */
@@ -433,6 +441,15 @@ function entriesOf(record: EngineRecord, taskId: string): ChatEntry[] | string {
         entries.push({ type: "result", id: item.id, title, text: item.detail, failed, at });
       }
     }
+  }
+  // A branch may hold only replies. No writer travels then, and the source line stays behind.
+  const first = entries[0];
+  if (first?.type === "message" && !asked.some(({ text }) => text.trim())) {
+    const proven = record.view((state) => {
+      const owner = state.ownerPerson();
+      return owner !== null && state.allFrom(taskId, owner);
+    });
+    if (!proven) first.readUnproven = true;
   }
   const sizes = entries.map((entry) => Buffer.byteLength(JSON.stringify(entry)));
   return sizes.some((size) => size > ENTRY_BYTES) ? MESSAGE_TOO_LONG : entries;
@@ -750,9 +767,11 @@ export function ownBots(options: {
       digest.update(text);
     };
     goes(JSON.stringify({ bot, tasks, routines }));
+    let readUnproven = false;
     for (const task of tasks) {
       const entries = entriesOf(record, task.from);
       if (typeof entries === "string") return entries;
+      if (entries[0]?.type === "message" && entries[0].readUnproven) readUnproven = true;
       for (const entry of entries) {
         goes(JSON.stringify(entry));
         if (bytes > MOVE_BYTES_MAX) return BOT_TOO_LARGE;
@@ -802,6 +821,7 @@ export function ownBots(options: {
       dropped,
       weekLimited: row.weekLimit !== null && now() < (row.weekLimit.until ?? Infinity),
       closedToSome: Array.isArray(row.closedTo),
+      readUnproven,
       joinKey: row.arrivalJoin,
       ...(here && { folder }),
       digest: digest.digest("hex"),
@@ -1001,6 +1021,9 @@ export async function leavingFor(
       leaving.routines.some((each) => each.skipThrough !== undefined)
     )
       throw new MoveRefused("Update Clawtrate on the other computer to keep the skipped run.");
+    // An older home would read an account from that chat without asking.
+    if (leaving.readUnproven && !limits.includes("readUnproven"))
+      throw new MoveRefused(MOVE_NO_LIMITS);
     if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
     if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
     if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
@@ -1057,14 +1080,14 @@ export async function moveOut(
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
     const unknown = dropped && leaving.joinKey === null;
-    // Kept before anything goes.
-    if (!dropped) own.landing(from, joinKey);
+    // The first try kept this before anything went. A retry on that join writes nothing here.
+    if (!dropped && leaving.joinKey !== joinKey) own.landing(from, joinKey);
     const landed = await ask({
       part: "bot",
       ...key,
       bot: unknown ? { agent: bot.agent } : bot,
       tasks,
-      ...(dropped ? { dropped } : { limits: MOVED_LIMITS }),
+      ...(dropped ? { dropped } : { limits: MOVED_LIMITS, fresh: true }),
     }).catch((error: unknown) => {
       // It has another one, and took nothing of this.
       if (!dropped && error instanceof Error && alreadyThere(error.message) !== undefined)
@@ -1307,10 +1330,13 @@ export function moveLander(options: {
         throw new MoveRefused(MOVE_NOT_TAKEN);
       }
     };
+    let checked: CheckedFolder = {};
     const held = () => {
       const botId = record.view((state) => state.botOfSource(source));
       const row = botId === undefined ? undefined : record.view((state) => state.bot(botId));
-      if (row?.status !== "ready") throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (row) checked = checkFolder(record, botsRoot, row.id);
+      if (row?.status !== "ready" || checked.refused !== undefined)
+        throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
@@ -1349,6 +1375,21 @@ export function moveLander(options: {
         const { limits: named } = body;
         const all = Array.isArray(named) && MOVED_LIMITS.every((limit) => named.includes(limit));
         if (lands && !dropped && !all) throw new MoveRefused(updateFirst(machineName?.(machineId)));
+        // Both copies may have changed. Stop before the import can touch even the settings.
+        // Earlier senders omit fresh. After a drop this may be the only copy left.
+        if (body.fresh === true && !dropped && before?.arriving) {
+          if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
+          const original = inWords(typeof name === "string" ? name : before.name);
+          const copy = inWords(before.name);
+          const where =
+            copy === original
+              ? `An unfinished copy of ${original} from the last try is on ${HOME}.`
+              : `The unfinished copy of ${original} is called ${copy} on ${HOME}.`;
+          const again = copy === original ? original : "the original";
+          throw new MoveRefused(
+            `${where} Save anything you need from it. Remove it there, then move ${again} again. ${original} is still complete here.`,
+          );
+        }
         onlyOnce();
         // Dropped there once all of it landed here, so a person here removed it since: never made
         // again, empty.
@@ -1388,7 +1429,7 @@ export function moveLander(options: {
             source: taskSource(task.from),
             title: task.title,
             createdAt: task.createdAt,
-            ...(task.main === true && { main: true }),
+            ...(task.main === true && { main: true, moving: true }),
           });
           if (task.googleRead !== undefined) {
             taken("move.google-read", { id: taskOf(task.from), read: task.googleRead });
@@ -1410,8 +1451,8 @@ export function moveLander(options: {
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
         try {
-          const here = readBotFileBytes(botsRoot, botId, name);
-          writeBotFile(botsRoot, botId, name, read, here.hash);
+          const here = readBotFileBytes(botsRoot, botId, name, checked.own);
+          writeBotFile(botsRoot, botId, name, read, here.hash, undefined, checked.own);
           record.keepLastLook(botId, null);
         } catch (error) {
           if (error instanceof BotError) break;
@@ -1700,6 +1741,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
   // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
+    endRoutineLanding(db, String(event.payload.botId));
     db.prepare(
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,

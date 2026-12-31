@@ -353,7 +353,7 @@ describe("what the count says of a reply", () => {
       "Read the notes (/srv/shared/notes.txt), print plan.pdf, ask the crew (crew@example.org) and see Autumn beds.",
     );
     expect(htmlOfSelection(md as unknown as DocumentFragment, md.textContent!)).toBe(
-      "<p>Read the notes (<code>/srv/shared/notes.txt</code>), print , ask the crew (crew@example.org) and see .</p>",
+      "<p>Read the notes (<code>/srv/shared/notes.txt</code>), print plan.pdf, ask the crew (crew@example.org) and see <strong>Autumn beds</strong>.</p>",
     );
     vi.stubGlobal("getComputedStyle", () => ({ display: "inline" }));
     for (const words of ["notes (/srv", "crew (crew@example.org) and", "print plan.pdf, ask"])

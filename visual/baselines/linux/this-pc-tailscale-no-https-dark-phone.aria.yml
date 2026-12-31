@@ -23,7 +23,8 @@
     - button "About With Tailscale"
     - text: Connects from anywhere when it uses Tailscale too.
     - button "Try again"
-    - alert: HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.
+    - alert: HTTPS certificates are off for your Tailscale network.
+    - button "Open Tailscale"
     - button "Have a secure address?"
   - region "Paired devices":
     - heading "Paired devices" [level=4]

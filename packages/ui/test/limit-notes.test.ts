@@ -2,10 +2,12 @@
 // scripted engine recorded, and what closing one, moving the bot or a new reading does to them.
 import { initialState, type Bot, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
 import type { ShellSubscription } from "@clawtrate/engine/wire";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { foldUsage } from "../../engine-client/src/fold/usage.ts";
-import { BridgeProvider } from "../src/bridge.tsx";
+import { useSubscriptionLine } from "../src/bots/RunsOnSubscription.tsx";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { PlanLimits } from "../src/settings/UsagePage.tsx";
 import { UsageNotes } from "../src/usage/ConversationUsage.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -35,6 +37,12 @@ const plan = (id: Id, usedPercent: number, readAt = NOW): ShellSubscription => (
   modelsAt: null,
 });
 
+function SettingsLine() {
+  const { accounts } = useClawtrateState();
+  const line = useSubscriptionLine();
+  return createElement("span", { id: "bot-limit" }, line(accounts.accounts[0]!, 1)?.text);
+}
+
 /** The notes in Ada's chat, while the engine has `plans` and Ada runs on `on`. */
 async function chat(plans: ShellSubscription[], on: Id, more: Partial<Bot> = {}) {
   vi.useFakeTimers({ now: NOW });
@@ -43,6 +51,7 @@ async function chat(plans: ShellSubscription[], on: Id, more: Partial<Bot> = {})
     foldUsage(
       {
         ...initialState,
+        connection: { ...initialState.connection, status: "connected" },
         accounts: {
           ...initialState.accounts,
           accounts: plans.map(({ id, name }) => ({
@@ -72,13 +81,26 @@ async function chat(plans: ShellSubscription[], on: Id, more: Partial<Bot> = {})
   let tree!: Renderer;
   await act(async () => {
     tree = create(
-      createElement(BridgeProvider, { bridge, children: createElement(UsageNotes, { bot }) }),
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(
+          Fragment,
+          null,
+          createElement(UsageNotes, { bot }),
+          createElement(SettingsLine),
+          createElement(PlanLimits, { tone: () => 0, onOpenAccount: () => {} }),
+        ),
+      }),
     );
   });
   const notes = () => tree.root.findAll((node) => node.props["data-testid"] === "limit-note");
   const wordsOf = (note: Parameters<typeof textOf>[0]) => textOf(note).replace(/\s/gu, " ");
   return {
     words: () => notes().map(wordsOf),
+    line: () => textOf(tree.root.findAllByProps({ id: "bot-limit" })[0]!),
+    meters: () =>
+      tree.root.findAllByProps({ role: "meter" }).map((node) => node.props["aria-valuenow"]),
+    stale: () => tree.root.findAllByProps({ "data-state": "stale" }).length,
     /** The engine's record changes, or the bot moves. */
     becomes: (plans: ShellSubscription[], on: Id) =>
       act(async () => {
@@ -139,6 +161,46 @@ describe("whose limits a chat warns about", () => {
 });
 
 describe("the time in a limit note", () => {
+  it("#7186: bot settings and Usage subtract the rounded share the chat reports", async () => {
+    const ada = await chat([plan("home", 99.5)], "home");
+    expect(ada.words()).toEqual([expect.stringContaining("100% of its 5-hour limit used")]);
+    expect(ada.meters()).toEqual([0]);
+    expect(ada.line()).toMatch(/^0% left/);
+  });
+
+  it("#7186: the same reading ages out in chat, bot settings and Usage while open", async () => {
+    const ada = await chat([plan("home", 95, NOW - 6 * 3_600_000)], "home");
+    expect(ada.words()).toHaveLength(1);
+    expect(ada.line()).toMatch(/^5% left/);
+    expect(ada.meters()).toEqual([5]);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(ada.words()).toEqual([]);
+    expect(ada.line()).toBe("");
+    expect(ada.meters()).toEqual([]);
+    expect(ada.stale()).toBe(1);
+    await ada.becomes([plan("home", 97)], "home");
+    expect(ada.words()).toHaveLength(1);
+    expect(ada.line()).toMatch(/^3% left/);
+    expect(ada.meters()).toEqual([3]);
+  });
+
+  it("#7185: the chat drops only the limit that resets without a new reading", async () => {
+    const home = plan("home", 100);
+    const first = { ...home.limits!.windows[0]!, resetsAt: new Date(NOW + 10_000).toISOString() };
+    const weekly = { id: "secondary", usedPercent: 95, windowMinutes: 10_080, recordedAt: NOW };
+    const ada = await chat(
+      [{ ...home, limits: { seenAt: NOW, windows: [first, weekly] } }],
+      "home",
+    );
+    expect(ada.words()).toHaveLength(2);
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(ada.words()).toEqual([expect.stringContaining("95% of its weekly limit used")]);
+  });
+
   const at = (day: number, hour: number, minute: number) =>
     new Date(2026, 11, day, hour, minute).getTime();
   const reached = (when: string) => [

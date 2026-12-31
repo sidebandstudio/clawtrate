@@ -21,6 +21,7 @@ import {
   runsFromHistory,
   saidErrorRow,
   saidErrorRows,
+  widgetsByRun,
   type EngineContext,
   type Run,
   type Step,
@@ -190,6 +191,27 @@ const only = (activity: TaskActivity, id = "run-1"): Run => {
   if (!run) throw new Error(`no run ${id}`);
   return run;
 };
+
+it("#7457: a widget stays on its last successful run until an update finishes", () => {
+  const run = only(play(toolRun()).activity);
+  const make = { ...run.steps[1]!, engineTool: "make_widget", engineTitle: "[next] Next up" };
+  const update = { ...make, engineTool: "update_widget" };
+  const made = { ...run, steps: [make, { ...make, engineTitle: "[replacement] Next up" }] };
+  const changed = { ...run, id: "second", steps: [update, update] };
+  expect([...widgetsByRun([made, { ...changed, state: "running" }])]).toEqual([
+    [run.id, ["next", "replacement"]],
+  ]);
+  expect([
+    ...widgetsByRun([
+      made,
+      changed,
+      { ...run, id: "last", steps: [{ ...update, status: "failed" }] },
+    ]),
+  ]).toEqual([
+    ["second", ["next"]],
+    [run.id, ["replacement"]],
+  ]);
+});
 
 describe("run states: the §5.6 table (F-468)", () => {
   it("running to completed when the gateway reports the run finished (F-089)", () => {

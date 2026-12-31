@@ -1,5 +1,8 @@
 import {
+  ENGINE_UNCONFIRMED,
+  MAX_REFERENCE_BYTES,
   gatewayStamp,
+  type BotReferences,
   initialState,
   NO_FAST_MODE,
   halfWords,
@@ -8,11 +11,12 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type Task,
+  type TurnContext,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState } from "react-native";
 import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
@@ -45,7 +49,15 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("expo-clipboard", () => ({}));
 vi.mock("../src/components/MessageActions.tsx", () => ({ useHeldText: () => undefined }));
+const alert = vi.hoisted(() =>
+  vi.fn<(title: string, line: string, choices: { text: string; onPress?: () => void }[]) => void>(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => ({
+  Alert: { alert },
+  Modal: "Modal",
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
   Text: "Text",
@@ -53,6 +65,7 @@ vi.mock("react-native", async () => ({
   TextInput: "TextInput",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
+  FlatList: (await import("./legend-list-native.ts")).legendListKeyboard().KeyboardAwareLegendList,
   RefreshControl: "RefreshControl",
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
   AccessibilityInfo: {
@@ -63,12 +76,14 @@ vi.mock("react-native", async () => ({
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/icons.tsx", () => ({
   ChevronIcon: "ChevronIcon",
+  CloseIcon: "CloseIcon",
   EyeIcon: "EyeIcon",
   PinIcon: "PinIcon",
 }));
@@ -315,6 +330,7 @@ async function fileRules() {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listWorkspace")
       return { entries: paths.map((path) => ({ path, name: path, kind: "file" })) };
+    if (command.type === "removeAllowedAction") return;
     if (command.type !== "setBotRules" || !command.rules?.writeOnly) return refuse(command);
     saved(command.rules.deny, command.rules.writeOnly);
   });
@@ -328,7 +344,7 @@ async function fileRules() {
       name: "Pip",
       shown,
       offer: undefined,
-      t3Code: false,
+      state,
     });
   }
   const view = await mount(
@@ -339,8 +355,54 @@ async function fileRules() {
   const ticks = () => paths.map((path) => spoken(button(`profile-rule-file-${path}`)));
   const save = () => button("profile-rules-files-save");
   for (const path of paths) await press(`profile-rule-file-${path}`);
-  return { view, saved, send, press, ticks, save };
+  return { client, view, saved, send, press, ticks, save };
 }
+
+it("#7337: saved answers name their original computer and flag file changes while Only these files is on", async () => {
+  const { client, view, send } = await fileRules();
+  const file = { kind: "file_change", path: "/work/one.md" } as const;
+  const command = { kind: "command", command: "git status", on: "studio" } as const;
+  const answer = (index: number) => view.root.findByProps({ testID: `profile-allowed-${index}` });
+  const row = (index: number) =>
+    answer(index)
+      .findAll((node) => node.type === ("Text" as never))
+      .map((node) => node.props.children)
+      .join(" ");
+  const bot = client.state.bots[0]!;
+  await act(async () => {
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "Garden Mac" },
+      bots: [{ ...bot, worksOn: "studio", allowed: [file] }],
+    }));
+  });
+  expect(row(0)).toContain("Only on Garden Mac");
+  expect(row(0)).toContain("This answer doesn’t apply while Only these files is on.");
+  await act(async () => {
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "this computer" },
+      workMachines: [{ id: "studio", name: "Studio Mac", connected: true, lastSeenAt: 1 }],
+      bots: [{ ...state.bots[0]!, allowed: [file, command, { ...command, on: "gone" }] }],
+    }));
+  });
+  expect(row(0)).toContain("Only on another computer");
+  expect(row(1)).toContain("Only on Studio Mac");
+  expect(row(1)).not.toContain("doesn’t apply");
+  expect(row(2)).toContain("Only on another computer");
+  expect(row(2)).not.toContain("gone");
+  await act(async () =>
+    answer(1).parent!.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
+  );
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeAllowedAction", action: command }),
+  );
+  const { rules: _, ...plain } = bot;
+  await act(async () => {
+    client.store.update((state) => ({ ...state, bots: [{ ...plain, allowed: [file] }] }));
+  });
+  expect(row(0)).not.toMatch(/Only on|doesn’t apply/);
+});
 
 it("#7161: adding a rule keeps both ticks until the files are saved", async () => {
   const { press, ticks, save, send } = await fileRules();
@@ -406,7 +468,7 @@ it.each(["ask", "full"] as const)(
           bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
           shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
           offer: undefined,
-          t3Code: false,
+          state: client.state,
         }),
       ),
     );
@@ -482,7 +544,7 @@ it.each([
         }),
       ),
     );
-    expect(JSON.stringify(view.toJSON())).toContain(`You answered Always allow for these. ${lead}`);
+    expect(JSON.stringify(view.toJSON())).toContain(`Answered with Always allow. ${lead}`);
     await act(async () =>
       view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
     );
@@ -626,14 +688,18 @@ it("F-034 F-627 #4575: the profile restores a draft only for the same bot and wa
     await act(async () => field()!.props.onChangeText(edited));
     const oldSave = find("bot-job-save")!.props.onPress;
     read.mockImplementationOnce(() => slow.promise);
+    const waiting = () => {
+      expect(field()?.props.value).toBe(edited);
+      expect(find("bot-job-save")?.props.disabled).toBe(true);
+    };
     await draw({ ...hello, status: "reconnecting", gatewayId: null, canManage: false, scopes: [] });
-    expect(field()).toBeUndefined();
+    waiting();
     const next = { ...hello, connectedAt: hello.connectedAt! + 1 };
     await draw(next, hello.connectedAt);
     expect(read).toHaveBeenCalledTimes(1);
-    expect(field()).toBeUndefined();
+    waiting();
     await draw(next);
-    expect(field()).toBeUndefined();
+    waiting();
     await act(async () => slow.resolve({ job: first, stamp }));
     expect(field()?.props.value).toBe(edited);
     await act(async () => oldSave({ nativeEvent: {} }));
@@ -664,11 +730,10 @@ it("F-034 F-627 #4575: the profile restores a draft only for the same bot and wa
     await act(async () => field()!.props.onChangeText(edited));
     const left = find("bot-job-save")!.props.onPress;
     await draw(changed, changed.connectedAt, false);
+    expect(field()).toBeUndefined();
     await act(async () => left({ nativeEvent: {} }));
     await draw(changed);
-    expect(field()).toBeUndefined();
-    await press("bot-job-change");
-    await act(async () => field()!.props.onChangeText(edited));
+    expect(field()?.props.value).toBe(edited);
     await draw({ ...changed, scopes: ["operator.read"], canManage: false });
     expect(field()).toBeUndefined();
     await draw(changed);
@@ -1546,6 +1611,73 @@ it("#1707: an effort pressed after the connection changed sends nothing", async 
   }
 });
 
+it("#8257: a bot's Memory keeps the editor through a dropped connection, a failed reload and a retry", async () => {
+  const { client, open } = fixture(true);
+  const stamp = await open();
+  const reader = createProfileReader();
+  let failed = false;
+  const send = async (command: BridgeCommand) => {
+    if (command.type === "listMemoryItems" && !failed) return { items: [], unread: [] };
+    return refuse(command);
+  };
+  runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String, engine: true });
+  function Live() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(BotProfile, {
+      bot: state.bots[0]!,
+      state,
+      stamp,
+      reader,
+      visible: true,
+      left: 0,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+      onDelete: vi.fn(),
+    });
+  }
+  const view = await mount(createElement(Live));
+  const press = (id: string) =>
+    act(async () =>
+      view.root
+        .find((node) => pressable(node) && node.props.testID === id)
+        .props.onPress({ nativeEvent: {} }),
+    );
+  const field = () => view.root.findAllByProps({ testID: "memory-text" })[0];
+  await press("profile-memories");
+  await press("memory-add-personal");
+  act(() => {
+    field()!.props.text.set("Keep this fact.");
+    field()!.props.onTextChange("Keep this fact.");
+  });
+  const connect = (connectedAt: number | null) =>
+    act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          status: connectedAt ? "connected" : "reconnecting",
+          connectedAt,
+        },
+        discovery: { ...state.discovery, botsRead: { ...stamp, connectedAt } },
+      })),
+    );
+  await connect(null);
+  expect.soft(field()?.props.text.value).toBe("Keep this fact.");
+  failed = true;
+  await connect(2000);
+  expect.soft(field()?.props.text.value).toBe("Keep this fact.");
+  failed = false;
+  await act(async () =>
+    view.root
+      .findByProps({ testID: "profile-detail" })
+      .find((node) => pressable(node) && spoken(node) === "Try again")
+      .props.onPress({ nativeEvent: {} }),
+  );
+  expect(field()?.props.text.value).toBe("Keep this fact.");
+});
+
 it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alone, and Memory says one thing", async () => {
   const { client, open } = fixture();
   let view: ReactTestRenderer | undefined;
@@ -2105,4 +2237,872 @@ it("#3418: in the system's navigation bar the profile is titled Profile, and a d
   } finally {
     await act(async () => view?.unmount());
   }
+});
+
+const trip = { name: "trip.txt", size: 4, addedAt: 7 };
+async function knowledge(manage = true) {
+  const { client, open } = fixture(manage);
+  const stamp = await open();
+  client.store.update((state) => ({
+    ...state,
+    connection: {
+      ...state.connection,
+      engine: true,
+      scopes: manage ? ["read", "operate", "manage"] : ["read"],
+    },
+  }));
+  const list: BotReferences = { files: [trip], memory: [], steps: [] };
+  const references = vi.fn(async () => list);
+  const memoryReads = vi.fn(async () => ({ items: [] }));
+  const read = vi.fn(async () => ({ name: trip.name, text: "Pack" }));
+  const write = vi.fn(async (_command: BridgeCommand) => {});
+  const send = async (command: BridgeCommand) => {
+    switch (command.type) {
+      case "checkEngineUpdate":
+        return;
+      case "listBotReferences":
+        return references();
+      case "readBotReference":
+        return read();
+      case "addBotReference":
+      case "removeBotReference":
+      case "addBotSkill":
+      case "removeBotSkill":
+      case "addMemoryItem":
+      case "removeMemoryItem":
+        return write(command);
+      case "listMemoryItems":
+        return memoryReads();
+      default:
+        return refuse(command);
+    }
+  };
+  const picked = { name: "Café guide.md", uri: "copy", bytes: 6 };
+  const pickers = {
+    files: vi.fn(async () => ({ status: "picked", files: [picked] })),
+    read: vi.fn(async () => Buffer.from("Pack.\n").toString("base64")),
+    remove: vi.fn(),
+  };
+  runtime.mockReturnValue({
+    client,
+    send,
+    pickers,
+    redact: String,
+    redactExcerpt: String,
+    engine: true,
+  });
+  const reader = createProfileReader();
+  const draw = (visible = true) =>
+    createElement(
+      ThemeContext.Provider,
+      { value: themeFor("dark") },
+      createElement(BotProfile, {
+        state: client.state,
+        stamp: gatewayStamp(client.state.connection),
+        bot: client.state.bots[0]!,
+        reader,
+        visible,
+        left: 0,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+        onDelete: vi.fn(),
+      }),
+    );
+  const view = await mount(draw());
+  const find = (id: string) =>
+    view.root.findAll((node) => typeof node.type === "string" && node.props.testID === id)[0];
+  const press = (id: string, twice = false) =>
+    act(async () => {
+      const button = find(id)!;
+      button.props.onPress({ nativeEvent: {} });
+      if (twice) button.props.onPress({ nativeEvent: {} });
+    });
+  const type = (key: string, value: string) =>
+    act(async () => find("knowledge-" + key)!.props.onChangeText(value));
+  const text = () =>
+    view.root
+      .findAll((node) => node.type === ("Text" as never))
+      .map((node) => node.children.join(""))
+      .join("\n");
+  const redraw = (visible = true) => act(async () => view.update(draw(visible)));
+  const confirm = () => act(async () => alert.mock.calls.at(-1)![2][1]!.onPress!());
+  return {
+    client,
+    stamp,
+    list,
+    references,
+    memoryReads,
+    view,
+    read,
+    write,
+    picked,
+    pickers,
+    find,
+    press,
+    type,
+    text,
+    redraw,
+    confirm,
+  };
+}
+
+it("#8256: a reader sees who has each reference and where it came from, and can only open files", async () => {
+  const page = await knowledge(false);
+  page.list.files = [{ ...trip, imported: true }];
+  page.list.memory.push({
+    id: "m",
+    scope: "personal",
+    text: "Pack light",
+    from: { kind: "passage" },
+    updatedAt: 1,
+  });
+  page.list.steps.push({
+    name: "pack",
+    description: "Trips",
+    from: { kind: "file", name: trip.name },
+    addedAt: 1,
+  });
+  await page.press("profile-knowledge");
+  expect(page.text()).toContain("File · For Pip · Came with an imported bot");
+  expect(page.text()).toContain(
+    "Remembered · For every bot that uses your profile · From pasted text",
+  );
+  expect(page.text()).toContain("Steps · For Pip · From trip.txt");
+  expect(page.find("knowledge-give")).toBeUndefined();
+  expect(page.text()).not.toContain("Remove");
+  expect(spoken(page.find("knowledge-view-trip.txt")!)).toBe("View file, trip.txt");
+  await page.press("knowledge-view-trip.txt", true);
+  expect(page.read).toHaveBeenCalledTimes(1);
+  expect(page.find("knowledge-file")?.props.children).toBe("Pack");
+  await page.press("knowledge-view-trip.txt");
+  expect(page.find("knowledge-file")).toBeUndefined();
+  page.read.mockRejectedValueOnce(new Error("Read failed"));
+  await page.press("knowledge-view-trip.txt");
+  expect(page.text()).toContain("Couldn't open trip.txt.");
+  expect(page.text()).not.toContain("remove it");
+  expect(spoken(page.find("knowledge-view-trip.txt")!)).toBe("Try again, trip.txt");
+  expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: an older engine offers an update instead of giving files, and a retry reads again", async () => {
+  const page = await knowledge();
+  page.references.mockRejectedValueOnce(new Error("unknown read"));
+  await page.press("profile-knowledge");
+  expect(page.text()).toContain("Update Clawtrate");
+  expect(page.find("knowledge-give")).toBeUndefined();
+  await page.press("knowledge-retry");
+  expect(page.find("knowledge-give")).toBeDefined();
+});
+
+it("#8489: Knowledge and Skills on an older computer offer Update there, which opens the update over the page", async () => {
+  const page = await knowledge();
+  expect(page.text()).toContain("Update Clawtrate on your bots' machine to change skills.");
+  expect(spoken(page.find("profile-skills-update")!)).toMatch(/^Update Clawtrate on /);
+  await page.press("profile-skills-update");
+  expect(page.find("engine-update-sheet")).toBeDefined();
+  await page.press("engine-update-close");
+  expect(page.find("engine-update-sheet")).toBeUndefined();
+  page.references.mockRejectedValueOnce(new Error("unknown read"));
+  await page.press("profile-knowledge");
+  await page.press("engine-update-here");
+  expect(page.find("engine-update-sheet")).toBeDefined();
+  await page.press("engine-update-close");
+  await page.press("knowledge-retry");
+  expect(page.find("knowledge-give")).toBeDefined();
+  expect(page.find("engine-update-here")).toBeUndefined();
+});
+
+it("#8256: a picked file keeps its text and name after a collision or lost answer and only one save goes out", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.press("knowledge-pick", true);
+  expect(page.pickers.files).toHaveBeenCalledTimes(1);
+  expect(page.pickers.remove).toHaveBeenCalledWith("copy");
+  expect(page.find("knowledge-text")?.props).toMatchObject({
+    value: "Pack.\n",
+    accessibilityLabel: "Or paste text",
+    style: { color: themeFor("dark").c.text },
+  });
+  expect(page.find("knowledge-fileName")?.props.value).toBe("Cafe-guide.md");
+  await page.type("text", "Pack light.");
+  await page.type("fileName", "trip.txt");
+  page.write.mockRejectedValueOnce(
+    new Error(
+      "This bot already has a file named trip.txt. Remove it first, or give yours another name.",
+    ),
+  );
+  await page.press("knowledge-save", true);
+  expect(page.write).toHaveBeenCalledTimes(1);
+  expect(page.text()).toContain("Remove it first");
+  await page.type("fileName", "Next trip.txt");
+  const save = deferred<void>();
+  page.write.mockReturnValueOnce(save.promise);
+  await page.press("knowledge-save");
+  await page.redraw(false);
+  await act(async () => save.reject(new Error(ENGINE_UNCONFIRMED)));
+  await page.redraw();
+  await page.press("knowledge-give");
+  expect(page.text()).toContain(ENGINE_UNCONFIRMED);
+  expect(page.find("knowledge-fileName")?.props.value).toBe("Next trip.txt");
+  expect(page.find("knowledge-text")?.props.value).toBe("Pack light.");
+  expect(spoken(page.find("knowledge-clear")!)).toBe("Clear Cafe-guide.md");
+  page.list.files.push({ ...trip, name: "Next-trip.txt" });
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenLastCalledWith({
+    type: "addBotReference",
+    botId,
+    stamp: page.stamp,
+    name: "Next-trip.txt",
+    text: "Pack light.",
+  });
+  expect(page.find("knowledge-view-Next-trip.txt")).toBeDefined();
+  await page.press("knowledge-give");
+  expect(page.find("knowledge-text")?.props.value).toBe("");
+});
+
+it("#8256: picking a file asks before replacing words or steps and Cancel lets the same file be picked again", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  await page.press("knowledge-pick");
+  const [title, message, choices] = alert.mock.calls.at(-1)!;
+  expect(title).toBe("Replace this draft?");
+  expect(message).toBe("The new file will replace your unsaved changes.");
+  expect(choices.map((each) => each.text)).toEqual(["Keep editing", "Replace"]);
+  await act(async () => choices[0]!.onPress?.());
+  expect(page.find("knowledge-text")?.props.value).toBe("Original");
+  await page.press("knowledge-pick");
+  await page.confirm();
+  expect(page.find("knowledge-text")?.props.value).toBe("Pack.\n");
+  await page.press("knowledge-use-steps");
+  await page.type("stepsWhen", "Before leaving");
+  await page.press("knowledge-pick");
+  expect(page.find("knowledge-stepsWhen")?.props.value).toBe("Before leaving");
+  await page.confirm();
+  expect(page.find("knowledge-stepsWhen")?.props.value).toBe("Pack.");
+});
+
+it("#8256: Clear asks before losing a correction or name, keeps steps and ignores an older confirmation", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.press("knowledge-pick");
+  await page.type("text", "Corrected");
+  await page.press("knowledge-clear");
+  const [title, message, choices] = alert.mock.calls.at(-1)!;
+  expect(title).toBe("Clear this file?");
+  expect(message).toBe("You’ll lose your changes to this file.");
+  expect(choices.map((each) => each.text)).toEqual(["Keep editing", "Clear file"]);
+  expect(page.find("knowledge-text")?.props.value).toBe("Corrected");
+  await page.type("text", "Newer");
+  await page.confirm();
+  expect(page.find("knowledge-text")?.props.value).toBe("Newer");
+  await page.press("knowledge-clear");
+  await page.confirm();
+  expect(page.find("knowledge-text")?.props.value).toBe("");
+  await page.press("knowledge-pick");
+  await page.type("fileName", "New name");
+  await page.press("knowledge-clear");
+  expect(page.find("knowledge-fileName")?.props.value).toBe("New name");
+  await page.confirm();
+  expect(page.find("knowledge-fileName")?.props.value).toBe("notes.txt");
+  await page.press("knowledge-pick");
+  await page.press("knowledge-use-steps");
+  await page.type("stepsName", "guide");
+  const count = alert.mock.calls.length;
+  await page.press("knowledge-clear");
+  expect(alert).toHaveBeenCalledTimes(count);
+  expect(page.find("knowledge-stepsName")?.props.value).toBe("guide");
+  expect(page.find("knowledge-clear")).toBeUndefined();
+});
+
+it("#8256: an oversized, empty or non-text pick cannot replace a passage", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Keep this.");
+  page.picked.bytes = MAX_REFERENCE_BYTES + 1;
+  await page.press("knowledge-pick");
+  expect(page.text()).toContain("larger than 1 MB");
+  expect(page.pickers.read).not.toHaveBeenCalled();
+  page.picked.bytes = 1;
+  for (const content of ["", "AA==", "/w=="]) {
+    page.pickers.read.mockResolvedValueOnce(content);
+    await page.press("knowledge-pick");
+    expect(page.text()).toContain(content ? "Only a text file" : "Add a file or paste");
+    expect(page.find("knowledge-text")?.props.value).toBe("Keep this.");
+  }
+  expect(page.pickers.remove).toHaveBeenCalledTimes(4);
+  await page.type("text", "é".repeat(MAX_REFERENCE_BYTES / 2 + 1));
+  await page.press("knowledge-save");
+  expect(page.text()).toContain("at most 1 MB");
+  expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: memory follows the profile switch and character limit, and steps take their defaults and origin from Files", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.press("knowledge-use-memory");
+  await page.press("knowledge-scope-personal");
+  await page.type("text", "x".repeat(2001));
+  await page.press("knowledge-save");
+  expect(page.text()).toContain("2,000 characters");
+  expect(page.write).not.toHaveBeenCalled();
+  page.client.store.update((state) => ({
+    ...state,
+    bots: [{ ...state.bots[0]!, usesProfile: false }],
+  }));
+  await page.redraw();
+  expect(page.find("knowledge-scope-personal")).toBeUndefined();
+  await page.type("text", "  Pack light.  ");
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenCalledWith({
+    type: "addMemoryItem",
+    botId,
+    stamp: page.stamp,
+    text: "  Pack light.  ",
+    scope: "bot",
+    from: { kind: "passage" },
+  });
+  await page.press("knowledge-give");
+  await page.press("knowledge-use-steps");
+  await page.press("knowledge-pick");
+  expect(page.find("knowledge-stepsName")?.props.value).toBe("cafe-guide");
+  expect(page.find("knowledge-stepsWhen")?.props.value).toBe("Pack.");
+  await page.type("stepsWhen", "Before leaving");
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenLastCalledWith({
+    type: "addBotSkill",
+    botId,
+    stamp: page.stamp,
+    name: "cafe-guide",
+    description: "Before leaving",
+    text: "Pack.\n",
+    from: { kind: "file", name: "Cafe-guide.md" },
+  });
+});
+
+it("#8256: a replacement is never opened or removed as the file listed before it", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  const started = deferred<{ name: string; text: string }>();
+  page.read.mockReturnValueOnce(started.promise);
+  await page.press("knowledge-view-trip.txt");
+  page.list.files = [{ ...trip, addedAt: 8 }];
+  await act(async () => started.resolve({ name: trip.name, text: "Replacement" }));
+  expect(page.text()).toContain("trip.txt changed");
+  expect(page.text()).not.toContain("Replacement");
+  const before = alert.mock.calls.length;
+  await page.press("knowledge-remove-trip.txt", true);
+  expect(alert).toHaveBeenCalledTimes(before + 1);
+  expect(alert.mock.calls.at(-1)?.[0]).toBe("Remove trip.txt?");
+  page.list.files = [{ ...trip, addedAt: 9 }];
+  await page.confirm();
+  expect(page.text()).toContain("trip.txt changed, so it wasn't removed.");
+  await page.press("knowledge-remove-trip.txt");
+  page.list.files = [];
+  await page.confirm();
+  expect(page.text()).toContain("trip.txt isn't in Pip's files now.");
+  expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: removal sends the listed file, memory revision or skill hash only after confirmation", async () => {
+  const page = await knowledge();
+  const from = { kind: "file", name: trip.name } as const;
+  page.list.memory.push({
+    id: "m",
+    scope: "bot",
+    text: "Pack light",
+    from,
+    updatedAt: 1,
+    revision: "one",
+    entryId: "entry",
+  });
+  page.list.steps.push({
+    name: "pack",
+    description: "Trips",
+    from,
+    addedAt: 1,
+    hash: "hash",
+    made: "made",
+  });
+  await page.press("profile-knowledge");
+  await page.press("knowledge-remove-trip.txt");
+  expect(alert.mock.calls.at(-1)?.[1]).toContain("The one thing Pip remembers from it stays");
+  expect(page.write).not.toHaveBeenCalled();
+  await page.confirm();
+  await page.press("knowledge-remove-memory:m");
+  await page.confirm();
+  await page.press("knowledge-remove-pack");
+  await page.confirm();
+  const here = { stamp: page.stamp, botId };
+  expect(page.write.mock.calls.map(([command]) => command)).toEqual([
+    {
+      type: "removeBotReference",
+      ...here,
+      name: "trip.txt",
+      listed: { addedAt: 7, missing: false },
+    },
+    { type: "removeMemoryItem", ...here, id: "m", revision: "one", entryId: "entry" },
+    { type: "removeBotSkill", ...here, name: "pack", hash: "hash", made: "made" },
+  ]);
+});
+
+it("#8256: leaving Knowledge or changing bot, computer or foreground retires the removal in flight", async () => {
+  for (const change of ["leave", "bot", "computer", "background", "read-only"]) {
+    const page = await knowledge();
+    await page.press("profile-knowledge");
+    await page.press("knowledge-remove-trip.txt");
+    const waiting = deferred<BotReferences>();
+    page.references.mockReturnValueOnce(waiting.promise);
+    await page.confirm();
+    const calls = page.references.mock.calls.length;
+    try {
+      if (change === "leave") await page.redraw(false);
+      if (change === "background") AppState.currentState = "background";
+      if (change === "bot")
+        page.client.store.update((state) => ({
+          ...state,
+          bots: [{ ...state.bots[0]!, createdAt: 2 }],
+        }));
+      if (change === "computer")
+        page.client.store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, target: 2 },
+        }));
+      if (change === "read-only")
+        page.client.store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, canManage: false },
+        }));
+      await act(async () => waiting.resolve(page.list));
+      expect(page.write).not.toHaveBeenCalled();
+      expect(page.references).toHaveBeenCalledTimes(calls);
+    } finally {
+      AppState.currentState = "active";
+    }
+  }
+});
+
+it("#8256: a late read or pick cannot cross to another profile, even when the bot id matches", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  const waiting = deferred<{ name: string; text: string }>();
+  page.read.mockReturnValueOnce(waiting.promise);
+  await page.press("knowledge-view-trip.txt");
+  await page.redraw(false);
+  await act(async () => waiting.resolve({ name: trip.name, text: "Left behind" }));
+  expect(page.references).toHaveBeenCalledTimes(1);
+  await page.redraw();
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  const copy = deferred<string>();
+  page.pickers.read.mockReturnValueOnce(copy.promise);
+  await page.press("knowledge-pick");
+  page.client.store.update((state) => ({ ...state, bots: [{ ...state.bots[0]!, createdAt: 2 }] }));
+  await page.redraw();
+  await act(async () => copy.resolve(Buffer.from("Late").toString("base64")));
+  expect(page.pickers.remove).toHaveBeenCalledWith("copy");
+  await page.press("knowledge-give");
+  expect(page.find("knowledge-text")?.props.value).toBe("");
+  expect(page.text()).not.toContain("Left behind");
+  expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: a personal memory removal warns about every bot and refreshes the profile even after Back", async () => {
+  const page = await knowledge();
+  page.list.memory.push({
+    id: "m",
+    scope: "personal",
+    text: "Pack light.",
+    from: { kind: "passage" },
+    updatedAt: 1,
+    revision: "one",
+  });
+  await page.press("profile-knowledge");
+  await page.press("knowledge-remove-memory:m");
+  const line = alert.mock.calls.at(-1)![1];
+  const pending = deferred<void>();
+  page.write.mockReturnValueOnce(pending.promise);
+  await page.confirm();
+  expect(page.memoryReads).toHaveBeenCalledTimes(1);
+  const back = page.view.root.findAll((node) => String(node.type) === "BackButton").at(-1)!;
+  await act(async () => back.props.onPress({ nativeEvent: {} }));
+  expect(page.find("knowledge-give")).toBeUndefined();
+  await act(async () => pending.resolve());
+  expect(page.memoryReads).toHaveBeenCalledTimes(2);
+  expect(line).toContain("every bot that uses your profile");
+});
+
+async function pickWhileAway(home: boolean) {
+  const listeners = new Set<(state: "active" | "inactive" | "background") => void>();
+  const spy = vi.spyOn(AppState, "addEventListener").mockImplementation((_, fn) => {
+    listeners.add(fn);
+    return { remove: () => listeners.delete(fn) };
+  });
+  const state = (value: "active" | "inactive" | "background") =>
+    act(async () => {
+      AppState.currentState = value;
+      for (const fn of listeners) fn(value);
+    });
+  try {
+    const page = await knowledge();
+    await page.press("profile-knowledge");
+    await page.press("knowledge-give");
+    const pick = deferred<Awaited<ReturnType<typeof page.pickers.files>>>();
+    page.pickers.files.mockReturnValueOnce(pick.promise);
+    await page.press("knowledge-pick");
+    const sheet = page.find("knowledge-pick");
+    await state("inactive");
+    if (home) {
+      await state("background");
+      expect(page.find("knowledge-pick")).toBe(sheet);
+      page.client.store.update((s) => ({
+        ...s,
+        connection: { ...s.connection, status: "disconnected" },
+      }));
+      await page.redraw();
+      expect(page.find("knowledge-pick")).toBe(sheet);
+      await state("active");
+      page.client.store.update((s) => ({
+        ...s,
+        connection: { ...s.connection, status: "connected", connectedAt: 2000 },
+        discovery: { ...s.discovery, botsRead: { ...page.stamp, connectedAt: 2000 } },
+      }));
+      await page.redraw();
+      expect(page.find("knowledge-pick")).toBe(sheet);
+      await state("inactive");
+    }
+    await act(async () => pick.resolve({ status: "picked", files: [page.picked] }));
+    expect(page.find("knowledge-text")?.props.value).toBe("Pack.\n");
+    await page.press("knowledge-save");
+    expect(page.write).not.toHaveBeenCalled();
+    await state("active");
+    expect(page.find("knowledge-fileName")?.props.value).toBe("Cafe-guide.md");
+    await page.press("knowledge-save");
+    expect(page.write).toHaveBeenCalledTimes(1);
+  } finally {
+    AppState.currentState = "active";
+    spy.mockRestore();
+  }
+}
+
+it("#8256: Files can return while inactive without losing the sheet or sending a write", () =>
+  pickWhileAway(false));
+
+it("#8264: Files keeps its presenting sheet through Home and a new connection", () =>
+  pickWhileAway(true));
+
+it("#8264: Knowledge says when its computer is away, and never loads for good", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  page.client.store.update((s) => ({
+    ...s,
+    connection: { ...s.connection, status: "disconnected" },
+  }));
+  await page.redraw();
+  expect(page.text()).toContain("Not connected to");
+});
+
+it("#8256: Knowledge asks for one file and keeps the draft if Files returns several", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  page.pickers.files.mockResolvedValueOnce({
+    status: "picked",
+    files: [page.picked, { ...page.picked, name: "second.txt", uri: "second" }],
+  });
+  await page.press("knowledge-pick");
+  expect(page.pickers.files).toHaveBeenCalledWith(false);
+  expect(page.pickers.remove).toHaveBeenCalledTimes(2);
+  expect(page.pickers.read).not.toHaveBeenCalled();
+  expect(page.find("knowledge-text")?.props.value).toBe("Original");
+  expect(page.text()).toContain("Choose one file");
+});
+
+it("#8256: an unanswered save leaves files readable and a late answer keeps newer words", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  const pending = deferred<void>();
+  page.write.mockReturnValueOnce(pending.promise);
+  await page.press("knowledge-save");
+  await page.press("knowledge-cancel");
+  expect(page.find("knowledge-text")).toBeUndefined();
+  await page.redraw(false);
+  await page.redraw();
+  await page.press("knowledge-view-trip.txt");
+  expect(page.find("knowledge-file")?.props.children).toBe("Pack");
+  await page.press("knowledge-give");
+  expect(page.find("knowledge-text")?.props.value).toBe("Original");
+  await page.type("text", "Newer words");
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenCalledTimes(1);
+  page.references.mockResolvedValueOnce({ ...page.list, files: [{ ...trip, name: "notes.txt" }] });
+  await act(async () => pending.resolve());
+  expect(page.find("knowledge-text")?.props.value).toBe("Newer words");
+  expect(page.find("knowledge-view-notes.txt")).toBeDefined();
+});
+
+const preview: TurnContext = {
+  taskId: "main",
+  placeholder: "[task name]",
+  parts: [
+    { kind: "instructions", text: "Café\n" },
+    { kind: "job", text: "Plan", fullSize: 2048 },
+    { kind: "frame", text: "Start [task name]" },
+    { kind: "memory", scope: "personal", text: "Shared" },
+    { kind: "memory", file: "USER.md", text: "Local" },
+    { kind: "memory", file: "MEMORY.md", text: "Save", cut: true },
+    { kind: "memory", scope: "task", text: "Here" },
+    { kind: "left-out", text: "More" },
+    { kind: "situation", text: "Now" },
+  ],
+  note: "Next",
+  loads: [{ name: "AGENTS.md", size: 42 }],
+  skills: [
+    { name: "plan", source: "bot" },
+    { name: "list", source: "agent" },
+  ],
+};
+
+async function memoryPreview(read: () => Promise<TurnContext>) {
+  const { client } = fixture();
+  const secrets = createSecrets();
+  secrets.learn("connection", JSON.stringify({ token: "sample-secret" }));
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "listMemoryItems") return { items: [] };
+    if (command.type === "listMemory") return { files: [] };
+    if (command.type === "readBotJob")
+      return { job: null, stamp: gatewayStamp(client.state.connection) };
+    if (command.type === "readTurnContext") return read();
+    return refuse(command);
+  });
+  runtime.mockReturnValue({
+    client,
+    engine: true,
+    send,
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
+  });
+  client.store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, engine: true, scopes: ["read"] },
+  }));
+  const reader = createProfileReader();
+  function Profile() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(BotProfile, {
+      bot: state.bots[0]!,
+      state,
+      stamp: gatewayStamp(state.connection),
+      reader,
+      visible: true,
+      left: 0,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+      onDelete: vi.fn(),
+    });
+  }
+  const view = await mount(
+    createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Profile)),
+  );
+  const press = (label: string) =>
+    act(async () => {
+      view.root
+        .find((node) => pressable(node) && (node.props.testID === label || spoken(node) === label))
+        .props.onPress({ nativeEvent: {} });
+    });
+  await press("profile-memories");
+  expect(send.mock.calls.some(([cmd]) => cmd.type === "readTurnContext")).toBe(false);
+  send.mockClear();
+  const texts = () =>
+    view.root
+      .findAll((node) => node.type === ("Text" as never))
+      .map((node) => node.children.join(""));
+  const change = (bot: Partial<Bot>, connection: Partial<ClawtrateState["connection"]> = {}) =>
+    act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, ...connection },
+        bots: [{ ...state.bots[0]!, ...bot }],
+      })),
+    );
+  return { view, send, press, texts, change };
+}
+
+it("#8239: a reader can preview context in order with sizes, limits, the note, files and skills, then return to Memory", async () => {
+  const { view, press, send, texts } = await memoryPreview(async () => preview);
+  await press("Preview context");
+  expect(send.mock.calls).toEqual([[{ type: "readTurnContext", botId }]]);
+  const lines = texts();
+  const start = lines.indexOf("When its session opens, 2 KB");
+  expect(start).toBeGreaterThan(0);
+  expect(lines.slice(0, start).join(" ")).toContain(
+    "Until then, [task name] stands in for the name.",
+  );
+  expect(lines.slice(start)).toEqual([
+    "When its session opens, 2 KB",
+    "Instructions",
+    "6 bytes",
+    "Café",
+    "Personality",
+    "2 KB",
+    "Shortened here. Pip gets all of it.",
+    "Plan",
+    "Clawtrate's words",
+    "17 bytes",
+    "Start [task name]",
+    "Your profile",
+    "6 bytes",
+    "Shared",
+    "What Pip knows about you",
+    "5 bytes",
+    "Local",
+    "What Pip remembers",
+    "4 bytes",
+    "Cut to fit the size limit.",
+    "Save",
+    "Notes from this conversation",
+    "4 bytes",
+    "Here",
+    "Size limit",
+    "4 bytes",
+    "More",
+    "Where it is",
+    "3 bytes",
+    "Now",
+    "Ahead of its next message",
+    "Clawtrate's note",
+    "4 bytes",
+    "Next",
+    "Loaded by its agent program itself",
+    "AGENTS.md",
+    "42 bytes",
+    "Skills",
+    "plan",
+    "Pip's own",
+    "list",
+    "The program's",
+  ]);
+  await act(async () =>
+    view.root.findByProps({ label: "Back to memory" }).props.onPress({ nativeEvent: {} }),
+  );
+  expect(texts()).not.toContain("Ahead of its next message");
+  expect(texts()).toContain("Preview context");
+});
+
+it("#8257: a memory draft survives Preview context but never follows a replacement bot with the same ID", async () => {
+  const { view, press, change } = await memoryPreview(async () => preview);
+  await change({ createdAt: 1 }, { canManage: true });
+  await press("memory-add-personal");
+  const field = () => view.root.findAllByProps({ testID: "memory-text" })[0];
+  act(() => {
+    field()!.props.text.set("Keep this fact.");
+    field()!.props.onTextChange("Keep this fact.");
+  });
+  await press("memory-preview");
+  await act(async () =>
+    view.root.findByProps({ label: "Back to memory" }).props.onPress({ nativeEvent: {} }),
+  );
+  expect(field()?.props.text.value).toBe("Keep this fact.");
+  await change({ createdAt: 2 });
+  expect(field()).toBeUndefined();
+});
+
+it("#8239: the preview is absent when the bot's folder is missing", async () => {
+  const { change, texts } = await memoryPreview(async () => preview);
+  expect(texts()).toContain("Preview context");
+  await change({ missingFolder: "missing" });
+  expect(texts()).not.toContain("Preview context");
+});
+
+it("#8239: a refused preview can retry, goes away offline and reads again on reconnect or changed instructions", async () => {
+  const read = vi
+    .fn(async () => ({ ...preview, loads: [], skills: null }))
+    .mockRejectedValueOnce(new Error("Refused sample-secret"));
+  const { press, change, texts } = await memoryPreview(read);
+  await press("Preview context");
+  expect(texts().join(" ")).toContain("Couldn't read this. Refused");
+  expect(texts().join(" ")).not.toContain("sample-secret");
+  await press("Try again");
+  expect(texts()).toContain("Known after Pip's next turn.");
+  expect(texts()).not.toContain("Loaded by its agent program itself");
+  await change({}, { status: "reconnecting" });
+  expect(texts()).toContain("Connect to your computer to preview what Pip gets.");
+  expect(texts()).not.toContain("Next");
+  expect(read).toHaveBeenCalledTimes(2);
+  await change({}, { status: "connected", hello: 2 });
+  await change({ theme: "Other" });
+  expect(read).toHaveBeenCalledTimes(3);
+  await change({ instructionsRev: 1 });
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(texts()).toContain("Next");
+});
+
+it.each(["bot", "computer", "pairing"])(
+  "#8239: a late context answer never appears under another %s",
+  async (which) => {
+    const old = deferred<TurnContext>();
+    const next = deferred<TurnContext>();
+    const read = vi.fn(() => next.promise).mockReturnValueOnce(old.promise);
+    const { press, change, texts } = await memoryPreview(read);
+    await press("Preview context");
+    expect(texts()).toContain("Reading…");
+    if (which === "bot") await change({ id: "second" });
+    else await change({}, which === "computer" ? { gatewayId: "second" } : { pairingId: "second" });
+    await act(async () => old.resolve({ ...preview, note: "Old answer" }));
+    expect(texts()).not.toContain("Old answer");
+    expect(texts()).toContain("Reading…");
+    await act(async () => next.resolve(preview));
+    expect(texts()).toContain("Next");
+  },
+);
+
+it.each<[string, Partial<Bot>]>([
+  ["its profile access is turned off", { usesProfile: false }],
+  ["it moves to another computer", { worksOn: "second" }],
+  ["its folder goes missing", { missingFolder: "missing" }],
+])("#8239: an answer from before %s isn't shown as what the bot gets", async (_, bot) => {
+  const old = deferred<TurnContext>();
+  const read = vi.fn(async () => preview).mockReturnValueOnce(old.promise);
+  const { press, change, texts } = await memoryPreview(read);
+  await press("Preview context");
+  await change(bot);
+  await act(async () => old.resolve({ ...preview, note: "Old answer" }));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(texts()).not.toContain("Old answer");
+  expect(texts()).toContain("Next");
+});
+
+it("#8239: preview text stays selectable and redacts credentials in parts, the placeholder, note, files and skills", async () => {
+  const long = "paragraph\n".repeat(3000);
+  const { view, press, texts } = await memoryPreview(async () => ({
+    ...preview,
+    placeholder: "sample-secret",
+    parts: [
+      { kind: "instructions", text: long + "sample-\u202esecret" },
+      { kind: "job", text: "cut sample-se", fullSize: 48000 },
+    ],
+    note: "Note sample-secret",
+    loads: [{ name: "sample-secret", size: 8 }],
+    skills: [{ name: "sample-secret", source: "bot" }],
+  }));
+  await press("Preview context");
+  expect(texts().join(" ")).not.toContain("sample-se");
+  expect(
+    view.root
+      .findAll((node) => node.type === ("Text" as never) && node.props.selectable)
+      .map((node) => node.children.join(""))
+      .join(""),
+  ).toContain(long);
 });

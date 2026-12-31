@@ -28,6 +28,7 @@ import {
   TOO_MUCH_WAITING,
 } from "@clawtrate/engine/wire";
 import type { EngineClient, Outgoing } from "../client.ts";
+import { monotonic } from "../clock.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
@@ -46,9 +47,19 @@ export const FILE_SENT = "A file of this message was already sent with another o
 /** A file whose upload ended before it was all there: the engine no longer has it. */
 export const fileStopped = (name: string) => `${name} stopped part way. Send the message again.`;
 
-/** One piece: at most the engine's piece, in whole groups of base64. */
-const PIECE_BYTES = MAX_PUT_PIECE_BYTES - (MAX_PUT_PIECE_BYTES % 3);
-const PIECE_CHARS = (PIECE_BYTES / 3) * 4;
+/**
+ * One piece is as much as goes in about this long, as the last one went: whatever else this app
+ * sends, its ping too, waits behind the piece on its way, and the engine is let go as silent after
+ * `SILENT_MS`.
+ */
+const PIECE_MS = 2_000;
+/** The first piece of a message, before anything is known of the connection: 6 seconds at 60 kbit/s. */
+const FIRST_PIECE_BYTES = 32 * 1024;
+const LEAST_PIECE_BYTES = 16 * 1024;
+/** How large the next piece is, kept from one file of a message to the next. */
+type Pace = { bytes: number };
+const paced = (bytes: number, ms: number) =>
+  Math.min(MAX_PUT_PIECE_BYTES, Math.max(LEAST_PIECE_BYTES, (bytes * PIECE_MS) / Math.max(1, ms)));
 
 /**
  * The options of the store an engine host holds a person's files in until a message takes them:
@@ -64,13 +75,19 @@ export const ENGINE_ATTACHMENTS = {
  * Why one file didn't go up, in words that name it: the engine's own, except its size limit and an
  * upload that ended part way, by the engine or by a dropped connection.
  */
-function refusalOf(error: unknown, name: string): unknown {
-  if (error instanceof OutcomeUnknownError) return new Error(fileStopped(name));
+function refusalOf(error: unknown, name: string, routine: boolean): unknown {
+  if (
+    error instanceof OutcomeUnknownError ||
+    (error instanceof EngineRefusal && error.reason === "That upload is not open.")
+  ) {
+    return new Error(
+      routine ? `Couldn't finish adding ${name}. Choose the file again.` : fileStopped(name),
+    );
+  }
   if (!(error instanceof EngineRefusal)) return error;
   if (error.reason === `A file is at most ${MAX_SENT_FILE_BYTES / MB} MB.`) {
     return new Error(fileTooLarge(name));
   }
-  if (error.reason === "That upload is not open.") return new Error(fileStopped(name));
   return error;
 }
 
@@ -112,6 +129,7 @@ async function put(
   taskId: string,
   file: OutgoingAttachment,
   routine = false,
+  pace: Pace = { bytes: FIRST_PIECE_BYTES },
 ) {
   const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
@@ -124,9 +142,15 @@ async function put(
       ...(routine && { routine }),
     });
     const { uploadId } = begun as { uploadId: string };
-    for (let at = 0; at < content.length; at += PIECE_CHARS) {
-      const bytes = content.slice(at, at + PIECE_CHARS);
+    for (let at = 0; at < content.length;) {
+      // Whole groups of base64.
+      const chars = Math.floor(pace.bytes / 3) * 4;
+      const bytes = content.slice(at, at + chars);
+      const asked = monotonic();
       await client.call("file.put.piece", { uploadId, offset: (at / 4) * 3, bytes });
+      // A short last piece says little of the pace: most of its time is the way there and back.
+      if (bytes.length === chars) pace.bytes = paced(pace.bytes, monotonic() - asked);
+      at += bytes.length;
     }
     const ended = client.call("file.put.end", { uploadId }) as Promise<{ fileId: string }>;
     ended.catch((error: unknown) => {
@@ -134,7 +158,7 @@ async function put(
     });
     return (await ended).fileId;
   } catch (error) {
-    throw refusalOf(error, name);
+    throw refusalOf(error, name, routine);
   }
 }
 
@@ -280,9 +304,22 @@ export async function sendWithFiles(
     const fileIds: string[] = [];
     /** What this send put, by the host's id: the composer may let a file go meanwhile. */
     const putAs = new Map<string, string>();
+    const pace: Pace = { bytes: FIRST_PIECE_BYTES };
+    /** `file` put, from its start again each time the app's own pause cut it off (#8487). */
+    const putThrough = async (file: OutgoingAttachment): Promise<string> => {
+      for (;;) {
+        try {
+          return await put(client, taskId, file, false, pace);
+        } catch (error) {
+          const again = client.goesAgain(outgoing.id);
+          if (again === null) throw error;
+          await again;
+        }
+      }
+    };
     try {
       for (const [index, file] of files.entries()) {
-        const fileId = await put(client, taskId, file);
+        const fileId = await putThrough(file);
         fileIds.push(fileId);
         putAs.set(own[index]!, fileId);
         held.set(own[index]!, fileId);

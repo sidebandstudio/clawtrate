@@ -136,6 +136,8 @@ export interface RunTurn {
   /** The failure's kind and its sentence, as the turn keeps them, when it has one. */
   failureKind?: string;
   failureMessage?: string;
+  /** The subscription that failed here. A different computer has its own sign-in. */
+  signIn?: string;
   startedAt: number | null;
   endedAt: number | null;
   /** It finished, was handed the routine's brief and stored none. Absent where that isn't known. */
@@ -284,6 +286,8 @@ type Scheduled = Pick<CheckIn, "id" | "schedule" | "skipAt" | "movedThrough">;
 export interface CheckInView extends RoutineFileView {
   /** Engine-only. Undefined for an ordinary chat, null for one detached from its team. */
   teamDestination(taskId: string): string | null | undefined;
+  /** Only the root of this team's own chat can be selected. */
+  teamChatRevision(taskId: string, teamId: string): number | undefined;
   /** The chat's team as it is, also where it no longer matches the chat. Engine-only too. */
   destinationNow(taskId: string): string | undefined;
   /** What was scheduled. Never included in the check-in sent to a client. */
@@ -521,6 +525,15 @@ export function checkInView(db: DatabaseSync): CheckInView {
         "SELECT * FROM team_routine_chats WHERE task_id = ?",
         taskId,
       ),
+    teamChatRevision(taskId, teamId) {
+      const row = db
+        .prepare(
+          `SELECT t.revision FROM bot_team_chats c JOIN bot_teams t ON c.team_id = t.id
+           WHERE c.task_id = ? AND t.id = ? AND t.removed_at IS NULL`,
+        )
+        .get(taskId, teamId);
+      return row && Number(row.revision);
+    },
     destinationNow: (taskId) =>
       one(
         (row) => String(row.destination),
@@ -661,10 +674,29 @@ export function withCheckIns<T extends { id: string }>(
   });
 }
 
+/** Once Undo expires, keep the source with the local bot that lost the routine until
+ * that landing either arrives or gives up its source. */
+const purgedOnLanding = (botId: string) => `purged-landing-routine:${botId}:`;
+
+export function endRoutineLanding(db: DatabaseSync, botId: string, abandonedSource?: string): void {
+  const prefix = purgedOnLanding(botId);
+  if (abandonedSource !== undefined) {
+    // A previous, completed move can have exactly the same source. A deletion without
+    // a row or a purge record tying it to this copy must stand.
+    db.prepare(
+      `DELETE FROM removed_check_in_sources WHERE instr(source_id, ?) = 1 AND source_id IN (
+         SELECT source_id FROM check_ins WHERE bot_id = ? AND removed_at IS NOT NULL
+         UNION ALL SELECT value FROM meta WHERE instr(key, ?) = 1
+       )`,
+    ).run(`${abandonedSource}:routine:`, botId, prefix);
+  }
+  db.prepare("DELETE FROM meta WHERE instr(key, ?) = 1").run(prefix);
+}
+
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
- * from `at` (a `once` whose time has gone stays off, and the app shows it as Paused); purged,
+ * from `at` (a `once` whose time has gone stays off, and the app says nothing is scheduled); purged,
  * they and their runs are deleted.
  */
 export function botChanged(
@@ -921,10 +953,18 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     const id = idOf(event);
     const row = db
       .prepare(
-        `SELECT team_target, task_id, started_by_task FROM check_ins
+        `SELECT team_target, task_id, started_by_task, bot_id, source_id FROM check_ins
          WHERE id = ? AND removed_at IS NOT NULL`,
       )
       .get(id);
+    if (typeof row?.source_id === "string") {
+      const botId = String(row.bot_id);
+      const source = db
+        .prepare("SELECT source FROM bots WHERE id = ? AND arrived IS NOT 1")
+        .get(botId)?.source;
+      if (typeof source === "string" && row.source_id.startsWith(`${source}:routine:`))
+        writeMeta(db, purgedOnLanding(botId) + id, row.source_id);
+    }
     if (row?.task_id != null) {
       const taskId = String(row.task_id);
       if (

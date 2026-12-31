@@ -27,6 +27,7 @@ import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import {
   ARTIFACT_WORDS,
   contentDigest,
@@ -538,29 +539,31 @@ export function Reader({
     ],
   );
 
-  const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  const opened = compare.opened ?? shown;
+  const facts = opened?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  const text = opened?.text ?? null;
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
-  const copyForm = useCopyForm(isMarkdown(name) ? (shown?.text ?? null) : null);
+  const copyForm = useCopyForm(isMarkdown(name) ? text : null);
 
   const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
-    if (!shown?.text) return;
+    if (text === null) return;
     // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
     // it is ready; the press never waits for it.
-    const html = isMarkdown(name) && current === "preview" ? copyForm(shown.text) : null;
-    const result = await copyNow(shown.text, html);
+    const html = isMarkdown(name) && current === "preview" ? copyForm(text) : null;
+    const result = await copyNow(text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${name}`);
     } else {
-      const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
+      const body = comparing ? null : bodyRef.current?.querySelector(".code-view, .reader-preview");
       if (body) selectContents(body);
       const said = body ? "Couldn't copy. The text is selected." : "Couldn't copy.";
       setActionNote(said);
       announce(said);
     }
   };
-  const bytes = shown?.data ?? held?.data ?? null;
+  const bytes = opened?.data ?? held?.data ?? null;
   // A file too large to show is saved by the host from where it is, as it is now, where it can.
   const tooLarge =
     engine && outcome?.status === "cannot-show" && outcome.limit.code === "text-too-large"
@@ -648,7 +651,7 @@ export function Reader({
               className="icon-button"
               data-variant="quiet"
               aria-label={backLabel}
-              title={`${backLabel} (⌘[)`}
+              title={`${backLabel} (${shortcutKeys("⌘[")})`}
               onClick={onBack}
             >
               <BackIcon />
@@ -669,7 +672,7 @@ export function Reader({
                 {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
             )}
-            {shown?.text !== null && shown?.text !== undefined && (
+            {text ? (
               <button
                 type="button"
                 className="icon-button"
@@ -682,7 +685,7 @@ export function Reader({
                   <CopyIcon />
                 </CopyFace>
               </button>
-            )}
+            ) : null}
           </div>
           <p className="reader-meta">
             {[
@@ -828,6 +831,9 @@ export function Reader({
           role="region"
           aria-labelledby={nameId}
         >
+          {current === "source" && shown.encoding && (
+            <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(shown.encoding)}</p>
+          )}
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
               bridge={bridge}

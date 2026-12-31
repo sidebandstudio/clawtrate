@@ -1,3 +1,4 @@
+import { signInTarget } from "../src/setup/SignInButton.tsx";
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import type { ClawtrateState } from "@clawtrate/core";
@@ -68,6 +69,21 @@ function card(subscription = "codex") {
     status: () => signInState(plan, row, account, check),
   };
 }
+
+it("#8503: Sign in opens only the failed subscription and respects who can run this computer", () => {
+  const own = card();
+  const named = card("work");
+  assert.deepEqual(signInTarget(own.state, "codex"), { agent: "codex" });
+  assert.deepEqual(signInTarget(named.state, "work"), { account: "codex:work" });
+  assert.equal(signInTarget(named.state, "removed"), null);
+  assert.equal(
+    signInTarget(
+      { ...own.state, connection: { ...own.state.connection, cantRunComputer: true } },
+      "codex",
+    ),
+    null,
+  );
+});
 
 it("#6507: every Sign in opening checks afresh and stale Ready cannot hide the sign-in step", async () => {
   const at = card();

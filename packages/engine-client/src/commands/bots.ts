@@ -3,6 +3,8 @@
 import {
   cleanJob,
   CHANGE_NOT_SAVED,
+  COPY_REPLACED,
+  type CopyOrigin,
   CHANGED_WHILE_CHOOSING,
   EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
@@ -11,8 +13,9 @@ import {
   utf8Bytes,
   EDIT_PERSONALITY,
   jobDigest,
+  jobProblem,
+  randomId,
   MADE_THEN_REMOVED,
-  NEEDS_A_JOB,
   renamedElsewhere,
   gatewayStamp,
   sameStamp,
@@ -48,6 +51,7 @@ import {
   CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
+  REFERENCE_THERE,
   type BotAgent,
   type BotCommands,
   type BotEdit,
@@ -56,11 +60,11 @@ import {
 import { memoryItems } from "@clawtrate/engine/memory-items";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
-import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { allowedActions } from "../fold/shell.ts";
 import { hiddenIn } from "../fold/record.ts";
-import { EngineRefusal } from "../requests.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { deletedSkills, ownSkills, sharedSkills } from "./shared-skills.ts";
 
@@ -70,6 +74,9 @@ export const CHANGED_SINCE_READ = "This file changed since it was read.";
 const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
+/** The engine's refusals of an ask-first tool that name it (its `askRefused` and `checkAskFirst`). */
+export const NAMES_A_TOOL =
+  / isn't given | can't be held to asking before |^".+" is not a tool a bot can ask about /;
 /**
  * For a new memory that an engine from before can't take as typed (#6451): `add`, which puts it on
  * one line and takes one that reads like a note there as saved. So only for plain words on one line,
@@ -89,7 +96,7 @@ const asBefore =
     }
     return add();
   };
-/** Throws a memory's refusal again: one for a file that changed, in the words screens show. */
+/** Throws a refusal again: one for a file that changed, in the words screens show. */
 const asChanged = (error: unknown): never => {
   throw error instanceof EngineRefusal && error.reason === STALE
     ? new Error(CHANGED_SINCE_READ)
@@ -199,9 +206,12 @@ export function untilBot(
   botId: string,
   done: (bot: ShellBot | undefined) => boolean,
   now = false,
+  ms?: number,
 ): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
+      clearTimeout(timer);
       unshell();
       unstate();
     };
@@ -218,6 +228,11 @@ export function untilBot(
     };
     const unshell = client.onShell(check);
     const unstate = client.store.subscribe(check);
+    if (ms !== undefined)
+      timer = setTimeout(() => {
+        stop();
+        resolve(client.bot(botId));
+      }, ms);
     check();
   });
 }
@@ -241,9 +256,42 @@ export async function made(
     throw new Error(MADE_THEN_REMOVED);
   }
   if (bot?.status !== "ready") {
-    throw new Error(
-      bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure, true),
-    );
+    throw new Error(bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure));
+  }
+}
+
+/** Hold every part of a copy to the original engine and bot, including reads after a wait. */
+export function copyOrigin(client: EngineClient, botId: string, source?: CopyOrigin): CopyOrigin {
+  const { gatewayId, copySource } = client.state.connection;
+  if (!copySource)
+    throw new Error("Update Clawtrate on this computer before duplicating or exporting a bot.");
+  const bot = client.bot(botId);
+  if (source && source.gatewayId !== gatewayId) throw new Error(CHANGED_WHILE_CHOOSING);
+  if (
+    bot?.botSequence === undefined ||
+    bot.status === "removed" ||
+    (source && (source.createdAt !== bot.createdAt || source.botSequence !== bot.botSequence))
+  )
+    throw new Error(COPY_REPLACED);
+  return { gatewayId, createdAt: bot.createdAt, botSequence: bot.botSequence };
+}
+
+export async function readForCopy(
+  client: EngineClient,
+  kind: string,
+  botId: string,
+  source: CopyOrigin,
+  fields: { name?: string; names?: string[] } = {},
+) {
+  const copySource = copyOrigin(client, botId, source);
+  const read = client.readNow(kind, { botId, copySource, ...fields });
+  if (read === null) throw new Error(CHANGED_WHILE_CHOOSING);
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof EngineRefusal && error.reason === BOT_REPLACED)
+      throw new Error(COPY_REPLACED, { cause: error });
+    throw error;
   }
 }
 
@@ -396,9 +444,7 @@ export const BOT_COMMANDS = {
     await client.command("bot.update", { botId, edit }).catch((error: unknown) => {
       if (!(error instanceof EngineRefusal)) throw error;
       // The engine names a tool as an agent calls it; the page never does.
-      const names = [...add, ...remove].map((each) => each.split("__").at(-1)!);
-      const named = names.some((each) => error.reason.includes(each));
-      throw named ? new Error(CHANGE_NOT_SAVED) : error;
+      throw NAMES_A_TOOL.test(error.reason) ? new Error(CHANGE_NOT_SAVED) : error;
     });
   },
   async removeAllowedAction(command, { client }) {
@@ -469,9 +515,11 @@ export const BOT_COMMANDS = {
   },
   async setBotWeekLimit(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, limit: weekLimit, until } = command;
+    const { botId, limit: weekLimit, until, createdAt } = command;
     await client.command("bot.update", {
-      ...{ botId, weekLimit },
+      botId,
+      weekLimit,
+      ...(createdAt !== undefined && { madeAt: createdAt }),
       ...(until !== undefined && { weekLimitUntil: until }),
     });
   },
@@ -532,7 +580,10 @@ export const BOT_COMMANDS = {
     const { botId, name, content, expectedHash } = command;
     const outcome = await writeFile(client, botId, name, content, expectedHash);
     const file = await instruction(client, botId, name);
-    return outcome === "written" ? { outcome, file, at: Date.now() } : { outcome, file };
+    // Another writer can get there between the write and this read. The engine strips a leading BOM.
+    if (outcome === "changed" || file.missing || file.text !== content.replace(/^\ufeff/, ""))
+      return { outcome: "changed", file };
+    return { outcome, file, at: Date.now() };
   },
 
   async listMemory(command, { client }) {
@@ -660,18 +711,46 @@ export const BOT_COMMANDS = {
   },
   async checkBotReferences(command, { client }) {
     const { botId, names } = command;
-    return (await client.read("bot.references.check", { botId, names })) as {
-      files: ReferenceNow[];
-    };
+    const read = command.source
+      ? readForCopy(client, "bot.references.check", botId, command.source, { names })
+      : client.read("bot.references.check", { botId, names });
+    return (await read) as { files: ReferenceNow[] };
   },
   async readBotReference(command, { client }) {
     const { botId, name } = command;
-    return (await client.read("bot.reference", { botId, name })) as { name: string; text: string };
+    const read = command.source
+      ? readForCopy(client, "bot.reference", botId, command.source, { name })
+      : client.read("bot.reference", { botId, name });
+    return (await read) as { name: string; text: string };
   },
   async addBotReference(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, name, text } = command;
-    await client.call("bot.reference.add", { botId, name, text });
+    // As on a retried import, an engine from before bot.created ignores onlyNew. Check
+    // on this connection before giving it any text, even when the list says the file is missing.
+    const hello = client.state.connection.hello;
+    try {
+      const read = client.readNow("bot.created", { commandId: randomId() });
+      if (!read) throw new Error(NOT_CONNECTED);
+      await read;
+    } catch (error) {
+      if (error instanceof ReadCutOff) throw new Error(NOT_CONNECTED, { cause: error });
+      if (error instanceof NotAvailable)
+        throw new Error("Update Clawtrate on your bots' machine before adding a file.", {
+          cause: error,
+        });
+      throw error;
+    }
+    heldToHello(client, { ...command.stamp, hello });
+    try {
+      await client.call("bot.reference.add", { botId, name, text, onlyNew: true });
+    } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === REFERENCE_THERE)
+        throw new Error(`This bot already has a file named ${name}. Give yours another name.`, {
+          cause: error,
+        });
+      throw error;
+    }
   },
   async removeBotReference(command, { client }) {
     heldTo(client, command.stamp);
@@ -709,17 +788,17 @@ export const BOT_COMMANDS = {
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
       // Beside the list, which is shown without them when they can't be read.
-      library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? sharedSkills(client, botId).catch(() => null) : null,
       library ? deletedSkills(client, botId).catch(() => []) : [],
       library ? ownSkills(client, botId).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
-      SharedSkill[],
+      SharedSkill[] | null,
       DeletedSkill[],
       Awaited<ReturnType<typeof ownSkills>> | null,
     ];
-    const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
+    const left = [...(shared ?? []), ...deleted].flatMap(({ name, bots }) => {
       const bot = bots?.find((each) => each.botId === botId);
       return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
@@ -736,12 +815,19 @@ export const BOT_COMMANDS = {
             .map(({ name, description }) => ({ name, description: description ?? null }));
     // Its copy of a shared skill is in its folder too, and none of its own.
     const isCopy = (name: string) => its?.own.every((each) => each.name !== name) === true;
+    const descriptions = new Map(
+      commands.filter((each) => each.kind === "skill").map((each) => [each.name, each.description]),
+    );
     const found = [...own].map(([name, editable]) => ({
       ...{ name, editable },
+      ...(descriptions.get(name) && { description: descriptions.get(name)! }),
       ...(isCopy(name) && { shared: true as const }),
     }));
     return {
       ...{ own: found, agent },
+      ...(shared && {
+        standings: shared.flatMap(({ id, bots }) => bots.map((each) => ({ ...each, skillId: id }))),
+      }),
       ...(left.length > 0 && { left }),
       ...(its?.waiting && { waiting: its.waiting }),
     };
@@ -775,19 +861,28 @@ export const BOT_COMMANDS = {
   },
   async saveBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name, description, text, hash } = command;
+    const { botId, name, description, text, hash, made } = command;
     const path = `skills/${name}/SKILL.md`;
     // The rest of its front matter, as it was when the page read it: the write is held to that hash.
     const now = await readFile(client, botId, path);
     if (now.hash !== hash) throw new Error(CHANGED_SINCE_READ);
     const whole = joinSkill(now.text, name, { description, body: text });
-    await client
-      .call("bot.file.write", { botId, name: path, text: whole, hash })
-      .catch((error: unknown) => {
-        throw error instanceof EngineRefusal && error.reason === STALE
-          ? new Error(CHANGED_SINCE_READ)
-          : error;
-      });
+    const written = await client
+      .call("bot.file.write", {
+        botId,
+        name: path,
+        text: whole,
+        hash,
+        ...(made !== undefined && { skillMade: made }),
+      })
+      .catch(asChanged);
+    if (
+      written &&
+      typeof written === "object" &&
+      "hash" in written &&
+      typeof written.hash === "string"
+    )
+      return { hash: written.hash };
   },
   async removeBotSkill(command, { client }) {
     heldTo(client, command.stamp);
@@ -801,7 +896,7 @@ export const BOT_COMMANDS = {
             hash,
             ...(made !== undefined && { made }),
           });
-    return (await remove.catch(skillRemovalRefused)) as { archived: string };
+    return (await remove.catch(skillRemovalRefused)) as { archived: string; keptOther?: true };
   },
   async restoreBotSkill(command, { client }) {
     heldTo(client, command.stamp);
@@ -829,8 +924,9 @@ export const BOT_COMMANDS = {
   },
   async setBotJob(command, { client }) {
     heldTo(client, command.stamp);
+    const problem = jobProblem(command.job);
+    if (problem !== null) throw new Error(problem);
     const job = cleanJob(command.job);
-    if (job === "") throw new Error(NEEDS_A_JOB);
     const file = await readFile(client, command.botId, JOB);
     const current = jobOf(file);
     // `expected` is the digest of what the job's field opened with.

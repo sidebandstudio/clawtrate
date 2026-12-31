@@ -10,6 +10,7 @@ import {
   replace,
   type MemoryPlace,
 } from "../memory/index.ts";
+import { checkFolder, type CheckedFolder } from "../bots/own-folder.ts";
 import { NOT_IN_PROFILE } from "../connections/google-models.ts";
 import { readIn, wordsCount, wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
@@ -68,11 +69,14 @@ const mayUseProfile = ({ record, turnId }: ToolContext): boolean =>
 
 /** Where the bot's memory is; the profile only for a bot that uses it, in a turn whose words may. */
 function placeFor(context: ToolContext, scope: MemoryScope, adds = true): MemoryPlace {
-  const { record, botsRoot, profile, saving } = context;
+  const { record, botsRoot, botId, profile, saving } = context;
   const why = whyNot(context, scope, adds);
   if (why !== undefined) refuse(why);
+  const { refused, own }: CheckedFolder =
+    scope === "personal" ? {} : checkFolder(record, botsRoot, botId);
+  if (refused !== undefined) refuse(refused);
   const theirs = !context.elsewhere && mayUseProfile(context);
-  return { record, botsRoot, ...(theirs && { profile }), ...(saving && { saving }) };
+  return { record, botsRoot, own, ...(theirs && { profile }), ...(saving && { saving }) };
 }
 
 /**

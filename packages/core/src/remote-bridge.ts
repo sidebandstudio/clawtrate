@@ -25,9 +25,13 @@ import { ASK_IMAGE_CHARS, type ClawtrateState } from "./types.ts";
 /** The largest frame a renderer may send over the bridge socket, in UTF-8 bytes. The host enforces the same. */
 export const MAX_BRIDGE_FRAME_BYTES = 64 * 1024;
 
-/** Only preview bytes may exceed the ordinary command budget. */
+/** Preview images and saved page values have their own limits. */
 export const MAX_IMAGE_FRAME_BYTES = MAX_BRIDGE_FRAME_BYTES + ASK_IMAGE_CHARS;
 export function bridgeFrameLimit(command: BridgeCommand): number {
+  if (command.type === "savePageAsApp")
+    return MAX_BRIDGE_FRAME_BYTES + utf8Length(JSON.stringify(command.values));
+  if (command.type === "setAppValues")
+    return MAX_BRIDGE_FRAME_BYTES + utf8Length(JSON.stringify([command.was, command.set]));
   if (command.type !== "askAgent" || !command.images) return MAX_BRIDGE_FRAME_BYTES;
   return (
     MAX_BRIDGE_FRAME_BYTES +
@@ -103,16 +107,13 @@ export const ACCESS_REFUSED_CLOSE_CODE = 4401;
 export function createRemoteBridge(options: RemoteBridgeOptions): Promise<ClawtrateBridge> {
   const listeners = new Set<(state: ClawtrateState) => void>();
   const pending = new Map<string, Pending>();
-  // The tasks this viewer has open, each mapped to the generation of the latest open command for
-  // it. The host forgets them with the socket; they are restored after each hello. The generation
-  // lets a late refusal tell its own open from a newer one that re-added the task.
-  const wanted = new Map<string, number>();
-  const reopenRefusals = new Set<(key: string, error: string) => void>();
+  // Each open gets its own identity so a late result cannot replace a newer hold.
+  const wanted = new Map<string, Extract<BridgeCommand, { type: "openSession" }>>();
+  const reopens = new Set<(key: string, error: string | null) => void>();
   const now = options.now ?? (() => Date.now());
   let state: ClawtrateState | null = null;
   let socket: WebSocketLike | null = null;
   let counter = 0;
-  let generation = 0;
   let retryMs = 500;
 
   const emit = (next: ClawtrateState) => {
@@ -145,25 +146,19 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
           const first = info === null;
           info = message.info;
           emit(message.state);
-          // A new socket is a new viewer to the host: open this viewer's tasks again.
-          // One the host refuses now is not asked for again, unless a newer open has
-          // re-added the task in the meantime, and the view is told why.
+          // A preview must stay a preview when the host sees this socket as a new viewer.
           if (!first)
-            for (const key of wanted.keys()) {
-              const mine = (generation += 1);
-              wanted.set(key, mine);
-              write(
-                { type: "openSession", key },
-                {
-                  resolve: () => {},
-                  reject: () => {},
-                  refused: (error) => {
-                    if (wanted.get(key) !== mine) return;
-                    wanted.delete(key);
-                    for (const listener of reopenRefusals) listener(key, error);
-                  },
-                },
-              );
+            for (const [key, command] of wanted) {
+              const settled = (error: string | null) => {
+                if (wanted.get(key) !== command) return;
+                if (error !== null) wanted.delete(key);
+                for (const listener of reopens) listener(key, error);
+              };
+              write(command, {
+                resolve: () => settled(null),
+                reject: () => {},
+                refused: settled,
+              });
             }
           if (first) resolveBridge(bridge(message.info));
         } else if (message.type === "state") {
@@ -219,10 +214,8 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
     const call = (command: BridgeCommand) =>
       new Promise<unknown>((resolve, reject) => {
         // Interest is recorded even while the host is unreachable, so the next hello restores it.
-        // Each fresh open takes a new generation; a late refusal of an earlier open for the same
-        // task then leaves this newer hold in place.
-        const mine = command.type === "openSession" ? (generation += 1) : 0;
-        if (command.type === "openSession") wanted.set(command.key, mine);
+        const mine = command.type === "openSession" ? { ...command } : null;
+        if (mine) wanted.set(mine.key, mine);
         if (command.type === "closeSession") wanted.delete(command.key);
         if (!socket || socket.readyState !== 1) {
           reject(new Error("Not connected to the preview host"));
@@ -231,8 +224,7 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
         // An open the host refuses (a viewer holds at most `MAX_VIEWER_OPEN_TASKS`) is not restored
         // later, unless a newer open re-added the task; one whose socket was lost is restored.
         const refused = () => {
-          if (command.type === "openSession" && wanted.get(command.key) === mine)
-            wanted.delete(command.key);
+          if (mine && wanted.get(mine.key) === mine) wanted.delete(mine.key);
         };
         try {
           write(command, { resolve, reject, refused });
@@ -255,9 +247,9 @@ export function createRemoteBridge(options: RemoteBridgeOptions): Promise<Clawtr
       },
       invoke: (command) => call(command) as Promise<BridgeResultFor<typeof command>>,
       attach: (file) => options.attach(file),
-      onReopenRefused(listener) {
-        reopenRefusals.add(listener);
-        return () => reopenRefusals.delete(listener);
+      onReopen(listener) {
+        reopens.add(listener);
+        return () => reopens.delete(listener);
       },
     });
 

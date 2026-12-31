@@ -232,3 +232,15 @@ for (const [size, theme] of [
     });
   });
 }
+
+test("#8164: with chat updates off the existing single computer update still opens in Settings", async ({
+  page,
+}) => {
+  await openFixture(page, at("ready"), "dark");
+  await expect(page.getByRole("button", { name: "Update all", exact: true })).toHaveCount(0);
+  const updates = await openUpdates(page);
+  await expect(updates.getByRole("button", { name: "Check for updates" })).toBeVisible();
+  await expect(updates.getByRole("button", { name: "Review updates", exact: true })).toHaveCount(0);
+  await updates.getByRole("button", { name: "Update Clawtrate on Devbox" }).click();
+  await expect(updates.getByTestId("updates-computer-state")).toHaveText("Updating");
+});

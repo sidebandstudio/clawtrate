@@ -222,6 +222,39 @@ const TRY = "Try again at 7:20 PM, if this Mac is awake";
 const TRYING = "Trying again at 7:20 PM, if this Mac is awake";
 const CLOSE = "Dismiss this error";
 
+describe("how many messages Try again sends", () => {
+  const on = { sendsRunAgain: true };
+  const broke = { message: "It broke.", kind: "process-ended" as const };
+  const cards: [string, Given][] = [
+    ["used-up card, for the reset", {}],
+    ["used-up card, once its bot moved", { other: "moved" }],
+    ["failed card", { run: { error: broke } }],
+    ["note of a restart", { run: { state: "stopped", error: null, restarted: true } }],
+  ];
+
+  it.each(cards)("#6185: stands by the button of the %s, for more than one", async (_, given) => {
+    const card = (sendsAgain?: number, engine: Partial<ConnectionState> = on) =>
+      drawn({ ...given, on: engine, run: { ...given.run, ...(sendsAgain && { sendsAgain }) } });
+    expect((await card(3)).words()).toContain("Try again sends all 3 messages from this run.");
+    expect((await card(2)).words()).toContain("Try again sends both messages from this run.");
+    expect((await card()).words().join(" ")).not.toContain("messages from this run");
+    // An engine from before sends the first alone.
+    expect((await card(3, {})).words().join(" ")).not.toContain("messages from this run");
+  });
+
+  it("#6185: isn't said while it waits, once it went again, or where nothing can be sent", async () => {
+    for (const given of [
+      { run: { atReset: { at: RESET, state: "waiting" as const } } },
+      { run: { error: broke, sentAgain: true as const } },
+      { run: { error: broke }, item: { sender: "bot" } },
+    ]) {
+      const card = await drawn({ ...given, on, run: { ...given.run, sendsAgain: 3 } });
+      expect(card.names()).not.toContain("Try again");
+      expect(card.words().join(" ")).not.toContain("messages from this run");
+    }
+  });
+});
+
 describe("a message sent again at its plan's reset", () => {
   it("#5276: the used-up card offers it, and a press sends no message now", async () => {
     const card = await drawn();
@@ -251,6 +284,13 @@ describe("a message sent again at its plan's reset", () => {
     expect(card.names()).toEqual([
       expect.stringMatching(/. · Trying again at 7:20 PM, if this Mac is awake$/),
     ]);
+  });
+
+  it("#7860: after leaving a used-up plan an older engine needs an update to retry", async () => {
+    const card = await drawn({ other: "moved", on: { retryTargets: false, sendsAsRun: true } });
+    expect(card.names()).not.toContain("Try again");
+    expect(card.words()).toContain("Update the engine to try this again.");
+    expect(card.sent).toEqual([]);
   });
 
   it("#7417: after Use Codex instead, Try again names Codex, and an older engine gets none", async () => {

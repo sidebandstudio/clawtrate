@@ -107,6 +107,7 @@ import {
   type FolderEntry,
   type MemoryScope,
 } from "../wire/frames.ts";
+import { memoryPrefix } from "../memory/items.ts";
 import { isFull } from "../record-copy.ts";
 import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
@@ -213,6 +214,10 @@ export interface NewBot {
    * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /** Confirm the original bot again after the last yield and before publishing a copy. */
+  checkSource?: () => void;
+  /** Absent on copies queued before the engine kept the source's creation time. */
+  sourceCreatedAt?: number;
   /** Who may not message it, as the record has it; everyone may by default. */
   closedTo?: BotClosedTo | null;
   /**
@@ -598,8 +603,11 @@ interface Copy {
  * (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders, `BOT_COPY_MAX_BYTES` in all,
  * `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too large.
  */
-function readCopy(root: string, id: string): Copy {
+function readCopy(root: string, id: string, sourceCreatedAt?: number): Copy {
   const { folder, folders, bot } = openBot(root, id, "read");
+  if (sourceCreatedAt !== undefined && bot.createdAt !== sourceCreatedAt) {
+    throw new BotError("changed", "the bot was replaced before it was copied");
+  }
   let total = 0;
   let count = 0;
   const counted = (bytes: Uint8Array): Uint8Array => {
@@ -744,7 +752,8 @@ function* creating(
     createdAt,
   };
   // Read whole before anything is made, so a copy that cannot be read leaves nothing.
-  const copy = input.copyOf === undefined ? undefined : readCopy(root, input.copyOf);
+  const copy =
+    input.copyOf === undefined ? undefined : readCopy(root, input.copyOf, input.sourceCreatedAt);
   const references =
     copy === undefined ? [] : yield* readGivenFiles(copy.folders, input.references ?? (() => []));
   if (copy !== undefined) fields.picture = copy.picture.picture;
@@ -783,6 +792,7 @@ function* creating(
       flushFolder(folder);
     }
     writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
+    input.checkSource?.();
     // From here to the end in one step: nothing comes between taking the name and the rename.
     claim =
       input.id === undefined
@@ -843,6 +853,26 @@ function openOwn(root: string, id: string, how: "read" | "write", own?: OwnFolde
     throw new BotError("not-found", "no such bot");
   }
   return opened;
+}
+
+/**
+ * The folder at the bot's path, checked for a save: "missing" when it is gone or not the bot's, and
+ * "held" when it or its `bot.json` can't be looked at now, which says neither. One whose `bot.json`
+ * is gone or damaged is given too: the save, held to this very folder, decides.
+ */
+export function folderForSave(
+  root: string,
+  bot: Pick<Bot, "id" | "createdAt">,
+): OwnFolder | "held" | "missing" {
+  try {
+    return guard(label(bot.id), () => {
+      const { folders } = botFolder(root, bot.id);
+      ownBotJson(folders, bot);
+      return { seen: folders[0]!.whole!, createdAt: bot.createdAt };
+    });
+  } catch (error) {
+    return isUnavailable(error) ? "held" : "missing";
+  }
 }
 
 /**
@@ -1330,9 +1360,10 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
     names.push(...agentSkillFiles(folder));
     const files: BotFileEntry[] = [];
     const add = (name: string, hash: string | null) => {
-      const entry = entryAt(join(folder, name));
+      // Match readPiece. A floating-point mtime can round up before truncation.
+      const entry = idAt(join(folder, name));
       if (entry !== undefined)
-        files.push({ name, size: entry.size, hash, changedAt: Math.trunc(entry.mtimeMs) });
+        files.push({ name, size: Number(entry.size), hash, changedAt: Number(entry.mtimeMs) });
     };
     for (const name of names) {
       try {
@@ -1356,7 +1387,8 @@ const LINK_RETRY_MS = 10 * 60_000;
  * and links only. Answers what was left as it was. On Windows it waits for the program that makes
  * the links, which `signal` stops. It works only in the folder found to be the bot's: the one at
  * its path, by its ids, before and after its `bot.json` is read. `noLinkAt` answers where none goes
- * (`LibraryCopies.waiting`).
+ * (`LibraryCopies.waiting`). With `createdAt`, only a bot made then: another folder can be put at its
+ * path during the wait.
  */
 export async function linkBotSkills(
   root: string,
@@ -1364,6 +1396,7 @@ export async function linkBotSkills(
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
   noLinkAt?: () => readonly string[],
+  createdAt?: number,
 ): Promise<LeftSkill[]> {
   // A settings or library edit may already be making these links. A turn waits for
   // its helper before listing the skills, up to the helper's normal time limit.
@@ -1395,7 +1428,7 @@ export async function linkBotSkills(
     }
   }
   try {
-    return await linkNow(root, id, calls, signal, noLinkAt);
+    return await linkNow(root, id, calls, signal, noLinkAt, createdAt);
   } catch (error) {
     return guard(label(id), () => {
       throw error;
@@ -1420,9 +1453,13 @@ function linkNow(
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
   noLinkAt?: () => readonly string[],
+  createdAt?: number,
 ) {
   const before = SYSTEM_CALLS.stat(join(root, id));
-  const { folder } = openBot(root, id);
+  const { folder, bot } = openBot(root, id);
+  if (createdAt !== undefined && bot.createdAt !== createdAt) {
+    throw new BotError("not-found", "no such bot");
+  }
   if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
     throw new BotError("invalid", "a folder changed while it was in use");
   }
@@ -2070,15 +2107,21 @@ export function turnParts(
     const cut: string[] = [];
     for (const { heading, name, scope, file: path, read: readPart, share = left } of memory) {
       const max = Math.min(left, share);
-      const file = readPart(max);
+      // Look just past the limit to tell a continuation from the start of the next note,
+      // even when the last word fits exactly. Never hand on those extra bytes.
+      const file = readPart(max + 64);
       if (file === undefined) continue;
-      // Bytes that are not UTF-8 decode to more bytes than were read: cut back to `max`.
+      // Decoding invalid UTF-8 can also put the text over the limit.
       const over = Buffer.byteLength(file.text) > max;
       const whole = over
         ? new TextDecoder().decode(Buffer.from(file.text).subarray(0, max), { stream: true })
         : file.text;
-      left -= Buffer.byteLength(whole);
-      const text = whole.trim();
+      // Keep the space of an unfinished note reserved. Nothing later should jump the
+      // stopping line in Memory, including notes in a different file.
+      left -= over || file.cut ? max : Buffer.byteLength(whole);
+      const text = (
+        over || file.cut ? memoryPrefix(file.text, whole.length, file.cut) : whole
+      ).trim();
       if (text !== "") {
         shown.push({
           kind: "memory",

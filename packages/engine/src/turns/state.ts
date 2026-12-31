@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { sendAgainPrefix } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
 import { PENDING_EFFECT, RUNNING_EFFECT } from "../effects.ts";
+import { firstAnswer } from "../tasks/first-suggestions.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -39,10 +40,11 @@ import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
-import { forgetAgain } from "./again-kept.ts";
+import { forgetAgain, passAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
+  isMessageSendId,
   recoveryOf,
   runReport,
   serviceOfCall,
@@ -81,6 +83,10 @@ const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId
 export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS first
     JOIN turns AS latest ON latest.task_id = first.task_id AND latest.message_id = first.message_id
     WHERE first.id = ${h}.turn_id ORDER BY latest.rowid DESC LIMIT 1)`;
+
+/** A reply to a person's handoff `h` must have come back to the chat that asked. */
+export const HANDED_REPLY = `EXISTS (SELECT 1 FROM messages
+  WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)`;
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
@@ -453,6 +459,7 @@ type TurnView = Pick<
   | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
+  | "retriesAfterMove"
   | "sentElsewhere"
   | "lastTurn"
   | "turnBefore"
@@ -487,6 +494,7 @@ type TurnView = Pick<
   | "givingAtStop"
   | "privateAtStop"
   | "attempt"
+  | "finishedOn"
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
@@ -552,6 +560,28 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) ORDER BY rowid LIMIT 1`,
         messageId,
       ),
+    retriesAfterMove: (taskId, commandId, again) => {
+      // Older apps identify the original only by the command id. Check that prefix only
+      // for failures elsewhere. A missing subscription on an old turn proves no move.
+      // The usage-limit card names the new plan before Try again, even in older apps.
+      // It never confirms a move to another computer.
+      if (again === undefined && !isMessageSendId(commandId)) return false;
+      return stmt(
+        db,
+        `SELECT turns.message_id FROM turns
+         JOIN tasks ON tasks.id = turns.task_id JOIN bots ON bots.id = tasks.bot_id
+         WHERE turns.task_id = ?1 AND turns.status = 'failed'
+           AND (?2 IS NULL OR turns.message_id = ?2)
+           AND (turns.works_on IS NOT bots.works_on
+             OR (turns.failure_kind IS NOT 'usage-limit'
+               AND turns.subscription_id <> COALESCE(bots.subscription, bots.agent)))`,
+      )
+        .all(taskId, again ?? null)
+        .some(
+          (row) =>
+            again !== undefined || commandId.startsWith(sendAgainPrefix(String(row.message_id))),
+        );
+    },
     // Asked once for the task, never once a message: a long chat has thousands.
     sentElsewhere: (taskId) =>
       stmt(
@@ -559,7 +589,9 @@ export function turnView(db: DatabaseSync): TurnView {
         `SELECT 1 FROM turns WHERE task_id = ? AND works_on IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
       ).get(taskId) !== undefined,
-    lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    // Found first: ordered, every turn of a long chat is built to keep one.
+    lastTurn: (taskId) =>
+      turn(`${TURNS} WHERE rowid = (SELECT MAX(rowid) FROM turns WHERE task_id = ?)`, taskId),
     turnBefore: (turnId) =>
       turn(
         `${TURNS} WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
@@ -689,7 +721,8 @@ export function turnView(db: DatabaseSync): TurnView {
       const failed = db
         .prepare(
           `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
-             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
+             JOIN turns ON turns.task_id = tasks.id AND (turns.status = 'failed'
+               OR (turns.status = 'stopped' AND turns.stop_reason = 'limit'))
            WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
         )
         .get(botId);
@@ -830,6 +863,17 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    finishedOn: (taskId, model) =>
+      db
+        .prepare(
+          `SELECT DISTINCT ran.subscription_id FROM turns
+             JOIN turn_attempts AS ran ON ran.turn_id = turns.id
+           WHERE turns.task_id = ? AND turns.status = 'finished' AND ran.model = ?
+             AND ran.generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = turns.id)
+             AND ran.subscription_id IS NOT NULL`,
+        )
+        .all(taskId, model)
+        .map((row) => String(row.subscription_id)),
     firstAttempt(turnId) {
       const row = db
         .prepare(
@@ -1204,17 +1248,16 @@ export const beganOn = (db: DatabaseSync, turnId: string): SentFor | undefined =
 
 /** What the task's bot runs on now, the task's own choices over the bot's; `botId`: of a new task. */
 export const sendsFor = (db: DatabaseSync, taskId: string, botId?: string): SentFor | undefined => {
-  const row = db
-    .prepare(
-      `SELECT bots.agent, bots.subscription, bots.works_on, bots.permissions,
+  const row = stmt(
+    db,
+    `SELECT bots.agent, bots.subscription, bots.works_on, bots.permissions,
          CASE WHEN subscriptions.home IS NOT NULL THEN subscriptions.name END AS name,
          COALESCE(tasks.model, bots.model) AS model, COALESCE(tasks.effort, bots.effort) AS effort,
          COALESCE(tasks.fast, bots.fast) AS fast
        FROM bots LEFT JOIN tasks ON tasks.id = ?1
          LEFT JOIN subscriptions ON subscriptions.id = bots.subscription
        WHERE bots.id = COALESCE(?2, (SELECT bot_id FROM tasks WHERE id = ?1))`,
-    )
-    .get(taskId, botId ?? null);
+  ).get(taskId, botId ?? null);
   if (row === undefined) return undefined;
   return {
     agent: String(row.agent),
@@ -1522,6 +1565,7 @@ const projectors: Record<string, Projector> = {
       `UPDATE messages SET status = 'whole'
        WHERE task_id = ? AND turn_id = ? AND role = 'bot' AND status = 'streaming'`,
     ).run(event.taskId, turnId);
+    firstAnswer(db, event);
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
@@ -1544,6 +1588,7 @@ const projectors: Record<string, Projector> = {
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
+    passAgain(db, messageId);
     forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
@@ -1624,6 +1669,22 @@ const projectors: Record<string, Projector> = {
        WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
     ).run(event.occurredAt, turnId, turnId);
   },
+  /**
+   * The task no longer has `model` of its own, which its bot's program doesn't offer: what waits in
+   * it for its bot as it is now, and for that model, is sent for the bot's model and effort instead.
+   */
+  "turn.model.left"(db, event) {
+    const taskId = event.taskId!;
+    const now = sendsFor(db, taskId);
+    if (!now) return;
+    const waiting = db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = 'queued'");
+    for (const { id } of waiting.all(taskId)) {
+      const sent = sentFor(db, String(id));
+      if (!sent || sent.model !== event.payload.model || sent.agent !== now.agent) continue;
+      if (sent.subscription !== now.subscription || sent.worksOn !== now.worksOn) continue;
+      keepSentFor(db, String(id), { ...sent, model: now.model, effort: now.effort });
+    }
+  },
   /** A waiting turn that can't run on what it was sent for: it waits for the person's answer. */
   "turn.held"(db, event) {
     const { turnId, meantFor } = event.payload;
@@ -1683,8 +1744,8 @@ const projectors: Record<string, Projector> = {
   "bot.message"(db, event) {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
-         calls_before, call_id, brief_json)
-       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?)
+         calls_before, call_id, brief_json, reply_json)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
          WHERE messages.status <> 'whole'`,
     ).run(
@@ -1698,6 +1759,7 @@ const projectors: Record<string, Projector> = {
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
       callOf(event.payload.call),
       event.payload.brief === undefined ? null : JSON.stringify(event.payload.brief),
+      event.payload.thread === undefined ? null : JSON.stringify(event.payload.thread),
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },

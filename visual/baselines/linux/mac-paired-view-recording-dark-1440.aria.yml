@@ -3,6 +3,7 @@
   - group "Control":
     - button "Watching" [pressed]
     - button "Take control" [disabled]
+  - button "About this picture"
   - status:
     - heading "Clawtrate needs Screen Recording on Studio Mac" [level=2]
-    - paragraph: Turn on Clawtrate in System Settings there. This only lets it see the screen. Clicking and typing need Accessibility too.
+    - paragraph: Turn on Screen Recording for Clawtrate on Studio Mac. Clicking and typing need Accessibility too.

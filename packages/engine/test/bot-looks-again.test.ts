@@ -59,7 +59,7 @@ describe("#7296: a bot looks again before it goes on", () => {
   ] as const)(
     "#7296: nothing goes in once a person %s after its look, however long they have stopped since",
     async (_, kind) => {
-      for (const pause of [3000, 3001, 60_000]) {
+      for (const pause of [15_000, 15_001, 60_000]) {
         const { does, looks, use, landed } = await looked();
         use(kind);
         now += pause;
@@ -81,7 +81,7 @@ describe("#7296: a bot looks again before it goes on", () => {
       now += 40;
     };
     await looks();
-    now += 5000;
+    now += 15_000;
     expect(await does(click)).toEqual(stale);
     expect(landed).toEqual([]);
     delete mac.looking;
@@ -89,14 +89,16 @@ describe("#7296: a bot looks again before it goes on", () => {
     expect(await does(click)).toEqual(sent);
   });
 
-  it("#7296: what a person did before its look only makes it wait", async () => {
+  it("#7296: a look during the quiet period has to be taken again", async () => {
     const { does, looks, use } = await looked();
     use("key");
     now += 500;
     await looks();
-    now += 2499;
+    now += 14_499;
     expect(await does(key)).toEqual({ status: "person" });
     now += 1;
+    expect(await does(key)).toEqual(stale);
+    await looks();
     expect(await does(key)).toEqual(sent);
   });
 
@@ -111,7 +113,7 @@ describe("#7296: a bot looks again before it goes on", () => {
   it("#7296: what a person did stays known when the helper can no longer say it", async () => {
     const { mac, does, looks, use } = await looked();
     use("key");
-    now += 5000;
+    now += 15_000;
     expect(await does(key)).toEqual(stale);
     mac.silent = true;
     for (const action of every) expect(await does(action)).toEqual(stale);
@@ -163,7 +165,7 @@ describe("#7296: a bot looks again before it goes on", () => {
       expect(await does(type(LINE))).toEqual(sent);
       // A person's key still is one.
       use("key");
-      now += 5000;
+      now += 15_000;
       expect(await does(key)).toEqual(stale);
     }
   });
@@ -553,16 +555,20 @@ describe("#7296: a bot looks again before it goes on", () => {
       now += 1000;
       expect(await does(click)).toEqual({ status: "person" });
       now += 4000;
+      expect(await does(click)).toEqual({ status: "person" });
+      now += 10_000;
       expect(await does(click)).toEqual(stale);
       await looks();
       // A key would go into their message: that is refused for good, and no look changes it.
       expect(await does(key)).toEqual({ status: "own-window" });
       expect(landed).toEqual([]);
     }
-    // Nobody writes: the click brings TextEdit forward, one look, and the text goes in there.
-    expect(await does(click)).toEqual(sent);
-    expect(await does(type("hello"))).toEqual(stale);
+    // Nobody writes: the bot brings TextEdit forward, one look, and the text goes in there.
+    expect(await does(click)).toEqual({ status: "behind" });
+    mac.focus = "TextEdit";
+    expect(await does(click)).toEqual(stale);
     await looks();
+    expect(await does(click)).toEqual(sent);
     expect(await does(type("hello"))).toEqual(sent);
     expect(landed).toEqual([
       ["TextEdit", "click"],
@@ -582,7 +588,8 @@ describe("#7296: a bot looks again before it goes on", () => {
     for (const action of actions) {
       now += 4000;
       let result = await does(action);
-      if (result.status === "stale") {
+      if (result.status === "behind") mac.focus = "TextEdit";
+      if (result.status === "stale" || result.status === "behind") {
         await looks();
         count += 1;
         // Never twice for one action.
@@ -598,8 +605,8 @@ describe("#7296: a bot looks again before it goes on", () => {
     expect(await looksFor(fields)).toBe(1);
   });
 
-  it("#7296: and one more when the bot's own click brings the form forward, not one for each field", async () => {
-    // The click lands in TextEdit's window, which lies behind Notes.
+  it("#7296: and one more when the bot has to bring the form's app forward, not one for each field", async () => {
+    // The form is in TextEdit's window, which lies behind Notes.
     expect(await looksFor(fields, (mac) => (mac.focus = "Notes"))).toBe(2);
   });
 });

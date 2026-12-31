@@ -3,6 +3,8 @@ export type Skipped = {
   what: string;
   where: string;
   why: string;
+  /** The reader stopped here and counted the remaining messages for the next import. */
+  interrupted?: true;
   /** Set on what the summary counts: under which reason, how many, and for which bot. */
   left?: LeftReason | GoneReason;
   count?: number;
@@ -18,6 +20,8 @@ export type LeftReason =
    * way in a way reading again would not mend: such a chat comes with what was read.
    */
   | "unreadableChats"
+  /** Entries within a readable chat that could not be decoded. */
+  | "unreadableEvents"
   /** Chat stores, a bot's database or chat list, that could not be opened. */
   | "unreadableStores"
   /**
@@ -27,7 +31,7 @@ export type LeftReason =
   | "storesFromNewer"
   /** Schedules of a kind that does not come over. */
   | "scheduleKinds"
-  /** Workspace files that are links, symbolic or hard. */
+  /** A bot's files that are links, symbolic or hard, and links where a skill's folder belongs. */
   | "linkedFiles"
   /** Ordinary files and folders in an OpenClaw workspace that don't come over, hidden ones aside. */
   | "filesBeside"
@@ -44,7 +48,9 @@ export type LeftReason =
    */
   | "workspacesNotFound"
   /** Instruction and memory files that are there and can't be opened. The next import looks again. */
-  | "filesUnreadable";
+  | "filesUnreadable"
+  /** A Hermes profile's list of schedules that is there and can't be read: none of them came. */
+  | "unreadableSchedules";
 
 /**
  * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
@@ -145,6 +151,8 @@ export type OpenClawToolCall = { id: string; name: string; arguments: unknown };
 
 export type OpenClawMessage = {
   source: SourceId;
+  /** The event within this session, even if the transcript moves from a file to the database. */
+  eventId?: string;
   role: "user" | "assistant" | "toolResult";
   /** Milliseconds since the epoch. */
   at: number;
@@ -206,12 +214,18 @@ export type OpenClawBot = {
    * `default`). None when they name none.
    */
   model?: string;
+  /** Kinds of limits only, for the preview. */
+  limits?: string[];
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
 };
 
+/** One warning for the whole home, independent of which bots the person chooses. */
+export type RoutineWarning = "unchecked" | { withoutBot: number };
+
 export type OpenClawHome = {
+  routineWarning?: RoutineWarning;
   dir: string;
   id: string;
   /** The OpenClaw version that last wrote `openclaw.json`. */

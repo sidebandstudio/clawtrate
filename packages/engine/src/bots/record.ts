@@ -4,6 +4,7 @@
 // catches the file up, writing the bot as the row has it when it runs; a failed write never changes
 // the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
 // written, and a change to `bot.json` is counted in `pending` until it is written.
+import { settingRefusal } from "../setting-refusal.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -29,15 +30,16 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
+import { PICTURE_REFUSED } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
-import { botChanged } from "../checkins/state.ts";
+import { botChanged, endRoutineLanding } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { unsaidApps } from "./unsaid-apps.ts";
 import { leaveBotApps } from "../apps/apps.ts";
 import { leaveBotTeams } from "./teams.ts";
-import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
+import { type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -45,6 +47,7 @@ import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
+import { firstBot } from "../tasks/first-suggestions.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import { unseenMessages } from "../tasks/new-messages.ts";
 import type {
@@ -70,6 +73,7 @@ import {
   checkPicture,
   checkSetting,
   folderFor,
+  numberedName,
   parseBot,
   BOT_CREATE_CONTENT_MAX_BYTES,
   PERMISSIONS,
@@ -90,6 +94,8 @@ import {
   BOT_REPLACED,
   BOT_LABEL_CHANGED,
   BOT_NAME_CHANGED,
+  BOT_REMOVED,
+  NO_SUCH_BOT,
   missingFolderWords,
   CHOICE_REQUIRED,
   isKnown,
@@ -254,10 +260,11 @@ export interface BotView {
   bots(): BotRow[];
   /** The bot's own folder on this computer; undefined where the record isn't told where they are. */
   botFolder(id: string): string | undefined;
+  wasPurged(id: string): boolean;
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
-  botWorkWaiting(id: string): boolean;
+  botWorkWaiting(id: string, kind?: string): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
   botNamesComing(): { id: string; name: string }[];
   /** Whether a turn of one of the bot's tasks is queued or running. */
@@ -381,6 +388,15 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 /** How the source of a bot that came from a machine starts (`moveLander`). */
 export const MACHINE_SOURCE = "machine:";
 
+/** Only when an unfinished copy gives up its source for good. */
+export function forgetLandingRoutineRemovals(db: DatabaseSync, id: string): void {
+  const source = db
+    .prepare("SELECT source FROM bots WHERE id = ? AND status = 'removed' AND arrived IS NOT 1")
+    .get(id)?.source;
+  if (typeof source === "string" && source.startsWith(MACHINE_SOURCE))
+    endRoutineLanding(db, id, source);
+}
+
 /** Whether a bot is one a move here can still finish: its machine's session hasn't ended. */
 const ARRIVING = `(arrived IS NOT 1 AND source LIKE '${MACHINE_SOURCE}%' AND NOT EXISTS (
   SELECT 1 FROM machines_ended AS ended
@@ -442,7 +458,7 @@ export function withAsksWithout(db: DatabaseSync, bots: ShellBot[]): ShellBot[] 
   return bots.map((bot) => {
     if (bot.agent !== "opencode" || bot.permissions !== "ask") return bot;
     const parts = readMeta(db, saidWithoutOf(bot.id)) ?? "helpers";
-    return { ...bot, asksWithout: asksWithoutText(bot.name, AGENT_NAMES[bot.agent], parts) };
+    return { ...bot, asksWithout: asksWithoutText(parts) };
   });
 }
 
@@ -569,13 +585,15 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
     },
     bots: () => listBotRows(db, botsRoot),
     botFolder: (id) => (botsRoot === undefined ? undefined : join(botsRoot, id)),
+    wasPurged: (id) =>
+      db.prepare("SELECT 1 FROM purged_picture_revs WHERE bot_id = ?").get(id) !== undefined,
     arrivingFrom(id) {
       const row = db.prepare(`SELECT source, ${ARRIVING} FROM bots WHERE id = ?`).get(id);
       if (row?.arriving !== 1) return undefined;
       return String(row.source).slice(MACHINE_SOURCE.length).split(":")[0];
     },
-    botWorkWaiting: (id) =>
-      db.prepare(`SELECT ${botWorkWaitingSql("?")} AS waiting`).get(id)?.waiting === 1,
+    botWorkWaiting: (id, kind = "bot.%") =>
+      db.prepare(`SELECT ${botWorkWaitingSql("?", "?")} AS waiting`).get(kind, id)?.waiting === 1,
     botNamesComing: () =>
       db
         .prepare(
@@ -715,17 +733,46 @@ const idTaken = (state: StateView, id: string): boolean =>
 export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** SQL for whether file work queued for the bot whose id is the SQL `id` has not settled yet. */
-export const botWorkWaitingSql = (id: string): string =>
-  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE 'bot.%'
+export const botWorkWaitingSql = (id: string, kind = "'bot.%'"): string =>
+  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE ${kind}
      AND json_extract(payload_json, '$.botId') = ${id})`;
 
-/** A bot other than `self` that has `name` or is about to; a removed bot's name is free. */
+/**
+ * Whether the bot was never made: its folder couldn't be, or the engine stopped before it was. One
+ * whose folder went later is `missing`, and one that comes from another computer is there.
+ */
+export const neverMade = (bot: {
+  readonly status?: string;
+  readonly failure?: string | null;
+  readonly arrivalJoin?: string | null;
+}): boolean =>
+  bot.status === "failed" && bot.failure !== "missing" && (bot.arrivalJoin ?? null) === null;
+
+/**
+ * A bot other than `self` that has `name` or is about to; the name of a removed bot is free, and so
+ * is that of one that was never made.
+ */
 export const namedOther = (state: StateView, name: string, self?: string) =>
   [
-    ...state.bots().filter((row) => row.status !== "removed"),
+    ...state.bots().filter((row) => row.status !== "removed" && !neverMade(row)),
     ...state.botNamesComing(),
     ...state.folderChecks.values(),
   ].find((each) => each.id !== self && sameName(each.name, name));
+
+/**
+ * Whether another bot took the removed bot's name since it was removed, by a new bot or a rename. Two
+ * that had one name before, as an import can bring them, both keep it.
+ */
+function nameTakenSince(state: StateView, { id, name, removedEntry }: BotRow): boolean {
+  const removedAt = Number(removedEntry?.split("-").at(-1));
+  const took = (each: { id: string; name: string }) => each.id !== id && sameName(each.name, name);
+  const there = state.bots().filter((row) => row.status !== "removed");
+  return (
+    there.some(
+      (row) => took(row) && (row.createdAt >= removedAt || (row.previousName ?? name) !== name),
+    ) || state.botNamesComing().some((row) => took(row) && there.some(({ id }) => id === row.id))
+  );
+}
 
 /** Why a bot may not take a name another bot has, naming it as that bot has it. */
 const nameTaken = (other: { name: string }): string =>
@@ -739,14 +786,35 @@ function freeId(taken: (id: string) => boolean, base: string): string {
   }
 }
 
+/**
+ * The bot of that name that was never made whose place a person's new one takes: under its id, with
+ * its chat, where an app keeps what was typed to it and never sent, and so that one who tries again
+ * has one bot listed. Undefined for a bot's own make, which can be undone, where a folder is in the
+ * way, while it is being deleted, and with a team, where its chat is the person's who asked for it:
+ * the new one then stands beside it.
+ */
+const placeOf = (state: StateView, name: string, command: Command): BotRow | undefined =>
+  command.id.startsWith(REPORT_ID_PREFIX) || state.team()
+    ? undefined
+    : state
+        .bots()
+        .find(
+          (row) =>
+            neverMade(row) &&
+            sameName(row.name, name) &&
+            row.failure !== "exists" &&
+            !state.botWorkWaiting(row.id),
+        );
+
 /** A change to a bot in the state given: its effect, and for `bot.json` a `bot.requested`. */
 function request(
   row: BotRow | undefined,
   statuses: readonly BotStatus[],
   effect: (row: BotRow) => NewEffect,
 ): Decision {
-  if (row === undefined) return { refused: "That bot does not exist." };
-  if (!statuses.includes(row.status)) return { refused: `That bot is ${row.status}.` };
+  if (row === undefined) return { refused: NO_SUCH_BOT };
+  if (!statuses.includes(row.status))
+    return { refused: row.status === "removed" ? BOT_REMOVED : `That bot is ${row.status}.` };
   return {
     events: [{ kind: "bot.requested", payload: { botId: row.id } }],
     effects: [effect(row)],
@@ -932,7 +1000,7 @@ export const notReportedLine = (machine = "That machine", bot: string): string =
   `${machine} hasn't said what is signed in there, so ${bot} stayed where it was.`;
 /** Why a bot on another machine isn't moved onto another sign-in but by a move, which checks it. */
 export const onAMachineLine = (bot: string): string =>
-  `${bot} works on another machine, so what it runs on there changes only in its settings, under Where it works.`;
+  `${bot} works on another machine. Only the person can change what it runs on there.`;
 
 /**
  * Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone, or
@@ -995,6 +1063,11 @@ function withRunsOnLine(
   const from = runsOnOf(state, row.agent, row.subscription, row.model, row.effort, away);
   const now = runsOnOf(state, to.agent, to.subscription, to.model, to.effort, away);
   if (JSON.stringify(from) === JSON.stringify(now)) return events;
+  // What each chat had that goes back to the bot's with this, for Undo: events aren't kept as long.
+  const chats = events.flatMap((event) => {
+    const chat = event.kind === "task.model.set" ? state.task(event.taskId!) : undefined;
+    return chat === undefined ? [] : [{ taskId: chat.id, model: chat.model, effort: chat.effort }];
+  });
   const shown = {
     kind: "runs-on-changed",
     botId: row.id,
@@ -1003,6 +1076,7 @@ function withRunsOnLine(
     from,
     to: now,
     undone: false,
+    ...(chats.length > 0 && { chats }),
   };
   // On another machine it runs on the sign-in there: the agent's own.
   const found = away ? undefined : state.subscription(to.subscription);
@@ -1180,6 +1254,8 @@ function deletionLines(
   state: StateView,
   { id, payload }: Command,
   newId: () => string,
+  /** The name it comes back with, where that is another. */
+  back?: unknown,
 ): NewEvent[] {
   const { botId, work, ok, requestId, deletedBy } = payload as {
     botId: string;
@@ -1191,7 +1267,7 @@ function deletionLines(
   const row = state.bot(botId);
   if (row === undefined) return [];
   const setting = settingKey(BOT_DELETED, botId);
-  const name = nameInLine(row.name);
+  const name = nameInLine(typeof back === "string" ? back : row.name);
   if (work === "remove" && deletedBy !== undefined) {
     const { taskId } = deletedBy;
     const by = state.bot(deletedBy.botId);
@@ -1249,6 +1325,24 @@ function catchUp(state: StateView, command: Command, decided: Decision): Decisio
 }
 
 /**
+ * A bot put back after another took its name comes back with a number after it, in the same write:
+ * nobody sees two of one name, and a message finds each. Its file takes the name right after.
+ */
+function backWithNumber(state: StateView, { payload }: Command, decided: Decision): Decision {
+  const row = state.bot(String(payload.botId));
+  if ("refused" in decided || payload.work !== "restore" || payload.ok !== true) return decided;
+  if (row?.status !== "removed" || !nameTakenSince(state, row)) return decided;
+  const name = numberedName(row.name, (each) => namedOther(state, each, row.id) !== undefined);
+  const named = decided.events.map((event) =>
+    event.kind === "bot.settled" ? { ...event, payload: { ...event.payload, name } } : event,
+  );
+  return {
+    events: [...named, { kind: "bot.requested", payload: { botId: row.id } }],
+    effects: [...decided.effects, { kind: "bot.change", payload: { botId: row.id } }],
+  };
+}
+
+/**
  * A new bot from the command's payload. Its name is one no other bot has, but for `anyName`: an
  * import brings a bot in with the name it had.
  */
@@ -1287,8 +1381,9 @@ export function createBot(
     }
     const agent = agentOf(payload.agent);
     const subscription = subscriptionFor(state, payload.subscription, agent);
+    const before = anyName ? undefined : placeOf(state, name, command);
     const bot: Bot = {
-      id: freeId((id) => idTaken(state, id), folderFor(name)),
+      id: before?.id ?? freeId((id) => idTaken(state, id), folderFor(name)),
       name,
       ...withLabel(checkLabel(payload.label ?? null)),
       picture,
@@ -1303,6 +1398,7 @@ export function createBot(
       permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "ask", "permissions"),
       createdAt: command.at,
     };
+    const main = before && state.mainTask(before.id);
     // The job, the instructions and the soul stay in the work's payload until it settles, never
     // in an event.
     const work = {
@@ -1319,13 +1415,14 @@ export function createBot(
           payload: {
             bot,
             subscription,
+            ...(command.kind === "bot.create" && !state.bots().length && { firstBot: true }),
             ...("instructionsFrom" in instructions && { filesFrom: instructions.instructionsFrom }),
           },
         },
-        mainTaskCreated(bot.id, newId()),
+        ...(main === undefined ? [mainTaskCreated(bot.id, newId())] : []),
       ],
       effects: [{ kind: "bot.create", payload: work }],
-      made: [bot.id],
+      made: [bot.id, ...(main === undefined ? [] : [main.id])],
     };
   });
 }
@@ -1535,6 +1632,27 @@ export const heldToAsking =
       : { refused: asksNow(row.name, agent) };
   };
 
+type MachineAtPress = {
+  known?: boolean;
+  name?: string;
+  runs?: boolean;
+  two?: boolean;
+  connected?: boolean;
+  reported?: boolean;
+  ready?: string[];
+  tooOldToAsk?: Record<string, string[]>;
+};
+
+function cantAskThere(row: BotRow, agent: BotAgent, there: MachineAtPress) {
+  const tooOld = there.tooOldToAsk?.[agent] ?? [];
+  const unasked = leftToAsk(row.askFirst, row.rules?.deny ?? []).filter((pattern) =>
+    tooOld.includes(askKindOf(pattern)),
+  );
+  return unasked.length > 0
+    ? tooOldToAskLine(there.name ?? "that machine", unasked, row.name)
+    : undefined;
+}
+
 /** The commands that can leave a bot asking before changes where it didn't before. */
 export const CAN_COME_TO_ASK = [
   "bot.create",
@@ -1563,11 +1681,14 @@ export const heldWhereItAsks =
     if ("refused" in decided) return decided;
     const of = (kind: string) => decided.events.find((event) => event.kind === kind)?.payload;
     const made = of("bot.reserved")?.bot as Bot | undefined;
-    if (made !== undefined)
-      return made.permissions === "ask" && cantAsk(made.agent, null)
-        ? { refused: asksNotYetLine(AGENT_NAMES[made.agent], nameInLine(made.name)) }
-        : decided;
     const [written, moved] = [of("bot.set"), of("bot.relocated")];
+    if (made !== undefined) {
+      // A copy is reserved and placed on the original's computer in the same decision.
+      const there = cantAsk(made.agent, (moved?.worksOn as string | undefined) ?? null);
+      return there && (there === "limited" || made.permissions === "ask")
+        ? { refused: notYetLine(there, AGENT_NAMES[made.agent], nameInLine(made.name)) }
+        : decided;
+    }
     const row = state.bot(String((written ?? moved)?.botId));
     if (row === undefined) return decided;
     const set = (written?.set ?? {}) as Payload;
@@ -1584,6 +1705,13 @@ export const heldWhereItAsks =
       : { refused: notYetLine(cant, AGENT_NAMES[agent], nameInLine(row.name)) };
   };
 
+/** The bot the person saw, even if another has since taken its id in the same clock tick. */
+export function sameCopySource(bot: BotRow | undefined, source: unknown): boolean {
+  if (bot === undefined || source === null || typeof source !== "object") return false;
+  const { createdAt, botSequence } = source as Partial<BotRow>;
+  return bot.createdAt === createdAt && bot.botSequence === botSequence;
+}
+
 /**
  * What `bot.duplicate` does. `ownTurn`: the run a bot makes the copy in. When it copies itself, its
  * agent waits on the call there, so that run alone keeps no copy from being made.
@@ -1597,13 +1725,32 @@ export const duplicateBot = (
   decide(() => {
     if (COPIED.some((key) => key in command.payload)) return { refused: COPIED_REFUSED };
     const source = state.bot(botIdOf(command));
+    if ("copySource" in command.payload && !sameCopySource(source, command.payload.copySource))
+      return { refused: BOT_REPLACED };
     if (source === undefined) return { refused: "That bot does not exist." };
     if (source.status === "creating") return { refused: "That bot is still being made." };
     if (source.status !== "ready") return { refused: `That bot is ${source.status}.` };
-    // A copy works on this computer: made of one that doesn't, it would move without a word.
-    if (source.worksOn !== null) {
-      const works = `${source.name} works on another computer`;
-      return { refused: `${works}, so Clawtrate can't duplicate it yet.` };
+    const { worksOn } = source;
+    if (worksOn !== null && command.payload.worksOn === undefined) {
+      return {
+        refused: `${source.name} works on another computer, so Clawtrate can't duplicate it yet.`,
+      };
+    }
+    if (worksOn !== (command.payload.worksOn ?? null))
+      return { refused: `${source.name} changed computers. Open Duplicate again.` };
+    if (worksOn !== null) {
+      if (command.payload.copySource === undefined)
+        return { refused: "Open Duplicate again to confirm which bot to copy." };
+      const there = (command.payload.there ?? {}) as MachineAtPress;
+      if (!there.known) return { refused: MACHINE_GONE_LINE };
+      if (!there.runs) return { refused: REMOTE_TURNS_OFF };
+      if (there.two) return { refused: moveFromTwoLine(there.name) };
+      if (!there.connected || !there.reported || !there.ready?.includes(source.agent))
+        return {
+          refused: `${source.name} can't run on ${there.name ?? "that computer"} right now. Try again when it's connected and signed in.`,
+        };
+      const refused = cantAskThere(source, source.agent, there);
+      if (refused) return { refused };
     }
     // Its files are read as they are: never while its agent may be writing them.
     if (state.botActiveTurns(source.id).some((id) => id !== ownTurn))
@@ -1615,7 +1762,8 @@ export const duplicateBot = (
     // A bot a newer build made on an agent this one doesn't offer is never copied.
     if (!isOffered(agent)) return { refused: NOT_OFFERED_LINE };
     const bot: Bot = {
-      id: freeId((id) => idTaken(state, id), folderFor(name)),
+      // Even a local copy may move to a computer that still has the purged bot's folder.
+      id: freeId((id) => idTaken(state, id) || state.wasPurged(id), folderFor(name)),
       name,
       ...withLabel(label),
       picture,
@@ -1646,6 +1794,9 @@ export const duplicateBot = (
             ...(!source.usesProfile && { usesProfile: false }),
           },
         },
+        ...(worksOn === null
+          ? []
+          : [{ kind: "bot.relocated", payload: { botId: bot.id, worksOn } }]),
         ...(closedTo === null
           ? []
           : [{ kind: "bot.closed", payload: { botId: bot.id, closedTo } }]),
@@ -1655,7 +1806,17 @@ export const duplicateBot = (
           : []),
         mainTaskCreated(bot.id, newId()),
       ],
-      effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
+      effects: [
+        {
+          kind: "bot.create",
+          payload: {
+            ...bot,
+            botId: bot.id,
+            copyOf: source.id,
+            copySource: { createdAt: source.createdAt, botSequence: source.botSequence },
+          },
+        },
+      ],
       made: [bot.id],
     };
   });
@@ -1688,8 +1849,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A new bot from a ready one, named `name`: its label, settings and subscription as they are now, and
-   * its own files (see `createBot`'s `copyOf`) as they are when the folder is made. The work keeps
-   * only the source's id.
+   * its own files (see `createBot`'s `copyOf`) as they are when the folder is made.
    */
   "bot.duplicate": (state, command, newId) => duplicateBot(state, command, newId),
 
@@ -1854,7 +2014,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // the one it runs on, named again, changes nothing and is no choice made here.
       const there = row.worksOn !== null && command.kind !== "bot.relocate";
       if (there && (agent !== row.agent || (named !== undefined && named !== row.subscription))) {
-        return { refused: onAMachineLine(row.name) };
+        return settingRefusal(onAMachineLine(row.name), { part: "runs-on", botId: row.id });
       }
       const subscription = there ? undefined : named;
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
@@ -1912,14 +2072,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("refused" in decided) return decided;
       const events = [...decided.events];
       if (Object.keys(change).length > 0 || subscription !== undefined) {
-        const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        const set: Payload = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        // A menu sends what stands beside what was chosen: that is no change of it (`changed-since.ts`).
+        const now: Payload = { ...row, uses_profile: row.usesProfile };
+        const same = Object.keys(set).filter((name) => isDeepStrictEqual(set[name], now[name]));
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
         // Only a subscription the person named is chosen, and never one on another machine.
         const chosen = "subscription" in payload && !there ? true : undefined;
         events.push({
           kind: "bot.set",
-          payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
+          payload: {
+            ...{ botId: row.id, set },
+            ...(same.length > 0 && { same }),
+            ...(chosen !== undefined && { chosen }),
+          },
         });
       }
       // Another agent has none of the models its chats chose for themselves: they go by the bot again.
@@ -1958,16 +2125,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.relocate": (state, command, newId) =>
     decide(() => {
       const { worksOn, subscription } = command.payload;
-      const there = (command.payload.there ?? {}) as {
-        known?: boolean;
-        name?: string;
-        runs?: boolean;
-        two?: boolean;
-        connected?: boolean;
-        reported?: boolean;
-        ready?: string[];
-        tooOldToAsk?: Record<string, string[]>;
-      };
+      const there = (command.payload.there ?? {}) as MachineAtPress;
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
       if (row.arriving) return { refused: STILL_ARRIVING };
@@ -1993,13 +2151,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (!(there.ready ?? []).includes(found.id)) {
         return { refused: signedOutThereLine(AGENT_NAMES[found.agent], there.name, row.name) };
       }
-      const tooOld = there.tooOldToAsk?.[found.agent] ?? [];
-      const unasked = leftToAsk(row.askFirst, row.rules?.deny ?? []).filter((pattern) =>
-        tooOld.includes(askKindOf(pattern)),
-      );
-      if (unasked.length > 0) {
-        return { refused: tooOldToAskLine(there.name ?? "that machine", unasked, row.name) };
-      }
+      const refused = cantAskThere(row, found.agent, there);
+      if (refused) return { refused };
       // Another agent starts on that agent's own default, as a new bot on it would.
       const other = found.agent === row.agent ? {} : { agent: found.agent, effort: null };
       const model =
@@ -2014,8 +2167,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   /**
    * Puts back what a bot's own change `changeId` of what the bot `botId` runs on replaced, in the
    * one `bot.update` that change was, while the bot still runs on all of what it set and nothing
-   * chose any of it since; its line says so. A bot made under that id after the change is another
-   * bot: nothing of it is undone.
+   * chose any of it since; its line says so. A chat that lost a model or an effort of its own to
+   * that change has them again, unless it has one of its own by now or may not. A bot made under
+   * that id after the change is another bot: nothing of it is undone.
    */
   "bot.runs-on.undo": (state, command, newId) =>
     decide(() => {
@@ -2049,20 +2203,38 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const put = BOT_DECIDERS["bot.update"]!(state, { ...command, payload: back }, newId);
       if ("refused" in put) return put;
+      const was = { ...row, ...from, subscription: from.subscriptionId, model: from.modelId };
+      const chats = (shown.chats ?? []).flatMap(({ taskId, model, effort }) => {
+        const chat = state.task(taskId);
+        if (chat?.botId !== row.id || chat.model !== null || chat.effort !== null) return [];
+        const own = { ...was, model: model ?? was.model };
+        if (googleChoiceRefused(state, command, row, own, was) !== undefined) return [];
+        return [{ kind: "task.model.set", taskId, payload: { model, effort } }];
+      });
       const undone = {
         kind: "bot.runs-on.undone",
         taskId: message!.taskId,
         payload: { changeId, messageId },
       };
-      return { ...put, events: [...put.events, undone] };
+      return { ...put, events: [...put.events, ...chats, undone] };
     }),
 
   "bot.picture": (state, command) =>
     decide(() => {
       const { stored } = storedPicture(command.payload.picture);
-      return requestWrite(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      const row = state.bot(botIdOf(command));
+      const { was } = command.payload;
+      // The revision goes up only once the file is written. A queued picture has claimed it too.
+      if (
+        row &&
+        was !== undefined &&
+        (was !== row.pictureRev || state.botWorkWaiting(row.id, "bot.picture"))
+      ) {
+        return { refused: PICTURE_REFUSED["picture-changed"] };
+      }
+      return requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored, requestId: command.id },
+        payload: { botId: id, picture: stored, requestId: command.id },
       }));
     }),
 
@@ -2070,7 +2242,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
    * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
    * a message after it in any of its tasks is refused too, before anything stops.
-   * With `reviewedApps` the folder goes too. A different number of apps keeps the bot listed.
+   * With `reviewedApps` the folder goes too. Other apps than those shown keep the bot listed.
    */
   "bot.remove": (state, command) =>
     decide(() => {
@@ -2086,7 +2258,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const unseen = unseenMessages(state, command, { botId });
       if (unseen !== undefined) return unseen;
       if (command.payload.reviewedApps !== undefined) {
-        const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
+        const refused = unsaidApps(state, command, "bot", state.botUnsavedApps(botId));
         if (refused !== undefined) return { refused };
       }
       return removed;
@@ -2094,12 +2266,28 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
 
+  /**
+   * Puts back a bot whose purge was refused, for the engine alone. One without a folder is listed as
+   * one whose folder is missing, so its unsaved apps can be reached and deleted from there.
+   */
+  "bot.kept": (state, command) =>
+    decide(() => {
+      const row = state.bot(botIdOf(command));
+      return row?.status === "removed" && row.removedEntry === null
+        ? settled({ botId: row.id, status: "failed", failure: "missing" })
+        : restoration(row);
+    }),
+
   "bot.purge": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
-      const refused = unsaidApps(state, command, "bot", state.botAppCount(botId));
-      if (refused !== undefined) return { refused };
+      const refused = unsaidApps(state, command, "bot", state.botUnsavedApps(botId));
+      if (refused !== undefined)
+        // The server puts it back on the list then (`bot.kept`), and the app waits for it.
+        return state.bot(botId)?.status === "removed"
+          ? { refused, refusedKind: "bot-kept" }
+          : { refused };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },
@@ -2138,9 +2326,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // record the outcome of Undo without announcing a second removal.
       if (original.status === "removed") return settled({ botId, done: 1, alreadyRemoved: true });
     }
-    const decided = catchUp(state, command, settle(state, command, newId));
+    const done = catchUp(state, command, settle(state, command, newId));
+    const decided = backWithNumber(state, command, done);
     if ("refused" in decided) return decided;
-    return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };
+    const back = decided.events.find(({ kind }) => kind === "bot.settled")?.payload.name;
+    const lines = deletionLines(state, command, newId, back);
+    return { ...decided, events: [...decided.events, ...lines] };
   },
 
   /**
@@ -2443,6 +2634,11 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
    * source's or its maker's. `filesFrom`: the bot whose files, or instructions, it starts with.
    */
   "bot.reserved": (db, event) => {
+    // In the place of one that was never made (`placeOf`): only its chats and routines stay. Who
+    // made that one says nothing of this one.
+    const { id } = botOf(event);
+    db.prepare("DELETE FROM bot_makes WHERE bot_id = ?").run(id);
+    db.prepare("DELETE FROM bots WHERE id = ? AND status = 'failed'").run(id);
     const {
       subscription,
       modelSubscription,
@@ -2454,6 +2650,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       macViewOnly,
     } = event.payload;
     const bot = botOf(event);
+    if (event.payload.firstBot === true) firstBot(db, event.sequence);
     insertBot(
       db,
       bot,
@@ -2687,7 +2884,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       forgetBotChat(db, id);
     }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
-    if (is === "ready" && was === "removed") {
+    if ((is === "ready" || is === "failed") && was === "removed") {
       botChanged(db, id, "restored", event.occurredAt);
       forgetDeleted(db, id);
     }
@@ -2708,6 +2905,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
+    forgetLandingRoutineRemovals(db, id);
     botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {

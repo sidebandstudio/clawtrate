@@ -36,6 +36,7 @@ import {
 } from "../bots/files.ts";
 import { keepShared } from "../bots/changes.ts";
 import { BOT_COPY_MAX_BYTES, linkAfterSkillEdit, readBotFile } from "../bots/index.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import { SKILLS_FILES_MAX, SKILLS_LISTED_MAX, unlinkSkill } from "../bots/learned.ts";
 import {
   NO_REMOVED_SKILL,
@@ -77,8 +78,8 @@ import { linkTo, sameId, type SeenLink } from "./shared-link.ts";
 export const LIBRARY_PLACE_MAX_MS = 2_000;
 
 // These are read in an app, on any computer: "the bot's computer" is the one this engine runs on.
-export const LIBRARY_COPY_TAKEN =
-  "This bot has its own skill with this name. Rename or remove it to get the shared one.";
+const nameTaken = "This bot has its own skill with this name.";
+export const LIBRARY_COPY_TAKEN = `${nameTaken} Rename or remove it to get the shared one.`;
 export const LIBRARY_COPY_DISK_FULL =
   "The bot's computer has no disk space left, so this skill wasn't copied. The next run tries again.";
 export const LIBRARY_COPY_UNWRITABLE =
@@ -117,6 +118,7 @@ const notUpToDate = "This skill isn't up to date for this bot";
 const notRemoved = "This skill couldn't be removed";
 /** Why a skill waits, in short, for a person who may not change the bot. */
 export const inShort = (why: string): string => {
+  if (why === LIBRARY_COPY_TAKEN) return nameTaken;
   const begins = [ownIsKept, notUpToDate, notRemoved].find((each) =>
     why.startsWith(`${each}, because `),
   );
@@ -320,7 +322,10 @@ export function createCopies(options: {
   const isHere = (botId: string) => record.view((state) => state.bot(botId)?.worksOn) === null;
   /** Whether nothing more is done in the bot's folder: asked after each step other work follows. */
   const isStopped = (botId: string): boolean =>
-    closed || !isHere(botId) || record.view((state) => state.bot(botId)?.status) !== "ready";
+    closed ||
+    !isHere(botId) ||
+    record.view((state) => state.bot(botId)?.status) !== "ready" ||
+    notOwnFolder(record, botsRoot, botId) !== undefined;
 
   const held = (
     botId: string,

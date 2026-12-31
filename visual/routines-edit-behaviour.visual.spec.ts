@@ -392,9 +392,7 @@ test.describe("1440", () => {
     await fillNew(page, "In doubt");
     await save(page).click();
     const note = editor(page).getByTestId("editor-unknown");
-    await expect(note).toContainText(
-      "Not confirmed. The engine didn't confirm it. This may or may not have saved.",
-    );
+    await expect(note).toContainText("Not confirmed. This may or may not have saved.");
     await expect(save(page)).toHaveCount(0);
     await expect(editor(page).getByLabel("Name")).toBeDisabled();
     await note.getByRole("button", { name: "Check now" }).click();
@@ -1403,6 +1401,62 @@ test.describe("1440", () => {
           .routines.routines.find((each) => each.id === id)?.schedule.tz ?? null,
       id,
     );
+
+  test("#8427: a new routine takes focus when its page arrives unless the keyboard moved on", async ({
+    page,
+  }) => {
+    for (const move of [false, true]) {
+      await open(page);
+      await fillNew(page);
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          clawtrateFixture: {
+            getState(): ClawtrateState;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+          releaseList(): void;
+        };
+        const fixture = w.clawtrateFixture;
+        const read = fixture.getState;
+        const before = read();
+        fixture.getState = () => before;
+        w.releaseList = () => {
+          fixture.getState = read;
+          fixture.setState((state) => ({ ...state }));
+        };
+      });
+      await save(page).press("Enter");
+      await expect(editor(page)).toHaveCount(0);
+      const other = page.getByRole("button", { name: "Collapse sidebar" });
+      if (move) await other.focus();
+      await page.evaluate(() => (window as unknown as { releaseList(): void }).releaseList());
+      const heading = view(page).getByRole("heading", { name: "Weekly reading list" });
+      await expect(heading).toBeVisible();
+      await expect(move ? other : heading).toBeFocused();
+    }
+  });
+
+  test("#8427: Run now, Pause and Resume keep focus and ignore another press while waiting", async ({
+    page,
+  }) => {
+    await openPage(page, "Morning digest");
+    const actions = view(page).getByTestId("routine-actions");
+    for (const name of ["Run now", "Pause", "Resume"]) {
+      const type = name === "Run now" ? "runRoutineNow" : "setRoutineEnabled";
+      await holdFirstReply(page, type);
+      await actions.getByRole("button", { name }).press("Enter");
+      const busy = actions.getByRole("button", { disabled: true });
+      await expect(busy).toBeFocused();
+      await page.keyboard.press("Enter");
+      await releaseAndDrain(page);
+      await expect(busy).toHaveCount(0);
+    }
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual([
+      "runRoutineNow",
+      "setRoutineEnabled",
+      "setRoutineEnabled",
+    ]);
+  });
 
   for (const back of [false, true]) {
     test(`F-196: a zone Save whose first read answers after another identity confirmed${back ? ", and the first again," : ""} writes nothing`, async ({

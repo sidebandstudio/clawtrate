@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EngineRecord, ShellTask } from "../src/index.ts";
 import { decodeClientFrame } from "../src/wire/frames.ts";
-import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { appSetUp } from "./app-record.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, serve, type Frame, type Peer } from "./socket.ts";
 
 let commands = 0;
@@ -26,6 +27,116 @@ async function shells(peer: Peer): Promise<Frame[]> {
 const ids = (shell: Frame) => (shell.tasks as ShellTask[]).map(({ id }) => id);
 
 describe("a shell with only what changed", () => {
+  it("#7457: an older owner connection cannot take the widget version out of another owner's shell", async () => {
+    const record = testRecord();
+    const { port } = await serve(record);
+    const older = await owner(port);
+    const current = await owner(port);
+    older.send({ ...FOLLOW, changes: true });
+    current.send({ ...FOLLOW, changes: true, widgets: true });
+    await shells(older);
+    await shells(current);
+    chats(record, 1);
+    expect((await shells(older))[0]).not.toHaveProperty("widgetVersion");
+    const [change] = await shells(current);
+    expect(change).not.toHaveProperty("widgets");
+    expect(change?.widgetVersion).toBeDefined();
+  });
+
+  it("#7457: removing or restoring a bot sends a new widget list only if it had widgets", async () => {
+    const s = await appSetUp();
+    const design = { name: "Next", sizes: { small: { type: "text", text: "Garden" } } };
+    const id = s.ok("widget.make", {
+      botId: "pip",
+      taskId: s.taskId,
+      design,
+      data: { values: {} },
+    });
+    const peer = await owner((await serve(s.record())).port);
+    peer.send({ ...FOLLOW, widgets: true, changes: true });
+    const lists = async () =>
+      (await shells(peer)).flatMap((frame) => (frame.widgets ? [frame.widgets] : []));
+    expect(await lists()).toMatchObject([[{ id }]]);
+    const main = s.record().view((state) => state.mainTask("pip")!.id);
+    s.ok("task.delete", { taskId: s.taskId });
+    expect(await lists()).toMatchObject([[{ id, taskId: main }]]);
+    expect(s.record().view((state) => state.widgetsFor("pip")[0]?.taskId)).toBe(main);
+    await s.settled("bot.remove", { botId: "june" });
+    expect(await lists()).toEqual([]);
+    await s.settled("bot.remove", { botId: "pip" });
+    expect(await lists()).toEqual([[]]);
+    await s.settled("bot.restore", { botId: "pip" });
+    expect(await lists()).toMatchObject([[{ id }]]);
+  });
+
+  it("#8697: an app back after a break is sent the chats it doesn't hold as they are, however long it was away", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const made = chats(record, 300);
+    const first = await serve(record);
+    const peer = await owner(first.port);
+    peer.send({ ...FOLLOW, changes: true, holds: "" });
+    const [whole] = await shells(peer);
+    expect(ids(whole!)).toHaveLength(300);
+    const holds = whole!.marks as string;
+    // The engine starts anew meanwhile: it keeps nothing of what it sent.
+    await first.close();
+    run(record, "task.rename", { taskId: made[7], title: "Trip" });
+    run(record, "task.archive", { taskId: made[100] });
+    const [added] = chats(record, 1);
+    const { port } = await serve(record);
+    const back = await owner(port);
+    back.send({ ...FOLLOW, changes: true, holds });
+    const [sent] = await shells(back);
+    expect(new Set(ids(sent!))).toEqual(new Set([made[7], added]));
+    const held = ids(whole!);
+    expect(sent!.changed).toMatchObject({
+      nth: 1,
+      gone: [],
+      lost: [held.indexOf(made[100]!), held.indexOf(made[7]!)].toSorted((a, b) => a - b),
+      of: 300,
+    });
+    expect(JSON.stringify(sent).length).toBeLessThan(JSON.stringify(whole).length / 20);
+    // From then on as any other.
+    run(record, "task.rename", { taskId: made[8], title: "Tour" });
+    const [next] = await shells(back);
+    expect(ids(next!)).toEqual([made[8]]);
+    expect(next!.changed).toMatchObject({ nth: 2, gone: [], of: 300 });
+    expect(next!.marks).toHaveLength(holds.length / 300);
+  });
+
+  it("#8697: an app that holds the chats in another order is sent all of them", async () => {
+    const record = testRecord();
+    chats(record, 3);
+    const { port } = await serve(record);
+    const peer = await owner(port);
+    peer.send({ ...FOLLOW, changes: true, holds: "" });
+    const [whole] = await shells(peer);
+    const marks = (whole!.marks as string).match(/.{8}/g)!;
+    peer.send({ ...FOLLOW, changes: true, holds: marks.toReversed().join("") });
+    expect(await shells(peer)).toEqual([whole]);
+  });
+
+  it("#8697: only an app that says what it holds is sent marks", async () => {
+    const record = testRecord();
+    const [taskId] = chats(record, 2);
+    const { port } = await serve(record);
+    expect((await owner(port, null)).texts.join("")).toContain('"shellMarks":true');
+    const [older, current] = [await owner(port), await owner(port)];
+    older.send({ ...FOLLOW, changes: true });
+    current.send({ ...FOLLOW, changes: true, holds: "" });
+    expect((await shells(older))[0]).not.toHaveProperty("marks");
+    expect((await shells(current))[0]).toHaveProperty("marks");
+    run(record, "task.rename", { taskId, title: "Trip" });
+    expect((await shells(older))[0]).not.toHaveProperty("marks");
+    const decoded = (frame: Frame) => decodeClientFrame(JSON.stringify(frame));
+    const asked = { ...FOLLOW, changes: true, holds: "abcd-_12" };
+    expect(decoded(asked)).toEqual(asked);
+    for (const holds of ["abc", "abcd+/12", 8, null])
+      expect(() => decoded({ ...asked, holds })).toThrow();
+    expect(() => decoded({ ...FOLLOW, holds: "" })).toThrow();
+  });
+
   it("#5332: is offered in the welcome and asked for with `true` or not at all", async () => {
     const { port } = await serve(testRecord());
     expect((await owner(port, null)).texts.join("")).toContain('"shellChanges":true');

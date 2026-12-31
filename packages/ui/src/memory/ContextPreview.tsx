@@ -1,40 +1,22 @@
 // Preview context (#3561): what the engine gives a bot when its next turn starts in its main
 // conversation, part by part in order, each with its size, read without sending anything.
-import type { ConnectionState, ContextPart, TurnContext } from "@clawtrate/core";
+import type { ConnectionState, TurnContext } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
-import { size } from "../file-limits.ts";
 import { machineName } from "../format.ts";
 import { BackIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { MemoryText } from "./BotMemory.tsx";
-
-export const previewInfo = (name: string) =>
-  `What ${name} is given when its next turn starts in its main conversation, in order. Reading it sends nothing.`;
-
-const bytes = (count: number) => (count < 1024 ? `${count} bytes` : size(count));
-const lengthOf = (text: string) => new TextEncoder().encode(text).length;
-
-/** A part's name, as the memory page names what it holds. */
-export function partName(part: ContextPart, name: string): string {
-  switch (part.kind) {
-    case "instructions":
-      return "Instructions";
-    case "job":
-      return "Personality";
-    case "frame":
-      return "Clawtrate's words";
-    case "left-out":
-      return "Size limit";
-    case "situation":
-      return "Where it is";
-    case "memory":
-      if (part.scope === "personal") return "Your profile";
-      if (part.scope === "task") return "Notes from this conversation";
-      return part.file === "USER.md" ? knowsHeading(name) : remembersHeading(name);
-  }
-}
+import {
+  AHEAD,
+  LOADED,
+  PREVIEW_CONTEXT,
+  SKILLS,
+  contextPreview,
+  previewError,
+  previewInfo,
+  previewOffline,
+} from "./context-preview.ts";
 
 export function ContextView({
   name,
@@ -54,19 +36,19 @@ export function ContextView({
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), []);
   const placeholder = context?.placeholder;
-  const part = (key: number, heading: string, text: string, grey?: string, full?: number) => (
+  const preview = context && contextPreview(context, name);
+  const part = (
+    { heading, size, line, text }: ReturnType<typeof contextPreview>["parts"][number],
+    key: number,
+  ) => (
     <li key={key} className="b-note memory-item">
       <div className="ctx-head">
         <b>{heading}</b>
-        <small>{bytes(full ?? lengthOf(text))}</small>
+        <small>{size}</small>
       </div>
-      {grey && <small>{grey}</small>}
+      {line && <small>{line}</small>}
       <MemoryText text={text.trimEnd()} placeholder={placeholder} />
     </li>
-  );
-  const start = (context?.parts ?? []).reduce(
-    (total, each) => total + (each.fullSize ?? lengthOf(each.text)),
-    0,
   );
   return (
     <div data-testid="context-page">
@@ -81,84 +63,63 @@ export function ContextView({
           <BackIcon />
         </button>
         <h3 ref={title} tabIndex={-1}>
-          Preview context
+          {PREVIEW_CONTEXT}
         </h3>
-        <InfoTip id="context-info" about="Preview context" />
+        <InfoTip id="context-info" about={PREVIEW_CONTEXT} />
       </div>
       <InfoCard id="context-info">{previewInfo(name)}</InfoCard>
-      {!online && (
-        <p className="b-hint">
-          Connect to {where} to preview what {name} gets.
-        </p>
-      )}
+      {!online && <p className="b-hint">{previewOffline(where, name)}</p>}
       {online && !context && !error && <p role="status">Reading…</p>}
       {error && (
         <p role="alert">
-          Couldn't read this. {error}{" "}
+          {previewError(error)}{" "}
           <button type="button" className="button" onClick={on.retry}>
             Try again
           </button>
         </p>
       )}
-      {context && (
+      {preview && (
         <>
           {placeholder && (
             <p className="b-hint">
-              {name}'s main conversation is named after its next message. Until then,{" "}
-              <span className="ctx-placeholder">{placeholder}</span> stands in for the name.
+              {preview.before}
+              <span className="ctx-placeholder">{placeholder}</span>
+              {preview.after}
             </p>
           )}
           <section>
-            <h4 className="b-group">When its session opens, {bytes(start)}</h4>
-            <ul className="memory-items">
-              {context.parts.map((each, index) =>
-                part(
-                  index,
-                  partName(each, name),
-                  each.text,
-                  each.cut
-                    ? "Cut to fit the size limit."
-                    : each.fullSize !== undefined
-                      ? `Shortened here. ${name} gets all of it.`
-                      : undefined,
-                  each.fullSize,
-                ),
-              )}
-            </ul>
+            <h4 className="b-group">{preview.opening}</h4>
+            <ul className="memory-items">{preview.parts.map(part)}</ul>
           </section>
           <section>
-            <h4 className="b-group">Ahead of its next message</h4>
-            <ul className="memory-items">{part(0, "Clawtrate's note", context.note)}</ul>
+            <h4 className="b-group">{AHEAD}</h4>
+            <ul className="memory-items">{part(preview.note, 0)}</ul>
           </section>
-          {context.loads.length > 0 && (
+          {preview.loads.length > 0 && (
             <section>
-              <h4 className="b-group">Loaded by its agent program itself</h4>
+              <h4 className="b-group">{LOADED}</h4>
               <dl className="facts">
-                {context.loads.map((file) => (
+                {preview.loads.map((file) => (
                   <div key={file.name}>
                     <dt>{file.name}</dt>
-                    <dd>{bytes(file.size)}</dd>
+                    <dd>{file.value}</dd>
                   </div>
                 ))}
               </dl>
             </section>
           )}
           <section>
-            <h4 className="b-group">Skills</h4>
+            <h4 className="b-group">{SKILLS}</h4>
             <dl className="facts">
-              {context.skills === null ? (
+              {preview.skillsLine ? (
                 <div>
-                  <span>Known after {name}'s next turn.</span>
-                </div>
-              ) : context.skills.length === 0 ? (
-                <div>
-                  <span>None.</span>
+                  <span>{preview.skillsLine}</span>
                 </div>
               ) : (
-                context.skills.map((skill) => (
+                preview.skills.map((skill) => (
                   <div key={skill.name}>
                     <dt>{skill.name}</dt>
-                    <dd>{skill.source === "bot" ? `${name}'s own` : "The program's"}</dd>
+                    <dd>{skill.value}</dd>
                   </div>
                 ))
               )}
@@ -186,9 +147,10 @@ export function ContextPreview({
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const online = connection.status === "connected";
-  // Read again when the bot changes its job or instructions from a chat, or that is undone.
-  const instructionsRev =
-    useClawtrateState().bots.find((bot) => bot.id === botId)?.instructionsRev ?? 0;
+  // Read again when what it is made of changes, by a run or on any device.
+  const { instructionsRev, filesRev } =
+    useClawtrateState().bots.find((bot) => bot.id === botId) ?? {};
+  const { profileRev } = connection;
   useEffect(() => {
     if (!online) return;
     let active = true;
@@ -201,7 +163,16 @@ export function ContextPreview({
     return () => {
       active = false;
     };
-  }, [bridge, botId, online, revision, connection.connectedAt, instructionsRev]);
+  }, [
+    bridge,
+    botId,
+    online,
+    revision,
+    connection.connectedAt,
+    instructionsRev,
+    filesRev,
+    profileRev,
+  ]);
   return (
     <ContextView
       name={name}

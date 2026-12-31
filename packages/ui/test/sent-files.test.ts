@@ -7,6 +7,7 @@ import type { ClawtrateBridge, SentAttachment } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { WorkLinksContext } from "../src/work/links.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   SENT_PICTURE_LINES,
@@ -66,6 +67,24 @@ function render(
 type HTMLLikeResult = { html: string; kinds: string[] };
 
 describe("F-557: your files on your message", () => {
+  it("#8423: only a sent document with a stored copy opens in the Work pane and offers Save", () => {
+    const files = [{ ...report, fileId: "pdf" }, notes, { ...clip, fileId: "movie" }];
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => ({ connection: {} }) } as unknown as ClawtrateBridge,
+        children: createElement(WorkLinksContext.Provider, {
+          value: { filesOf: () => null, openFile() {}, goBack() {}, back: null, openArtifact() {} },
+          children: createElement(SentFiles, { taskKey: "task", messageKey: "message", files }),
+        }),
+      }),
+    );
+    expect(html).toContain('aria-label="report.pdf, PDF, 3 KB. Open in the Work pane."');
+    expect(html).toContain('aria-label="Save report.pdf"');
+    expect(html.match(/<button/g)).toHaveLength(2);
+    expect(html).toContain("notes.txt");
+    expect(html).toContain("clip.mp4");
+  });
+
   it("F-557: a picture this app may hold is asked for, one over 5 MB too; a file, one over 32 MB and a type not drawn are named with their size, in order", () => {
     const { html, kinds } = render([shot, notes, large, huge, drawing], "m1:user");
     expect(kinds).toEqual([
