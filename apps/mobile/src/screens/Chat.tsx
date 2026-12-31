@@ -140,6 +140,7 @@ import {
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFile, BotFiles } from "../components/BotFiles.tsx";
+import { ChatFileLinks } from "../components/ChatFileLinks.tsx";
 import { ServiceCard, useServiceCards } from "../components/ServiceCard.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { AppTag } from "../components/AppTile.tsx";
@@ -177,6 +178,7 @@ import {
   type AppField,
   type AppFieldReport,
   createFileLinks,
+  ChatInFrontContext,
   FileLinksContext,
   ShowPageContext,
 } from "../file-links.ts";
@@ -4002,13 +4004,18 @@ export function Chat({
   );
   const conversation = (
     <FileLinksContext.Provider value={fileLinks}>
-      <ShowPageContext.Provider value={pageShower}>
-        <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
-          <AppFieldContext.Provider value={reportAppField}>
-            <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
-          </AppFieldContext.Provider>
-        </OpenExchange.Provider>
-      </ShowPageContext.Provider>
+      <ChatInFrontContext.Provider value={!obscured}>
+        {transcript && files && (
+          <ChatFileLinks taskKey={task.key} items={transcript.items} opening={files} />
+        )}
+        <ShowPageContext.Provider value={pageShower}>
+          <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
+            <AppFieldContext.Provider value={reportAppField}>
+              <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+            </AppFieldContext.Provider>
+          </OpenExchange.Provider>
+        </ShowPageContext.Provider>
+      </ChatInFrontContext.Provider>
     </FileLinksContext.Provider>
   );
 

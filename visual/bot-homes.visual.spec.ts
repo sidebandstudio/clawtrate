@@ -171,6 +171,15 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Pip, Studio/);
     });
 
+    test("#8929: Routines names the computer whose routines it lists", async ({ page }) => {
+      await homes(page, "&routines=on");
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const title = page.getByTestId("routines-view").getByRole("heading", { level: 1 });
+      await expect(title).toHaveText("Routines on this Mac");
+      // The name is whole beside the page's title.
+      expect(await title.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+    });
+
     test("#3721: Settings removes just the selected code pairing", async ({ page }) => {
       await homes(page);
       await page.keyboard.press("ControlOrMeta+,");

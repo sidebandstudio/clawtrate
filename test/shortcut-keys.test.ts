@@ -24,6 +24,8 @@ const ALLOWED: Record<string, RegExp> = {
   "packages/ui/src/Shortcuts.tsx": /./,
   // It stands for a line break in quoted words, not for a key.
   "packages/ui/src/SentQuotes.tsx": /^↵$/,
+  // What a Word document's symbol fonts draw, not keys.
+  "packages/ui/src/work/docx/symbols.ts": /./,
   // Its line of keys draws them as signs on every system, and picks ⌘ or Ctrl itself.
   "packages/ui/src/search/SearchPalette.tsx": /^(↑↓ Move · ↵|⌘↵|Ctrl\+↵)$/,
 };
