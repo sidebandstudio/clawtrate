@@ -3156,6 +3156,12 @@ export type ClawtrateBridge = {
   /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
   openTailscaleCertificates?(): Promise<boolean>;
   /**
+   * Opens an https page in the browser and says whether the system could. The address is in no
+   * error and no log: a sign-in's page is its person's alone. Absent where the host has no way to
+   * tell: the web preview.
+   */
+  openPage?(url: string): Promise<boolean>;
+  /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
    */

@@ -137,6 +137,7 @@ const api: DesktopHostApi = {
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   openTailscaleCertificates: () => ipcRenderer.invoke("clawtrate:tailscale:certificates"),
+  openPage: (url) => ipcRenderer.invoke("clawtrate:page:open", url),
   notifications: {
     openSystem: () => ipcRenderer.invoke("clawtrate:notifications:system"),
     get: (retry) => ipcRenderer.invoke("clawtrate:notifications:get", retry),
