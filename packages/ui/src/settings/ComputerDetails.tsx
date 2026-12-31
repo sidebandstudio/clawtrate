@@ -89,7 +89,7 @@ export function ComputerDetails({
   const app = machine.kind === "here" && connection.bundledEngine;
   const manage = machine.current && connection.canManage && runsComputer(connection);
   const failed = engineUpdate?.phase === "failed" && !engineUpdate.asked && !engineUpdate.ssh;
-  const byApp = manage && !app && failed ? appUpdatesIt(state) : null;
+  const byApp = manage && !app && failed && engineUpdate.detail === "in-app";
   const status =
     manage && !app && engineUpdate && !byApp
       ? failed
@@ -112,7 +112,7 @@ export function ComputerDetails({
             <span className="settings-card-title other-wrap">
               {UPDATES_PAGE_WORDS.engine(version)}
             </span>
-            {byApp && <small role="status">{byApp.join(" ")}</small>}
+            {byApp && <small role="status">{appUpdatesIt(connection)}</small>}
             {status && (
               <small role="status">
                 <RowState tone={status.tone}>{status.words}</RowState>

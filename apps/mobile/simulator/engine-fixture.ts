@@ -1293,6 +1293,45 @@ export async function serveBehindEngine() {
   }
 }
 
+/** The name of a Mac with two engines (`serveTwoEngines`): longer than a bar's title has room for. */
+export const TWO_ENGINES_COMPUTER = "Alexandra's MacBook Pro 16-inch";
+
+/**
+ * The two engines of one Mac: `background`, which has an update program as one run in the
+ * background does, and `app`, which has none, as the desktop app's own, so its welcome says that it
+ * runs with the app.
+ */
+export async function serveTwoEngines() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-two-"));
+  const closing: (() => Promise<void>)[] = [];
+  const close = async () => {
+    for (const each of closing) await each();
+    rmSync(home, { recursive: true, force: true });
+  };
+  const serve = async (name: string, update?: StartUpdate) => {
+    const credential = randomBytes(32).toString("base64url");
+    const engine = await startEngine({
+      home: join(home, name),
+      ownerSecret: credential,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [[say(ENGINE_REPLY)]] })]]),
+      env: {},
+      computer: { host: TWO_ENGINES_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      ...(update && { update }),
+    });
+    closing.push(() => engine.close());
+    return { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
+  };
+  try {
+    const background = await serve("background", async () =>
+      JSON.stringify({ updated: false, current: "0.1.0" }),
+    );
+    return { background, app: await serve("app"), close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
 /**
  * An engine of a check's own whose computer has Codex signed in and Claude Code signed out.
  * `signOut` signs Codex out too, and has the engine look at both programs again.

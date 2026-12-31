@@ -6,8 +6,8 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { OpenSessionInput } from "../../src/adapter.ts";
 import type { RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
-import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
-import { ClaudeAdapter, START_ANSWER_MS } from "../../src/index.ts";
+import { ASKS_EVERY_TIME_FROM, VERSION_READ_MS } from "../../src/claude/version.ts";
+import { ClaudeAdapter, START_ANSWER_MS, type StartProgram } from "../../src/index.ts";
 import { claude, OWN, saysVersion, Watched } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
@@ -26,7 +26,11 @@ const settled = async () => {
 /** An opened session on a stand-in, each start of it, and whether it said that it started. */
 async function opened(
   more: Partial<OpenSessionInput> = {},
-  { version = ASKS_EVERY_TIME_FROM, answers = true } = {},
+  {
+    version = ASKS_EVERY_TIME_FROM,
+    answers = true,
+    startProgram = saysVersion(() => version) as StartProgram,
+  } = {},
 ) {
   const programs: {
     answer(): void;
@@ -72,7 +76,7 @@ async function opened(
     run,
     log: () => {},
     clock: { sleep: (ms) => new Promise((over) => waits.push({ ms, over })) },
-    startProgram: saysVersion(() => version),
+    startProgram,
   });
   const watched = new Watched(
     await adapter.openSession({
@@ -129,6 +133,30 @@ describe("a session says that its Claude Code started", () => {
     expect(e.at.started).toBe(true);
     expect(e.last()).not.toMatchObject(CLOSED);
   });
+
+  it.each([
+    ["says its version", true],
+    ["never says it", false],
+  ])(
+    "#6186: and when it ended just before that while is over, not until it %s, and is closed by then",
+    async (_, says) => {
+      const version = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
+      const e = await opened({}, { startProgram: () => ({ ended: version.promise, stop() {} }) });
+      const over = (after: number) => {
+        for (const wait of e.waits) if (wait.ms === after) wait.over();
+      };
+      e.programs[0]!.ends();
+      await settled();
+      over(START_ANSWER_MS);
+      await settled();
+      expect(e.at.started).toBe(false);
+      if (says) version.resolve({ code: 1, stdout: "", stderr: "" });
+      else over(VERSION_READ_MS);
+      await settled();
+      expect(e.at.started).toBe(true);
+      expect(e.last()).toEqual(CLOSED);
+    },
+  );
 
   it.each<[string, Partial<OpenSessionInput>]>([
     ["", {}],

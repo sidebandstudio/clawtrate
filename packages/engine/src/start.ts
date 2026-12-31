@@ -37,6 +37,7 @@ import {
   onceChosen,
   STARTS_ON_AGENT,
 } from "./bots/record.ts";
+import { folderHeldNow } from "./bots/look-at-folder.ts";
 import { asReviewed, type ReviewedAt } from "./bots/reviewed.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -63,6 +64,8 @@ import { createServer as createNetServer, type Server as NetServer } from "node:
 import {
   clearAttempt,
   CLOSED_MS,
+  endIfCan,
+  HeldStart,
   EARLIER_ANSWERS_FOUND,
   markOpened,
   openForStart,
@@ -71,6 +74,7 @@ import {
   retireAtCommit,
   sentBackFrom,
   writeAttempt,
+  type HeldWhy,
   type HomeLock,
   type Opened,
 } from "./record-switch.ts";
@@ -289,10 +293,12 @@ export interface StartEngineOptions {
   /**
    * This computer's `work` home (`work.ts`), for an engine started for the person at this
    * computer: once it has joined another engine there, this engine moves its own bots there when a
-   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * person asks, on the link it holds for work or the move (`bots.move`, `keep-work.ts`). Without
    * it, the shell has no `work` and `bots.move` is refused.
    */
   workHome?: string;
+  /** Accept and maintain work invitations from the local desktop process only. */
+  desktopWork?: boolean;
   /**
    * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
    * `engine.update`: given by the program a release package runs. Without it, both answer
@@ -343,12 +349,14 @@ export interface Engine {
   /** The id of the engine it is a copy of (`copied.ts`), by which its own app kept things before. */
   copiedFrom?: string;
   /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
-  held?: { why: "failing" | "no-copy" };
+  held?: { why: HeldWhy };
   /**
    * Its bots as a move to the engine this computer joined takes them, for the `work` that holds
    * the link there (`startWork`'s `own`); none while it holds its record closed.
    */
   own?: OwnBots;
+  localWork?: KeptWork["localWork"];
+  joinWork?: KeptWork["join"];
   /**
    * With `true`, starts no run until `false` or for `RUNS_PAUSED_MS`: for what is about to end this
    * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
@@ -468,16 +476,16 @@ async function bindRefusing(host: string, port: number, kept: boolean): Promise<
  */
 export class EngineHeldError extends Error {
   readonly code = "ENGINE_HELD";
-  readonly why: "failing" | "no-copy";
+  readonly why: HeldWhy;
   readonly failures: number;
-  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  /** The last failure's reason (`failing`), why the copy could not be made (`no-copy`), or what blocks it. */
   readonly detail: string;
   /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
   readonly room: { needed: number; free: number } | undefined;
   /** The record is as the migration left it: the copy to put back is gone (`failing`). */
   readonly copyGone: boolean;
   constructor(
-    why: "failing" | "no-copy",
+    why: HeldWhy,
     failures: number,
     detail: string,
     room?: { needed: number; free: number },
@@ -486,7 +494,9 @@ export class EngineHeldError extends Error {
     super(
       why === "failing"
         ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
-        : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, so the update wasn't installed.`,
+        : why === "blocked"
+          ? `The engine is staying closed. ${detail}`
+          : `The engine could not keep a copy of its record before changing it, so the update wasn't installed.${detail === "" ? "" : ` ${detail}`}`,
     );
     this.name = "EngineHeldError";
     this.why = why;
@@ -882,8 +892,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       await closedControl?.close();
       await closeServer(probe);
-      clearAttempt(folder);
-      retireAtCommit(folder, version, options.programRoot);
+      // Opened for good: a note that can't go now ends nothing.
+      endIfCan(
+        () => clearAttempt(folder),
+        () => retireAtCommit(folder, version, options.programRoot),
+      );
     }
     // Retry after a stop at the mark, without shortening the life of a later migration's copy.
     if (readMeta(opened.db, EARLIER_ANSWERS_FOUND) !== "0")
@@ -1102,6 +1115,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (options.workHome !== undefined) {
       ownWork = keepWork({
         home: options.workHome,
+        ...(options.desktopWork && { desktopEngineId: record.engineId }),
         agents,
         env,
         own,
@@ -1557,6 +1571,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
               return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
             },
           }),
+          look: (botId) => void folderHeldNow(record, botsRoot, botId),
           uploads: uploads!,
           bytes: fileBytes,
           // A choice, an answer kept here or one that may not have arrived.
@@ -1625,6 +1640,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
     await shutDown();
+    // What is blocked is the record itself, so nothing holds it: said all the same.
+    if (error instanceof HeldStart) throw new EngineHeldError(error.why, 0, error.message);
     throw error;
   }
 
@@ -1636,6 +1653,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     engineId: record.engineId,
     ...(from !== undefined && { copiedFrom: from }),
     ...(own && { own }),
+    ...(options.desktopWork && ownWork && { joinWork: ownWork.join, localWork: ownWork.localWork }),
     pauseRuns(on, startsOnly) {
       const pause = (now: boolean) => {
         worker?.pause(now ? ["turn.start"] : []);

@@ -184,6 +184,21 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame>
   return result;
 }
 
+/** Puts a file up for the task: its id, for a message to carry. */
+async function upload(peer: Peer, taskId: string, name: string, text: string): Promise<string> {
+  const call = async (kind: string, payload: Frame): Promise<Frame> => {
+    const id = `u-${++ids}`;
+    peer.send({ t: "call", id, kind, payload });
+    const answer = await until(peer, (frame) => frame.t === "answer" && frame.id === id);
+    expect(answer.ok, `${kind}: ${JSON.stringify(answer)}`).toBe(true);
+    return answer.value as Frame;
+  };
+  const bytes = Buffer.from(text);
+  const { uploadId } = await call("file.put.begin", { taskId, name, size: bytes.length });
+  await call("file.put.piece", { uploadId, offset: 0, bytes: bytes.toString("base64") });
+  return (await call("file.put.end", { uploadId })).fileId as string;
+}
+
 const made = (result: Frame) => (result.made as string[])[0] as string;
 
 /** An engine with `agents`, its owner connected, and a ready bot on `agent` with a task. */
@@ -244,6 +259,10 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
   /** Sends `text` in another of the bot's tasks and waits for its turn to end. */
   const sendIn = async (other: string, text: string): Promise<void> => {
     await command(peer, "message.send", { taskId: other, text });
+    await settled(other);
+  };
+  /** Waits until every turn of the task has ended. */
+  const settled = async (other = taskId): Promise<void> => {
     for (;;) {
       peer.send({ t: "follow", stream: "task", taskId: other });
       const now = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === other);
@@ -275,6 +294,7 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
     taskId,
     send,
     sendIn,
+    settled,
     shown,
     lines,
     restart,
@@ -390,6 +410,39 @@ describe("a task's new agent conversation", () => {
     const items = (after.items as Frame[]).filter((item) => item.title === "clawtrate: read_task");
     expect(items.map((item) => item.status)).toEqual(["completed", "completed"]);
   });
+
+  it.each(["another agent", "a new task from its reply"])(
+    "#8760: can still open the file a person sent earlier, after the bot goes on in %s",
+    async (where) => {
+      const codex = agent("codex", [[say("Read it.")]], { capabilities: RESUMES });
+      const claude = agent("claude", [[say("Page 2.")]], { capabilities: RESUMES });
+      const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+      const fileId = await upload(e.peer, e.taskId, "Q3 budget (final).csv", "rent,900\n");
+      await command(e.peer, "message.send", {
+        taskId: e.taskId,
+        text: "Here is the budget",
+        files: [fileId],
+      });
+      await e.settled();
+      expect(codex.prompts[0]).toContain('"Q3 budget (final).csv" at "');
+
+      let { taskId } = e;
+      if (where === "another agent") {
+        await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+      } else {
+        const reply = ((await e.shown()).messages as Frame[]).find(({ role }) => role === "bot")!;
+        const branch = await command(e.peer, "task.branch", { taskId, messageId: reply.id });
+        taskId = made(branch);
+      }
+      await e.sendIn(taskId, "What was the rent in the budget?");
+
+      const { prompts } = where === "another agent" ? claude : codex;
+      const handed = handedIn(prompts.at(-1))!;
+      const path = /Files: "Q3 budget \(final\)\.csv" at ("[^"]+")/.exec(handed)?.[1];
+      expect(path, handed).toBeDefined();
+      expect(readFileSync(JSON.parse(path!) as string, "utf8")).toBe("rent,900\n");
+    },
+  );
 
   it("#5080: goes on in each chat of a bot that starts to ask first, once and with that chat's next message", async () => {
     const codex = agent("codex", [[say("Noted.")], [say("On Friday.")], [say("At noon.")]], {
@@ -821,6 +874,24 @@ describe("a handoff not yet given", () => {
 });
 
 describe("a handoff's words", () => {
+  it("#8760: looks up where a file is only for the messages it gives, as that copies the file", () => {
+    const asked: number[] = [];
+    const entries = Array.from({ length: 200 }, (_, at) => ({
+      ...{ id: `m-${at}`, who: "The person", text: "x".repeat(1000), at, files: ["plan.pdf"] },
+      pathAt: () => {
+        asked.push(at);
+        return `/copies/${at}.pdf`;
+      },
+    }));
+    const text = buildHandoff({
+      ...{ intro: "Before.", entries, earlier: false, files: [], moreFiles: false },
+      ...{ timeZone: "UTC", readTask: false },
+    })!;
+    expect(text).toContain('Files: "plan.pdf" at "/copies/199.pdf"');
+    // Those given, and the one that no longer fit.
+    expect(asked.length).toBeLessThanOrEqual(text.split("Files: ").length);
+  });
+
   it("F-723: are guarded, so no message closes it early, and name the files the work touched", () => {
     const text = buildHandoff({
       intro: "What was said.",

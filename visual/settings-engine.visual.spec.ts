@@ -416,43 +416,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#6416: after a check, another Mac's own engine says that the Clawtrate app there updates it", async ({
       page,
     }) => {
-      const settings = await inSettings(page, "dark", ["Computers"], "&engineupdate=ready");
-      const answered = (withApp: boolean) =>
-        page.evaluate((withApp) => {
+      const settings = await inSettings(page, "dark", ["Computers"], "&engineupdate=check-in-app");
+      const answered = (inApp: boolean) =>
+        page.evaluate((inApp) => {
           const { clawtrateFixture } = window as unknown as {
             clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
           };
-          clawtrateFixture.setState((state) => {
-            const { withApp: _, ...connection } = state.connection;
-            return {
-              ...state,
-              connection: {
-                ...{ ...connection, computer: "Studio", serverVersion: "0.1.0" },
-                ...(withApp && { withApp }),
-                machine: {
-                  ...{ kept: null, run: null },
-                  list: [
-                    {
-                      ...{ id: "studio-1", target: "studio", name: "Studio" },
-                      ...{ current: true, revoked: false, removal: null },
-                    },
-                  ],
-                },
-                otherComputer: { name: "Studio", host: "studio", current: true, here: "this Mac" },
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...{ ...state.connection, computer: "Studio", serverVersion: "0.1.0" },
+              machine: {
+                ...{ kept: null, run: null },
+                list: [
+                  {
+                    ...{ id: "studio-1", target: "studio", name: "Studio" },
+                    ...{ current: true, revoked: false, removal: null },
+                  },
+                ],
               },
-              engineUpdate: { phase: "failed", reason: "not-packaged" },
-            };
-          });
-        }, withApp);
+              otherComputer: { name: "Studio", host: "studio", current: true, here: "this Mac" },
+            },
+            engineUpdate: {
+              ...{ phase: "failed", reason: "not-packaged" },
+              ...(inApp && { detail: "in-app" }),
+            },
+          }));
+        }, inApp);
       await answered(true);
       await settings.locator('[data-machine="ssh"] .mh-open').click();
       const computer = settings.getByTestId("machine-page");
-      const said = "The Clawtrate app on Studio updates it. Update the app there.";
+      const said = "The Clawtrate app on Studio updates it.";
       await expect(computer.getByText(said, { exact: true })).toBeVisible();
       await expect(computer).not.toContainText("Couldn't check for updates.");
       await computer.getByText(said, { exact: true }).scrollIntoViewIfNeeded();
       await picture(page, `settings-engine-app-updates-dark-${size.name}.png`);
-      // One that runs in the background there, or is too old to say, keeps its words.
+      // One not installed from a release, or too old to say that the app runs it, keeps its words.
       await answered(false);
       await expect(
         computer.getByText("Couldn't check for updates.", { exact: true }),

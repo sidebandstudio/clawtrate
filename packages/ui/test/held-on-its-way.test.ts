@@ -88,6 +88,15 @@ const bubble = (message: OutgoingMessage) =>
   );
 
 describe("a message on its way that the person takes back", () => {
+  it("#6470: a message that went out before the disconnect has unconfirmed delivery in both rows", () => {
+    const going = held({ id: "sending:1", onItsWay: true, carried: "waiting" });
+    for (const html of [row(going), bubble({ ...going, mode: "new", status: "sending" })]) {
+      expect(html).toContain("Send unconfirmed");
+      expect(html).not.toContain("Sends when reconnected");
+      expect(buttons(html)).toEqual(["Take back"]);
+    }
+  });
+
   it("#5864: its row says Taking it back, with nothing to press, until the engine has said", () => {
     const going = held({ id: "sending:1", onItsWay: true, carried: "waiting" });
     const both = (more: Partial<OutgoingMessage>) => [

@@ -101,6 +101,8 @@ const CANT_READ = "A bot can't read that channel.";
 const NOT_READING = "Read channel is still off.";
 const SETTLED = "This was already settled.";
 const REWORDED = "The answer has changed. Look at it again.";
+const NOT_OPENED =
+  "Clawtrate couldn't open this bot's settings file, so nothing was posted. Close any program using it, then try again.";
 
 /** One person's linking, in memory: with the process it is over, at the service soon after. */
 interface Attempt {
@@ -154,6 +156,8 @@ export interface ChatServicesOptions {
   onlyAnswers: (agent: string) => boolean;
   /** `ChatOptions.works`. */
   works?: (agent: string) => ChatWorks;
+  /** `ChatOptions.look`. */
+  look?: (botId: string) => void;
   uploads: ChatFilesOptions["uploads"];
   /** The bytes of a file in a task. */
   bytes: ChatFilesOptions["bytes"];
@@ -383,6 +387,7 @@ export class ChatServices {
       onlyAnswers: options.onlyAnswers,
       ...(options.works && { works: options.works }),
       offer: (turnId, line) => this.offerNewChat(turnId, line),
+      ...(options.look && { look: options.look }),
       // What became of it is in the record a moment after: the thread's sign goes then.
       post: (reply, how) =>
         this.#out.post(reply, how).finally(() => void setImmediate(() => this.#settle())),
@@ -1830,6 +1835,7 @@ export class ChatServices {
       this.#settle();
       const outcome = await posting;
       if (outcome !== undefined) return { value: { outcome } };
+      if (this.chat.heldFor(from, seq)) return { refused: NOT_OPENED };
       const waits = this.chat.waiting(from).some((one) => one.seq === seq && one.reply);
       return { refused: waits ? REWORDED : SETTLED };
     }),
@@ -1837,7 +1843,8 @@ export class ChatServices {
       const posting = this.chat.again(from, seq);
       this.#settle();
       const outcome = await posting;
-      return outcome === undefined ? { refused: SETTLED } : { value: { outcome } };
+      if (outcome !== undefined) return { value: { outcome } };
+      return { refused: this.chat.heldFor(from, seq) ? NOT_OPENED : SETTLED };
     }),
   };
 

@@ -55,6 +55,8 @@ const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   /** The menus "+" opened, the latest last. */
   sheets: [] as Sheet[],
+  /** Who hears that the app went away or came back. */
+  appChanges: new Set<(state: string) => void>(),
   /** What Expo's modules were asked, in order (the pickers' own checks). */
   asked: [] as Array<[string, ...unknown[]]>,
   /** The camera's answer when it is asked for. */
@@ -87,7 +89,13 @@ vi.mock("react-native", async () => {
     ),
     Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
     useWindowDimensions: () => native.window,
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      currentState: "active",
+      addEventListener: (_event: string, changed: (state: string) => void) => {
+        native.appChanges.add(changed);
+        return { remove: () => native.appChanges.delete(changed) };
+      },
+    },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: () => {},
@@ -1409,6 +1417,31 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await press(one(drawn, "open-iphone-settings"));
     expect(native.asked).toEqual([["openURL", "app-settings:"]]);
     expect(one(drawn, "composer-field").props.value).toBe("Is this mould?");
+  });
+
+  it("#8716: back from iPhone Settings, the camera is tried again: it opens when on, and stays said when still off", async () => {
+    const { drawn } = await onEngine();
+    const camera = vi.spyOn(drawn.pickers, "camera");
+    const back = async (picked: Picked) => {
+      drawn.pickers.next = { camera: picked };
+      await act(async () => {
+        for (const change of [...native.appChanges]) change("background");
+        for (const change of [...native.appChanges]) change("active");
+      });
+    };
+    await choose(drawn, "camera", { status: "camera-off" });
+    // Coming back from anywhere else asks nothing.
+    await back({ status: "cancelled" });
+    expect(camera).toHaveBeenCalledTimes(1);
+    await press(one(drawn, "open-iphone-settings"));
+    await back({ status: "camera-off" });
+    expect(camera).toHaveBeenCalledTimes(2);
+    expect(all(drawn, "open-iphone-settings")).toHaveLength(1);
+    await press(one(drawn, "open-iphone-settings"));
+    await back(files(chosen(drawn.pickers, "photo.jpg", "image/jpeg", SHOT)));
+    expect(camera).toHaveBeenCalledTimes(3);
+    expect(all(drawn, "attach-line")).toHaveLength(0);
+    expect(all(drawn, "attached-file")).toHaveLength(1);
   });
 
   it('F-708 F-284: a new task\'s composer has "+", and Send makes the task and sends the files into it', async () => {

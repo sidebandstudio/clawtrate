@@ -80,13 +80,7 @@ export function welcomed(
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   // Said again by each welcome: one that says nothing of it leaves none from before.
-  const {
-    google: _before,
-    askFirst: _asked,
-    wordsRemoved: _removed,
-    withApp: _ran,
-    ...held
-  } = connection;
+  const { google: _before, askFirst: _asked, wordsRemoved: _removed, ...held } = connection;
   const google = googleOf(frame);
   return {
     ...held,
@@ -168,7 +162,6 @@ export function welcomed(
     engine: true,
     sendLimits,
     computer: computerOf(frame, shown, away),
-    ...(frame.computer?.withApp === true && { withApp: true as const }),
     // In full: it is compared and kept. The screens say the address when the engine gives no name.
     gatewayName: frame.computer?.host.trim() || null,
   };

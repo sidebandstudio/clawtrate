@@ -22,6 +22,7 @@ import {
   updatedByApp,
   updateDiskFull,
   updateFileKept,
+  updateInApp,
   updateNoRoom,
   updateTooOld,
   updateUnexpected,
@@ -172,25 +173,13 @@ const whyOf = (reason: EngineUpdateFailure, connection: ClawtrateState["connecti
   return say(machineName(connection), machineName(connection, true));
 };
 
-/**
- * After a check of the engine that the Clawtrate app on another computer runs: that it has no update
- * of its own, and what updates it, in two sentences. Null for any other engine or end, and for one
- * too old to say that the app runs it.
- */
-export const appUpdatesIt = ({
-  connection,
-  engineUpdate: update,
-}: Pick<ClawtrateState, "connection" | "engineUpdate">): [by: string, how: string] | null =>
-  connection.withApp && update?.phase === "failed" && update.reason === "not-packaged"
-    ? [updatedByApp(` on ${machineName(connection)}`), UPDATE_THE_APP]
-    : null;
-
 /** The same for what a detail says in place of its reason. */
 const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefined) => string> = {
   "no-room": (on, missing) => updateNoRoom(`on ${on}`, missing),
   "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
   unfinished: (on) => updateUnfinished(`on ${on}`),
   unexpected: (on) => updateUnexpected(on),
+  "in-app": (on) => updateInApp(`on ${on}`),
 };
 
 /**
@@ -226,6 +215,13 @@ const tryAgain = (update: { ssh?: EngineUpdateSsh }, stops: boolean): EngineCard
 });
 
 /**
+ * After a check of the engine that the Clawtrate app there runs: it has no update of its own to
+ * check for, so what updates it is said, and not that the check failed.
+ */
+export const appUpdatesIt = (connection: ClawtrateState["connection"]): string =>
+  updatedByApp(` on ${machineName(connection)}`);
+
+/**
  * A check that failed: nobody asked for an update, and nothing was changed. What ended it is said
  * only where its reason is one of a check's own: the rest speak of a file or an update.
  */
@@ -233,6 +229,8 @@ const checkFailed = (
   { reason, detail }: Extract<EngineUpdateState, { phase: "failed" }>,
   connection: ClawtrateState["connection"],
 ): EngineCard => {
+  if (detail === "in-app")
+    return { title: appUpdatesIt(connection), line: UPDATE_THE_APP, actions: [] };
   const on = machineName(connection);
   const there = updatedElsewhere(connection);
   const line =
@@ -385,11 +383,7 @@ export function engineCard(
       case "failed": {
         const { retry } = FAILURES[update.reason];
         const { detail, missing, ssh } = update;
-        if (update.asked !== true && !ssh) {
-          const byApp = appUpdatesIt(state);
-          if (byApp) return { title: byApp[0], line: byApp[1], actions: [] };
-          return checkFailed(update, state.connection);
-        }
+        if (update.asked !== true && !ssh) return checkFailed(update, state.connection);
         if (ssh === "other")
           return {
             title: `A different Clawtrate answers on ${on} now, so ${hereOf(state.connection)} didn't update it.`,

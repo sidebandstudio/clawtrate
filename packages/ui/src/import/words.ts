@@ -439,6 +439,16 @@ export const LEFT_GROUPS: readonly {
     codes: ["skillNameTaken"],
   },
   {
+    title: "Skills turned off in Hermes",
+    line: "To bring one over, turn it on in Hermes, then bring over again.",
+    codes: ["skillsOff"],
+  },
+  {
+    title: "Folders with more skills outside Hermes",
+    line: "They stay where they are. Copy the skills your bot needs by hand.",
+    codes: ["skillFolders"],
+  },
+  {
     title: "The oldest messages of very long chats",
     line: "Past what one bring-over carries. The newest came over.",
     codes: ["eventsOverLimit"],

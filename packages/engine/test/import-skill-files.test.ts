@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import type * as Sync from "node:fs";
 import type * as Files from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
 import type * as Import from "@clawtrate/import";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -281,8 +281,10 @@ describe("a skill's files when bots come over", () => {
     const e = await engine({ home: made.root, env: {} });
     const row = await e.bringOver();
     expect(left(row)).toEqual([
+      `skillFolders ${resolve("/opt/team-skills").replaceAll(sep, "/")}`,
       "skillSecretFiles skills/brew/cookies.txt",
       "skillSecretFiles skills/brew/data/export.txt",
+      "skillsOff skills/house/tidy",
     ]);
     const skills = join(e.home, "bots", String(row.bots[0]?.botId), "skills");
     expect(filesUnder(join(skills, "brew"))).toEqual(["SKILL.md"]);

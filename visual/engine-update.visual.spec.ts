@@ -823,6 +823,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button")).toHaveText(["Update when it finishes", "Update now"]);
     });
 
+    test("#6416: the panel says that the Clawtrate app there updates its own engine", async ({
+      page,
+    }) => {
+      await open(page, "check-in-app");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "The Clawtrate app on Devbox updates it.",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText(["Update the app there."]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(surface, shot("check-in-app"));
+    });
+
     for (const [scene, title, line, buttons] of [
       [
         "installed",

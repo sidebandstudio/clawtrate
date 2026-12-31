@@ -333,11 +333,6 @@ export type ConnectionState = {
   /** The host started this engine from its own build. A separately installed service has no mark. */
   bundledEngine?: true;
   /**
-   * The engine said that the Clawtrate app on its computer runs it, and so updates it. Absent from
-   * one that runs in the background, and from one too old to say.
-   */
-  withApp?: true;
-  /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner there, the computer's name to a paired app or to an owner's on another
    * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background
@@ -1847,9 +1842,10 @@ export type EngineUpdateFailure =
  * What was the matter where `EngineUpdateFailure` doesn't tell: `no-room`, no free space to back the
  * record up first; `disk-full`, none to download or unpack the new version; `unfinished`, on
  * `not-running`, the engine runs, and an earlier update of it is neither finished nor undone;
- * `unexpected`, on `failed`, no file was the matter.
+ * `unexpected`, on `failed`, no file was the matter; `in-app`, on `not-packaged`, the desktop app
+ * there runs the engine and updates it with itself.
  */
-export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected";
+export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected" | "in-app";
 
 /**
  * On an end of an update that went over SSH (`machineUpdateEngine`), as one tried again does too:
