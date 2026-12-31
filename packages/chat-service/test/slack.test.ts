@@ -217,6 +217,7 @@ describe("a message from Slack", () => {
     expect(world.slack.of("chat.postEphemeral")[0]!.body).toMatchObject({
       user: "U0OTHER",
       text: LINES.notLinked(),
+      attachments: [{ blocks: [{ elements: [{ url: `${ORIGIN}/open/slack` }] }] }],
     });
     world.pass(61 * 60_000);
     await world.post(world.event(world.mention("let me in", {}, "U0OTHER")));
@@ -238,7 +239,7 @@ describe("a message from Slack", () => {
     for (const body of lines) {
       expect(body).toMatchObject({
         user: ANA,
-        text: "No bot of yours is linked in this channel. Link one in Clawtrate › Settings › Connections › Slack.",
+        text: "No bot of yours is linked in this channel.",
       });
       const [button, ...more] = (body.attachments as { blocks: { elements: object[] }[] }[])[0]!
         .blocks[0]!.elements;
@@ -435,6 +436,7 @@ describe("a message from Slack", () => {
     expect(world.slack.of("respond").at(-1)!.body).toMatchObject({
       response_type: "ephemeral",
       text: "No bot of yours is linked in this channel. Ask in one you linked.",
+      attachments: [{ blocks: [{ elements: [{ url: `${ORIGIN}/open/slack` }] }] }],
     });
     await ask("C0ELSE", "U0OTHER");
     expect(texts("respond").at(-1)).toBe(LINES.askNotLinked());
@@ -473,7 +475,12 @@ describe("a message from Slack", () => {
     expect(await ask(3)).toBe(3);
     expect(world.slack.calls.at(-1)).toMatchObject({
       method: "respond",
-      body: { text: LINES.askNotLinked(), response_type: "ephemeral", replace_original: false },
+      body: {
+        text: LINES.askNotLinked(),
+        response_type: "ephemeral",
+        replace_original: false,
+        attachments: [{ blocks: [{ elements: [{ url: `${ORIGIN}/open/slack` }] }] }],
+      },
     });
     expect(await ask(10)).toBe(5);
     expect(await ask(1, "U0BEN")).toBe(6);
