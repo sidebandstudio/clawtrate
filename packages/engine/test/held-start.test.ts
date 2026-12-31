@@ -2061,12 +2061,20 @@ describe("a start while another program has the record", () => {
   it("#8820: makes no record in the place of one that went away while it was looked at", () => {
     const { home, record } = oldHome();
     endedStarts(home, 1);
-    const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementationOnce(() => {
+    const { exec } = DatabaseSync.prototype;
+    const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      // Only at the first look at the record: `engine.lock` is opened before it.
+      if (basename(this.location() ?? "") !== "record.sqlite" || existsSync(`${record}.away`))
+        return exec.call(this, sql);
       renameSync(record, `${record}.away`);
       throw Object.assign(new Error("unable to open"), { errcode: 14 });
     });
     onTestFinished(() => spy.mockRestore());
     expect(() => heldAt(home, { version: "2.0.1", now: 9 })).toThrow("unable to open");
+    expect(existsSync(`${record}.away`)).toBe(true);
     expect(existsSync(record)).toBe(false);
   });
 });
