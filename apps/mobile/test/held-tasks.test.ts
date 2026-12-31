@@ -1586,6 +1586,32 @@ describe("nothing a person presses does nothing without saying so", () => {
     expect(all(drawn, "task-notice")).toHaveLength(0);
   });
 
+  it("#8744: a refused rename's line stays, in full width at the largest text sizes, and its Try again opens Rename with the name typed", async () => {
+    native.window = { width: 390, height: 844, fontScale: 3.12, scale: 3 };
+    const made = await phone();
+    let refused = true;
+    const drawn = await draw(made, {
+      refuse: (command) =>
+        command.type === "renameTask" && refused ? new Error("The disk is full.") : null,
+    });
+    await choose((await hold(drawn, made.disk))!, "Rename");
+    await act(async () => one(drawn, "rename-field").props.onChangeText("Tomatoes"));
+    await press(one(drawn, "rename-save"));
+    await settle(() => all(drawn, "task-notice").length === 1);
+    expect(notice(drawn)).toContain("The disk is full.");
+    expect(one(drawn, "task-notice-words").props.style).toMatchObject({
+      ...{ width: "100%", maxHeight: 844 / 3 },
+    });
+    await act(() => sleep(1700));
+    await press(one(drawn, "task-notice-retry"));
+    expect(all(drawn, "task-notice")).toHaveLength(0);
+    expect(one(drawn, "rename-field").props.value).toBe("Tomatoes");
+    refused = false;
+    await press(one(drawn, "rename-save"));
+    await settle(() => made.chat.sent("task.rename").length === 1);
+    expect(made.chat.sent("task.rename")).toMatchObject([{ taskId: made.disk, title: "Tomatoes" }]);
+  });
+
   it("F-277: Restore from the line restores that archive", async () => {
     const made = await phone();
     const drawn = await draw(made, {

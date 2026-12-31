@@ -450,7 +450,9 @@ export function WeeklyLimit({
     <>
       <SettingsGroup>
         <View style={card}>
-          {bot.weekLimit !== undefined && (
+          {bot.weekLimit === undefined ? (
+            <Txt weight="medium">{W.weekly}</Txt>
+          ) : (
             <>
               <Txt weight="medium">{row.title}</Txt>
               {was ? (
