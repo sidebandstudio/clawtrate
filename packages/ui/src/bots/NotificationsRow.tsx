@@ -24,6 +24,7 @@ import {
   botNotifyOff,
   botOffUntil,
   deviceNotifyOff,
+  listenChoiceKept,
   listenTaskSaves,
   notificationsNote,
   notificationsOffLine,
@@ -265,6 +266,11 @@ export function TaskNotificationsRow({
         );
     });
   }, [host, shown, announce, bot.name, refused, clock]);
+  useLayoutEffect(
+    () =>
+      host && listenChoiceKept(host, (id) => setError((was) => (was?.task === id ? null : was))),
+    [host],
+  );
   const select = useRef<HTMLDivElement>(null);
   if (!host || !snapshot || snapshot.unread) return null;
   const deviceOff = deviceNotifyOff(snapshot);

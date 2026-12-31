@@ -5,6 +5,7 @@
 import type { ClawtrateState } from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { MADE_CHAT } from "../../../packages/ui/src/gone-chat.ts";
+import { onQuotes, quotePlaces } from "../../../packages/ui/src/quotes.ts";
 import { listsRead } from "../../../packages/ui/src/whole-lists.ts";
 import type { Runtime } from "./runtime.ts";
 import { holdsUnsent, type Place } from "./unsent.ts";
@@ -30,6 +31,7 @@ export function useLeftWords(
     ];
     const keys = new Set([
       ...drafts.list(gatewayId).keys(),
+      ...quotePlaces().flatMap((at) => (at.gatewayId === gatewayId ? [at.taskKey] : [])),
       ...places.flatMap((place) => (place.startsWith(prefix) ? [place.slice(prefix.length)] : [])),
     ]);
     for (const { key } of Object.values(state.tasksByBot).flat()) keys.delete(key);
@@ -37,12 +39,16 @@ export function useLeftWords(
       .filter((key) => MADE_CHAT.test(key) && holdsUnsent(runtime, { gatewayId, taskKey: key }))
       .join();
   };
-  const keys = useSyncExternalStore(looks ? drafts.subscribe : () => () => {}, () =>
-    looks ? unlisted() : "",
-  );
+  const [follow] = useState(() => (changed: () => void) => {
+    const stops = [drafts.subscribe(changed), onQuotes(changed)];
+    return () => stops.forEach((stop) => stop());
+  });
+  const keys = useSyncExternalStore(follow, () => (looks ? unlisted() : ""));
   const [missing, setMissing] = useState<{ of: string; keys: readonly string[] } | null>(null);
   const [offered, setOffered] = useState<readonly string[]>([]);
-  const of = JSON.stringify([gatewayId, target, hello, keys]);
+  // A settled chat is in no list: only its bot's count tells that one was deleted.
+  const settled = state.bots.map((bot) => bot.archivedTasks ?? 0);
+  const of = JSON.stringify([gatewayId, target, hello, keys, settled]);
   useEffect(() => {
     if (keys === "") return;
     let live = true;

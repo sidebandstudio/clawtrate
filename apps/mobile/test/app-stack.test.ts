@@ -42,7 +42,7 @@ import {
   type Shortcuts,
 } from "../src/shortcuts.ts";
 import { machineLabel } from "../src/machine.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { lostMachine, RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { NavBar, useNavBar } from "../src/components/NavBar.tsx";
 import {
@@ -224,6 +224,7 @@ vi.mock("../src/reads.ts", () => ({
 }));
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
+  lostMachine: (await import("@clawtrate/core")).createStore(null),
   shownRuntime: (() => {
     const shown = { opened: native.opened };
     return { get: () => native.base ?? shown, subscribe: () => () => {} };
@@ -2531,6 +2532,24 @@ describe("F-207: a tapped notification", () => {
     machines.set([ended, other]);
     return { machines, ended, other, forget };
   }
+
+  it("#8528: a computer that leaves the iPhone's list because its session ended says so, once", async () => {
+    const { machines, ended, other } = endedAndOther();
+    native.base = other;
+    await draw();
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => {
+      machines.set([other]);
+      lostMachine.set(ended);
+    });
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "This iPhone is no longer connected to Forge.",
+      "It was removed there, or went unused for 30 days. To use it again, scan a new setup code.",
+      undefined,
+      { userInterfaceStyle: "light" },
+    );
+    expect(lostMachine.get()).toBeNull();
+  });
 
   it("#6613: Home opens the ended computer's setup and forget choices", async () => {
     const { ended, other } = endedAndOther();
