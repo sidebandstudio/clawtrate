@@ -51,6 +51,8 @@ import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./i
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import type { AwakeTime } from "./turns/awake.ts";
+import { keepAwakeAt } from "./turns/state.ts";
 import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
@@ -223,6 +225,8 @@ export class EngineRecord {
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
+  /** How long this computer was awake: what the runner and a restart hold a run's time limit to. */
+  awake: AwakeTime | undefined;
   /** The chat service checks current links, rights and expiry inside the archive decision. */
   serviceChoices?: StateView["serviceChoices"];
   /** Available only on a record opened with its own bots folder. */
@@ -818,6 +822,11 @@ export class EngineRecord {
     else writeMeta(this.#db, lastLookOf(botId), look);
   }
 
+  /** Keeps how long this computer had been awake as the running turn first began. */
+  keepAwakeAt(turnId: string, at: number): void {
+    keepAwakeAt(this.#db, turnId, at);
+  }
+
   /** What couldn't be looked at of a bot's files, to be looked at again (`finishLate`); null for none. */
   lateLooks(botId: string): string | undefined {
     return readMeta(this.#db, lateLooksOf(botId));
@@ -1253,6 +1262,7 @@ export class EngineRecord {
       this.modelsThere,
       this.pendingDrafts,
       this.movingBots,
+      this.awake,
     );
     if (this.serviceChoices) state.serviceChoices = this.serviceChoices;
     return state;

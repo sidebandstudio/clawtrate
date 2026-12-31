@@ -496,6 +496,7 @@ type TurnView = Pick<
   | "attempt"
   | "finishedOn"
   | "firstAttempt"
+  | "awakeAt"
   | "recoveriesSince"
   | "turnStart"
   | "turnOutput"
@@ -881,6 +882,10 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    awakeAt(turnId) {
+      const at = readMeta(db, AWAKE_TURN + turnId);
+      return at === undefined ? undefined : Number(at);
+    },
     recoveriesSince: (turnId, since) =>
       Number(
         db
@@ -1205,7 +1210,11 @@ const asksNoMore = (db: DatabaseSync, turnId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(ASKS_TURN + turnId);
 export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
-  db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
+  db.prepare("DELETE FROM meta WHERE key IN (?, ?, ?)").run(
+    SENT_TURN + turnId,
+    BEGAN_TURN + turnId,
+    AWAKE_TURN + turnId,
+  );
 };
 /** When the message of a turn a limit stopped went again, where that was late (`TurnRetry.triedAt`). */
 const TRIED_TURN = "tried-turn:";
@@ -1213,6 +1222,12 @@ export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void 
   writeMeta(db, TRIED_TURN + turnId, String(at));
 /** What a turn began on, until it ends: what tells that a message is for something else. */
 const BEGAN_TURN = "began-turn:";
+/** How long this computer had been awake as a turn first began, until it ends (`awakeAt`). */
+const AWAKE_TURN = "awake-turn:";
+export const keepAwakeAt = (db: DatabaseSync, turnId: string, at: number): void => {
+  const runs = db.prepare("SELECT 1 FROM turns WHERE id = ? AND status = 'running'");
+  if (runs.get(turnId) !== undefined) writeMeta(db, AWAKE_TURN + turnId, Math.round(at));
+};
 /**
  * What a turn begins on: what its message was sent for, or, for one that keeps none (a routine's, a
  * bot's), its own computer and the subscription and model it `begins` on, wherever its bot is now.
@@ -1288,7 +1303,7 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN])
+  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, AWAKE_TURN, TRIED_TURN])
     drop.run(kept, taskId);
 };
 
@@ -1659,6 +1674,7 @@ const projectors: Record<string, Projector> = {
     db.prepare(
       "UPDATE turns SET status = 'queued', started_at = NULL, can_steer = 0 WHERE id = ?",
     ).run(turnId);
+    db.prepare("DELETE FROM meta WHERE key = ?").run(AWAKE_TURN + turnId);
     // Its attempt gave nothing, so it doesn't count as begun: the time limit counts from the begin
     // whose input goes. Kept, ended, so the next attempt is a new one with ids of its own.
     db.prepare(

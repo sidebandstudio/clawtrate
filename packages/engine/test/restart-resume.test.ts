@@ -646,7 +646,7 @@ function committed(home: string, kind: string, payload: Frame, at: number): void
  * A home whose turn began, its session still opening, when its engine was quit: its input never
  * went. The engines run on `clock`.
  */
-async function quitWhileOpening(clock: ReturnType<typeof manualClock>) {
+async function quitWhileOpening(clock: ReturnType<typeof manualClock>, before?: () => void) {
   const { home, taskId, botId } = await seeded();
   let mark!: () => void;
   const opening = new Promise<void>((resolve) => (mark = resolve));
@@ -655,6 +655,7 @@ async function quitWhileOpening(clock: ReturnType<typeof manualClock>) {
   const peer = await owner(engine.port);
   await command(peer, "message.send", { taskId, text: "First" });
   await opening;
+  before?.();
   let closed = false;
   const closing = engine.close().then(() => (closed = true));
   while (!closed) {
@@ -668,6 +669,30 @@ async function quitWhileOpening(clock: ReturnType<typeof manualClock>) {
 }
 
 describe("a turn put back by a restart", () => {
+  it("#6208: goes on after a sleep the engine closed right after, and keeps the time it worked before", async () => {
+    const timer = manualClock();
+    timer.jump(1_000_000);
+    let asleep = 0;
+    const now = () => timer.now() + asleep;
+    const clock = { ...timer, now, elapsed: now, up: now, awake: async () => timer.now() };
+    const { home, taskId } = await quitWhileOpening(clock, () => {
+      timer.advance(47 * 60_000);
+      // No check has run since it woke.
+      asleep = 8 * 60 * 60_000;
+    });
+    const again = scripted([WORKS]);
+    const engine = await start(home, again.agents, { clock });
+    await shownWhen(engine, taskId, (shown) => (shown.items as Frame[]).length === 1);
+    expect(again.counts.started).toBe(1);
+    for (let step = 0; step < (3 * 60_000) / TURN_LIMIT_CHECK_MS; step += 1) {
+      timer.advance(TURN_LIMIT_CHECK_MS);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    await allEnded(engine, taskId, 1);
+    const ended = await shownWhen(engine, taskId, () => true);
+    expect(ended.turns).toMatchObject([{ status: "stopped", stopReason: "limit" }]);
+  }, 30_000);
+
   it("keeps the time limit it began with: it stops when that runs out, not later", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);

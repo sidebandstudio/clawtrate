@@ -4,7 +4,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, ranFor, startsLater } from "./recovery.ts";
+import { awakeTime } from "./awake.ts";
 import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
@@ -209,11 +210,10 @@ export const SESSION_IDLE_MS = 10 * 60_000;
  * after the close began is closed at once and its turn is not started.
  */
 export const SESSION_OPEN_WAIT_MS = 10_000;
-/**
- * While a turn runs, its age by the clock is checked against the engine's limit this often: a
- * timer does not count time the computer slept, the clock does.
- */
+/** While a turn runs, how long it has worked is checked against the engine's limit this often. */
 export const TURN_LIMIT_CHECK_MS = 5000;
+/** A check later than this has the computer asked whether it slept: a busy one is late as well. */
+const LATE_CHECK_MS = 1000;
 /** While a reply or a thought streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
 /** What the record refused to write is tried again this often. */
@@ -485,18 +485,14 @@ export interface TurnClock {
   now(): number;
   /** Time that cannot go backwards when the wall clock changes. It may pause during sleep. */
   elapsed?(): number;
+  /** How long this computer was awake since it started; undefined when it can't be read. */
+  awake?(): Promise<number | undefined>;
+  /** How long ago it started, asleep or awake. */
+  up?(): number;
   /** Calls `fn` after `ms`; what it returns cancels that. */
   after(ms: number, fn: () => void): () => void;
   /** The time zone, by its name; the system's when unset. */
   readonly timeZone?: string;
-}
-
-/** Count sleep by the wall clock, but never lose working time to a clock set back. Both run from
- * the start, never from the last look: a clock put right again would count as sleep. */
-function turnAge(clock: TurnClock, startedAt: number) {
-  const elapsed = () => clock.elapsed?.() ?? 0;
-  const before = Math.max(0, clock.now() - startedAt) - elapsed();
-  return () => Math.max(clock.now() - startedAt, before + elapsed());
 }
 
 export interface TurnRunnerOptions {
@@ -1412,7 +1408,7 @@ interface Running {
   stirred: boolean;
   /** The requests its calls of the engine's tools wait on an answer to, each with the call's item. */
   readonly waits: Map<string, AskedCall>;
-  /** Age at the start of its current wait for a person. */
+  /** When its current wait for a person began, by the time awake. */
   waitingSince?: number | undefined;
   /** How long it waited on a person before that: its time limit doesn't count it. */
   waited: number;
@@ -1463,9 +1459,9 @@ interface Running {
   replyBack?: true;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
-  /** Wall time of its first start, and elapsed time since that start for the limit. */
+  /** Its first start by the wall clock, and by the time awake for the limit. */
   startedAt?: number;
-  age?: () => number;
+  from?: number;
   /**
    * Which attempt of the turn this is: 1 for its first, one more for each a restart put back. The
    * commands it reports under are its own: `prefix`, the turn's id for the first, a fresh one after.
@@ -1576,6 +1572,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     loading,
   } = options;
   const elapsed = () => clock.elapsed?.() ?? clock.now();
+  const awake = (record.awake ??= awakeTime(clock));
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /** The zone a handoff's times are told in, the situation's: checked once. */
@@ -2670,12 +2667,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const asks = turn.asking.size + turn.waits.size > 0;
     const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
-    if (turn.age && waits !== (since !== undefined)) {
-      if (since === undefined) turn.waitingSince = turn.age();
+    if (turn.from !== undefined && waits !== (since !== undefined)) {
+      if (since === undefined) turn.waitingSince = awake.now();
       else {
-        turn.waited += turn.age() - since;
+        turn.waited += awake.now() - since;
         turn.waitingSince = undefined;
       }
+      // A sleep nobody has read of yet is in that time, and belongs to no wait.
+      if (mayHaveSlept())
+        lookAwake(false, (slept) => {
+          turn.waited += since === undefined ? slept : -slept;
+        });
     }
     // Told each time: the worker takes its place back for an answer, which may leave it waiting.
     turn.rest?.(waits);
@@ -2697,15 +2699,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
 
   /**
-   * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
-   * whole run from when it began, time the computer slept included, but for the time it waited on
-   * a person's answer.
+   * Stops each running turn whose age is past the engine's limit as it is now: the whole run from
+   * when it began, but for the time the computer slept and the time it waited on a person's answer.
    */
   const checkLimits = (): void => {
+    // Whether it slept is being read: the check comes right after.
+    if (awake.looking()) return;
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
-      if (turn.ended || turn.limitReached || !turn.age) continue;
-      if ((turn.waitingSince ?? turn.age()) - turn.waited < limit) continue;
+      if (turn.ended || turn.limitReached || turn.from === undefined) continue;
+      if ((turn.waitingSince ?? awake.now()) - turn.from - turn.waited < limit) continue;
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
         turnId: turn.id,
@@ -2713,23 +2716,39 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
   };
+  /** Reads whether the computer slept, then checks: what it slept is out of every turn's age. */
+  const lookAwake = (anew?: boolean, fix?: (slept: number) => void): boolean => {
+    const looked = awake.look(anew, fix);
+    void looked?.then(() => {
+      if (!closing && record.isOpen) checkLimits();
+    });
+    return looked !== undefined;
+  };
+  /** When the next check is due. */
+  let checkDue = Number.POSITIVE_INFINITY;
+  /** Whether the computer may have slept since the last check, with that not read yet. */
+  const mayHaveSlept = (): boolean => awake.looking() || elapsed() - checkDue > LATE_CHECK_MS;
+  const checkAwake = (): void => {
+    if (!mayHaveSlept() || !lookAwake()) checkLimits();
+  };
   /**
-   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks: a
-   * timer does not count time asleep, so the clock is read each time. It stops with the last
-   * turn and lives only in this process.
+   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks. It
+   * stops with the last turn and lives only in this process.
    */
   let cancelLimitCheck: (() => void) | undefined;
   const watchLimits = (): void => {
     if (cancelLimitCheck !== undefined || closing) return;
+    checkDue = elapsed() + TURN_LIMIT_CHECK_MS;
     cancelLimitCheck = clock.after(TURN_LIMIT_CHECK_MS, () => {
       cancelLimitCheck = undefined;
-      checkLimits();
+      checkAwake();
       if (active.size > 0) watchLimits();
     });
   };
   const stopLimitCheck = (): void => {
     cancelLimitCheck?.();
     cancelLimitCheck = undefined;
+    checkDue = Number.POSITIVE_INFINITY;
   };
 
   /**
@@ -4254,7 +4273,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     active.set(turn.taskId, turn);
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
-    turn.age = turnAge(clock, turn.startedAt);
+    let from = awake.now() - record.view((state) => ranFor(state, turn.id, clock.now()));
+    turn.from = from;
+    // Kept with it, for a restart.
+    const keep = () => {
+      const since = awake.sinceStart();
+      if (since === undefined || turn.ended) return;
+      try {
+        record.keepAwakeAt(turn.id, since.awake - (awake.now() - from));
+      } catch {
+        // Not written: a restart then goes by the wall clock.
+      }
+    };
+    // Beside another turn whose check isn't late, what was read last still holds. The first turn to
+    // run looks anew: nothing looked since the last.
+    if (cancelLimitCheck !== undefined && !mayHaveSlept() && awake.sinceStart() !== undefined)
+      keep();
+    else
+      lookAwake(cancelLimitCheck === undefined, (slept) => {
+        from -= slept;
+        turn.from = from;
+        keep();
+      });
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
@@ -5047,7 +5087,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.kind === "settings.changed") {
-      checkLimits();
+      checkAwake();
       return;
     }
     // Its bot may be back on what it was sent for: read once this is written.

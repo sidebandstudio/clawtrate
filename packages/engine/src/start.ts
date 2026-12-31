@@ -5,6 +5,7 @@ import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type AgentAdapter, asksNotYet, unusedSkills } from "@clawtrate/agents";
@@ -162,6 +163,7 @@ import {
   type TurnClock,
   type TurnRunner,
 } from "./turns/runner.ts";
+import { awakeTime, readAwake } from "./turns/awake.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult, Decider } from "./types.ts";
 import { DECIDERS } from "./commands.ts";
@@ -370,6 +372,8 @@ export const RUNS_PAUSED_MS = 2 * 60_000;
 export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
   elapsed: () => performance.now(),
+  awake: readAwake,
+  up: () => uptime() * 1000,
   after(ms, fn) {
     const timer = setTimeout(fn, ms);
     timer.unref();
@@ -921,6 +925,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const questionLog = log ?? logTo(process.stderr);
     if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
     else later(() => void recoverQuestionFolders(folder, questionLog));
+    // Whether a run found running may go on is held to the time this computer was awake since.
+    record.awake = awakeTime(clock);
+    if (record.view((state) => state.unfinishedTurns()).some(({ status }) => status === "running"))
+      await record.awake.look();
     asker = createAsker({
       home: folder,
       log: questionLog,
