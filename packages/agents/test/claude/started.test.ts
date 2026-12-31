@@ -30,6 +30,8 @@ async function opened(
     version = ASKS_EVERY_TIME_FROM,
     answers = true,
     startProgram = saysVersion(() => version) as StartProgram,
+    /** What closing one does: ends it, only refuses its start request, or nothing yet. */
+    closes = "ends" as "ends" | "refuses" | "nothing",
   } = {},
 ) {
   const programs: {
@@ -37,7 +39,10 @@ async function opened(
     says(frame: object): void;
     /** Its output ends; its answer to the start request may still come. */
     goesQuiet(stderr: string): void;
+    /** Its start request fails; its output doesn't end. */
+    refuses(stderr?: string): void;
     ends(stderr?: string): void;
+    closed: boolean;
     resume: unknown;
   }[] = [];
   const waits: { ms: number; over: () => void; signal?: AbortSignal | undefined }[] = [];
@@ -46,14 +51,19 @@ async function opened(
     const out = new AsyncQueue<SDKMessage>();
     const start = Promise.withResolvers<object>();
     start.promise.catch(() => {});
-    const ends = (words = "") => {
+    const refuses = (words = "") => {
       stderr?.(words);
       start.reject(new Error("Claude Code process exited with code 1"));
+    };
+    const ends = (words = "") => {
+      refuses(words);
       out.end();
     };
-    programs.push({
+    const program: (typeof programs)[number] = {
       resume,
+      closed: false,
       ends,
+      refuses,
       answer: () => start.resolve({ commands: [] }),
       says: (frame) =>
         out.push({ session_id: "s1", uuid: "u1", ...frame } as unknown as SDKMessage),
@@ -61,7 +71,8 @@ async function opened(
         stderr?.(words);
         out.end();
       },
-    });
+    };
+    programs.push(program);
     return {
       [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](),
       interrupt: async () => undefined,
@@ -69,7 +80,10 @@ async function opened(
       applyFlagSettings: async () => {},
       supportedModels: async () => [],
       ...(answers && { initializationResult: () => start.promise }),
-      close: () => ends(),
+      close: () => {
+        program.closed = true;
+        ({ ends, refuses, nothing: () => {} })[closes]();
+      },
     } as unknown as ReturnType<RunQuery>;
   };
   const adapter = new ClaudeAdapter({
@@ -202,6 +216,22 @@ describe("a session says that its Claude Code started", () => {
       expect(one.timers()).toBe(0);
       expect(one.session.starting!()).toBe(false);
     }
+  });
+
+  it("#8789: and one that says its conversation is gone before a turn came is closed and started again right then", async () => {
+    const e = await opened({ resumeSessionId: "s1" }, { closes: "nothing" });
+    e.programs[0]!.answer();
+    e.programs[0]!.says({
+      type: "result",
+      subtype: "error_during_execution",
+      errors: [NOT_FOUND],
+    });
+    await settled();
+    expect(e.programs.map(({ resume, closed }) => [resume, closed])).toEqual([
+      ["s1", true],
+      [undefined, false],
+    ]);
+    expect(e.session.starting!()).toBe(true);
   });
 
   it("#8789: and that next start has as long as the first had, from its own begin", async () => {

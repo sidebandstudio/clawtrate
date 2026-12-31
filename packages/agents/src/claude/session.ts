@@ -1386,6 +1386,11 @@ export class ClaudeSession implements AgentSession {
     if (this.#resuming && isNotFound(result)) {
       // Claude Code ends this query; `#ended` starts a fresh one.
       this.#missing = true;
+      // With no turn yet it is over now: until its output ends it would still count as started.
+      if (this.#turn === null) {
+        this.#query?.close();
+        this.#ended();
+      }
       return;
     }
     const answering = this.#answering;

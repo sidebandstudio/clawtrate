@@ -596,6 +596,15 @@ it.each([
 );
 
 const GONE = "No conversation found with session ID: conversation-1\n";
+/** The same as Claude Code's own result, which its end follows. */
+const SAYS_GONE = {
+  type: "result",
+  subtype: "error_during_execution",
+  startup_failure_reason: "resume_target_not_found",
+  errors: [GONE],
+  is_error: true,
+  num_turns: 0,
+};
 
 /** "Second" waits as Claude Code starts again, its conversation gone just before 30 seconds were over. */
 async function startsAgain() {
@@ -681,14 +690,7 @@ it.each<[string, number, (e: Awaited<ReturnType<typeof startsWithVersionOpen>>) 
     START_ANSWER_MS - 1,
     async ({ program }) => {
       program.starts();
-      program.says({
-        type: "result",
-        subtype: "error_during_execution",
-        startup_failure_reason: "resume_target_not_found",
-        errors: [GONE],
-        is_error: true,
-        num_turns: 0,
-      });
+      program.says(SAYS_GONE);
       program.ends();
     },
   ],
@@ -722,6 +724,67 @@ it.each<[string, number, (e: Awaited<ReturnType<typeof startsWithVersionOpen>>) 
     expect(e.times("Second")).toBe(0);
   },
 );
+
+type Opening = Awaited<ReturnType<typeof startsWithVersionOpen>>;
+
+/** Answers and says that its conversation is gone; `count` microtasks later its end can follow. */
+const goneThen =
+  (count: number) =>
+  async ({ program }: Opening) => {
+    program.starts();
+    program.says(SAYS_GONE);
+    for (let i = 0; i < count; i += 1) await Promise.resolve();
+  };
+
+it.each<[string, (e: Opening) => Promise<void>]>([
+  ["answered, and ends five microtasks after it says so", goneThen(5)],
+  ["answered, and ends six microtasks after it says so", goneThen(6)],
+  [
+    "says so just before its 30 seconds are over, and ends after them",
+    async ({ clock, program }) => {
+      clock.advance(START_ANSWER_MS - 1);
+      program.says(SAYS_GONE);
+      await settled();
+      clock.advance(1);
+      await settled();
+    },
+  ],
+])(
+  "#8789: a message isn't given to a Claude Code that said its conversation is gone, and goes again by itself when the next start ends too: that one %s",
+  async (_, first) => {
+    const e = await startsWithVersionOpen();
+    await first(e);
+    e.program.ends();
+    await settled();
+    expect(e.programs).toHaveLength(3);
+    expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
+    e.programs[2]!.ends();
+    e.version.resolve({ code: 1, stdout: "", stderr: "" });
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+    expect(e.turns()[1]).toMatchObject({ handed: false });
+    expect(e.times("Second")).toBe(0);
+    await settled();
+    e.at.next = (program) => (e.resumed.at(-1) ? program.ends(GONE) : program.starts());
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.times("Second")).toBe(1));
+    expect(e.turns()[1]).toMatchObject({ status: "running", handed: true });
+  },
+);
+
+it("#8789: a message already given to a Claude Code that then says its conversation is gone waits for that one's end, and goes once to the next", async () => {
+  const e = await startsWithVersionOpen();
+  e.program.starts();
+  await vi.waitFor(() => expect(e.program.got).toHaveLength(1));
+  e.program.says(SAYS_GONE);
+  await settled();
+  expect(e.programs).toHaveLength(2);
+  e.program.ends();
+  await vi.waitFor(() => expect(e.programs[2]?.got).toHaveLength(1));
+  expect(e.programs[2]!.uuids).toEqual(e.program.uuids);
+  expect(e.programs[2]!.got[0]).toContain("First");
+  expect(e.turns()[1]).toMatchObject({ status: "running", handed: true });
+  expect(e.programs).toHaveLength(3);
+});
 
 it("#8789: a second start that answers and ends at once isn't given the message either, when the first one did the same", async () => {
   const e = await startsWithVersionOpen();
