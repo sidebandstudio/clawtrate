@@ -150,6 +150,7 @@ import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import {
   NOT_AS_IT_RAN,
+  NOT_SAVED_LINE,
   personCanSendAgain,
   runsWithoutModel,
   saysNo,
@@ -160,7 +161,7 @@ import {
   subscriptionLeft,
   whyNotRunnable,
 } from "./commands.ts";
-import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
+import { accountsLeftOut, missesAccounts, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import {
@@ -186,6 +187,7 @@ import {
   CANT_WORK,
   noteBlockedFile,
   ONLY_ANSWERS_HERE,
+  notOpenedLine,
   WORK_OFF,
 } from "../chat/work.ts";
 import type { Live } from "./live.ts";
@@ -223,10 +225,6 @@ export const WRITE_AGAIN_MS = 1000;
 export const SAVED_AT_ONCE = 50;
 /** What waits for the record to take it, of all runs together, is at most this long, in bytes. */
 export const UNSAVED_MAX_BYTES = 16 * 1024 * 1024;
-/** Said of a run that had more to save than that: it is ended, or its last words are lost. */
-export const NOT_SAVED_LINE =
-  "The rest of this run couldn't be saved, so it's missing here. " +
-  "Check what the bot did before you send it again.";
 /** A handoff is already committed. Give the program this long to identify its completed call. */
 const HANDOFF_RECEIPT_MS = 2000;
 /** How a program names a tool of the engine's own server, before the tool's own name. */
@@ -469,14 +467,17 @@ export interface BotSetup {
   /** Checked where the session opens. A change here opens a new session there (`keyOf`). */
   readonly remoteReferences?: readonly GivenReference[];
   /**
-   * On Codex, the bot's `AGENTS.md` where its program loads it itself, not in that text: it does
-   * so only as a conversation begins, so the engine reads it too, to tell one of a change.
+   * The bot's `AGENTS.md` where its program loads it itself, not in that text. It does so only as it
+   * starts, or on Codex as a conversation begins, so the engine reads it too: a change here opens a
+   * new session (`keyOf`), and one on Codex is told of it.
    */
   readonly loadedInstructions?: string;
   /** The parts of its own text not known now (`givenText`): a file there could not be read. */
   readonly unread?: readonly string[];
   /** The engine's rules, which follow it. */
   readonly rules?: string;
+  /** Its settings file can't be opened now, so this run gets no accounts (`bots/folder-held.ts`). */
+  readonly withoutAccounts?: true;
   /** Values no event may show. */
   readonly secrets?: readonly string[];
 }
@@ -2632,6 +2633,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       : files.give(turn.taskId, ids);
   };
 
+  /** Where the bot reads a file a person sent earlier in the task, for a new conversation there. */
+  const pathOf = (taskId: string) => (fileId: string) => {
+    try {
+      return files?.give(taskId, [fileId])[0]?.path;
+    } catch {
+      return undefined;
+    }
+  };
+
   /**
    * The files the message carries, put on the machine the turn runs on (`MachineHub.carry`) before
    * anything of the message is given there. Undefined when that ended with the turn, or a Stop.
@@ -3698,6 +3708,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           readTask: granted !== undefined,
           elsewhere,
           asks: opensAsking(bot) === true,
+          ...(machine === undefined && { pathOf: pathOf(task.id) }),
         });
     const { noLine, anew } = record.view((state) => state.lineFor(task.id, messageId));
     const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
@@ -4064,8 +4075,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const before = record.view((state) => settingsOf(state, task.id, botId, turn.id));
       bot = await resolveBot(botId, task.id, sent);
       if (bot === undefined) {
-        const missing = record.view((state) => missingFolderLine(state.bot(botId)));
-        const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
+        const row = record.view((state) => state.bot(botId));
+        const line =
+          missingFolderLine(row) ??
+          resolveBot.missing?.(botId) ??
+          (row?.status === "ready" ? notOpenedLine(row.name) : "This bot no longer exists.");
         return finish(turn, "failed", { kind: "other" }, line);
       }
       const resolved = bot;
@@ -4108,6 +4122,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return finish(turn, "failed", { kind: "other" }, settingsChangedLine(canSendAgain(turn)));
       }
     }
+    // Nobody can tell now whether its folder is still its own (`bots/folder-held.ts`): a message from
+    // Slack or Discord isn't run, and any other gets no accounts.
+    const { withoutAccounts } = bot;
+    if (withoutAccounts && message.via !== undefined)
+      return finish(turn, "failed", { kind: "other" }, notOpenedLine(botName(task.botId)));
     // Sent again as a run that ended signed out: on that run's subscription and computer, or not at
     // all. Another computer's default goes by the same name as the one here.
     const now = record.view((state) => state.bot(task.botId));
@@ -4236,6 +4255,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       subscriptionId: subscription,
       ...(choice.model === undefined ? {} : { model: choice.model }),
       folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
+      ...(withoutAccounts && { folderHeld: true }),
     };
     // Hold the turn to these settings again after waiting for skills or resuming on a restart.
     const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId, turn.id));
@@ -4259,6 +4279,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       (each) => record.view((state) => state.task(each.taskId)?.botId) === task.botId,
     );
     active.set(turn.taskId, turn);
+    // Once a chat while it lasts, and only when these words could have used an account.
+    const heldSince = record.view((state) =>
+      withoutAccounts && missesAccounts(state, task.botId, turn.id)
+        ? state.folderHeld(task.botId)
+        : undefined,
+    );
+    if (heldSince !== undefined)
+      commitAs(task.id, `folder-held:${task.id}:${heldSince}`, "turn.notice", {
+        taskId: task.id,
+        accountsOff: true,
+      });
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     turn.age = turnAge(clock, turn.startedAt);
@@ -4523,6 +4554,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               elsewhere,
               asks,
               without: new Set(replies),
+              ...(held.machine === undefined && { pathOf: pathOf(task.id) }),
             })
           : held.history;
       const owing = history !== undefined && held.resumedOwing;

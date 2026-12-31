@@ -1094,6 +1094,7 @@ function keepRecovery(db: DatabaseSync, turnId: string, given: unknown): void {
  */
 function beginAttempt(db: DatabaseSync, event: StoredEvent): void {
   const turnId = value(event, "turnId");
+  if (event.payload.folderHeld === true) writeMeta(db, FOLDER_HELD_TURN + turnId, 1);
   const on = [
     typeof event.payload.subscriptionId === "string" ? event.payload.subscriptionId : null,
     typeof event.payload.model === "string" ? event.payload.model : null,
@@ -1232,6 +1233,13 @@ export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
   db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
 };
+/**
+ * Kept of a turn an attempt of which began while its bot's settings file couldn't be opened
+ * (`bots/folder-held.ts`): no attempt or call of it, however late, gets the bot's accounts.
+ */
+const FOLDER_HELD_TURN = "folder-held-turn:";
+export const beganHeld = (db: DatabaseSync, turnId: string): boolean =>
+  readMeta(db, FOLDER_HELD_TURN + turnId) !== undefined;
 /** When the message of a turn a limit stopped went again, where that was late (`TurnRetry.triedAt`). */
 const TRIED_TURN = "tried-turn:";
 export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void =>
@@ -1313,7 +1321,7 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN])
+  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN, FOLDER_HELD_TURN])
     drop.run(kept, taskId);
 };
 

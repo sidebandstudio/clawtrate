@@ -9,6 +9,7 @@ import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
 import { MAC_ACCESS_PROJECTORS } from "./bots/mac-access.ts";
 import { DELETED_PROJECTORS, deletedView } from "./bots/deleted.ts";
+import { folderHeld } from "./bots/folder-held.ts";
 import { MAC_LEVEL_PROJECTORS } from "./bots/mac-level.ts";
 import { OWN_SETTING_PROJECTORS } from "./bots/own-settings.ts";
 import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
@@ -65,6 +66,7 @@ import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
   heldRun,
+  beganHeld,
   heldTo,
   beganOn,
   sendsFor,
@@ -568,8 +570,10 @@ const WHOSE = whose();
 const SQL_HEARD_SERVICE = `SELECT 1 FROM meta WHERE key = '${HEARD_SERVICE}'`;
 const SQL_VIA = "SELECT via FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // Whose real work a message started, and whether it still may be: its link still has it on under the
-// number the message came under, and is still a private place of a person who may have one.
-const SQL_WORK_OF = `SELECT messages.via, messages.person_id, EXISTS (
+// number the message came under, and is still a private place of a person who may have one. None may
+// while the bot's settings file can't be opened (`bots/folder-held.ts`).
+const SQL_WORK_OF = `SELECT messages.via, messages.person_id,
+             (SELECT bot_id FROM tasks WHERE tasks.id = messages.task_id) AS bot_id, EXISTS (
              SELECT 1 FROM chat_events AS e JOIN chat_links AS l ON l.id = e.link_id
                JOIN tasks ON tasks.id = messages.task_id
              WHERE e.message_id = messages.id AND l.work = messages.work AND l.work % 2 = 1
@@ -996,8 +1000,9 @@ export function stateView(
     workOf(messageId) {
       const row = stmt(db, SQL_WORK_OF).get(messageId);
       if (row === undefined) return undefined;
-      const { via, person_id: person, holds } = row;
-      return { service: via as ChatService, person: String(person), holds: holds === 1 };
+      const { via, person_id: person, bot_id: botId } = row;
+      const holds = row.holds === 1 && folderHeld(db, String(botId)) === undefined;
+      return { service: via as ChatService, person: String(person), holds };
     },
     outside(taskId) {
       const row = stmt(db, "SELECT outside FROM tasks WHERE id = ?").get(taskId);
@@ -1079,6 +1084,7 @@ export function stateView(
       stmt(db, SQL_DECIDED_BY)
         .all(JSON.stringify(turnIds))
         .map((row) => (row.answered_by == null ? null : String(row.answered_by))),
+    folderHeld: (botId) => folderHeld(db, botId),
     usesOwnersAccounts: (botId) => stmt(db, SQL_USES_OWNERS).get(botId) !== undefined,
     linkReach(botId, taskId, linkedId) {
       const links = stmt(db, SQL_LINK_REACH)
@@ -1132,7 +1138,8 @@ export function stateView(
         const request = turns.request(turnId, id);
         if (request?.status !== "open") return [];
         const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
-        return use === "allow" ? [] : [request];
+        // One whose bot's settings file can't be opened keeps its access: a yes meanwhile saves nothing.
+        return use === "allow" || use === "held" ? [] : [request];
       }),
     unansweredMail: () =>
       db
@@ -1152,6 +1159,7 @@ export function stateView(
         .map((row) => String(row.task_id)),
     ...retryView(db),
     heldTo: (turnId) => heldTo(db, turnId),
+    beganHeld: (turnId) => beganHeld(db, turnId),
     sentFor: (turnId) => sentFor(db, turnId),
     sendsFor: (taskId, botId) => sendsFor(db, taskId, botId),
     steerSentFor: (messageId) => steerSentFor(db, messageId),

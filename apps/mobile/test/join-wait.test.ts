@@ -2,7 +2,7 @@
 // already connected, and a phone already connected says yes or no. Against the real engine server in
 // this process, its switch on in this test's record alone, reached over sockets as the phone does.
 import { randomUUID } from "node:crypto";
-import { AttachmentStore, type BridgeCommand, type JoinWait } from "@clawtrate/core";
+import { AttachmentStore, createStore, type BridgeCommand, type JoinWait } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -20,6 +20,7 @@ import { engineCodes, type EngineJoin, type SetupCodes } from "../src/engine-joi
 import { parseEngineLink } from "../src/engine-link.ts";
 import { askJoins } from "../src/join-requests.ts";
 import { codeProblemWords, JOIN_WORDS } from "../src/presentation/connect-words.ts";
+import type { Runtime } from "../src/runtime.ts";
 
 type Button = { text: string; style?: string; onPress: () => void };
 const alerts = vi.hoisted(
@@ -418,5 +419,44 @@ describe("#4647: a phone already connected lets a new device in", () => {
     expect(again).toMatchObject({ title: "Let a new device in?", buttons: ["No", "Let it in"] });
     again.press(JOIN_WORDS.letIn);
     expect(await join.outcome).toBe("paired");
+  });
+
+  it("#4280: with a Mac's two engines paired, the question says which one a new device asked, and each answer goes to that one", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const sent: { withApp: boolean; command: BridgeCommand }[] = [];
+    const engine = (withApp: boolean) => ({
+      machines,
+      client: {
+        state: {
+          connection: { computer: "Studio" },
+          joining: { letIn: true, requests: [{ id: randomUUID(), name: "Phone", askedAt: 0 }] },
+        },
+        store: { subscribe: () => () => {} },
+      },
+      send: async (command: BridgeCommand) => {
+        sent.push({ withApp, command });
+        return { kind: "answered" };
+      },
+      redact: (text: string) => text,
+      engineSession: { computer: "Studio", named: true, withApp },
+    });
+    const both = [false, true].map(engine) as unknown as Runtime[];
+    machines.set(both);
+    const count = alerts.length;
+    onTestFinished(askJoins(both, "dark"));
+    const answers = [
+      ["Studio", JOIN_WORDS.no],
+      ["Studio (while Clawtrate is open)", JOIN_WORDS.letIn],
+    ] as const;
+    for (const [at, [where, answer]] of answers.entries()) {
+      const { message, press } = await nextAlert(count + at + 1);
+      expect(message).toBe(JOIN_WORDS.asked("Phone", where, clockTime(0)));
+      press(answer);
+    }
+    const [background, own] = both.map(({ client }) => client.state.joining!.requests[0]!.id);
+    expect(sent).toEqual([
+      { withApp: false, command: { type: "answerJoin", requestId: background, yes: false } },
+      { withApp: true, command: { type: "answerJoin", requestId: own, yes: true } },
+    ]);
   });
 });

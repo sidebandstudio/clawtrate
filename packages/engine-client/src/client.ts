@@ -562,6 +562,8 @@ export interface EngineClient extends HostClient {
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
   readonly lan: Welcome["lan"];
+  /** Whether that welcome said that the engine runs only while Clawtrate is open on its computer. */
+  readonly withApp: boolean;
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -2115,6 +2117,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     get lan() {
       return ready ? said?.lan : undefined;
+    },
+    get withApp() {
+      return ready && said?.computer?.withApp === true;
     },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
