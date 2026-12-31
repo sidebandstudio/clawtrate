@@ -248,6 +248,7 @@ import {
   chatStop,
   composerView,
   elsewhere,
+  fieldMaxHeight,
   refusalWords,
   sendWait,
   waitWords,
@@ -1439,6 +1440,12 @@ export function Chat({
   // What the keyboard and the composer riding on it cover of the chat above the composer.
   const keyboardInset = Math.max(0, keyboardHeight - footGap);
   const [footHeight, setFootHeight] = useState(0);
+  const [fixedParts, setFixedParts] = useState<Readonly<Record<string, number>>>({});
+  const fixPart = useCallback(
+    (part: string, height: number) =>
+      setFixedParts((all) => (all[part] === height ? all : { ...all, [part]: height })),
+    [],
+  );
   const underfoot = hasComposer ? footHeight + footGap : 0;
   // Leave a reading area beside the keyboard, even with a multi-line draft at AX5.
   const tightChat =
@@ -3348,15 +3355,26 @@ export function Chat({
   );
   const reply = chatReplyIdentity(rows, transcript);
   const faceEnding = chatFaceEnding(transcript?.runs);
-  const settledLine = gone && (
-    <SettledChat
-      gone={gone}
-      connection={state.connection}
-      opened={opened}
-      canReopen={writes && may.writes && !task.cantChange}
-      heard={!obscured}
-    />
-  );
+  // Never taller than what the header and the keyboard leave, less a line of the chat to read and
+  // to drag: what stands over the message box scrolls instead. Where even that is too little, the
+  // chat's line goes before the box, Send or a button (`fixedParts`).
+  const footRoom = Math.max(0, viewHeight + footHeight - keyboardInset - readingTop);
+  const footFixed = Object.values(fixedParts).reduce((sum, height) => sum + height, 0);
+  const chatLine = Math.max(TOUCH.taskRow, fieldMaxHeight(fontScale, windowHeight, 1));
+  const footMost = actions.inlineQuote
+    ? footRoom
+    : Math.max(footRoom - chatLine, Math.min(footRoom, footFixed));
+  const settledLine = (asked: boolean) =>
+    gone && (
+      <SettledChat
+        gone={gone}
+        connection={state.connection}
+        opened={opened}
+        canReopen={writes && may.writes && !task.cantChange}
+        heard={!obscured}
+        asked={asked}
+      />
+    );
   const statusStrip = (compact = false) => (
     <View style={{ paddingHorizontal: S["space-3"] }}>
       <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} compact={compact} />
@@ -3772,15 +3790,7 @@ export function Chat({
       <KeyboardStickyView
         offset={{ opened: footGap }}
         onLayout={({ nativeEvent }) => setFootHeight(nativeEvent.layout.height)}
-        // Never taller than what the header and the keyboard leave: what stands over the message
-        // box scrolls instead, so the box and Send stay in reach.
-        style={{
-          flexShrink: 1,
-          ...(viewHeight > 0 &&
-            footHeight > 0 && {
-              maxHeight: Math.max(0, viewHeight + footHeight - keyboardInset - readingTop),
-            }),
-        }}
+        style={{ flexShrink: 1, ...(viewHeight > 0 && footHeight > 0 && { maxHeight: footMost }) }}
       >
         {/* The chat fades under the message box, down to the keyboard or the screen's foot. */}
         {hasComposer && (
@@ -3812,16 +3822,17 @@ export function Chat({
           </Txt>
         )}
         {hasComposer && actions.inlineQuote && <ClockRow>{actions.inlineQuote}</ClockRow>}
-        {(!hasComposer || actions.inlineQuote) && settledLine}
+        {(!hasComposer || actions.inlineQuote) && settledLine(false)}
         {hasComposer && (
           <View style={actions.inlineQuote ? { display: "none" } : { flexShrink: 1 }}>
             <Composer
-              over={
+              over={(asked) => (
                 <>
-                  {!actions.inlineQuote && settledLine}
+                  {!actions.inlineQuote && settledLine(asked)}
                   <NeedsSubscriptionLine bot={bot} state={state} />
                 </>
-              }
+              )}
+              onFixed={fixPart}
               team={
                 team && task.teamChat
                   ? { chat: task.teamChat, info: team, bots: state.bots }

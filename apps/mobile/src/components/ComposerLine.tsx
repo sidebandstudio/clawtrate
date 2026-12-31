@@ -1,7 +1,11 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { ScrollView, useWindowDimensions, View } from "react-native";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { Txt } from "./ui.tsx";
+
+export const noPart = () => {};
+/** Told how tall each part under the chat is that can't scroll: the chat leaves it its room. */
+export const FixedParts = createContext<(part: string, height: number) => void>(noPart);
 
 /**
  * A line over the message box, with its button: beside it, or under it at the largest text sizes.
@@ -18,9 +22,12 @@ export function ComposerLine({
 }) {
   const { c } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
+  const fixed = useContext(FixedParts);
+  useEffect(() => () => fixed(testID, 0), [fixed, testID]);
   return (
     <View
       testID={testID}
+      onLayout={stack ? undefined : ({ nativeEvent }) => fixed(testID, nativeEvent.layout.height)}
       style={{
         flexShrink: stack ? 1 : 0,
         flexDirection: stack ? "column" : "row",
@@ -42,7 +49,17 @@ export function ComposerLine({
           {words}
         </Txt>
       </ScrollView>
-      {children}
+      {children && (
+        <View
+          onLayout={
+            stack
+              ? ({ nativeEvent }) => fixed(testID, nativeEvent.layout.height + 3 * S["space-2"])
+              : undefined
+          }
+        >
+          {children}
+        </View>
+      )}
     </View>
   );
 }

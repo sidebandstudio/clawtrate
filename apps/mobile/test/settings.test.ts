@@ -4841,6 +4841,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
     press(renderer, "providers-open");
     for (const agent of agents) press(renderer, `providers-sign-in-start-${agent}`);
+    await act(async () => native.alert.mock.lastCall![2][1]!.onPress!());
     const answer = {
       result: "started",
       way: "device",
@@ -5171,6 +5172,50 @@ describe("Providers in iPhone Settings on the engine", () => {
       expect.objectContaining({ type: "signInAgent", agent: "claude" }),
     ]);
     expect(drawnIds(renderer)).not.toContain(code);
+    act(() => renderer.unmount());
+  });
+
+  it("#8745: starting another sign-in asks while the first one's page is still on its way, and not once it was cancelled", async () => {
+    const page = Promise.withResolvers<unknown>();
+    const stopped = Promise.withResolvers<void>();
+    const send = vi.fn((command: BridgeCommand): Promise<unknown> => {
+      if (command.type === "signInAgent" && command.agent === "codex") return page.promise;
+      if (command.type === "stopAgentSignIn") return stopped.promise;
+      return new Promise(() => {});
+    });
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...signedOutHere,
+        engineAgents: signedOutHere.engineAgents.map((row) =>
+          row.agent === "codex" ? { ...row, signsInBy: "device" } : row,
+        ) as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-start-codex");
+    press(renderer, "providers-sign-in-start-claude:work");
+    expect(native.alert).toHaveBeenCalledOnce();
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain("stopAgentSignIn");
+    await act(async () =>
+      page.resolve({
+        ...{ result: "started", id: "s-1", url: "https://sign-in.example.invalid/start" },
+        ...{ expiresAt: Date.now() + 600_000, way: "device", code: "CODE-1357" },
+      }),
+    );
+    expect(drawnIds(renderer)).toContain("providers-sign-in-code-codex");
+
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-cancel-codex");
+    press(renderer, "providers-sign-in-start-claude:work");
+    expect(native.alert).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
 

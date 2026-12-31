@@ -214,13 +214,54 @@ it("#8743: at the largest text sizes Reopen stands under its line, and what is o
       if (typeof at.type === "string") expect(styleOf(at).flexShrink).toBe(1);
     const box = one(renderer, "composer");
     expect(styleOf(box).flexShrink ?? 0).toBe(0);
-    const list = renderer.root.findAll(
-      (node) => typeof node.type === "string" && node.props.testID === "transcript",
-    )[0]!;
-    await act(async () => list.props.onLayout({ nativeEvent: { layout: { height: 500 } } }));
-    await act(async () => foot.props.onLayout({ nativeEvent: { layout: { height: 300 } } }));
-    expect(styleOf(foot).maxHeight).toBeLessThanOrEqual(800);
+    expect(styleOf(foot).maxHeight).toBeUndefined();
   }
+});
+
+it("#8743: what is over the message box leaves a line of the chat to read, but never at the cost of the box, Send or Reopen", async () => {
+  for (const fontScale of [1, 3.12]) {
+    native.fontScale = fontScale;
+    const { renderer, settle } = await opened();
+    await type(renderer, WORDS);
+    await settle();
+    await wait(() => all(renderer, "settled-reopen").length === 1);
+    const laid = (node: ReactTestInstance, height: number) =>
+      act(async () => node.props.onLayout({ nativeEvent: { layout: { height } } }));
+    const list = all(renderer, "transcript")[0]!;
+    const foot = renderer.root.find((node) => (node.type as unknown) === "KeyboardStickyView");
+    const most = () => styleOf(foot).maxHeight as number;
+    const line = one(renderer, "settled-elsewhere");
+    let button = one(renderer, "settled-reopen");
+    while (!button.props.onLayout) button = button.parent!;
+    // Beside the words the whole line stands; under them only the button does, and its padding.
+    const fixed = 60 + 8 + (fontScale === 1 ? 50 : 50 + 24);
+    await laid(one(renderer, "composer"), 60);
+    await laid(fontScale === 1 ? line : button, 50);
+    await laid(list, 500);
+    await laid(foot, 100);
+    const room = most() + Math.max(44, 24 * fontScale);
+    expect(room).toBeLessThanOrEqual(600);
+    // The keyboard and a large text leave less: the chat's line goes first, never the box.
+    await laid(list, 500 - (room - fixed) + 10);
+    expect(most()).toBeCloseTo(fixed);
+    await laid(list, 500 - (room - fixed) - 10);
+    expect(most()).toBeCloseTo(fixed - 10);
+  }
+});
+
+it("#8744: Send says at once why it waits in a chat that just left the list", async () => {
+  const { renderer, runtime, settle, away } = await opened();
+  const { send } = runtime;
+  runtime.send = ((command) =>
+    command.type === "listArchived" ? new Promise(() => {}) : send(command)) as typeof send;
+  await type(renderer, WORDS);
+  await settle();
+  await away();
+  expect(all(renderer, "settled-elsewhere")).toHaveLength(0);
+  await press(one(renderer, "send"));
+  const why = "This chat isn’t in the list any more. Sending waits until it’s clear why.";
+  expect(textOf(renderer.root).split(why)).toHaveLength(2);
+  expect(native.announced.filter((words) => words === why)).toHaveLength(1);
 });
 
 it("#8744: Send in a chat whose fate isn't known, or that was settled, says why it waits once", async () => {

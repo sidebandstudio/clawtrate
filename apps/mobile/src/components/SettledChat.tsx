@@ -22,6 +22,7 @@ export function SettledChat({
   opened,
   canReopen,
   heard,
+  asked = false,
 }: {
   gone: GoneChat;
   connection: ConnectionState;
@@ -29,6 +30,8 @@ export function SettledChat({
   canReopen: boolean;
   /** The chat is in front: the line is read out as it comes. */
   heard: boolean;
+  /** Send was pressed: what it waits for is said at once. */
+  asked?: boolean;
 }) {
   const { send, redact } = useRuntime();
   const [busy, setBusy] = useState(false);
@@ -48,7 +51,7 @@ export function SettledChat({
     (settled && failed) ||
       (!settled ? W.unknown : canReopen ? `${W.settled} ${W.waits}` : W.settled),
   );
-  const shown = settled || late;
+  const shown = settled || late || (waits && asked);
   const said = useRef<string | null>(null);
   useEffect(() => {
     if (!shown || !heard || said.current === line) return;

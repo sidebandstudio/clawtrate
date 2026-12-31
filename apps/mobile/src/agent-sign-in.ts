@@ -41,6 +41,8 @@ export type Doing =
       words: string | null;
       ref?: string;
       stopped?: string | null;
+      /** Cancelled, until the engine has stopped it. */
+      stopping?: true;
     }
   | ({ key: string; step: "device"; url: string; code: string; expiresAt: number } & Mark)
   | ({ key: string; step: "paste"; url: string; expiresAt: number; sent: boolean } & Mark);
@@ -252,12 +254,14 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   };
   /**
    * Signs in subscription `key`, once the person has said how where the engine asks them to. This
-   * screen holds one page or code at a time, so starting another asks first.
+   * screen holds one page or code at a time, on its way or shown, so starting another asks first.
    */
   const start = (key: string) => {
     const going = held.current;
     if (left.current || !current() || (going?.key === key && going.step !== "said")) return;
-    if (going === null || !("expiresAt" in going)) return choose(key);
+    const signsIn =
+      going !== null && ("expiresAt" in going || (going.words === null && !going.stopping));
+    if (!signsIn) return choose(key);
     const { agent } = signInOf(going.key);
     Alert.alert(
       W.stopSigningIn(ENGINE_AGENT_NAMES[agent] ?? agent),
@@ -293,7 +297,7 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const cancel = (key: string) => {
     if (left.current || !current() || held.current?.step !== "device") return;
     const ref = held.current.ref;
-    const stopping: Doing = { key, step: "busy", words: null };
+    const stopping: Doing = { key, step: "busy", words: null, stopping: true };
     held.current = stopping;
     setDoing(stopping);
     void stop(key, ref).then(() => setDoing((now) => (now === stopping ? null : now)));

@@ -353,6 +353,8 @@ export function useHostedTaskActions({
   const [renames, setRenames] = useState<Renaming[]>([]);
   const ownOnItsWay = (key: string) =>
     renames.some((each) => each.key === key && each.status === "sending");
+  /** The last rename sent of each task: a refusal of one it replaced is over. */
+  const lastRename = useRef(new Map<string, Renaming>());
   const { sheets, names } = renameSheets(client);
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
@@ -1176,6 +1178,7 @@ export function useHostedTaskActions({
             status: "sending",
           };
           setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
+          lastRename.current.set(task.key, attempt);
           // The name typed is kept (`names`), and Try again opens the sheet with it.
           const again = () => {
             setNotice(null);
@@ -1191,6 +1194,7 @@ export function useHostedTaskActions({
                 stamp: at,
               });
             } catch (failure) {
+              if (lastRename.current.get(task.key) !== attempt) return;
               // Refused: the old name comes back, and the gateway's words say why.
               if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
               throw failure;
