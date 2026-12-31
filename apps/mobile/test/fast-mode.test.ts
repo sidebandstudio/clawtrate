@@ -207,7 +207,7 @@ it("F-045: shows the source read from the gateway and restores the value after a
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-async function botView(admin: boolean, supportsFast = true) {
+async function botView(admin: boolean, supportsFast = true, onModel?: () => void) {
   const store = stateFor(off, admin);
   const send = vi.fn<(_command: BridgeCommand) => Promise<void>>();
   const readProfileSettings = vi.fn();
@@ -227,6 +227,7 @@ async function botView(admin: boolean, supportsFast = true) {
       setting: { fast: null, gatewayFast: true },
       refused,
       onRefused: () => setRefused(true),
+      onModel,
     });
   }
   await render(createElement(Profile));
@@ -293,4 +294,16 @@ it("#2264: a press that raced a change to a model with no fast mode says so in t
   expect(modifierOf(host("bot-fast-mode-refused").props, "accessibilityLabel")).toBe(
     "Garden Large: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
   );
+});
+
+it("#8489: with a model menu on the phone, the refusal leads there", async () => {
+  const onModel = vi.fn();
+  const { send } = await botView(true, true, onModel);
+  send.mockRejectedValueOnce(new Error(NO_FAST_MODE));
+  await act(async () => host("bot-fast-mode").props.onIsOnChange(true));
+  expect(modifierOf(host("bot-fast-mode-refused").props, "accessibilityLabel")).toBe(
+    "Garden Large: no fast mode. To use fast mode, choose a model that offers it.",
+  );
+  await act(async () => host("bot-fast-mode-model").props.onPress({ nativeEvent: {} }));
+  expect(onModel).toHaveBeenCalledOnce();
 });

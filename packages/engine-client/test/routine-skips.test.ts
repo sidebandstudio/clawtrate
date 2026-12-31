@@ -121,6 +121,25 @@ describe("#3537: why a run was skipped", () => {
     expect(routineOf({ ...checkIn, notRun: "week-limit" } as never).notRun).toBe("week-limit");
   });
 
+  it("#8503: a failed routine keeps the subscription that needs sign-in, never a model or plugin refusal", () => {
+    const turn = {
+      state: "failed" as const,
+      failureKind: "auth-required",
+      signIn: "opencode",
+      failureMessage: "OpenCode isn't signed in.",
+    };
+    expect(runOf({ ...run, turn }).signIn).toBe("opencode");
+    expect(
+      runOf({ ...run, turn: { ...turn, failureKind: "not-signed-in", signIn: "work" } }).signIn,
+    ).toBe("work");
+    expect(
+      runOf({ ...run, turn: { ...turn, failureMessage: "A plugin is unavailable." } }).signIn,
+    ).toBeUndefined();
+    expect(runOf({ ...run, turn: { ...turn, state: "done" } }).signIn).toBeUndefined();
+    const { signIn: _absent, ...old } = turn;
+    expect(runOf({ ...run, turn: old }).signIn).toBeUndefined();
+  });
+
   it("#2532: a routine's run whose computer disconnected is told from one that failed", () => {
     const failureMessage = "Spare laptop disconnected. We couldn't confirm how this run ended.";
     const turn = { state: "failed", failureKind: "machine-away", failureMessage } as never;

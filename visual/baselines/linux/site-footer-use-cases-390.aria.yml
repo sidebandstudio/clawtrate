@@ -13,6 +13,8 @@
       - /url: ../download/mac/#terminal
     - link "Integrations":
       - /url: ../integrations/
+    - link "Marketplace":
+      - /url: ../marketplace/
     - link "Use cases":
       - /url: ../use-cases/
     - link "Pricing":

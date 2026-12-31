@@ -254,11 +254,14 @@ describe("an archive file that can't be trusted", () => {
     db.close();
     const { chat, texts } = await readChat(dir);
     expect(texts).toEqual(["line 1", "still here", "and here"]);
-    expect(chat.skipped).toContainEqual({
-      what: "message",
-      where: `${join(dir, DB)} (${KEY}) #2`,
-      why: "could not be read",
-    });
+    expect(chat.skipped).toEqual([
+      {
+        what: "message",
+        where: `${join(dir, DB)} (${KEY}) #2`,
+        why: "could not be read",
+        left: "unreadableEvents",
+      },
+    ]);
   });
 
   it("counts as missing only what it did not return, and no message off the path", async () => {

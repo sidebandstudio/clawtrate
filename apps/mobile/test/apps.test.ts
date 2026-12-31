@@ -10,43 +10,64 @@ import {
   type Bot,
   type BridgeCommand,
   type ClawtrateState,
+  type PageValues,
 } from "@clawtrate/core";
-import { createElement, type ReactElement } from "react";
+import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
+import { createElement, type ComponentType, type ReactElement } from "react";
 import { Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  bot as makeBot,
+  engine,
+  peer,
+  stamp,
+  until as reached,
+} from "../../../packages/engine-client/test/engine.ts";
 import { listDay } from "../../../packages/ui/src/format.ts";
-import type { AppActions } from "../src/app-actions.ts";
+import { useAppActions, type AppActions } from "../src/app-actions.ts";
 import { APP_SYMBOLS, appLine, APPS_WORDS as W, keptApps } from "../src/presentation/apps.ts";
 import { AppCard } from "../src/components/AppCard.tsx";
 import { OpenAppContext } from "../src/file-links.ts";
 import { createOpenApps } from "../src/open-apps.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { said, transcript } from "./fixtures/run-model.ts";
-import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
+import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { AppHistory } from "../src/screens/AppHistory.tsx";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
+import { NavBarScreen } from "../src/components/NavBar.tsx";
 import { AppPages } from "../src/components/AppPages.tsx";
 import { AppPage } from "../src/screens/AppPage.tsx";
 import { Apps } from "../src/screens/Apps.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
+const text = vi.hoisted(() => ({ scale: 1 }));
+// Making an app looks at its page in this machine's browser, which a busy machine starts slowly.
+vi.mock("../../../packages/engine/src/tools/app-check.ts", () => ({
+  checkApp: async () => ({ problems: [] }),
+}));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Platform: { OS: "ios" },
+  StyleSheet: {
+    ...(await import("./swipe-back-native.ts")).swipeBackNative().StyleSheet,
+    create: (styles: object) => styles,
+  },
+  codegenNativeComponent: (name: string) => name,
   View: "View",
   Text: "Text",
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Modal: "Modal",
-  Alert: { alert: vi.fn() },
+  Alert: { alert: vi.fn(), prompt: vi.fn() },
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
   },
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
-  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+  useWindowDimensions: () => ({ fontScale: text.scale, width: 390, height: 844 }),
 }));
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
@@ -66,6 +87,9 @@ vi.mock("../src/runtime.ts", () => {
     send: (command: BridgeCommand) => send(command),
     client: { store: { get: () => latest } },
     redact: (text: string) => text,
+    get openApps() {
+      return openApps;
+    },
     engine: true,
   };
   return { useRuntime: () => runtime, useClawtrateState: () => latest };
@@ -115,6 +139,7 @@ const withApps = (
 let latest: ClawtrateState;
 let view: ReactTestRenderer;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
+let openApps: Runtime["openApps"];
 const actions = {
   pin: vi.fn(),
   rename: vi.fn(),
@@ -164,6 +189,49 @@ describe("the list of apps", () => {
         ...more,
       }),
     );
+
+  it("#8327: a delayed Rename keeps the icon and colour saved on another device", async () => {
+    const input = { name: "Lifts", icon: "dumbbell", tint: "green", html: "<p>Lifts</p>" };
+    const { address } = await engine([
+      [
+        { type: "tool", id: "make", tool: "make_app", input },
+        { type: "say", pieces: ["Done."] },
+      ],
+    ]);
+    const other = await peer(address);
+    const botId = await makeBot(other);
+    await other.apply({ type: "createTask", botId, text: "Lifts", label: null });
+    const phone = await peer(address);
+    const shown = await reached(phone.client, ({ apps }) => apps?.[0]);
+    let menu!: AppActions;
+    function Menu() {
+      menu = useAppActions(() => {});
+      return null;
+    }
+    await draw(phone.client.state, createElement(Menu));
+    menu.rename(shown);
+    const buttons = vi.mocked(Alert.prompt).mock.calls[0]![2];
+    if (!Array.isArray(buttons)) throw new Error("Expected the Rename buttons");
+    send.mockImplementationOnce((command) => phone.apply(command));
+    const command = phone.client.command;
+    phone.client.command = async (...args) => {
+      await other.apply({
+        type: "renameApp",
+        appId: shown.id,
+        icon: "flame",
+        tint: "pink",
+        stamp: stamp(other.client),
+      });
+      return command(...args);
+    };
+    buttons.find((button) => button.text === W.save)!.onPress!("Training");
+    await send.mock.results[0]!.value;
+    expect(phone.client.state.apps?.[0]).toMatchObject({
+      name: "Training",
+      icon: "flame",
+      tint: "pink",
+    });
+  });
 
   it("#7033: Recently deleted opens even when no apps remain", async () => {
     const onDeleted = vi.fn();
@@ -260,6 +328,64 @@ describe("an app's page", () => {
       .findAll(ofType("ChatMenuButton"))
       .flatMap((button) => button.props.menu.rows.map((row: { title: string }) => row.title));
 
+  it("#8301: Pin in an open app menu cannot unpin the app after it changes", async () => {
+    await page(withApps([app("Sets")]));
+    const button = () => view.root.find(ofType("ChatMenuButton"));
+    const { offer, rows } = button().props.menu;
+    const state = withApps([app("Sets", { pinnedAt: 1 })]);
+    await act(async () =>
+      view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen(state))),
+    );
+    expect(menu()[0]).toBe(W.unpin);
+    button().props.onChoose({ nativeEvent: { offer, id: rows[0].id } });
+    expect(actions.pin).not.toHaveBeenCalled();
+    button().props.onChoose({ nativeEvent: { offer, id: button().props.menu.rows[0].id } });
+    expect(actions.pin).toHaveBeenCalledExactlyOnceWith(state.apps![0]);
+  });
+
+  it("#8301: the native header cannot turn a Pin press by position into Unpin", async () => {
+    const { ScreenStackHeaderConfig } = await vi.importActual<{
+      ScreenStackHeaderConfig: ComponentType<{ headerRightBarButtonItems: unknown[] }>;
+    }>("react-native-screens/src/components/ScreenStackHeaderConfig.tsx");
+    const setOptions = vi.fn<(options: NativeStackNavigationOptions) => void>();
+    const bar = { setOptions, holdBack: vi.fn() };
+    let header: ReactTestRenderer;
+    onTestFinished(async () => {
+      await act(async () => header?.unmount());
+    });
+    const show = async (pinnedAt: number | null) => {
+      latest = withApps([app("Sets", { pinnedAt })]);
+      const page = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(NavBarScreen.Provider, { value: bar }, screen(latest)),
+      );
+      await act(async () => {
+        if (header) view.update(page);
+        else view = create(page);
+      });
+      const items = setOptions.mock.lastCall![0].unstable_headerRightItems!({});
+      const config = createElement(ScreenStackHeaderConfig, { headerRightBarButtonItems: items });
+      await act(async () => {
+        if (header) header.update(config);
+        else header = create(config);
+      });
+      return header.root.find(ofType("RNSScreenStackHeaderConfig")).props;
+    };
+    const visible = (props: ReactTestInstance["props"]) =>
+      props.headerRightBarButtonItems[1].menu.items.filter(
+        (item: { hidden?: boolean }) => !item.hidden,
+      );
+    const pin = visible(await show(null))[0];
+    expect(pin.label).toBe(W.pin);
+    const now = await show(1);
+    expect(visible(now)[0].label).toBe(W.unpin);
+    now.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId: pin.menuId } });
+    expect(actions.pin).not.toHaveBeenCalled();
+    now.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId: visible(now)[0].menuId } });
+    expect(actions.pin).toHaveBeenCalledExactlyOnceWith(latest.apps![0]);
+  });
+
   it("#7785: a saved app without its bot still opens and offers both answers to a design", async () => {
     await page(withApps([app("Sets", { botId: "", proposed: 2 })]));
     expect(JSON.stringify(view.toJSON())).toContain("The bot that made this app was deleted.");
@@ -335,6 +461,13 @@ describe("app history", () => {
   const removed = { ...sets, removedAt: NOW, purgedAt: NOW + 86_400_000, recordCount: 1 };
   const reader = withApps([sets], { onlyReads: true, canOperate: true });
   const onClose = vi.fn();
+  beforeEach(() => {
+    openApps = createOpenApps(
+      memoryStorage(),
+      { store: createStore(withApps([])) },
+      send as Runtime["send"],
+    );
+  });
   const history = async (
     page: "What changed" | "Designs" | "Recently deleted",
     state = withApps([sets]),
@@ -355,6 +488,143 @@ describe("app history", () => {
       .findAll(ofType("Text"))
       .map((node) => node.children.join(""))
       .join(" ");
+
+  it("#8450: Delete for good counts changes waiting for this page and checks again on press", async () => {
+    send.mockResolvedValueOnce([{ ...removed, page: true, recordCount: 0 }]);
+    const waiting = vi.spyOn(openApps, "waitingEntries");
+    waiting.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    await history("Recently deleted");
+    await press("app-purge-Sets");
+    expect(waiting).toHaveBeenCalledWith(sets.id);
+    const [, body, buttons] = vi.mocked(Alert.alert).mock.lastCall!;
+    expect(body).toContain("everything saved on it");
+    expect(body).not.toContain("0 entries");
+    expect(body).toContain("1 unsaved change on this device");
+    await act(async () => buttons!.find((b) => b.style === "destructive")!.onPress!());
+    expect(vi.mocked(Alert.alert).mock.lastCall![1]).toContain("2 unsaved changes on this device");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("#8450: the phone forgets only the purged app’s writes after the engine agrees", async () => {
+    const key = "engine.apps.";
+    const keychain = memoryStorage({
+      [key]: JSON.stringify({ Sets: { writes: waitingPage }, Books: { writes: waitingPage } }),
+    });
+    const state = withApps([]);
+    openApps = createOpenApps(keychain, { store: createStore(state) }, send as Runtime["send"]);
+    const purged = deferred<void>();
+    send
+      .mockResolvedValueOnce([removed])
+      .mockRejectedValueOnce(new Error("Refused"))
+      .mockResolvedValueOnce([removed])
+      .mockReturnValueOnce(purged.promise)
+      .mockResolvedValueOnce([]);
+    await history("Recently deleted", state);
+    const confirm = async () => {
+      await press("app-purge-Sets");
+      const buttons = vi.mocked(Alert.alert).mock.lastCall![2]!;
+      await act(async () => buttons.find((b) => b.style === "destructive")!.onPress!());
+    };
+    await confirm();
+    expect(await openApps.waitingEntries()).toBe(2);
+    await confirm();
+    expect(await openApps.waitingEntries()).toBe(2);
+    await act(async () => purged.resolve());
+    expect(await openApps.waitingEntries()).toBe(1);
+    expect(JSON.parse(keychain.data.get(key)!)).toEqual({ Books: { writes: waitingPage } });
+  });
+
+  const changedTo = async (changed: number) => {
+    const state = withApps([{ ...sets, changed }]);
+    await act(async () =>
+      view.update(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(AppHistory, { state, page: "What changed", appId: sets.id, onClose }),
+        ),
+      ),
+    );
+  };
+  const tick = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+  it("#8454: a failed background read stays quiet and later changes still arrive", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const pending = deferred<unknown>();
+    send
+      .mockResolvedValueOnce({ changes: [change], next: null })
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValueOnce({ changes: [{ ...change, change: 8, title: "Row" }], next: null });
+    await history("What changed");
+    await changedTo(5);
+    await tick();
+    await changedTo(6);
+    await act(async () => pending.reject(new Error("Unavailable")));
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(text()).toContain("Couldn’t load the latest changes.");
+    expect(text()).toContain("Squat");
+    await tick();
+    await tick();
+    expect(send).toHaveBeenCalledTimes(3);
+    await changedTo(7);
+    await changedTo(8);
+    await tick();
+    expect(text()).toContain("Row");
+    expect(text()).not.toContain("Couldn’t load the latest changes.");
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it("#8454: What changed follows a burst of edits and keeps earlier rows while reading", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const earlier = { ...change, change: 3, title: "Press" };
+    send
+      .mockResolvedValueOnce({ changes: [change], next: 4 })
+      .mockResolvedValueOnce({ changes: [earlier], next: null });
+    await history("What changed");
+    await press("app-earlier");
+    const pending = deferred<unknown>();
+    send.mockReturnValueOnce(pending.promise);
+    for (const changed of [5, 6, 7]) await changedTo(changed);
+    await tick();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(text()).toContain("Press");
+    await act(async () =>
+      pending.resolve({
+        changes: [{ ...change, change: 7, title: "Row" }, { ...change, undoable: false }, earlier],
+        next: null,
+      }),
+    );
+    expect(text()).toContain("Row");
+    expect(text()).toContain("Press");
+    expect(byId("app-undo-4")).toHaveLength(0);
+  });
+
+  it("#8454: Use it accepts only the design still waiting for an answer", async () => {
+    let actions: AppActions;
+    function Page() {
+      actions = useAppActions(onClose);
+      return null;
+    }
+    await draw(withApps([sets]), createElement(Page));
+    actions!.answerDesign({ ...sets, proposed: 3 }, true);
+    expect(send).toHaveBeenCalledWith({
+      type: "useAppVersion",
+      appId: sets.id,
+      n: 3,
+      proposalOnly: true,
+      stamp,
+    });
+  });
 
   it("#7033: changes group by day across pages, keep their cursor on failure and say why Undo was refused", async () => {
     const restored = { ...change, change: 5, op: "add", restored: true, undoable: false };
@@ -587,17 +857,44 @@ it("#6634: pinned apps keep the order they were pinned in, whatever changed sinc
   );
 });
 
+const appEngine = (values?: PageValues) =>
+  vi.fn(async ({ type }: BridgeCommand) => {
+    if (type === "readApp") return values ? { values } : {};
+    if (type === "readAppRecords") return { records: [], next: null, changed: 0 };
+    if (type === "readAppChanges") return { records: [], removed: [], changed: 0 };
+    return { outcome: "taken" };
+  });
+
+it("#7841: coming to the front saves only app entries the Keychain refused", async () => {
+  const keychain = memoryStorage();
+  const set = vi.spyOn(keychain, "set");
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const open = createOpenApps(keychain, { store }, appEngine() as Runtime["send"]);
+  const { session } = await open.hold("sets").opened;
+  await sleep(0);
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  set.mockClear().mockRejectedValueOnce(new Error("locked"));
+  session
+    .open(() => {})
+    .receive({
+      appWrite: { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] },
+    });
+  await sleep(0);
+  expect(session.state.unsaved).toBe(1);
+  expect(keychain.data.get("engine.apps.")).not.toContain("reps");
+  await open.reload();
+  expect(keychain.data.get("engine.apps.")).toContain("reps");
+  await open.reload();
+  expect(set).toHaveBeenCalledTimes(2);
+});
+
 it("#6634: a chat and its app share a draft and finish an offline entry after both close", async () => {
   const keychain = memoryStorage();
   const state = withApps([app("sets")]);
   const store = createStore(state);
   const client = { store };
-  const write = vi.fn(async ({ type }: BridgeCommand) => {
-    if (type === "readApp") return {};
-    if (type === "readAppRecords") return { records: [], next: null, changed: 0 };
-    if (type === "readAppChanges") return { records: [], removed: [], changed: 0 };
-    return { outcome: "taken" };
-  });
+  const write = appEngine();
   const open = createOpenApps(keychain, client, write as Runtime["send"]);
   const chat = open.hold("sets");
   const page = open.hold("sets");
@@ -626,6 +923,61 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   reopened.release();
   await again.forget();
   expect(await keychain.get("engine.apps.")).toBeNull();
+});
+
+it("#8301: an app closed while it loads isn't read again, and opening it again reads it anew", async () => {
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const reads: ReturnType<typeof deferred<object>>[] = [];
+  const send = async ({ type }: BridgeCommand) => {
+    if (type !== "readApp") return { outcome: "taken" };
+    reads.push(deferred<object>());
+    return reads.at(-1)!.promise;
+  };
+  const open = createOpenApps(memoryStorage(), { store }, send as Runtime["send"]);
+  const closed = open.hold("sets");
+  const failed = closed.opened.catch((error: Error) => error.message);
+  await until(() => reads.length === 1);
+  closed.release();
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  const page = open.hold("sets");
+  reads[0]!.reject(new Error("disconnected"));
+  expect(await failed).toBe("The app was closed.");
+  store.set(state);
+  await sleep(0);
+  expect(reads).toHaveLength(2);
+  reads[1]!.resolve({ values: [["name", "Squ"]] });
+  expect((await page.opened).values()).toEqual([["name", "Squ"]]);
+  page.release();
+});
+
+it("#7032: the phone sends a page edit without waiting for the Keychain", async () => {
+  const keychain = memoryStorage();
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const pending = deferred<void>();
+  let sent = false;
+  const send = async ({ type }: BridgeCommand) => {
+    if (type === "readApp") return { values: [] };
+    if (type === "setAppValues") sent = true;
+    return { outcome: "taken" };
+  };
+  const open = createOpenApps(keychain, { store }, send as Runtime["send"]);
+  const link = open.hold("sets");
+  const { session } = await link.opened;
+  await until(() => session.state.status === "ready");
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  const save = vi.spyOn(keychain, "set").mockImplementation(() => pending.promise);
+  session.open(() => {}).receive({ kept: [["n", "1"]] });
+  await until(() => save.mock.calls.length > 0);
+  store.set(state);
+  try {
+    await until(() => sent);
+    expect(save.mock.calls[0]![1]).not.toContain("fresh");
+  } finally {
+    pending.resolve();
+  }
+  link.release();
 });
 
 function appCard() {
@@ -667,6 +1019,25 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
   expect(byId("app-card-save")).toHaveLength(0);
   act(() => byId("app-card-open")[0]!.props.onPress({ nativeEvent: {} }));
   expect(open).toHaveBeenCalledWith("sets");
+});
+
+it("#8431: at the largest text sizes an app's name has the line and its button goes under it", async () => {
+  text.scale = 3.12;
+  onTestFinished(() => void (text.scale = 1));
+  const { card } = appCard();
+  await draw(withApps([app("sets")]), card());
+  const head = byId("app-card-head")[0]!;
+  expect(head.props.style).toMatchObject({ flexWrap: "wrap" });
+  expect(head.findAll(ofType("Text"))[0]!.props.style).toContainEqual(
+    expect.objectContaining({ flexBasis: "70%" }),
+  );
+  // Drawn anew at another size, or iOS keeps the widths of this one.
+  text.scale = 1.35;
+  await act(async () =>
+    view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, card())),
+  );
+  expect(() => head.props).toThrow();
+  expect(byId("app-card-head")[0]!.props.style).not.toHaveProperty("flexWrap");
 });
 
 it("#6999: a later card opens the same app and says Removed after deletion", async () => {
@@ -729,3 +1100,129 @@ it("#6634: on launch a removed app loses its draft but keeps the entries waiting
   await until(() => !keychain.data.get(key)?.includes("stale"));
   expect(JSON.parse(keychain.data.get(key)!)).toEqual({ gone: { writes: "waiting" } });
 });
+
+it("#7832: on launch only listed apps with entries for this computer send them in order", async () => {
+  const writes = JSON.stringify(
+    ["first", "second"].map((id) => ({
+      id,
+      change: { ops: [{ op: "add", collection: "sets", id, values: { reps: 5 } }] },
+    })),
+  );
+  const keychain = memoryStorage({
+    "engine.apps.here": JSON.stringify({
+      sets: { writes },
+      gone: { writes },
+      draft: { drafts: [["name", "Squ"]] },
+    }),
+    "engine.apps.there": JSON.stringify({ other: { writes } }),
+  });
+  const state = withApps([app("sets"), app("draft"), app("other")]);
+  const store = createStore(withApps(state.apps!, { status: "reconnecting" }));
+  const write = appEngine();
+  createOpenApps(keychain, { store }, write as Runtime["send"], "here");
+  await sleep(0);
+  expect(write).not.toHaveBeenCalled();
+  store.set(state);
+  await sleep(0);
+  const commands = write.mock.calls.map(([command]) => command);
+  expect(commands.filter((c) => c.type === "readApp").map((c) => c.appId)).toEqual(["sets"]);
+  expect(commands.filter((c) => c.type === "writeApp").map((c) => c.writeId)).toEqual([
+    "first",
+    "second",
+  ]);
+  expect(JSON.parse(keychain.data.get("engine.apps.here")!)).toEqual({
+    sets: {},
+    gone: { writes },
+    draft: { drafts: [["name", "Squ"]] },
+  });
+});
+
+const waitingPage = JSON.stringify([
+  { id: "one", change: { before: [], values: [["name", "Pear"]] } },
+]);
+
+it("#7832: restoring an app during its first read sends its waiting entry once", async () => {
+  const keychain = memoryStorage({
+    "engine.apps.": JSON.stringify({ sets: { writes: waitingPage } }),
+  });
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const read = deferred<Record<string, never>>();
+  const write = appEngine([]).mockReturnValueOnce(read.promise);
+  const open = createOpenApps(keychain, { store }, write as Runtime["send"]);
+  await sleep(0);
+  store.set(withApps([]));
+  store.set(state);
+  const page = open.hold("sets");
+  read.resolve({});
+  await page.opened;
+  await sleep(0);
+  expect(write.mock.calls.filter(([c]) => c.type === "setAppValues")).toHaveLength(1);
+  page.release();
+});
+
+it("#7832: a failed start waits for a reconnect and a refusal waits for the person", async () => {
+  const keychain = memoryStorage({
+    "engine.apps.": JSON.stringify({ sets: { writes: waitingPage } }),
+  });
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const engine = appEngine([]);
+  const write = vi
+    .fn(async (command: BridgeCommand) =>
+      command.type === "setAppValues"
+        ? { outcome: "refused", why: "An entry changed." }
+        : engine(command),
+    )
+    .mockRejectedValueOnce(new Error("Unavailable"));
+  const open = createOpenApps(keychain, { store }, write as Runtime["send"]);
+  await sleep(0);
+  store.set(withApps([app("sets", { version: 2 })]));
+  await sleep(0);
+  expect(write).toHaveBeenCalledTimes(1);
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  store.set(state);
+  await sleep(0);
+  expect(write.mock.calls.map(([c]) => c.type)).toEqual([
+    "readApp",
+    "readApp",
+    "readApp",
+    "setAppValues",
+    "readApp",
+  ]);
+  write.mockClear();
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  store.set(state);
+  await sleep(0);
+  expect(write).not.toHaveBeenCalled();
+  expect(keychain.data.get("engine.apps.")).toContain("An entry changed.");
+  const page = open.hold("sets");
+  expect((await page.opened).session.state).toMatchObject({ unsaved: 1, why: "An entry changed." });
+  expect(write.mock.calls.filter(([c]) => c.type === "readApp")).toHaveLength(2);
+  page.release();
+});
+
+it.each(["Keychain", "app"])(
+  "#7832: forgetting while reading the %s stops a waiting entry",
+  async (step) => {
+    const stored = JSON.stringify({
+      sets: { writes: waitingPage },
+    });
+    const read = deferred<string>();
+    const appRead = deferred<Record<string, never>>();
+    const store = createStore(withApps([app("sets")]));
+    const write = appEngine().mockReturnValueOnce(appRead.promise);
+    const open = createOpenApps(
+      { ...memoryStorage(), get: () => read.promise },
+      { store },
+      write as Runtime["send"],
+    );
+    if (step === "app") read.resolve(stored);
+    await sleep(0);
+    await open.forget();
+    read.resolve(stored);
+    appRead.resolve({});
+    await sleep(0);
+    expect(write.mock.calls.map(([c]) => c.type)).toEqual(step === "app" ? ["readApp"] : []);
+  },
+);

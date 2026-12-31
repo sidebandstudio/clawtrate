@@ -501,7 +501,7 @@ describe("whose a call is", () => {
       }
       return answers;
     };
-    return { record, taskId, me, phone, tablet, each };
+    return { record, port, taskId, me, phone, tablet, each };
   }
   const REFUSED = Array<string>(4).fill(CALL_NOT_YOURS);
   // No bot has replied on these calls, so there is nothing of one to have heard.
@@ -670,6 +670,41 @@ describe("whose a call is", () => {
       status: "steered",
       turnId: own,
     });
+  });
+
+  it("#6968: beside a run something was said in on a call, each device is told whether its own message waits", async () => {
+    const { record, port, taskId, me, phone, tablet, id, send, turnOf, begun, reply } =
+      await onCall();
+    const other = await paired(port, me);
+    const peers = [me, phone.peer, tablet.peer, other.peer];
+    const last = new Map<Peer, Frame>();
+    for (const peer of peers) peer.send({ t: "follow", stream: "shell" });
+    const waits = async () => {
+      const told: boolean[] = [];
+      for (const peer of peers) {
+        peer.send({ t: "ping" });
+        for (let frame = await peer.next(); frame.t !== "pong"; frame = await peer.next())
+          if (frame.t === "shell") last.set(peer, frame);
+        const [task] = last.get(peer)!.tasks as Frame[];
+        told.push(task!.sendsApart === true);
+      }
+      return told;
+    };
+    // Typed alone, a run takes anyone's words, though a call is on.
+    const typed = begun((await send(me, "Plan my week")).id);
+    expect(await waits()).toEqual([false, false, false, false]);
+    await send(me, "Start on Monday", id);
+    expect(await waits()).toEqual([false, false, true, true]);
+    expect(turnOf((await send(tablet.peer, "Water the beans")).id).status).toBe("queued");
+    expect(await send(phone.peer, "And Friday?")).toMatchObject({ status: "steered" });
+    reply(typed);
+    await command(me, "call.end", { callId: id });
+    // Of two devices that are nobody's, only the one the call is on goes on in its run.
+    begun(record.view((state) => state.activeTurns(taskId))[0]!.messageId);
+    const tablets = (await callFrom(tablet.peer, record, taskId))()!.id;
+    await send(tablet.peer, "Only the green ones", tablets);
+    expect(await waits()).toEqual([true, true, false, true]);
+    expect(turnOf((await send(other.peer, "The red ones")).id).status).toBe("queued");
   });
 
   it("#3665: anyone who may answer a card answers one in a call's turn, whose reply stays the call's", async () => {
