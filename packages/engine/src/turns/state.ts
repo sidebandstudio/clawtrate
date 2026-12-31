@@ -71,6 +71,16 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
   OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
 
+/**
+ * Whether the message `messages` had a run, and each one it had was stopped before a program was
+ * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't.
+ */
+export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns
+    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id)
+  AND NOT EXISTS (SELECT 1 FROM turns
+    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id
+      AND (turns.status <> 'stopped' OR ${HANDED})))`;
+
 /** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
     'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
@@ -501,6 +511,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "stoppedUngiven"
   | "waitingBehind"
   | "waitingTurns"
 >;
@@ -936,6 +947,16 @@ export function turnView(db: DatabaseSync): TurnView {
                  AND json_extract(payload_json, '$.taskId') = ?`,
           )
           .all(taskId, taskId)
+          .map((row) => String(row.id)),
+      ),
+    stoppedUngiven: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT id FROM messages WHERE from_task IS NULL AND ${STOPPED_UNGIVEN}
+               AND id IN (SELECT message_id FROM turns WHERE task_id = ? AND status = 'stopped')`,
+          )
+          .all(taskId)
           .map((row) => String(row.id)),
       ),
     waitingBehind({ id, taskId, worksOn }) {

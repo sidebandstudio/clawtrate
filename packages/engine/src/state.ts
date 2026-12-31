@@ -70,6 +70,7 @@ import {
   latestAttempt,
   queueTurn,
   refreshTask,
+  STOPPED_UNGIVEN,
   toRequest,
   TURN_PROJECTORS,
   turnView,
@@ -687,11 +688,11 @@ const SQL_USES_OWNERS = `SELECT 1 FROM connection_grants AS g
              AND c.connected_by = (SELECT value FROM meta WHERE key = '${LOCAL_PERSON}')
              AND g.since >= MAX(b.bot_sequence, b.grant_since) LIMIT 1`;
 // The copy a task keeps of a person's message handed to another bot shows its links, and reaches
-// nothing: they were that bot's to read.
+// nothing: they were that bot's to read. Nor does a message stopped before its bot was given it.
 const SQL_LINES_GOING_ON = "SELECT id, task_id, text FROM messages WHERE id >= ? AND id < ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
-               AND messages.handed_to_json IS NULL
+               AND messages.handed_to_json IS NULL AND NOT ${STOPPED_UNGIVEN}
              JOIN json_each(messages.links_json) AS link
            WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id

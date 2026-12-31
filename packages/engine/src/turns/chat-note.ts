@@ -240,12 +240,16 @@ function chatPicked(state: StateView, requested: ChatRequested) {
   const { source, target, request, text, approved, asking } = requested;
   const chat = state.botTeamChat(source.id);
   if (chat?.open !== true || chat.taskId !== source.id) return undefined;
-  // One that waits can still be taken back. A bot's answer stays, whenever the lead reads it.
-  const waiting = [...state.waitingMessages(chat.taskId)].filter(
-    (id) => state.message(id)?.fromTask === undefined,
-  );
+  // One that waits can still be taken back, and one stopped before its bot had it was given to
+  // nobody. A bot's answer stays, whenever the lead reads it.
+  const ungiven = [
+    ...[...state.waitingMessages(chat.taskId)].filter(
+      (id) => state.message(id)?.fromTask === undefined,
+    ),
+    ...state.stoppedUngiven(chat.taskId),
+  ];
   const given = state.chatNotesGiven(chat.taskId, target.id);
-  const without = [...waiting, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
+  const without = [...ungiven, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
   // After a yes only what the card listed is looked up, however much was said since.
   const ids = approved?.ids;
   const found =
@@ -275,7 +279,7 @@ function chatPicked(state: StateView, requested: ChatRequested) {
   const left = (approved?.left ?? 0) + entries.length - kept.length;
   const withheld =
     ids !== undefined && kept.length === 0 && state.anySaidInChat(chat, [...without, ...ids]);
-  return { chat, waiting, about, more, kept, left, withheld };
+  return { chat, ungiven, about, more, kept, left, withheld };
 }
 
 /**
@@ -326,10 +330,10 @@ export function chatNoteEvents(
     const text = `${target.name} wasn't given what was said here: ${picked.why}.`;
     return [line(chat.taskId, to.chatOrdinal, text, {})];
   }
-  const { waiting, about, more, kept, left, withheld } = picked;
+  const { ungiven, about, more, kept, left, withheld } = picked;
   const counts = { messages: kept.length, left, ...(more && { more: true as const }) };
   const chatGiven: ChatGiven = { kind: "team-chat-given", ...counts };
-  const { said, ...speaker } = chatSpeaker(state, chat.taskId, waiting, chat.name);
+  const { said, ...speaker } = chatSpeaker(state, chat.taskId, ungiven, chat.name);
   const googleFrom = googleReadOnly(
     state,
     kept.flatMap(({ id }) => writtenIn(state, chat.taskId, id) ?? []),
@@ -376,9 +380,11 @@ export function chatNoteText(
       "message you are given needs it.";
     return [HISTORY_OPEN, why, HISTORY_CLOSE].join("\n\n");
   }
-  // A note saved by an older engine can include entries for the lead alone.
+  // A note saved by an older engine can include entries for the lead alone. One whose run had begun
+  // when it was saved can have been stopped since, before its bot was given it.
+  const ungiven = state.stoppedUngiven(note.chatId);
   const entries = note.read.flatMap((each) =>
-    state.leadOnlyInChat(note.chatId, each.id)
+    ungiven.has(each.id) || state.leadOnlyInChat(note.chatId, each.id)
       ? []
       : (entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? []),
   );

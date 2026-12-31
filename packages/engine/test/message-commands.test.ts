@@ -872,6 +872,49 @@ describe("#6218: Stop never removes a person's message", () => {
     }
   });
 
+  it("#6218: a message stopped before its bot had it opens no linked chat, and one its bot was given does", () => {
+    for (const began of [false, true]) {
+      const e = turnsRecord(recordPath());
+      const reach = () => e.record.view((state) => state.linkReach("bot-1", e.taskId, e.other));
+      const ran = () => {
+        const { messageId, turnId } = e.send("See this", e.taskId, { links: [e.other] });
+        e.commit("turn.begin", { turnId });
+        e.commit("turn.hand", { turnId, told: [], replies: [] });
+        e.commit("turn.end", { turnId, status: "finished" });
+        return messageId;
+      };
+      const unlink = (messageId: string) =>
+        expect(refusal(e.commit("message.unlink", { messageId, taskId: e.other }))).toBe(
+          "accepted",
+        );
+      const stopped = () => {
+        const { messageId, turnId } = e.send("And this", e.taskId, { links: [e.other] });
+        if (began) {
+          e.commit("turn.begin", { turnId });
+          e.commit("turn.requeue", { turnId });
+        }
+        e.commit("turn.stop", { turnId });
+        return messageId;
+      };
+      const alone = stopped();
+      expect(reach()).toBeUndefined();
+      const first = ran();
+      expect(reach()).toBe("open");
+      unlink(first);
+      stopped();
+      expect(reach()).toBe("unlinked");
+      // The link still shows on the message.
+      expect(e.record.snapshot(e.taskId).messages.find(({ id }) => id === alone)).toMatchObject({
+        links: [{ taskId: e.other, state: "open" }],
+      });
+      // Sent again, and given, it opens the chat; another one stopped takes nothing from it.
+      ran();
+      expect(reach()).toBe("open");
+      stopped();
+      expect(reach()).toBe("open");
+    }
+  });
+
   it("#6218: a message kept by a Stop can be deleted, as one that never reached its bot", () => {
     const e = sent();
     e.run("begins", "waits", "stop");

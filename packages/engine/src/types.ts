@@ -716,6 +716,11 @@ export interface StateView
    */
   waitingMessages(taskId: string): Set<string>;
   /**
+   * The task's messages, but for the replies of other bots, whose every run was stopped before a
+   * program was given them. They stay in the chat, and no bot has them.
+   */
+  stoppedUngiven(taskId: string): Set<string>;
+  /**
    * Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. `now`:
    * sent with Send now.
    */
