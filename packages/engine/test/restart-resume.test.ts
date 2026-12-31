@@ -724,8 +724,14 @@ describe("a turn put back by a restart", () => {
   it("#6208: alone waits to know how long the computer slept: the engine starts, and another chat is answered", async () => {
     const { taskId, botId, timer, again, pass } = await quitAfterSleep(40, 8 * 60);
     const reading = Promise.withResolvers<number | undefined>();
-    const agent = scripted([say("Here"), WORKS]);
-    const engine = await again(agent.agents, () => reading.promise);
+    // Each session plays its agent's script from the start, so each chat has an agent of its own: the
+    // first session to open is the other chat's.
+    const [here, alone] = [scripted([say("Here")]), scripted([WORKS])];
+    const next = [here, alone].map(({ agents }) => agents.get("codex")!);
+    const agents = new Map<string, AgentAdapter>([
+      ["codex", { ...next[0]!, openSession: (input) => next.shift()!.openSession(input) }],
+    ]);
+    const engine = await again(agents, () => reading.promise);
     const peer = await owner(engine.port);
     const made = await command(peer, "task.create", { botId, title: "Other" });
     const other = (made.made as string[])[0] as string;
@@ -733,9 +739,10 @@ describe("a turn put back by a restart", () => {
     await allEnded(engine, other, 1);
     const waiting = await shownWhen(engine, taskId, () => true);
     expect(waiting.turns).toMatchObject([{ status: "running", stopReason: null }]);
-    expect(agent.counts.started).toBe(1);
+    expect([here.counts.started, alone.counts.opened]).toEqual([1, 0]);
     reading.resolve(timer.now());
     await shownWhen(engine, taskId, (shown) => (shown.items as Frame[]).length === 1);
+    expect(alone.counts.started).toBe(1);
     await pass(10);
     await allEnded(engine, taskId, 1);
     const ended = await shownWhen(engine, taskId, () => true);
