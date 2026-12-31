@@ -29,8 +29,8 @@
 - region "studio Your bots":
   - button "Back to Computers": Computers
   - heading "studio Your bots" [level=3]
-  - status: Can't reach studio. Clawtrate may be switched off for your local network. Switch it on in System Settings › Privacy & Security › Local Network, then press Try again.
-  - button "Open System Settings"
+  - status: Can't reach studio. macOS may be blocking Clawtrate on your local network. Allow access, then press Try again.
+  - button "Open Local Network"
   - button "Try again"
   - button "Details"
   - button "Remove studio from this Mac…"

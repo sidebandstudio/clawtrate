@@ -283,6 +283,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `works-on-moved-dark-${size.name}.png`);
     });
 
+    test("#8362: Move says the bot's skills and the files it was given stay where they are", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PANE}&skills=own`);
+      await onEngine(page);
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.invoke({
+          type: "addBotReference",
+          botId: "otto",
+          name: "guide.md",
+          text: "Check the backup.",
+          stamp: { gatewayId: null, target: 0 },
+        }),
+      );
+      const sheet = await chooseMachine(page, "MacBook Air");
+      await expect(sheet).toContainText(
+        "Its skills and the files you gave it stay where they are.",
+      );
+      await picture(page, `works-on-move-files-dark-${size.name}.png`);
+    });
+
     test("F-046: with several subscriptions there none is chosen, and Move stays off until one is picked; one that hasn't said takes no move", async ({
       page,
     }) => {
@@ -449,7 +470,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, { needsSubscription: true, arriving: true, isDefault: false });
       // The engine's own refusal (`arrivingAwayLine` in packages/engine/src/turns/commands.ts).
       const why =
-        "Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it in Settings › Computers, then choose a subscription for Otto.";
+        "Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it, then choose a subscription for Otto.";
       await page.evaluate((why) => {
         const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
         const invoke = fixture.invoke.bind(fixture);

@@ -174,17 +174,29 @@ describe("a recording's request", () => {
     },
   );
 
+  it.each([{ detail: { status: "invalid_api_key" } }, {}, "no JSON object"])(
+    "#4658: any other 401 of ElevenLabs is a refused key: %j",
+    async (body) => {
+      const { send } = await service(json(401, body));
+      expect(await transcribe(recording("elevenlabs"), KEY, never, { send })).toEqual({
+        problem: "key",
+      });
+    },
+  );
+
   it.each([
-    { detail: { status: "invalid_api_key" } },
-    { detail: { code: "missing_permissions" } },
-    {},
-    "no JSON object",
-  ])("#4658: any other 401 of ElevenLabs is a refused key: %j", async (body) => {
-    const { send } = await service(json(401, body));
-    expect(await transcribe(recording("elevenlabs"), KEY, never, { send })).toEqual({
-      problem: "key",
-    });
-  });
+    ["elevenlabs", { detail: { status: "missing_permissions" } }],
+    ["elevenlabs", { detail: { code: "missing_permissions" } }],
+    ["openai", { error: { code: "missing_scope" } }],
+  ] as const)(
+    "#8555: a right key that may not transcribe isn't called refused: %s %j",
+    async (service_, body) => {
+      const { send } = await service(json(401, body));
+      expect(await transcribe(recording(service_), KEY, never, { send })).toEqual({
+        problem: "notAllowed",
+      });
+    },
+  );
 
   it("#4658: ten minutes of sound get four minutes to arrive and be answered", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");

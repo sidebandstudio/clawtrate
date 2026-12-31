@@ -5,6 +5,7 @@
 // and marks a chat and a message, so an app hides it without knowing a role.
 import { ANOTHER_COMPUTER, forOthers } from "../bots/ask-words.ts";
 import { takenBack } from "../bots/team-stop.ts";
+import { FOLDER_HELD_LINE } from "../tasks/shown.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
@@ -92,6 +93,7 @@ export const STARTS: ReadonlySet<string> = new Set([
   "task.main.new",
   "botTeam.chat",
   "checkin.create",
+  "checkin.team.create",
 ]);
 
 /** Someone, null for the original owner, as `viewer` is shown them. */
@@ -171,8 +173,8 @@ const isOwn = (state: StateView, messageId: string, person: string | null): bool
   person !== null && state.writersOf([messageId]).get(messageId)?.person === person;
 
 /**
- * The message a request would change: a Stop of a turn that waits takes its message back, and a
- * retry that waits is of its message too.
+ * The message a request would change: after a Stop of a turn that waits, its message never runs, and
+ * a retry that waits is of its message too.
  */
 function messageOf(state: StateView, kind: string, payload: Payload): string | undefined {
   if (MESSAGE_KINDS.has(kind)) return String(payload.messageId);
@@ -370,8 +372,21 @@ export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputer
       }
     : said;
 
-/** A message as anyone is sent it: what its line keeps for the engine's own Undo stays here. */
-export function sentLineFor<T extends { line?: unknown }>(said: T): T {
+/** Whether the line says that a run went without its bot's accounts (`turn.notice`). */
+export const isAccountsOff = (line: unknown): boolean =>
+  (line as { kind?: unknown } | null | undefined)?.kind === FOLDER_HELD_LINE;
+
+/** What a chat says after that its bot's settings file couldn't be opened, to who may know of it. */
+const ACCOUNTS_OFF =
+  "This run went without its connected accounts. They come back once the file can be opened.";
+
+/**
+ * A message as anyone is sent it: what its line keeps for the engine's own Undo stays here, and so
+ * does a mark that only says who is sent it.
+ */
+export function sentLineFor<T extends { line?: unknown; text?: unknown }>(said: T): T {
+  if (isAccountsOff(said.line))
+    return { ...said, text: `${String(said.text)} ${ACCOUNTS_OFF}`, line: null };
   if (!isLine(said.line, "runs-on-changed") || said.line.chats === undefined) return said;
   const { chats: _, ...line } = said.line;
   return { ...said, line };
@@ -409,6 +424,20 @@ export function hitsFor<T extends { messageId: string; taskId: string; archived?
     return { ...hit, ...(sender && { from: sender }), ...(shut && { cantChange: true as const }) };
   });
 }
+
+/** Saved answers as the viewer is told them: with a team, which settled chats they can't restore. */
+export const answersFor = <T extends { taskId: string; archivedTitle?: string }>(
+  state: StateView,
+  answers: readonly T[],
+  viewer: Viewer,
+): (T & { cantChange?: true })[] =>
+  answers.map((answer) =>
+    answer.archivedTitle !== undefined &&
+    state.team() &&
+    changesNot(viewer, chatPerson(state, answer.taskId))
+      ? { ...answer, cantChange: true as const }
+      : answer,
+  );
 
 /**
  * A chat as `viewer` is told of it, with a team: whose it is when they can't write there, and what a

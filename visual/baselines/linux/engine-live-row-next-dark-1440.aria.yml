@@ -81,5 +81,5 @@
   - textbox "Message Otto"
   - button "Stop Otto"
   - button "Send when it's done" [disabled]
-  - status: Otto is working
+  - status: "Otto: Cleared 9 GB of old logs on the media box. Checking the other machines next. Otto is working"
 - status

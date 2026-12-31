@@ -1586,6 +1586,12 @@ button.b-choice[data-state="unready"]:hover {
   color: var(--danger);
 }
 
+/* new: New bot's name and job have the keyboard as they say why: clear of the focus ring. */
+.b-create-options > .b-field-error,
+.b-job + .b-field-error {
+  padding-top: 4px;
+}
+
 /* new: a field's hint and its error in one place. The error covers the hint, which keeps
    its height, so a centred dialog does not move by a fraction of a pixel as you type; the
    browser can then show part of it from before the move, a pixel off. */
@@ -3975,6 +3981,28 @@ pre.instructions-text {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+.b-skill-sample .b-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.b-skill-sample textarea.input {
+  height: auto;
+  resize: vertical;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+
+.b-skill-sample .b-actions,
+.b-sample-answer {
+  margin-top: 8px;
+}
+
+.b-sample-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .b-skill-removed .button {

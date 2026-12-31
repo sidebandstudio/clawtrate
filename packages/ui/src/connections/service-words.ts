@@ -10,7 +10,7 @@ import {
   type ServiceLinksState,
 } from "@clawtrate/core";
 import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
-import { clockTime, daysAgo, listDay } from "../format.ts";
+import { clockTime, daysAgo, listDay, listed } from "../format.ts";
 
 export const SERVICE_NAMES: Record<ChatServiceName, string> = {
   slack: "Slack",
@@ -315,7 +315,7 @@ export function noBotsLine(state: ServiceLinksState, bots: readonly { id: string
   if (why.some((each) => each === undefined)) return null;
   const agents = [...new Set(why.map((each) => ENGINE_AGENT_NAMES[each!]))];
   return agents.length > 0 && agents.every((each) => each !== undefined)
-    ? SERVICE_WORDS.noBots(new Intl.ListFormat("en").format(agents))
+    ? SERVICE_WORDS.noBots(listed(agents, "and"))
     : SERVICE_WORDS.noBotsNow;
 }
 

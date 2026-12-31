@@ -3,7 +3,7 @@
 // the engine last heard from it, or that two computers have connected as it; its page lists those
 // bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
 // computer. Add a computer makes the code another computer joins with.
-import type { WorkCode, WorkMachine } from "@clawtrate/core";
+import { workInvitation, type WorkCode, type WorkMachine } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { runsComputer } from "../access.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
@@ -23,12 +23,13 @@ import {
   makesKeyHere,
 } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
-import { Code } from "./FirstRun.tsx";
+import { useExpired } from "../PhoneCodeSheet.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
-import { ENGINE_PROGRAM, MACHINES_WORDS as W } from "./machine-words.ts";
+import { MACHINES_WORDS as W } from "./machine-words.ts";
 import { lastSeen } from "./paired-devices.ts";
+import { runWarning } from "./work-runs.ts";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
@@ -185,9 +186,24 @@ export function WorkPage({
 }
 
 /**
+ * What Remove's sheet says of a run it can interrupt. What it opened with is read out as the sheet's
+ * description; once that changes, what comes is read out by itself, the same words again included.
+ */
+export function RunWarning({ lineId, warning }: { lineId: string; warning: string | undefined }) {
+  const [described, setDescribed] = useState(warning);
+  if (described !== undefined && described !== warning) setDescribed(undefined);
+  if (warning === undefined) return null;
+  return (
+    <p id={lineId} className="mh-remove-warning" role={warning === described ? undefined : "alert"}>
+      {warning}
+    </p>
+  );
+}
+
+/**
  * Remove: it takes effect at once, while the computer is away too, and chooses no subscription.
  * Every bot that works there needs one chosen on the engine's computer: nothing chosen before
- * counts (`machine.gone`).
+ * counts (`machine.gone`). A run in progress there can be interrupted, so that is said first.
  */
 export function WorkRemoveSheet({
   machine,
@@ -201,7 +217,9 @@ export function WorkRemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const { botsElsewhere } = useClawtrateState();
+  const state = useClawtrateState();
+  const { botsElsewhere } = state;
+  const warning = runWarning(state, machine);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const rows = useBotsOn(machine);
@@ -234,8 +252,13 @@ export function WorkRemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="work-remove-title"
-      describedBy={line ? "work-remove-line" : undefined}
-      onClose={onClose}
+      describedBy={
+        [warning && "work-remove-run", line && "work-remove-line"].filter(Boolean).join(" ") ||
+        undefined
+      }
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       testId="work-machine-remove"
       fallbackFocus={PAGE_TITLE}
       role="alertdialog"
@@ -244,6 +267,7 @@ export function WorkRemoveSheet({
         <h2 id="work-remove-title" tabIndex={-1}>
           {W.removeCodeTitle(machine.name, home)}
         </h2>
+        <RunWarning lineId="work-remove-run" warning={warning} />
         {line && <p id="work-remove-line">{line}</p>}
         {rows.length > 0 && (
           <div className="facts settings-card mh-work-bots" data-testid="work-remove-bots">
@@ -263,7 +287,7 @@ export function WorkRemoveSheet({
           </p>
         )}
         <div className="b-actions">
-          <button type="button" className="button" data-b-focus onClick={onClose}>
+          <button type="button" className="button" data-b-focus disabled={busy} onClick={onClose}>
             {W.cancel}
           </button>
           <button
@@ -280,16 +304,6 @@ export function WorkRemoveSheet({
     </Dialog>
   );
 }
-
-/**
- * The command the joining computer runs, with what the code came with; null with no address. The
- * engine's key goes with the address, which an earlier `work join` reads without it; in quotes, as a
- * shell may read `#` as its own.
- */
-const joinCommand = ({ host, engineId, pin, key }: Extract<WorkCode, { kind: "made" }>) =>
-  host === null
-    ? null
-    : `${ENGINE_PROGRAM} work on && ${ENGINE_PROGRAM} work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
 
 /**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use
@@ -309,7 +323,6 @@ export function AddPage({
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
-  const { copied, copy } = useCopied();
   const make = () => {
     if (asking) return;
     setAsking(true);
@@ -323,8 +336,10 @@ export function AddPage({
         setCode(askedAgain(code, answer));
       });
   };
-  const made = code?.kind === "made" ? code : null;
-  const command = made && joinCommand(made);
+  const issued = code?.kind === "made" ? code : null;
+  const expired = useExpired(issued?.expiresAt ?? 0) && issued !== null;
+  const made = expired ? null : issued;
+  const invitation = made && workInvitation(made);
   const noKey = code?.kind === "no-key" ? code : null;
   // Only the person at the engine's own computer makes its key again.
   const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
@@ -344,13 +359,21 @@ export function AddPage({
                   ? keyLine(noKey)
                   : KEY_WORDS.there[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
               </small>
+            ) : expired ? (
+              <small role="status">{FIRST_RUN_WORDS.expired}</small>
+            ) : made && !invitation ? (
+              <small role="alert">
+                {made.host === null ? W.noAddress(homeAtStart) : W.codeFailed}
+              </small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
               <small>{W.workLine(home)}</small>
             )}
           </span>
-          {!made && (
+          {invitation ? (
+            <CopyWorkCode code={invitation} />
+          ) : (
             <button
               type="button"
               className="button"
@@ -363,7 +386,7 @@ export function AddPage({
                 ? W.making
                 : makesKey && !unreadable
                   ? KEY_WORDS.make
-                  : code
+                  : code && !expired
                     ? W.tryAgain
                     : W.makeCode}
             </button>
@@ -376,28 +399,10 @@ export function AddPage({
             </button>
           </div>
         )}
-        {made && (
+        {invitation && (
           <div className="settings-card-row mh-work-code">
-            <div className="fr-code" data-face="code">
-              <code data-testid="work-code-text">{made.code}</code>
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => void copy(made.code)}
-              >
-                <CopyFace copied={copied}>{FIRST_RUN_WORDS.copy}</CopyFace>
-              </button>
-            </div>
-            {command === null ? (
-              <small>{W.noAddress(homeAtStart)}</small>
-            ) : (
-              <>
-                <small>{W.controls(home)}</small>
-                <small>{W.joinThere}</small>
-                <Code line={command} />
-              </>
-            )}
+            <small>{W.controls(home)}</small>
+            <small>{W.joinThere}</small>
           </div>
         )}
       </div>
@@ -418,6 +423,27 @@ export function AddPage({
           onClose={() => setAskingKey(false)}
         />
       )}
+    </div>
+  );
+}
+
+function CopyWorkCode({ code }: { code: string }) {
+  const { copied, copy } = useCopied();
+  const [failed, setFailed] = useState(false);
+  const copyInvitation = async () => {
+    setFailed((await copy(code)) !== "copied");
+  };
+  return (
+    <div>
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        onClick={() => void copyInvitation()}
+      >
+        <CopyFace copied={copied}>Copy code</CopyFace>
+      </button>
+      {failed && <small role="alert">Couldn’t copy the code. Try again.</small>}
     </div>
   );
 }

@@ -131,6 +131,36 @@ describe("chats an older OpenClaw kept as files", () => {
     expect(treeHash(dir)).toEqual(before);
   });
 
+  it("#8006: only replies still in the chat at the end of the copy need another import", async () => {
+    for (const goBack of [false, true]) {
+      const dir = fileHome();
+      const home = readOpenClawHome(dir);
+      const reading = home.bots[0]!.chats[0]!.messages();
+      expect((await reading.next()).value?.text).toBe("Tomatoes?");
+      const extra = [
+        { ...message("a4", "assistant", "Discarded"), parentId: "a3" },
+        { ...message("b4", "assistant", "Replacement"), parentId: "a3" },
+        ...(goBack ? [{ type: "leaf", id: "l2", parentId: "b4", targetId: "a3" }] : []),
+      ];
+      writeFileSync(
+        join(dir, SESSIONS, "f-1.jsonl"),
+        extra.map((e) => JSON.stringify(e) + "\n").join(""),
+        { flag: "a" },
+      );
+      const before = treeHash(dir);
+      await all({ [Symbol.asyncIterator]: () => reading });
+      expect(summarize(home).each[0]?.left.messagesNotReadYet).toBe(goBack ? 0 : 1);
+      const retry = await texts(readOpenClawHome(dir));
+      expect(retry[0]?.[2]).toEqual([
+        "Tomatoes?",
+        "Water daily.",
+        "Thanks",
+        ...(goBack ? [] : ["Replacement"]),
+      ]);
+      expect(treeHash(dir)).toEqual(before);
+    }
+  });
+
   it("come back once when the database has them too: the database's", async () => {
     const dir = fileHome();
     const db = agentDatabase(join(dir, "agents/main/agent/openclaw-agent.sqlite"));

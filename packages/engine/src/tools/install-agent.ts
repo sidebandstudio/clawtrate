@@ -6,6 +6,7 @@
 // install ended.
 import { z } from "zod";
 import { INSTALL_CALL, INSTALL_WORDS, installKey } from "../agents/install-line.ts";
+import { settingRefusal } from "../setting-refusal.ts";
 import { settingNotTheOwner } from "../setting-changes.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import type { BotAgent } from "../wire/frames.ts";
@@ -67,30 +68,33 @@ export const installAgent = defineTool({
     const { programs, record, turnId, botId, taskId } = context;
     const program = AGENT_NAMES[agent];
     const failed = INSTALL_WORDS.failed;
+    const setting = { place: "agent", id: agent } as const;
+    const stopped = (reason: string): never => refuse(settingRefusal(reason, setting));
     heldToRun(context);
     if (turnId === undefined || !record.view((state) => ownersTurn(state, turnId)))
-      return refuse(settingNotTheOwner("Settings › Providers"));
+      return stopped(settingNotTheOwner("Settings › Providers"));
     if (programs === undefined) return refuse(SUBSCRIPTION_REFUSALS.noPrograms);
     const already = () => ({
       text: INSTALL_TOOL_WORDS.already(program) + signInNext(context, programs, agent),
       existed: true as const,
+      ...(agentRow(programs, agent)?.state === "not-signed-in" && { setting }),
     });
     // Looked at first, so nobody is asked about one that is there or can't be installed.
     await called(programs, "agents.look", {}, context.signal);
     // Another's install is theirs to say: this call would only be given its end.
-    if (programs.isInstalling(agent)) return refuse(failed.busy(program));
+    if (programs.isInstalling(agent)) return stopped(failed.busy(program));
     const row = agentRow(programs, agent);
-    if (row === undefined) return refuse(failed["not-supported"](program));
+    if (row === undefined) return stopped(failed["not-supported"](program));
     if (row.checkFailed !== undefined || row.state === "looking" || row.state === "unchecked")
-      return refuse(INSTALL_TOOL_WORDS.lookFailed(program));
+      return stopped(INSTALL_TOOL_WORDS.lookFailed(program));
     if (row.state !== "not-found") return already();
-    if (!row.canInstall) return refuse(failed["not-supported"](program));
-    if (row.installUnfinished) return refuse(failed.unfinished(program));
+    if (!row.canInstall) return stopped(failed["not-supported"](program));
+    if (row.installUnfinished) return stopped(failed.unfinished(program));
     heldToRun(context);
     if (context.checks?.asks(context) || runAsks(context, callScope(INSTALL_CALL)))
       await ask(context, installKey(agent), { card: INSTALL_WORDS.card(program) });
     // One may have begun while the card was up.
-    if (programs.isInstalling(agent)) return refuse(failed.busy(program));
+    if (programs.isInstalling(agent)) return stopped(failed.busy(program));
 
     /** The line that says how it ended; the text of it. */
     const say = (ended: { signIn: string | undefined } | { failed: string }): string => {
@@ -141,10 +145,11 @@ export const installAgent = defineTool({
       return refuse(INSTALL_TOOL_WORDS.leftGoing(program));
     }
     if (answer.result === "already") return already();
-    if (answer.result === "failed") return refuse(failed[answer.reason](program));
-    if (unchecked()) return refuse(failed.unchecked(program));
+    if (answer.result === "failed") return stopped(failed[answer.reason](program));
+    if (unchecked()) return stopped(failed.unchecked(program));
     const said = say({ signIn: signIn() });
     context.checks?.repaired(context, (bot) => bot.agent === agent);
-    return `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;
+    const text = `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;
+    return signIn() === "not-signed-in" ? { text, setting } : text;
   },
 });

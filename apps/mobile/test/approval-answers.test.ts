@@ -24,7 +24,8 @@ const NOTICE: NoticeAnswer = { ...IDS, turnId: "turn-1", requestId: "call-1", de
 
 /**
  * A machine on `engineId` whose task record holds the request with `status` and `action`, or no
- * record at all with `unread`, and what it was sent.
+ * record at all with `unread`, and what it was sent. With `refuse` the engine refuses the answer, and
+ * the request then has that status.
  */
 function machine(
   options: {
@@ -35,7 +36,7 @@ function machine(
     canApprove?: boolean;
     engineId?: string;
     connected?: boolean;
-    refuse?: true;
+    refuse?: "open" | "answered";
     lost?: true;
   } = {},
 ) {
@@ -62,8 +63,10 @@ function machine(
     },
     send: async (command) => {
       sent.push(command);
-      if (command.type === "resolveApproval" && options.refuse)
-        throw new Error("That question is no longer open.");
+      if (command.type === "resolveApproval" && options.refuse) {
+        record.requests[0]!.status = options.refuse;
+        throw new Error("Refused.");
+      }
       if (command.type === "resolveApproval" && options.lost) {
         store.set({
           ...store.get(),
@@ -147,7 +150,7 @@ describe("#3754: an approval's notification", () => {
     expect(await answerApproval(answered.answering, NOTICE)).toBe(NOT_ANSWERED.gone);
     expect(answered.sent()).toEqual(["openSession", "closeSession"]);
 
-    const refused = machine({ refuse: true });
+    const refused = machine({ refuse: "answered" });
     expect(await answerApproval(refused.answering, NOTICE)).toBe(NOT_ANSWERED.gone);
 
     const away = machine({ connected: false });
@@ -155,6 +158,16 @@ describe("#3754: an approval's notification", () => {
     expect(away.sent()).toEqual(["openSession", "closeSession"]);
     expect(NOT_ANSWERED.unreachable).toMatch(/Open the task/);
   });
+
+  it.each(["allow-once", "deny"] as const)(
+    "#8652: a refused %s says that the approval still waits only while it is open",
+    async (decision) => {
+      const said = (refuse: "open" | "answered") =>
+        answerApproval(machine({ refuse }).answering, { ...NOTICE, decision });
+      expect(await said("open")).toBe(NOT_ANSWERED.waiting);
+      expect(await said("answered")).toBe(NOT_ANSWERED.gone);
+    },
+  );
 
   it("#8320: an answer the connection went silent under is looked up again before anything is said", async () => {
     const answer = async (now?: { status: string; answer?: unknown }) => {

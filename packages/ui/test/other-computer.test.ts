@@ -242,9 +242,7 @@ describe("Connect to another computer", () => {
     expect(open).toContain("No code needed. Clawtrate connects for you.");
     expect(open).toContain(">Connect over SSH</button>");
     expect(open).toContain("Clawtrate is open on that computer");
-    expect(open).toContain(
-      "On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code.",
-    );
+    expect(open).toContain("In Connect a phone or computer, press Make a code, then Copy code.");
     expect(open.slice(0, ways)).not.toContain("clawtrate-engine");
     expect(open.slice(ways)).toContain("Other ways</summary>");
     expect(open.slice(ways)).toContain(
@@ -257,7 +255,7 @@ describe("Connect to another computer", () => {
     const parts = [
       "Add a computer</h2>",
       "Where to get the code",
-      "On the other computer, open Clawtrate and go to Settings › Computers › This Mac or This PC › Connect a phone or computer. Press Make a code, then Copy code.",
+      "In Clawtrate on the other computer, use Connect a phone or computer to make and copy a code.",
       "No Clawtrate there yet? Get it at clawtrate.dev.",
       "Other ways</summary>",
       "Over SSH",
@@ -330,7 +328,7 @@ describe("Connect to another computer", () => {
     expect(connectProblem(away, "this Mac")).toEqual({ line, reason: check });
     // With the name of the button that is there.
     const off = (button: string) =>
-      `Clawtrate may be switched off for your local network. Switch it on in System Settings › Privacy & Security › Local Network, then press ${button}.`;
+      `macOS may be blocking Clawtrate on your local network. Allow access, then press ${button}.`;
     expect(connectProblem({ ...away, heldBack: true }, "this Mac")).toEqual({
       line,
       reason: off("Connect"),
@@ -412,7 +410,8 @@ describe("Connect to another computer", () => {
       press: "paste",
     });
     expect(addedNote(home({ ended: true, kind: "ssh" }), "studio")).toEqual({
-      line: "studio was added, but it's no longer connected. Connect it again from its page in Computers.",
+      line: "studio was added, but it's no longer connected.",
+      press: "setup",
     });
     expect(addedNote(undefined, "studio")).toEqual({
       line: "studio isn't on this list anymore.",
@@ -424,6 +423,63 @@ describe("Connect to another computer", () => {
     expect(said(home({ connected: true }), true)).toContain("Those bots are now beside yours.");
     expect(said(home({ connected: true }))).not.toContain("beside");
     expect(said(home({ connecting: true }), true)).toContain("Its bots are still loading.");
+  });
+
+  it("#8543: a lost SSH session can repeat the add with its saved target unless removal is unfinished", () => {
+    const home: BotHome = {
+      id: "one",
+      name: "Studio",
+      kind: "ssh",
+      connected: false,
+      current: false,
+      ended: true,
+      bots: [],
+      tasksByBot: {},
+    };
+    const entry = {
+      id: home.id,
+      name: home.name,
+      target: "sam@box",
+      current: false,
+      revoked: true,
+      removal: null,
+    };
+    for (const unfinished of [true, false]) {
+      const machine = {
+        kept: entry,
+        run: {
+          name: entry.target,
+          status: "done" as const,
+          step: "connect",
+          results: {},
+          opened: false as const,
+        },
+        list: [unfinished ? { ...entry, unfinished: true as const } : entry],
+      };
+      const state = { ...initialState, connection: { ...thisMac, machine }, botHomes: [home] };
+      const invoke = vi.fn(() => new Promise<never>(() => {}));
+      let drawn!: ReturnType<typeof create>;
+      act(() => {
+        drawn = create(
+          createElement(BridgeProvider, {
+            bridge: { ...bridgeOf(state), invoke },
+            children: createElement(AddedNote, { home, name: home.name }),
+          }),
+        );
+      });
+      const buttons = drawn.root.findAllByType("button");
+      if (unfinished) expect(buttons).toHaveLength(0);
+      else {
+        expect(buttons[0]!.children).toEqual(["Set up again"]);
+        act(() => buttons[0]!.props.onClick());
+        expect(invoke).toHaveBeenCalledExactlyOnceWith({
+          type: "machineAdd",
+          name: "sam@box",
+          by: expect.any(String),
+        });
+      }
+      act(() => drawn.unmount());
+    }
   });
 
   it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {
@@ -600,7 +656,7 @@ describe("Settings › Machines", () => {
     act(() => drawn.unmount());
   });
 
-  it("#6053: the window gives the add steps for a locked SSH key and an open chat points to them", () => {
+  it("#6053 #7863: the window gives the add's words for a locked SSH key and an open chat points to them", () => {
     const refused = (here: string, gaveUp: WaitGaveUp) =>
       studio({
         status: "reconnecting",
@@ -611,30 +667,33 @@ describe("Settings › Machines", () => {
         },
         wait: { since: 1, failed: 1, gaveUp },
       });
-    const connection = refused("this PC", { why: "sign-in-failed", passphrase: true });
     const result = { state: "sign-in-failed", why: "passphrase" };
-    const add = stopWords(
-      { name: "studio", step: "connected", status: "stopped", results: {} },
-      { call: "reach", result },
-      "this PC",
-      false,
-    );
-    const html = cover(connection);
-    const text = html.replace(/<[^>]+>/g, "");
-    expect(text).toContain(add.title);
-    expect(text).toContain(lineText(add.line!));
-    expect(text).toContain(lineText(add.info!));
-    expect(text).toContain(add.code!);
-    expect(html).toContain('aria-label="Copy command"');
-    expect(html).toContain(">Try again<");
-    expect(html).not.toContain("Terminal");
     const strip = (connection: ConnectionState) =>
       stripFor({ ...initialState, connection }, "dropped", null, "unreached");
-    expect(strip(connection)).toMatchObject({
-      text: "Your SSH key for studio needs its passphrase",
-      more: null,
-      action: "computer",
-    });
+    for (const here of ["this Mac", "this PC"]) {
+      const connection = refused(here, { why: "sign-in-failed", passphrase: true });
+      const add = stopWords(
+        { name: "studio", step: "connected", status: "stopped", results: {} },
+        { call: "reach", result },
+        here,
+        false,
+      );
+      const [main, ways] = cover(connection).split("<details");
+      const text = main!.replace(/<[^>]+>/g, "");
+      expect(text).toContain(add.title);
+      expect(text).toContain(lineText(add.line!));
+      expect(text).toMatch(/Connect with a code\s*Check again/);
+      expect(main).not.toContain("Try again");
+      expect(main).not.toContain("Copy command");
+      // Windows alone has commands, and only there.
+      if (here === "this Mac") expect(ways).toBeUndefined();
+      else expect(ways!.replace(/<[^>]+>/g, "")).toContain(add.others!.code);
+      expect(strip(connection)).toMatchObject({
+        text: "Your SSH key for studio is locked",
+        more: null,
+        action: "computer",
+      });
+    }
     for (const here of ["this Mac", "this computer", "this PC"]) {
       const unknown = refused(here, { why: "sign-in-failed" });
       const [main, ways] = cover(unknown).split("<details");
@@ -955,6 +1014,7 @@ describe("Settings › Machines", () => {
       expect(words({ why: "host-unknown" }).title).toBe("Den is waiting for your OK.");
       const kept = words({ why: "key-not-kept" });
       expect(kept.title).toBe("Can't check Den's key");
+      expect(kept.byCode).toBe(true);
       expect(lineText(kept.line)).toContain("homelab");
       expect(lineText(kept.line)).not.toContain("Den");
     });

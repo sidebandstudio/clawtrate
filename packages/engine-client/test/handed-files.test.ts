@@ -31,6 +31,7 @@ import type { Viewer } from "../src/session.ts";
 import { bigPicture } from "../../core/test/big-picture-fixture.ts";
 import { isHandedPicture } from "../src/fold/transcript.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { pressChoice } from "../../ui/src/work/cited-place.ts";
 import { entryName, sentEntries, sentList } from "../../ui/src/work/sent-in-chat.ts";
 
 /** A 1×1 PNG. */
@@ -518,6 +519,68 @@ describe("the files of one name sent before a message", () => {
     await list(client);
     await list(client, REPORT);
     expect([save("f1"), save("f300")]).toEqual(["report.csv", "note-300.txt"]);
+  });
+
+  it("#8499: Open at page asks which PDF when an older one from you shares the bot's file name", async () => {
+    const name = "report.pdf";
+    const type = "application/pdf";
+    const client = engineOf([{ ...at(2, name), type }], 3);
+    const held = client.record(KEY)!;
+    client.record = () => ({ ...held, earlier: true, turns: [] });
+    const read = client.read;
+    client.read = async (kind, payload) => {
+      if (kind !== "task.history") return read(kind, payload);
+      expect(payload).toMatchObject({ taskId: KEY, before: "asked", steps: false });
+      return {
+        earlier: false,
+        turns: [],
+        messages: [
+          {
+            id: "sent",
+            ordinal: 1,
+            createdAt: 1,
+            role: "person",
+            fromBot: null,
+            checkInId: null,
+            files: [{ id: "mine", name, type, size: 8 }],
+          },
+        ],
+      };
+    };
+    const matches = await list(client, { title: name, before: "asked", until: "answer" });
+    expect(matches.total).toBe(2);
+    const handed = {
+      file: { artifactId: "f2", name, mimeType: type, sizeBytes: 6 },
+      sentAt: 2,
+    };
+    expect(
+      pressChoice(
+        {
+          kind: "open",
+          name,
+          at: { page: 4 },
+          handed,
+          check: true,
+          before: "asked",
+        },
+        matches,
+      ),
+    ).toMatchObject({
+      many: [handed, { file: { artifactId: "mine" }, sender: null }],
+    });
+  });
+
+  it("#8423: with an unreadable gap even a bot's match cannot establish which file was quoted", async () => {
+    const client = engineOf([at(1, "report.csv")], 600);
+    const held = client.record(KEY)!;
+    client.record = () =>
+      ({ ...held, turns: [], earlier: true, skipped: [{ tooLarge: true }] }) as never;
+    const read = vi.spyOn(client, "read");
+    await expect(list(client, REPORT)).rejects.toThrow("The files didn't load.");
+    expect(read.mock.calls.map(([kind]) => kind)).toEqual(["task.handed"]);
+    await expect(list(client, { ...REPORT, title: "mine.csv" })).rejects.toThrow(
+      "The files didn't load.",
+    );
   });
 
   it("#4223: a list that can't be read to its end is refused, never taken for all", async () => {

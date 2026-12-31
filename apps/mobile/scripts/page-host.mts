@@ -73,6 +73,11 @@ const host = (frame: string, worker: string) => `(() => {
         "*",
       );
       if (page.app) tell({ opened: true, version: page.version });
+    } else if (page.app && !page.fills && data.field !== undefined) {
+      const field = data.field;
+      if (field === null || (Array.isArray(field) && field.length === 2 &&
+          field.every(Number.isFinite) && field[0] >= 0 && field[0] < field[1] && field[1] <= 16000))
+        tell({ field, tapped: data.tapped === true, version: page.version });
     } else if (page.app && typeof data.editing === "boolean") {
       tell({ editing: data.editing, version: page.version });
     } else if (page.app && typeof data.edited === "boolean") {
@@ -83,7 +88,7 @@ const host = (frame: string, worker: string) => `(() => {
     else if (data.escape) tell({ escape: true });
     else if (Array.isArray(data.kept)) {
       kept = data.kept;
-      if (page.app) tell({ kept, sent: Date.now(), version: page.version });
+      if (page.app) tell({ kept, full: data.full === true, sent: Date.now(), version: page.version });
     }
     else if (data.started) {
       up = true;

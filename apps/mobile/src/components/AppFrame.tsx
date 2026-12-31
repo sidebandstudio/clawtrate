@@ -14,6 +14,8 @@ import {
   type PageValues,
 } from "@clawtrate/core";
 import {
+  useCallback,
+  useContext,
   useId,
   useLayoutEffect,
   useEffect,
@@ -21,6 +23,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type ComponentRef,
 } from "react";
 import {
   AccessibilityInfo,
@@ -34,6 +37,7 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
 import { reviewLines } from "../../../../packages/ui/src/apps/words.ts";
+import { AppFieldContext } from "../file-links.ts";
 import type { OpenApp } from "../open-apps.ts";
 import { APPS_WORDS as W } from "../presentation/apps.ts";
 import { useRuntime } from "../runtime.ts";
@@ -278,13 +282,17 @@ function Page({
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
 
-  const keep = (pairs: PageValues) => {
+  const keep = (pairs: PageValues, full = false) => {
     const kept = session.keepsValues ? pairs : changes.current?.(app.values(), pairs);
     if (!kept) return;
     draft.current = new Map(pairs);
     app.keep(kept);
-    frame.current?.receive({ kept });
+    frame.current?.receive({ kept, full });
   };
+  const page = useRef<ComponentRef<typeof View>>(null);
+  const focus = useContext(AppFieldContext);
+  const blur = useCallback(() => focus?.({ page, blur: true }), [focus]);
+  useLayoutEffect(() => blur, [blur, version, trouble]);
   // Only this shape comes back from the host document; the session checks what the page wrote.
   const message = ({ nativeEvent }: WebViewMessageEvent) => {
     if (nativeEvent.url === "about:srcdoc") return;
@@ -296,6 +304,20 @@ function Page({
     }
     if (data.ready === true) return setReady(true);
     if (data.version !== version) return;
+    if (inline && data.field !== undefined) {
+      if (data.field === null) return blur();
+      if (!Array.isArray(data.field) || data.field.length !== 2) return;
+      const [top, bottom] = data.field;
+      if (
+        Number.isFinite(top) &&
+        Number.isFinite(bottom) &&
+        top >= 0 &&
+        top < bottom &&
+        bottom <= 16000
+      )
+        focus?.({ page, top, bottom, tapped: data.tapped === true });
+      return;
+    }
     const kept = pageValuesOf(data.kept);
     // A message sent before Back can cross it on the way from WebKit.
     const beforeBack = typeof data.sent === "number" && data.sent < parkedAt.current;
@@ -320,7 +342,7 @@ function Page({
     } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (kept) {
       if (pending.current) pending.current.kept = kept;
-      else keep(kept);
+      else keep(kept, data.full === true);
     } else if (data.started === true) {
       if (pending.current?.kept !== undefined) keep(pending.current.kept);
       pending.current = null;
@@ -458,6 +480,8 @@ function Page({
           )}
           {!visible && trouble === null && <Loading />}
           <View
+            ref={page}
+            onLayout={inline ? () => focus?.({ page, layout: true }) : undefined}
             testID="app-page"
             style={[
               inline

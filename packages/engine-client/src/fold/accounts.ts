@@ -210,6 +210,7 @@ const catalogOf = (agent: BotAgent, model: ShellModel): CatalogModel => ({
   levels: model.efforts,
   defaultLevel: model.defaultEffort,
   supportsFast: model.fast,
+  ...(model.price === undefined ? {} : { price: model.price }),
   ...(model.note === undefined ? {} : { note: model.note }),
   ...(model.noGoogle === true && { noGoogle: true as const }),
 });

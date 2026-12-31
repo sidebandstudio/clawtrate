@@ -281,14 +281,14 @@ describe("linking", () => {
     expect(world.host.everything()).not.toMatch(/sign-in|hold:|request:/);
   });
 
-  it("#4187: the page behind 'Open Clawtrate' says the way in words and leaves a link being made alone", async () => {
+  it("#4187: the page behind 'Open Clawtrate' opens Slack in the app and leaves a link being made alone", async () => {
     const page = await world.get("/open/slack");
     expect(page.status).toBe(200);
     // What the browser needs for a link that is being made there.
     expect(page.headers.get("set-cookie")).toBeNull();
     const html = await page.text();
     expect(html).toContain('<a href="clawtrate://connections/slack">Open Clawtrate</a>');
-    expect(html).toContain("Settings › Connections › Slack");
+    expect(html).not.toContain("Settings");
     expect((await world.get("/open/slack?team=T0TEAM")).status).toBe(200);
     expect((await world.post({ path: "/open/slack", init: { method: "POST" } })).status).toBe(405);
     expect((await world.get("/open/other")).status).toBe(404);
@@ -298,6 +298,18 @@ describe("linking", () => {
     expect(opens).toContain('<a href="clawtrate://open">Open Clawtrate</a>');
     // Nothing of its own address goes into it.
     expect(await (await world.get("/open?bot=otto&text=hi")).text()).toBe(opens);
+  });
+
+  it("#8542: the Discord button opens Discord connections without passing along a conversation", async () => {
+    const page = await world.get("/open/discord");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("set-cookie")).toBeNull();
+    const html = await page.text();
+    expect(html).toContain('<a href="clawtrate://connections/discord">Open Clawtrate</a>');
+    expect(await (await world.get("/open/discord?channel=123")).text()).toBe(html);
+    expect((await world.post({ path: "/open/discord", init: { method: "POST" } })).status).toBe(
+      405,
+    );
   });
 
   describe("a channel, by the link of one's own conversation", () => {

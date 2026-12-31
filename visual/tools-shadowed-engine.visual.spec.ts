@@ -61,8 +61,7 @@ for (const [size, theme] of scenes) {
         await withLine(page, theme, { kind: "tools-shadowed", agent });
         const line = page.getByTestId("engine-line");
         await expect(line).toHaveText(
-          `Otto can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-            `Rename or remove that server in ${program}'s settings.`,
+          `Otto can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
         );
         // At the end of the conversation, in view: the transcript has settled on it.
         await expect(line).toBeInViewport();

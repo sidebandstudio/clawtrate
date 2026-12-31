@@ -2,6 +2,7 @@
 // section, and the chat's row for a call they blocked. Plain text, no React and no DOM, so the phone
 // takes them too. The same rule check decides which saved answers the engine blocks.
 import {
+  ENGINE_AWAY,
   fileName,
   shownExactly,
   toolUse,
@@ -44,7 +45,7 @@ export const toolsLater = (name: string) => `${name}'s tool servers show here af
 /** Under "Only these files". */
 export const ONLY_FILES_LINE = "A folder covers what's in it. Nothing chosen: no file changes.";
 /** Why a folder couldn't be read, where the app or the engine says it in words for a person. */
-const UNREAD_WHY = ["Not connected to the engine.", "Another folder is still being read."];
+const UNREAD_WHY = [ENGINE_AWAY, "Another folder is still being read."];
 /**
  * In place of the files to choose from, where the bot's folder couldn't be read. Any other reason
  * is left out: the engine's can be "Bot moss: EACCES.", which names a folder and the system's code.

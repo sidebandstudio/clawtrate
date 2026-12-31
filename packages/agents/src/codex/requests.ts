@@ -16,7 +16,15 @@ import {
 import { isPathInside } from "../paths.ts";
 import { ACCESS_BLOCKED, otherComputerWords, PLACES_MAX } from "../other-computers.ts";
 import type { Blocked } from "../rules.ts";
-import { ONE_SPACED, oneLine, plainly, questionPrompts, shownPath, startsIn } from "../text.ts";
+import {
+  ONE_SPACED,
+  oneLine,
+  plainly,
+  questionChoice,
+  questionPrompts,
+  shownPath,
+  startsIn,
+} from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.ts";
@@ -545,7 +553,9 @@ export function describeAsk(
           prompt: prompts[index]!,
           options: [
             // A label can itself be "decline", the id reserved for skipping the question.
-            ...(question.options ?? []).map(({ label }, at) => ({ id: String(at + 1), label })),
+            ...(question.options ?? []).map(({ label, description }, at) =>
+              questionChoice(String(at + 1), label, description),
+            ),
             { id: DECLINE, label: "Skip" },
           ],
           freeText: question.isOther || !question.options?.length,

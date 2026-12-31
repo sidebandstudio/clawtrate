@@ -116,8 +116,8 @@ export const REMOVE_FILE = "Remove file";
 export const REMOVE_MEMORY = "Remove memory";
 export const STEPS_EDITED = "Save or cancel your change in Skills before removing these steps.";
 export const STEPS_NOT_REMOVED = "Those steps changed, so they weren't removed.";
-export const STEPS_UNCHECKED =
-  "Update Clawtrate on your bots' machine to check these steps before removing them.";
+export const stepsUnchecked = (computer = "your bots' machine") =>
+  `Update Clawtrate on ${computer} to check these steps before removing them.`;
 export const REMOVE_STEPS = "Remove steps";
 export const REMOVE_THIS_MEMORY = "Remove this memory?";
 
@@ -132,8 +132,12 @@ export function removeFileLine(bot: string, remembered: number): string {
   return `${bot} stops getting this file. ${kept}`;
 }
 /** What removing a memory does, and that the file it came from stays. */
-export const removeMemoryLine = (bot: string, file: string | null) =>
-  `${bot} stops getting this.${file === null ? "" : ` ${file} stays in ${bot}'s files.`}`;
+export function removeMemoryLine(bot: string, file: string | null, personal: boolean) {
+  const line = personal
+    ? "This removes the memory for every bot that uses your profile."
+    : `${bot} stops getting this.`;
+  return file === null ? line : `${line} ${file} stays in ${bot}'s files.`;
+}
 /** What removing a file the bot no longer has does: it only leaves the list. */
 export const removeMissingLine = (bot: string) =>
   `This takes it off the list. Nothing in ${bot}'s files changes.`;

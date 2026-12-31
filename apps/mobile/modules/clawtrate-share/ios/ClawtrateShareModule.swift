@@ -32,17 +32,37 @@ public final class ClawtrateShareModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ClawtrateShare")
 
-    // The scene appends on the main queue. A second delivery can't land between reading and clearing.
-    AsyncFunction("takeOpenedFiles") { () -> [String] in
+    // The scene appends on the main queue, including while an earlier file waits for a bot.
+    let key = "clawtrate.openedFile"
+    AsyncFunction("openedFiles") { (keep: Bool) throws -> [[String: String]] in
       let defaults = UserDefaults.standard
-      let key = "clawtrate.openedFile"
-      let files = defaults.stringArray(forKey: key) ?? []
+      let waiting = defaults.array(forKey: key) ?? []
+      // Earlier builds queued just the URL.
+      let files = waiting.compactMap { item -> [String: String]? in
+        if let uri = item as? String { return ["id": UUID().uuidString, "uri": uri] }
+        return item as? [String: String]
+      }
+      if waiting.first is String { defaults.set(files, forKey: key) }
+      if keep, !files.isEmpty {
+        var directory = URL.applicationSupportDirectory.appending(path: "Opened")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+      }
       if !Self.sweptInbox {
         Self.sweptInbox = true
-        Self.sweepInbox(keeping: files)
+        Self.sweepInbox(keeping: files.compactMap { $0["uri"] })
       }
-      if !files.isEmpty { defaults.removeObject(forKey: key) }
       return files
+    }.runOnQueue(.main)
+
+    AsyncFunction("finishOpenedFile") { (id: String) in
+      let defaults = UserDefaults.standard
+      let files = defaults.array(forKey: key) as? [[String: String]] ?? []
+      let waiting = files.filter { $0["id"] != id }
+      if waiting.isEmpty { defaults.removeObject(forKey: key) }
+      else { defaults.set(waiting, forKey: key) }
     }.runOnQueue(.main)
 
     // A native alert, picker or sheet can still be up after its React screen has left.

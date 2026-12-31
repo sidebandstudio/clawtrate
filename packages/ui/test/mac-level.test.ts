@@ -10,6 +10,7 @@ import {
   type EngineLine,
   type Task,
 } from "@clawtrate/core";
+import { FAULT_UNKNOWN } from "@clawtrate/engine/wire";
 import { createRequire } from "node:module";
 import { createElement, type ContextType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,6 +76,7 @@ async function show(
     scopes = OWNER,
     refuses = false,
     loses = false,
+    unsure = false,
     holds = false,
     stops = true,
     tasks = [] as Task[],
@@ -114,6 +116,7 @@ async function show(
         return new Promise(() => {});
       sent.push(command);
       if (holds) return new Promise(() => {});
+      if (unsure) return Promise.reject(new Error(FAULT_UNKNOWN));
       // As the desktop app passes on an answer lost with its connection.
       if (loses)
         return Promise.reject(
@@ -279,6 +282,20 @@ const UNSURE = MAC_CHANGE_WORDS.unsure("this Mac");
 describe("#7303: a change of Mac access whose answer was lost", () => {
   const OFF = { ...PIP, canUseMac: false };
   const LOOKS = { ...PIP, macLevel: "view" } as const;
+
+  it("#8080: a Mac that replies without confirming access gives the same advice as a lost reply", async () => {
+    const shown = await show([OFF], page, { unsure: true });
+    await shown.press(row(shown, "pip"));
+    expect(UNSURE).toBe(
+      "Clawtrate couldn’t confirm the change on this Mac. Check Mac access before trying again.",
+    );
+    expect(shown.text()).toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE]);
+    expect(row(shown, "pip").props["aria-checked"]).toBe(false);
+    await shown.now([PIP]);
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE, "Mac access on"]);
+  });
 
   it("#7303: it is said to be uncertain, and where to look, until the engine is read again", async () => {
     const shown = await show([OFF], page, { loses: true });
@@ -543,8 +560,12 @@ describe("#4657: the choice in a bot's own settings", () => {
       expect(way(none)).toEqual([]);
       await act(() => tree!.unmount());
       const on = await drawn({ settledMac }, { tasks: [task("Trip")] });
-      expect(line(on)).toEqual([]);
       expect(way(on)).toEqual([]);
+    });
+
+    it("#7453: with the switch on, it says that the bot doesn't ask", async () => {
+      const on = await drawn({}, { tasks: [task("Trip")] });
+      expect(line(on)).toEqual(["Allowed without asking"]);
     });
 
     it("#7046: an engine that says nothing of tasks leaves the switch without a line, as before", async () => {
@@ -1416,8 +1437,7 @@ describe("#6665: the card says what the bot could do on the Mac, and offers less
   it("#6665: its i says when each choice ends, and only of the choices it has", async () => {
     const all = (await card(wants(), OWNER, false, ada())).note;
     expect(all).toContain("Allow for this run ends when Ada is done.");
-    expect(all).toContain("Allow for this task and Always allow last until you turn them off in");
-    expect(all).toContain("Settings › Computer use");
+    expect(all).toContain("Allow for this task and Always allow last until you turn them off.");
     const one = (await card(wants({ options: oneRun }), OWNER)).note;
     expect(one).toBe("Allow for this run ends when Ada is done.");
     // An engine from before the yes for one run.

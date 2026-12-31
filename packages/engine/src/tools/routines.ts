@@ -6,7 +6,7 @@ import { ROUTINE_DAYS } from "@clawtrate/agents";
 import { z } from "zod";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, timeOnDays, type Schedule } from "../checkins/schedule.ts";
-import type { ListedCheckIn, ShownCheckIn } from "../checkins/state.ts";
+import { isOver, type ListedCheckIn, type ShownCheckIn } from "../checkins/state.ts";
 import type { CommitResult } from "../types.ts";
 import type { RoutineChange, TaskLine } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
@@ -131,8 +131,9 @@ function readBack(context: ToolContext, checkInId: string): ShownCheckIn | undef
   return "refused" in read ? undefined : (read.value as ShownCheckIn);
 }
 
-function foundWords(found: ShownCheckIn | undefined): string {
+function foundWords(context: ToolContext, found: ShownCheckIn | undefined): string {
   if (found === undefined) return "it is no longer listed.";
+  if (context.record.view((state) => isOver(state, found))) return "it is finished: its time came.";
   if (!found.enabled) return "it is paused.";
   if (found.nextRunAt === null) return "it is on, with no run left.";
   return `it is on, and its next run is ${scheduledTime(found.nextRunAt, found.schedule)}.`;
@@ -183,10 +184,14 @@ function change(
 const said = (text: string, line: Line): ToolResult => ({ text, title: line.name });
 
 /** A routine as list_routines gives it. */
-const entryOf = (each: ListedCheckIn) => ({
+const entryOf = (context: ToolContext, each: ListedCheckIn) => ({
   id: each.id,
   name: within(each.name),
-  state: each.enabled ? "on" : "paused",
+  state: each.enabled
+    ? "on"
+    : context.record.view((state) => isOver(state, each))
+      ? "finished"
+      : "paused",
   runs: runsOf(each.schedule),
   next_run:
     each.enabled && each.nextRunAt !== null ? scheduledTime(each.nextRunAt, each.schedule) : null,
@@ -208,8 +213,9 @@ export const listRoutines = defineTool({
   description:
     "Lists your routines: the messages you are sent at set times, which the person sees on the " +
     "Routines page, whoever made them, oldest first. Returns JSON: routines, each one's id, name, " +
-    "whether it is on or paused, when it runs, its next run, how its last one went (sent, " +
-    "skipped or failed) and when that was noted, and the start of its message, as many " +
+    "whether it is on, paused or finished (a one-time one whose time came), when it runs, its " +
+    "next run, how its last one went (sent, skipped or failed) and when that was noted, and the " +
+    "start of its message, as many " +
     "whole ones as fit; left_out, how many more did not; and next, where this part stopped while " +
     "any are left out, else null: call again with it as after for the rest. A routine added or put " +
     "back between two parts comes in the next one, so by the last part you were given every one " +
@@ -251,12 +257,12 @@ export const listRoutines = defineTool({
     const entries = [
       ...joined.map(({ at, checkIn }) => ({
         id: checkIn.id,
-        entry: entryOf(checkIn),
+        entry: entryOf(context, checkIn),
         next: place(from!.at, from!.id, at),
       })),
       ...listed.map((each) => ({
         id: each.id,
-        entry: entryOf(each),
+        entry: entryOf(context, each),
         next: place(each.createdAt, each.id, head),
       })),
     ];
@@ -288,7 +294,7 @@ export const pauseRoutine = defineTool({
   refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "paused"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "paused");
-    const found = foundWords(readBack(context, routine_id));
+    const found = foundWords(context, readBack(context, routine_id));
     return said(`Paused the routine "${line.name}". Read back: ${found}`, line);
   },
 });
@@ -303,7 +309,7 @@ export const resumeRoutine = defineTool({
   refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "resumed"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "resumed");
-    const found = foundWords(readBack(context, routine_id));
+    const found = foundWords(context, readBack(context, routine_id));
     return said(`Resumed the routine "${line.name}". Read back: ${found}`, line);
   },
 });
@@ -328,8 +334,9 @@ export const changeRoutineSchedule = defineTool({
   name: "change_routine_schedule",
   description:
     "Changes when one of your routines runs: on the days given, at one time of day, in one time " +
-    "zone, as the Routines page sets it. This task shows a line saying so, and the person can " +
-    "undo it. Its next run comes no sooner than " +
+    "zone, as the Routines page sets it. It then repeats every week: to move a one-time routine, " +
+    "or for any other repeat, schedule a new one with schedule_check_in and remove this one. This " +
+    "task shows a line saying so, and the person can undo it. Its next run comes no sooner than " +
     `${BOT_MIN_EVERY_MS / 60_000} minutes after its last planned run, nor after a routine's run that led ` +
     "to this turn. Returns when it runs and its next run, read back after the change, or why it " +
     "was refused.",
@@ -354,7 +361,7 @@ export const changeRoutineSchedule = defineTool({
     const found = readBack(context, routine_id);
     const runs = found === undefined ? "" : `it runs ${runsWords(found.schedule)}, and `;
     return said(
-      `Changed when the routine "${line.name}" runs. Read back: ${runs}${foundWords(found)}`,
+      `Changed when the routine "${line.name}" runs. Read back: ${runs}${foundWords(context, found)}`,
       line,
     );
   },
@@ -377,7 +384,7 @@ export const changeRoutineMessage = defineTool({
     const found = readBack(context, routine_id);
     const kept = found?.text === message ? "its message is the one you gave, and " : "";
     return said(
-      `Changed the message of the routine "${line.name}". Read back: ${kept}${foundWords(found)}`,
+      `Changed the message of the routine "${line.name}". Read back: ${kept}${foundWords(context, found)}`,
       line,
     );
   },
@@ -393,7 +400,7 @@ export const removeRoutine = defineTool({
   refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "removed"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "removed");
-    const found = foundWords(readBack(context, routine_id));
+    const found = foundWords(context, readBack(context, routine_id));
     const until = clockTime(Number(line.until), "UTC");
     return said(
       `Removed the routine "${line.name}". Read back: ${found} The person can put it back ` +
