@@ -14,6 +14,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import {
   useEffect,
+  useRef,
   useState,
   type ComponentProps,
   type ComponentRef,
@@ -21,6 +22,7 @@ import {
   type Ref,
 } from "react";
 import {
+  AppState,
   type ColorValue,
   Keyboard,
   Linking,
@@ -338,15 +340,32 @@ export function Button({
   );
 }
 
-/** Under a line that says iOS refused Clawtrate the camera or Photos: its own page of Settings. */
-export const PhoneSettings = () => (
-  <Button
-    testID="open-iphone-settings"
-    label="Open iPhone Settings"
-    style={{ minHeight: TOUCH.taskRow }}
-    onPress={() => void Linking.openURL("app-settings:").catch(() => {})}
-  />
-);
+/**
+ * Under a line that says iOS refused Clawtrate the camera or Photos: its own page of Settings.
+ * `onReturn`: the person is back from there, and it may be on now.
+ */
+export function PhoneSettings({ onReturn }: { onReturn: () => void }) {
+  const away = useRef(false);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status !== "active" || !away.current) return;
+      away.current = false;
+      onReturn();
+    });
+    return () => subscription.remove();
+  }, [onReturn]);
+  return (
+    <Button
+      testID="open-iphone-settings"
+      label="Open iPhone Settings"
+      style={{ minHeight: TOUCH.taskRow }}
+      onPress={() => {
+        away.current = true;
+        void Linking.openURL("app-settings:").catch(() => {});
+      }}
+    />
+  );
+}
 
 /**
  * A system button's look as a screen's one main button: the accent fill, its label in the colour the

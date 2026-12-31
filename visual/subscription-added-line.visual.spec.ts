@@ -184,8 +184,7 @@ test.describe("Undo on an added subscription's line", () => {
     expect(sent).toEqual([{ type: "undoSubscriptionAdd", addId: "a1" }]);
 
     const refusal =
-      "Codex · Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
-      "Settings instead.";
+      "Codex · Side is signed in or a bot has run on it since, so this can't be undone.";
     const again = await withLine(page, false);
     await undoAnswers(page, refusal);
     await again.getByRole("button", { name: /^Undo/ }).click();

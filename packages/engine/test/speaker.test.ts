@@ -377,13 +377,15 @@ describe("#4324: everyone whose words a run is given counts for what it may chan
     },
   );
 
-  it("#4324: an answer that couldn't come back by itself counts once a retry's call is given it", () => {
+  it("#4324: an answer that could start no run counts once a retry's call is given it", () => {
     const { e, taskId, child, finish, unable, again } = retried({ replyBack: true });
     unable(finish);
-    expect(e.record().snapshot(taskId).messages).toHaveLength(1);
+    // It waits in the chat, with no run of its own.
+    expect(e.record().snapshot(taskId).messages.at(-1)).toMatchObject({ fromTask: child });
+    expect(e.record().snapshot(taskId).turns).toHaveLength(1);
     const retry = again();
     expect(allows(e, retry)).toEqual({ manage: true, ownerOnly: true });
-    e.commit("handoff.replied", { taskId: child });
+    e.commit("handoff.take", { taskId: child });
     expect(allows(e, retry)).toEqual({ manage: false, ownerOnly: true });
   });
 

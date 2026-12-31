@@ -8,11 +8,12 @@
 import { Alert } from "react-native";
 import { clockTime } from "../../../packages/ui/src/format.ts";
 import { LET_IN_WORDS } from "../../../packages/ui/src/join-words.ts";
+import { sharedMachineInside } from "./machine-name.ts";
 import { JOIN_WORDS as J } from "./presentation/connect-words.ts";
 import { phoneMachine } from "./presentation/gateway-state.ts";
 import type { Runtime } from "./runtime.ts";
 
-type Machine = Pick<Runtime, "client" | "send" | "redact" | "engineSession">;
+type Machine = Pick<Runtime, "client" | "send" | "redact" | "engineSession" | "machines">;
 
 /** Request ids are UUIDs, so one set serves every engine. */
 const asked = new Set<string>();
@@ -56,7 +57,8 @@ export function askJoins(machines: readonly Machine[], scheme: "light" | "dark")
           });
         next();
       };
-      const computer = phoneMachine(connection, machine.engineSession);
+      const computer =
+        sharedMachineInside(machine) ?? phoneMachine(connection, machine.engineSession);
       const asking = J.asked(request.name, computer, clockTime(request.askedAt));
       Alert.alert(
         J.title,

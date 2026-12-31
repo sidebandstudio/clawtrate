@@ -17,6 +17,9 @@ const CANT_HERE = "Clawtrate can't update itself from where it is now.";
 const IN_APPLICATIONS = "Clawtrate is in Applications now.";
 export const WINDOWS_INSTALL_STEPS =
   "To update, download the new installer, quit Clawtrate, then run it.";
+/** The same where the update didn't fit: the installer takes that room however it is started. */
+export const WINDOWS_NO_ROOM_STEPS =
+  "The update didn't fit on the disk. Free up space first, then download the new installer, quit Clawtrate and run it.";
 const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
   "windows-all-users": WINDOWS_INSTALL_STEPS,

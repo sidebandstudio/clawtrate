@@ -30,7 +30,7 @@ const run = async (file: string, args: readonly string[], env: Record<string, st
 
 /**
  * The milliseconds this computer was awake since it started, by the system's own clock for it;
- * undefined when the system can't say, and then time asleep counts as time awake.
+ * undefined when the system can't say.
  */
 export async function readAwake(): Promise<number | undefined> {
   try {
@@ -66,10 +66,11 @@ export interface AwakeTime {
   sinceStart(): { awake: number; up: number } | undefined;
   /**
    * Reads how long this computer was awake. `anew`: from here on, whatever it slept before.
-   * `fix` gets the sleep it found, to take off a time taken from `now` before it was known.
+   * `fix` gets the sleep it found, to take off a time taken from `now` before it was known. `late`
+   * is how long nothing was looked at: that was sleep where the system can't say.
    * Undefined where its clock says nothing of sleep.
    */
-  look(anew?: boolean, fix?: (slept: number) => void): Promise<void> | undefined;
+  look(anew?: boolean, fix?: (slept: number) => void, late?: number): Promise<void> | undefined;
   /** Whether such a reading is under way. */
   looking(): boolean;
 }
@@ -81,6 +82,7 @@ export function awakeTime(clock: TurnClock): AwakeTime {
   let read: { at: number; awake: number } | undefined;
   let reading: Promise<void> | undefined;
   let again = false;
+  let missed = 0;
   const fixes: ((slept: number) => void)[] = [];
   const ask = (awake: Promise<number | undefined>) =>
     new Promise<number | undefined>((resolve) => {
@@ -94,8 +96,9 @@ export function awakeTime(clock: TurnClock): AwakeTime {
     now,
     sinceStart: () =>
       read && { awake: read.awake + now() - read.at, up: clock.up?.() ?? Number.POSITIVE_INFINITY },
-    look(anew = false, fix) {
+    look(anew = false, fix, late = 0) {
       again ||= anew;
+      missed = Math.max(missed, late);
       if (clock.awake === undefined) return undefined;
       if (fix !== undefined) fixes.push(fix);
       return (reading ??= ask(clock.awake()).then((awake) => {
@@ -103,11 +106,12 @@ export function awakeTime(clock: TurnClock): AwakeTime {
         const before = slept;
         // What it slept while no run went on is no run's.
         if (again) read = undefined;
+        if (awake !== undefined && read !== undefined)
+          slept = Math.max(slept, elapsed() - read.at - (awake - read.awake));
+        else if (!again) slept += missed;
+        if (awake !== undefined) read ??= { at: now(), awake };
         again = false;
-        if (awake !== undefined) {
-          if (read === undefined) read = { at: now(), awake };
-          else slept = Math.max(slept, elapsed() - read.at - (awake - read.awake));
-        }
+        missed = 0;
         for (const each of fixes.splice(0)) each(slept - before);
       }));
     },
