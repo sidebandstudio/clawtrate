@@ -239,7 +239,8 @@ it("#8656: a clock set back starts the count again and keeps the last that worke
   works();
   const service = await start();
   await checksAt(service, 0);
-  server.route("/stable", hangsUp);
+  // Read, but it makes no sense: that sets the time of the last read, not of one that worked.
+  server.route("/stable", (_req, res) => void res.writeHead(200).end("{"));
   await checksAt(service, 100, 101, 102, 103, 104);
   await checksAt(service, 3);
   expect(service.get().checksFailing).toBeUndefined();
