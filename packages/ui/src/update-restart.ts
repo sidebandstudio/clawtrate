@@ -145,8 +145,7 @@ export function handoffLocked(state: DesktopUpdateState) {
 
 /** Whether the app that handed the update off finished quitting, when it recorded that. */
 function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
-  if (attempt.quit === "not-finished")
-    return " No finished quit was recorded for this update. The installer waits for the app to quit.";
+  if (attempt.quit === "not-finished") return " No finished quit was recorded for this update.";
   if (attempt.quit === "not-read")
     return " Clawtrate couldn't read whether the app finished quitting for the update.";
   if (attempt.quit !== "finished") return "";

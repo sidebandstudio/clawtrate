@@ -608,6 +608,9 @@ it("#8654: an update that didn't go in is said beside the offer, until the perso
   const beside = render(offered, { lastAttempt });
   expect(beside.actions).toEqual(["Download"]);
   expect(beside.html).not.toContain("Check for updates to try again.");
+  // No installer waits by now, so nothing may suggest quitting for one.
+  const stopped = render(offered, { lastAttempt: { ...lastAttempt, quit: "not-finished" } });
+  expect(stopped.html).toContain(`${said} No finished quit was recorded for this update.</small>`);
   expect(render({ kind: "nothing-newer" }, { lastAttempt }).html).not.toContain(said);
   // The progress of a download is read out again and again, and this line isn't.
   const running = { kind: "downloading", version: "1.1.0", received: 1, expected: 9 } as const;
@@ -759,7 +762,7 @@ it("F-231: says when the check left a copy it couldn't remove, and that it tries
 it.each([
   [
     { quit: "not-finished" },
-    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update. The installer waits for the app to quit. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update. Check for updates to try again.",
   ],
   [
     { quit: "finished", quitMs: 23_400 },
