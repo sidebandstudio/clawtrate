@@ -258,6 +258,7 @@ describe("a session that answers from what it is given alone", () => {
       source: { type: "base64", media_type: "image/png", data },
     });
     expect(words.text).toContain('"plan.pdf" (application/pdf); "wide.png" (image/png).');
+    expect(words.text).toContain('Pictures in order: "dock.png"</attached-files>');
     expect(words.text).toContain("say that you couldn't read it");
     expect(words.text.endsWith("What is two and two?")).toBe(true);
     expect(JSON.stringify([asked, opened])).not.toContain(folder);

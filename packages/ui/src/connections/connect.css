@@ -94,6 +94,10 @@
   margin-bottom: 14px;
 }
 
+.cx-changed {
+  color: var(--warn);
+}
+
 .cx-choices + :is(.cx-card-line, [role="status"]) {
   margin-top: 14px;
 }
@@ -173,7 +177,29 @@
   color: var(--danger);
 }
 
-/* The question before Disconnect: its three buttons stand in one row where there is room. */
+/* The question before Disconnect: the whole address, however long, and every answer, also in a small
+   window or with large text. */
+.cx-disconnect {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cx-disconnect h2 {
+  overflow-wrap: anywhere;
+}
+
+.b-confirm.cx-disconnect .b-actions .button {
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+  white-space: normal;
+}
+
+[data-input="touch"] .b-confirm.cx-disconnect .b-actions .button {
+  min-height: var(--tap-min);
+}
+
+/* Its three buttons stand in one row where there is room. */
 @media (min-width: 688px) {
   .b-dialog[data-kind="confirm"]:has(.cx-disconnect) {
     width: 462px;

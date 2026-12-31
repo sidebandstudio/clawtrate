@@ -58,6 +58,16 @@ function hermesWrites(path: string, sql: string): void {
   db.close();
 }
 
+/** A newer copy of row `id` that Hermes shows in its place, as when it shortens a chat. */
+const newerCopy = (id: number) =>
+  `INSERT INTO messages (session_id, role, content, timestamp, display_identity, display_order)
+     SELECT session_id, role, content, timestamp, display_identity, display_order FROM messages WHERE id = ${id};
+   UPDATE messages SET active = 0, compacted = 1 WHERE id = ${id}`;
+
+/** Takes back the newest copy of row `id`; its older copy stays shown. */
+const takeBackNewest = (id: number) =>
+  `UPDATE messages SET active = 0 WHERE id = (SELECT MAX(id) FROM messages WHERE content = (SELECT content FROM messages WHERE id = ${id}))`;
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("a long Hermes chat", () => {
@@ -114,17 +124,65 @@ describe("a long Hermes chat", () => {
     async (_, slotted) => {
       const { path, chat } = longChat(slotted);
       const before = await allOf(chat.messages());
-      hermesWrites(
-        path,
-        `INSERT INTO messages (session_id, role, content, timestamp, display_identity, display_order)
-         SELECT session_id, role, content, timestamp, display_identity, display_order FROM messages WHERE id = 301;
-       UPDATE messages SET active = 0, compacted = 1 WHERE id = 301`,
-      );
+      hermesWrites(path, newerCopy(301));
       const after = await allOf(chat.messages());
       expect(after.map(({ text, source }) => [text, source.seq])).toEqual(
         before.map(({ text, source }) => [text, source.seq]),
       );
       expect(after[300]?.source.seq).toBe(301);
+    },
+  );
+
+  it("#6249: a chat Hermes changes while it is read says so for what comes the next time", async () => {
+    const { path, chat } = longChat();
+    hermesWrites(path, newerCopy(301));
+    const read: string[] = [];
+    for await (const { text } of chat.messages()) {
+      if (read.push(text) !== 1) continue;
+      // Hermes takes back the copy of line 300 it shows, and lines 500 and 501 for good.
+      hermesWrites(
+        path,
+        `${takeBackNewest(301)};
+         UPDATE messages SET active = 0 WHERE content IN ('line 500', 'line 501')`,
+      );
+    }
+    expect(read).toEqual(
+      LINES.filter((line) => !["line 300", "line 500", "line 501"].includes(line)),
+    );
+    const where = `${path} (s-long)`;
+    expect(chat.skipped).toEqual([
+      // The older copy of line 300, and lines 500 and 501.
+      { what: "3 messages", where, why: "not shown in Hermes" },
+      {
+        what: "1 message",
+        where,
+        why: "changed in Hermes while the chat was read",
+        left: "messagesNotReadYet",
+        count: 1,
+      },
+    ]);
+  });
+
+  it.each([
+    ["with no slots", false],
+    ["with slots", true],
+  ])(
+    "#6249: %s, a message whose shown copy Hermes takes back while it is read, with an older copy left, is counted as left out",
+    async (_, slotted) => {
+      const { path, chat } = longChat(slotted);
+      hermesWrites(path, newerCopy(301));
+      let first = true;
+      for await (const _message of chat.messages()) {
+        if (!first) continue;
+        first = false;
+        hermesWrites(path, takeBackNewest(301));
+      }
+      expect(chat.skipped.filter((entry) => entry.left)).toMatchObject([
+        { what: "1 message", left: "messagesNotReadYet", count: 1 },
+      ]);
+      // The next import brings it, under the number it is known by.
+      const again = await allOf(chat.messages());
+      expect(again[300]).toMatchObject({ text: "line 300", source: { seq: 301 } });
     },
   );
 });

@@ -385,7 +385,7 @@ async function using(
       );
     if (error instanceof ReadsUsedUp)
       return refuse(
-        `Your bots have read this calendar ${MAX_CALENDAR_READS} times today, the most Clawtrate allows. They can read it again at ${nextGoogleDay()}.`,
+        `Your bots have asked for this calendar ${MAX_CALENDAR_READS} times today, the most Clawtrate allows. They can ask again at ${nextGoogleDay()}.`,
       );
     if (error instanceof GoogleDayUsedUp)
       return refuse(

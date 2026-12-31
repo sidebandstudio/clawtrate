@@ -156,13 +156,14 @@ test("F-375: Forget removes an item from the engine's file at once, and Undo put
 }) => {
   const memory = await openMemory(page);
   const item = memory.getByRole("listitem").filter({ hasText: added });
+  const before = await memoryFile("MEMORY.md");
   await item.getByRole("button", { name: "Forget", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(item).toHaveCount(0);
   expect(await memoryFile("MEMORY.md")).not.toContain(added);
   await memory.getByRole("button", { name: "Undo" }).click();
   await expect(item).toBeVisible();
-  expect(await memoryFile("MEMORY.md")).toContain(added);
+  expect(await memoryFile("MEMORY.md")).toBe(before);
   await item.getByRole("button", { name: "Forget", exact: true }).click();
   await expect(item).toHaveCount(0);
   const file = await memoryFile("MEMORY.md");
@@ -218,6 +219,181 @@ test("F-212: an item another editor changed meanwhile is refused, and the draft 
   ).toBeVisible();
   await expect(editor).toHaveValue("My unsaved draft.");
   expect(await memoryFile("MEMORY.md")).toBe(newer);
+});
+
+test("#6382: Save keeps the link and a refused edit keeps the draft", async ({ page }) => {
+  const plan = "See [the plan](https://example.com/plan).";
+  const rest = "\n\nRuns on Fridays.\n\nSwims on Sundays.\n";
+  await seedWriteMemory(own.url, botId, "MEMORY.md", plan + rest);
+  const memory = await openMemory(page);
+  const editor = memory.getByLabel("Memory text");
+  const edit = (shown: string) =>
+    memory
+      .getByRole("listitem")
+      .filter({ hasText: shown })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+  const save = memory.getByRole("button", { name: "Save memory" });
+
+  // Opened on what the file holds, and saved as it is: nothing changes.
+  await edit("See the plan.");
+  await expect(editor).toHaveValue(plan);
+  await expect(editor).toBeFocused();
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect(await memoryFile("MEMORY.md")).toBe(plan + rest);
+
+  // One word changed: the address and the notes around it stay.
+  const read = plan.replace("See", "Read");
+  await edit("See the plan.");
+  await editor.fill(read);
+  await save.click();
+  await expect(memory.getByRole("listitem").filter({ hasText: "Read the plan." })).toBeVisible();
+  expect(await memoryFile("MEMORY.md")).toBe(read + rest);
+
+  // A text that would hide the next note is refused, and stays to be put right.
+  await edit("Read the plan.");
+  await editor.fill("<!-- pending");
+  await save.click();
+  await expect(memory.getByRole("alert")).toHaveText(
+    "That would change another note too, so it wasn't saved.",
+  );
+  await expect(editor).toHaveValue("<!-- pending");
+  await expect(editor).toBeFocused();
+  expect(await memoryFile("MEMORY.md")).toBe(read + rest);
+
+  // Only the address changed elsewhere: that change stands, and the draft is there after a reload.
+  const elsewhere = read.replace("/plan)", "/plan-2)") + rest;
+  await seedWriteMemory(own.url, botId, "MEMORY.md", elsewhere);
+  await editor.fill("Read my plan.");
+  await save.click();
+  await expect(memory.getByRole("alert")).toContainText("changed since it was listed");
+  await openMemory(page);
+  await expect(
+    memory.getByText("Otto's memory changed while you were editing. Your text is kept here."),
+  ).toBeVisible();
+  await expect(editor).toHaveValue("Read my plan.");
+  expect(await memoryFile("MEMORY.md")).toBe(elsewhere);
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+  await edit("Read the plan.");
+  await expect(editor).toHaveValue(read.replace("/plan)", "/plan-2)"));
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+test("#6451: Add keeps line breaks, spacing and links in both places, for that bot's new task alone", async ({
+  page,
+}) => {
+  const before = "# Notes\n\n- See [the plan](https://example.com/plan).\n";
+  await seedWriteMemory(own.url, botId, "MEMORY.md", before);
+  const memory = await openMemory(page);
+  const editor = memory.getByLabel("Memory text");
+  const save = memory.getByRole("button", { name: "Save memory" });
+  const note = "Gate [map](https://example.com/gate)\n  Bring  two `keys`.";
+  await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
+
+  // Two notes at once are refused, and the text stays.
+  await editor.fill("Tulips.\n\n- Bulbs");
+  await save.click();
+  await expect(memory.getByRole("alert")).toHaveText(
+    "That would become more than one note, so it wasn't saved.",
+  );
+  await expect(editor).toHaveValue("Tulips.\n\n- Bulbs");
+  await expect(editor).toBeFocused();
+  expect(await memoryFile("MEMORY.md")).toBe(before);
+
+  await editor.fill(note);
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect(await memoryFile("MEMORY.md")).toBe(`${before}\n- ${note}\n`);
+
+  const about = "Weekly list.\n  https://example.com/weekly";
+  const profile = profileFile();
+  await memory.getByRole("button", { name: "Add something about you" }).click();
+  await editor.fill(about);
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect(profileFile()).toBe(`${profile}\n- ${about}\n`);
+  expect(await memoryFile("MEMORY.md")).toBe(`${before}\n- ${note}\n`);
+
+  // Opened again after a reload, the note is as it was typed.
+  await openMemory(page);
+  await memory
+    .getByRole("listitem")
+    .filter({ hasText: "Gate map" })
+    .getByRole("button", { name: "Edit", exact: true })
+    .click();
+  await expect(editor).toHaveValue(note);
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // Start both tasks from Otto. Opening Planner first folds Otto's list and moves
+  // Planner's New task button out from under the pointer.
+  const ottoRow = page.getByTestId("bot-list").getByRole("button", { name: /^Otto(,|$)/ });
+  const given = async (name: string) => {
+    await expect(ottoRow).toHaveAttribute("aria-current", "true");
+    await page.getByRole("button", { name: `New task with ${name}`, exact: true }).click();
+    await expect(
+      page
+        .getByRole("list", { name: `${name}'s tasks` })
+        .locator('[data-testid="task"][aria-current="true"]'),
+    ).toHaveCount(1);
+    const opened = own.instructions.length;
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("What do you remember?");
+    await composer.press("Enter");
+    await expect.poll(() => own.instructions.length).toBe(opened + 1);
+    return own.instructions.at(-1)!;
+  };
+  const otto = await given("Otto");
+  expect(otto).toContain(note);
+  expect(otto).toContain(about);
+  const planner = await given("Planner");
+  expect(planner).toContain(about);
+  expect(planner).not.toContain("Gate [map]");
+
+  // The same from Settings › General › About you.
+  await page.keyboard.press("ControlOrMeta+,");
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("button", { name: "General", exact: true })
+    .click();
+  await page.getByTestId("about-you-row").click();
+  const you = page.getByTestId("about-you-page");
+  await page.getByRole("button", { name: "Add fact", exact: true }).click();
+  const fields = you.getByLabel("Memory text");
+  const kept = profileFile();
+  await fields.fill("Monthly list.\n- Seeds");
+  await you.getByRole("button", { name: "Save memory" }).click();
+  await expect(you.getByRole("alert")).toHaveText(
+    "That would become more than one note, so it wasn't saved.",
+  );
+  await expect(fields).toHaveValue("Monthly list.\n- Seeds");
+  const monthly = "Monthly list.\n  [Seeds](https://example.com/seeds)  `x`";
+  await fields.fill(monthly);
+  await you.getByRole("button", { name: "Save memory" }).click();
+  await expect(fields).toHaveCount(0);
+  expect(profileFile()).toBe(`${kept}\n- ${monthly}\n`);
+});
+
+test("#8482: the open Memory page follows another device, with the words being typed and the scroll left", async ({
+  page,
+}) => {
+  const notes = Array.from({ length: 8 }, (_, n) => `- Bed ${n + 1} is planted.\n`).join("");
+  await seedWriteMemory(own.url, botId, "MEMORY.md", notes);
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const memory = await openMemory(page);
+  await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
+  const editor = memory.getByLabel("Memory text");
+  await editor.pressSequentially("Water the");
+  const top = () => editor.evaluate((node) => node.getBoundingClientRect().top);
+  const before = await top();
+  await seedWriteMemory(own.url, botId, "MEMORY.md", notes.replace("Bed 8", "Bed 9"));
+  await expect(memory.getByText("Bed 9 is planted.")).toBeAttached();
+  await expect(memory.getByText("Bed 8 is planted.")).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  expect(await top()).toBe(before);
+  await page.keyboard.type(" beans.");
+  await expect(editor).toHaveValue("Water the beans.");
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 test("F-211: a memory file too large to read says so in its own group, and the others stay usable", async ({

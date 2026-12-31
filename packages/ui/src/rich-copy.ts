@@ -15,10 +15,11 @@ import {
   MAX_MARKDOWN_NESTING,
   MAX_PREVIEW_CHARS,
 } from "@clawtrate/core";
-import type { Nodes, Parent, Root } from "mdast";
+import type { Nodes, Parent, PhrasingContent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { inLines, LINES } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
 
@@ -114,8 +115,11 @@ function fromNode(node: Nodes, tight = false): string {
       return tag(`h${node.depth}`, childrenOf(node));
     case "text":
       return textOf(node.value);
-    case "emphasis":
-      return tag("em", childrenOf(node));
+    // One written as a pair of tags in a reply keeps its kind, where the clean form has that kind.
+    case "emphasis": {
+      const kind = KINDS[(node.data?.hName ?? "em").toUpperCase()];
+      return kind ? tag(kind, childrenOf(node)) : childrenOf(node);
+    }
     case "strong":
       return tag("strong", childrenOf(node));
     case "delete":
@@ -162,7 +166,7 @@ function fromNode(node: Nodes, tight = false): string {
       return textOf(`[${node.label ?? node.identifier}]`);
     case "footnoteDefinition":
       return tag("p", textOf(`[${node.label ?? node.identifier}]`)) + childrenOf(node);
-    // Raw HTML is never drawn by the reader, so it is not copied; nor are definitions.
+    // Raw HTML that `readTags` left is never drawn, so it is not copied; nor are definitions.
     case "html":
     case "definition":
       return "";
@@ -171,12 +175,34 @@ function fromNode(node: Nodes, tight = false): string {
   }
 }
 
+/** A paragraph's words with each line end in them a break. */
+const broken = (nodes: PhrasingContent[]): PhrasingContent[] =>
+  nodes.flatMap((node): PhrasingContent[] => {
+    if ("children" in node)
+      return [{ ...node, children: broken(node.children) } as PhrasingContent];
+    if (node.type !== "text") return [node];
+    return node.value
+      .split(/\r\n|\r|\n/)
+      .flatMap((value, at) => [
+        ...(at ? [{ type: "break" as const }] : []),
+        { type: "text" as const, value },
+      ]);
+  });
+
 /**
  * A Markdown text's clean form, or null past `MAX_RICH_COPY_CHARS`, or nested deeper than the
  * preview draws (`MAX_MARKDOWN_NESTING`, counted before anything is parsed: parsing such a text
- * can take seconds, then fail), or when building it fails.
+ * can take seconds, then fail), or when building it fails. `readTags`: how the chat shows the tags
+ * in it (`readReplyTags` for a bot's reply,
+ * `typedMarkup` for a person's own words); without it they are left out.
+ * `lines`: a message’s lines as the chat draws them (`drawLines`). `typed`: a person’s own.
  */
-export function htmlOfMarkdown(markdown: string): string | null {
+export function htmlOfMarkdown(
+  markdown: string,
+  readTags?: (tree: Root, source: string) => void,
+  typed = false,
+  lines = typed,
+): string | null {
   if (markdown.length > MAX_RICH_COPY_CHARS) return null;
   if (nestingOf(markdown) > MAX_MARKDOWN_NESTING) return null;
   return built(() => {
@@ -184,9 +210,18 @@ export function htmlOfMarkdown(markdown: string): string | null {
       extensions: [gfm()],
       mdastExtensions: [gfmFromMarkdown()],
     });
+    readTags?.(tree, markdown);
     addresses = definitionsOf(tree);
     try {
-      return fromNode(tree);
+      return tree.children
+        .map((node) =>
+          fromNode(
+            lines && inLines(node, markdown, typed)
+              ? { ...node, children: broken(node.children) }
+              : node,
+          ),
+        )
+        .join("");
     } finally {
       addresses = new Map();
     }
@@ -282,10 +317,14 @@ function diagramLabel(part: Element | DocumentFragment): string {
   return alt ? tag("p", textOf(alt)) : "";
 }
 
-/** One node of the selected part, as the clean form has it. `inCell`: inside a table's cell. */
-function fromDom(node: Node, inCell = false): string {
+/**
+ * One node of the selected part, as the clean form has it. `inCell`: inside a table's cell;
+ * `lines`: in a paragraph whose line breaks are drawn as lines.
+ */
+function fromDom(node: Node, inCell = false, lines = false): string {
   if (node.nodeType === TEXT) {
     const text = node.textContent ?? "";
+    if (lines) return cellOf(text);
     // The line breaks the renderer leaves between blocks are no text of the file's.
     if (/^\s*\n\s*$/.test(text)) {
       const parent = node.parentNode;
@@ -296,11 +335,12 @@ function fromDom(node: Node, inCell = false): string {
     return textOf(text);
   }
   if (node.nodeType === FRAGMENT)
-    return [...node.childNodes].map((child) => fromDom(child, inCell)).join("");
+    return [...node.childNodes].map((child) => fromDom(child, inCell, lines)).join("");
   if (!isElement(node) || hidden(node)) return "";
   inTime();
   const name = node.tagName.toUpperCase();
-  const inner = () => [...node.childNodes].map((child) => fromDom(child, inCell)).join("");
+  const inLine = lines || node.classList.contains(LINES);
+  const inner = () => [...node.childNodes].map((child) => fromDom(child, inCell, inLine)).join("");
   if (name === "FIGURE" && node.classList.contains("md-diagram"))
     return inner() || diagramLabel(node);
   if (name === "IMG") {
@@ -417,8 +457,11 @@ export function htmlOfSelection(
     for (let node = at; node && node !== within?.root; node = node.parentNode)
       if (isElement(node)) holders.push(node);
     const code = holders.findIndex((each) => each.tagName.toUpperCase() === "PRE");
+    const lines = holders.some((each) => each.classList.contains(LINES));
     let html =
-      code === -1 ? fromDom(fragment) : tag("pre", tag("code", textOf(codeText(fragment))));
+      code === -1
+        ? fromDom(fragment, false, lines)
+        : tag("pre", tag("code", textOf(codeText(fragment))));
     // A selection inside the figure can clone just its button, leaving the figure here.
     if (!html && at && isElement(at) && at.classList.contains("md-diagram"))
       html = diagramLabel(fragment);
@@ -465,7 +508,7 @@ export function formOfSelection(range: Range, plain: string, root: Node): string
 
 // From a table's cells ---------------------------------------------------------------------
 
-/** A cell's text in the clean form: its line breaks kept. */
+/** Text in the clean form, a cell's or a message's own lines: its line breaks kept. */
 const cellOf = (cell: string) => textOf(cell).replace(/\r\n|\r|\n/g, "<br>");
 
 /** Text as one paragraph: its line breaks kept. */

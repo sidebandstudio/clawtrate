@@ -16,6 +16,7 @@ import {
 } from "./fixture.ts";
 
 const AWAY = "Can't reach this bot's computer right now.";
+const AFTER_RESTART = "You can keep writing. Sending works again after the restart.";
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
 const READ_ONLY = /Read-only/;
@@ -161,6 +162,54 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.type(", please");
       await expect(field(page)).toHaveValue(`${DRAFT}, please`);
       await picture(page, `reconnect-composer-dark-${size.name}.png`);
+    });
+
+    test("#6007: while another computer's engine restarts, the line at the box and Send say that sending works again after it, and else that it can't be reached", async ({
+      page,
+    }) => {
+      await onEngine(page);
+      await fixture(page, (state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          computer: "Devbox",
+          scopes: ["read", "operate", "manage"],
+        },
+      }));
+      await field(page).fill(DRAFT);
+      const from = (await commands(page)).length;
+      await fixture(page, (state) => ({
+        ...state,
+        engineUpdate: { phase: "restarting" as const },
+        connection: { ...state.connection, status: "reconnecting" as const, retryAt: null },
+      }));
+      await expect(page.locator(".status-strip")).toContainText("Restarting Clawtrate on Devbox…");
+      const said = (words: string) =>
+        page.getByTestId("composer").getByText(words).filter({ visible: true });
+      await expect(said(AFTER_RESTART)).toHaveCount(1);
+      await expect(send(page)).toBeDisabled();
+      await expect(send(page)).toHaveAccessibleDescription(AFTER_RESTART);
+      await expect(page.getByText(AWAY)).toHaveCount(0);
+      // Its promise: writing goes on, and nothing goes out by itself.
+      await field(page).press("End");
+      await page.keyboard.type(", please");
+      await field(page).press("Enter");
+      await expect(field(page)).toHaveValue(/, please/);
+      // The same wait with no restart known.
+      await fixture(page, (state) => {
+        const { engineUpdate: _engineUpdate, ...rest } = state;
+        return rest;
+      });
+      await expect(said(AWAY)).toHaveCount(1);
+      await expect(send(page)).toHaveAccessibleDescription(AWAY);
+      await expect(page.getByText(AFTER_RESTART)).toHaveCount(0);
+      expect(await sentSince(page, from)).toEqual([]);
+      await fixture(page, (state) => ({
+        ...state,
+        connection: { ...state.connection, status: "connected" as const, connectedAt: Date.now() },
+      }));
+      await caughtUp(page);
+      await expect(send(page)).toBeEnabled();
     });
 
     test("F-287: an approval waits for the machine without calling the chat read-only", async ({

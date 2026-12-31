@@ -179,6 +179,23 @@ const ROWS_3_4 =
 test.describe("table range quote shortcut", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#1593: Up brings back a quote's last blank cell when sent without words", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page);
+    await recordCommands(page);
+    await pressRange(page, [2, 4], [2, 5]);
+    await quoteKey(page);
+    await expect(chips(page)).toHaveCount(1);
+    const expected = '> Quoting "trail-log.csv", row 4:\n> surface\tnote\n> road\t';
+    expect(await sendWith(page, "")).toBe(expected);
+    await field(page).press("ArrowUp");
+    await expect(chips(page)).toHaveCount(1);
+    await field(page).press("Enter");
+    await expect.poll(() => sentTexts(page)).toEqual([expected, expected]);
+  });
+
   test("F-636: one Ctrl+L on a range made by presses quotes only its cells, and sends nothing", async ({
     page,
   }) => {

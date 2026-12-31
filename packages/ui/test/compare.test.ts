@@ -27,7 +27,8 @@ import {
   type Row,
 } from "../src/work/compare.ts";
 import { CHUNK_ROWS, chunksOf, CompareLines, LINES_A_FRAME } from "../src/work/CompareLines.tsx";
-import { COMPARE_WORDS } from "../src/work/ReaderCompare.tsx";
+import { exactDate, stampTime } from "../src/format.ts";
+import { COMPARE_WORDS, comparisonHeadings } from "../src/work/ReaderCompare.tsx";
 import { wrapFromStored, wrapsFirst, wrapToStore } from "../src/work/reader-find.ts";
 
 const lines = (count: number, word = "line") =>
@@ -320,7 +321,7 @@ describe("#1370 F-638: two text files compared line by line", () => {
     expect(html).not.toContain("\u202E");
     expect(html).toContain("⟨U+202E⟩");
     expect(visibleText("notes\u2067.md\u200F")).toBe("notes⟨U+2067⟩.md⟨U+200F⟩");
-    expect(COMPARE_WORDS.side("+", "a\u202Eb.md", null)).toBe("+ a⟨U+202E⟩b.md");
+    expect(COMPARE_WORDS.file("a\u202Eb.md", null)).toBe("a⟨U+202E⟩b.md");
     // The rows keep the text itself.
     expect(result.rows.some((row) => row.text.startsWith("\u202E"))).toBe(true);
   });
@@ -343,6 +344,35 @@ describe("#1370 F-638: two text files compared line by line", () => {
     ]);
     expect(choices.named.map((each) => each.sentAt)).toEqual([7, 1, null]);
     expect(choices.rest.map((each) => each.file.name)).toEqual(["log.txt", "list.txt"]);
+  });
+
+  it("#1370: Compare keeps same-minute deliveries of one name distinct when their sides swap", () => {
+    const at = new Date(2026, 10, 12, 9, 30, 10).getTime();
+    const a = { name: "notes.md", sentAt: at, text: "one", source: "chosen" } as const;
+    const b = { name: "notes.md", sentAt: at + 5000, text: "two", source: "open" } as const;
+    const one = `notes.md, sent ${exactDate(a.sentAt)}`;
+    const two = `notes.md, sent ${exactDate(b.sentAt)}`;
+    expect(comparisonHeadings(a, b)).toEqual([`− ${one}`, `+ ${two}`]);
+    expect(comparisonHeadings(b, a)).toEqual([`− ${two}`, `+ ${one}`]);
+
+    // Two files can arrive in one message, or with no recorded time.
+    for (const sentAt of [at, null]) {
+      const chosen = { ...a, sentAt };
+      const open = { ...b, sentAt };
+      const file = sentAt === null ? "notes.md" : one;
+      expect(comparisonHeadings(chosen, open)).toEqual([
+        `− ${file} · Chosen file`,
+        `+ ${file} · Open file`,
+      ]);
+      expect(comparisonHeadings(open, chosen)).toEqual([
+        `− ${file} · Open file`,
+        `+ ${file} · Chosen file`,
+      ]);
+    }
+    expect(comparisonHeadings(a, { ...b, name: "list.txt" })).toEqual([
+      `− notes.md, sent ${stampTime(at)}`,
+      `+ list.txt, sent ${stampTime(b.sentAt)}`,
+    ]);
   });
 
   it("F-638: no word calls one file the other's version", () => {

@@ -88,7 +88,7 @@ describe("#4044: what a restart to update does to the bots", () => {
     const idle = here([task("ada", 1, "done"), task("otto", 2, "idle")]);
     expect(keepWorkingLine(idle)).toBeNull();
     expect(restartStopsLine(idle)).toBeNull();
-    // Queued and waiting runs are put back or kept answerable after a restart.
+    // A queued run is put back after a restart, and a question left open keeps its answer.
     const held = here([task("ada", 1, "queued"), task("otto", 2, "waiting")]);
     expect(restartStopsLine(held)).toBeNull();
   });
@@ -108,6 +108,38 @@ describe("#4044: what a restart to update does to the bots", () => {
         tasksByBot: { ...stray.tasksByBot, gone: [task("gone", 2, "running")] },
       }),
     ).toBe("1 run on this Mac stops when Clawtrate restarts.");
+  });
+
+  it("#6302: a run that waits for approval is counted, and one that only asks a question isn't", () => {
+    const waits = (botId: string, kind: "approval" | "question", live = true): Task => ({
+      ...task(botId, 1, "waiting"),
+      asking: { requestId: "r", kind, prompt: "p", createdAt: 1, ...(live && { live }) },
+    });
+    for (const computer of ["this Mac", "this PC"])
+      expect(restartStopsLine(here([waits("ada", "approval")], computer))).toBe(
+        `1 run on ${computer} stops when Clawtrate restarts.`,
+      );
+    expect(restartStopsLine(here([waits("ada", "approval"), task("otto", 2, "running")]))).toBe(
+      "2 runs on this Mac stop when Clawtrate restarts.",
+    );
+    expect(restartStopsLine(here([waits("ada", "question")]))).toBeNull();
+    // Its run ended already.
+    expect(restartStopsLine(here([waits("ada", "approval", false)]))).toBeNull();
+  });
+
+  it("#7081: Restart counts one run with both a hidden and an ordinary question until the hidden one is answered", () => {
+    const waiting: Task = {
+      ...task("ada", 1, "waiting"),
+      asking: { requestId: "first", kind: "question", prompt: "Which?", createdAt: 1, live: true },
+      openRequests: ["first", "second"],
+      liveHiddenQuestion: true,
+    };
+    expect(restartStopsLine(here([waiting]))).toBe(
+      "1 run on this Mac stops when Clawtrate restarts.",
+    );
+    delete waiting.liveHiddenQuestion;
+    waiting.openRequests = ["first"];
+    expect(restartStopsLine(here([waiting]))).toBeNull();
   });
 
   it("#4044: the warning names this computer as Settings › Computers does", () => {

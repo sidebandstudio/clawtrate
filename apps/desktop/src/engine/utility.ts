@@ -46,6 +46,8 @@ export interface EngineReady {
   type: "ready";
   port: number;
   engineId: string;
+  /** For an engine that was copied from another Mac: the id of the first one. */
+  copiedFrom?: string;
 }
 
 /**
@@ -126,6 +128,7 @@ export interface EngineStop {
 export interface PauseRuns {
   type: "pause-runs";
   on: boolean;
+  startsOnly?: true;
 }
 
 /** The agents a start names; a start that names none, or something else, gets the scripted one. */
@@ -163,7 +166,9 @@ export type FromThisComputer = Pick<
   | "tunnel"
   | "lan"
   | "trash"
+  | "pushUrl"
   | "workHome"
+  | "serial"
   | "clock"
 >;
 
@@ -172,7 +177,8 @@ export const realLan = (platform: NodeJS.Platform): LanSetUp => ({ platform });
 
 /**
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
- * own home, the build's service for Slack and Discord, that home to import from, their Trash, the installs and sign-ins of agents' programs
+ * own home, the build's service for Slack and Discord and its sender of notifications to phones,
+ * that home to import from, their Trash, the installs and sign-ins of agents' programs
  * there, the person's tunnel program, run with `programs`, the environment the engine's programs
  * get, and, except on Windows, the local network, where the engine can't listen there, and the
  * `work` home `clawtrate-engine work join` keeps the engine this computer joined in.
@@ -185,12 +191,14 @@ export function fromThisComputer(
   platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
-  const { importFrom, computer, trash, chat } = real.realEngineOptions(env);
+  const { importFrom, computer, trash, chat, pushUrl, serial } = real.realEngineOptions(env);
   return {
     computer,
     importFrom,
     trash,
     ...(chat && { chat }),
+    ...(pushUrl !== undefined && { pushUrl }),
+    ...(serial && { serial }),
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
     // `work` runs on macOS and Linux.
@@ -326,7 +334,7 @@ export function serveEngine(
         // An engine that didn't start is said below.
         void engine.then(
           (started) => {
-            started.pauseRuns?.(on);
+            started.pauseRuns?.(on, asked.startsOnly === true);
             if (on) main.postMessage({ type: "runs-paused" });
           },
           () => {},
@@ -335,8 +343,12 @@ export function serveEngine(
       main.on("close", stop);
       main.start();
       engine.then(
-        ({ port, engineId }) => {
-          if (!stopped) main.postMessage({ type: "ready", port, engineId });
+        ({ port, engineId, copiedFrom }) => {
+          if (!stopped)
+            main.postMessage({
+              ...{ type: "ready", port, engineId },
+              ...(copiedFrom !== undefined && { copiedFrom }),
+            });
         },
         (error: unknown) => {
           const port = takenPort(error);

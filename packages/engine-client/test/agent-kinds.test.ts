@@ -32,7 +32,7 @@ const agentRow = (agent: string, state: string, more: Record<string, unknown> = 
   lastSignIn: null,
   ...more,
 });
-const subscription = (id: string, agent: string) => ({
+const subscription = (id: string, agent: Shell["subscriptions"][number]["agent"]) => ({
   id,
   agent,
   name: "Default",
@@ -86,6 +86,13 @@ const SHELL = {
     subscription("copilot", "copilot"),
   ],
 } as unknown as Shell;
+
+it("#6441: the state says that the engine holds its runs for as long as its shell does", () => {
+  const held = foldShell(initialState, { ...SHELL, runsHeld: true }, READ);
+  expect(held.runsHeld).toBe(true);
+  expect(foldShell(held, { ...SHELL, runsHeld: true }, READ).runsHeld).toBe(true);
+  expect(foldShell(held, SHELL, READ)).not.toHaveProperty("runsHeld");
+});
 
 const folded = (): ClawtrateState => {
   const start: ClawtrateState = {
@@ -318,6 +325,17 @@ describe("a turn the agent refused for one model choice", () => {
     );
   });
 
+  it("#6186: keeps that a program which ended may have the message, as the engine's line to go by", () => {
+    const line =
+      "Claude Code stopped before Clawtrate could tell whether Ada got this. Check what Ada did before you send it again.";
+    const failed = { failureKind: "process-ended", failureMessage: line };
+    expect(ended({ ...failed, failureDetail: line })).toMatchObject({
+      message: line,
+      detail: line,
+    });
+    expect(ended(failed)).not.toHaveProperty("detail");
+  });
+
   it("#4332: keeps the program's own words beside the engine's line for a conversation too long", () => {
     const line = "This conversation is too long for Codex to go on.";
     const said = "Codex ran out of room in the model's context window.";
@@ -384,9 +402,30 @@ describe("a bot brought in from a file, on an engine that knows an agent it does
       offers: offeredBy({ offered: ["codex", "claude", "opencode"] }),
       state: folded(),
     } as unknown as Parameters<typeof importModel>[0];
-    expect(importModel(client, null, null).agent).toBe("claude");
+    expect(importModel(client, null, null)?.agent).toBe("claude");
+    expect(importModel(client, "codex/gpt-a", null)).toBeNull();
     const none = { ...client, subscriptions: () => [subscription("copilot", "copilot")] };
-    expect(importModel(none as typeof client, null, null).agent).toBe("codex");
+    expect(importModel(none as typeof client, null, null)).toBeNull();
+  });
+
+  it("#7411: a file without a model uses a ready starting subscription or waits", () => {
+    const codex = subscription("codex", "codex");
+    const claude = subscription("claude", "claude");
+    const work = { ...subscription("work", "claude"), startsHere: true as const };
+    const choose = (subscriptions: Shell["subscriptions"]) => {
+      const shell = { ...SHELL, subscriptions };
+      const client = {
+        subscriptions: () => subscriptions,
+        offers: offeredBy(shell),
+        state: foldAccounts(folded(), shell, READ, 10),
+      } as unknown as Parameters<typeof importModel>[0];
+      return importModel(client, null, null);
+    };
+    const missing = { ...codex, state: "not-found" as const };
+    const ready = { ...claude, state: "ready" as const };
+    expect(choose([missing, ready])).toMatchObject({ agent: "claude", model: null });
+    expect(choose([missing, ready, { ...work, state: "not-signed-in" }])).toBeNull();
+    expect(choose([missing, ready, { ...work, state: "ready" }])?.agent).toBe("claude");
   });
 
   it("runs on it once the engine offers it", () => {
@@ -395,8 +434,8 @@ describe("a bot brought in from a file, on an engine that knows an agent it does
       offers: offeredBy({ offered: ["codex", "claude", "opencode"] }),
       state: folded(),
     } as unknown as Parameters<typeof importModel>[0];
-    expect(importModel(client, null, null).agent).toBe("opencode");
-    expect(importModel(client, "opencode/bravo", null).agent).toBe("opencode");
+    expect(importModel(client, null, null)?.agent).toBe("opencode");
+    expect(importModel(client, "opencode/bravo", null)?.agent).toBe("opencode");
   });
 });
 

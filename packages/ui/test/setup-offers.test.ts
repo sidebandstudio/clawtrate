@@ -14,10 +14,10 @@ import {
   notAskedWords,
   noteJobSaved,
   savedJobFor,
-  sendSetup,
   setupAskFor,
   type SetupAsk,
 } from "../src/bots/setup-ask.ts";
+import { sendSetup } from "../src/bots/send-setup.ts";
 import {
   askAnswered,
   askGoing,

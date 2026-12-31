@@ -10,6 +10,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  appsGoLine,
   changedLine,
   confirmLabel,
   deletedOnClose,
@@ -22,10 +23,12 @@ import {
   newestOnly,
   LEFT_LINE,
   leadLine,
+  listUnread,
   resultView,
   sharedLine,
   undoable,
   undoLine,
+  waitingLine,
 } from "../src/bots/delete-words.ts";
 
 const read = (over: Partial<BotDeleteRead> = {}): BotDeleteRead => ({
@@ -68,6 +71,26 @@ describe("Delete bot…: a team's lead", () => {
     );
     expect(line(3)).toBe(
       "Pip leads the team Real estate. The team stays and needs a new lead, but its 3 chats go with Pip.",
+    );
+  });
+});
+
+describe("Delete bot…: who waits for the bot's answer", () => {
+  it("#6680: names the bot that asked and its team, or only the bot outside a team", () => {
+    expect(waitingLine("Moss", { bot: "Lark", by: "bot", team: "Shop" })).toBe(
+      "Lark is waiting for Moss's answer in the team Shop, and won't get it.",
+    );
+    expect(waitingLine("Moss", { bot: "Lark", by: "bot", team: null })).toBe(
+      "Lark is waiting for Moss's answer, and won't get it.",
+    );
+  });
+
+  it("#6680: a person's own message to it is no bot's wait: the chat is what waits", () => {
+    expect(waitingLine("Moss", { bot: "Lark", by: "chat", team: "Shop" })).toBe(
+      "A chat of the team Shop is waiting for Moss's answer, and won't get it.",
+    );
+    expect(waitingLine("Moss", { bot: "Lark", by: "chat", team: null })).toBe(
+      "A chat with Lark is waiting for Moss's answer, and won't get it.",
     );
   });
 });
@@ -128,7 +151,7 @@ describe("Delete bot…: what goes and what stays", () => {
     const pip = "Pip, with its settings and its place in your sidebar";
     const said = "What Pip said in other bots' tasks";
     expect(deleteLines("Pip", engine, true, "this Mac")).toEqual({
-      goes: [pip, "Its tasks", "Its routines", folder],
+      goes: [pip, "Its tasks, with the files sent in them", "Its routines", folder],
       stays: [said],
     });
     // With its folder kept, the engine only hides the bot: its tasks and routines stay in its
@@ -136,7 +159,7 @@ describe("Delete bot…: what goes and what stays", () => {
     expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({
       goes: [pip],
       stays: [
-        "Its tasks and routines stay on this computer's disk; the app can't bring them back",
+        "Its tasks, with the files sent in them, and its routines; the app can't bring them back",
         folder,
         said,
       ],
@@ -145,6 +168,104 @@ describe("Delete bot…: what goes and what stays", () => {
     // The gateway's words stay its own.
     expect(folderLabel()).toBe("Also remove this bot's workspace folder");
     expect(deleteLines("Pip", read(), false).goes).toContain("Its routines and channel routes");
+  });
+
+  it("#7086: a bot on another computer keeps its working files there, with its folder here kept or not", () => {
+    const engine = read({ workspace: null });
+    const said = "What Pip said in other bots' tasks";
+    const stays = (ticked: boolean, works?: string) =>
+      deleteLines("Pip", engine, ticked, "this Mac", false, works).stays;
+    expect(stays(true, "Studio")).toEqual(["Its working files on Studio", said]);
+    expect(stays(false, "Studio").slice(-2)).toEqual(["Its working files on Studio", said]);
+    for (const ticked of [true, false])
+      expect(stays(ticked).join(" ")).not.toContain("working files");
+  });
+
+  it("#8093: the delete sheet keeps saved apps in its lists by default", () => {
+    const apps = { count: 1, names: ["Workouts"], stay: true };
+    const sheet = deleteLines("Pip", read({ apps, unsavedApps: 1 }), false, "this Mac");
+    expect(sheet.stays[0]).toBe("Your saved app stays in Apps (Workouts).");
+    expect(sheet.savedApps).toBeUndefined();
+    expect(sheet.goes).toContain("1 unsaved app and its entries will be hidden.");
+    expect(deleteLines("Pip", read({ unsavedApps: 1 }), true, "this Mac").goes).toContain(
+      "1 unsaved app and all entries in it will be deleted. Saved apps stay in Apps.",
+    );
+  });
+
+  it("#7785: saved apps stay whether the folder is kept or removed", () => {
+    const apps = { count: 2, names: ["Workouts", "Shopping list"], stay: true };
+    for (const ticked of [false, true]) {
+      const lines = deleteLines("Pip", read({ apps }), ticked, "this Mac", false, "Studio", "lead");
+      expect(lines.stays).toContain("Its working files on Studio");
+      expect(lines.savedApps).toBe("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
+      expect(lines.stays).not.toContain(lines.savedApps);
+      expect(lines.goes.join(" ")).not.toMatch(/apps?\b/);
+    }
+  });
+
+  it("#7342: the question counts only unsaved apps and says which saved ones stay", () => {
+    const apps = { count: 1, names: ["Workouts"], stay: true };
+    const mixed = read({ apps, unsavedApps: 2 });
+    const permanent = deleteLines("Pip", mixed, true, "this Mac", false, undefined, "lead");
+    expect(permanent.goes).toContain("2 unsaved apps and all entries in them will be deleted.");
+    expect(permanent.savedApps).toBe("Your saved app stays in Apps (Workouts).");
+    expect(deleteLines("Pip", mixed, false, "this Mac", true).goes).toContain(
+      "2 unsaved apps and their entries will be hidden.",
+    );
+    const unsaved = deleteLines(
+      "Pip",
+      read({ unsavedApps: 1 }),
+      true,
+      "this Mac",
+      false,
+      undefined,
+      "lead",
+    );
+    expect(unsaved.goes).toContain("1 unsaved app and all entries in it will be deleted.");
+    expect(unsaved.savedApps).toBe("Saved apps stay in Apps.");
+  });
+
+  it("#7014: on an older engine a bot's saved apps are among what goes, by their count and first names, with the folder kept or not; a bot without any keeps its lists", () => {
+    const engine = read({ workspace: null });
+    const line = "Its 2 apps go too, with everything kept in them: Workouts, Shopping list.";
+    const withApps = { ...engine, apps: { count: 2, names: ["Workouts", "Shopping list"] } };
+    const pip = "Pip, with its settings and its place in your sidebar";
+    const goes = (removeFolder: boolean, undo = false) =>
+      deleteLines("Pip", withApps, removeFolder, "this Mac", undo).goes;
+    expect(goes(false)).toEqual([pip, line]);
+    expect(
+      deleteLines("Pip", withApps, false, "this Mac", false, undefined, "lead").savedApps,
+    ).toBeUndefined();
+    // Undo brings the apps back: they stand apart from the line of what it doesn't.
+    expect(goes(false, true)).toEqual([
+      pip,
+      line,
+      expect.stringMatching(/^Any access to your accounts, .*; Undo doesn't bring these back$/),
+    ]);
+    expect(goes(true)).toEqual([
+      pip,
+      "Its tasks, with the files sent in them",
+      "Its routines",
+      line,
+      "Its folder, with its job, instructions, memory, skills and files",
+    ]);
+    for (const ticked of [false, true])
+      expect(deleteLines("Pip", engine, ticked, "this Mac").goes.join(" ")).not.toMatch(/apps?\b/);
+  });
+
+  it("#7014: the line of a bot's apps says one as one, names three at most, and marks a name that could read as part of it", () => {
+    expect(appsGoLine({ count: 1, names: ["Workouts"] })).toBe(
+      "Its app goes too, with everything kept in it: Workouts.",
+    );
+    expect(appsGoLine({ count: 3, names: ["Workouts", "Shopping list", "Budget"] })).toBe(
+      "Its 3 apps go too, with everything kept in them: Workouts, Shopping list, Budget.",
+    );
+    expect(appsGoLine({ count: 7, names: ["Workouts", "Shopping list", "Budget"] })).toBe(
+      "Its 7 apps go too, with everything kept in them: Workouts, Shopping list, Budget and 4 more.",
+    );
+    expect(appsGoLine({ count: 2, names: ["Milk, eggs and bread", "2 more"] })).toBe(
+      "Its 2 apps go too, with everything kept in them: “Milk, eggs and bread”, “2 more”.",
+    );
   });
 
   it("F-276: a bot the gateway keeps no creation record for has no folder box, and says why", () => {
@@ -283,6 +404,27 @@ describe("Delete bot…: the result", () => {
       "What became of Pip's folder is the gateway's to say.",
     );
     expect(resultView("Pip", answered())!.title).toBe("Pip was deleted");
+  });
+
+  it("#7070: on the engine, a lost answer names the computer and never a gateway", () => {
+    for (const listed of [false, null, true]) {
+      const lost = resultView(
+        "Pip",
+        { kind: "unconfirmed", message: "it didn't answer in time", deleteFiles: false, listed },
+        "this Mac",
+      )!;
+      const said = [lost.title, ...lost.lines.map((line) => line.text)];
+      expect(said.join(" ")).not.toMatch(/gateway/i);
+      if (listed === false)
+        expect(said).toEqual([
+          "Pip is no longer listed on this Mac",
+          "This Mac didn't confirm the delete: it didn't answer in time",
+          "Pip is no longer listed on this Mac.",
+          "Clawtrate doesn't know what became of Pip's folder.",
+        ]);
+    }
+    expect(listUnread("this Mac")).toBe("Couldn't read the bot list on this Mac");
+    expect(listUnread()).toBe("Couldn't read the gateway's bot list");
   });
 
   it("F-050: a lost answer offers Check again, which only reads; nothing offers to send again", () => {
@@ -438,6 +580,9 @@ describe("Delete bot…: the result", () => {
     expect(changedLine("Pip", { kind: "changed", reason: "changed", read: read() })).toMatch(
       /has changed on the gateway since you looked\. Nothing was sent\./,
     );
+    expect(changedLine("Pip", { kind: "changed", reason: "apps", read: read() })).toBe(
+      "Pip's apps have changed since you looked. Nothing was deleted. Check what goes, then delete again.",
+    );
     expect(changedLine("Pip", { kind: "changed", reason: "files", read: read() })).toMatch(
       /can't remove Pip's folder now\. Nothing was sent\./,
     );
@@ -526,7 +671,7 @@ describe("#4726: a delete the app can undo", () => {
         "Any access to your accounts, any Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
       ],
       stays: [
-        "Its tasks and routines stay on this computer's disk",
+        "Its tasks, with the files sent in them, and its routines",
         "Its folder, with its job, instructions, memory, skills and files",
         "What Pip said in other bots' tasks",
       ],

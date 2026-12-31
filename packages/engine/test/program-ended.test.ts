@@ -2,7 +2,8 @@
 // (#6093): a computer that shuts down or signs out ends the program before the engine, and no other
 // starts then. The programs are stand-ins; the clock is the test's.
 import { randomUUID } from "node:crypto";
-import type { AgentAdapter, AgentEvent } from "@clawtrate/agents";
+import { DatabaseSync } from "node:sqlite";
+import type { AgentAdapter, AgentEvent, TurnFailure } from "@clawtrate/agents";
 import {
   FolderSettingsError,
   ProgramNotFoundError,
@@ -10,30 +11,39 @@ import {
   SignInNeededError,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { createTurnRunner, Live, type EngineRecord } from "../src/index.ts";
+import {
+  createTurnRunner,
+  EngineClosingError,
+  Live,
+  type EngineRecord,
+  type TurnRunnerOptions,
+} from "../src/index.ts";
 import { PROGRAM_ENDED_WAIT_MS, PROGRAM_STARTS_WITHIN_MS } from "../src/turns/recovery.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const TEXTS = ["First", "Second", "Third"];
-
-type Program = "works" | "dies" | "stays" | "gone";
+type Program = "works" | "dies" | "shuts" | "stays" | "gone";
 
 /**
  * An agent program that ends as `program` says: `works` answers, `dies` takes its turn and ends,
- * `stays` works on until `end` ends it, and `gone` can't be started. `given` is each text a program
- * got, `opened` how often one was started. `end` with a reason ends the turn with it first, as Codex
- * does.
+ * `shuts` ends as it opens, before it gets any, `stays` works on until `end` ends it, and `gone`
+ * can't be started. `given` is each text a program got, `opened` how often one was started. `end`
+ * with a reason ends the turn with it first, as Codex does.
  */
 function agent() {
   const at = {
-    program: "works" as Program,
-    given: [] as string[],
-    opened: 0,
+    ...{ program: "works" as Program, given: [] as string[], opened: 0 },
     end: (_reason?: string) => {},
     opening: () => {},
     /** Why it can't be started. */
     why: new Error("It could not be started."),
+    /** What the end of one that `shuts` says. */
+    shutsWith: undefined as TurnFailure | undefined,
+    /** Run as one opens. */
+    opens: undefined as (() => void) | undefined,
+    /** Its session closed as its computer linked again. */
+    cut: false,
   };
   const adapter: AgentAdapter = {
     kind: "scripted",
@@ -47,6 +57,10 @@ function agent() {
       return {
         subscribe(listener) {
           listeners.add(listener);
+          at.opens?.();
+          const failure = at.shutsWith;
+          if (at.program === "shuts")
+            emit({ type: "session", status: "closed", ...(failure && { failure }) });
           return () => listeners.delete(listener);
         },
         async startTurn({ turnId, text }) {
@@ -58,7 +72,7 @@ function agent() {
             emit({ type: "session", status: "closed" });
           };
           if (at.program === "works") emit({ type: "turn_ended", turnId, outcome: "finished" });
-          else if (at.program === "dies") at.end();
+          else if (at.program !== "stays") at.end();
         },
         async steerTurn() {},
         async interruptTurn() {},
@@ -70,17 +84,45 @@ function agent() {
   return { at, adapter };
 }
 
+/** Another computer, linked, that runs its bots on `adapter`. */
+const elsewhere = ({
+  at,
+  adapter,
+}: ReturnType<typeof agent>): NonNullable<TurnRunnerOptions["machines"]> => ({
+  adapter: () => adapter,
+  linked: () => true,
+  dropped: () => false,
+  cut: () => at.cut,
+  carry: async () => [],
+  sendsFiles: () => undefined,
+  models: () => undefined,
+  canAskEveryTimeNow: async () => {},
+  asksNotYet: () => undefined,
+});
+
 type Clock = ReturnType<typeof manualClock>;
 
-/** The record at `path` with its runner and worker, on `clock`; `close` ends them as a close does. */
-function engine(path: string, clock: Clock, adapter: AgentAdapter, kind: string) {
+/**
+ * The record at `path` with its runner and worker, on `clock`; `close` ends them as the engine's own
+ * close does (`start.ts`): the record takes only the worker's reports from then on, and the worker
+ * stops before the runner closes.
+ */
+function engine(path: string, clock: Clock, program: ReturnType<typeof agent>, kind: string) {
+  const { adapter } = program;
   const record = testRecord(path, { newId: randomUUID });
+  const commit = record.commit.bind(record);
+  let closing = false;
+  record.commit = (command) => {
+    if (closing) throw new EngineClosingError();
+    return commit(command);
+  };
   const runner = createTurnRunner({
     record,
     agents: new Map([[kind, adapter]]),
     resolveBot: async () => ({ folder: "/bots/ada", agent: kind, instructions: "" }),
     live: new Live(),
     clock,
+    machines: elsewhere(program),
   });
   const worker = record.startWorker({
     handlers: runner.handlers,
@@ -88,8 +130,10 @@ function engine(path: string, clock: Clock, adapter: AgentAdapter, kind: string)
     wait: (ms) => new Promise((done) => void clock.after(ms, done)),
   });
   const close = async () => {
+    closing = true;
+    const stopped = worker.stop();
     await runner.close();
-    await worker.stop();
+    await stopped;
     record.close();
   };
   /** As the engine's `pauseRuns` does. */
@@ -100,23 +144,29 @@ function engine(path: string, clock: Clock, adapter: AgentAdapter, kind: string)
   return { record, close, pause };
 }
 
-/**
- * The task with `TEXTS` sent, on a program of `kind` in the state `program`. `opening` is called as
- * each program is about to be started.
- */
-async function sent(
-  program: Program,
-  kind = "scripted",
-  opening?: (pause: (on: boolean) => void) => void,
-) {
+interface More {
+  /** Called as each program is about to be started. */
+  opening?: (pause: (on: boolean) => void) => void;
+  /** The bot works on another computer. */
+  there?: boolean;
+}
+
+/** The task with `TEXTS` sent, on a program of `kind` in the state `program`. */
+async function sent(program: Program, kind = "scripted", { opening, there = false }: More = {}) {
   const path = recordPath();
   const clock = manualClock();
-  const { at, adapter } = agent();
+  const made = agent();
+  const { at } = made;
   at.program = program;
   at.opening = () => opening?.((on) => now.pause(on));
-  let now = engine(path, clock, adapter, kind);
+  let now = engine(path, clock, made, kind);
   onTestFinished(() => now.close());
   const taskId = taskIdOf(createTask(now.record));
+  if (there) {
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET works_on = 'shed', subscription = 'scripted'");
+    db.close();
+  }
   for (const text of TEXTS)
     now.record.commit({
       id: `send-${text}`,
@@ -134,7 +184,7 @@ async function sent(
     taskId,
     async restart() {
       await now.close();
-      now = engine(path, clock, adapter, kind);
+      now = engine(path, clock, made, kind);
     },
   };
 }
@@ -178,6 +228,69 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     expect(e.at.given).toEqual(TEXTS);
   });
 
+  it("#6093: stays waiting while each program ends as it opens, and then goes once", async () => {
+    const e = await sent("dies");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    e.at.program = "shuts";
+    for (const opened of [2, 3]) {
+      await settled();
+      e.clock.advance(PROGRAM_ENDED_WAIT_MS - 1);
+      await settled();
+      expect(e.at.opened).toBe(opened - 1);
+      e.clock.advance(1);
+      await vi.waitFor(() => expect(e.at.opened).toBe(opened));
+      await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    }
+    e.at.program = "works";
+    await settled();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "finished", "finished"]));
+    expect(e.at.given).toEqual(TEXTS);
+  });
+
+  it("#6093: fails, never given, when each program ends as it opens for a minute", async () => {
+    const e = await sent("dies");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    e.at.program = "shuts";
+    await settled();
+    e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
+    await vi.waitFor(() =>
+      expect(e.statuses()).toEqual(["process-ended", "process-ended", "queued"]),
+    );
+    expect(e.record().snapshot(e.taskId).turns[1]).toMatchObject({ handed: false });
+    expect(e.at.given).toEqual(["First"]);
+  });
+
+  it("#6093: stays stopped when the person stops it as its program opens and ends", async () => {
+    const e = await sent("dies");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    await settled();
+    e.at.program = "shuts";
+    e.at.opens = () => {
+      // The message behind it goes at once, to a program that stays open.
+      e.at.opens = () => void (e.at.program = "works");
+      const { id } = e.record().snapshot(e.taskId).turns[1]!;
+      const stop = { id: "stop", kind: "turn.stop", payload: { turnId: id }, at: e.clock.now() };
+      e.record().commit(stop);
+    };
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "stopped", "finished"]));
+    expect(e.at.given).toEqual(["First", "Third"]);
+  });
+
+  it("#6093: waits behind a run whose program ended as it opened, too", async () => {
+    const e = await sent("shuts");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    await settled();
+    expect(e.at.opened).toBe(1);
+    const [first] = e.record().snapshot(e.taskId).turns;
+    expect(first).toMatchObject({ status: "failed", handed: false });
+    e.at.program = "works";
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "finished", "finished"]));
+    expect(e.at.given).toEqual(["Second", "Third"]);
+  });
+
   it("#6093: goes at once, and once, when the engine starts again", async () => {
     const e = await sent("dies");
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
@@ -188,6 +301,44 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     e.at.program = "works";
     await e.restart();
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "finished", "finished"]));
+    expect(e.at.given).toEqual(TEXTS);
+  });
+
+  it.each([
+    ["ends as it does", "shuts"],
+    ["stays open", "works"],
+  ] as const)(
+    "#6093: goes again after a restart, once and in its place, when the engine closed while a program that %s was opening",
+    async (_, program) => {
+      const e = await sent("dies");
+      await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+      await settled();
+      let again: Promise<void> | undefined;
+      e.at.program = program;
+      e.at.opens = () => {
+        e.at.opens = () => void (e.at.program = "works");
+        again = e.restart();
+      };
+      e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+      await vi.waitFor(() => expect(again).toBeDefined());
+      await again;
+      await vi.waitFor(() =>
+        expect(e.statuses()).toEqual(["process-ended", "finished", "finished"]),
+      );
+      expect(e.at.given).toEqual(TEXTS);
+    },
+  );
+
+  it("#6093: goes again at once, never failed, when the bot works on another computer that linked again as the program opened", async () => {
+    const e = await sent("shuts", "scripted", { there: true });
+    e.at.cut = true;
+    e.at.opens = () => {
+      e.at.opens = () => {
+        e.at.program = "works";
+        e.at.cut = false;
+      };
+    };
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["finished", "finished", "finished"]));
     expect(e.at.given).toEqual(TEXTS);
   });
 
@@ -217,6 +368,18 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     e.clock.advance(PROGRAM_ENDED_WAIT_MS);
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", kind, kind]));
     expect(e.at.opened).toBe(3);
+    expect(e.at.given).toEqual(["First"]);
+  });
+
+  it("#6186: fails at once when its program says, as it ends, that it is too old", async () => {
+    const e = await sent("dies");
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
+    e.at.program = "shuts";
+    e.at.shutsWith = { kind: "process_ended", tooOld: true };
+    await settled();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.statuses()[1]).toBe("other"));
+    expect(e.record().snapshot(e.taskId).turns[1]).toMatchObject({ handed: false });
     expect(e.at.given).toEqual(["First"]);
   });
 
@@ -286,9 +449,11 @@ describe("#6093: an agent program that ends while the runs are paused, as the Wi
 
   it("#6093: a message whose program couldn't be started any more waits for the next start", async () => {
     let first = true;
-    const e = await sent("gone", "scripted", (pause) => {
-      if (first) pause(true);
-      first = false;
+    const e = await sent("gone", "scripted", {
+      opening: (pause) => {
+        if (first) pause(true);
+        first = false;
+      },
     });
     await vi.waitFor(() => expect(e.at.opened).toBe(1));
     await settled();

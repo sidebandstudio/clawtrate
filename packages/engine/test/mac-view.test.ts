@@ -8,7 +8,7 @@ import {
 } from "../src/computer.ts";
 import { computerActivity } from "../src/tools/computer-activity.ts";
 import { computerView } from "../src/tools/computer-view.ts";
-import { createTask, taskIdOf, testRecord } from "./helpers.ts";
+import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { viaMacSession } from "./mac-session.ts";
 
 const caller = { deviceId: "manager", host: "desk" };
@@ -44,7 +44,12 @@ function setup(route: "direct" | "linked" = "direct") {
     view.release();
     activity?.clear();
   });
-  const calls = view.callers(record, () => true);
+  const calls = view.callers(
+    record,
+    () => true,
+    undefined,
+    () => record.view((state) => state.runningTurn(taskId)?.id),
+  );
   const read = async (full = true, socket = peer.signal) => {
     const result = await calls["computer.view"]({ ...place, full }, socket, caller);
     if ("refused" in result) throw new Error(result.refused);
@@ -310,6 +315,148 @@ it("#3348: a Mac check failure, view close or lost socket stops input immediatel
   expect(close).toHaveBeenCalledTimes(3);
 });
 
+/** A running turn of the view's task, and its Stop and end as the engine's tools hear of them. */
+function running({ record, place, view }: ReturnType<typeof setup>) {
+  const { taskId } = place;
+  sendMessage(record, taskId, `send-${record.snapshot(taskId).turns.length}`);
+  const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+  const commit = (kind: string, more = {}) => {
+    record.commit({ id: `${kind}-${turnId}`, kind, payload: { turnId, ...more }, at: 3000 });
+    if (kind !== "turn.begin") view.end(taskId, turnId);
+  };
+  commit("turn.begin");
+  return {
+    turnId,
+    stop: () => commit("turn.stop"),
+    end: () => commit("turn.end", { status: "finished" }),
+  };
+}
+
+it("#7267: the tab and chat get the verified turn only when it owns the picture throughout capture", async () => {
+  const s = setup();
+  expect(await s.read()).not.toHaveProperty("turnId");
+  const first = running(s);
+  expect(await s.read(false)).toMatchObject({ turnId: first.turnId });
+  const gate = Promise.withResolvers<ComputerPreview>();
+  s.preview.mockReturnValueOnce(gate.promise);
+  const late = s.read();
+  first.end();
+  const next = running(s);
+  Object.assign(s.place, { turnId: next.turnId });
+  const joined = s.read();
+  gate.resolve({ status: "frame", jpeg: "previous run" });
+  expect(await late).not.toHaveProperty("turnId");
+  expect(await joined).toMatchObject({ status: "failed" });
+  expect(await s.set(true)).toEqual(denied);
+  expect(await s.read()).toMatchObject({ turnId: next.turnId });
+});
+
+it("#7267: an old local chat cannot pause the Mac after another run has taken it", async () => {
+  const s = setup();
+  const first = running(s);
+  first.end();
+  running(s);
+  expect(
+    await s.calls["computer.control"](
+      { ...s.place, turnId: first.turnId, take: true },
+      s.peer.signal,
+    ),
+  ).toEqual(denied);
+  expect(s.pause).not.toHaveBeenCalled();
+});
+
+it.each(["stop", "end"] as const)(
+  "#7267: control taken from the chat goes at its run's %s, with every picture and key after it",
+  async (how) => {
+    const s = setup();
+    const run = running(s);
+    Object.assign(s.place, { turnId: run.turnId });
+    const frameId = await s.take();
+    // A picture is on its way, and a key waits to be sent.
+    const gate = Promise.withResolvers<ComputerPreview>();
+    s.preview.mockReturnValueOnce(gate.promise);
+    const late = s.read();
+    run[how]();
+    expect(s.view.held()).toBeUndefined();
+    expect(s.close).toHaveBeenCalledTimes(1);
+    expect(await s.input(frameId)).toEqual(denied);
+    gate.resolve({ status: "frame", jpeg: "after the end" });
+    const over = { status: "failed", control: false, working: false };
+    expect(await late).toEqual(over);
+    const asked = s.preview.mock.calls.length;
+    expect(await s.read()).toEqual(over);
+    expect(await s.set(true)).toEqual(denied);
+    // The Mac isn't even looked at, and a later run of the same chat isn't this view's.
+    if (how === "end") running(s);
+    expect(await s.read(false)).toEqual(over);
+    expect(s.preview).toHaveBeenCalledTimes(asked);
+  },
+);
+
+it("#7267: a view from the chat cannot change or omit its run when taking control or sending input", async () => {
+  const s = setup();
+  const { turnId } = running(s);
+  const plain = { ...s.place };
+  Object.assign(s.place, { turnId });
+  await s.read();
+  expect(
+    await s.calls["computer.control"]({ ...plain, take: true }, s.peer.signal, caller),
+  ).toEqual(denied);
+  const frameId = await s.take();
+  expect(
+    await s.calls["computer.input"]({ ...plain, input: click, frameId }, s.peer.signal, caller),
+  ).toEqual(denied);
+  expect(await s.input(frameId)).toEqual({ value: true });
+});
+
+it("#7267: stopping while the chat takes control cancels the handoff", async () => {
+  const s = setup();
+  const run = running(s);
+  Object.assign(s.place, { turnId: run.turnId });
+  await s.read();
+  const pause = Promise.withResolvers<ComputerResult>();
+  s.pause.mockReturnValueOnce(pause.promise);
+  const taking = s.set(true);
+  run.stop();
+  pause.resolve({ status: "confirmed" });
+  expect(await taking).toEqual(denied);
+  expect(s.perform).not.toHaveBeenCalled();
+  expect(s.view.held()).toBeUndefined();
+});
+
+it("#7267: control taken from the Computer tab goes on after the run", async () => {
+  const s = setup();
+  const run = running(s);
+  await s.take();
+  run.stop();
+  run.end();
+  expect(s.view.paused()).toBe(true);
+  expect(await s.input((await s.read()).frameId)).toEqual({ value: true });
+});
+
+it("#6835: a second device that takes over while the bot still has to stop isn't told that someone has control", async () => {
+  const { view, read, set, pause } = setup();
+  const second = new AbortController().signal;
+  const gate = Promise.withResolvers<ComputerResult>();
+  pause.mockReturnValue(gate.promise);
+  await read();
+  await read(true, second);
+  const first = set(true);
+  const taking = set(true, second);
+  expect(view.held()).toBeDefined();
+  expect(view.paused()).toBe(false);
+  expect(await read(false)).toMatchObject({ control: false });
+  gate.resolve({ status: "failed" });
+  expect(await first).toEqual(denied);
+  expect(await taking).toEqual({ value: true });
+  expect(view.paused()).toBe(true);
+  // Passed on from one who has it, it stays paused throughout.
+  await read(true);
+  const back = set(true);
+  expect(view.paused()).toBe(true);
+  expect(await back).toEqual({ value: true });
+});
+
 it("#3348: leaving during a bot action cancels takeover before the viewer driver starts", async () => {
   const { peer, view, read, set, pause, perform } = setup();
   const gate = Promise.withResolvers<ComputerResult>();
@@ -322,4 +469,29 @@ it("#3348: leaving during a bot action cancels takeover before the viewer driver
   gate.resolve({ status: "sent" });
   expect(await taking).toEqual(denied);
   expect(perform).not.toHaveBeenCalled();
+});
+
+it("#7267: watching another task cannot end the chat's control of the Mac", async () => {
+  const s = setup();
+  const { turnId } = running(s);
+  Object.assign(s.place, { turnId });
+  await s.take();
+  const other = taskIdOf(createTask(s.record, "other"));
+  const gate = Promise.withResolvers<ComputerPreview>();
+  s.preview.mockReturnValueOnce(gate.promise);
+  const watching = s.calls["computer.view"](
+    { taskId: other, view: "other", full: true },
+    new AbortController().signal,
+    caller,
+  );
+  const controlling = s.read();
+  gate.resolve({ status: "frame", jpeg: "shared" });
+  const tab = await watching;
+  expect(tab).toMatchObject({ value: { jpeg: "shared", occupied: true } });
+  expect(tab).not.toHaveProperty("value.turnId");
+  expect(tab).not.toHaveProperty("value.frameId");
+  const frame = await controlling;
+  expect(frame).toMatchObject({ turnId, jpeg: "shared", control: true });
+  expect(frame.frameId).toEqual(expect.any(String));
+  expect(await s.input(frame.frameId)).toEqual({ value: true });
 });

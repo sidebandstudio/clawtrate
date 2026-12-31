@@ -34,6 +34,9 @@ import {
 } from "../src/work/artifact.ts";
 import { formatJson } from "../src/work/json.ts";
 import { SPEEDS, speedEntries, speedWords } from "../src/work/MediaPlayer.tsx";
+import { cellsQuote } from "../src/work/cells-quote.ts";
+import { collect } from "../src/work/content.ts";
+import { rangeText } from "../src/work/table-copy.ts";
 import { tableOf } from "../src/work/table.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -49,6 +52,7 @@ function render(phase: ArtifactPhase, f: ChatFile, view: "preview" | "source" = 
     createElement(ArtifactView, {
       file: f,
       bot: "Pip",
+      sender: "Pip",
       sentAt: null,
       phase,
       view,
@@ -139,6 +143,93 @@ describe("#1370: a table file is read as RFC 4180 reads it", () => {
 describe("#1370: a table file in the pane", () => {
   const csv = file("trail-log.csv", "text/csv");
 
+  it("#8421: a semicolon CSV shows, copies and quotes the same cells, including decimal commas", () => {
+    const text = 'Name;Cost;Note\r\n"Paris; France";12,50;"a,b"\r\n';
+    const phase = content(contentPhase(csv, "text/plain", bytes("\ufeff" + text)));
+    const [head, ...rows] = phase.table!.rows;
+    expect(head).toEqual(["Name", "Cost", "Note"]);
+    expect(rows).toEqual([["Paris; France", "12,50", "a,b"]]);
+    expect(phase.text).toBe(text);
+    const range = { anchor: { row: 0, column: 0 }, focus: { row: 0, column: 2 } };
+    expect(rangeText(rows, range)).toBe("Paris; France\t12,50\ta,b");
+    expect(
+      cellsQuote({ title: csv.name, head: head!, rows, range, filtered: false, sorted: false })
+        ?.text,
+    ).toBe("Name\tCost\tNote\nParis; France\t12,50\ta,b");
+  });
+
+  it("#8421: only consistent semicolons outside quotes or an Excel separator override commas", () => {
+    const rows = (text: string) => content(contentPhase(csv, null, bytes(text))).table!.rows;
+    expect(rows('a;b\n1;"two;\n""three"""')).toEqual([
+      ["a", "b"],
+      ["1", 'two;\n"three"'],
+    ]);
+    expect(rows("sep=;\r\na;b,c\r\n1;2,3")).toEqual([
+      ["a", "b,c"],
+      ["1", "2,3"],
+    ]);
+    expect(rows("a;b,c\n1;2,3")).toEqual([
+      ["a;b", "c"],
+      ["1;2", "3"],
+    ]);
+    expect(rows('a,b\n1,"two; three"')).toEqual([
+      ["a", "b"],
+      ["1", "two; three"],
+    ]);
+    expect(rows("a;b\n1;2;3")).toEqual([["a;b"], ["1;2;3"]]);
+    expect(rows("a;b")).toEqual([["a;b"]]);
+  });
+
+  it("#8421: Windows-1252 tables open from chat and Files with the encoding named and bytes intact", async () => {
+    const data = Uint8Array.of(...bytes("Name,Price\r\nCaf"), 0xe9, 44, 0x80, ...bytes("56\r\n"));
+    const phase = content(contentPhase(csv, null, data));
+    expect(phase.table?.rows).toEqual([
+      ["Name", "Price"],
+      ["Café", "€56"],
+    ]);
+    expect(phase.data).toBe(data);
+    expect(words(render(phase, csv))).toContain("Shown as Windows-1252.");
+    expect(words(render(phase, csv, "source"))).toContain("Shown as Windows-1252.");
+    const read = await collect({} as ClawtrateBridge, {
+      status: "content",
+      kind: "text",
+      reader: "agents.workspace.get",
+      mimeType: "text/plain",
+      facts: {
+        name: csv.name,
+        path: csv.name,
+        size: data.length,
+        updatedAt: null,
+        mimeType: "text/plain",
+      },
+      bytes: data.length,
+      hash: "",
+      transfer: { id: null, chunks: 1, data: btoa(String.fromCharCode(...data)) },
+    });
+    expect(read).toMatchObject({ text: phase.text, data });
+  });
+
+  it("#8421: plain text accepts marked UTF-16, keeps UTF-8 first and refuses binary data", () => {
+    const note = file("note.txt", null);
+    for (const data of [Uint8Array.of(255, 254, 233, 0), Uint8Array.of(254, 255, 0, 233)]) {
+      const phase = content(contentPhase(note, null, data));
+      expect(phase.text).toBe("é");
+      expect(words(render(phase, note))).toContain("Shown as UTF-16.");
+    }
+    // A log's colours and an old source's page breaks are text, as before.
+    const log = "\u001b[32mok\u001b[0m\n\f";
+    expect(content(contentPhase(note, null, bytes(log))).text).toBe(log);
+    const utf = content(contentPhase(note, null, bytes("Café")));
+    expect(utf.text).toBe("Café");
+    expect(words(render(utf, note))).not.toContain("Shown as");
+    for (const data of [bytes("a\0b"), Uint8Array.of(233, 3), Uint8Array.of(129)]) {
+      expect(bodyOf("test.csv", null, data)).toBe("none");
+    }
+    for (const name of ["unknown.bin", "page.html", "icon.svg", "report.json", "code.ts"]) {
+      expect(bodyOf(name, null, Uint8Array.of(233))).toBe("none");
+    }
+  });
+
   it("#1370: a CSV or TSV whose bytes are text is a table; one that isn't text is not", () => {
     expect(bodyOf("trail-log.csv", "text/csv", bytes("a,b\n"))).toBe("table");
     expect(bodyOf("trail-log.tsv", null, bytes("a\tb\n"))).toBe("table");
@@ -150,7 +241,7 @@ describe("#1370: a table file in the pane", () => {
 
   it("#4223: an empty table has no rows, so a row an answer names is said to be missing", () => {
     const rows = (name: string, text: string) =>
-      rowsOf(name, content(contentPhase(file(name, null), null, bytes(text))));
+      rowsOf(content(contentPhase(file(name, null), null, bytes(text))));
     expect(rows("trail-log.csv", "")).toBe(0);
     expect(rows("trail-log.tsv", "")).toBe(0);
     expect(rows("trail-log.csv", "a,b\n1,2\n")).toBe(2);

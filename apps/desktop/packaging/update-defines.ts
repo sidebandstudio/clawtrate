@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
+import { httpsAddressProblem } from "../../../packages/engine/src/address.ts";
 import { chatDefines } from "../../../packages/engine/src/chat/service-config.ts";
 import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../../../packages/engine/src/version.ts";
 import { buildAddressProblem } from "../src/main/update/address.ts";
@@ -58,7 +59,8 @@ export const ENGINE_PACKAGE_LIMIT = 256 * 1024 * 1024;
 /**
  * The engine the app bundles, and the engine package its release ships beside it. The bundled
  * engine's version and team are CLAWTRATE_ENGINE_VERSION and CLAWTRATE_ENGINE_TEAM_ID: with no
- * version the engine says it runs from source, and with no team it checks none. The package is
+ * version the engine says it runs from source, and with no team it checks none. It sends its
+ * notifications to CLAWTRATE_ENGINE_PUSH_URL; with none, it sends none. The package is
  * the staged engine-feed.json that CLAWTRATE_ENGINE_FEED names, as JSON text the main bundle
  * carries whole (src/main/engine-package.ts), or null with none; a feed that is not this release's
  * four tarballs stops the build. The private Mac trial checks only the two Darwin packages.
@@ -76,6 +78,10 @@ export function engineDefines(
     throw new Error(`CLAWTRATE_ENGINE_VERSION is not a version: ${JSON.stringify(version)}.`);
   if (team && !TEAM_ID_PATTERN.test(team))
     throw new Error(`CLAWTRATE_ENGINE_TEAM_ID is not a team identifier: ${JSON.stringify(team)}.`);
+  const push = env.CLAWTRATE_ENGINE_PUSH_URL?.trim() || undefined;
+  const pushProblem = push === undefined ? undefined : httpsAddressProblem(push);
+  if (pushProblem !== undefined)
+    throw new Error(`CLAWTRATE_ENGINE_PUSH_URL ${pushProblem}: ${JSON.stringify(push)}.`);
   const feed = env.CLAWTRATE_ENGINE_FEED?.trim() || undefined;
   const pkg = feed === undefined ? null : enginePackage(feed, read(feed), version, proof);
   return {
@@ -85,6 +91,7 @@ export function engineDefines(
       env.CLAWTRATE_ENGINE_DISCORD_KEY?.trim() || undefined,
     ),
     __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team),
+    __CLAWTRATE_ENGINE_PUSH__: JSON.stringify(push ?? ""),
     __CLAWTRATE_ENGINE_PACKAGE__: pkg === null ? "null" : JSON.stringify(JSON.stringify(pkg)),
   };
 }

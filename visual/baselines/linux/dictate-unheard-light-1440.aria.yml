@@ -1,0 +1,5 @@
+- button "Attach files"
+- textbox "Message Otto"
+- button "Dictate"
+- button "Send" [disabled]
+- status: Dictation didn’t catch any words. Press Dictate to try again.

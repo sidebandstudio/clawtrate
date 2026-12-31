@@ -67,6 +67,45 @@ describe("the count of a day", () => {
     expect(await meter.full()).toBe(false);
   });
 
+  it("#5896: a check or report sent before midnight counts only for that day", async () => {
+    for (const check of ["full", "report"] as const) {
+      let now = 4 * DAY - 1;
+      const { room, port, asked } = dayRoom(() => now);
+      const meter = new DayMeter(
+        DAY_REQUESTS,
+        () => now,
+        port,
+        () => 0,
+      );
+      await room.report({ written: NEARLY });
+      meter.count("worker", 100);
+      const pending = meter[check]();
+      expect(asked()).toBe(1);
+      now += 1;
+      expect(await pending).toBe(check === "full" ? true : undefined);
+      expect(await meter.full()).toBe(false);
+      expect(await meter.full()).toBe(false);
+      expect(asked()).toBe(2);
+    }
+  });
+
+  it("#5896: today's answer stays when yesterday's comes last", async () => {
+    let now = 4 * DAY - 1;
+    const { port, asked } = dayRoom(() => now);
+    const late = Promise.withResolvers<boolean>();
+    const meter = new DayMeter(DAY_REQUESTS, () => now, {
+      ...port,
+      full: () => (now < 4 * DAY ? late.promise : port.full()),
+    });
+    const old = meter.full();
+    now += 1;
+    expect(await meter.full()).toBe(false);
+    late.resolve(true);
+    expect(await old).toBe(true);
+    expect(await meter.full()).toBe(false);
+    expect(asked()).toBe(1);
+  });
+
   it("#4187: any of what the host counts can use the day up, and a larger plan is one number", async () => {
     const all = [{ worker: NEARLY }, { rooms: NEARLY }, { awake: NEARLY }, { read: 50 * NEARLY }];
     for (const used of all) {

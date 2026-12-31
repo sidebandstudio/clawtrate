@@ -1,6 +1,5 @@
 - group:
   - text: Messaged Marlow Sent
-  - paragraph: The conversation is in Marlow's task.
   - button "Open this message in Marlow's task": Open in Marlow
   - button "Raw" [expanded]
   - region "What this Mac sent":
@@ -35,3 +34,4 @@
     - definition:
       - text: 3c9e8a1f-5b2d-4e7a-9f61-0d4c8b2a7e15
       - button "Copy recipient task id"
+  - paragraph: The conversation is in Marlow's task.

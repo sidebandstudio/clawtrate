@@ -112,7 +112,10 @@ type Scene =
   | "stopped"
   | "working"
   | "secret"
-  | "secret-closed";
+  | "secret-closed"
+  | "secret-given"
+  | "secret-lost"
+  | "secret-over";
 
 /** Otto's long turn as the engine client folds it: up to the second question, or past it. */
 function folded(scene: Scene): Transcript {
@@ -174,6 +177,19 @@ function folded(scene: Scene): Transcript {
   } else if (scene === "secret-closed") {
     // Answered on another device, while the turn goes on.
     events.push(...answered("q2", { text: "made-up-key-1" }, "a2", "made-up-key-1"));
+  } else if (scene === "secret-given" || scene === "secret-lost" || scene === "secret-over") {
+    const which = { turnId: "u1", requestId: "q2" };
+    events.push(event("request.answered", { ...which, answer: null, delivery: "sending" }));
+    events.push(
+      event(
+        "request.delivery",
+        scene === "secret-given"
+          ? { ...which, delivery: "given" }
+          : { ...which, delivery: "not-given", reopened: true },
+      ),
+    );
+    if (scene === "secret-over")
+      events.push(event("turn.ended", { turnId: "u1", status: "stopped" }));
   } else if (scene === "queued") {
     events.push(person("m2", "Send the plan", { startsTurn: "u2" }));
   } else if (scene === "stopped") {
@@ -335,6 +351,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(input).toBeFocused();
     });
 
+    for (const [scene, state, words] of [
+      ["given", "answered", "You answered"],
+      ["lost", "pending", "The answer didn't reach Otto. Answer again."],
+      [
+        "over",
+        "pending",
+        "The answer didn't reach Otto. Otto has to ask again before you can answer.",
+      ],
+    ] as const) {
+      test(`#6447: the card of a secret question says what became of its answer, ${scene}`, async ({
+        page,
+      }) => {
+        await onScene(page, `secret-${scene}`, "dark");
+        const card = transcript(page).getByTestId("question-card");
+        await expect(card).toHaveAttribute("data-state", state);
+        await expect(card).toContainText(words);
+        await expect(card.getByRole("textbox")).toHaveCount(scene === "lost" ? 1 : 0);
+        // Nothing over the box sends the person to one that takes no answer.
+        if (scene !== "lost") await expect(page.getByTestId("needs-you")).toHaveCount(0);
+        await shoot(page, `engine-question-secret-${scene}-dark-${size.name}.png`);
+      });
+    }
+
     test("#4124: with a message begun before a secret was asked for, the box says what to remove, and Clear brings the message back", async ({
       page,
     }) => {
@@ -361,6 +400,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(input).toHaveValue("made-up-key-2");
       await expect(notice).toHaveCount(0);
       await expect(page.getByTestId("send")).toBeEnabled();
+    });
+
+    test("#5975: over a picture, the question above an answer stands on the same ground as the date", async ({
+      page,
+    }) => {
+      await onScene(page, "answered", "dark");
+      await expect(page.locator(".conversation > .chat-landscape > canvas")).toBeVisible();
+      const ground = (node: Element) => getComputedStyle(node).backgroundColor;
+      const date = await transcript(page).locator(".stamp").first().evaluate(ground);
+      expect(date).not.toBe("rgba(0, 0, 0, 0)");
+      const quote = transcript(page).getByTestId("question-quote").last();
+      expect(await quote.evaluate(ground)).toBe(date);
+      const [line, bubble] = await Promise.all([
+        quote.boundingBox(),
+        transcript(page).locator('.msg[data-role="user"] .bubble').last().boundingBox(),
+      ]);
+      // Three pixels of its ground stand around it.
+      expect(line!.y + line!.height + 3).toBeLessThanOrEqual(bubble!.y);
+      expect(line!.x + line!.width + 3).toBeCloseTo(bubble!.x + bubble!.width, 0);
+    });
+
+    test("#6374: over a picture, the Context line stands in the middle, as the date under it does", async ({
+      page,
+    }) => {
+      await onScene(page, "answered", "dark");
+      await expect(page.locator(".conversation > .chat-landscape > canvas")).toBeVisible();
+      const middle = (node: Element) => {
+        const { left, width } = node.getBoundingClientRect();
+        return Math.round(left + width / 2);
+      };
+      const context = transcript(page).getByTestId("task-context");
+      await expect(context).toContainText("Context:");
+      const date = await transcript(page).locator(".stamp").first().evaluate(middle);
+      expect(await context.evaluate(middle)).toBeCloseTo(date, -1);
     });
 
     test("F-113 F-303: answered: no card, each answer the person's message under its question, which opens whole", async ({
@@ -435,6 +508,41 @@ test.describe("A bot's questions on the engine at 1440, light", () => {
     await shoot(page, "engine-questions-answered-light-1440.png");
   });
 });
+
+for (const theme of ["dark", "light"] as const)
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+    test.describe(`Words in the box as a question comes at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test.beforeEach(async ({ page }) => enableExtended(page));
+
+      test("#6328: a line says that they go as a message, and its button sends them as the answer", async ({
+        page,
+      }) => {
+        await onScene(page, "working", theme);
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            connection: { ...state.connection, queueSends: true },
+          }));
+        });
+        const input = page.getByTestId("composer-input");
+        const line = page.getByTestId("as-message");
+        const send = page.getByTestId("send");
+        await input.fill("Send the plan");
+        await expect(line).toHaveCount(0);
+        await show(page, "asking");
+        await expect(line).toContainText("This goes as a message, not as the answer.");
+        await expect(send).toHaveAccessibleName("Send when it's done");
+        const text = line.locator(".shelf-text");
+        expect(await text.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await shoot(page, `engine-question-as-message-${theme}-${size.name}.png`);
+        await line.getByRole("button", { name: "Send as the answer" }).click();
+        await expect(line).toHaveCount(0);
+        await expect(input).toHaveValue("");
+        await expect(input).toBeFocused();
+      });
+    });
 
 test("Colors only keeps replies on the plain column on both sides of a question", async ({
   page,

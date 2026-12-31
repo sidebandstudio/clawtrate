@@ -14,6 +14,7 @@ import { answeredAs, answerRow } from "./answers.ts";
 import { briefWords } from "./brief-words.ts";
 import {
   CODER_LINK,
+  doneWith,
   MADE_JOB,
   SPRINKLER,
   startGapsEngine,
@@ -195,9 +196,9 @@ test.describe("approvals", () => {
       ]);
 
       await approval.getByRole("button", { name: "Always allow" }).click();
-      const line = transcript(page).getByRole("status").filter({ hasText: "Always allowed." });
+      const line = transcript(page).getByRole("status").filter({ hasText: "was allowed to" });
       await expect(line).toHaveText(
-        `Always allowed. Curlew runs ${SPRINKLER.command} without asking. Rules`,
+        `Curlew was allowed to run ${SPRINKLER.command} without asking. Rules`,
       );
       await expect(said(page, "The sprinkler ran.")).toHaveCount(1);
       // The agent was answered with its allow-once option; the engine keeps the action.
@@ -226,6 +227,78 @@ test.describe("approvals", () => {
       await expect.poll(allowedOf).toBeUndefined();
       await send(page, "A standing approval, please");
       await expect(transcript(page).getByTestId("approval-card")).toHaveCount(2);
+      // The line above the new card still says only what was allowed then (#6487).
+      await expect(line).toHaveText(
+        `Curlew was allowed to run ${SPRINKLER.command} without asking. Rules`,
+      );
+    } finally {
+      viewer.close();
+    }
+  });
+
+  test("#5718: Always allow on a file read covers its folder alone: the bot reads on in there and in its subfolders, and asks again for another folder, for a folder put in its place, and once the permission is removed", async ({
+    page,
+  }) => {
+    const botId = await seedBot(own.url, "Pratincole");
+    const { viewer, key } = await watching(botId);
+    const allowedOf = () => viewer.state().bots.find((bot) => bot.id === botId)?.allowed;
+    const cards = transcript(page).getByTestId("approval-card");
+    const read = (folder: string) => send(page, `Read notes in ${folder}`);
+    /** The newest card asks for the folder, with the turn held for the answer, and is answered no. */
+    const denied = async (count: number, path: string, folder: string) => {
+      await expect(cards).toHaveCount(count);
+      const card = cards.last();
+      await expect(card.locator(".request-asked")).toHaveText(path);
+      await expect(said(page, doneWith(folder))).toHaveCount(0);
+      await card.getByRole("button", { name: "Don't allow" }).click();
+      await expect(card.locator(".tag")).toHaveText("Denied");
+      await expect(said(page, doneWith(folder))).toHaveCount(1);
+    };
+    try {
+      await openMain(page, "Pratincole");
+      await read("May");
+      await expect(cards.getByRole("heading")).toHaveText("Pratincole wants to read notes.txt");
+      await expect(cards.locator(".request-asked")).toHaveText("/work/May");
+      await expect(cards.locator('.request-actions[data-row="main"] button')).toHaveText([
+        "Allow once",
+        "Always allow in “May”",
+        "Don't allow",
+      ]);
+      await cards.getByRole("button", { name: "Always allow in “May”" }).click();
+      const line = transcript(page).getByRole("status").filter({ hasText: "was allowed to" });
+      await expect(line).toHaveText(
+        "Pratincole was allowed to read files in /work/May and its subfolders without asking. Rules",
+      );
+      await expect(said(page, doneWith("May"))).toHaveCount(1);
+      await expect.poll(allowedOf).toMatchObject([{ kind: "read_folder", path: "/work/May" }]);
+
+      // In May again, and in a folder inside it: read with no new card.
+      await read("May");
+      await expect(said(page, doneWith("May"))).toHaveCount(2);
+      await read("drafts");
+      await expect(said(page, doneWith("drafts"))).toHaveCount(1);
+      await expect(cards).toHaveCount(1);
+
+      // The folder beside it, and another folder at May's own path: each asks.
+      await read("June");
+      await denied(2, "/work/June", "June");
+      await read("May again");
+      await denied(3, "/work/May", "May again");
+      await expect
+        .poll(() => folded(viewer, key)?.approvals.map((card) => card.decision))
+        .toEqual(["allow-always", "deny", "deny"]);
+
+      // Rules names the one folder; Remove has the bot ask there too.
+      await line.getByRole("button", { name: "Rules" }).click();
+      const allowed = page.getByTestId("bot-allowed");
+      const title = "Read files in this folder and its subfolders";
+      await expect(allowed.getByRole("listitem")).toHaveCount(1);
+      await expect(allowed.getByRole("listitem")).toContainText(title);
+      await expect(allowed.locator(".b-allowed-call")).toHaveText("/work/May");
+      await allowed.getByRole("button", { name: `Remove ${title}: /work/May` }).click();
+      await expect.poll(allowedOf).toBeUndefined();
+      await read("drafts");
+      await expect(cards).toHaveCount(4);
     } finally {
       viewer.close();
     }
@@ -274,9 +347,13 @@ test.describe("questions", () => {
       const question = page.getByTestId("question-card");
       await expect(question).toHaveAttribute("data-state", "pending");
       await expect(question.locator(".request-title")).toHaveText(QUESTION);
-      await expect(question.getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+      await expect(question.getByRole("group").getByRole("button")).toHaveText([
+        /Lake loop/,
+        /Ridge trail/,
+      ]);
       const typed = question.getByPlaceholder("Type your own answer");
       await typed.fill("Coast path");
+      await expect(question.getByRole("button", { name: "Send this answer" })).toBeEnabled();
       await typed.press("Enter");
       const reply = said(page, "Mapped the trail you chose.");
       await expect(reply).toHaveCount(1);
@@ -428,6 +505,55 @@ test.describe("questions", () => {
     } finally {
       viewer.close();
     }
+  });
+
+  test("#8390: an approval and Stop stay in a narrow window with many waiting messages, files and lines", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Dunnock");
+    await openMain(page, "Dunnock");
+    await send(page, "Please ask for one-off approval");
+    const allow = page.getByRole("button", { name: "Allow", exact: true });
+    const stop = page.getByRole("button", { name: "Stop Dunnock" });
+    await expect(allow).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    const reached = async () => {
+      await page.getByTestId("transcript").hover({ position: { x: 20, y: 60 } });
+      await page.mouse.wheel(0, 5000);
+      for (const control of [allow, stop, field])
+        await expect(control).toBeInViewport({ ratio: 1 });
+      expect(await field.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThan(
+        await page.evaluate(() => innerHeight),
+      );
+    };
+    const wide = page.viewportSize()!;
+    await page.locator('.composer input[type="file"]').setInputFiles(
+      Array.from({ length: 10 }, (_, n) => ({
+        name: `research-notes-for-chapter-${n}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from(`Notes ${n}`),
+      })),
+    );
+    await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(10);
+    await field.fill("Pack\n".repeat(14));
+    await page.setViewportSize({ width: 400, height: 560 });
+    await reached();
+    await page.setViewportSize(wide);
+    await page.reload();
+    await openMain(page, "Dunnock");
+    const shelf = page.getByTestId("shelf-row");
+    for (let n = 1; n <= 10; n += 1) {
+      await field.fill(`Follow up ${n}`);
+      await field.press("Enter");
+      await expect(shelf).toHaveCount(n);
+    }
+    await page.setViewportSize({ width: 400, height: 760 });
+    await reached();
+    await field.fill("The last one");
+    await field.press("Enter");
+    await expect(shelf).toHaveCount(11);
+    await expect(shelf.last()).toBeInViewport({ ratio: 0.9 });
+    await reached();
   });
 
   test("#3735: removing a file after choosing Queue keeps the words out of the answer", async ({
@@ -627,13 +753,13 @@ test.describe("a message to another bot", () => {
     const messaged = page.getByTestId("messaged-card");
     // The card opens by itself with the question. Shrike's own task takes the answer too.
     await expect(messaged).toHaveAttribute("open", "");
-    await expect(messaged.getByRole("radio", { name: /Ridge trail/ })).toBeVisible();
+    await expect(messaged.getByRole("button", { name: /Ridge trail/ })).toBeVisible();
     await messaged.getByRole("button", { name: "Open this message in Shrike's task" }).click();
     await expect(messaged).toHaveCount(0);
     const question = page.getByTestId("question-card");
     await expect(question).toHaveAttribute("data-state", "pending");
     const asked = await question.locator(".request-title").textContent();
-    await question.getByRole("radio", { name: /Ridge trail/ }).click();
+    await question.getByRole("button", { name: /Ridge trail/ }).click();
     await answeredAs(page, asked!, "Ridge trail");
     await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
   });
@@ -652,7 +778,7 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
   ] as const) {
     const card = page.getByTestId("question-card").filter({ hasText: prompt });
     await expect(card).toHaveAttribute("data-state", "pending");
-    await card.getByRole("radio", { name: answer }).click();
+    await card.getByRole("button", { name: answer }).click();
     await answeredAs(page, prompt, answer);
   }
   const line = page.getByTestId("engine-line").filter({ hasText: "Bittern" });

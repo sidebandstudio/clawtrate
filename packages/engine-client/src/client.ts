@@ -10,6 +10,7 @@ import {
   newSendId,
   randomId,
   unansweredSend,
+  UPDATE_TO_TRY_AGAIN,
   type ClawtrateState,
   type ConnectionSettings,
   type ConnectOptions,
@@ -40,9 +41,11 @@ import {
   type DevicePaired,
   type MachineModels,
   type Payload,
+  type ServiceLink,
   type ShellBot,
   type ShellSubscription,
   type ShellTask,
+  type TaskLink,
 } from "@clawtrate/engine/wire";
 import {
   monotonic,
@@ -66,6 +69,7 @@ import {
 import {
   applyEvents,
   applyLive,
+  applyTrying,
   earlierFrom,
   fromSnapshot,
   excerptWithoutOwn,
@@ -77,6 +81,7 @@ import {
   withEarlier,
   withSkipped,
   withoutOwn,
+  withoutTrying,
   type EarlierPage,
   type TaskRecord,
 } from "./fold/record.ts";
@@ -91,6 +96,7 @@ import { createModelsThere } from "./machine-models.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
 import { createEngineUpdates, type EngineUpdates } from "./engine-update.ts";
 import { PIN_PATTERN } from "./link.ts";
+import { finishSignInStops, forgetSignIns } from "./commands/agents.ts";
 import { keepRoutines } from "./commands/routines.ts";
 import {
   canRepeat,
@@ -113,6 +119,7 @@ export type Shown = {
   /** The message it replies to, so its thread shows it while it goes. */
   replyToId?: string;
   quotes?: OutgoingMessage["quotes"];
+  app?: string;
   /** The call it is said in, so its row shows in that call while it goes. */
   callId?: string;
   /**
@@ -165,7 +172,10 @@ type Sent = {
   went: { id: string; sends: number };
   /** Settles once its command went out for the first time. */
   out: Promise<void>;
+  /** When its time began: its press, or when it first went out, its files up. */
   at: number;
+  /** Its files were cut off by a pause: it waits to go again (`goesAgain`). */
+  resuming?: true;
   over: Promise<never>;
   ended: boolean;
   end(why: Error): void;
@@ -185,9 +195,13 @@ type Going = Sent & {
   botId: string | undefined;
   shown: Shown;
   row: OutgoingMessage;
-  /** Whether this client had read its task at the press, and the newest message it held then. */
+  /**
+   * Whether this client had read its task at the press, the newest message it held then that didn't
+   * wait, and the ones that did: each of those stands lower once it goes to its bot (#6307).
+   */
   read: boolean;
   after: string | undefined;
+  waits: ReadonlySet<string>;
   /** This client's messages to the task pressed before it and still on their way then. */
   before: readonly Going[];
   messageId: string | null;
@@ -282,6 +296,10 @@ export type EngineClientOptions = {
    * itself: without it the engine sends the request without the draft.
    */
   showsDrafts?: boolean;
+  /** Setup can show a signed-in program that needs a paid plan. */
+  showsNeedsPlan?: boolean;
+  /** Its app draws the widgets bots make: on the iPhone, only then can a bot make one. */
+  showsWidgets?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -293,6 +311,11 @@ export type EngineClientOptions = {
    * lets them answer it. An app says so for itself: without it nothing says that anything waits.
    */
   showsServiceWaits?: boolean;
+  /**
+   * With `showsServiceWaits`: the app says which Slack workspace a channel is in. An app says so for
+   * itself: without it what waits names the channel alone.
+   */
+  showsWorkspaces?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -378,13 +401,6 @@ export interface EngineClient extends HostClient {
    */
   stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
-   * The task's message `messageId` went again as `copy`: its run says so (`Run.sentAgain`), however
-   * often the record is read again, until that copy is taken back.
-   */
-  keepSentAgain(taskId: string, messageId: string, copy: string): void;
-  /** Whether the message went again from here, and its copy wasn't taken back since. */
-  wasSentAgain(messageId: string): boolean;
-  /**
    * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
    * The engine's own message replaces it; a send that is refused, or never went, takes it away. One
    * whose answer a lost connection cut off stays (`OutgoingMessage.carried`), and on the next
@@ -442,11 +458,22 @@ export interface EngineClient extends HostClient {
    */
   holds(taskId: string, id: string, after?: string): Promise<boolean | null>;
   /**
+   * Whether this engine has shown that it goes by the ids of a person's messages: it named one's
+   * command, or answered a settle. False until then, as an engine from before either says nothing.
+   */
+  knowsIds(): boolean;
+  /**
    * Shows this client's computer by the name the app's own rule gives it beside `names`, the other
    * computers a screen shows, each in full: in the connection, and where the accounts and the
    * tasks say it.
    */
   computersBeside(names: readonly string[]): void;
+  /**
+   * For a message whose files `pause` cut off before it went: resolves once it may go again, by the
+   * rules of one whose answer was lost (`sending`), its time running from the pause, or rejects with
+   * why it comes back. Null when no pause cut it off: then it comes back as after any drop.
+   */
+  goesAgain(id: string): Promise<unknown> | null;
   /** A message of the task still on its way, by its row's id, as it shows. */
   going(taskId: string, rowId: string): Shown | undefined;
   /**
@@ -506,10 +533,21 @@ export interface EngineClient extends HostClient {
   hideOwn(text: string): string;
   /** `hideOwn` for an excerpt the engine cut, a piece of the credential at its edges too. */
   hideOwnExcerpt(text: string): string;
+  /** Last event covered by the complete list of bots on this connection. */
+  readonly shellSequence: number;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
+  /** How far in the engine's record its latest shell goes: what a person who looks now has seen. */
+  seen(): number;
+  /** Only this connection's shell can confirm the source and support for its computer. */
+  canDuplicateOn(machineId: string | undefined): boolean;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /**
+   * The links to Slack and Discord as the engine's latest shell has them, also past those the state
+   * holds (`MAX_SERVICE_LINKS`). They go with the connection, as the state's do.
+   */
+  serviceLinks(): readonly ServiceLink[];
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
@@ -521,6 +559,7 @@ export interface EngineClient extends HostClient {
    * offers is listed, made a bot or set up here. Before its first shell, the released ones.
    */
   offers(value: unknown): value is BotAgent;
+  widgetVersion(): { startedAt: number; revision: number } | undefined;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -593,7 +632,7 @@ const ANSWER_CALL_ID = "computers-answer";
 /** The ids of the calls that carry a change to the app's own settings, the same way. */
 const APP_CARRY_CALL_ID = "app-settings-carry";
 const APP_ANSWER_CALL_ID = "app-settings-answer";
-/** The id of each `task.unseen` call; its answer is not waited for. */
+/** A refusal of `task.unseen` tells us when an older engine needs the window's help. */
 const UNSEEN_CALL_ID = "task-unseen";
 /** The id of each `task.present` call; its answer is not waited for. */
 const PRESENT_CALL_ID = "task-present";
@@ -613,6 +652,15 @@ const markUnanswered = (error: unknown) => Object.assign(error as Error, { unans
 export const arrivedSend = (error: unknown) =>
   unansweredSend(error) && (error as { arrived?: unknown }).arrived === true;
 
+/** Whether a socket opens on `url`: an address whose scheme is ws: or wss:. */
+function dialable(url: string): boolean {
+  try {
+    return /^wss?:$/.test(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
 export function createEngineClient(options: EngineClientOptions): EngineClient {
   const {
     open,
@@ -624,8 +672,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsMailFiles = false,
     showsT3Code = false,
     showsDrafts = false,
+    showsNeedsPlan = false,
+    showsWidgets = false,
     readsProgress = false,
     showsServiceWaits = false,
+    showsWorkspaces = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -641,6 +692,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ? options.device.token
         : null;
   let pair = "pair" in options ? options.pair : null;
+  let pairing = "device" in options ? { pairingId: options.device.id } : {};
   /** An engine from before the wait refused `waits` or `here` in a hello: a code is given without. */
   let plainHello = false;
   /** Whether the socket in use said `waits`, and `here`, in its hello. */
@@ -651,7 +703,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let joinWaiting = false;
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
-  const store = createStore<ClawtrateState>(initialState);
+  const initialConnection = () => ({ ...initialState.connection, ...pairing });
+  const store = createStore<ClawtrateState>({ ...initialState, connection: initialConnection() });
   const makeHide = (secret: string | null) =>
     secret ? (text: string) => withoutOwn(text, secret) : (text: string) => text;
   let hideOwn = makeHide(credential);
@@ -663,10 +716,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** What a bot may do without asking, as a card shows the same command. */
   const shownAllowed = <B extends ShellBot>(bot: B): B => {
     const allowed = hiddenIn(bot.allowed, hideOwn);
-    return allowed === undefined || allowed === bot.allowed ? bot : { ...bot, allowed };
+    const allowedReads = hiddenIn(bot.allowedReads, hideOwn);
+    return allowed === bot.allowed && allowedReads === bot.allowedReads
+      ? bot
+      : {
+          ...bot,
+          ...(allowed && { allowed }),
+          ...(allowedReads && { allowedReads }),
+        };
   };
   const clientId = randomId();
-  const requests = createRequests(randomId(), () => store.get().connection);
+  const requests = createRequests(
+    randomId(),
+    () => store.get().connection,
+    () => shellSequence,
+  );
   const follows = new Map<string, number>();
   /** Of each followed task's openers, how many only hold it (`follow`'s `unseen`). */
   const unseenFollows = new Map<string, number>();
@@ -674,20 +738,30 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
   const cachedRecords = new Map<string, TaskRecord>();
-  /** The most messages an open task's next earlier page asks for, once one was too large. */
-  const earlierLimits = new Map<string, number>();
+  // Reads share a page size for as long as we keep this task. A reload or a new follow can
+  // start at the same message, even with the very same cached record.
+  const earlierPages = new Map<string, { limit: number | undefined }>();
+  const clearRecords = () => {
+    records.clear();
+    cachedRecords.clear();
+    earlierPages.clear();
+  };
   const cacheRecord = (taskId: string, record: TaskRecord) => {
     if (cacheClosedTasks <= 0 || record.task === null) return;
     // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
-    // thread links (whose archived/deleted state is only refreshed on snapshot) reload fresh.
+    // thread links reload fresh.
     if (
       record.messages.length === 0 ||
       record.messages.length > MAX_CACHED_MESSAGES ||
-      record.messages.some((message) => message.links.length > 0)
+      record.messages.some(
+        (message) => message.links.length > 0 || message.line?.kind === "branched-from",
+      )
     )
       return;
     // Live pieces are ephemeral to an active follow; drop them before caching.
-    const kept = Object.keys(record.live).length > 0 ? { ...record, live: {} } : record;
+    const kept = withoutTrying(
+      Object.keys(record.live).length > 0 ? { ...record, live: {} } : record,
+    );
     cachedRecords.delete(taskId);
     cachedRecords.set(taskId, kept);
     if (cachedRecords.size > cacheClosedTasks) {
@@ -698,8 +772,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
   let offered: (value: unknown) => value is BotAgent = isOffered;
+  let serviceLinks: readonly ServiceLink[] = [];
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
+  let widgetVersion: { startedAt: number; revision: number } | undefined;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const silentListeners = new Set<() => void>();
@@ -746,6 +822,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shown = shownComputer;
   let socket: EngineSocket | null = null;
   let ready = false;
+  /** `pause` ended the last connection, and no engine has welcomed this client since. */
+  let paused = false;
   let attempt = 0;
   let cancelRetry: (() => void) | null = null;
   /** Whether an engine has welcomed this client since it was first connected: dials are bounded after it. */
@@ -789,8 +867,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     string,
     { taskId: string } & Pick<Run, "stopError" | "stopErrorAt" | "stopUnconfirmed">
   >();
-  /** The messages sent again from here, by their ids; `seen` once the record held the copy. */
-  const sentAgain = new Map<string, { taskId: string; copy: string; seen: boolean }>();
   /** The messages taken back whose ids the engine hasn't closed yet, each with its task. */
   const takenBack = new Map<string, string>();
   /** `settleSend` for the message `id` that was taken back, kept to be asked for until it is said. */
@@ -800,6 +876,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     takenBack.delete(id);
     return made;
   };
+  const giveUp = (sent: Sent, why: Error) => {
+    if (sent.went.sends > 0) sent.end(why);
+    else if (sent.resuming) sent.end(new GivenBack(BACK.lost));
+  };
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
     takenBack.clear();
@@ -807,8 +887,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     sendings.clear();
     sendingsNew.clear();
     // One that went may have been taken there, and that engine can't be asked any more. One that
-    // didn't ends with what stopped it.
-    for (const sent of were) if (sent.went.sends > 0) sent.end(unsure());
+    // didn't ends with what stopped it, or here where it only waits.
+    for (const sent of were) giveUp(sent, unsure());
     stopErrors = new Map();
   };
   /** Set once another session took this one's place (`replacedBy`). */
@@ -818,6 +898,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const stopped = new Promise<null>((resolve) => (ended = () => resolve(null)));
   /** Whether each snapshot so far said which command sent a message (`holds`). */
   let namesCommands = true;
+  /** The engine sends one large chat at a time, as one that echoes `settledPrompts` does. */
+  let sendsInTurn = false;
+  /** Whether it has shown that it goes by a message's id (`knowsIds`). */
+  let showedIds = false;
 
   /** Requests still waiting for their answer, and what waits for none of them (`idle`). */
   let waiting = 0;
@@ -844,12 +928,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const update = (change: (state: ClawtrateState) => ClawtrateState) =>
     store.update((state) => {
       const next = change(state);
-      if (
-        state.connection.status !== "connected" ||
-        next.connection.status === "connected" ||
-        (next.connections === undefined && next.serviceLinks === undefined)
-      )
+      if (state.connection.status !== "connected" || next.connection.status === "connected")
         return next;
+      serviceLinks = [];
+      if (next.connections === undefined && next.serviceLinks === undefined) return next;
       const { connections: _leftAccounts, serviceLinks: _leftLinks, ...rest } = next;
       return rest;
     });
@@ -902,23 +984,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }
     return told;
   };
-  /** The task's runs, those of a message sent again from here marked so (`keepSentAgain`). */
-  const withSentAgain = (taskId: string, { messages }: TaskRecord, runs: Run[]): Run[] => {
-    let told = runs;
-    for (const [messageId, again] of sentAgain) {
-      if (again.taskId !== taskId || !messages.some((each) => each.id === messageId)) continue;
-      if (messages.some((each) => each.id === again.copy)) again.seen = true;
-      // It was there and no longer is: taken back, so the message can go again.
-      else if (again.seen) {
-        sentAgain.delete(messageId);
-        continue;
-      }
-      told = told.map((run) =>
-        run.anchorItemId === messageId ? { ...run, sentAgain: true as const } : run,
-      );
-    }
-    return told;
-  };
   /**
    * The task's transcript from its record, with the messages on their way after its outbox; before
    * its record comes, a followed task's loading one with them.
@@ -943,7 +1008,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       transcripts[taskId],
     );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
-    const runs = withSentAgain(taskId, record, withStopErrors(taskId, transcript.runs));
+    const runs = withStopErrors(taskId, transcript.runs);
     setTranscript(taskId, {
       ...transcript,
       runs,
@@ -983,8 +1048,48 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const setRecord = (taskId: string, record: TaskRecord, caughtUp = false) => {
     const came = arrived(taskId, record);
     if (!caughtUp && !came && records.get(taskId) === record) return;
+    if (record.task === null) earlierPages.delete(taskId);
     records.set(taskId, record);
     show(taskId);
+  };
+
+  // Deleting another task leaves no event in this chat. An archived task and a deleted one
+  // are both absent from the shell, even after a restore and delete while we were away.
+  const checkArchivedLinks = async (on: EngineSocket) => {
+    const ids = new Set<string>();
+    for (const { messages } of records.values()) {
+      for (const { line, links } of messages) {
+        if (line?.kind === "branched-from" && line.state === "archived") ids.add(line.taskId);
+        for (const link of links) if (link.state === "archived") ids.add(link.taskId);
+      }
+    }
+    const keys = [...ids];
+    const gone = new Set<string>();
+    for (let i = 0; i < keys.length; i += 100) {
+      const taskIds = keys.slice(i, i + 100);
+      const asked = client.readNow("tasks.missing", { taskIds });
+      if (asked === null) return;
+      const answer = (await asked.catch(() => null)) as { missing: unknown } | null;
+      if (socket !== on || !Array.isArray(answer?.missing)) return;
+      for (const id of taskIds) if (answer.missing.includes(id)) gone.add(id);
+    }
+    if (gone.size === 0) return;
+    const deleted = (link: Pick<TaskLink, "state" | "taskId">) =>
+      link.state === "archived" && gone.has(link.taskId);
+    for (const [taskId, record] of records) {
+      const messages = record.messages.map((message) => {
+        const { line, links } = message;
+        if (line?.kind === "branched-from" && deleted(line))
+          return { ...message, line: { ...line, state: "gone" as const } };
+        if (!links.some(deleted)) return message;
+        return {
+          ...message,
+          links: links.map((link) => (deleted(link) ? { ...link, state: "gone" as const } : link)),
+        };
+      });
+      if (messages.some((message, i) => message !== record.messages[i]))
+        setRecord(taskId, { ...record, messages });
+    }
   };
 
   /** A frame's change, folded as news. */
@@ -1042,11 +1147,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       case "welcome": {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
           pair = null;
+          pairing = { pairingId: frame.device.id };
           credential = frame.device.token;
           hideOwn = makeHide(credential);
           options.onPaired({ ...frame.device });
         }
         ready = true;
+        paused = false;
         attempt = 0;
         verified = true;
         watch(socket!);
@@ -1054,6 +1161,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        sendsInTurn = false;
         // The agent kinds this app reads, before the shell: an engine sends nothing of another.
         // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
@@ -1065,15 +1173,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
         // And whether its card shows a draft a bot asks to save: no other app is sent its words.
+        // And that it reads that a run's model is asked again: no other app is sent it.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
+        // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        // It comes before the first shell, which needs to know `sendsInTurn`.
         send({
           t: "call",
           id: KINDS_CALL_ID,
           kind: "connection.understands",
           payload: {
             agents: [...KNOWN_AGENTS],
+            allowedReads: true,
             recovery: true,
             quotes: true,
             mail: true,
@@ -1081,10 +1193,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             progress: readsProgress,
             mailFiles: showsMailFiles,
             dailyNotRun: true,
+            tryingAgain: true,
+            briefOutcomes: true,
             t3Code: showsT3Code,
             markCode: showsMarkCode,
             drafts: showsDrafts,
+            ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
+            settledPrompts: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -1095,6 +1211,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         shellFollow = {
           ...{ t: "follow", stream: "shell" },
           ...(frame.botTeams && { botTeams: true as const }),
+          ...(frame.apps && { apps: true as const }),
+          ...(frame.appsStay && { appsStay: true as const }),
+          ...(frame.widgets && showsWidgets && { widgets: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
         };
         send(shellFollow);
@@ -1116,13 +1235,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             const held = transcripts[taskId];
             if (held !== undefined) transcripts[taskId] = { ...held, behind: true };
           }
-          const { join: _waited, ...was } = state.connection;
+          const { join: _waited, needsUnreadMark: _older, ...was } = state.connection;
           return {
             ...state,
-            connection: welcomed(was, frame, clock.now(), fileLimits, shown, here === false),
+            connection: {
+              ...welcomed(was, frame, clock.now(), fileLimits, shown, here === false),
+              ...pairing,
+            },
             transcripts,
           };
         });
+        finishSignInStops(client);
         // Ahead of anything the person sends on this connection.
         for (const [id, taskId] of [...takenBack]) void closeTaken(taskId, id).catch(() => {});
         pictures.restart();
@@ -1142,16 +1265,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const as = pair !== null ? "pairing" : device ? "device" : "owner";
         // Its code is right, and it said why no wait for a yes starts.
         const nobody = pair !== null && frame.nobody === true;
-        connection({
-          status: "error",
-          error: refusal(frame.reason, as, frame.removed === true),
-          retryAt: null,
-          ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
-        });
+        update(({ widgets: _widgets, ...state }) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            status: "error",
+            error: refusal(frame.reason, as, frame.removed === true),
+            retryAt: null,
+            ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
+          },
+        }));
         return failAll();
       }
       case "result":
       case "answer":
+        if (frame.t === "answer" && frame.id === KINDS_CALL_ID && frame.ok)
+          sendsInTurn =
+            (frame.value as { settledPrompts?: unknown } | null)?.settledPrompts === true;
+        if (frame.t === "answer" && frame.id === UNSEEN_CALL_ID) {
+          if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
+          return;
+        }
         // A refusal can quote what it was sent, this device's own credential too.
         return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
@@ -1167,13 +1301,34 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
         offered = offeredBy(frame);
+        serviceLinks = frame.serviceLinks?.links ?? [];
         shellSequence = frame.sequence;
+        widgetVersion = frame.widgetVersion;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
           reaching.delete(wait);
           wait.done();
         }
         const before = store.get();
+        // A team can hide or reveal past steps without moving the chat's cursor. An older engine
+        // sends every chat asked for at once, and would drop a slow connection again and again.
+        if (sendsInTurn && frame.ownersAlone !== before.connection.ownersAlone) {
+          cachedRecords.clear();
+          for (const taskId of records.keys()) client.reload(taskId);
+        } else if (sendsInTurn && frame.ownersDevice !== before.connection.ownersDevice) {
+          cachedRecords.clear();
+          for (const [taskId, held] of records) {
+            // An owner-only card can include the address of a computer.
+            if (held.requests.some((request) => request.ownerOnly)) {
+              client.reload(taskId);
+              continue;
+            }
+            if (frame.ownersDevice || !held.messages.some((message) => message.directInstruction))
+              continue;
+            const messages = held.messages.map(({ directInstruction: _, ...message }) => message);
+            setRecord(taskId, { ...held, messages });
+          }
+        }
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.
@@ -1194,6 +1349,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                   showsServiceWaits,
                   people,
                   modelsOn.of,
+                  showsWorkspaces,
                 ),
                 frame,
                 read,
@@ -1209,6 +1365,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (shellRead) {
           shellRead = false;
           fold();
+          void checkArchivedLinks(on);
         } else asNews(fold);
         if (device) {
           const known = anothers;
@@ -1220,6 +1377,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           // From each started task, card or not: an older engine names no recipient, so only
           // the bot that lists the task makes it a Messaged card.
           for (const [taskId, record] of records) {
+            const source = record.messages.find(
+              (message) => message.line?.kind === "branched-from",
+            )?.line;
+            if (source?.kind === "branched-from" && record.task) {
+              const { botId } = record.task;
+              const title = (state: ClawtrateState) =>
+                state.tasksByBot[botId]?.find((task) => task.key === source.taskId)?.title;
+              if (title(before) !== title(after)) {
+                // Only a fresh snapshot distinguishes a deleted source from an archived one.
+                if (title(after) === undefined) client.reload(taskId);
+                else show(taskId);
+                continue;
+              }
+            }
             const changed = record.items.some((item) => {
               const { startedTaskId: targetId, messagedBotId, askedBot } = item;
               if (targetId === undefined) {
@@ -1248,7 +1419,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 going(before) !== going(after)
               );
             });
-            if (changed) show(taskId);
+            // A rule changed elsewhere can put a saved answer on hold while the card is open.
+            const rules = (state: ClawtrateState) =>
+              state.bots.find((bot) => bot.id === record.task?.botId)?.rules;
+            if (
+              changed ||
+              (before.bots !== after.bots &&
+                record.requests.some(
+                  (request) => request.status === "open" && request.action?.exact,
+                ) &&
+                rules(before) !== rules(after))
+            )
+              show(taskId);
           }
         }
         pictures.follow(frame.bots);
@@ -1261,6 +1443,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // An engine before that field sends none; one that has it says null for a bot's message.
         if (frame.messages.some((message) => message.commandId === undefined))
           namesCommands = false;
+        else if (frame.messages.length > 0) showedIds = true;
         if (follows.has(frame.taskId))
           setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)), caughtUp);
         return;
@@ -1274,11 +1457,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const fold = () =>
           setRecord(
             frame.taskId,
-            frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+            frame.t === "task.live"
+              ? applyLive(held, frame)
+              : applyEvents(catchUp ? withoutTrying(held) : held, frame.events),
             catchUp,
           );
         if (catchUp) fold();
         else asNews(fold);
+        return;
+      }
+      case "task.trying-again": {
+        const held = records.get(frame.taskId);
+        if (held !== undefined && follows.has(frame.taskId))
+          setRecord(frame.taskId, applyTrying(held, frame.turnId, frame.trying));
         return;
       }
       case "join.waiting": {
@@ -1608,18 +1799,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** Another engine at the same address: nothing held of the old one stays, or is sent to it. */
   const forgetEngine = () => {
+    showedIds = false;
     updates.forget();
     requests.forget();
     for (const wait of reaching) wait.fail(new OutcomeUnknownError());
     reaching.clear();
-    records.clear();
-    cachedRecords.clear();
+    clearRecords();
     forgetSendings();
     bots = [];
     pictures.forget();
     modelsOn.forget();
     subscriptions = null;
     shellSequence = 0;
+    widgetVersion = undefined;
     update((state) => ({
       ...initialState,
       transcripts: openTranscripts(),
@@ -1664,7 +1856,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           return true;
         };
 
-  /** A message pressed now, until it settles: its time runs from here (`SENDS_ITSELF_MS`). */
+  /** A message pressed now, until it settles: once it goes it has `SENDS_ITSELF_MS`. */
   const startSend = (id: string): Sent => {
     let reject = (_why: Error) => {};
     const over = new Promise<never>((_resolve, fail) => (reject = fail));
@@ -1678,18 +1870,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return went.times;
       },
       set sends(times: number) {
+        const first = went.times === 0 && times > 0;
         went.times = times;
-        if (times > 0) isOut();
+        if (!first) return;
+        // Its files may have taken longer than all the time it has.
+        sent.at = clock.now();
+        arm(SENDS_ITSELF_MS);
+        isOut();
       },
     };
     let cancel = () => {};
     let lastLook = false;
-    // One still uploading its files hasn't gone: it has all the time that takes.
     const arm = (ms: number) => {
       cancel();
-      cancel = clock.after(ms, () => {
-        if (went.sends > 0) sent.end(unsure());
-      });
+      cancel = clock.after(ms, () => sent.end(unsure()));
     };
     const sent: Sent = {
       went,
@@ -1705,12 +1899,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       settled: () => cancel(),
       lost() {
         // Once, however often the connection ends from then on.
-        if (lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
+        if (went.times === 0 || lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
         lastLook = true;
         arm(LAST_LOOK_MS);
       },
     };
-    arm(SENDS_ITSELF_MS);
     return sent;
   };
 
@@ -1721,6 +1914,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     try {
       const [payload, settleId] = [{ taskId, commandId: id }, messageSettleIdOf(id)];
       const { made } = await client.commandOnce("message.settle", payload, settleId, late.signal);
+      showedIds = true;
       return made[0] ?? false;
     } catch (error) {
       if (error instanceof OutcomeUnknownError || !client.sendsNow()) throw error;
@@ -1735,7 +1929,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * undefined when it may, else its answer, read in its task, or a throw with why it comes back.
    * Its task is read first, so nothing goes behind something newer, or twice. It isn't there yet,
    * but may still be on its way there: it only comes back with its id closed. `refused`: the engine
-   * refused it when it went again, which doesn't say that it never took it, or never will.
+   * refused it when it went again, which doesn't say that it never took it, or never will. One that
+   * never went, its files cut off by a pause, has nothing to be looked for: it only waits its turn.
    */
   const lookAgain = async (
     kind: string,
@@ -1744,6 +1939,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     going: Going | null,
     refused: unknown,
   ): Promise<Committed | undefined> => {
+    const never = sent.went.sends === 0;
+    const since = never ? clock.now() : sent.at;
+    const cancelOld = never
+      ? clock.after(SENDS_ITSELF_MS, () => sent.end(new GivenBack(BACK.old)))
+      : () => {};
     if (going !== null && going.row.carried === undefined) {
       going.row = { ...going.row, carried: "waiting" };
       show(going.taskId);
@@ -1776,9 +1976,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       sent.over,
     ]).finally(() => {
       stop();
+      cancelOld();
       if (taskId !== undefined) client.unfollow(taskId, true);
     });
-    const old = clock.now() - sent.at >= SENDS_ITSELF_MS;
+    const old = clock.now() - since >= SENDS_ITSELF_MS;
     const repeats = canRepeat({ frame: { kind, payload } }, store.get().connection);
     if (record === null || going === null) {
       if (refused !== undefined || old || !repeats) throw unsure();
@@ -1802,16 +2003,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           message.role === "person" &&
           message.checkInId === null &&
           message.fromBot === null &&
+          !going.waits.has(message.id) &&
           !before.has(message.commandId ?? ""),
       );
     // Where it was pressed isn't in what was read: never told by the time, as two clocks may differ.
     const placed = going.read && (going.after === undefined ? !record.earlier : from >= 0);
-    if (!namesCommands) throw unsure();
+    if (!namesCommands && !never) throw unsure();
     // Then it may be further up, or something newer be there: it never goes again.
     const inPart = !placed && (record.earlier || newer);
     const lost = inPart || cameBack || !repeats;
     const why = old ? BACK.old : lost ? BACK.lost : newer ? BACK.newer : null;
     if (why === null && refused === undefined) return undefined;
+    if (never) throw new GivenBack(why ?? BACK.lost);
     let taken: string | false | null;
     try {
       taken = await Promise.race([settleSend(going.taskId, sent.went.id), sent.over]);
@@ -1879,9 +2082,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return address === null ? null : { url: address, token: null };
     },
     async connect({ url, token, engineId: expected }: ConnectOptions) {
+      // Refused before anything changes: no status says an address it won't dial is being dialled.
+      if (!dialable(url)) throw new Error("The engine's address must start with ws:// or wss://.");
       if (reconnect) close();
       else drop();
       if (token) {
+        if (token !== credential) forgetSignIns(client);
         credential = token;
         hideOwn = makeHide(credential);
       }
@@ -1891,8 +2097,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const same = expected !== undefined && expected === engineId;
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
-        records.clear();
-        cachedRecords.clear();
+        clearRecords();
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
@@ -1900,13 +2105,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         modelsOn.forget();
         subscriptions = null;
         shellSequence = 0;
+        widgetVersion = undefined;
         // What waits is sent only to the engine it was meant for: another one forgets it.
         if (reconnect) engineId = null;
       }
       address = url;
       attempt = 0;
       // A wait for a yes belongs to the dial it came on.
-      const { join: _waited, ...was } = (fresh ? initialState : store.get()).connection;
+      const { join: _waited, ...was } = fresh ? initialConnection() : store.get().connection;
       update((state) => ({
         ...(fresh ? { ...initialState, transcripts: openTranscripts() } : state),
         connection: {
@@ -1931,11 +2137,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       connection({ status: "disconnected", retryAt: null });
     },
     pause() {
+      paused = true;
       drop();
       connection({ status: "disconnected", retryAt: null });
     },
     idle: () =>
-      waiting === 0 ? Promise.resolve() : new Promise((resolve) => idleWaiters.add(resolve)),
+      new Promise((resolve) => {
+        idleWaiters.add(resolve);
+        if (waiting === 0) clock.after(0, wake);
+      }),
     retry() {
       if (address === null || socket !== null) return;
       cancelRetry?.();
@@ -1946,24 +2156,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       openSocket();
     },
     disconnect() {
+      forgetSignIns(client);
       updates.forget();
       close();
       verified = false;
       address = null;
-      records.clear();
-      cachedRecords.clear();
+      clearRecords();
       forgetSendings();
       bots = [];
       pictures.forget();
       modelsOn.forget();
       subscriptions = null;
       shellSequence = 0;
+      widgetVersion = undefined;
       engineId = null;
       const { target } = store.get().connection;
       update(() => ({
         ...initialState,
         transcripts: openTranscripts(),
-        connection: { ...initialState.connection, status: "disconnected", target: target + 1 },
+        connection: { ...initialConnection(), status: "disconnected", target: target + 1 },
       }));
     },
     stop() {
@@ -1971,7 +2182,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       verified = false;
       address = null;
       for (const sent of [...sendings.values(), ...sendingsNew])
-        if (sent.went.sends > 0) sent.end(new OutcomeUnknownError());
+        giveUp(sent, new OutcomeUnknownError());
       ended();
     },
     command(kind, payload, outgoing) {
@@ -1982,6 +2193,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         } else if (!store.get().connection.replyQuotes)
           return Promise.reject(new Error("Update the engine to send quotes from replies."));
       }
+      if (
+        kind === "message.send" &&
+        ((payload.asRun !== undefined && !store.get().connection.sendsAsRun) ||
+          (payload.retryOn !== undefined && !store.get().connection.retryTargets))
+      )
+        return Promise.reject(new Error(UPDATE_TO_TRY_AGAIN));
       const going = outgoing === undefined ? undefined : sendings.get(outgoing.id);
       // Taken back, or its engine left, while its files went up: nothing of it goes.
       if (outgoing !== undefined && going === undefined)
@@ -2027,18 +2244,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         throw error;
       }
     },
-    keepSentAgain(taskId, messageId, copy) {
-      sentAgain.set(messageId, { taskId, copy, seen: false });
-      show(taskId);
-    },
-    wasSentAgain: (messageId) => sentAgain.has(messageId),
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
     // One handed to another bot is another command, which can't be settled.
     sending(taskId, shown, send, id = shown.handTo ? randomId() : newSendId()) {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
-      const after = records.get(taskId)?.messages.at(-1)?.id;
+      const waits = new Set(
+        turns.flatMap(({ status, messageId }) => (status === "queued" ? [messageId] : [])),
+      );
+      const after = records.get(taskId)?.messages.findLast(({ id }) => !waits.has(id))?.id;
       const running = runningTurn(records.get(taskId));
       const steer = running?.steers && !shown.queue && !shown.handTo ? running.turn : undefined;
       const busy =
@@ -2061,6 +2276,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         createdAt: clock.now(),
         error: null,
         attachments: shown.attachments,
+        ...(shown.app && { app: shown.app }),
         ...(shown.quotes?.length && { quotes: shownQuotes(shown.quotes, hideOwn) }),
         ...(shown.replyToId && { replyToId: shown.replyToId }),
         ...(shown.callId && { callId: shown.callId }),
@@ -2093,6 +2309,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         shown,
         read: records.has(taskId),
         after,
+        waits,
         before,
         row: behind || (queues && ahead.length > 0) ? waiting : row,
         messageId: null,
@@ -2266,6 +2483,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         ),
       }));
     },
+    knowsIds: () => showedIds && namesCommands,
     async holds(taskId, id, after) {
       const open = follows.has(taskId);
       // Never satisfy a send confirmation from a stale cached record.
@@ -2297,6 +2515,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const whole = !earlier || messages.some((message) => message.id === after);
       // No task: it is gone, or this device may not see it, which looks the same.
       return namesCommands && whole && record.task !== null ? false : null;
+    },
+    goesAgain(id) {
+      const going = sendings.get(id);
+      if (!paused || !going) return null;
+      going.resuming = true;
+      return lookAgain("message.send", {}, going, going, undefined).finally(() => {
+        delete going.resuming;
+      });
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);
@@ -2365,7 +2591,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const kept = records.get(taskId);
       if (kept !== undefined) cacheRecord(taskId, kept);
       records.delete(taskId);
-      earlierLimits.delete(taskId);
+      earlierPages.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
@@ -2379,22 +2605,27 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (!follows.has(taskId)) return;
       cachedRecords.delete(taskId);
       records.delete(taskId);
+      earlierPages.delete(taskId);
       // Loading again, with what is on its way still shown.
       show(taskId);
       if (ready) send(followFrame(taskId));
     },
     async loadEarlier(taskId) {
+      if (!records.get(taskId)?.earlier) return;
+      const pages = earlierPages.get(taskId) ?? { limit: undefined };
+      earlierPages.set(taskId, pages);
+      const current = () => (earlierPages.get(taskId) === pages ? records.get(taskId) : undefined);
       let refused = false;
       // Once one message alone is too large: how many to ask for without their runs' steps.
       let bare: number | undefined;
       // Each try reads what the task shows now: it can be closed or loaded again meanwhile.
       for (;;) {
-        const shown = records.get(taskId);
+        const shown = current();
         const before = shown && earlierFrom(shown);
         // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
         const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
         if (!ready || shown?.earlier !== true || typeof before !== "string" || room <= 0) return;
-        const limit = Math.min(room, bare ?? earlierLimits.get(taskId) ?? room);
+        const limit = Math.min(room, bare ?? pages.limit ?? room);
         const steps = bare === undefined ? {} : { steps: false };
         let page: EarlierPage;
         try {
@@ -2403,10 +2634,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         } catch (error) {
           if (!(error instanceof EngineRefusal) || error.reason !== ANSWER_TOO_LARGE) throw error;
           refused = true;
-          const held = records.get(taskId);
+          const held = current();
           if (held === undefined || earlierFrom(held) !== before) return;
           if (limit > 1) {
-            if (bare === undefined) earlierLimits.set(taskId, Math.floor(limit / 2));
+            if (bare === undefined) pages.limit = Math.floor(limit / 2);
             else bare = Math.floor(limit / 2);
           } else if (bare === undefined && error.oldest !== undefined) bare = room;
           else {
@@ -2417,16 +2648,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           }
           continue;
         }
+        // Joined once, and only to the record it was read before.
+        const held = current();
+        if (held === undefined || earlierFrom(held) !== before) return;
         // A size that fit at once is doubled for the next page; one just found is kept for it, so
         // a stretch of large messages isn't refused at every page.
-        const small = earlierLimits.get(taskId);
-        if (!refused && small !== undefined) {
-          if (small * 2 < MAX_HISTORY_ITEMS) earlierLimits.set(taskId, small * 2);
-          else earlierLimits.delete(taskId);
+        if (!refused && pages.limit !== undefined) {
+          const next = pages.limit * 2;
+          pages.limit = next < MAX_HISTORY_ITEMS ? next : undefined;
         }
-        // Joined once, and only to the record it was read before.
-        const held = records.get(taskId);
-        if (held === undefined || earlierFrom(held) !== before) return;
         if (page.messages.length > 0 || !page.earlier) {
           const { oldest: _, ...rows } = bare === undefined ? page : newestRun(page);
           return setRecord(taskId, withEarlier(held, rows));
@@ -2441,10 +2671,22 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return hideOwn;
     },
     hideOwnExcerpt,
+    get shellSequence() {
+      return shellSequence;
+    },
     bot: (botId) => bots.find((bot) => bot.id === botId),
+    seen: () => shellSequence,
+    canDuplicateOn: (machineId) =>
+      ready &&
+      !shellRead &&
+      (machineId === undefined ||
+        store.get().workMachines?.some((each) => each.id === machineId && each.canDuplicate) ===
+          true),
     subscriptions: () => subscriptions,
+    serviceLinks: () => serviceLinks,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
+    widgetVersion: () => widgetVersion,
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

@@ -52,13 +52,14 @@ import {
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
-import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
+import { isDeviceName, NO_PHONE_HOST, NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { cancelledDevices, NO_SUCH_DEVICE, revokeCancelled } from "./cancelled-devices.ts";
+import { cancelledDevices, revokeCancelled } from "./cancelled-devices.ts";
 import { asksForLan } from "./held-back.ts";
 import { showsKey } from "./key-way.ts";
 import { lanSocket, waysIn, type LanWays, type Missed } from "./lan-way.ts";
@@ -736,6 +737,7 @@ export type OtherComputerRuntime = EngineHostRuntime & {
    * while another change runs; `not-found`; or `save-failed`, with nothing changed.
    */
   forget(homeId?: string): Promise<MachineResult>;
+  savePairing(homeId: string): Promise<boolean>;
   /**
    * Calls the computer `homeId` `name` here, or by its own name again (null, or that name): nothing
    * of it is told to that computer. `renamed`; `not-found`; or `save-failed`, with nothing changed.
@@ -808,9 +810,13 @@ export function botHome(
   kind: NonNullable<BotHome["kind"]>,
   current: boolean,
   state: ClawtrateState,
+  gaveUp = false,
 ): BotHome {
   const { connection, discovery, engineUpdate, bots, cantMakeBots, tasksByBot, sidebar } = state;
   const connected = connection.status === "connected" && connection.gatewayId !== null;
+  // A restart no try waits for any more isn't said: the computer is offline, with Retry.
+  const unawaited =
+    engineUpdate?.phase === "restarting" && (gaveUp || connection.status === "error");
   const { tasksRead } = discovery;
   const read =
     tasksRead?.gatewayId === connection.gatewayId &&
@@ -823,8 +829,9 @@ export function botHome(
     connected,
     gatewayId: connection.gatewayId,
     ...(connected && read && { tasksRead: true as const }),
+    ...(connected && { canOperate: connection.canOperate }),
     ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
-    ...(engineUpdate && { engineUpdate }),
+    ...(engineUpdate && !unawaited && { engineUpdate }),
     ...(sidebar && { sidebar }),
     ...(cantMakeBots && { cantMakeBots }),
     bots: connected ? bots : bots.map(savedBot),
@@ -1107,8 +1114,11 @@ export async function pairByCode(options: {
       showsMailFiles: true,
       showsT3Code: true,
       showsDrafts: true,
+      showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
       showsServiceWaits: true,
+      showsWorkspaces: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1391,8 +1401,17 @@ export async function withOtherComputer(
           return false;
         });
       if (gone !== undefined && needed && !kept) return false;
+      // A later write (for example, switching computers) can save a temporary connection too.
+      const savedPairing =
+        kept &&
+        next.some(
+          (each) =>
+            !inFile.has(each.device.id) &&
+            remotes.get(idOf(each))?.kept.device.id === each.device.id,
+        );
       if (kept) inFile = new Set(next.map((each) => each.device.id));
       listed = next;
+      if (savedPairing) refresh();
       if (kept) for (const remote of remotes.values()) void endReplaced(remote);
       return kept || gone !== undefined;
     });
@@ -1497,6 +1516,7 @@ export async function withOtherComputer(
           "code",
           remote === focused,
           own,
+          remote.wait?.gaveUp !== undefined,
         ),
         ownName: ownName(remote.kept),
         ...(own.connection.gatewayId === null && engineId !== undefined && { engineId }),
@@ -1504,6 +1524,7 @@ export async function withOtherComputer(
         ...(remote.kept.called !== undefined && { called: remote.kept.called }),
         ...(gone ? { ended: true as const } : remote.fresh && { connecting: true as const }),
         ...(gone && remote.kept.replaced && { replaced: true as const }),
+        ...(!gone && !inFile.has(remote.kept.device.id) && { unsavedPairing: true as const }),
         ...(remote.wait?.gaveUp?.why === "key" && { keyFound: remote.wait.gaveUp.found }),
       });
     }
@@ -1572,7 +1593,7 @@ export async function withOtherComputer(
    * connection is a drop, which starts a wait of its own, and each later one a failed try. A try
    * that failed `giveUpMs` or more into the wait is the last by itself: the client then tries only
    * quietly, every `quietRetryMs`, and the card stays until one gets in. So it does at once where
-   * its engine didn't show its key.
+   * its engine didn't show its key. While its engine restarts on its update, that has its own end.
    */
   const waited = (remote: Remote) => {
     const { client, wait, freshTried } = remote;
@@ -1587,8 +1608,14 @@ export async function withOtherComputer(
       remote.wait = next;
       const { keyFound } = remote;
       const otherKey = keyFound === "other" || keyFound === "none";
+      const restarting = client.state.engineUpdate?.phase === "restarting";
       // One macOS holds back waits for the person, who is told where to allow it as soon as a join is.
-      const limitMs = keyFound === "held-back" ? Math.min(giveUpMs, joinWaitMs) : giveUpMs;
+      const limitMs =
+        keyFound === "held-back"
+          ? Math.min(giveUpMs, joinWaitMs)
+          : restarting
+            ? Infinity
+            : giveUpMs;
       if (otherKey || (next.failed > 0 && now() - next.since >= limitMs)) {
         remote.wait = {
           ...next,
@@ -1687,8 +1714,11 @@ export async function withOtherComputer(
       showsMailFiles: true,
       showsT3Code: true,
       showsDrafts: true,
+      showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
       showsServiceWaits: true,
+      showsWorkspaces: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -2200,8 +2230,7 @@ export async function withOtherComputer(
         apply(command) {
           if (command.type === "openSession") {
             if (command.preview !== true) held.reading = command.key;
-            // Left, and kept only for the way back.
-            else if (command.spare && held.reading === command.key) held.reading = null;
+            else if (held.reading === command.key) held.reading = null;
           } else if (command.type === "closeSession" && held.reading === command.key)
             held.reading = null;
           return held.inner.apply(command);
@@ -2222,6 +2251,10 @@ export async function withOtherComputer(
       current() === localClient
         ? local.handedFile(stamp, taskId, fileId)
         : handedForSave(current(), stamp, taskId, fileId),
+    workFile: (stamp, file) =>
+      current() === localClient
+        ? local.workFile(stamp, file)
+        : workFileForSave(current(), stamp, file),
     reattach: (engine) => local.reattach(engine),
     detach: () => local.detach(),
     async stop() {
@@ -2327,6 +2360,15 @@ export async function withOtherComputer(
         true,
       );
       return (await forgetting) ?? BUSY;
+    },
+    async savePairing(homeId) {
+      const remote = remotes.get(homeId);
+      if (closed || !remote || ended(remote)) return false;
+      const id = remote.kept.device.id;
+      if (inFile.has(id)) return true;
+      // Read the current list inside the write queue. A removal that got there first must stand.
+      const saved = await keep((list) => [...list]).catch(() => false);
+      return saved && inFile.has(id) && remotes.get(homeId) === remote;
     },
     async rename(homeId, name, was, replaced) {
       if (closed || !remotes.has(homeId)) return NOT_FOUND;

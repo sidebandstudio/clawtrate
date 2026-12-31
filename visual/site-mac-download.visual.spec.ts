@@ -15,7 +15,7 @@ for (const width of [390, 1440]) {
     await page.evaluate(() => document.fonts.ready);
     const top = page.locator(".get-mac");
     await expect(top).toContainText(
-      "Your bots run on your own plan: a paid Claude plan, or any ChatGPT plan.",
+      "Your bots run on your own plan: a paid Claude plan, or any ChatGPT plan. OpenCode also has free models that don't need a plan.",
     );
     await expect(top).toContainText(
       "Open the zip, then drag Clawtrate to Applications before you open it. From Downloads it can't update itself.",

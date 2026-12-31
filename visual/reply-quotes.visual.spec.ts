@@ -1,5 +1,6 @@
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, TranscriptItem } from "../packages/core/src/index.ts";
+import { contrastOf } from "../packages/ui/src/appearance/colour.ts";
 import {
   contextFor,
   expect,
@@ -8,6 +9,8 @@ import {
   settle,
   showList,
   SIZES,
+  THEMES,
+  type Theme,
 } from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
@@ -18,8 +21,8 @@ const quote = (page: Page) => page.getByRole("button", { name: "Quote", exact: t
 const comment = (page: Page) => page.getByPlaceholder("Add an optional comment…");
 const draft = (page: Page) => page.locator(".composer .quoted-passage");
 
-async function open(page: Page, supported = true) {
-  await openFixture(page, OPEN + "&panel=closed");
+async function open(page: Page, supported = true, theme: Theme = "dark") {
+  await openFixture(page, OPEN + "&panel=closed", theme);
   await onEngine(page);
   await page.evaluate(
     ({ key, line, code, supported }) => {
@@ -103,6 +106,81 @@ const sends = (page: Page) => page.evaluate(() => Number(document.body.dataset.s
 test.describe("reply quotes, with a key held", () => {
   test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
+  test("#7440: a quote can only join the draft when another bot is chosen", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const { clawtrateFixture: host } = window as unknown as {
+        clawtrateFixture: Fixture & { invoke: (command: BridgeCommand) => Promise<unknown> };
+      };
+      const invoke = host.invoke.bind(host);
+      const marlow = { kind: "bot", name: "Marlow", description: null, insert: "@Marlow" };
+      host.invoke = (command) =>
+        command.type === "readComposerMenu" && command.trigger === "@"
+          ? Promise.resolve([{ ...marlow, botId: "marlow" }])
+          : invoke(command);
+      host.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, handTo: true },
+      }));
+    });
+    const input = page.getByTestId("composer-input");
+    await input.fill("@Mar");
+    await page.getByTestId("composer-menu-row").filter({ hasText: "Marlow" }).click();
+    await expect(input).toHaveValue("");
+    await expect(page.getByTestId("hand-to-chip")).toContainText("Marlow");
+    await select(page);
+    await quote(page).click();
+    await comment(page).fill("Keep this part");
+    const box = page.getByRole("group", { name: "Quote", exact: true });
+    await expect(box.getByRole("button", { name: "Send" })).toHaveCount(0);
+    await expect(box).toContainText("A message to another bot can carry only words and links.");
+    await comment(page).press("ControlOrMeta+Enter");
+    await expect(comment(page)).toHaveValue("Keep this part");
+    await box.getByRole("button", { name: "Add to draft" }).click();
+    await expect(draft(page)).toContainText("Keep this part");
+    await expect(page.getByTestId("send")).toBeDisabled();
+    expect(await sends(page)).toBe(0);
+  });
+
+  test("#5912: an unfinished comment survives Escape, a chat switch and a disconnect, then adds once", async ({
+    page,
+  }) => {
+    await open(page);
+    const resume = async (words: string) => {
+      await select(page);
+      await quote(page).click();
+      await expect(comment(page)).toHaveValue(words);
+    };
+    await resume("");
+    await comment(page).fill("Try slower");
+    await page.keyboard.press("Escape");
+    await expect(comment(page)).toHaveCount(0);
+    await resume("Try slower");
+    await comment(page).fill("Try slower at first");
+    await page.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
+    await expect(comment(page)).toHaveCount(0);
+    await page.getByTestId("task").filter({ hasText: "Animation timing" }).click();
+    await resume("Try slower at first");
+    await comment(page).fill("Try slower at first, then faster");
+    const connect = (status: "connected" | "reconnecting") =>
+      page.evaluate((status) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => ({ ...state, connection: { ...state.connection, status } }));
+      }, status);
+    await connect("reconnecting");
+    await expect(comment(page)).toHaveCount(0);
+    await connect("connected");
+    await settle(page);
+    await resume("Try slower at first, then faster");
+    await expect(draft(page)).toHaveCount(0);
+    await page.getByRole("button", { name: "Add to draft", exact: true }).click();
+    await expect(draft(page)).toHaveCount(1);
+    await expect(draft(page)).toContainText("Try slower at first, then faster");
+    await resume("");
+    await expect(draft(page)).toHaveCount(1);
+    expect(await sends(page)).toBe(0);
+  });
+
   test("#5578: held Cmd/Ctrl+Enter in a quote's comment sends nothing, held Enter adds nothing, and a new press sends once", async ({
     page,
   }) => {
@@ -124,6 +202,124 @@ test.describe("reply quotes, with a key held", () => {
   });
 });
 
+/**
+ * What a quote above the message box is drawn with, read in the page: its left line, its corners,
+ * its own fill, that fill as it stands on the message box, and its words' colours there.
+ */
+const drawnQuote = (page: Page) =>
+  draft(page)
+    .first()
+    .evaluate((quote) => {
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colors: string[]) => {
+        ctx.clearRect(0, 0, 1, 1);
+        for (const color of colors) {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+        return { r: r!, g: g!, b: b!, a: a! };
+      };
+      const box = getComputedStyle(quote.closest(".composer-box")!).backgroundColor;
+      const style = getComputedStyle(quote);
+      const fill = style.backgroundColor;
+      const token = (name: string) => style.getPropertyValue(name).trim();
+      return {
+        line: style.borderLeftWidth,
+        shadow: style.boxShadow,
+        corner: style.borderTopLeftRadius,
+        round: token("--radius-md"),
+        fill: paint(fill),
+        neutral: paint(token("--bg-selected")),
+        box: paint(box),
+        ground: paint(box, fill),
+        // The bot's name, the passage's first words and the comment.
+        words: [...quote.querySelectorAll(".unfold b, .unfold span, p")].map((el) => ({
+          text: el.textContent,
+          color: paint(box, fill, getComputedStyle(el).color),
+        })),
+      };
+    });
+
+for (const theme of THEMES) {
+  for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
+    test.describe("reply quotes " + size.name + " " + theme, () => {
+      test.use(contextFor(size, theme));
+
+      test("#6326: a quote above the message box stands on a quiet fill, with no line at its left and words that keep their contrast", async ({
+        page,
+      }) => {
+        await open(page, true, theme);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        for (const [which, words] of [
+          ["first", "Go slower"],
+          ["second", "Keep both"],
+        ] as const) {
+          await select(page, which);
+          await quote(page).click();
+          await comment(page).fill(words);
+          await comment(page).press("Enter");
+        }
+        await expect(draft(page)).toHaveCount(2);
+        await settle(page);
+        const seen = await drawnQuote(page);
+        expect(seen.line).toBe("0px");
+        expect(seen.shadow).toBe("none");
+        expect(seen.corner).toBe(seen.round);
+        expect(seen.fill).toEqual(seen.neutral);
+        expect(seen.ground).not.toEqual(seen.box);
+        expect(seen.words.map(({ text }) => text)).toEqual(["Otto", repeated, "Go slower"]);
+        for (const { text, color } of seen.words)
+          expect(contrastOf(color, seen.ground), text ?? "").toBeGreaterThanOrEqual(4.5);
+        // Two quotes stand apart, and neither is wider than the box they are in.
+        const [one, two] = await draft(page).evaluateAll((all) =>
+          all.map((each) => {
+            const { top, bottom, left, right } = each.getBoundingClientRect();
+            const box = each.closest(".composer-box")!.getBoundingClientRect();
+            return { top, bottom, within: left > box.left && right < box.right };
+          }),
+        );
+        expect(two!.top).toBeGreaterThan(one!.bottom);
+        expect([one!.within, two!.within]).toEqual([true, true]);
+
+        // The comment's field keeps a ground and a line of its own on the quote's fill, as far from
+        // the row above it as from the quote's edges.
+        const ring = () =>
+          page.locator(".composer-box").evaluate((box) => getComputedStyle(box).boxShadow);
+        await page.getByTestId("composer-input").focus();
+        const typing = await ring();
+        await page.getByTestId("composer-input").blur();
+        const still = await ring();
+        expect(typing).not.toBe(still);
+        await draft(page).first().getByText("Edit").click();
+        const edit = page.getByRole("textbox", { name: "Edit comment" });
+        await expect(edit).toBeFocused();
+        const field = await edit.evaluate((el) => {
+          const quoted = el.closest(".quoted-passage")!;
+          const its = el.getBoundingClientRect();
+          const around = quoted.getBoundingClientRect();
+          const row = quoted.querySelector(".quote-row")!.getBoundingClientRect();
+          const { backgroundColor, borderLeftWidth } = getComputedStyle(el);
+          const gaps = [
+            its.top - row.bottom,
+            its.left - around.left,
+            around.right - its.right,
+            around.bottom - its.bottom,
+          ];
+          return {
+            line: borderLeftWidth,
+            apart: backgroundColor !== getComputedStyle(quoted).backgroundColor,
+            gaps: gaps.map(Math.round),
+          };
+        });
+        expect(field).toEqual({ line: "1px", apart: true, gaps: [10, 10, 10, 10] });
+        // The field typed in has the only ring.
+        await expect.poll(ring).toBe(still);
+      });
+    });
+  }
+}
+
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe("reply quotes " + size.name + " dark", () => {
     test.use(contextFor(size));
@@ -133,7 +329,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page).toHaveScreenshot("3124-" + state + "-dark-" + size.name + ".png");
     };
 
-    test("F-779: Tab reaches Quote, Escape cancels and an attachment allows only Add to draft", async ({
+    test("F-779: Tab reaches Quote, Escape closes it and an attachment allows only Add to draft", async ({
       page,
     }) => {
       await open(page);
@@ -160,6 +356,8 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await select(page);
       await quote(page).click();
       await expect(page.locator(".quote-box").getByText("Send")).toHaveCount(0);
+      await expect(comment(page)).toHaveValue("Keep this, but make the bubbles drift more slowly.");
+      await comment(page).fill("");
       await comment(page).press("Meta+Enter");
       await expect(comment(page)).toBeFocused();
       await picture(page, "attachment");
@@ -168,6 +366,46 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
         .getByRole("button", { name: /Remove the quote/ })
         .click();
       await expect(draft(page)).toHaveCount(0);
+    });
+
+    test("#7274: a long reply that comes while a comment is written leaves its box on screen with the keyboard, and the chat at its end", async ({
+      page,
+    }) => {
+      await open(page);
+      const chat = page.getByTestId("transcript");
+      const fromEnd = () =>
+        chat.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight);
+      await select(page, "second");
+      await chat.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
+      await expect.poll(fromEnd).toBeLessThan(1);
+      await quote(page).click();
+      await page.keyboard.type("Try ");
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => {
+          const was = state.transcripts[key]!;
+          const text = Array.from({ length: 60 }, (_, n) => `Step ${n + 1} is slower.`).join(
+            "\n\n",
+          );
+          const reply: TranscriptItem = {
+            ...{ id: "long", messageId: "long", role: "assistant", timestamp: Date.now() },
+            ...{ model: null, blocks: [{ kind: "text", text, messageId: "long" }] },
+          };
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...was, items: [...was.items, reply] } },
+          };
+        });
+      }, TASK);
+      await expect(page.getByText("Step 60 is slower.")).toBeInViewport();
+      await expect.poll(fromEnd).toBeLessThan(1);
+      await expect(comment(page)).toBeInViewport({ ratio: 1 });
+      await expect(comment(page)).toBeFocused();
+      await page.keyboard.type("slower");
+      await expect(comment(page)).toHaveValue("Try slower");
+      await page.keyboard.press("Enter");
+      await expect(draft(page)).toContainText("Try slower");
+      expect(await fromEnd()).toBeLessThan(1);
     });
 
     test("F-779: Escape in Find leaves the comment open", async ({ page }) => {

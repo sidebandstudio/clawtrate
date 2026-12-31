@@ -225,12 +225,27 @@ export const sentTo = (event: StoredEvent, view: View): boolean =>
 
 /**
  * A request, or its `request.changed` payload, with its `address` as the last line of its words for
- * `owners`, the owner's own devices; any other connection is sent none of it.
+ * `owners`, the owner's own devices; any other connection is sent none of it, nor the files of a card
+ * that only the owner may allow.
  */
-function withAddress<T extends { prompt?: unknown; address?: unknown }>(
-  request: T,
-  owners: boolean,
-): T {
+function withAddress<
+  T extends {
+    prompt?: unknown;
+    address?: unknown;
+    ownerOnly?: unknown;
+    files?: unknown;
+    text?: unknown;
+    textCut?: unknown;
+  },
+>(request: T, owners: boolean): T {
+  if (!owners && request.ownerOnly === true && request.files !== undefined) {
+    // The ordinary tool approval can repeat a file name in its caption or message too.
+    const { files: _files, address: _address, text: _text, textCut: _cut, ...rest } = request;
+    return {
+      ...rest,
+      prompt: "Only the computer's owner can approve these files.",
+    } as unknown as T;
+  }
   if (request.address === undefined) return request;
   const { address, ...rest } = request;
   if (!owners) return rest as unknown as T;

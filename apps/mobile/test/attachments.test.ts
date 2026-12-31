@@ -23,7 +23,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttached, DeviceFull, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
+import { createDrafts, MAX_DRAFTS, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import {
   createPickers,
   openedFile,
@@ -43,6 +43,8 @@ import { LIGHT } from "../src/theme/tokens.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { engineChat, type EngineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { attachedSize } from "../../../packages/ui/src/file-limits.ts";
+import { addQuote, dropQuotes } from "../../../packages/ui/src/quotes.ts";
 
 type Sheet = {
   options: { options: string[]; cancelButtonIndex?: number };
@@ -78,6 +80,7 @@ vi.mock("react-native", async () => {
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
+    Linking: { openURL: async (url: string) => void native.asked.push(["openURL", url]) },
     Image: "Image",
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
@@ -193,6 +196,9 @@ vi.mock("expo-file-system", () => {
     get name() {
       return this.uri.slice(this.uri.lastIndexOf("/") + 1);
     }
+    get type() {
+      return this.uri.endsWith(".jpg") ? "image/jpeg" : "";
+    }
     get size() {
       return native.sizes.get(this.uri) ?? 0;
     }
@@ -203,8 +209,13 @@ vi.mock("expo-file-system", () => {
       native.asked.push(["delete", this.uri]);
       native.exists.delete(this.uri);
     }
+    copySync(to: { uri: string }) {
+      native.exists.add(to.uri);
+      native.sizes.set(to.uri, this.size);
+    }
     moveSync(to: { uri: string }) {
       if (native.moveFails) throw native.moveFails;
+      native.sizes.set(to.uri, this.size);
       native.asked.push(["move", this.uri, to.uri]);
       native.exists.delete(this.uri);
       native.exists.add(to.uri);
@@ -242,6 +253,7 @@ vi.mock("expo-file-system", () => {
     File,
     Directory,
     Paths: {
+      document: { parentDirectory: { uri: "file:///app/" } },
       cache: { uri: CACHE, parentDirectory: { uri: "file:///library/" } },
       get availableDiskSpace() {
         return native.free;
@@ -327,6 +339,7 @@ function fakePickers(): FakePickers {
     moved: [],
     swept: [],
     keep: (uri, folder) => {
+      if (folder === null) return uri;
       pickers.moved.push([uri, folder]);
       const to = `file:///library/Application Support/Drafts/${folder}/${pickers.moved.length}`;
       const content = pickers.content.get(uri);
@@ -605,6 +618,134 @@ describe("the line about lost files, emptied early or sent and refused", () => {
       }
     }
   });
+
+  const B = "gateway-test|agent:otto:backups";
+  const heldOf = (storage: ReturnType<typeof memoryStorage>) =>
+    JSON.parse(storage.data.get(DRAFTS_KEY)!).held as unknown[];
+
+  it("#6259: words sent from a draft with the line come back with it after iOS ends the app; files alone too", async () => {
+    const storage = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "Check the shelf" },
+        held: [],
+        returned: [],
+        lost: [A, B],
+      }),
+    });
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "Check the shelf");
+    // The engine doesn't have the file yet: it stays the draft's, and only the line is held.
+    drafts.hold(B, "", undefined, 1);
+    await sleep(10);
+    expect(heldOf(storage)).toEqual([
+      [A, "Check the shelf", 0, null, [], true],
+      [B, "", 0, null, [], true],
+    ]);
+    const again = createDrafts(storage);
+    await again.ready;
+    expect([again.get(A), again.returned(A), again.lostFiles(A)]).toEqual([
+      "Check the shelf",
+      true,
+      true,
+    ]);
+    expect([again.get(B), again.lostFiles(B)]).toEqual(["", true]);
+  });
+
+  it("#6259: words sent from a draft without the line, or emptied since, come back without it", async () => {
+    const storage = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "Check the shelf", [B]: "Did it finish?" },
+        held: [],
+        returned: [],
+        lost: [B],
+      }),
+    });
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(A, "Check the shelf");
+    drafts.hold(B, "Did it finish?");
+    drafts.set(B, "Something else");
+    drafts.set(B, "");
+    await sleep(10);
+    expect(heldOf(storage)).toEqual([
+      [A, "Check the shelf"],
+      [B, "Did it finish?"],
+    ]);
+    const again = createDrafts(storage);
+    await again.ready;
+    expect([again.get(A), again.returned(A), again.lostFiles(A)]).toEqual([
+      "Check the shelf",
+      true,
+      false,
+    ]);
+    expect([again.get(B), again.lostFiles(B)]).toEqual(["Did it finish?", false]);
+  });
+
+  it("#6259: a send kept by an earlier version, with no line stored, comes back as it did", async () => {
+    const chip = { kind: "skill", name: "review", description: null, insert: "/review" };
+    const drafts = createDrafts(
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: {},
+          held: [
+            [A, "Check the shelf", 0, chip, ["agent:otto:logs"]],
+            [B, "Did it finish?"],
+          ],
+          returned: [],
+        }),
+      }),
+    );
+    await drafts.ready;
+    expect([
+      drafts.get(A),
+      drafts.chip(A),
+      drafts.taskKeys(A),
+      drafts.returned(A),
+      drafts.lostFiles(A),
+    ]).toEqual(["Check the shelf", chip, ["agent:otto:logs"], true, false]);
+    expect([drafts.get(B), drafts.returned(B), drafts.lostFiles(B)]).toEqual([
+      "Did it finish?",
+      true,
+      false,
+    ]);
+  });
+
+  it("#6259: in New task the line moves with the words to another bot, and to that bot's draft when New task closes, also once a send from it is refused", async () => {
+    const pip = "gateway-test|new:Pip";
+    const ada = "gateway-test|new:Ada";
+    const newTasks = () =>
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: { [pip]: "Water roses", [ada]: "Buy seeds" },
+          held: [],
+          returned: [],
+          lost: [pip],
+        }),
+      });
+    const drafts = createDrafts(newTasks());
+    await drafts.ready;
+    const field = `gateway-test|${drafts.moveNew(pip, ada)}`;
+    expect([drafts.get(field), drafts.lostFiles(field), drafts.lostFiles(pip)]).toEqual([
+      "Water roses",
+      true,
+      false,
+    ]);
+    drafts.closeNew(field);
+    expect([drafts.get(ada), drafts.lostFiles(ada), drafts.lostFiles(field)]).toEqual([
+      "Buy seeds\n\nWater roses",
+      true,
+      false,
+    ]);
+
+    const sending = createDrafts(newTasks());
+    await sending.ready;
+    const open = `gateway-test|${sending.moveNew(pip, ada)}`;
+    const held = sending.hold(open, "Water roses", "Ada");
+    sending.closeNew(open);
+    held.back();
+    expect([sending.get(ada), sending.lostFiles(ada)]).toEqual(["Buy seeds\n\nWater roses", true]);
+  });
 });
 
 describe("the system's pickers (host/pickers.ts)", () => {
@@ -765,6 +906,178 @@ describe("the system's pickers (host/pickers.ts)", () => {
     expect(native.asked).toEqual([["available", null]]);
   });
 
+  it("#8187: a shared bot stays readable while waiting even if iOS clears its temporary Inbox", async () => {
+    const uri = "file:///app/tmp/dev.clawtrate.mobile-Inbox/rose.clawtratebot";
+    native.exists.add(uri);
+    native.sizes.set(uri, 123);
+    const file = openedFile(uri, "rose", vi.fn())!;
+    native.exists.delete(uri);
+    expect(file).toMatchObject({ name: "rose.clawtratebot", bytes: 123 });
+    expect(native.exists.has(file.uri)).toBe(true);
+    expect(openedFile(uri, "gone", vi.fn())).toBeNull();
+    const pickers = createPickers(device, paste);
+    expect(await pickers.read(file.uri)).toBe("Ynl0ZXM=");
+    pickers.remove(file.uri);
+    expect(native.exists.has(file.uri)).toBe(false);
+  });
+
+  it("#8187: an opened picture keeps its image type and removing it deletes the Inbox copy", () => {
+    const uri = "file:///app/Documents/Inbox/blue%20sky.jpg";
+    native.exists.add(uri);
+    native.sizes.set(uri, 120);
+    const file = openedFile(uri, "sky", vi.fn())!;
+    expect(file).toMatchObject({
+      name: "blue sky.jpg",
+      mimeType: "image/jpeg",
+      bytes: 120,
+    });
+    createPickers(device, paste).remove(file.uri);
+    expect(native.exists.has(uri)).toBe(false);
+    expect(native.exists.has(file.uri)).toBe(false);
+  });
+
+  it("#8325: a draft kept only for this launch takes the file off the queue and keeps it readable", async () => {
+    const uri = "file:///app/Documents/Inbox/notes.txt";
+    native.exists.add(uri);
+    const finish = vi.fn();
+    const file = openedFile(uri, "notes", finish)!;
+    const pickers = createPickers(device, paste);
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers);
+    attached.add("main", [file]);
+    const chip = attached.get("main")[0]!;
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(native.exists.has(chip.uri)).toBe(true);
+    expect(await pickers.read(chip.uri)).toBe("Ynl0ZXM=");
+    attached.forget();
+    expect(native.exists.has(chip.uri)).toBe(false);
+  });
+
+  it("#8325: forgetting a computer during a draft write releases both copies exactly once", async () => {
+    const uri = "file:///app/Documents/Inbox/spruce.pdf";
+    native.exists.add(uri);
+    const finish = vi.fn();
+    const file = openedFile(uri, "spruce", finish)!;
+    const pickers = createPickers(device, paste);
+    const drafts = createDrafts(memoryStorage());
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    const key = "engine-test|agent:otto:main";
+    attached.add(key, [file]);
+    const kept = attached.get(key)[0]!.uri;
+    attached.forget();
+    expect(native.exists.has(kept)).toBe(false);
+    expect(native.exists.has(file.uri)).toBe(false);
+    await drafts.forget();
+    expect(finish).toHaveBeenCalledOnce();
+  });
+
+  it("#8325: typing after the first draft write fails releases a delivery saved by the next write", async () => {
+    const uri = "file:///app/Documents/Inbox/plan.pdf";
+    native.exists.add(uri);
+    const finish = vi.fn();
+    const file = openedFile(uri, "plan", finish)!;
+    const pickers = createPickers(device, paste);
+    const storage = memoryStorage();
+    const set = vi.fn(storage.set).mockRejectedValueOnce(new Error("locked"));
+    const drafts = createDrafts({ ...storage, set });
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    const key = "engine-test|agent:otto:main";
+    attached.add(key, [file]);
+    await Promise.resolve();
+    expect(finish).not.toHaveBeenCalled();
+    expect(native.exists.has(file.uri)).toBe(true);
+    drafts.set(key, "See the plan.");
+    await drafts.saveBeforePairing();
+    expect(finish).toHaveBeenCalledOnce();
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(native.exists.has(attached.get(key)[0]!.uri)).toBe(true);
+  });
+
+  it("#8325: a queued Inbox file resolves in the new container after an app update", () => {
+    const pickers = createPickers(device, paste);
+    for (const inbox of ["Documents/Inbox", "tmp/dev.clawtrate.mobile-Inbox"]) {
+      const path = `${inbox}/new%20plan.jpg`;
+      const uri = `file:///app/${path}`;
+      for (const queued of [`file:///old/${path}`, path]) {
+        native.exists.add(uri);
+        const file = openedFile(queued, "relocated", vi.fn())!;
+        expect(file).toMatchObject({ name: "new plan.jpg", mimeType: "image/jpeg" });
+        expect(native.exists.has(uri)).toBe(false);
+        pickers.remove(file.uri);
+      }
+    }
+  });
+
+  it("#8325: an opened file survives the cache sweep and stays queued until its draft is stored", async () => {
+    const uri = "file:///app/tmp/dev.clawtrate.mobile-Inbox/garden%20plan.jpg";
+    native.exists.add(uri);
+    native.sizes.set(uri, 123);
+    const finish = vi.fn();
+    const first = openedFile(uri, "garden", finish)!;
+    const pickers = createPickers(device, paste);
+    pickers.sweep();
+    const file = openedFile(uri, "garden", finish)!;
+    expect(file).toEqual(first);
+    expect(file).toMatchObject({ name: "garden plan.jpg", mimeType: "image/jpeg", bytes: 123 });
+    const storage = memoryStorage();
+    const write = deferred<void>();
+    const drafts = createDrafts({
+      ...storage,
+      set: async (key, value) => {
+        await write.promise;
+        await storage.set(key, value);
+      },
+    });
+    const key = "engine-test|agent:otto:main";
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    attached.add(key, [file]);
+    const kept = attached.get(key)[0]!.uri;
+    expect(kept).not.toBe(file.uri);
+    expect(native.exists.has(kept)).toBe(true);
+    expect(native.exists.has(file.uri)).toBe(true);
+    expect(finish).not.toHaveBeenCalled();
+    write.resolve();
+    await until(() => finish.mock.calls.length === 1);
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(native.exists.has(kept)).toBe(true);
+
+    // Recreate the instant after the Keychain write and before the incoming copy went.
+    native.exists.add(file.uri);
+    const again = createDrafts(storage);
+    const restored = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts: again,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await again.ready;
+    const replay = openedFile(uri, "garden", finish)!;
+    expect(restored.add(key, [replay], { generation: restored.generation(), most: 1 })).toBe(0);
+    expect(restored.get(key)).toMatchObject([{ name: file.name, uri: kept }]);
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(finish).toHaveBeenCalledTimes(2);
+    restored.forget();
+    expect(native.exists.has(kept)).toBe(false);
+  });
+
   it("Files copies what is chosen into the app's cache; only the app's own copies are ever deleted, and an earlier launch's are swept", async () => {
     const pickers = createPickers(device, paste);
     native.sizes.set("file:///cache/DocumentPicker/D4.pdf", 300_000);
@@ -788,7 +1101,7 @@ describe("the system's pickers (host/pickers.ts)", () => {
       "file:///cache/DocumentPicker/D4.pdf",
       "file:///elsewhere/lease.pdf",
       "file:///app/tmp/notes.json",
-      "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json",
+      "file:///app/Documents/Inbox/wren.clawtrate-bot.json",
       "file:///cache/ImagePicker",
       "file:///cache/DocumentPicker",
     ]);
@@ -796,15 +1109,19 @@ describe("the system's pickers (host/pickers.ts)", () => {
     pickers.remove("file:///app/tmp/notes.json");
     pickers.remove("file:///cache/DocumentPicker/D4.pdf");
     // iOS's copy of a file opened in Clawtrate, where iOS put it (#6036).
-    pickers.remove(
-      openedFile("file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json").uri,
-    );
-    expect(native.asked).toEqual([
+    const file = openedFile(
+      "file:///app/Documents/Inbox/wren.clawtrate-bot.json",
+      "wren",
+      vi.fn(),
+    )!;
+    pickers.remove(file.uri);
+    expect(native.asked.filter(([what]) => what === "delete")).toEqual([
       ["delete", "file:///cache/DocumentPicker/D4.pdf"],
-      ["delete", "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json"],
+      ["delete", file.uri],
     ]);
+    native.asked = [];
     pickers.sweep();
-    expect(native.asked.slice(2)).toEqual([
+    expect(native.asked).toEqual([
       ["delete", "file:///cache/ImagePicker"],
       ["delete", "file:///cache/DocumentPicker"],
     ]);
@@ -993,7 +1310,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
       files(chosen(drawn.pickers, "lease.pdf", "application/pdf", 3 * MIB)),
     );
     expect(chips(drawn)).toEqual([
-      "file: shot.png, 1 KB",
+      "file: shot.png, 387 B",
       "file: notes.txt, 2 KB",
       "file: lease.pdf, 3.0 MB",
     ]);
@@ -1007,7 +1324,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
       "Remove lease.pdf",
     ]);
     await press(removes[1]!);
-    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB", "file: lease.pdf, 3.0 MB"]);
+    expect(chips(drawn)).toEqual(["file: shot.png, 387 B", "file: lease.pdf, 3.0 MB"]);
     expect(drawn.pickers.removed).toEqual(["file:///cache/DocumentPicker/notes.txt"]);
     // Files and no words: Send is there.
     expect(one(drawn, "send").props.accessibilityState).toBeUndefined();
@@ -1043,7 +1360,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     );
     // The engine's limit, named for an image as core and the desktop name it for any image/ type.
     expect(chips(drawn)).toEqual([
-      "file: scan.heic, 1 KB",
+      "file: scan.heic, 12 B",
       "refused: large.heic, 33.0 MB. Images can be up to 32 MB.",
     ]);
     await press(all(drawn, "attached-remove")[1]!);
@@ -1079,7 +1396,19 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(texts(drawn, "attach-line")).toEqual(["Couldn't open Files."]);
     await choose(drawn, "files", files(chosen(drawn.pickers, "a.txt", "text/plain", 5)));
     expect(all(drawn, "attach-line")).toHaveLength(0);
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 5 B"]);
+  });
+
+  it("#8489: a refused camera opens Clawtrate's page of iPhone Settings, and what was typed stays", async () => {
+    const { drawn } = await onEngine();
+    await choose(drawn, "camera", { status: "no-camera" });
+    expect(all(drawn, "open-iphone-settings")).toHaveLength(0);
+    await choose(drawn, "camera", { status: "camera-off" });
+    native.asked.length = 0;
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Is this mould?"));
+    await press(one(drawn, "open-iphone-settings"));
+    expect(native.asked).toEqual([["openURL", "app-settings:"]]);
+    expect(one(drawn, "composer-field").props.value).toBe("Is this mould?");
   });
 
   it('F-708 F-284: a new task\'s composer has "+", and Send makes the task and sends the files into it', async () => {
@@ -1116,7 +1445,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await choose(drawn, "files", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
     await press(one(drawn, "send"));
     await settle(() => one(drawn, "composer-field").props.value === "Here is the disk report");
-    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: shot.png, 387 B"]);
     await press(one(drawn, "send"));
     const sent = () =>
       drawn.commands.filter(
@@ -1144,7 +1473,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(sent()).toMatchObject([
       { text: "Here is the disk report", files: [expect.any(String)] },
     ]);
-    expect(chips(drawn)).toEqual(["file: notes.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: notes.txt, 18 B"]);
   });
 
   it("F-708 F-284: Send again after a refused first message goes into the task already made, with its file taken off or after New task is opened again", async () => {
@@ -1275,7 +1604,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(texts(drawn, "composer-notice")).toEqual([`Couldn't start this task.${atLimit}`]);
     expect(one(drawn, "composer-field").props.value).toBe("Here is the disk report");
-    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: shot.png, 387 B"]);
     // A delete sent by itself could go again after a reconnect, once someone wrote in that chat.
     expect(drawn.commands.filter((each) => each.type === "deleteTask")).toEqual([]);
     expect(tasks()).toHaveLength(before.length + 1);
@@ -1393,7 +1722,7 @@ describe("images pasted into a task's composer on the engine (#3221)", () => {
     await type(drawn, "Why is the disk full?");
     await focus(drawn, true);
     await paste(drawn, chosen(drawn.pickers, "Pasted image.png", "image/png", SHOT));
-    expect(chips(drawn)).toEqual(["file: Pasted image.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: Pasted image.png, 387 B"]);
     expect(one(drawn, "composer-field").props.value).toBe("Why is the disk full?");
     expect(all(drawn, "attach-line")).toHaveLength(0);
     expect(drawn.pickers.reads).toEqual([]);
@@ -1413,12 +1742,12 @@ describe("images pasted into a task's composer on the engine (#3221)", () => {
       chosen(drawn.pickers, "Pasted image 2.jpg", "image/jpeg", 2 * MIB),
     );
     expect(chips(drawn)).toEqual([
-      "file: lease.pdf, 1 KB",
-      "file: Pasted image.png, 1 KB",
+      "file: lease.pdf, 10 B",
+      "file: Pasted image.png, 387 B",
       "file: Pasted image 2.jpg, 2.0 MB",
     ]);
     await press(all(drawn, "attached-remove")[2]!);
-    expect(chips(drawn)).toEqual(["file: lease.pdf, 1 KB", "file: Pasted image.png, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: lease.pdf, 10 B", "file: Pasted image.png, 387 B"]);
     expect(sent()).toEqual([]);
   });
 
@@ -1471,6 +1800,88 @@ describe("images pasted into a task's composer on the engine (#3221)", () => {
 });
 
 describe("a file the engine won't take (F-285)", () => {
+  it("#8326: a joined emoji or a name over 255 UTF-8 bytes stops Send before New task makes a task", async () => {
+    const { drawn } = await onEngine({ newTask: true });
+    const names = ["\u{1f469}\u200d\u{1f4bb}.txt", "é".repeat(126) + ".txt"];
+    await type(drawn, "Check these");
+    await choose(
+      drawn,
+      "files",
+      files(...names.map((name) => chosen(drawn.pickers, name, "text/plain", NOTES))),
+    );
+    expect(chips(drawn)).toEqual(
+      names.map(
+        (name) => `refused: ${name}, Its name can't be sent. Rename the file, then add it again.`,
+      ),
+    );
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    await press(one(drawn, "send"));
+    expect(
+      drawn.commands.filter((each) => each.type === "newTask" || each.type === "createTask"),
+    ).toEqual([]);
+    expect(drawn.pickers.reads).toEqual([]);
+  });
+
+  it("#8326: Send waits above 128 MB of new files, excluding files already on the engine", async () => {
+    const { drawn, mine } = await onEngine();
+    const videos = Array.from({ length: 5 }, (_, i) =>
+      chosen(drawn.pickers, `${i}.mov`, "video/quicktime", 27 * MIB),
+    );
+    await choose(drawn, "photos", files(...videos));
+    const reason = "These files are over 128 MB together. Send fewer at a time.";
+    expect(texts(drawn, "attached-note")).toEqual([reason]);
+    expect(one(drawn, "send").props).toMatchObject({ disabled: true, accessibilityHint: reason });
+    await press(one(drawn, "send"));
+    expect(drawn.pickers.reads).toEqual([]);
+    await press(all(drawn, "attached-remove")[0]!);
+    await choose(
+      drawn,
+      "files",
+      files(chosen(drawn.pickers, "short.mov", "video/quicktime", 20 * MIB)),
+    );
+    await act(async () =>
+      drawn.attached.putBack(mine(), [
+        { id: "kept", fileName: "kept.mov", mimeType: "video/quicktime", sizeBytes: 27 * MIB },
+      ]),
+    );
+    expect(all(drawn, "attached-note")).toHaveLength(0);
+    expect(one(drawn, "send").props.disabled).toBe(false);
+  });
+
+  it("#8326: ten missing files leave room to pick and send ten replacements", async () => {
+    const { drawn, kept } = await onEngine(
+      {},
+      {
+        keep: true,
+        drafts: async (chat) => {
+          const drafts = createDrafts(memoryStorage());
+          await drafts.ready;
+          drafts.setFiles(
+            draftKey(chat.me.client.state.connection, chat.key),
+            Array.from({ length: 10 }, (_, i) => ({
+              copy: `old-${i}`,
+              name: `old-${i}.jpg`,
+              mimeType: "image/jpeg",
+              bytes: 27 * MIB,
+              at: 0,
+            })),
+          );
+          return drafts;
+        },
+      },
+    );
+    expect(all(drawn, "attached-refused")).toHaveLength(10);
+    const photos = Array.from({ length: 10 }, (_, i) =>
+      chosen(drawn.pickers, `${i}.png`, "image/png", SHOT),
+    );
+    await choose(drawn, "photos", files(...photos));
+    expect(drawn.pickers.rooms).toEqual([10]);
+    expect(all(drawn, "attached-file")).toHaveLength(10);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["", photos.map((file) => file.name)]]);
+  });
+
   it("F-285: stays as a marked chip naming the limit, Send is disabled until it is removed, and then a valid 1 MiB file in the same message sends", async () => {
     const { drawn, kept, sent } = await onEngine();
     await type(drawn, "Two pictures");
@@ -1517,7 +1928,7 @@ describe("a file the engine won't take (F-285)", () => {
     await choose(drawn, "files", files(...many.slice(0, 3)));
     await choose(drawn, "files", files(...many.slice(3)));
     expect(chips(drawn)).toHaveLength(10);
-    expect(chips(drawn).at(-1)).toBe("file: n9.txt, 1 KB");
+    expect(chips(drawn).at(-1)).toBe("file: n9.txt, 10 B");
     expect(texts(drawn, "attach-line")).toEqual([
       "2 files weren't added. A message can carry up to 10 files.",
     ]);
@@ -1580,7 +1991,7 @@ describe("a message with files on its way to the engine (F-286)", () => {
       "files",
       files(chosen(drawn.pickers, `${SECRET}.txt`, "text/plain", NOTES)),
     );
-    expect(chips(drawn)).toEqual([`file: ${REDACTED}.txt, 1 KB`]);
+    expect(chips(drawn)).toEqual([`file: ${REDACTED}.txt, 18 B`]);
     expect(all(drawn, "attached-remove")[0]!.props.accessibilityLabel).toBe(
       `Remove ${REDACTED}.txt`,
     );
@@ -1612,6 +2023,32 @@ describe("a message with files on its way to the engine (F-286)", () => {
 });
 
 describe("a message with files that doesn't go, on the engine", () => {
+  it("#8326: a temporary attachment id expires while reading the next file, and Send again reads and sends both", async () => {
+    let now = 0;
+    const chat = await engineChat([[SAY]], {
+      files: new AttachmentStore({ newId: randomUUID, now: () => now, ...ENGINE_ATTACHMENTS }),
+      fileLimits: ENGINE_SEND_LIMITS,
+    });
+    const drawn = await draw(chat.me.client, {}, { engine: chat });
+    const { pickers } = drawn;
+    const first = chosen(pickers, "first.txt", "text/plain", NOTES);
+    const second = chosen(pickers, "second.txt", "text/plain", NOTES);
+    await choose(drawn, "files", files(first, second));
+    const read = pickers.read;
+    pickers.read = (uri) => {
+      if (uri === second.uri) now = 16 * 60_000;
+      return read(uri);
+    };
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(chat.sent("message.send")).toEqual([]);
+    expect(chips(drawn)).toEqual(["file: first.txt, 18 B", "file: second.txt, 18 B"]);
+    await press(one(drawn, "send"));
+    await settle(() => filesShown(drawn).length === 1 && all(drawn, "outgoing").length === 0);
+    expect(filesShown(drawn)).toEqual([["first.txt", "second.txt"]]);
+    expect(pickers.reads).toEqual([first.uri, second.uri, first.uri, second.uri]);
+  });
+
   it("F-075: a send the engine refuses gives its words and files back to the composer, with the engine's words; sent again, they go", async () => {
     const { chat, drawn, kept, outbox } = await onEngine();
     // The engine refuses it: the message names a task the engine does not hold.
@@ -1629,7 +2066,7 @@ describe("a message with files that doesn't go, on the engine", () => {
     expect(outbox()).toEqual([]);
     expect(all(drawn, "outgoing")).toHaveLength(0);
     expect(one(drawn, "composer-field").props.value).toBe("Check the disk");
-    expect(chips(drawn)).toEqual(["file: notes.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: notes.txt, 18 B"]);
     chat.held.rewrite = null;
     await press(one(drawn, "send"));
     await settle(() => kept().length === 1);
@@ -1656,10 +2093,10 @@ describe("a message with files that doesn't go, on the engine", () => {
     await press(one(drawn, "send"));
     expect(all(drawn, "attached")).toHaveLength(0);
     await choose(drawn, "files", files(chosen(drawn.pickers, "b.txt", "text/plain", NOTES)));
-    expect(chips(drawn)).toEqual(["file: b.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: b.txt, 18 B"]);
     await act(async () => reading.resolve());
     await settle(() => all(drawn, "composer-notice").length === 1);
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB", "file: b.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 18 B", "file: b.txt, 18 B"]);
     expect(one(drawn, "composer-field").props.value).toBe("Two files");
     expect(textOf(one(drawn, "composer-notice"))).toBe(
       "Couldn't send this message.Files of earlier messages are still waiting to go out; send or delete some of them first.",
@@ -1679,7 +2116,7 @@ describe("a message with files that doesn't go, on the engine", () => {
     await press(one(drawn, "send"));
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(chips(drawn)).toEqual([
-      "file: ok.txt, 1 KB",
+      "file: ok.txt, 18 B",
       "refused: gone.txt, Couldn't be read. Remove it and add it again.",
     ]);
     expect(textOf(one(drawn, "composer-notice"))).toBe(
@@ -1723,7 +2160,7 @@ describe("files follow their draft, on the engine", () => {
     await drawn.update({ task: task(other) });
     expect(chips(drawn)).toEqual([]);
     await drawn.update({ task: task(chat.key) });
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 18 B"]);
     expect(sent()).toEqual([]);
   });
 
@@ -1748,7 +2185,7 @@ describe("files follow their draft, on the engine", () => {
     );
     expect(chips(drawn)).toEqual([]);
     await drawn.update({ task: task(chat.key) });
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
+    expect(chips(drawn)).toEqual(["file: a.txt, 18 B"]);
   });
 });
 
@@ -1808,6 +2245,144 @@ describe("files and the end of the app, on the engine", () => {
   const keptFiles = (storage: ReturnType<typeof memoryStorage>) =>
     (JSON.parse(storage.data.get(DRAFTS_KEY) ?? "{}") as { files?: unknown }).files;
 
+  const pip = "engine-test|new:pip";
+  const ada = "engine-test|new:ada";
+
+  it("#8272: switching before storage answers keeps earlier fields with the bot's saved draft and out of Send", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.drafts.set(ada, "Saved", null, ["Beds"]);
+    const legacy = "engine-test|field:new:ada";
+    first.attached.add(legacy, [chosen(first.pickers, "private.txt", "text/plain", NOTES)]);
+    first.drafts.set(pip, "Earlier", null, ["Plan"]);
+    const earlier = `engine-test|${first.drafts.moveNew(pip, ada)}`;
+    first.attached.add(earlier, [chosen(first.pickers, "plan.txt", "text/plain", NOTES)]);
+    await first.drafts.saveBeforePairing();
+
+    const drafts = createDrafts(storage);
+    const pickers = fakePickers();
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
+    drafts.set(pip, "Today", null, ["Walk"]);
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    await drafts.ready;
+    expect(attached.get(field)).toEqual([]);
+    expect(drafts.get(field)).toBe("Today");
+    expect(drafts.taskKeys(field)).toEqual(["Walk"]);
+    const held = drafts.hold(field, drafts.get(field), "ada");
+    held.linked(drafts.taskKeys(field), "Today");
+    await attached.send(field, async (ids) => expect(ids).toEqual([]));
+    held.went();
+    drafts.closeNew(field);
+    expect(drafts.get(ada)).toBe("Saved\n\nEarlier");
+    expect(drafts.taskKeys(ada)).toEqual(["Beds", "Plan"]);
+    expect(
+      attached
+        .get(ada)
+        .map((chip) => chip.name)
+        .sort(),
+    ).toEqual(["plan.txt", "private.txt"]);
+    expect(pickers.removed).toEqual([]);
+  });
+
+  it("#8272: switches before storage answers never push out the bot's saved draft", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    first.set(ada, "Saved");
+    for (let each = 2; each < MAX_DRAFTS; each++) first.set(`engine-test|task-${each}`, "Kept");
+    await first.saveBeforePairing();
+
+    const drafts = createDrafts(storage);
+    for (const text of ["One", "Two"]) {
+      drafts.set(pip, text);
+      drafts.closeNew(`engine-test|${drafts.moveNew(pip, ada)}`);
+    }
+    await drafts.ready;
+    expect(drafts.get(ada)).toBe("Saved\n\nOne\n\nTwo");
+  });
+
+  it("#8272: switching bots sends only the files chosen for this message and leaves a file-only draft alone", async () => {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    attached.add(ada, [chosen(pickers, "saved.txt", "text/plain", NOTES)]);
+    const [saved] = attached.get(ada);
+    drafts.set(pip, "Read the plan", null, ["Plan"]);
+    attached.add(pip, [chosen(pickers, "plan.txt", "text/plain", NOTES)]);
+    const [plan] = attached.get(pip);
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    expect(attached.get(field)).toEqual([plan]);
+    expect(attached.get(pip)).toEqual([]);
+    expect(drafts.taskKeys(field)).toEqual(["Plan"]);
+    await attached.send(field, async (ids) => expect(ids).toHaveLength(1));
+    expect(pickers.reads).toEqual([plan!.uri]);
+    expect(pickers.removed).toEqual([plan!.uri]);
+    expect(attached.get(ada)).toEqual([saved]);
+  });
+
+  it("#8272: Back keeps both files even when their copies are temporary and the message is over the limit", async () => {
+    const { drafts, attached, pickers } = await launch(memoryStorage());
+    pickers.keep = () => {
+      throw new DeviceFull();
+    };
+    attached.add(ada, [chosen(pickers, "saved.txt", "text/plain", NOTES)]);
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    expect(attached.get(field)).toEqual([]);
+    attached.add(field, [
+      chosen(pickers, "large.txt", "text/plain", ENGINE_SEND_LIMITS.fileBytes + 1),
+    ]);
+    drafts.closeNew(field);
+    const chips = attached.get(ada);
+    expect(chips.map((chip) => chip.name)).toEqual(["saved.txt", "large.txt"]);
+    const message = { taskKey: "", text: "", steer: false };
+    expect(attachedView(chips, message, { ...ENGINE_SEND_LIMITS, files: 1 }).note).toBeTruthy();
+    expect(attachedView(chips, message, ENGINE_SEND_LIMITS).sendReason).toBe(ATTACH_WORDS.tooLarge);
+    expect(pickers.removed).toEqual([]);
+  });
+
+  for (const close of [true, false]) {
+    it(`#8272: files added after a switch return with the saved draft on ${close ? "Back" : "restart with New task open"}`, async () => {
+      const storage = memoryStorage();
+      const { drafts, attached, pickers } = await launch(storage);
+      drafts.set(ada, "Saved");
+      attached.add(ada, [chosen(pickers, "saved.txt", "text/plain", NOTES)]);
+      if (close) drafts.set(pip, "Read the plan");
+      const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+      attached.add(field, [chosen(pickers, "plan.txt", "text/plain", NOTES)]);
+      if (close) drafts.closeNew(field);
+      await drafts.saveBeforePairing();
+      const next = await launch(storage);
+      expect(next.drafts.get(ada)).toBe(close ? "Saved\n\nRead the plan" : "Saved");
+      expect(next.attached.get(ada).map((chip) => chip.name)).toEqual(["saved.txt", "plan.txt"]);
+      expect(next.attached.get(field)).toEqual([]);
+      expect(next.pickers.swept).toEqual([["f", ["1", "2"]]]);
+      expect(pickers.removed).toEqual([]);
+    });
+  }
+
+  it("#8272: a file-only switch leaves a send in progress with its own draft", async () => {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    attached.add(pip, [chosen(pickers, "sending.txt", "text/plain", NOTES)]);
+    const [sending] = attached.get(pip);
+    const accepted = deferred<void>();
+    const sent = attached.send(pip, () => accepted.promise);
+    attached.add(pip, [chosen(pickers, "next.txt", "text/plain", NOTES)]);
+    const [next] = attached.get(pip);
+    drafts.moveNew(pip, ada);
+    await drafts.saveBeforePairing();
+    const back = await launch(storage);
+    expect(back.attached.get(pip).map((chip) => chip.name)).toEqual(["sending.txt"]);
+    expect(back.attached.get(ada).map((chip) => chip.name)).toEqual(["next.txt"]);
+    accepted.resolve();
+    await sent;
+    expect(pickers.removed).toEqual([sending!.uri]);
+    expect(attached.get(ada)).toEqual([next]);
+  });
+
   it("#6052: a file in the box is kept in the app's own folder with its draft and is back in the box after iOS ends the app; removed, it goes from both", async () => {
     const storage = memoryStorage();
     const first = await launch(storage);
@@ -1839,6 +2414,116 @@ describe("files and the end of the app, on the engine", () => {
     // The session forgotten, every copy kept for it goes.
     third.attached.forget();
     expect(third.pickers.swept.at(-1)).toEqual(["f", []]);
+  });
+
+  it("#6319: a waiting message's file the engine keeps goes ahead in the box by the engine's id, is back there after iOS ends the app, and goes again under that id with nothing read here", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.attached.add(A, [chosen(first.pickers, "shelf.png", "image/png", SHOT)]);
+    const plan = {
+      id: "engine-file-1",
+      fileName: "plan.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+    };
+    first.attached.putBack(A, [plan]);
+    expect(first.attached.get(A).map((chip) => chip.name)).toEqual(["plan.png", "shelf.png"]);
+    // Nothing of it is here to show.
+    const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
+    expect(view.rows.map((row) => row.picture)).toEqual([false, true]);
+    await until(
+      () => (keptFiles(storage) as Record<string, unknown[]> | undefined)?.[A]?.length === 2,
+    );
+    expect(keptFiles(storage)).toEqual({
+      [A]: [
+        ["engine-file-1", "plan.png", "image/png", 12, expect.any(Number), 1],
+        ["1", "shelf.png", "image/png", SHOT.length, expect.any(Number)],
+      ],
+    });
+    const second = await launch(storage);
+    expect(second.attached.get(A).map((chip) => [chip.name, chip.engine])).toEqual([
+      ["plan.png", plan],
+      ["shelf.png", undefined],
+    ]);
+    // Only the copy on the phone is looked for in its folder.
+    expect(second.pickers.swept).toEqual([["f", ["1"]]]);
+    second.attached.remove(A, second.attached.get(A)[1]!.key);
+    const given = await second.attached.send(A, async (ids, engineFiles) => ({ ids, engineFiles }));
+    expect(given).toEqual({ ids: ["engine-file-1"], engineFiles: [plan] });
+    expect(second.pickers.reads).toEqual([]);
+    expect(second.attached.get(A)).toEqual([]);
+  });
+
+  it("#8326: a failed draft write after the engine keeps a file leaves the phone's copy for the next launch", async () => {
+    const storage = memoryStorage();
+    const { attached, pickers } = await launch(storage);
+    pickers.remove = (uri) => void pickers.unreadable.add(uri);
+    attached.add(A, [chosen(pickers, "notes.txt", "text/plain", NOTES)]);
+    await until(() => keptFiles(storage) !== undefined);
+    await expect(
+      attached.send(A, async ([id]) => {
+        storage.set = async () => {
+          throw new Error("Full");
+        };
+        const file = {
+          id: "new",
+          fileName: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: NOTES.length,
+        };
+        throw Object.assign(new Error("Refused"), { files: { missing: [], kept: [{ id, file }] } });
+      }),
+    ).rejects.toThrow("Refused");
+    expect(attached.get(A)[0]?.engine?.id).toBe("new");
+    const drafts = createDrafts(storage);
+    const store = new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS });
+    const again = createAttached(store, pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    const files = await again.send(A, async (ids) => store.get(ids));
+    expect(files).toMatchObject([{ fileName: "notes.txt", content: toBase64(NOTES) }]);
+  });
+
+  it("#8326: the draft remembers missing files and the engine's new file id after a restart", async () => {
+    const storage = memoryStorage();
+    const { attached, pickers } = await launch(storage);
+    const file = { fileName: "notes.txt", mimeType: "text/plain", sizeBytes: NOTES.length };
+    attached.putBack(A, [
+      { ...file, id: "old" },
+      { ...file, id: "sent" },
+    ]);
+    attached.add(A, [chosen(pickers, file.fileName, file.mimeType, NOTES)]);
+    await expect(
+      attached.send(A, async ([old, sent, added]) => {
+        throw Object.assign(new Error("Refused"), {
+          files: {
+            missing: [
+              { id: old, why: "gone" },
+              { id: sent, why: "sent" },
+            ],
+            kept: [{ id: added, file: { ...file, id: "new" } }],
+          },
+        });
+      }),
+    ).rejects.toThrow("Refused");
+    await until(() => storage.data.get(DRAFTS_KEY)?.includes('"new"') === true);
+    const again = await launch(storage);
+    expect(again.pickers.swept).toEqual([["f", []]]);
+    const view = attachedView(
+      again.attached.get(A),
+      { taskKey: A, text: "", steer: false },
+      ENGINE_SEND_LIMITS,
+    );
+    expect(view.rows.map((row) => row.line)).toEqual([
+      "Wasn't kept. Add it again.",
+      "Already sent. Add it again to send it twice.",
+      "18 B",
+    ]);
+    expect(await again.attached.send(A, async (ids) => ids)).toEqual(["new"]);
   });
 
   it("#6052: a message held with its files when iOS ends the app is back in the box with its words and files; once the engine has them, their copies go", async () => {
@@ -1925,7 +2610,7 @@ describe("files and the end of the app, on the engine", () => {
     const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
     expect(view.rows.map((row) => [row.line, row.refused])).toEqual([
       ["Wasn't kept. Add it again.", true],
-      ["1 KB", false],
+      ["10 B", false],
     ]);
     expect(view.sendReason).toBeNull();
     await sleep(10);
@@ -2116,5 +2801,133 @@ describe("files and the end of the app, on the engine", () => {
     expect(again.lostFiles(B)).toBe(true);
     again.hold(B, "Typed under it", undefined, 0);
     expect(again.lostFiles(B)).toBe(false);
+  });
+
+  it("#8488: a draft of files or quotes alone has its Draft row, named by what is in it, also after a restart", async () => {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    const engineId = A.slice(0, A.indexOf("|"));
+    const row = (of = drafts) => of.list(engineId).get(A.slice(engineId.length + 1));
+    let told = 0;
+    drafts.subscribe(() => (told += 1));
+    attached.add(A, [chosen(pickers, "leak.jpg", "image/jpeg", SHOT)]);
+    expect(row()).toEqual({ text: "leak.jpg", at: expect.any(Number) });
+    expect(row()!.at).toBeGreaterThan(0);
+    expect(told).toBeGreaterThan(0);
+    attached.add(A, [chosen(pickers, "notes.txt", "text/plain", NOTES)]);
+    expect(row()!.text).toBe("2 files");
+    drafts.set(A, "The leak");
+    expect(row()!.text).toBe("The leak");
+    drafts.set(A, "");
+    await drafts.saveBeforePairing();
+    const again = await launch(storage);
+    expect(row(again.drafts)!.text).toBe("2 files");
+    for (const { key } of attached.get(A)) attached.remove(A, key);
+    expect(row()).toBeUndefined();
+
+    const place = { gatewayId: engineId, taskKey: "agent:otto:backups" };
+    const quote = { title: "Disk space", text: "Got it", comment: "", where: null, cut: false };
+    const before = told;
+    addQuote(place, quote);
+    expect(drafts.list(engineId).get(place.taskKey)?.text).toBe("Quote");
+    addQuote(place, { ...quote, text: "it" });
+    expect(drafts.list(engineId).get(place.taskKey)?.text).toBe("2 quotes");
+    expect(told).toBeGreaterThan(before);
+    dropQuotes(place.gatewayId, place.taskKey);
+    expect(drafts.list(engineId).size).toBe(0);
+  });
+
+  it("#8488: files alone that were on their way when iOS ended the app are back, with the line that they may have gone", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.attached.add(A, [chosen(first.pickers, "leak.jpg", "image/jpeg", SHOT)]);
+    first.drafts.hold(A, "", undefined, 0);
+    void first.attached.send(A, () => new Promise(() => {}));
+    await first.drafts.saveBeforePairing();
+    const again = await launch(storage);
+    expect(again.attached.get(A).map((chip) => chip.name)).toEqual(["leak.jpg"]);
+    expect(again.drafts.returned(A)).toBe(true);
+    again.attached.remove(A, again.attached.get(A)[0]!.key);
+    expect(again.drafts.returned(A)).toBe(false);
+  });
+
+  it("#8488: the chat still says why a message came back after it was left and after a restart, until it is changed", async () => {
+    const storage = memoryStorage();
+    const { drawn, mine } = await onEngine(
+      {},
+      {
+        drafts: async (chat) => {
+          const drafts = createDrafts(storage, chat.me.client.store);
+          await drafts.ready;
+          return drafts;
+        },
+        keep: true,
+        refuse: (command) =>
+          command.type === "sendMessage" ? new Error("leak.jpg stopped part way.") : null,
+      },
+    );
+    const said = ["Couldn't send this message.leak.jpg stopped part way."];
+    const fails = async () => {
+      await press(one(drawn, "send"));
+      await settle(() => all(drawn, "composer-notice").length === 1);
+      expect(texts(drawn, "composer-notice")).toEqual(said);
+    };
+    await choose(drawn, "photos", files(chosen(drawn.pickers, "leak.jpg", "image/jpeg", SHOT)));
+    await fails();
+    await drawn.update({ newTask: true });
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    await drawn.update({});
+    expect(texts(drawn, "composer-notice")).toEqual(said);
+    await drawn.drafts.saveBeforePairing();
+    const again = await launch(memoryStorage({ [DRAFTS_KEY]: storage.data.get(DRAFTS_KEY)! }));
+    expect(again.drafts.notice(mine())).toEqual({
+      title: "Couldn't send this message.",
+      reason: "leak.jpg stopped part way.",
+    });
+    await type(drawn, "The leak");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    await fails();
+    await press(one(drawn, "attached-remove"));
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    await fails();
+    await press(one(drawn, "notice-dismiss"));
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    expect(drawn.drafts.notice(mine())).toBeNull();
+  });
+
+  it("#8488: that line goes with a passage taken out of the message, and with a file added while the drafts are still read", async () => {
+    const { drawn, mine } = await onEngine();
+    const [gatewayId, ...rest] = mine().split("|");
+    const place = { gatewayId: gatewayId!, taskKey: rest.join("|") };
+    const quote = { title: "Disk space", text: "Got it", where: null, cut: false };
+    const failed = { title: "Couldn't send this message.", reason: "The connection was lost." };
+    await act(async () => {
+      addQuote(place, quote);
+      drawn.drafts.setNotice(mine(), failed);
+    });
+    expect(all(drawn, "composer-notice")).toHaveLength(1);
+    await press(one(drawn, "composer-quote-remove"));
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.drafts.set(A, "The leak");
+    first.drafts.setNotice(A, failed);
+    await first.drafts.saveBeforePairing();
+    const kept = createDrafts(storage);
+    await kept.ready;
+    expect(kept.notice(A)).toEqual(failed);
+    const early = createDrafts(storage);
+    early.setNotice(A, null);
+    await early.ready;
+    expect(early.notice(A)).toBeNull();
+  });
+
+  it("#8488: an empty file is 0 B, as on the Mac", async () => {
+    const { attached, pickers } = await launch(memoryStorage());
+    attached.add(A, [chosen(pickers, "empty.txt", "text/plain", 0)]);
+    const message = { taskKey: A, text: "", steer: false };
+    expect(attachedView(attached.get(A), message, null).rows[0]!.line).toBe(attachedSize(0));
+    expect(attachedSize(0)).toBe("0 B");
   });
 });

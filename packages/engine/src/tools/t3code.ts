@@ -113,11 +113,10 @@ export const T3_WORDS = {
   /** A rule added between the call and the send. */
   ruledOut: "A rule set while this waited doesn't allow it. Nothing was sent to T3 Code.",
   noCommands: "This bot may not run commands, so it can't send to T3 Code or start a thread there.",
-  notFound: (computer: string) =>
-    `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
+  notFound: (computer: string) => `Clawtrate couldn’t find T3 Code on ${computer}.`,
   /** The app's own copy answered what the engine can't read: it may have moved inside the app. */
   turnOnCommand: (computer: string) =>
-    `Turn on the t3 command in T3 Code's Settings on ${computer}, under About.`,
+    `Clawtrate couldn’t read the reply from T3 Code on ${computer}.`,
   notAProject: "Name a T3 Code project by its id or by the full path of its folder.",
   notAThread: "Name a T3 Code thread by its exact id or its link.",
   otherT3: "That link is to a thread in another T3 Code, not the one on this computer.",
@@ -357,10 +356,12 @@ async function reach(
   if (changes && mayNotRunCommands(context)) return refuse(T3_WORDS.noCommands);
   const t3 = context.t3Code;
   const computer = computerOf(context);
-  if (t3 === undefined) return refuse(T3_WORDS.notFound(computer));
   // Found first: the owner isn't asked to let the bots use what isn't there.
-  const found = await t3.find();
-  if (found === undefined) return refuse(T3_WORDS.notFound(computer));
+  const found = await t3?.find();
+  if (t3 === undefined || found === undefined)
+    throw new ToolRefusal(T3_WORDS.notFound(computer), {
+      advice: "End your reply with [Get T3 Code](https://t3.codes/)",
+    });
   if (!isOn(context)) {
     const kept = context.signInsOf(turnId);
     // Asked again only once the owner has said more.
@@ -393,8 +394,7 @@ const run = (
   });
 
 /**
- * Why a run gave nothing the engine reads: T3 Code's own line, or, from the app's own copy, how to
- * turn the command on.
+ * Why a run gave nothing the engine reads: T3 Code's own line, or what happened to its reply.
  */
 function failure(context: ToolContext, found: T3Found, ran: T3Run): string {
   if (ran.timedOut) return T3_WORDS.noAnswer;
