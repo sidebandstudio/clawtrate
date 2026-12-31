@@ -2,6 +2,7 @@ import { gfm as github } from "micromark-extension-gfm";
 
 /** `[from, to]`, both included. */
 const PUNCTUATION: readonly [number, number][] = [
+  [0x25, 0x25], // %, the one ASCII mark: beside others, "a*.ts, b*.ts" would turn italic
   [0x2014, 0x2014], // dash
   [0x201c, 0x201d], // curly double quotes
   [0x2026, 0x2026], // ellipsis

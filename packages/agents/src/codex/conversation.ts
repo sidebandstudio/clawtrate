@@ -21,12 +21,19 @@ export interface Opened {
   readonly threadId: string;
   readonly gone: boolean;
   readonly ran: Pick<SessionEvent, "model" | "effort" | "tier">;
+  /** Whose model it is, as Codex's settings name them. */
+  readonly provider: string | undefined;
 }
 
-const ranOn = (answer: ThreadStartResponse): Opened["ran"] => ({
-  ...(answer.model ? { model: answer.model } : {}),
-  ...(answer.reasoningEffort ? { effort: answer.reasoningEffort } : {}),
-  ...(answer.serviceTier ? { tier: answer.serviceTier } : {}),
+const opened = (answer: ThreadStartResponse, gone: boolean): Opened => ({
+  threadId: answer.thread.id,
+  gone,
+  ran: {
+    ...(answer.model ? { model: answer.model } : {}),
+    ...(answer.reasoningEffort ? { effort: answer.reasoningEffort } : {}),
+    ...(answer.serviceTier ? { tier: answer.serviceTier } : {}),
+  },
+  provider: answer.modelProvider,
 });
 
 export async function openConversation(rpc: Rpc, input: OpenSessionInput): Promise<Opened> {
@@ -49,11 +56,11 @@ export async function openConversation(rpc: Rpc, input: OpenSessionInput): Promi
         if (conversationGone(error)) return null;
         throw error;
       });
-    if (resumed) return { threadId: resumed.thread.id, gone: false, ran: ranOn(resumed) };
+    if (resumed) return opened(resumed, false);
   }
   input.beforeActing?.();
   const started = await rpc.request<ThreadStartResponse>("thread/start", params);
-  return { threadId: started.thread.id, gone: Boolean(resumeSessionId), ran: ranOn(started) };
+  return opened(started, Boolean(resumeSessionId));
 }
 
 /** Codex's answer when the conversation to resume no longer exists. */

@@ -57,7 +57,9 @@ describe("#9011: bold in text without spaces", () => {
         "<p>請看<strong>重點：</strong>然後繼續</p>",
       );
     }
-    // Asterisks with a space inside are still asterisks.
+    expect(draw("增長**20%**的")).toContain("<p>增長<strong>20%</strong>的</p>");
+    // Asterisks with a space inside, or in file names, are still asterisks.
+    expect(draw("src/a*.ts, src/b*.ts")).toContain("<p>src/a*.ts, src/b*.ts</p>");
     expect(draw("2 ** 3 ** 4")).toContain("<p>2 ** 3 ** 4</p>");
   });
 

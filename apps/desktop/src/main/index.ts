@@ -1327,8 +1327,10 @@ async function startOnEngine(): Promise<boolean> {
         return again;
       },
       // A restart that finds the engine holding its record closed asks too; Try again tries again.
-      held: (held) => {
-        const again = tryAgainWhenHeld(dialog, held);
+      held: async (held) => {
+        const again = await tryAgainWhenHeld(dialog, held, process.platform, (url) =>
+          shell.openExternal(url),
+        );
         if (!again) app.exit(1);
         return again;
       },
@@ -1348,6 +1350,7 @@ async function startOnEngine(): Promise<boolean> {
     },
     dialog,
     () => quitting,
+    (url) => shell.openExternal(url),
   );
   if (started === null) {
     if (!quitting) app.exit(1);

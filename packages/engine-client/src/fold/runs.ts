@@ -485,7 +485,11 @@ export function runOf(
               ? { detail: turn.failureDetail }
               : {}),
             // The subscription it ran on, as the record kept it: never the bot's current one.
-            ...(typeof turn.subscriptionId === "string" && turn.subscriptionId !== ""
+            // A limit on another computer belongs to its own plan. Its id can name an unrelated
+            // subscription here, so show the run’s reset without a link to a local plan.
+            ...(!(turn.failureKind === "usage-limit" && turn.worksOn !== undefined) &&
+            typeof turn.subscriptionId === "string" &&
+            turn.subscriptionId !== ""
               ? { subscription: turn.subscriptionId }
               : {}),
           }
@@ -502,6 +506,16 @@ export function runOf(
       : {}),
     ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
       ? { restarted: true as const }
+      : {}),
+    // A step or a card of it says that its program had the message, by the engine's own rule. One a
+    // restart or the turn limit stopped says that itself.
+    ...(turn.status === "stopped" &&
+    turn.handed === false &&
+    items.length + requests.length === 0 &&
+    turn.stopReason === null &&
+    turn.failureKind !== "engine-restarted" &&
+    turn.recovery === undefined
+      ? { notGiven: true as const }
       : {}),
     ...recoveryOfTurn(turn, items, requests),
     ...filesReadOf(items),

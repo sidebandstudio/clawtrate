@@ -106,8 +106,8 @@ export const TASK_COMMAND_REFUSED =
  * (Thai, Chinese and Japanese, with their punctuation).
  */
 const BEFORE_AT = String.raw`(^|[\s\u0e00-\u0e7f\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff65])`;
-const AT_WORD = new RegExp(String.raw`${BEFORE_AT}@([^\s/@]*)$`);
-const AT_PHRASE = new RegExp(String.raw`${BEFORE_AT}@([^\r\n/@]*[^\S\r\n][^\r\n/@]*)$`);
+const AT_WORD = new RegExp(String.raw`${BEFORE_AT}[@＠]([^\s/@＠]*)$`);
+const AT_PHRASE = new RegExp(String.raw`${BEFORE_AT}[@＠]([^\r\n/@＠]*[^\S\r\n][^\r\n/@＠]*)$`);
 
 /** A menu the words before the caret open: its trigger, what follows it, and where it starts. */
 export type MenuAt = { trigger: "/" | "@"; query: string; start: number };

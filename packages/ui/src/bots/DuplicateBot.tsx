@@ -13,6 +13,7 @@ import {
   sameStamp,
   type Bot,
   type BotCopyOutcome,
+  COPY_NEEDS_CHECK,
   COPY_REPLACED,
   type BotCopySource,
   type CopySelection,
@@ -22,6 +23,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { botNotYet } from "./asks-not-yet.ts";
 import {
@@ -191,8 +193,11 @@ export function DuplicateBot({
       if (at !== null) return halfWay(source, press, at);
       if (outcome.kind === "not-sent") return refusedNow(source, outcome.message);
     }
-    if (outcome.kind === "not-sent" && outcome.message === COPY_REPLACED) {
-      setPhase({ at: "read-failed", message: COPY_REPLACED });
+    if (
+      outcome.kind === "not-sent" &&
+      (outcome.message === COPY_REPLACED || outcome.message === COPY_NEEDS_CHECK)
+    ) {
+      setPhase({ at: "read-failed", message: outcome.message });
       return;
     }
     // A name another bot has, by the list the app holds, is said under the name. Anything else
@@ -284,25 +289,30 @@ export function DuplicateBot({
     body = <Wait>{`Reading ${bot.name}…`}</Wait>;
     foot = <div className="b-actions b-delete-actions">{closeButton("Cancel")}</div>;
   } else if (phase.at === "read-failed") {
+    const update = phase.message.endsWith(COPY_NEEDS_CHECK)
+      ? featureUpdate("duplicate", from)
+      : null;
     body = (
       <Note tone="danger">
         <p>
-          <b>Couldn&apos;t read {bot.name}.</b> {phase.message}
+          <b>Couldn&apos;t read {bot.name}.</b> {update?.line ?? phase.message}
         </p>
       </Note>
     );
     foot = (
       <div className="b-actions b-delete-actions">
         {closeButton("Cancel")}
-        {!phase.message.includes(COPY_REPLACED) && (
-          <button
-            type="button"
-            className="button"
-            onClick={() => (setPhase({ at: "reading" }), load())}
-          >
-            Read again
-          </button>
-        )}
+        {update
+          ? update.button
+          : !phase.message.includes(COPY_REPLACED) && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => (setPhase({ at: "reading" }), load())}
+              >
+                Read again
+              </button>
+            )}
       </div>
     );
   } else {

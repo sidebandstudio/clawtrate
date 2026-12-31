@@ -1,7 +1,8 @@
 // The bot's markdown, read by the same parser family the desktop's renderer
 // uses (micromark and mdast, with GitHub's extensions: tables, strikethrough,
 // autolinks), and reduced to the few blocks and inlines the iOS bubble draws.
-// Raw HTML is shown as text and never interpreted. A link opens in the system
+// Raw HTML is shown as text, but for a line break and plain decorations (`readReplyTags`), and never
+// interpreted. A link opens in the system
 // browser, and only when it is an http or https address that parses with no
 // user name or password; any other is its text, but for a link to a file the bot handed, which
 // opens that file (`file-links.ts`). A link opens at once and shows its own words. One to this
@@ -17,11 +18,15 @@ import {
   THREAD_LINK_PREFIX,
   type ThreadLink,
 } from "@clawtrate/core";
-import type { Nodes, PhrasingContent, RootContent } from "mdast";
+import type { Nodes, PhrasingContent, Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "../../../packages/engine/src/gfm.ts";
+import { endBareAddresses } from "../../../packages/engine/src/bare-addresses.ts";
 import { questionTree } from "../../../packages/engine/src/question-words.ts";
+import { readReplyTags } from "../../../packages/engine/src/reply-tags.ts";
+import { addressBeside } from "../../../packages/ui/src/link-paths.ts";
+import { inLines } from "../../../packages/ui/src/message-lines.ts";
 import { FILE_LINK } from "./file-links.ts";
 import { REDACTED } from "./host/secrets.ts";
 
@@ -46,16 +51,33 @@ export type Inline =
       place: LinkPlace | null;
       children: Inline[];
     }
+  /**
+   * Where a link that opens nothing goes, a footnote's number, a picture's description, an
+   * exponent's "^", or a tag shown as text: shown (`shownBeside`), but not counted among the words a
+   * quote takes.
+   */
+  | { t: "beside"; text: string }
   | { t: "break" };
 
-export type Block =
+export type Block = (
   | { t: "p"; children: Inline[] }
   | { t: "h"; depth: number; children: Inline[] }
-  | { t: "list"; ordered: boolean; start: number; items: Block[][] }
+  /** `boxes`: whether each item of a task list is done, or null for one with no box. */
+  | {
+      t: "list";
+      ordered: boolean;
+      start: number;
+      items: Block[][];
+      boxes: (boolean | null)[];
+    }
   | { t: "code"; text: string }
   | { t: "quote"; children: Block[] }
   | { t: "rule" }
-  | { t: "table"; header: Inline[][]; rows: Inline[][][] };
+  | { t: "table"; header: Inline[][]; rows: Inline[][][] }
+) & {
+  /** A footnote, or raw HTML the bot wrote outside a fence: a quote's place doesn't count it. */
+  uncounted?: true;
+};
 
 /**
  * A link's address when it may open: http or https, it parses with a host, and it carries no
@@ -205,22 +227,28 @@ export function linkPlace(url: URL): LinkPlace | null {
   return host === "local" || host.endsWith(".local") || !host.includes(".") ? "network" : null;
 }
 
-/** The plain text of inlines. */
-export function inlineText(nodes: Inline[]): string {
+/** The plain text of inlines. `redact`: with what the app adds as the screen shows it. */
+export function inlineText(nodes: Inline[], redact?: (text: string) => string): string {
   return nodes
-    .map((node) =>
-      node.t === "text" || node.t === "code"
-        ? node.text
-        : node.t === "thread"
-          ? node.title
-          : node.t === "break"
-            ? " "
-            : inlineText(node.children),
-    )
+    .map((node) => {
+      switch (node.t) {
+        case "text":
+        case "code":
+          return node.text;
+        case "beside":
+          return redact ? shownBeside(node.text, redact) : node.text;
+        case "thread":
+          return redact ? redact(node.title) : node.title;
+        case "break":
+          return " ";
+        default:
+          return inlineText(node.children, redact);
+      }
+    })
     .join("");
 }
 
-/** Whether a block's words, its code and chats' titles left out, are read from right to left. */
+/** Whether a block's words are read from right to left: not its code, chats' titles or the app's own. */
 export function blockReadsRightToLeft(block: Block): boolean {
   const inlines = (block: Block): Inline[] => {
     switch (block.t) {
@@ -239,7 +267,7 @@ export function blockReadsRightToLeft(block: Block): boolean {
   };
   const words = (nodes: Inline[]): Inline[] =>
     nodes.flatMap((node) =>
-      node.t === "code" || node.t === "thread"
+      ["code", "thread", "beside"].includes(node.t)
         ? []
         : "children" in node
           ? words(node.children)
@@ -284,6 +312,7 @@ function withoutDirectionControls(nodes: Inline[]): Inline[] {
     switch (node.t) {
       case "text":
       case "code":
+      case "beside":
         return { ...node, text: node.text.replace(DIRECTION_CONTROLS, "") };
       case "strong":
       case "em":
@@ -336,6 +365,23 @@ function blockInlines(nodes: PhrasingContent[], source: string): Inline[] {
   return linksApart(inlines(nodes, source));
 }
 
+/** A single line break in the source is a space, or a line where `lines`; after a break, nothing. */
+function flowing(nodes: Inline[], lines = false): Inline[] {
+  let broken = false;
+  const walk = (list: Inline[]): Inline[] =>
+    list.map((node) => {
+      if ("children" in node) return { ...node, children: walk(node.children) };
+      const after = broken;
+      broken = node.t === "break";
+      if (node.t !== "text" && node.t !== "beside") return node;
+      // The parser has taken the spaces around a line break already.
+      let text = after ? node.text.replace(/^(?:\r\n|\r|\n)/, "") : node.text;
+      if (!lines) text = text.replace(/\r\n|\r|\n/g, " ");
+      return { ...node, text };
+    });
+  return walk(nodes);
+}
+
 // The passage to highlight while `parseMarkdown` runs, which is synchronous: threading it through
 // every block and inline would touch each call below for one caller.
 let marking: { start: number; end: number } | null = null;
@@ -364,6 +410,21 @@ const marked = (node: PhrasingContent) =>
   (node.position?.start.offset ?? Infinity) < marking.end &&
   (node.position?.end.offset ?? -Infinity) > marking.start;
 
+/**
+ * Raised words in a line that can't raise them: 10³ is "10^3", never "103". Words of two letters or
+ * more, as in 4th, and a sign such as ® only end the word before them.
+ */
+function raised(children: Inline[]): Inline[] {
+  const words = inlineText(children);
+  if (!words || /^(?:\p{L}{2,}|\p{So})$/u.test(words)) return children;
+  const sum = /.[-+−*/^ ]./u.test(words);
+  return [
+    { t: "beside", text: sum ? "^(" : "^" },
+    ...children,
+    ...(sum ? [{ t: "beside" as const, text: ")" }] : []),
+  ];
+}
+
 function inlines(nodes: PhrasingContent[], source: string): Inline[] {
   return nodes.flatMap((node): Inline[] => {
     switch (node.type) {
@@ -371,8 +432,17 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
         return markedText(node, source);
       case "strong":
         return [{ t: "strong", children: inlines(node.children, source) }];
-      case "emphasis":
-        return [{ t: "em", children: inlines(node.children, source) }];
+      case "emphasis": {
+        // A tag, as `readReplyTags` left it: shown as text, or what a pair of them does.
+        const tag = node.data as { hName?: string; hProperties?: object } | undefined;
+        if (tag?.hProperties) return [{ t: "beside", text: textOf(node) }];
+        const children = inlines(node.children, source);
+        const name = tag?.hName ?? "em";
+        if (name === "em" || name === "i") return [{ t: "em", children }];
+        if (name === "strong" || name === "b") return [{ t: "strong", children }];
+        if (name === "sup") return raised(children);
+        return name === "s" || name === "del" ? [{ t: "del", children }] : children;
+      }
       case "delete":
         return [{ t: "del", children: inlines(node.children, source) }];
       case "inlineCode":
@@ -391,7 +461,15 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
             },
           ];
         const url = openableUrl(node.url);
-        if (!url) return inlines(node.children, source);
+        if (!url) {
+          const beside = addressBeside(node.url, textOf(node));
+          return [
+            ...inlines(node.children, source),
+            ...(beside === null
+              ? []
+              : [{ t: "beside" as const, text: ` (${beside.replace(DIRECTION_CONTROLS, "")})` }]),
+          ];
+        }
         const children = withoutDirectionControls(inlines(node.children, source));
         return [
           {
@@ -405,21 +483,34 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
         ];
       }
       case "image":
-        return node.alt ? [{ t: "text", text: node.alt }] : [];
+        return node.alt ? [{ t: "beside", text: node.alt }] : [];
+      case "footnoteReference":
+        return [{ t: "beside", text: `[${node.label ?? node.identifier}]` }];
       default:
-        // Raw HTML, footnote references and anything else: their text, never markup.
+        // Anything else: its text, never markup.
         return [{ t: "text", text: textOf(node) }];
     }
   });
 }
 
-function blocks(nodes: RootContent[], source: string): Block[] {
+/** `top`: a reply's own paragraphs, whose lines can be lines (`inLines`); those inside others wrap. */
+function blocks(nodes: RootContent[], source: string, top = false): Block[] {
   return nodes.flatMap((node): Block[] => {
     switch (node.type) {
       case "paragraph":
-        return [{ t: "p", children: blockInlines(node.children, source) }];
+        return [
+          {
+            t: "p",
+            children: flowing(
+              blockInlines(node.children, source),
+              top && inLines(node, source, false),
+            ),
+          },
+        ];
       case "heading":
-        return [{ t: "h", depth: node.depth, children: blockInlines(node.children, source) }];
+        return [
+          { t: "h", depth: node.depth, children: flowing(blockInlines(node.children, source)) },
+        ];
       case "list":
         return [
           {
@@ -427,10 +518,17 @@ function blocks(nodes: RootContent[], source: string): Block[] {
             ordered: node.ordered === true,
             start: node.start ?? 1,
             items: node.children.map((item) => blocks(item.children, source)),
+            boxes: node.children.map((item) => item.checked ?? null),
           },
         ];
       case "code":
-        return [{ t: "code", text: node.value }];
+        return [
+          {
+            t: "code",
+            text: node.value,
+            ...(node.data && "hProperties" in node.data && { uncounted: true as const }),
+          },
+        ];
       case "blockquote":
         return [{ t: "quote", children: blocks(node.children, source) }];
       case "thematicBreak":
@@ -438,17 +536,77 @@ function blocks(nodes: RootContent[], source: string): Block[] {
       case "table": {
         const [head, ...body] = node.children;
         const cells = (row: typeof head) =>
-          row ? row.children.map((cell) => blockInlines(cell.children, source)) : [];
+          row ? row.children.map((cell) => flowing(blockInlines(cell.children, source))) : [];
         return [{ t: "table", header: cells(head), rows: body.map(cells) }];
       }
+      // A comment on lines of its own, the one raw HTML `readReplyTags` leaves.
       case "html":
-        return node.value.trim() ? [{ t: "p", children: [{ t: "text", text: node.value }] }] : [];
+        return [{ t: "p", children: [{ t: "beside", text: node.value }] }];
+      case "footnoteDefinition": {
+        const note = blocks(node.children, source);
+        const number = `[${node.label ?? node.identifier}]`;
+        if (note[0]?.t === "p") note[0].children.unshift({ t: "beside", text: `${number} ` });
+        else if (note.length > 0)
+          note.unshift({ t: "p", children: [{ t: "beside", text: number }] });
+        return note.map((block) => ({ ...block, uncounted: true }));
+      }
       default: {
         const text = textOf(node);
         return text.trim() ? [{ t: "p", children: [{ t: "text", text }] }] : [];
       }
     }
   });
+}
+
+/** What stands before a list's item, with its space: its box, its number or a bullet. */
+export function itemMarker(list: Extract<Block, { t: "list" }>, index: number): string {
+  const done = list.boxes[index] ?? null;
+  // The selector keeps iOS from drawing the box as an emoji.
+  if (done !== null) return done ? "\u2611\ufe0e " : "\u2610\ufe0e ";
+  return list.ordered ? `${list.start + index}. ` : "\u2022 ";
+}
+
+/** Gives each reference link or picture (`[1]`, with `[1]: https://…` below) its address. */
+function resolveReferences(tree: Root, source: string) {
+  if (!source.includes("]:")) return;
+  const urls = new Map<string, string>();
+  const references: Extract<Nodes, { type: "linkReference" | "imageReference" }>[] = [];
+  const visit = (node: Nodes) => {
+    if (node.type === "definition" && !urls.has(node.identifier))
+      urls.set(node.identifier, node.url);
+    if (node.type === "linkReference" || node.type === "imageReference") references.push(node);
+    if ("children" in node) for (const child of node.children) visit(child);
+  };
+  visit(tree);
+  for (const node of references)
+    Object.assign(node, {
+      type: node.type === "linkReference" ? "link" : "image",
+      url: urls.get(node.identifier) ?? "",
+    });
+}
+
+/** The line under words that makes them a heading, or is a list's next mark still being written. */
+const UNDERLINE = /\n[ \t>]*[-=]+[ \t]*$/;
+
+/** While a reply comes in, words above a last line of only "-" are no heading yet. */
+function noHeadingYet(tree: Root, source: string) {
+  if (!UNDERLINE.test(source)) return;
+  for (let node: Nodes | undefined = tree; node;) {
+    if (
+      node.type === "heading" &&
+      UNDERLINE.test(source.slice(node.position?.start.offset, node.position?.end.offset))
+    )
+      Object.assign(node, { type: "paragraph" });
+    node = "children" in node ? node.children.at(-1) : undefined;
+  }
+}
+
+/** `whole`: the reply, where `source` leaves out lines of code it had before. */
+function replyBlocks(tree: Root, source: string, whole = source): Block[] {
+  endBareAddresses(tree);
+  readReplyTags(tree, whole);
+  resolveReferences(tree, source);
+  return blocks(tree.children, source, true);
 }
 
 const GFM_EXTENSIONS = [gfm()];
@@ -495,7 +653,7 @@ export function parseMarkdown(
   }
   marking = mark;
   try {
-    const result = blocks(markdownTree(text).children, text);
+    const result = replyBlocks(markdownTree(text), text);
     if (mark === null && text.length <= MARKDOWN_CACHE_MAX_CHARS) {
       markdownCache.set(text, result);
       if (markdownCache.size > MARKDOWN_CACHE_MAX) {
@@ -536,7 +694,8 @@ export function createStreamingMarkdown() {
     // can invalidate even the first line of a block.
     const previous = last && text.slice(0, last.text.length) === last.text ? last : undefined;
     last = undefined;
-    if (!previous && !text.includes("```") && !text.includes("~~~")) return parseMarkdown(text);
+    if (!previous && !text.includes("```") && !text.includes("~~~") && !UNDERLINE.test(text))
+      return parseMarkdown(text);
     const source = previous ? previous.source + text.slice(previous.text.length) : text;
     const tree = markdownTree(source);
     const code: string[] = [];
@@ -569,7 +728,8 @@ export function createStreamingMarkdown() {
     };
     visit(tree);
     if (from || previous) last = { text, source: short + source.slice(from), code };
-    return blocks(tree.children, source);
+    noHeadingYet(tree, source);
+    return replyBlocks(tree, source, text);
   };
 }
 
@@ -679,6 +839,8 @@ export function spokenText(nodes: Inline[], redact: (text: string) => string): s
             return "\n";
           case "thread":
             return redact(node.title);
+          case "beside":
+            return shownBeside(node.text, redact);
           case "link": {
             const beside = carriesCredential(node.url, redact) ? null : besideLink(node);
             if (beside === null) return read(node.children);
@@ -717,6 +879,20 @@ function decodeRuns(text: string, decode: (escaped: string) => string): string {
 export function carriesCredential(url: string, redact: (text: string) => string): boolean {
   const forms = [url, decodeRuns(url, decodeURI), decodeRuns(url, decodeURIComponent)];
   return forms.some((form) => redact(form) !== form || form.includes(REDACTED));
+}
+
+/**
+ * Words the app adds (`beside`) as they may show and be read: each credential in them is scrubbed,
+ * also where only decoding the address gives it.
+ */
+export function shownBeside(text: string, redact: (text: string) => string): string {
+  let shown = redact(text);
+  for (const decode of [decodeURI, decodeURIComponent]) {
+    const form = decodeRuns(shown, decode);
+    const safe = redact(form);
+    if (safe !== form) shown = safe;
+  }
+  return shown;
 }
 
 /**

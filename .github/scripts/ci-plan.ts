@@ -384,6 +384,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/bots/ask-words.ts",
   // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
   "packages/engine/src/computer-stop-words.ts",
+  // Search and Find compare words by the engine's own rule, without case and accents.
+  "packages/engine/src/fold.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
@@ -392,6 +394,10 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/reply-tags.ts",
   // The chat reads bold and italics as the engine does for Search and quotes.
   "packages/engine/src/gfm.ts",
+  // The chat ends a bare web address where the engine does.
+  "packages/engine/src/bare-addresses.ts",
+  // VoiceOver hears a finished reply in the words the engine reads in it.
+  "packages/engine/src/tasks/words.ts",
   // A question's card and its words elsewhere read its Markdown with the engine's own code.
   "packages/engine/src/question-words.ts",
   // The chat and engine recognize the same HTML and SVG replies.

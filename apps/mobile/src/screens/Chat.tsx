@@ -839,7 +839,7 @@ function RowView({
         </ThreadLinksContext.Provider>
       );
     case "ending":
-      return <StopNote row={row} />;
+      return <StopNote row={row} env={ending?.env} />;
     case "turn-error":
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":

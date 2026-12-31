@@ -8,8 +8,10 @@ import {
   blockReadsRightToLeft,
   carriesCredential,
   inlineText,
+  itemMarker,
   LINK_JOINER,
   parseMarkdown,
+  shownBeside,
   spokenText,
   type Block,
   type Inline,
@@ -163,6 +165,7 @@ function skipInlines(nodes: Inline[], words: string, cursor: { at: number }) {
 }
 
 function skipBlock(block: Block, words: string, cursor: { at: number }) {
+  if (block.uncounted) return;
   switch (block.t) {
     case "p":
     case "h":
@@ -204,6 +207,9 @@ type ParagraphStyle = {
   spacing: number;
 };
 
+/** Room for a list's marker, in points at the default text size. */
+const markerWidth = (marker: string) => (marker === "• " ? 13 : 20);
+
 function styleOf(fmt: Format): RunStyle {
   if (fmt.heading) return "heading";
   if (fmt.strong && fmt.em) return "boldItalic";
@@ -239,6 +245,7 @@ export function buildSelectableDoc(
   let hasSpokenAdditions = false;
   let lastParagraphIndex = -1;
   let direction: Pick<SelectableRun, "rightToLeft"> = {};
+  let uncounted = false;
 
   const flushSelectable = () => {
     if (currentRuns.length === 0) {
@@ -277,7 +284,7 @@ export function buildSelectableDoc(
     decorative = false,
   ) => {
     if (text.length === 0) return;
-    const offsets = alignToWords(text, words, cursor, decorative);
+    const offsets = alignToWords(text, words, cursor, decorative || uncounted);
     currentRuns.push({
       text,
       style: fmt.style,
@@ -341,13 +348,27 @@ export function buildSelectableDoc(
           break;
         case "break":
           pushRun("\n", { style: "body", color: fmt.color }, para, true);
-          if (words[cursor.at] === "\n") cursor.at += 1;
+          if (!uncounted && words[cursor.at] === "\n") cursor.at += 1;
           break;
         case "thread":
           pushRun(
             options.redact(node.title),
             { style: styleOf(fmt), color: fmt.color, strikethrough: fmt.del },
             para,
+          );
+          break;
+        case "beside":
+          pushRun(
+            shownBeside(node.text, options.redact),
+            {
+              style: styleOf(fmt),
+              color: fmt.color,
+              strikethrough: fmt.del,
+              underline: fmt.underline,
+              linkIndex: fmt.linkIndex,
+            },
+            para,
+            true,
           );
           break;
         case "strong":
@@ -410,11 +431,13 @@ export function buildSelectableDoc(
     prefix: string | null,
     spacing: number,
   ) => {
+    const outer = uncounted;
+    uncounted ||= block.uncounted === true;
     switch (block.t) {
       case "p":
       case "h": {
         const para: ParagraphStyle = {
-          headIndent: indent + (prefix ? (prefix === "• " ? 13 : 20) : 0),
+          headIndent: indent + (prefix ? markerWidth(prefix) : 0),
           firstLineHeadIndent: indent,
           blockquote,
           spacing,
@@ -428,7 +451,7 @@ export function buildSelectableDoc(
           hasSpokenAdditions = true;
           spokenParts.push(prefix ? `${prefix}${spoken}` : spoken);
         } else {
-          const fallback = inlineText(block.children);
+          const fallback = inlineText(block.children, options.redact);
           spokenParts.push(prefix ? `${prefix}${fallback}` : fallback);
         }
         emitInlines(
@@ -448,12 +471,13 @@ export function buildSelectableDoc(
       }
       case "list":
         block.items.forEach((item, index) => {
-          const marker = block.ordered ? `${block.start + index}. ` : "• ";
+          const marker = itemMarker(block, index);
           item.forEach((child, childIndex) => {
             const isLast = index === block.items.length - 1 && childIndex === item.length - 1;
             emitBlock(
               child,
-              indent,
+              // What follows an item's first line, a list inside it included, stands under its words.
+              childIndex === 0 ? indent : indent + markerWidth(marker),
               blockquote,
               childIndex === 0 ? marker : null,
               isLast ? spacing : S["space-1"],
@@ -475,6 +499,7 @@ export function buildSelectableDoc(
       default:
         break;
     }
+    uncounted = outer;
   };
 
   for (const block of blocks) {
@@ -484,7 +509,7 @@ export function buildSelectableDoc(
       emitBlock(block, 0, false, null, S["space-2"]);
     } else if (block.t === "code") {
       flushSelectable();
-      const offsets = alignToWords(block.text, words, cursor);
+      const offsets = alignToWords(block.text, words, cursor, block.uncounted);
       segments.push({ kind: "code", text: block.text, wordOffsets: offsets });
     } else {
       flushSelectable();

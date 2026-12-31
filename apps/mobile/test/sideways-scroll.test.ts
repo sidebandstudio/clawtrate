@@ -93,3 +93,20 @@ it("#3091: a table or code line wider than its bubble flashes the scroll indicat
   await lay(2, 300, 360);
   expect(flashed).toEqual(["md-table", "code", "md-table"]);
 });
+
+it("#8940: a checklist with a command in it shows a box for each item in place of its bullet", async () => {
+  await reply("- [x] Build\n\n  ```sh\n  pnpm build\n  ```\n- [ ] Ship\n- Tell Ada");
+  const words = tree!.root
+    .findAll((node) => (node.type as unknown) === "Text")
+    .map((node) =>
+      [node.props.children]
+        .flat(3)
+        .filter((each) => typeof each === "string")
+        .join(""),
+    );
+  expect(words.filter((each) => /^[\u2610\u2611•]/.test(each))).toEqual([
+    "\u2611\ufe0e",
+    "\u2610\ufe0e",
+    "•",
+  ]);
+});

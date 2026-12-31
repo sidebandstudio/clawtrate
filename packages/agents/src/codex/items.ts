@@ -144,8 +144,17 @@ export function workItem(
         .map((change) => (shown === "failed" ? { ...change, applied: false as const } : change));
       return { kind: "file_change", status: shown, title, changes };
     }
-    case "webSearch":
-      return { kind: "search", status: status(), title: item.query };
+    case "webSearch": {
+      const { action } = item;
+      // Codex names a page it opened or looked in as this item's query.
+      return (action?.type === "openPage" || action?.type === "findInPage") && action.url
+        ? { kind: "tool_call", status: status(), title: "WebFetch", detail: action.url }
+        : { kind: "search", status: status(), title: item.query };
+    }
+    case "imageView": {
+      const { path } = item;
+      return { kind: "tool_call", status: status(), title: "Read", detail: path, reads: [path] };
+    }
     case "mcpToolCall": {
       const shown = {
         kind: "tool_call",

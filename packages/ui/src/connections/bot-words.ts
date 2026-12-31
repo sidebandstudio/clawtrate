@@ -1,14 +1,9 @@
 // The words of Settings › Connections by bot: the choice above the list, the one line that says
 // what a bot can use across the Google accounts and where it answers, and removing all of its access.
-import type {
-  Bot,
-  ChatServiceName,
-  GoogleAbility,
-  GoogleAccount,
-  GoogleOffer,
-} from "@clawtrate/core";
+import type { Bot, ChatServiceName, GoogleAccount, GoogleOffer } from "@clawtrate/core";
+import { GROUP_NAME, grantedGroups, unavailableHere } from "./connect-words.ts";
 import { SERVICE_NAMES } from "./service-words.ts";
-import { ACCESS_WORDS, allowedFor, holds, isPaused, listed, renewFor, sendOf } from "./words.ts";
+import { ACCESS_WORDS, holds, isPaused, listed, renewFor, sendOf } from "./words.ts";
 
 /**
  * The bots under names that tell them apart: one that shares its name has its label after it, as in
@@ -69,13 +64,6 @@ export const BY_WORDS = {
     `No answer came for ${address}, so this may not have gone through. Check the access shown here before trying again.`,
 } as const;
 
-/** What an ability is on, as a bot's line names it. */
-const SERVICE: Record<GoogleAbility, string> = {
-  read: "Gmail",
-  draft: "Gmail",
-  "calendar-read": "Calendar",
-};
-
 /** A bot's line on the list, whether Google's logo goes before it, and whether it needs the owner. */
 export type BotLine = { text: string; google: boolean; amber: boolean };
 
@@ -100,23 +88,22 @@ export function botLine(
   if (off && services.length === 0 && confirmed.some((each) => holds(each, botId)))
     return { text: ACCESS_WORDS.googleOff, google: true, amber: false };
   const connected = confirmed.filter((each) => each.state === "connected");
-  const used = new Set(
-    (off ? [] : connected).flatMap((each) => [
-      ...allowedFor(each, botId).map((ability) => SERVICE[ability]),
-      ...(sendOf(each, botId) === "ask" ? ["Gmail"] : []),
-    ]),
-  );
-  if (used.size > 0 && connected.some((each) => isPaused(each, botId)))
+  const held = new Set((off ? [] : connected).flatMap((each) => grantedGroups(each, botId)));
+  const used = (["mail", "calendar"] as const)
+    .filter((group) => held.has(group) && !unavailableHere(offer, group))
+    .map((group) => GROUP_NAME[group]);
+  if (used.length > 0 && connected.some((each) => isPaused(each, botId)))
     return { text: ACCESS_WORDS.paused, google: true, amber: true };
-  if (used.size > 0 || services.length > 0)
+  if (used.length > 0 || services.length > 0)
     return {
-      text: listed([
-        ...["Gmail", "Calendar"].filter((each) => used.has(each)),
-        ...services.map((each) => SERVICE_NAMES[each]),
-      ]),
-      google: used.size > 0,
+      text: listed([...used, ...services.map((each) => SERVICE_NAMES[each])]),
+      google: used.length > 0,
       amber: false,
     };
+  for (const group of held) {
+    const text = unavailableHere(offer, group);
+    if (text) return { text, google: false, amber: false };
+  }
   if (connected.some((each) => renewFor(each, botId).length > 0 || sendOf(each, botId) === "stale"))
     return { text: BY_WORDS.turnedOff, google: false, amber: true };
   return { text: ACCESS_WORDS.noAccess, google: false, amber: false };

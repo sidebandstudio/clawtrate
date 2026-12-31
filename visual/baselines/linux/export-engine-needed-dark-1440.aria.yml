@@ -1,0 +1,9 @@
+- dialog "Export Pip":
+  - banner:
+    - heading "Export Pip" [level=2]
+    - button "Close"
+  - paragraph: Couldn't read Pip. The engine on this Mac needs an update to check the original bot before exporting it.
+  - contentinfo:
+    - button "Cancel"
+    - button "View engine updates"
+  - status
