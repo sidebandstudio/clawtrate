@@ -436,18 +436,6 @@ it("#6117: a failed try leaves an empty folder alone that it didn't make", async
   expect(e.attempts).toEqual([0, 0]);
 });
 
-it("#6117: a held Add skill never writes to a different bot with the same ID", async () => {
-  const e = await addsSkill("EBUSY");
-  const added = e.add();
-  await e.ping();
-  renameSync(join(e.botsRoot, botId), join(e.botsRoot, "old"));
-  createBot(e.botsRoot, { id: botId, name: "Bot", agent: "codex", at: 1 });
-  e.clock.advance(100);
-  expect(await added).toMatchObject({ ok: false });
-  expect(e.attempts).toEqual([0]);
-  expect(existsSync(e.folder)).toBe(false);
-});
-
 it("#6117: a new file in a folder that allows none, or on a full disk, is refused at once as before", async () => {
   const e = await setUp("MEMORY.md");
   const path = join(e.botsRoot, botId, "USER.md");
@@ -799,29 +787,34 @@ it("#8610: settings held for one look don't let a save into another bot's folder
   expect(e.read()).toBe(before);
 });
 
-it.each(["new record", "new folder with copied settings"])(
-  "#6117: a delayed save refuses an unproved bot after a change to its %s",
-  async (change) => {
-    const e = await setUp("MEMORY.md", "EBUSY");
-    const saved = e.save();
-    await e.ping();
-    if (change === "new record") {
-      const db = new DatabaseSync(e.db);
-      try {
-        db.exec("UPDATE bots SET bot_sequence = bot_sequence + 1");
-      } finally {
-        db.close();
-      }
-    } else {
-      renameSync(join(e.botsRoot, botId), join(e.botsRoot, "old"));
-      createBot(e.botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
-      writeFileSync(e.path, before);
+it.each([
+  ["save", "new record"],
+  ["save", "new folder with copied settings"],
+  ["Add skill", "new record"],
+  ["Add skill", "new folder with copied settings"],
+])("#6117: a delayed %s refuses an unproved bot after a change to its %s", async (what, change) => {
+  const skill = what === "Add skill" ? await addsSkill("EBUSY") : undefined;
+  const e = skill ?? (await setUp("MEMORY.md", "EBUSY"));
+  const saved = skill ? skill.add() : e.save();
+  await e.ping();
+  if (change === "new record") {
+    const db = new DatabaseSync(e.db);
+    try {
+      db.exec("UPDATE bots SET bot_sequence = bot_sequence + 1");
+    } finally {
+      db.close();
     }
-    e.clock.advance(100);
-    expect(await e.answered(saved)).toMatchObject({ ok: false, reason: "No such bot." });
-    expect(e.read()).toBe(before);
-  },
-);
+  } else {
+    renameSync(join(e.botsRoot, botId), join(e.botsRoot, "old"));
+    createBot(e.botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    writeFileSync(e.path, before);
+  }
+  e.clock.advance(100);
+  expect(await e.answered(saved)).toMatchObject({ ok: false, reason: "No such bot." });
+  expect(e.read()).toBe(before);
+  expect(e.attempts).toEqual([0]);
+  expect(existsSync(join(e.botsRoot, botId, "skills/tide"))).toBe(false);
+});
 
 it("#6117: reading instructions outside a save answers once even while held", async () => {
   const e = await setUp("AGENTS.md");
