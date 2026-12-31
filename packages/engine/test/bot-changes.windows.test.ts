@@ -1398,6 +1398,18 @@ it.each([
   },
 );
 
+it("#8819: what a run writes over with a tool of the bot's own is shown once, as its person's", async () => {
+  const e = await withInstructions();
+  const run = e.runs(THEOS);
+  e.write("AGENTS.md", "By the run.\n");
+  const before = lookBefore(e.record, e.botsRoot, e.otto);
+  e.write("AGENTS.md", "By its tool.\n");
+  keepChanges(e.record, e.botsRoot, before, { turnId: run.turnId });
+  run.ends();
+  expect(rowsOf(e, "instructions")).toEqual([["theo", "made"]]);
+  expect(timesTold(e)).toBe(1);
+});
+
 it("#8819: a file one run made and another took away again doesn't hold up someone's save of it", async () => {
   const e = await withInstructions();
   mkdirSync(e.file("memory"), { recursive: true });

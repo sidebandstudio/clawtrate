@@ -196,11 +196,9 @@ export function keepCutOff(record: EngineRecord, root: string): void {
   for (const botId of new Set(looks().map(({ before }) => before.botId)))
     finishLate(record, root, botId);
   const cut = looks();
-  for (const { turnId, before: first } of cut) {
-    // As kept now, since what was told of another is left out of it (`notInRuns`).
-    const before = lookRead(record.lookOf(turnId)!);
+  for (const { turnId, before } of cut) {
     const beside = cut.flatMap((other) =>
-      other.turnId !== turnId && other.before.botId === first.botId ? [other.turnId] : [],
+      other.turnId !== turnId && other.before.botId === before.botId ? [other.turnId] : [],
     );
     keepChanges(record, root, before, { turnId, beside, found: true });
     record.keepLook(turnId, null);
