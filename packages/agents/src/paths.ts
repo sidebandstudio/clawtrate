@@ -166,8 +166,8 @@ function walkTo(
     if (now === undefined || now.dev !== entry.dev || now.ino !== entry.ino) return "unsure";
   }
   if (failed !== undefined) throw failed.error;
-  if (verified === undefined) return { unchecked: reached };
-  return verified ? reached : "unsure";
+  if (reached === "unsure" || verified) return reached;
+  return verified === undefined ? { unchecked: reached } : "unsure";
 }
 
 /**

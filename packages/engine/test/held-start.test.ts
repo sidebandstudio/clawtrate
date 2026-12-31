@@ -45,7 +45,6 @@ import {
   ATTEMPT_FILE,
   backFromNewer,
   CLOSED_MS,
-  EARLIER_ANSWERS_FOUND,
   HOME_LOCK,
   markOpened,
   MAX_FAILED_STARTS,
@@ -1071,9 +1070,7 @@ describe("a disk that is full while a start changes the record", () => {
     });
     await held.close();
     free();
-    // With the note of what the start found, which it writes before it migrates.
-    const found = JSON.stringify({ key: EARLIER_ANSWERS_FOUND, value: "0" });
-    expect(rowsAt(record)).toEqual({ ...before, meta: [...before.meta!, found].sort() });
+    expect(rowsAt(record)).toEqual(before);
     const clock = manualClock();
     const again = startEngine(options(home, { clock }));
     await until(home, "settling");
