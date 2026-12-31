@@ -1296,6 +1296,10 @@ describe("a sign-in here whose page may not have opened", () => {
       expect(page.every()).toEqual([W.startAgain, W.cancel, W.copy]);
       expect(page.asksCode()).toBe(false);
     }
+    // A row that names none shows it no more than another's does.
+    const unnamed = await pressed({ link: LINK }, CLAUDE);
+    await unnamed.give(slow({ ...CLAUDE, signingInId: null }));
+    expect(unnamed.every()).not.toContain(W.openPageAgain);
     // Gone for good, whatever a later row says.
     await page.give(slow(CLAUDE));
     expect(page.every()).not.toContain(W.openPageAgain);
