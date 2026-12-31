@@ -12,8 +12,9 @@ import { isMembers } from "../access.ts";
 import { Confirm } from "../bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { useLiveFrame } from "../work/live-frame.ts";
+import { movesFrames } from "../work/KeptPages.tsx";
 import { useOnScreen } from "../work/PageFrame.tsx";
-import { AppSurface } from "./AppSurface.tsx";
+import { AppSurface, type KeepAt } from "./AppSurface.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APP_WORDS } from "./words.ts";
 
@@ -56,12 +57,15 @@ export function ChatApps({ children }: { children: ReactNode }) {
   );
 }
 
-/** A frame reports only the flag, and clears it when it goes. */
+/**
+ * A frame reports only the flag, and clears it when it goes. One that is put away with its chat
+ * loses nothing (KeptPages.tsx): only a browser that can't move a frame has something to ask.
+ */
 export function useChatFormEdit() {
   const edits = useContext(EditedForms);
   const [key] = useState(() => Symbol());
   return (edited: boolean) => {
-    if (edited) edits?.current.add(key);
+    if (edited && !movesFrames()) edits?.current.add(key);
     else edits?.current.delete(key);
   };
 }
@@ -90,7 +94,7 @@ export function useSaving(): [string | null, boolean, (work: () => Promise<unkno
  * An app a bot made, live in the chat it was made in. On an engine whose version has no apps, one
  * made before keeps its name and says so.
  */
-export function AppCard({ file }: { file: ChatFile }) {
+export function AppCard({ file, task }: { file: ChatFile; task?: string }) {
   const { app, known, off } = useClawtrateSelector(
     ({ apps, connection }) => ({
       app: apps?.find(({ id }) => id === file.app),
@@ -100,7 +104,7 @@ export function AppCard({ file }: { file: ChatFile }) {
     shallowEqual,
   );
   // Back on an engine without apps, the list from before stays until the next one comes.
-  if (app && !off) return <LiveCard app={app} />;
+  if (app && !off) return <LiveCard app={app} keep={{ task, file: file.artifactId }} />;
   if (!known && !off) return null;
   return (
     <div className="app-card" data-testid="app-card">
@@ -112,7 +116,7 @@ export function AppCard({ file }: { file: ChatFile }) {
   );
 }
 
-function LiveCard({ app }: { app: AppSummary }) {
+function LiveCard({ app, keep }: { app: AppSummary; keep: KeepAt }) {
   const bridge = useBridge();
   const openApp = useContext(OpenAppContext);
   const beside = useContext(BesideAppContext) === app.id;
@@ -130,6 +134,7 @@ function LiveCard({ app }: { app: AppSummary }) {
   // The view a preview starts with (`preview_page`), until the page says how tall it is.
   const [height, setHeight] = useState(720);
   const [note, saving, save] = useSaving();
+  const [savedHere, setSavedHere] = useState(false);
   const onEdited = useChatFormEdit();
   return (
     <div
@@ -145,27 +150,29 @@ function LiveCard({ app }: { app: AppSummary }) {
         {!beside && (
           <span className="app-card-note" role="status">
             {note ?? (app.saved && !openApp ? "In Apps" : null)}
+            {savedHere && openApp && <span className="visually-hidden">Saved to Apps</span>}
           </span>
         )}
-        {!beside && !app.saved && mayKeep && (
+        {!beside && (app.saved ? openApp : mayKeep) && (
           <button
             type="button"
             className="button"
-            data-variant="primary"
+            data-variant={app.saved ? undefined : "primary"}
             data-size="sm"
-            aria-disabled={saving || undefined}
-            onClick={() =>
-              save(() =>
-                bridge.invoke({ type: "saveApp", appId: app.id, stamp: stamp as GatewayStamp }),
-              )
-            }
+            aria-disabled={(!app.saved && saving) || undefined}
+            onClick={() => {
+              if (app.saved) return openApp?.(app.id);
+              save(async () => {
+                await bridge.invoke({
+                  type: "saveApp",
+                  appId: app.id,
+                  stamp: stamp as GatewayStamp,
+                });
+                setSavedHere(true);
+              });
+            }}
           >
-            Save to Apps
-          </button>
-        )}
-        {!beside && app.saved && openApp && (
-          <button type="button" className="button" data-size="sm" onClick={() => openApp(app.id)}>
-            Open in Apps
+            {app.saved ? "Open in Apps" : "Save to Apps"}
           </button>
         )}
       </div>
@@ -173,7 +180,13 @@ function LiveCard({ app }: { app: AppSummary }) {
       {/* Keep a mounted frame and its unfinished edits when the chat moves beside the app. */}
       <div className="app-card-page" ref={watch} hidden={beside}>
         {live ? (
-          <AppSurface app={app} height={height} onHeight={setHeight} onEdited={onEdited} />
+          <AppSurface
+            app={app}
+            keep={keep}
+            height={height}
+            onHeight={setHeight}
+            onEdited={onEdited}
+          />
         ) : (
           <div className="interactive-content" style={{ height }}>
             <span className="interactive-wait">Loading…</span>

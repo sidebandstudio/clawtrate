@@ -87,7 +87,7 @@
     - heading "Otto's memory" [level=3]
     - button "About Otto's memory"
     - paragraph:
-      - text: This is too long for Otto to read at once. It reads the first part and misses the rest.
+      - text: This is too long for Otto to read at once. The lines below show what it reads.
       - button "Preview context"
     - heading "About you" [level=4]
     - paragraph: Shared with every bot that uses your profile.
@@ -113,7 +113,7 @@
         - text: Earlier · Nov 4
         - button "Edit"
         - button "Forget"
-      - listitem: Otto reads up to here.
+      - listitem: Otto reads from here.
       - listitem:
         - paragraph: Keep the media box disk under 80% full.
         - text: Otto in

@@ -20,6 +20,10 @@ test.afterAll(async () => own?.stop());
 const QUESTION = "Which trail should I map?";
 const card = (page: Page) => page.getByTestId("question-card");
 const ownAnswer = (page: Page) => card(page).getByPlaceholder("Type your own answer");
+async function sendAnswer(page: Page) {
+  await expect(card(page).getByRole("button", { name: "Send this answer" })).toBeEnabled();
+  await ownAnswer(page).press("Enter");
+}
 const botRow = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 /** All the page keeps for its next start. */
@@ -44,6 +48,56 @@ async function newBot(page: Page) {
   await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
   return dialog;
 }
+
+test("#8470: a message and an own answer keep their first line's indent on the engine", async ({
+  page,
+}) => {
+  const bot = await seedBot(own.url, "Elm");
+  await withholdAnswerReply(page);
+  await page.goto(own.url);
+  const message = "    pick a trail\n    near the river";
+  await asks(page, "Elm", ` \n${message}  \n`);
+  expect.soft(own.turns.at(-1)?.text).toBe(message);
+  const answer = "    follow the path\n        turn left";
+  await ownAnswer(page).fill(`\n${answer}\n`);
+  await sendAnswer(page);
+  await expect(card(page)).toHaveCount(0);
+  const viewer = await openViewer(own.url);
+  try {
+    const key = await openMain(viewer, bot);
+    await expect
+      .poll(() => viewer.state().transcripts[key]?.questions[0]?.raw)
+      .toMatchObject({
+        answer: { text: answer },
+      });
+  } finally {
+    viewer.close();
+  }
+  await page.reload();
+  await openBot(page, "Elm");
+  await expect.poll(() => kept(page)).not.toContain("follow the path");
+});
+
+test("#8471: Escape on Send returns to the typed answer before it can clear or dismiss", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Cypress");
+  await page.goto(own.url);
+  await asks(page, "Cypress");
+  const field = ownAnswer(page);
+  await field.fill("The ridge");
+  const send = card(page).getByRole("button", { name: "Send this answer" });
+  await expect(send).toBeEnabled();
+  await field.press("Tab");
+  await expect(send).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("The ridge");
+  await field.press("Escape");
+  await expect(field).toHaveValue("");
+  await field.press("Escape");
+  await expect(card(page)).toHaveCount(0);
+});
 
 test("#4124: what was typed and not sent is back after a restart, only where it was typed, and nothing was sent or saved by itself", async ({
   page,
@@ -104,7 +158,7 @@ test("#4124: what was typed and not sent is back after a restart, only where it 
   await again.getByRole("button", { name: "Close" }).click();
   // The window gives the keyboard back as it goes; an Enter before that would land on the bot's row.
   await expect(botRow(page, "Alder")).toBeFocused();
-  await ownAnswer(page).press("Enter");
+  await sendAnswer(page);
   await answeredAs(page, QUESTION, "Coast path");
   await expect.poll(() => kept(page)).not.toContain("Coast path");
   await expect(page.getByRole("region", { name: "Your unsent answer" })).toHaveCount(0);
@@ -232,7 +286,7 @@ test("#7284: a send still on its way leaves Enter and Review unable to send the 
     const box = page.getByTestId("composer-input");
     await box.fill("Save this message");
     await ownAnswer(page).fill("Near the gate");
-    await ownAnswer(page).press("Enter");
+    await sendAnswer(page);
     await expect.poll(() => !!release).toBe(true);
     await other.call({
       type: "answerQuestion",
@@ -256,7 +310,7 @@ test("#7284: a send still on its way leaves Enter and Review unable to send the 
     // Moving focus by hand restores the usual Review shortcut.
     await box.focus();
     await page.keyboard.press("ControlOrMeta+j");
-    await expect(card(page).getByRole("radio").first()).toBeFocused();
+    await expect(card(page).getByRole("group").getByRole("button").first()).toBeFocused();
   } finally {
     other.close();
   }
@@ -286,7 +340,7 @@ test("#7284: Discard and a successful answer in one window spare the other windo
       await ownAnswer(second).fill("The second path");
       const unsent = (at: Page) => at.getByRole("region", { name: "Your unsent answer" });
       if (send) {
-        await ownAnswer(page).press("Enter");
+        await sendAnswer(page);
         await answeredAs(page, QUESTION, "The first path");
         await expect(unsent(page)).toHaveCount(0);
       } else {
@@ -314,16 +368,16 @@ test("#7284: Discard and a successful answer in one window spare the other windo
   }
 });
 
-test("#7284: reloading before the reply to Send never offers the recorded answer as unsent", async ({
-  page,
-}) => {
-  await seedBot(own.url, "Vervain");
+async function withholdAnswerReply(page: Page, drop = () => false) {
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     let answer: string | undefined;
     ws.onMessage((message) => {
       const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
-      if (request.command?.type === "answerQuestion") answer = request.id;
+      if (request.command?.type === "answerQuestion") {
+        if (drop()) return;
+        answer = request.id;
+      }
       server.send(message);
     });
     server.onMessage((message) => {
@@ -331,10 +385,52 @@ test("#7284: reloading before the reply to Send never offers the recorded answer
       if (response.type !== "result" || response.id !== answer) ws.send(message);
     });
   });
+}
+
+test("#7010: after a restart the box returns a lost answer once and forgets one the engine received", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Laurel");
+  let presses = 0;
+  await withholdAnswerReply(page, () => ++presses === 1);
+  await page.goto(own.url);
+  await asks(page, "Laurel");
+  const box = page.getByTestId("composer-input");
+  await box.fill("Along the ridge");
+  await box.press("Enter");
+  await expect.poll(() => presses).toBe(1);
+  await expect(box).toHaveValue("Along the ridge");
+  await expect(box).not.toBeEditable();
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "How to send: Answer" })).toBeDisabled();
+  await box.press("Enter");
+  await page.reload();
+  await openBot(page, "Laurel");
+  await expect(card(page)).toHaveAttribute("data-state", "pending");
+  await expect(box).toHaveValue("Along the ridge");
+  await expect(page.getByText("Couldn't confirm this message.", { exact: true })).toBeVisible();
+  expect(presses).toBe(1);
+  await box.press("Enter");
+  await answeredAs(page, QUESTION, "Along the ridge");
+  await expect(box).toHaveValue("");
+  await expect(box).toBeEditable();
+  await page.reload();
+  await openBot(page, "Laurel");
+  await answeredAs(page, QUESTION, "Along the ridge");
+  await expect.poll(() => kept(page)).not.toContain("Along the ridge");
+  await expect(box).toHaveValue("");
+  expect(presses).toBe(2);
+});
+
+test("#7284: reloading before the reply to Send never offers the recorded answer as unsent", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Vervain");
+  await withholdAnswerReply(page);
   await page.goto(own.url);
   await asks(page, "Vervain");
   await ownAnswer(page).fill("Along the wall");
-  await ownAnswer(page).press("Enter");
+  await sendAnswer(page);
   await answeredAs(page, QUESTION, "Along the wall");
   expect(await kept(page)).toContain("Along the wall");
   await page.reload();
@@ -425,7 +521,10 @@ test("#5890: a question that takes only its choices has no field for own words, 
   await seedBot(own.url, "Sorrel");
   await page.goto(own.url);
   await asks(page, "Sorrel", "Please pick a listed trail");
-  await expect(card(page).getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+  await expect(card(page).getByRole("group").getByRole("button")).toHaveText([
+    /Lake loop/,
+    /Ridge trail/,
+  ]);
   await expect(ownAnswer(page)).toHaveCount(0);
   const box = page.getByTestId("composer-input");
   await expect(box).toHaveAttribute("placeholder", "Pick an answer above");
@@ -435,7 +534,7 @@ test("#5890: a question that takes only its choices has no field for own words, 
   await expect(box).toHaveValue("");
   await expect(card(page)).toHaveAttribute("data-state", "pending");
   await card(page)
-    .getByRole("radio", { name: /Ridge trail/ })
+    .getByRole("button", { name: /Ridge trail/ })
     .click();
   await answeredAs(page, "Which listed trail is next?", "Ridge trail");
   await expect(page.getByText("Mapped the listed trail.").first()).toBeVisible();
@@ -451,7 +550,7 @@ test("#6447: an answer to a question marked secret shows who answered and when, 
   await page.goto(own.url);
   await asks(page, "Hazel", "Please ask for the gate key");
   await ownAnswer(page).fill("made-up-gate-key");
-  await ownAnswer(page).press("Enter");
+  await sendAnswer(page);
   const answered = async () => {
     await expect(card(page)).toHaveAttribute("data-state", "answered");
     await expect(card(page)).toContainText("You answered");

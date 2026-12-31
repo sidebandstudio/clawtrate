@@ -152,3 +152,9 @@ export function resultText(content: unknown): string {
     .filter((text): text is string => typeof text === "string")
     .join("\n");
 }
+
+/** A question's choice, with what the program says of it where it says anything. */
+export function questionChoice(id: string, label: string, about: unknown) {
+  const description = typeof about === "string" ? oneLine(about) : "";
+  return { id, label, ...(description !== "" && { description }) };
+}

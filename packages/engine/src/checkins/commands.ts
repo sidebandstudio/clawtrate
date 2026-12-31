@@ -1,6 +1,7 @@
 import { hashText } from "../bots/files.ts";
 import { canPause, helperRemovalMark } from "./helper.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamHold, teamTargetRefusal } from "./team-target.ts";
+import { verifyTeamCreate } from "./team-create.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
@@ -64,6 +65,7 @@ import {
 } from "./schedule.ts";
 import {
   BRIEF_READS,
+  isOver,
   MAX_BOT_CHECKINS,
   REMOVED_KEEP_MS,
   skippedThrough,
@@ -622,7 +624,10 @@ export function restoreBlocked(
   state: StateView,
   checkIn: CheckIn,
 ): { full: boolean; brief: CheckIn | undefined } {
-  const full = checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
+  const full =
+    checkIn.madeBy === "bot" &&
+    !isOver(state, checkIn) &&
+    state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
   // A brief that named its chat isn't put back beside one made for that chat since.
   const chat = checkIn.purpose === "brief" && checkIn.target === "one-task" ? checkIn.taskId : null;
   const there = chat === null ? undefined : state.briefOfTask(chat);
@@ -679,6 +684,11 @@ export function createCheckIn(
   if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
+  const team = command.kind === "checkin.team.create";
+  if (team) {
+    const refusal = verifyTeamCreate(state, command, fields);
+    if (refusal) return { refused: refusal };
+  }
   const brief = briefFields(payload);
   if (typeof brief === "string") return { refused: brief };
   const sourceId = text(payload, "source") ?? null;
@@ -712,9 +722,11 @@ export function createCheckIn(
   }
   // Never import one the person removed.
   if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
-  // A brief routine whose runs stay in one task may name that task: the person's own chat.
+  // The dedicated command has already verified the root. Ordinary creates keep their own rules.
   let chat: string | null = null;
-  if ("taskId" in payload) {
+  if (team) {
+    chat = payload.taskId as string;
+  } else if ("taskId" in payload) {
     const isBrief = brief.purpose === "brief";
     const named = chatOf(state, payload, botId, isBrief, fields.target!, sourceId !== null);
     if (typeof named !== "string") return named;
@@ -853,6 +865,10 @@ function runNow(
 
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
+  "checkin.team.create"(state, command, newId) {
+    return createCheckIn(state, command, newId, "person");
+  },
+
   "checkin.create"(state, command, newId) {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     // The import commits under the engine's own ids, which no client may send.
@@ -1245,9 +1261,14 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // A `once` fires at its own time and no other.
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
-    const slot = slotToFire(schedule, due, command.at, (after) =>
-      state.nextCheckInRun(checkIn, after),
-    );
+    // Use the time we can send for the record, limits and next run. A file check begun
+    // within the grace period keeps that run if there is no current one to send.
+    const slotAt = (at: number) =>
+      slotToFire(schedule, due, at, (after) => state.nextCheckInRun(checkIn, after));
+    const { scanAt } = command.payload;
+    const slot =
+      slotAt(command.at) ??
+      (isTime(scanAt) && scanAt >= due && scanAt < command.at ? slotAt(scanAt) : null);
     // Decide the slot once, before anything can create a replacement chat, end a question
     // or add a line there. No turn or task was started by this attempt. What an earlier run left
     // waiting ends with it, so nothing of it starts once the team is kept or put back.
@@ -1295,7 +1316,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const week = routinePastWeek(state, checkIn, command.at, newId);
     const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
-    const plan = planOut(state, checkIn, command.at);
+    // A one-time routine has no next time: its run fails out loud, where a skip could go unseen.
+    const plan = schedule.kind === "once" ? undefined : planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
     const asleep = command.payload.asleep === true;
@@ -1303,6 +1325,18 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       ...([state, checkIn, slot, due, newId, command.at, tooSoon] as const),
       ...([away, pastLimit, out, ends, asleep, lost] as const),
     );
+  },
+
+  /**
+   * In a copied record (`copied.ts`): the run that came due at `slot` before its bots worked here is
+   * missed, whatever its schedule, as the engine it was copied from may have run it.
+   */
+  "checkin.passed"(state, command, newId) {
+    const checkIn = checkInOf(state, command);
+    const slot = command.payload.slot;
+    if (checkIn === undefined || !checkIn.enabled || typeof slot !== "number") return NOTHING;
+    if (checkIn.nextRunAt !== slot) return NOTHING;
+    return run(state, checkIn, null, slot, newId, command.at);
   },
 
   /**

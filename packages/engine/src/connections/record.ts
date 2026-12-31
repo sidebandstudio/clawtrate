@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { folderHeld } from "../bots/folder-held.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import type { Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import type {
@@ -52,14 +53,15 @@ export function connectionHash(kind: string, payload: Payload): string | null {
     .digest("hex");
 }
 
-// Only simple mailbox addresses. In particular, never accept a URL or its user information.
+// Only simple mailbox addresses, with the apostrophe of an O'Brien: Google Workspace allows one.
+// In particular, never accept a URL or its user information.
 export function mailbox(address: unknown): address is string {
   if (typeof address !== "string" || address.length > 254) return false;
   const [local, domain, extra] = address.split("@");
   return (
     !!local &&
     local.length <= 64 &&
-    /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*$/i.test(local) &&
+    /^[a-z0-9_'+-]+(?:\.[a-z0-9_'+-]+)*$/i.test(local) &&
     extra === undefined &&
     !!domain &&
     domain.includes(".") &&
@@ -76,7 +78,7 @@ export const connectedAccounts = (scopes: readonly string[], deviceId: string | 
  * engine's computer by its name, `machine`, or by what it is when its name isn't known.
  */
 export const mailNotYours = (address: string, machine: string | undefined) =>
-  `Only Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
+  `Clawtrate on ${machine?.trim() || "this bot's computer"}, where ${address} was connected, can send this email.`;
 
 /** An engine-issued reference for one person, independent of their role and devices. */
 export class ConnectionPerson {
@@ -118,6 +120,7 @@ export type GrantUse =
   | "ask"
   | "off"
   | "stale"
+  | "held"
   | "unconfirmed"
   | "disconnected"
   | "missing-scope";
@@ -205,6 +208,13 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
       ...(row.stale === 1 && { stale: true as const }),
     });
   }
+  // As `grantUse` answers `held`.
+  for (const account of accounts.values()) {
+    const held = [...new Set(account.grants.map(({ botId }) => botId))].filter(
+      (botId) => folderHeld(db, botId) !== undefined,
+    );
+    if (held.length > 0) account.heldBots = held;
+  }
   return [...accounts.values()];
 }
 
@@ -251,6 +261,8 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     if (!scopes.includes(required[capability])) return "missing-scope";
     if (!grant) return "off";
     if (grant.current !== 1) return "stale";
+    // Kept, and no use, while the bot's folder can't be told to be its own.
+    if (folderHeld(db, botId) !== undefined) return "held";
     return grant.mode === "allow" ? "allow" : "ask";
   },
   grantSince: (connectionId, botId, capability) => {
@@ -450,6 +462,12 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
           : [];
       },
     );
+    // Google can keep the account connected for reading but take away sending.
+    // Close its waiting cards together with the grants that lose their scope.
+    if (id !== undefined && status === "connected" && !scopes.includes(required.send)) {
+      for (const request of state.waitingMail(id))
+        closed.push(mailChanged(request, request.action!.mail!, "refused", at));
+    }
     return {
       events: [
         {

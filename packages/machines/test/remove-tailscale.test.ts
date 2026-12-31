@@ -1,11 +1,21 @@
 // Removing a box while Tailscale may still hold the engine's address (#5139). The box is a home of
 // the test's own: a real engine runs there with a stand-in for Tailscale's command line, the
-// package's scripts run in it with `sh`, and its program is a link-free folder whose
+// package's scripts run in it with `sh`, and its program is a scratch folder whose
 // `clawtrate-engine` runs the engine's own `bin.ts`. Only `service uninstall` is played: it would
 // reach this computer's own service manager, so here it ends the engine as the service's stop
 // does. Nothing here runs `ssh` or reaches this computer's own Tailscale.
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +34,7 @@ import { remove, tailscaleOffCommandFor, tailscaleOffCommands } from "../src/rem
 import { TUNNEL_RECORD, TUNNEL_RECORD_LIMIT } from "../src/scripts.ts";
 import type { Answer, Transport } from "../src/transport.ts";
 import { answer, fakeTransport } from "./fake.ts";
-import { REMOVE, STATUS, TUNNEL_OFF, UNINSTALL } from "./fixtures.ts";
+import { ENGINE_ID, REMOVE, STATUS, TUNNEL_OFF, UNINSTALL } from "./fixtures.ts";
 
 const BIN = fileURLToPath(new URL("../../engine/src/bin.ts", import.meta.url));
 const NAME = "box.tailnet.example";
@@ -144,12 +154,16 @@ async function box(options: { engine?: boolean } = {}) {
       control: { platform: process.platform },
       tunnel: tailscale.starter,
     });
-  let engine = options.engine === false ? null : await start();
+  let engine: Awaited<ReturnType<typeof start>> | null = await start();
+  const engineId = engine.engineId;
   onTestFinished(async () => {
     await engine?.close();
   });
   const bin = join(engineHome, "program", "current", "bin");
   mkdirSync(bin, { recursive: true });
+  const lib = join(engineHome, "program", "current", "lib");
+  mkdirSync(lib);
+  symlinkSync(process.execPath, join(lib, "node"));
   const program = join(bin, "clawtrate-engine");
   writeFileSync(program, `#!/bin/sh\nexec '${process.execPath}' '${BIN}' "$@"\n`);
   chmodSync(program, 0o755);
@@ -159,6 +173,7 @@ async function box(options: { engine?: boolean } = {}) {
     await engine?.close();
     engine = null;
   };
+  if (options.engine === false) await stopEngine();
   played.set(UNINSTALL, async () => {
     await stopEngine();
     return answer({ stdout: `${JSON.stringify({ installed: false })}\n` });
@@ -166,9 +181,10 @@ async function box(options: { engine?: boolean } = {}) {
   const transport: Transport = {
     ...fakeTransport({}),
     async run(_name, command) {
-      ran.push(command);
+      const step = command.replace(engineId, ENGINE_ID);
+      ran.push(step);
       const real = () => runIn(home, command);
-      const play = played.get(command);
+      const play = played.get(step);
       if (play === undefined) return real();
       return typeof play === "function" ? play(real) : answer(play);
     },
@@ -178,11 +194,13 @@ async function box(options: { engine?: boolean } = {}) {
   return {
     home,
     engineHome,
+    engineId,
     tailscale,
     clock,
     played,
     ran,
     transport,
+    remove: () => remove(transport, "box", { engineId, running: true }),
     control,
     stopEngine,
     port: () => engine!.port,
@@ -204,6 +222,44 @@ async function lateAdd(on: Box) {
   return `http://127.0.0.1:${on.port()}`;
 }
 
+describe("the record left by service uninstall", () => {
+  // Save the database and its last committed transaction separately, as after a crash.
+  // The main file alone always gives the wrong answer.
+  function leaveWal(on: Box, same: boolean) {
+    const file = join(on.engineHome, "record.sqlite");
+    const db = new DatabaseSync(file);
+    const set = db.prepare("UPDATE meta SET value = ? WHERE key = 'engine_id'");
+    set.run(same ? ENGINE_ID : on.engineId);
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const main = readFileSync(file);
+    set.run(same ? on.engineId : ENGINE_ID);
+    const wal = readFileSync(file + "-wal");
+    db.close();
+    expect(wal.length).toBeGreaterThan(0);
+    writeFileSync(file, main);
+    writeFileSync(file + "-wal", wal);
+  }
+
+  it.each(["same", "other", "missing", "clean"] as const)(
+    "#7862: the last check after service uninstall uses the committed id (%s)",
+    async (record) => {
+      const on = await box();
+      on.played.set(UNINSTALL, async () => {
+        await on.stopEngine();
+        if (record === "missing") rmSync(join(on.engineHome, "record.sqlite"));
+        if (record === "same" || record === "other") leaveWal(on, record === "same");
+        return answer({ stdout: '{"installed":false}\n' });
+      });
+      const removed = record === "same" || record === "clean";
+      expect(await on.remove()).toMatchObject(
+        removed ? { state: "removed" } : { state: "remove-failed", at: "program" },
+      );
+      expect(on.programThere()).toBe(!removed);
+      expect(on.ran).toEqual([TUNNEL_OFF, UNINSTALL, STATUS, REMOVE]);
+    },
+  );
+});
+
 describe("removing a box whose engine added an address on Tailscale", () => {
   it("#5139: an add Tailscale finishes after tunnel off is said, with the command that removes it", async () => {
     const on = await box();
@@ -214,7 +270,7 @@ describe("removing a box whose engine added an address on Tailscale", () => {
       on.tailscale.serve(443, target);
       return answer({ stdout: `${JSON.stringify({ installed: false })}\n` });
     });
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({ state: "removed", tailscaleOffCommands: [OFF_443] });
     expect(on.programThere()).toBe(false);
     // The address is there, leading to a port where nothing runs.
@@ -226,7 +282,7 @@ describe("removing a box whose engine added an address on Tailscale", () => {
     const on = await box();
     const target = await addedNow(on);
     on.tailscale.state.backend = "Stopped";
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({ state: "removed", tailscaleOffCommands: [OFF_443] });
     expect(on.programThere()).toBe(false);
     expect(on.tailscale.at(443)).toBe(target);
@@ -236,13 +292,22 @@ describe("removing a box whose engine added an address on Tailscale", () => {
   it.each([
     ["times out", { code: null, timedOut: true }],
     ["is cut", { code: null, cut: true }],
+  ] as const)("#7862: removal stops if the first checked SSH call %s", async (_how, played) => {
+    const on = await box();
+    on.played.set(TUNNEL_OFF, played);
+    expect(await on.remove()).toEqual({ state: "remove-failed", at: "no-answer" });
+    expect(on.ran).toEqual([TUNNEL_OFF]);
+    expect(on.programThere()).toBe(true);
+  });
+
+  it.each([
     ["can't be read", { code: 0, stdout: "\u0000\u0007 garbled" }],
     ["fails", { code: 1, stderr: "failed" }],
   ] as const)("#5139: an entry is said when tunnel off %s", async (_how, played) => {
     const on = await box();
     await addedNow(on);
     on.played.set(TUNNEL_OFF, played);
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({ state: "removed", tailscaleOffCommands: [OFF_443] });
     expect(on.programThere()).toBe(false);
     expect(on.ran).toEqual([TUNNEL_OFF, UNINSTALL, STATUS, REMOVE]);
@@ -252,7 +317,7 @@ describe("removing a box whose engine added an address on Tailscale", () => {
     const on = await box();
     const target = await addedNow(on);
     await on.stopEngine();
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({ state: "removed", tailscaleOffCommands: [OFF_443] });
     expect(on.programThere()).toBe(false);
     expect(on.tailscale.at(443)).toBe(target);
@@ -262,23 +327,20 @@ describe("removing a box whose engine added an address on Tailscale", () => {
     const on = await box();
     const target = await lateAdd(on);
     on.played.set(REMOVE, { code: null, cut: true });
-    expect(await remove(on.transport, "box")).toEqual({ state: "remove-failed", at: "no-answer" });
+    expect(await on.remove()).toEqual({ state: "remove-failed", at: "no-answer" });
     on.tailscale.serve(443, target);
     on.played.delete(REMOVE);
-    const again = await remove(on.transport, "box");
+    const again = await on.remove();
     expect(again).toMatchObject({ state: "removed", tailscaleOffCommands: [OFF_443] });
     expect(on.programThere()).toBe(false);
-    // And once more, with no program left: the record is the engine's home's, which stays.
-    expect(await remove(on.transport, "box")).toMatchObject({
-      state: "removed",
-      tailscaleOffCommands: [OFF_443],
-    });
+    // Without the program there is no way to confirm the installation on another call.
+    expect(await on.remove()).toEqual({ state: "installation-unverified" });
   });
 
   it("#5139: an entry tunnel off removed is not said, and nothing else is changed", async () => {
     const on = await box();
     await addedNow(on);
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({ state: "removed" });
     expect(result).not.toHaveProperty("tailscaleOffCommands");
     expect(on.tailscale.at(443)).toBeUndefined();
@@ -291,7 +353,7 @@ describe("removing a box whose engine added an address on Tailscale", () => {
     // Another program serves the engine's port at 443; the engine added nothing.
     on.tailscale.serve(443, theirs);
     on.tailscale.serve(8443, "http://127.0.0.1:8080");
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({ state: "removed" });
     expect(result).not.toHaveProperty("tailscaleOffCommands");
     expect(on.tailscale.changes()).toEqual([]);
@@ -312,7 +374,7 @@ describe("removing a box whose engine added an address on Tailscale", () => {
       },
       { httpsPort: 443, target: "http://127.0.0.1:4791", confirmed: true, writtenAt: 1 },
     ]);
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({
       state: "removed",
       tailscaleOffCommands: ["tailscale serve --https=8443 --set-path=/ off", OFF_443],
@@ -323,7 +385,7 @@ describe("removing a box whose engine added an address on Tailscale", () => {
   it("#5139: an engine from before the tunnel, with no tunnel off and no record, is removed", async () => {
     const on = await box({ engine: false });
     on.played.set(TUNNEL_OFF, { code: 2, stderr: "Unknown command: tunnel" });
-    const result = await remove(on.transport, "box");
+    const result = await on.remove();
     expect(result).toMatchObject({ state: "removed" });
     expect(result).not.toHaveProperty("tailscaleOffCommands");
     expect(on.programThere()).toBe(false);

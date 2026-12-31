@@ -5,6 +5,7 @@
 import {
   HostReplyLost,
   type ClawtrateBridge,
+  type ClawtrateState,
   type EngineImport,
   type ImportHome,
   type ImportResult,
@@ -13,6 +14,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
+import { isHeld, openedHere, type OpenChat } from "../src/gone-chat.ts";
 import { BringNotice } from "../src/import/BringBotsOver.tsx";
 import {
   addedChats,
@@ -679,6 +681,42 @@ describe("a bringing over bound to its engine and its run", () => {
     }
   });
 
+  it("#2594: after progress never arrived, the matching end wakes one exact read even after retries ran out", async () => {
+    vi.useFakeTimers();
+    try {
+      let lastEndedImportId: string | undefined;
+      const reads: string[] = [];
+      const bridge = {
+        getState: () => ({ ...connectedTo(1), lastEndedImportId }),
+        invoke(step: Step) {
+          if (step.type === "importStart") return Promise.resolve({ importId: "import-1" });
+          if (step.type !== "importResult") throw new Error(step.type);
+          reads.push(step.importId!);
+          return Promise.resolve(result(step.importId!, lastEndedImportId ? "stopped" : "running"));
+        },
+      } as unknown as ClawtrateBridge;
+      let hold!: ReturnType<typeof useBringOver>;
+      harness.run(() => {
+        hold = useBringOver(bridge, undefined);
+      });
+      hold.start("home", "openclaw", [BOT]);
+      await vi.advanceTimersByTimeAsync((RECHECK_LIMIT + 1) * RECHECK_MS);
+      const before = reads.length;
+      lastEndedImportId = "another-import";
+      harness.redraw();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toHaveLength(before);
+      lastEndedImportId = "import-1";
+      harness.redraw();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads.slice(before)).toEqual(["import-1"]);
+      expect(hold.run?.result).toMatchObject({ id: "import-1", status: "stopped" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads a run the shell doesn't show again only so many times", async () => {
     vi.useFakeTimers();
     try {
@@ -771,6 +809,8 @@ describe("where a bringing over is shown, and what it says it did", () => {
       listed: null as string[] | null,
       /** The connection the bot list was read on, when not the one live now. */
       listedAt: undefined as number | undefined,
+      /** The chats its list holds, by bot. */
+      chats: {} as Record<string, string[]>,
       /** Whether this connection may manage the engine. */
       canManage: true,
     };
@@ -786,7 +826,9 @@ describe("where a bringing over is shown, and what it says it did", () => {
       };
       return {
         connection: now,
-        tasksByBot: {},
+        tasksByBot: Object.fromEntries(
+          Object.entries(on.chats).map(([bot, keys]) => [bot, keys.map((key) => ({ key }))]),
+        ),
         bots: (on.listed ?? []).map((id) => ({ id })),
         discovery: {
           botsRead:
@@ -830,6 +872,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     return {
       on,
       calls,
+      state,
       move,
       get hold() {
         return hold;
@@ -1087,6 +1130,38 @@ describe("where a bringing over is shown, and what it says it did", () => {
     });
     expect(await run.hold.undo()).toEqual({ kept: 2, changed: 1 });
     expect(sent).toEqual([[BOT.source], [SCOUT.source], [SCOUT.source]]);
+  });
+
+  it("#7829: Undo takes only the chats it brought to a bot already here, never another one that is open", async () => {
+    openedHere("machine-1", ["pebble", "brought", "own"]);
+    const answer = held<object>();
+    const run = bridged((step) => {
+      if (step.type === "importResult")
+        return Promise.resolve({
+          ...doneAs("import-1"),
+          bots: [{ ...doneAs("import-1").bots[0]!, added: 1, addedKeys: ["brought"] }],
+        });
+      return step.type === "importUndo" ? answer.promise : undefined;
+    });
+    run.on.listed = ["pebble"];
+    run.on.chats = { pebble: ["brought", "own"] };
+    run.hold.start("home", "openclaw", [{ ...BOT, before: true }]);
+    await settle();
+    const undone = run.hold.undo();
+    // Another device settles the bot's own chat, and the brought one goes, before the answer comes.
+    run.on.chats = { pebble: [] };
+    const stays = (key: string) => {
+      const open = {
+        ...{ gatewayId: "machine-1", bot: { id: "pebble" }, task: { key } },
+        ...{ listed: true, on: 1, read: true },
+      } as OpenChat;
+      return isHeld(open, run.state() as unknown as ClawtrateState);
+    };
+    expect(stays("brought")).toBe(false);
+    expect(stays("own")).toBe(true);
+    answer.give({ removed: 1, notRemoved: 0 });
+    expect(await undone).toEqual({ kept: 0, changed: 0 });
+    openedHere("machine-1", ["brought"]);
   });
 
   it.each([
@@ -1540,7 +1615,12 @@ describe("where a bringing over is shown, and what it says it did", () => {
 
     it("reads it once on the way back to its machine, never on the connection it went on, and offers Prevent only there", async () => {
       const { run, steps } = recovering({
-        [`importStarted ${REF}`]: [new Error("Not connected to the engine."), read("no-receipt")],
+        [`importStarted ${REF}`]: [
+          new Error(
+            "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+          ),
+          read("no-receipt"),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();
@@ -1575,7 +1655,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
     it("keeps it from starting later at once on a press, one settle and a read after, and says so with Try again", async () => {
       const { run, steps } = recovering({
         [`importStarted ${REF}`]: [read("no-receipt"), read("settled")],
-        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+        [`importSettle ${REF}`]: [
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       await settle();
@@ -1604,7 +1688,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
     it("after a settle whose answer is lost and still no start, stays unknown, with Prevent again and no Try again", async () => {
       const { run } = recovering({
         [`importStarted ${REF}`]: [read("no-receipt"), read("no-receipt")],
-        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+        [`importSettle ${REF}`]: [
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();

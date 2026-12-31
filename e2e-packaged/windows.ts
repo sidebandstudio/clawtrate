@@ -208,6 +208,87 @@ export function askToClose(pid: number): string | null {
   }
 }
 
+/** The longest the read of a process's questions may take, as `OVERLAY_READ_MS` has it. */
+const QUESTION_READ_MS = 20_000;
+
+/**
+ * Whether the process has a question up, and its words and buttons, for the failure of a quit that
+ * never came. Reads only, and never throws. The caller still holds the process, so its PID is its
+ * own. Electron's message box is a task dialog, a window of class #32770 that UI Automation puts
+ * under the window that owns it.
+ */
+export function openQuestion(pid: number): string {
+  try {
+    return saidQuestion(
+      powershell(
+        `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$ae = [Windows.Automation.AutomationElement]
+$scope = [Windows.Automation.TreeScope]
+$own = New-Object Windows.Automation.PropertyCondition($ae::ProcessIdProperty, ${Number(pid)})
+$boxes = foreach ($window in $ae::RootElement.FindAll($scope::Children, $own)) {
+  $window
+  $window.FindAll($scope::Children, $own)
+}
+$found = foreach ($box in $boxes) {
+  if ($box.Current.ClassName -ne '#32770') { continue }
+  $said = foreach ($each in $box.FindAll($scope::Descendants, $own)) {
+    $now = $each.Current
+    $button = $now.AutomationId -match '^Command(Button|Link)_'
+    if (-not $button -and $now.AutomationId -notin 'MainInstruction', 'ContentText' -and
+      $now.ControlType -ne [Windows.Automation.ControlType]::Text) { continue }
+    $name = $now.Name -replace '\\s+', ' '
+    if ($button) { "[$name]" } else { $name }
+  }
+  '${FOUND}' + ($said -join ' ')
+}
+if ($found) { $found | Select-Object -Unique } else { '${ABSENT}' }`,
+        {},
+        QUESTION_READ_MS,
+        "ignore",
+      ),
+    );
+  } catch (error) {
+    return saidQuestion(undefined, readFailure(error));
+  }
+}
+
+/** What `openQuestion` says of its read's output, or of the read's failure. */
+function saidQuestion(out: string | undefined, failure = "unexpected output"): string {
+  const lines = (out ?? "").split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 1 && lines[0] === ABSENT) return "no question was up";
+  if (lines.length === 0 || !lines.every((line) => line.startsWith(FOUND)))
+    return `whether a question was up couldn't be read: ${failure}`;
+  const said = lines.map((line) => line.slice(FOUND.length).trim() || "one with no words");
+  return `a question was up: ${said.join("; ")}`;
+}
+
+/** Hold the process open while checking its identity, so Windows cannot reuse its PID. */
+export function closeTestWindow(pid: number, exe: string, userData: string): boolean {
+  try {
+    const sent = powershell(
+      String.raw`
+$ErrorActionPreference = 'Stop'
+$app = Get-Process -Id ${Number(pid)}
+try {
+  $null = $app.Handle
+  $row = Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"
+  if ($row.ExecutablePath -ne $env:TEST_EXE -or $row.CommandLine -match '\s--type=' -or
+      !$row.CommandLine.Contains($env:TEST_DATA_ARG) -or $app.HasExited) { return }
+  $app.CloseMainWindow()
+} finally { $app.Dispose() }`,
+      { TEST_EXE: exe, TEST_DATA_ARG: `"--user-data-dir=${userData}"` },
+      5_000,
+      "ignore",
+    );
+    return sent.trim() === "True";
+  } catch {
+    return false;
+  }
+}
+
 /** Ends a process and its children by PID, for cleanup after a failure only. */
 export function forceEnd(pid: number): void {
   try {

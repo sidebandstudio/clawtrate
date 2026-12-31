@@ -70,6 +70,16 @@ describe("the connection to the engine", () => {
     expect(thirds.map((item) => item.id)).toEqual([messageId]);
   });
 
+  it("#7312: asks for the minutes before a run's time limit only for an app that shows them, as the iPhone doesn't", async () => {
+    const { address } = await engine([]);
+    for (const showsLimit of [true, false]) {
+      const me = await peer(address, showsLimit ? { showsLimit } : {});
+      await connected(me.client);
+      const said = me.sockets[0]!.sent.find((frame) => frame.kind === "connection.understands");
+      expect(said?.payload).toMatchObject({ limitIn: showsLimit });
+    }
+  });
+
   it("F-287: an approval answered while disconnected stays pending after reconnect", async () => {
     const { address } = await engine([
       [

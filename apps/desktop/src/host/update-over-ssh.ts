@@ -133,8 +133,8 @@ export function updateOverSsh(options: {
   /** Updated another way since: how this one ended is no longer so. A finished one is said once. */
   const past = () => {
     const version = running();
-    const finished = state.phase === "updated" && !state.atNextStart;
-    return version !== null && version !== from && !finished;
+    const expected = state.phase === "updated" && !state.atNextStart ? state.to : from;
+    return version !== null && version !== expected;
   };
   const end = (next: EngineUpdateState) => {
     stop();

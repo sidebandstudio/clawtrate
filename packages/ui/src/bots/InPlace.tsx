@@ -8,6 +8,7 @@ import {
   LabelChangedError,
   MAX_BOT_LABEL_CHARS,
   MAX_BOT_NAME_CHARS,
+  NEEDS_A_NAME,
   type Bot,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
@@ -42,9 +43,7 @@ export const submitsOn = (event: {
 
 /** What was typed in a field that closed before it could save, and the value it was typed over. */
 export type KeptText = { text: string; over: string };
-
-/** What an emptied field that can't be empty says, instead of sending (a name). */
-export const NEEDS_A_NAME = "A bot needs a name.";
+const openEditors = new WeakMap<KeptText, () => boolean>();
 
 /** What the hero's "i" says on a connection that can't change a bot (bots.md section 2). */
 export const heroAdminWords = (bot: string) =>
@@ -56,6 +55,7 @@ export function InPlaceField({
   maxLength,
   allowEmpty = false,
   emptyWords,
+  tooLong,
   placeholder,
   multiline = false,
   className,
@@ -69,11 +69,14 @@ export function InPlaceField({
   value: string;
   /** The field's accessible name. */
   label: string;
-  maxLength: number;
+  /** Absent where `tooLong` says so instead: a paste is never cut unseen. */
+  maxLength?: number;
   /** An emptied field saves too (a label taken away); otherwise it leaves the value as it was. */
   allowEmpty?: boolean;
   /** Said under an emptied field that can't be empty, which then stays open; absent, it closes. */
   emptyWords?: string;
+  /** Why the text is longer than is kept, or null: said while it is, and nothing is sent. */
+  tooLong?: (text: string) => string | null;
   placeholder?: string;
   /** A text box that wraps, with a Save under it: New bot's job field, for a job. */
   multiline?: boolean;
@@ -85,26 +88,42 @@ export function InPlaceField({
   keptAs?: string | null;
   /** Throws to keep the field open with the error's words under it. */
   onSave: (text: string) => Promise<void>;
-  /** `saved` is false when nothing was sent. */
-  onDone: (saved: boolean) => void;
+  /** A reopened field's save finished on its earlier row, so this one needs to read it. */
+  onDone: (saved: boolean, from?: "reopened") => void;
 }) {
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const [text, setText] = useState(() => (keptAs && keptSheet<KeptText>(keptAs)?.text) || value);
-  const over = useKeptSheet(
-    keptAs,
-    plain(text) === plain(value) ? null : ({ text, over: value } satisfies KeptText),
-  );
+  const draft: KeptText | null = plain(text) === plain(value) ? null : { text, over: value };
+  const over = useKeptSheet(keptAs, draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Whether the error refuses the text, as against a label changed elsewhere: only a refusal is red.
   const [refused, setRefused] = useState(false);
   const settled = useRef(false);
   const errorId = useId();
+  const long = plain(text) === "" ? null : (tooLong?.(text) ?? null);
+  const said = error ?? long;
 
   useEffect(() => {
     ref.current?.focus();
     ref.current?.select();
   }, []);
+
+  // A save can finish after the field was reopened with the same draft. Only a mounted
+  // copy can close its editor. Never keep the editor alive with the draft after it leaves.
+  useEffect(() => {
+    if (!keptAs || !draft) return;
+    openEditors.set(draft, () => {
+      if (settled.current || !ref.current) return false;
+      settled.current = true;
+      over();
+      onDone(true, "reopened");
+      return true;
+    });
+    return () => {
+      openEditors.delete(draft);
+    };
+  });
 
   const commit = async () => {
     if (busy || settled.current || !saves) return;
@@ -114,6 +133,7 @@ export function InPlaceField({
       ref.current?.focus();
       return;
     }
+    if (long !== null) return ref.current?.focus();
     const next = fieldSends(text, value, allowEmpty);
     if (next === null) {
       settled.current = true;
@@ -125,10 +145,12 @@ export function InPlaceField({
     setError(null);
     try {
       await onSave(next);
+      if (settled.current || !ref.current) {
+        const copy = keptAs && keptSheet<KeptText>(keptAs);
+        if (copy && copy.text === text && copy.over === value && !openEditors.get(copy)?.()) over();
+        return;
+      }
       over();
-      // Left by Escape, or given way to another field, while the save was out: whatever is open
-      // now, and its text, isn't this save's to end.
-      if (settled.current || !ref.current) return;
       settled.current = true;
       onDone(true);
     } catch (failure) {
@@ -144,9 +166,9 @@ export function InPlaceField({
     maxLength,
     placeholder,
     "aria-label": label,
-    "aria-invalid": error ? true : undefined,
-    "data-refused": error && refused ? "" : undefined,
-    "aria-describedby": error ? errorId : undefined,
+    "aria-invalid": said ? true : undefined,
+    "data-refused": said && (refused || !error) ? "" : undefined,
+    "aria-describedby": said ? errorId : undefined,
     "aria-busy": busy || undefined,
     readOnly: busy,
     spellCheck: false,
@@ -173,7 +195,7 @@ export function InPlaceField({
       event.stopPropagation();
     },
     onBlur: () => {
-      if (!error) void commit();
+      if (!said) void commit();
     },
   };
 
@@ -205,9 +227,9 @@ export function InPlaceField({
           Saving…
         </p>
       )}
-      {error && (
+      {said && (
         <p className="in-place-error" id={errorId} role="alert">
-          {error}
+          {said}
         </p>
       )}
     </div>

@@ -34,11 +34,11 @@
     - switch "Juniper"
     - text: Marlow editing
     - switch "Marlow"
-    - text: Otto From its next run
+    - text: Otto Used from the next run that starts on its own.
     - switch "Otto" [checked]
     - text: Pip planning
     - switch "Pip"
-    - text: Quartermaster of the Family Calendar and Errands From its next run
+    - text: Quartermaster of the Family Calendar and Errands Used from the next run that starts on its own.
     - switch "Quartermaster of the Family Calendar and Errands" [checked]
     - paragraph: They follow one text. A change here reaches all of them.
   - group "What it says":
@@ -52,7 +52,7 @@
       - text: Reads the tide table of a harbor
     - text: Instructions
     - textbox "Instructions": Ask which harbor, then which day.
-    - paragraph: Saving puts your text in its place. Otto and Quartermaster of the Family Calendar and Errands follow this from their next run.
+    - paragraph: Saving puts your text in its place. Otto and Quartermaster of the Family Calendar and Errands each follow this from the next run that starts on its own.
     - button "Cancel"
     - button "Save"
   - status

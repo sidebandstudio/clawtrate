@@ -26,7 +26,7 @@ import { createBot, linkBotSkills, readBotFile, removeBot, restoreBot } from "..
 import { learnedSkills, readSkills } from "../src/bots/learned.ts";
 import { NO_REMOVED_SKILL, skillBackTaken } from "../src/bots/skill-edits.ts";
 import * as skills from "../src/bots/skills.ts";
-import { botCallers } from "../src/bots/work.ts";
+import { botCallers, botEffectHandlers, botReaders } from "../src/bots/work.ts";
 import { createTurnRunner, Live, startEngine } from "../src/index.ts";
 import {
   LIBRARY_COPY_CHANGING,
@@ -302,7 +302,7 @@ function setUp() {
   db.close();
   mkdirSync(join(home, "bots"));
   for (const id of ["bot-1", "bot-2"]) {
-    createBot(join(home, "bots"), { id, name: id, agent: "codex" });
+    createBot(join(home, "bots"), { id, name: id, agent: "codex", at: 0 });
   }
   const at = open(home);
   at.put("skills/tide/SKILL.md", main("One."), 0o644, "bot-1");
@@ -322,6 +322,18 @@ function setUp() {
     off: () => valueOf(at.call("library.switch", { skillId: tide.id, botId: "bot-2", on: false })),
     on1: () => at.on(tide.id),
   };
+}
+
+/** The bot `botId` duplicated as Duplicate does, ready under the name's id. */
+async function duplicate({ record, home }: ReturnType<typeof setUp>, botId: string) {
+  const worker = record.startWorker({ handlers: botEffectHandlers(record, join(home, "bots")) });
+  record.commit({
+    ...{ id: "dup", kind: "bot.duplicate", payload: { botId, name: "Copy" }, at: 1000 },
+    from: { allowed: "owner", owner: true },
+  });
+  await worker.drain();
+  expect(record.view((state) => state.bot("copy")?.status)).toBe("ready");
+  return "copy";
 }
 
 const copy = (text: string, name = "tide") => ({
@@ -401,6 +413,66 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     expect(await both()).toEqual([copy("Three."), copy("Three.")]);
     valueOf(call("library.delete", { skillId: tide.id }));
     expect(await both()).toEqual([{}, {}]);
+  });
+
+  it("#8904: a duplicated bot shares what its source shares: an edit reaches it, and off for it leaves its source's", async () => {
+    const at = setUp();
+    await at.run();
+    const id = await duplicate(at, "bot-2");
+    expect(at.on1()).toContain(id);
+    expect(at.skills(id)).toEqual(copy("One."));
+    at.edit("Two.");
+    for (const botId of ["bot-2", id]) await at.run(botId);
+    expect([at.skills("bot-2"), at.skills(id)]).toEqual([copy("Two."), copy("Two.")]);
+    valueOf(at.call("library.switch", { skillId: at.tide.id, botId: id, on: false }));
+    for (const botId of ["bot-2", id]) await at.run(botId);
+    expect([at.skills("bot-2"), at.skills(id)]).toEqual([copy("Two."), {}]);
+  });
+
+  it("#8904: a duplicated bot gets a shared skill its source waits for, and loses one that is off for it", async () => {
+    const waits = setUp();
+    const early = await duplicate(waits, "bot-2");
+    await waits.run(early);
+    expect(waits.skills(early)).toEqual(copy("One."));
+
+    const leaves = setUp();
+    await leaves.run();
+    leaves.off();
+    const late = await duplicate(leaves, "bot-2");
+    await leaves.run(late);
+    expect(leaves.skills(late)).toEqual({});
+    expect(leaves.archived(late)).toEqual({});
+  });
+
+  it("#8904: the skill's history says who duplicated the bot it is on for", async () => {
+    const at = setUp();
+    const id = await duplicate(at, "bot-2");
+    const read = at.library.readers["library.history"]!({ skillId: at.tide.id }) as Answer;
+    const { entries } = valueOf<{ entries: { botId?: string }[] }>(read);
+    expect(entries.find((each) => each.botId === id)).toMatchObject({
+      ...{ change: "on", owner: true, allowed: "owner" },
+    });
+  });
+
+  it("#8903: a shared skill that is off for a bot isn't one it has, though its next run has yet to remove it", async () => {
+    const at = setUp();
+    at.db.prepare("UPDATE bots SET agent = 'claude' WHERE id = 'bot-2'").run();
+    await at.run();
+    const { "bot.commands": read } = botReaders({
+      ...{ record: at.record, botsRoot: join(at.home, "bots") },
+    });
+    const names = () => {
+      const answer = (read as (payload: object) => Answer)({ botId: "bot-2" });
+      return valueOf<{ commands: { name: string }[] }>(answer).commands.map(({ name }) => name);
+    };
+    expect(names()).toEqual(["tide"]);
+    const told: (string | null)[] = [];
+    onTestFinished(at.record.onFilesChanged((botId) => told.push(botId)));
+    at.off();
+    expect(names()).toEqual([]);
+    expect(at.skills()).toEqual(copy("One."));
+    // An app that has read the menu reads it again.
+    expect(told).toEqual(["bot-2"]);
   });
 
   type At = ReturnType<typeof setUp>;
@@ -768,7 +840,9 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     const time = vi.spyOn(performance, "now").mockImplementation(() => now);
     onTestFinished(() => time.mockRestore());
     onTestFinished(() => (disk.before = undefined));
-    disk.before = () => void (now = LIBRARY_PLACE_MAX_MS + 1);
+    disk.before = (what) => {
+      if (what !== "openSync") now = LIBRARY_PLACE_MAX_MS + 1;
+    };
     await run();
     disk.before = undefined;
     expect(Object.keys(skills())).toEqual(["moon/SKILL.md"]);
@@ -3258,6 +3332,21 @@ describe("a bot's own skill of a shared one's name", () => {
       expect(Object.keys(at.skills()), own).toContain("boat/SKILL.md");
       expect(at.mine(), own).toBe(MINE);
     }
+  });
+
+  it("#8904: a bot duplicated before its own skill gave way as agreed gets the shared one too, its own in its archive", async () => {
+    const at = await withOwn();
+    at.give();
+    const id = await duplicate(at, "bot-2");
+    for (const botId of ["bot-2", id]) await at.run(botId);
+    for (const botId of ["bot-2", id]) {
+      expect(at.skills(botId), botId).toEqual(copy("One."));
+      expect(Object.values(at.archived(botId)), botId).toEqual([MINE]);
+    }
+    // Off, the copy has its own back, as its source would.
+    valueOf(at.call("library.switch", { skillId: at.tide.id, botId: id, on: false }));
+    await at.run(id);
+    expect(at.skills(id)).toEqual({ "tide/SKILL.md": MINE });
   });
 
   it("#4321: only a skill of the name a person agreed to gives way: after a rename the bot's other one stays", async () => {

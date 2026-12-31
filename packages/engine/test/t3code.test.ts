@@ -967,7 +967,7 @@ describe("#49: a bot's tools for T3 Code", () => {
     expect(await e.rows()).toEqual([]);
   });
 
-  it("#49: T3 Code's own refusal is passed on without paths, and the copy in the app that answers what the engine can't read says to turn the command on", async () => {
+  it("#49: T3 Code's errors omit paths and an unreadable reply from the app says so", async () => {
     const LIST = "List the site's threads";
     const list = tool("list", "list_t3_threads", { project: PROJECT });
     const e = await engineWith({ [LIST]: [list] }, { t3: { running: false } });
@@ -1016,7 +1016,11 @@ describe("#49: a bot's tools for T3 Code", () => {
       t3: { running: false },
       told: T3_WORDS.said("No running T3 Code server uses …. Start T3 Code, then retry."),
     },
-    { now: "isn't installed", gone: true, told: T3_WORDS.notFound("Studio") },
+    {
+      now: "isn't installed",
+      gone: true,
+      told: T3_WORDS.notFound("Studio") + "\nEnd your reply with [Get T3 Code](https://t3.codes/)",
+    },
     { now: "doesn't answer in time", t3: { hang: true, ms: 300 }, told: T3_WORDS.noAnswer },
     { now: "answers with no JSON", t3: { garbage: true }, told: T3_WORDS.turnOnCommand("Studio") },
     ...["Unknown command.", `Found no project '${T3_NO_PROJECT}'.`, noProject("project-9")].map(

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { stmt } from "./statements.ts";
 
 /** The migration that made the shared skills' tables (`library/rows.ts`). */
 export const LIBRARY_MIGRATION = 93;
@@ -77,6 +78,8 @@ export const APPS_MIGRATION = 129;
 /** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
 export const ROUTINE_FILES_MIGRATION = 131;
 export const ROUTINE_SKIP_MIGRATION = 132;
+/** The migration that goes with `earlier-answers.ts`. Its number is given here alone. */
+export const EARLIER_ANSWERS_MIGRATION = 135;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2724,6 +2727,43 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
           ALTER TABLE check_ins ADD COLUMN skip_through INTEGER;
           ALTER TABLE check_ins ADD COLUMN moved_through INTEGER;`,
   },
+  {
+    version: 133,
+    sql: `
+      CREATE TABLE widgets (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL,
+        design_json TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        as_of INTEGER NOT NULL,
+        made_at INTEGER NOT NULL,
+        changed_at INTEGER NOT NULL
+      );
+      CREATE INDEX widgets_by_bot ON widgets (bot_id);
+      ALTER TABLE devices ADD COLUMN shows_widgets INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 134,
+    sql: `
+      ALTER TABLE widgets ADD COLUMN app_json TEXT;
+      CREATE INDEX app_records_by_collection ON app_records (app_id, collection, created_at, id);
+    `,
+  },
+  {
+    version: EARLIER_ANSWERS_MIGRATION,
+    // Changes nothing by itself. `earlier-answers.ts` runs before a record is copied and migrated, so
+    // this gives every record one migration to do.
+    sql: "-- earlier-answers",
+  },
+  {
+    version: 136,
+    // Which file a report saw when its check had no answer (`TaskChange.unchecked`); null once a
+    // check found that file there, and for every change from before.
+    sql: "ALTER TABLE task_changes ADD COLUMN unchecked TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -2791,7 +2831,7 @@ export function transaction<T>(
 }
 
 export function readMeta(db: DatabaseSync, key: string): string | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+  const row = stmt(db, "SELECT value FROM meta WHERE key = ?").get(key);
   return row === undefined ? undefined : String(row.value);
 }
 
