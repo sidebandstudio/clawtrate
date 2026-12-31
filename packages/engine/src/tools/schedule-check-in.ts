@@ -3,8 +3,10 @@ import type { CheckIn } from "../checkins/state.ts";
 import {
   BOT_MIN_EVERY_MS,
   MISSED_GRACE_MS,
+  clockParts,
   nextRun,
   parseSchedule,
+  timeOnDays,
   type Schedule,
 } from "../checkins/schedule.ts";
 import type { Payload, StateView } from "../types.ts";
@@ -131,9 +133,33 @@ function toldAgain(checkIn: CheckIn | undefined, id: string): ToolResult {
   return { text: scheduled(id, nextRun(schedule, createdAt), schedule), existed: true };
 }
 
+/** Enough to show that a cron expression meant as once a month also runs on other days. */
+const RUNS_TOLD = 6;
+
+/**
+ * The next runs from `first` of a cron schedule that isn't one time on days of the week, each with
+ * its weekday: read back, one that says something else than was meant is seen. Empty for any other.
+ */
+function runsAhead(schedule: Schedule, first: number): string {
+  if (schedule.kind !== "cron" || timeOnDays(schedule.expression) !== undefined) return "";
+  const { timeZone } = schedule;
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long" });
+  const runs: string[] = [];
+  for (let at: number | null = first; at !== null && runs.length < RUNS_TOLD;) {
+    const { year, month, day, hour, minute } = clockParts(at, timeZone);
+    runs.push(`${weekday.format(at)} ${year}-${month}-${day} ${hour}:${minute}`);
+    at = nextRun(schedule, at);
+  }
+  return (
+    ` It runs ${runs.join(", ")} and so on. If that isn't what was asked for, remove it and ` +
+    "schedule it again."
+  );
+}
+
 /** The first run as the routine tools give it. */
 const scheduled = (id: string, first: number | null, schedule: Schedule): string =>
-  `Scheduled the check-in ${id}. Its first run is at ${scheduledTime(Number(first), schedule)}.`;
+  `Scheduled the check-in ${id}. Its first run is at ${scheduledTime(Number(first), schedule)}.` +
+  runsAhead(schedule, Number(first));
 
 /** The check-ins the turn `earlier` made with this tool for exactly `ask`, oldest first. */
 const madeFor =
@@ -171,11 +197,19 @@ export const scheduleCheckIn = defineTool({
       .number()
       .int()
       .optional()
-      .describe("Every so often: the minutes between runs."),
+      .describe(
+        "Every so often: the minutes between runs. For a time of day give cron, which keeps to it " +
+          "when the clocks change.",
+      ),
     cron: z
       .string()
       .optional()
-      .describe("On a cron expression of five fields, such as 0 8 * * 1-5 for weekdays at 08:00."),
+      .describe(
+        "On a cron expression of five fields, such as 0 8 * * 1-5 for weekdays at 08:00, " +
+          "0 8 * * 1#1,1#3 for the first and third Monday of a month or 0 8 * * 5#L for its last " +
+          "Friday. With both a day of the month and a weekday, it runs on either. None runs every " +
+          "other week.",
+      ),
     time_zone: z
       .string()
       .optional()

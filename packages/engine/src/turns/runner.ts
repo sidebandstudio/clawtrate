@@ -62,10 +62,10 @@ import {
   guardMark,
   broughtLaterNote,
   lateAnswerNote,
+  ownZone,
   ROUTINE_REPLY_NOTE,
   routineRunNote,
   SPOKEN_NOTE,
-  usableTimeZone,
   type Situation,
   type Told,
 } from "../situation.ts";
@@ -105,6 +105,7 @@ import { refusedAccess } from "../tools/google.ts";
 import { hidesPaths } from "../tools/key-review.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
+import { MISSED_GRACE_MS } from "../checkins/schedule.ts";
 import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
@@ -1586,10 +1587,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const elapsed = () => clock.elapsed?.() ?? clock.now();
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
-  /** The zone a handoff's times are told in, the situation's: checked once. */
-  const timeZone = usableTimeZone(
-    clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
+  /** The zone a handoff's times are told in, the situation's. */
+  const zone = () => ownZone(clock.timeZone);
   /**
    * Each session being opened, until it is open (or, after a close began or its task was deleted,
    * closed again).
@@ -3716,7 +3715,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       : taskHistory(record, {
           taskId: task.id,
           before: messageId,
-          timeZone,
+          timeZone: zone(),
           readTask: granted !== undefined,
           elsewhere,
           asks: opensAsking(bot) === true,
@@ -4214,7 +4213,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         id: turn.id,
         botId: task.botId,
         taskId: task.id,
-        timeZone,
+        timeZone: zone(),
         now: clock.now(),
       });
       const { instructions } = limited;
@@ -4563,7 +4562,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? taskHistory(record, {
               taskId: task.id,
               before: message.id,
-              timeZone,
+              timeZone: zone(),
               readTask: held.revoke !== undefined,
               elsewhere,
               asks,
@@ -4576,13 +4575,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const chatNote = late.find((each) => each.chatGiven !== undefined);
       const chatText =
         chatNote &&
-        record.view((state) => chatNoteText(state, chatNote.id, { timeZone, elsewhere, asks }));
+        record.view((state) =>
+          chatNoteText(state, chatNote.id, { timeZone: zone(), elsewhere, asks }),
+        );
       // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
       // the note: never that bot's conversation.
       const brief = briefHandoff(record, {
         taskId: task.id,
         message,
-        timeZone,
+        timeZone: zone(),
         readTask: held.revoke !== undefined,
         machine: held.machine,
         withChat: chatText !== undefined,
@@ -4596,7 +4597,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? undefined
           : lateRepliesHandoff(record, {
               replies: cameBack,
-              timeZone,
+              timeZone: zone(),
               readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
             });
       // And told, as its input goes, what the record holds now of what was frozen: never more.
@@ -4626,6 +4627,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         checkInId === null
           ? undefined
           : record.view((state) => accountsLeftOut(state, checkInId, task.id));
+      const sent =
+        checkInId === null ? undefined : record.view((state) => state.lastSentRun(checkInId));
+      const due = sent?.firedAt === message.createdAt ? sent.slot : undefined;
+      const now = clock.now();
       const context = [
         owing ? history : undefined,
         assignment,
@@ -4638,7 +4643,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         later && !isNew ? broughtLaterNote(task.id) : undefined,
         checkInId === null
           ? undefined
-          : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),
+          : routineRunNote(
+              briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine",
+              due !== undefined && now - due > MISSED_GRACE_MS
+                ? { due, now, timeZone: zone() }
+                : undefined,
+            ),
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
         lateNote(message, turn.id),
@@ -4779,7 +4789,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const lateNote = ({ answers }: Message, turnId: string): string | undefined => {
     if (!answers || answers.turnId === turnId) return undefined;
     const question = record.view((state) => state.request(answers.turnId, answers.requestId));
-    return question && lateAnswerNote(question.createdAt, clock.now(), timeZone);
+    return question && lateAnswerNote(question.createdAt, clock.now(), zone());
   };
 
   /** The running turn the effect names, if this process is running it. */

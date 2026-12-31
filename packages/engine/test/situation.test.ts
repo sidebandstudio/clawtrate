@@ -713,10 +713,10 @@ function codexRefusing(refused: number) {
 async function engineWith(
   turns: number,
   setup: Pick<ReturnType<typeof refusing>, "agent" | "adapter" | "given"> = scripted(turns),
-  timeZone = TOKYO,
+  timeZone: string | null = TOKYO,
 ) {
   const { agent, adapter, given } = setup;
-  const clock = { ...manualClock(), timeZone };
+  const clock = { ...manualClock(), ...(timeZone !== null && { timeZone }) };
   // 23:30 on Monday 7 December 2026 in Tokyo.
   clock.advance(Date.UTC(2026, 11, 7, 14, 30));
   const home = join(tempDir("engine-situation-"), "home");
@@ -1114,5 +1114,22 @@ describe("a bot through the engine", () => {
       '"Morning", started by the check-in "Morning".',
     );
     expect(e.agent.started[0]?.text).toBe("Plan the day.");
+  });
+
+  it("#8842: a bot is told the time where the computer is now, once it moved to another time zone", async () => {
+    vi.stubEnv("TZ", TOKYO);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const e = await engineWith(2, undefined, null);
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Trip" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "Hi");
+    vi.stubEnv("TZ", "America/New_York");
+    await e.send(taskId, "Landed");
+    expect(e.given.map(({ context }) => inside(context)[0])).toEqual([
+      expect.stringContaining("The time is 23:30 in Asia/Tokyo"),
+      expect.stringContaining("The time is 09:30 in America/New_York"),
+    ]);
   });
 });
