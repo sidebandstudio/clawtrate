@@ -539,7 +539,7 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
   }
   if (command === "sender" && args.length === 2) {
     requireSender(args[0]!, readFileSync(args[1]!));
-    console.log(`The app's own engine sends its notifications to ${PUSH_SENDER_URL}.`);
+    console.log(`The app's engine falls back to ${PUSH_SENDER_URL} for its notifications.`);
     return 0;
   }
   if (command === "installer" && args.length === 3) {
