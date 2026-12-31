@@ -2125,8 +2125,10 @@ describe("a start that can't read a file it decides by", () => {
     const free = noRoomToMigrate();
     const start = (now: number) => () => heldAt(home, { version: "2.0.0", now });
     const copies = () => readdirSync(home).filter((name) => COPY.test(name));
-    for (const now of [5, 6]) expect(start(now)).toThrow(NO_SPACE_LINE);
+    expect(start(5)).toThrow(NO_SPACE_LINE);
     const first = readAttempt(home)!.copy;
+    expect(start(6)).toThrow(NO_SPACE_LINE);
+    expect(readAttempt(home)!.copy).toBe(first);
     expect(copies()).toEqual([first]);
     // The version before runs in between, and the person writes on.
     const db = new DatabaseSync(record);
