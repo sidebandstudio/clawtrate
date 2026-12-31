@@ -80,8 +80,6 @@ export const PREVIEW_PAGE = 50;
 export const CHAT_BATCH_MESSAGES = 200;
 /** ...or this many bytes of text. */
 export const CHAT_BATCH_BYTES = 1024 * 1024;
-/** One run's steps are kept on one page, up to this many times either. */
-const LONGEST_PAGE = 5;
 /** A skill folder larger than this, all its files together, is left behind. */
 export { SKILL_MAX_BYTES };
 /** A tool call's result is cut to this many characters. */
@@ -231,7 +229,7 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   return model === "" ? undefined : model;
 };
 
-/** A chat as it is named to the person: by its title, else by the key it is kept under. */
+/** A chat is named by its title, else by the key it is kept under. */
 const chatName = (chat: OpenClawChat): string => chat.title?.trim() || chat.key;
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
@@ -676,10 +674,10 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
   return held;
 }
 
-/** Thrown when a chat's page isn't kept because a step's id is already in its turn. */
-class StepIdTaken extends Error {}
-
-/** Whether a write was refused for that alone. Any other error isn't known to be the chat's. */
+/**
+ * Whether a chat's page was refused because a step's id is already in its turn: the primary key of
+ * the steps, which only a page writes here. Any other error isn't known to be of that chat alone.
+ */
 const isStepIdTaken = (error: unknown): boolean =>
   error instanceof Error &&
   (error as { errcode?: unknown }).errcode === 1555 && // SQLite's code for a primary key
@@ -1115,22 +1113,12 @@ export function importEffectHandlers(options: {
         let page: ChatEntry[] = [];
         let first = "";
         let bytes = 0;
-        const sizeOf = (entries: readonly ChatEntry[]) =>
-          entries.reduce((total, entry) => total + ("text" in entry ? entry.text.length : 0), 0);
-        /** Where the page's last message is, and its place in the chat. */
-        let last = { at: 0, source: "" };
-        /**
-         * Writes the page, or its first `count`; `ends`, for the last page of a chat read to its
-         * end, its line.
-         */
-        const flush = (ends?: Payload, count = page.length) => {
+        /** Writes the page; `ends`, for the last page of a chat read to its end, its line. */
+        const flush = (ends?: Payload) => {
           folder.confirm();
-          const entries = page.slice(0, count);
-          const key = hash(`${source}\n${first}`);
-          page = page.slice(count);
-          bytes = sizeOf(page);
-          first = last.source;
-          last = { at: 0, source: "" };
+          const entries = page;
+          page = [];
+          bytes = 0;
           // A page the task already has is not written again.
           const { placed, end } = record.view((state) => newEntries(state, taskId, entries, carry));
           if (placed.length === 0) {
@@ -1138,17 +1126,12 @@ export function importEffectHandlers(options: {
             if (ends !== undefined) commit("import.line", `line:${taskId}`, { taskId, ...ends });
             return;
           }
-          let written: CommitResult;
-          try {
-            written = commit("import.messages", key, {
-              taskId,
-              entries,
-              carry,
-              ...(ends === undefined ? {} : { line: ends }),
-            });
-          } catch (error) {
-            throw isStepIdTaken(error) ? new StepIdTaken() : error;
-          }
+          const written = commit("import.messages", hash(`${source}\n${first}`), {
+            taskId,
+            entries,
+            carry,
+            ...(ends === undefined ? {} : { line: ends }),
+          });
           wrote();
           const payload = written.events[0]?.payload ?? {};
           carry = (payload.carry as Carry | undefined) ?? end;
@@ -1159,8 +1142,6 @@ export function importEffectHandlers(options: {
           report();
           checkStop();
         };
-        const isFull = (times: number) =>
-          page.length >= times * CHAT_BATCH_MESSAGES || bytes >= times * CHAT_BATCH_BYTES;
         // A chat whose read fails part way is cut short: what was read is kept, and no closing line
         // is written. The next import finds the same task by the chat's source, reads the chat
         // again from its start, and `newEntries` leaves out each message the task already has.
@@ -1175,11 +1156,6 @@ export function importEffectHandlers(options: {
             break;
           }
           if (next.done) {
-            // Its last full page is a commit like the others: the engine can close before the line.
-            if (isFull(1)) {
-              flush();
-              continue;
-            }
             // A rewritten file can end the read early with the exact count already recorded.
             whole = !chat.skipped.some((entry) => entry.interrupted);
             break;
@@ -1189,11 +1165,6 @@ export function importEffectHandlers(options: {
           );
           if (entries.length === 0) continue;
           const entry = entries[0];
-          const isMessage = entry?.type === "message";
-          // A full page ends before a message, so each message's steps stay with it. Steps alone at
-          // a page's start aren't known again by the import after the next, which adds them twice.
-          const upTo = isMessage || (last.at === 0 && isFull(LONGEST_PAGE)) ? page.length : last.at;
-          if (isFull(1) && upTo > 0) flush(undefined, upTo);
           if (older.size && entry?.type === "message") {
             const { role, text, at } = entry;
             const session = next.value.source.session ?? "";
@@ -1208,9 +1179,12 @@ export function importEffectHandlers(options: {
             }
           }
           if (page.length === 0) first = messageSource(next.value);
-          if (isMessage) last = { at: page.length, source: messageSource(next.value) };
           page.push(...entries);
-          bytes += sizeOf(entries);
+          bytes += entries.reduce(
+            (total, entry) => total + ("text" in entry ? entry.text.length : 0),
+            0,
+          );
+          if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
         }
         // A chat read to its end closes with a line.
         flush(whole ? { importId, product } : undefined);
@@ -1302,26 +1276,19 @@ export function importEffectHandlers(options: {
           const there = await settled(botId);
           if (!isStillHere(there)) return gone(`bot${upper(there?.status ?? "removed")}`);
           const main = isMain(chat);
-          const { came } = result;
-          const { chats: before, messages, workItems } = came;
           const from = chatSource(source, chat);
-          const read = chat.messages();
+          const messages = chat.messages();
           try {
-            await copyChat(chat, read, from, botId, result, product, main, folder);
+            await copyChat(chat, messages, from, botId, result, product, main, folder);
           } catch (error) {
-            if (!(error instanceof StepIdTaken)) throw error;
-            // It is named, and the others go on. The next import tries it again.
+            if (!isStepIdTaken(error)) throw error;
+            // It is counted and the others go on. The next import tries it again.
             leave(result, "chatsFailed", chatName(chat));
-            // One that nothing came of isn't counted as brought over.
-            if (came.messages === messages && came.workItems === workItems) {
-              delete came.chats;
-              add(came, "chats", before ?? 0);
-            }
             // Kept now: a restart right after has nothing else to know it by.
             report(true);
           } finally {
             // Its file is closed before the next chat's is opened. An error of that hides none.
-            await read.return(undefined).catch(() => {});
+            await messages.return(undefined).catch(() => {});
           }
           progress.chats.done += 1;
           report();

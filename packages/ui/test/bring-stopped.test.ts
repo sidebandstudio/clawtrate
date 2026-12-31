@@ -350,6 +350,25 @@ describe("Finish that can't bring the rest", () => {
     expect(sheet.calls).toEqual(["clear", "look again"]);
   });
 
+  it("#6391: after a run that failed, Check again ticks a bot with a chat that couldn't be saved too", async () => {
+    const bots = [landed(CORAL, { left: { chatsFailed: 1 } }), landed(DAHLIA), under(FERN)];
+    const sheet = await open(
+      ended(bots, { bots: [CORAL, DAHLIA, FERN], result: { id: "i2", status: "failed", bots } }),
+      found([CORAL, DAHLIA, FERN]),
+    );
+    await sheet.press("Check again");
+    const none = { files: 0, skills: 0, chats: 0, schedules: 0 };
+    const here = { before: true, new: none };
+    await sheet.draw(
+      found([
+        { ...CORAL, ...here, botId: "coral-1", unfinished: true },
+        { ...DAHLIA, ...here, botId: "dahlia-1" },
+        { ...FERN, ...here, botId: "fern-1", unfinished: true },
+      ]),
+    );
+    expect(sheet.ticked()).toEqual([true, false, true]);
+  });
+
   it("#6444: a bot its source no longer has keeps its row, whether it was here already or not", async () => {
     const begun = { ...DAHLIA, before: true, botId: "dahlia-1" };
     const results = [landed(CORAL)];

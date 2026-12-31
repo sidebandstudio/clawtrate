@@ -417,7 +417,7 @@ function recoveryOf(run: BringRun): Recovery {
   }
   const finished = new Set<string>();
   for (const bot of run.result?.bots ?? []) {
-    if (bot.botId !== null && !bot.unfinished) finished.add(bot.source);
+    if (bot.botId !== null && !bot.unfinished && !bot.left.chatsFailed) finished.add(bot.source);
   }
   return { engine: run.on, choices, finished };
 }

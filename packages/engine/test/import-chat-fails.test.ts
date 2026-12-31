@@ -8,16 +8,14 @@ import type * as Import from "@clawtrate/import";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { HERMES_TABLES } from "../../import/test/hermes/hermes-tables.ts";
-import { makeHome, treeHash, write } from "../../import/test/make-home.ts";
+import { makeHome, message, treeHash, write } from "../../import/test/make-home.ts";
 import {
   botEffectHandlers,
-  CHAT_BATCH_BYTES,
   CHAT_BATCH_MESSAGES,
   checkBots,
   checkImports,
   importEffectHandlers,
   importReaders,
-  RESULT_MAX_CHARS,
   type ImportFrom,
   type ImportRow,
 } from "../src/index.ts";
@@ -212,20 +210,18 @@ describe("a chat that can't be saved", () => {
     expect(treeHash(root)).toEqual(home);
   });
 
-  // The first run's steps alone are more than a page, and its answer starts the next.
-  const many = Array.from({ length: CHAT_BATCH_MESSAGES - 50 }, (_, n) => `first-${n}`);
-  const more = Array.from({ length: CHAT_BATCH_MESSAGES / 4 + 10 }, (_, n) => n);
-  const lines = [
-    asks("Count them."),
-    ...many.flatMap(step),
-    says("Counted."),
-    ...more.flatMap((n) => [asks(`Ask ${n}`), ...step(`then-${n}`), says(`Told ${n}`)]),
-  ];
+  // Four entries a question, so each page ends with a question's answer.
+  const perPage = CHAT_BATCH_MESSAGES / 4;
+  const lines = Array.from({ length: perPage * 2 + 20 }, (_, n) => [
+    asks(`Ask ${n}`),
+    ...step(`step-${n}`),
+    says(`Told ${n}`),
+  ]).flat();
 
   it.each([
-    ["first", "first-0", 0],
-    ["middle", "then-0", 1],
-    ["last", `then-${more.length - 1}`, 2],
+    ["first", "step-0", 0],
+    ["middle", `step-${perPage}`, 1],
+    ["last", `step-${perPage * 2 + 19}`, 2],
   ])(
     "#6391: one that fails in its %s commit is closed before the next, and finished by the next import with nothing twice",
     async (_, title, written) => {
@@ -245,8 +241,6 @@ describe("a chat that can't be saved", () => {
       expect(commits).toBe(written);
       expect(first.status).toBe("done");
       expect(first.bots.map((bot) => bot.left)).toEqual([{ chatsFailed: 1 }, {}]);
-      // Not counted as brought over when nothing of it was.
-      expect(first.bots.map((bot) => bot.came.chats)).toEqual([written === 0 ? 1 : 2, 1]);
       expect(reads).toEqual(
         ["Garden", "Kitchen", "Cellar"].flatMap((name) => [`open ${name}`, `close ${name}`]),
       );
@@ -263,49 +257,60 @@ describe("a chat that can't be saved", () => {
     },
   );
 
-  // A page once ended inside such an answer, and its last steps came again with each import.
-  const pairs = (name: string, count: number) =>
-    Array.from({ length: count }, (_, n) => `${name}-${n}`);
-  it.each([
-    [
-      "after many messages",
-      [
-        asks("Start."),
-        asks("Go on."),
-        ...pairs("early", 198).flatMap(step),
-        ...pairs("Ask", 198).map(asks),
-        ...pairs("long", 402).flatMap(step),
-      ],
-    ],
-    [
-      "after much text",
-      [
-        asks("a".repeat(0.95 * CHAT_BATCH_BYTES)),
-        asks("b".repeat(3.5 * CHAT_BATCH_BYTES)),
-        ...pairs("long", 450).flatMap((name): Line[] => [
-          ["assistant", "", name, name],
-          ["tool", "c".repeat(RESULT_MAX_CHARS), name, name],
-        ]),
-      ],
-    ],
-  ])(
-    "#6391: one that fails after an answer of hundreds of steps %s gets none of them twice",
-    async (_, before) => {
-      const { root, add } = hermesHome();
-      const lines = [...before, says("Done."), asks("One more."), ...step("last")];
-      add("root", "Garden", lines);
-      const e = engine(root);
-      e.refuse("last");
-      expect((await e.bring()).bots[0]!.left).toEqual({ chatsFailed: 1 });
-      e.allow();
-      expect((await e.bring()).bots[0]!.left).toEqual({});
-      // Whether each is there once is all that is said of texts this long.
-      const isWhole = () => e.chat("Garden").join("\n") === allOf(lines).join("\n");
-      expect(isWhole()).toBe(true);
-      expect((await e.bring()).bots[0]!.came).toEqual({});
-      expect(isWhole()).toBe(true);
-    },
-  );
+  it("#6391: a result without its call at a page's end, then a call with its id, comes over as before", async () => {
+    const { root, add } = hermesHome();
+    const names = Array.from({ length: CHAT_BATCH_MESSAGES / 2 - 1 }, (_, n) => `step-${n}`);
+    const before = [asks("Look around."), ...names.flatMap(step)];
+    // The page's last entry is the result; the call starts the next page.
+    const late: Line = ["tool", "Roses", "late", "late"];
+    expect([...before, late]).toHaveLength(CHAT_BATCH_MESSAGES);
+    add("root", "Garden", [...before, late, ["assistant", "", "late", "late"], says("All seen.")]);
+    add("root", "Kitchen", [asks("Cook."), says("Done.")]);
+    const e = engine(root);
+    for (const messages of [4, undefined]) {
+      const { status, bots } = await e.bring();
+      expect(status).toBe("done");
+      expect(bots[0]!.left).toEqual({});
+      expect(bots[0]!.came.messages).toBe(messages);
+      expect(e.chat("Garden")).toEqual(allOf([...before, late, says("All seen.")]));
+      expect(e.chat("Kitchen")).toEqual(["Cook.", "Done."]);
+    }
+  });
+
+  it("#6391: a message written twice in a file, on two pages, comes over once with what follows it", async () => {
+    const { root, dir } = makeHome();
+    const sessions = join(dir, "agents/main/sessions");
+    const index = {
+      "agent:main:garden": { sessionId: "f-1", label: "Garden" },
+      "agent:main:kitchen": { sessionId: "f-2", label: "Kitchen" },
+    };
+    write(join(sessions, "sessions.json"), JSON.stringify(index));
+    const file = (id: string, events: object[]) =>
+      write(
+        join(sessions, `${id}.jsonl`),
+        [{ type: "session", version: 3, id }, ...events]
+          .map((event) => `${JSON.stringify(event)}\n`)
+          .join(""),
+      );
+    const words = Array.from({ length: CHAT_BATCH_MESSAGES - 1 }, (_, n) => `Question ${n}`);
+    const asked = words.map((text, n) => message(`q${n}`, "user", text));
+    file("f-1", [
+      ...asked,
+      message("c1", "assistant", [{ type: "toolCall", id: "x", name: "look", arguments: {} }]),
+      message("r1", "toolResult", "Roses", { toolCallId: "x", toolName: "look" }),
+      asked.at(-1)!,
+      message("a1", "assistant", "All seen."),
+    ]);
+    file("f-2", [message("k1", "user", "Cook."), message("k2", "assistant", "Done.")]);
+    const e = engine(root, { OPENCLAW_STATE_DIR: dir });
+    for (const _ of ["first", "again"]) {
+      const { status, bots } = await e.bring();
+      expect(status).toBe("done");
+      expect(bots[0]!.left.chatsFailed).toBeUndefined();
+      expect(e.chat("Garden")).toEqual([...words, "All seen.", "look: Roses"]);
+      expect(e.chat("Kitchen")).toEqual(["Cook.", "Done."]);
+    }
+  });
 
   it("#6391: a restart right after one failed still offers its bot again, and says why", async () => {
     const { root, add } = hermesHome();
