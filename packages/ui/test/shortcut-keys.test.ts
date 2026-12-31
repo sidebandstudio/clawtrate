@@ -60,7 +60,7 @@ const zoomTitles = () =>
   [
     ...renderToStaticMarkup(
       createElement(ZoomGroup, {
-        zoom: { zoom: "fit", onZoom: () => {}, onScale: () => {}, slot: null },
+        zoom: { zoom: "fit", onZoom: () => {} },
         scale: 1,
       }),
     ).matchAll(/title="([^"]*)"/g),

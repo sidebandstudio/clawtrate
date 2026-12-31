@@ -8,7 +8,14 @@ import { expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-const MAC_KEY = /[⌘⌥⇧⌃↵⏎⌫⌦]|\b(Command|Option|Cmd)-|\bpress Return\b/i;
+/** Where the helper names them. */
+const HELPER = "packages/ui/src/shortcut-keys.ts";
+
+/**
+ * A Mac key as a person reads one: its sign, "press Return", or a modifier joined to the key it is
+ * held with, as in "Command-C". A class name such as `command-line` or `option-1` is neither.
+ */
+const MAC_KEY = /[⌘⌥⇧⌃↵⏎⌫⌦]|\b(Command|Option|Cmd)[-+][A-Z0-9[\],./\\]|\b[Pp]ress Return\b/;
 
 /** What may write one itself. */
 const ALLOWED: Record<string, RegExp> = {
@@ -55,7 +62,8 @@ const sources = ["packages/ui/src", "apps/desktop/src"].flatMap((dir) =>
       relative(root, join(root, dir, name))
         .split(sep)
         .join("/"),
-    ),
+    )
+    .filter((path) => path !== HELPER),
 );
 
 it("#5948: the interface writes no Mac key outside the helper that names it for the computer in use", () => {
@@ -80,4 +88,26 @@ it("#5948: a Mac key is found in a title, a template, text and a choice by syste
     "a.tsx:4 (⌘[)",
     "a.tsx:5 ⌥T",
   ]);
+});
+
+it.each([
+  "The details are selected: press Command-C to copy them.",
+  "Press Option-Enter to send it later.",
+  "Cmd+K opens Search.",
+  "Click here and press Return to use your name.",
+  "Press Return to use your name.",
+  "Search (⌘K)",
+])("#5948: %j names a Mac key", (words) => {
+  expect(macKeys("a.ts", `const a = ${JSON.stringify(words)};`)).toEqual([`a.ts:1 ${words}`]);
+});
+
+it.each([
+  ...["command-word", "command-line", "button option-key", "option-sub", "option-", "option-1"],
+  "Command-line tools",
+  "Command exited with code 1",
+  "Return to static preview",
+  "Press Enter to send",
+  "Ctrl+Shift+Enter",
+])("#5948: %j names no Mac key", (words) => {
+  expect(macKeys("a.ts", `const a = ${JSON.stringify(words)};`)).toEqual([]);
 });
