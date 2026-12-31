@@ -5,6 +5,7 @@
 // nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
 // as HTML.
 
+import type { SavedPlace } from "@clawtrate/core";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
@@ -17,6 +18,7 @@ import { useExactCopy } from "./exact-copy.ts";
 import type { Line } from "./highlight.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import type { ReplyPage } from "../reply-markup.ts";
+import { Saved } from "../SavedPlace.tsx";
 import { ReplyPageView } from "./ReplyPage.tsx";
 import { downloadBytes } from "./download.ts";
 
@@ -270,6 +272,8 @@ export function ReplyCodeBlock({
   const [say, said] = useSay();
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
+  /** Where Save source put it, once it has. */
+  const [saved, setSaved] = useState<{ words: string; place: SavedPlace } | null>(null);
 
   // What a search (`newerMention`) and Find read of the message is all of it.
   useLayoutEffect(() => {
@@ -337,7 +341,13 @@ export function ReplyCodeBlock({
               onClick={() =>
                 void downloadBytes(bridge, "visual." + page.kind, new TextEncoder().encode(source))
                   .then((outcome) => {
-                    if (outcome) say(outcome.announcement);
+                    if (!outcome) return;
+                    say(outcome.announcement);
+                    setSaved(
+                      outcome.ok && outcome.place
+                        ? { words: outcome.announcement, place: outcome.place }
+                        : null,
+                    );
                   })
                   .catch(() => say("Couldn’t save the source."))
               }
@@ -359,6 +369,11 @@ export function ReplyCodeBlock({
             </button>
           )}
         </div>
+      )}
+      {saved && (
+        <p className="reply-code-note">
+          <Saved {...saved} announce={say} />
+        </p>
       )}
       {page?.refusal && <p className="reply-code-note">{page.refusal} Showing source.</p>}
       {previewed && page ? (

@@ -196,7 +196,7 @@ test.describe("bot files behaviour", () => {
     await page.keyboard.press("Enter");
     expect(await saved(page)).toEqual([]);
     await release(page);
-    await expect(status).toHaveText("Saved.");
+    await expect(status).toHaveText("Saved.Show in Finder");
     await expect(save).toBeFocused();
     await expect(save).not.toHaveAttribute("aria-disabled");
     expect(await reads(page)).toEqual([

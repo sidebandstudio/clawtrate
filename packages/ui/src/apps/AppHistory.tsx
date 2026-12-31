@@ -6,11 +6,12 @@ import {
   type GatewayStamp,
   type RemovedApp,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
+import { Saved } from "../SavedPlace.tsx";
 import { browserDownload, hostSave } from "../work/download.ts";
 import { REFRESH_FAILED, useActivityUpdates, type Activity } from "./activity.ts";
 import { AppTile } from "./AppTile.tsx";
@@ -51,7 +52,7 @@ export function AppHistory({
   const [actionError, setActionError] = useState("");
   const error = loadFailed ? "Couldn’t load this list." : actionError;
   const [refusal, setRefusal] = useState<{ change: number; message: string } | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<ReactNode>("");
   const [busy, setBusy] = useState(false);
   const [purge, setPurge] = useState<RemovedApp | null>(null);
   const [pending, setPending] = useState(() => new Map<string, string>());
@@ -177,7 +178,7 @@ export function AppHistory({
       );
       if (result && !result.ok)
         throw new Error([result.announcement, result.detail].filter(Boolean).join(" "));
-      setNotice(result?.announcement ?? "");
+      setNotice(result && <Saved words={result.announcement} place={result.place} />);
     });
 
   const content = () => {

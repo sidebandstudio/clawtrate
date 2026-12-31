@@ -23,7 +23,18 @@ import type * as Fs from "node:fs/promises";
 import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { pathToFileURL } from "node:url";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import {
   ALREADY_SAVING,
   chosenFolder,
@@ -93,6 +104,8 @@ const electron = vi.hoisted(() => ({
   userData: [] as string[],
   /** The engine's answer for a handed file a page asks to save. */
   handed: null as null | ((stamp: unknown, taskId: string, fileId: string) => unknown),
+  /** The files the system's file manager was asked to show. */
+  shown: [] as string[],
   /** The same for a workspace file, named by where it is. */
   workFile: null as null | ((stamp: unknown, file: unknown) => unknown),
 }));
@@ -198,7 +211,7 @@ vi.mock("electron", () => {
         setPermissionCheckHandler() {},
       },
     },
-    shell: { openExternal() {} },
+    shell: { openExternal() {}, showItemInFolder: (path: string) => electron.shown.push(path) },
   };
 });
 vi.mock("../src/host/runtime.ts", async () => {
@@ -1150,6 +1163,13 @@ describe("saving a file into a folder", () => {
   });
 });
 
+/** What the page is told of a saved file's place: a receipt and the button's words, and no more. */
+const PLACE = {
+  id: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
+  showLabel: expect.stringMatching(/^Show in (Finder|File Explorer|folder)$/) as string,
+};
+const placed = (name: string) => ({ status: "saved", name, place: PLACE });
+
 describe("the main process's save handler", () => {
   let id = 0;
   /** A window's page, as the handler sees its sender. */
@@ -1191,7 +1211,7 @@ describe("the main process's save handler", () => {
     await dialogOpened();
     expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "usage.png"));
     answer({ canceled: false, filePath: join(dir, "chosen.png") });
-    expect(await pending).toEqual({ status: "saved", name: "chosen.png" });
+    expect(await pending).toEqual(placed("chosen.png"));
     expect(readFileSync(join(dir, "chosen.png")).equals(bytes)).toBe(true);
   });
 
@@ -1201,7 +1221,7 @@ describe("the main process's save handler", () => {
     const saved = save(page(), "a.bin", supplied().buffer);
     await dialogOpened();
     answer({ canceled: false, filePath: join(dir, "a.bin") });
-    expect(await saved).toEqual({ status: "saved", name: "a.bin" });
+    expect(await saved).toEqual(placed("a.bin"));
     // The file beside it, holding every byte, before it took the name.
     expect(marks).toHaveLength(1);
     expect(dirname(marks[0]!.path)).toBe(dir);
@@ -1268,7 +1288,7 @@ describe("the main process's save handler", () => {
     expect(await before).toEqual({ status: "cancelled" });
     expect(existsSync(join(dir, "old.bin"))).toBe(false);
     answer({ canceled: false, filePath: join(dir, "new.bin") });
-    expect(await after).toEqual({ status: "saved", name: "new.bin" });
+    expect(await after).toEqual(placed("new.bin"));
     expect([...readFileSync(join(dir, "new.bin"))]).toEqual([2, 2]);
   });
 
@@ -1399,7 +1419,7 @@ describe("the main process's save handler", () => {
       await dialogOpened();
       expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "report.bin"));
       answer({ canceled: false, filePath: join(dir, "chosen.bin") });
-      expect(await pending).toEqual({ status: "saved", name: "chosen.bin" });
+      expect(await pending).toEqual(placed("chosen.bin"));
       expect(readFileSync(join(dir, "chosen.bin")).equals(whole)).toBe(true);
       expect(readdirSync(dir)).toEqual(["chosen.bin"]);
       expect(asked).toEqual([{ stamp: STAMP, taskId: TASK, fileId: "file-1" }]);
@@ -1478,7 +1498,7 @@ describe("the main process's save handler", () => {
       await dialogOpened();
       expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "plandraft.md"));
       answer({ canceled: false, filePath: join(dir, "plandraft.md") });
-      expect(await pending).toEqual({ status: "saved", name: "plandraft.md" });
+      expect(await pending).toEqual(placed("plandraft.md"));
       expect(marks).toHaveLength(1);
       expect(dirname(marks[0]!.path)).toBe(dir);
       expect(marks[0]!.held?.equals(Buffer.from(pieces[0]!))).toBe(true);
@@ -1552,7 +1572,7 @@ describe("the main process's save handler", () => {
       await dialogOpened();
       expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "notes.txt"));
       answer({ canceled: false, filePath: join(dir, "chosen.txt") });
-      expect(await pending).toEqual({ status: "saved", name: "chosen.txt" });
+      expect(await pending).toEqual(placed("chosen.txt"));
       expect(readFileSync(join(dir, "chosen.txt")).equals(Buffer.from(pieces[0]!))).toBe(true);
       expect(existsSync(elsewhere)).toBe(false);
       await expect(saveHanded(await opened(), { ...named(), taskId: "task-2" })).rejects.toThrow(
@@ -1600,7 +1620,7 @@ describe("the main process's save handler", () => {
         // A second press while this one is under way fails nothing.
         expect(await saveWork(sender, place)).toEqual({ status: "busy", message: ALREADY_SAVING });
         answer({ canceled: false, filePath: join(dir, "counts.csv") });
-        expect(await pending).toEqual({ status: "saved", name: "counts.csv" });
+        expect(await pending).toEqual(placed("counts.csv"));
         expect(readFileSync(join(dir, "counts.csv")).equals(whole)).toBe(true);
         expect(asked.shift()).toEqual({ stamp: STAMP, file: place });
         asked.length = 0;
@@ -1651,6 +1671,132 @@ describe("the main process's save handler", () => {
       await dialogOpened();
       answer({ canceled: true });
       expect(await again).toEqual({ status: "cancelled" });
+    });
+
+    describe("#8996: the button beside a save's words", () => {
+      /** The app's own page, as the window shows it: the only one that may ask. */
+      function appPage() {
+        const { webContents } = electron.window!;
+        const url = pathToFileURL(join(import.meta.dirname, "../src/renderer/index.html")).href;
+        const mainFrame = { url, detached: false };
+        Object.assign(webContents, { mainFrame, setWindowOpenHandler() {} });
+        appEvents.emit("web-contents-created", {}, webContents);
+        webContents.emit("did-navigate", {}, url);
+        return { sender: webContents, senderFrame: mainFrame };
+      }
+      const show = (asks: unknown, id: unknown) =>
+        Promise.resolve().then(() => electron.handlers.get("clawtrate:showPicture")!(asks, id));
+      const idOf = (result: unknown) => (result as { place: { id: string } }).place.id;
+      beforeEach(() => void electron.shown.splice(0));
+
+      it.each(["held bytes", "a handed file", "a file of a bot's folder", "an app export"])(
+        "#8996: after a save of %s, it shows the file that save wrote",
+        async (kind) => {
+          const sender = await opened();
+          const dir = folder();
+          const target = join(dir, "chosen.bin");
+          serving(4, [piece(4, 1)]);
+          electron.workFile = () => ({
+            ...{ name: "chosen.bin", size: 4 },
+            async *pieces() {
+              yield piece(4, 1);
+            },
+          });
+          const asked = { stamp: STAMP, name: "chosen.bin" };
+          const call = (channel: string, raw: unknown) =>
+            electron.handlers.get(channel)!({ sender }, raw) as Promise<unknown>;
+          if (kind === "an app export")
+            electron.apply.mockResolvedValueOnce({
+              ...{ app: { collections: [] }, records: [], changed: 1, next: null },
+            });
+          const pending =
+            kind === "held bytes"
+              ? save(sender, "chosen.bin", piece(4, 1).buffer)
+              : kind === "a handed file"
+                ? saveHanded(sender, named())
+                : kind === "an app export"
+                  ? call("clawtrate:saveAppExport", { ...asked, appId: "a", collection: null })
+                  : call("clawtrate:saveWorkFile", {
+                      ...{ ...asked, file: { kind: "workspace", botId: "ada", path: "x.bin" } },
+                    });
+          await dialogOpened();
+          answer({ canceled: false, filePath: target });
+          const result = await pending;
+          expect(result).toEqual(placed("chosen.bin"));
+          // The page learns the name and a receipt, never where the file is.
+          expect(JSON.stringify(result)).not.toContain(dir);
+          expect(await show(appPage(), idOf(result))).toBe(true);
+          expect(electron.shown).toEqual([target]);
+        },
+      );
+
+      it("#8996: several files at once have one, which shows the first of them still there", async () => {
+        electron.handed = (_stamp, _taskId, fileId) => {
+          if (fileId === "lost") throw new Error("The file didn't load.");
+          return {
+            ...{ name: `${fileId}.txt`, size: 4 },
+            async *pieces() {
+              yield piece(4, 1);
+            },
+          };
+        };
+        const dir = folder();
+        const pending = electron.handlers.get("clawtrate:saveHandedFiles")!(
+          { sender: await opened() },
+          { taskId: TASK, fileIds: ["lost", "a", "b"], stamp: STAMP },
+        ) as Promise<unknown>;
+        await vi.waitFor(() => expect(electron.pickers).toHaveLength(1));
+        electron.pickers.shift()!.answer({ canceled: false, filePaths: [dir] });
+        const id = idOf(await pending);
+        expect(await show(appPage(), id)).toBe(true);
+        rmSync(join(dir, "a.txt"));
+        expect(await show(appPage(), id)).toBe(true);
+        rmSync(join(dir, "b.txt"));
+        expect(await show(appPage(), id)).toBe(false);
+        expect(electron.shown).toEqual([join(dir, "a.txt"), join(dir, "b.txt")]);
+      });
+
+      it("#8996: a save that failed, was cancelled or found the same file there has none", async () => {
+        const dir = folder();
+        const target = join(dir, "same.bin");
+        const bytes = piece(4, 1);
+        const ends = async (chosen: Chosen) => {
+          const pending = save(page(), "same.bin", bytes.slice().buffer);
+          await dialogOpened();
+          answer(chosen);
+          const result = await pending;
+          expect(result).not.toHaveProperty("place");
+          return result;
+        };
+        expect(await ends({ canceled: true })).toEqual({ status: "cancelled" });
+        const missing = join(dir, "missing", "same.bin");
+        expect(await ends({ canceled: false, filePath: missing })).toMatchObject({
+          ...{ status: "failed", target: "absent" },
+        });
+        // Another program puts the same bytes there first.
+        marking.during = () => writeFileSync(target, bytes);
+        expect(await ends({ canceled: false, filePath: target })).toMatchObject({
+          ...{ status: "failed", target: "saved-anyway" },
+        });
+      });
+
+      it("#8996: only the app's page can ask, by a receipt and never by a path", async () => {
+        const target = join(folder(), "chosen.bin");
+        const pending = save(page(), "chosen.bin", piece(4, 1).buffer);
+        await dialogOpened();
+        answer({ canceled: false, filePath: target });
+        const id = idOf(await pending);
+        const own = appPage();
+        await expect(show({ ...own, sender: page() }, id)).rejects.toThrow("not the app's page");
+        await expect(show({ ...own, senderFrame: { ...own.senderFrame } }, id)).rejects.toThrow(
+          "not the app's page",
+        );
+        for (const other of [target, [target], { id }, null, ""])
+          expect(await show(own, other)).toBe(false);
+        expect(electron.shown).toEqual([]);
+        // The place outlives the page that saved: only what the page kept of it goes with a reload.
+        expect(await show(appPage(), id)).toBe(true);
+      });
     });
 
     describe("several at once, into one folder", () => {
@@ -1723,6 +1869,7 @@ describe("the main process's save handler", () => {
             { status: "saved", name: "plan.pdf" },
             { status: "saved", name: "notes.md" },
           ],
+          place: PLACE,
         });
         expect(JSON.stringify(said)).not.toContain(dir);
         expect(readFileSync(join(dir, "plan.pdf")).equals(Buffer.concat(one))).toBe(true);
@@ -1750,6 +1897,7 @@ describe("the main process's save handler", () => {
             status: "saved",
             name,
           })),
+          place: PLACE,
         });
         expect(readFileSync(join(dir, "env"), "utf8")).toBe("the person's own");
         expect([...readFileSync(join(dir, "a_b 3.md"))]).toEqual([...piece(5, 1)]);
@@ -1830,6 +1978,7 @@ describe("the main process's save handler", () => {
             { status: "failed", message: "The file didn't load." },
             { status: "saved", name: "z.bin" },
           ],
+          place: PLACE,
         });
         expect(readdirSync(dir).sort()).toEqual(["a.bin", "z.bin"]);
         expect(served.read).not.toContain("huge");
@@ -1877,6 +2026,7 @@ describe("the main process's save handler", () => {
             { status: "failed", message },
             { status: "failed", message },
           ],
+          place: PLACE,
         });
         expect(served.read).not.toContain("last");
         expect(readdirSync(dir)).toEqual([other]);
@@ -1933,6 +2083,7 @@ describe("the main process's save handler", () => {
         expect(await pending).toEqual({
           status: "done",
           files: [{ status: "saved", name: "a.bin" }],
+          place: PLACE,
         });
         expect(readdirSync(elsewhere)).toEqual([]);
         await expect(saveAll(await opened(), ["a"], { taskId: "task-2" })).rejects.toThrow(
@@ -2025,7 +2176,7 @@ describe("the main process's save handler", () => {
             });
           }
           answer({ canceled: false, filePath: target });
-          expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
+          expect(await pending).toEqual(placed("kept.bin"));
           expect(readFileSync(target).equals(expected)).toBe(true);
           expect(readdirSync(dir)).toEqual(["kept.bin"]);
           if (action === "close" || action === "mark") {
@@ -2102,7 +2253,7 @@ describe("the main process's save handler", () => {
       win.emit("close", { preventDefault: vi.fn() });
       expect(win.hide).toHaveBeenCalledOnce();
       served.go();
-      expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
+      expect(await pending).toEqual(placed("kept.bin"));
       expect(readFileSync(target)).toEqual(Buffer.concat([piece(4, 1), piece(4, 2)]));
       expect(readdirSync(dir)).toEqual(["kept.bin"]);
     });

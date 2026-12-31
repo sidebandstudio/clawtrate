@@ -12,7 +12,14 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
-import { filesNow, saveMessageFiles, STILL_SAVING, type MessageFiles } from "./message-files.ts";
+import {
+  filesNow,
+  saveMessageFiles,
+  STILL_SAVING,
+  type FilesEnd,
+  type MessageFiles,
+} from "./message-files.ts";
+import { Saved } from "./SavedPlace.tsx";
 import { shownStamp } from "./stamp.ts";
 
 type Saving = {
@@ -21,10 +28,11 @@ type Saving = {
   /** The same, by the item that carried the last of their files. */
   byLast: ReadonlyMap<string, MessageFiles>;
   save(message: MessageFiles): void;
+  announce: (text: string) => void;
 };
 const SavingContext = createContext<Saving | null>(null);
 /** How the last save of each message's files ended, by its key. */
-const EndsContext = createContext<ReadonlyMap<string, string>>(new Map());
+const EndsContext = createContext<ReadonlyMap<string, FilesEnd>>(new Map());
 
 export function MessageFilesProvider({
   taskKey,
@@ -41,7 +49,7 @@ export function MessageFilesProvider({
   children: ReactNode;
 }) {
   const bridge = useBridge();
-  const [ends, setEnds] = useState<ReadonlyMap<string, string>>(new Map());
+  const [ends, setEnds] = useState<ReadonlyMap<string, FilesEnd>>(new Map());
   /** The files being saved now, by id. */
   const running = useRef(new Set<string>());
   // The connection these messages were drawn from: files are read only while the host has it.
@@ -51,18 +59,18 @@ export function MessageFilesProvider({
   }, [bridge, items]);
   const save = useCallback(
     (message: MessageFiles) => {
-      const say = (words: string | null) => {
+      const say = (end: FilesEnd | null) => {
         setEnds((all) => {
           const next = new Map(all);
-          if (words === null) next.delete(message.key);
-          else next.set(message.key, words);
+          if (end === null) next.delete(message.key);
+          else next.set(message.key, end);
           return next;
         });
-        if (words !== null) announce(words);
+        if (end !== null) announce(end.words);
       };
       const files = filesNow(message.files, items);
       const ids = files.flatMap((file) => file.artifactId ?? []);
-      if (ids.some((id) => running.current.has(id))) return say(STILL_SAVING);
+      if (ids.some((id) => running.current.has(id))) return say({ words: STILL_SAVING });
       say(null);
       for (const id of ids) running.current.add(id);
       void saveMessageFiles(bridge, taskKey, files, shown)
@@ -78,8 +86,9 @@ export function MessageFilesProvider({
       byMessage: new Map(messages.map((message) => [message.key, message])),
       byLast: new Map(messages.map((message) => [message.last, message])),
       save,
+      announce,
     }),
-    [messages, save],
+    [messages, save, announce],
   );
   return (
     <SavingContext.Provider value={saving}>
@@ -101,12 +110,12 @@ export function useMessageFiles(key: string): { count: number; save: () => void 
 
 /** Under the last of a message's files: how the save its menu made ended. */
 export function FilesSaved({ itemId }: { itemId: string }) {
-  const message = useContext(SavingContext)?.byLast.get(itemId);
-  const words = useContext(EndsContext).get(message?.key ?? "");
-  if (!words) return null;
+  const saving = useContext(SavingContext);
+  const end = useContext(EndsContext).get(saving?.byLast.get(itemId)?.key ?? "");
+  if (!end) return null;
   return (
     <p className="msg-caption" data-testid="files-saved">
-      {words}
+      <Saved {...end} announce={saving?.announce} />
     </p>
   );
 }

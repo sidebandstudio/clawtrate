@@ -17,6 +17,7 @@ import {
   type EngineContext,
   type HandedFilesSaveResult,
   type HandedSaveResult,
+  type SavedPlace,
   type SaveResult,
   type Transcript,
   type WorkFilePlace,
@@ -1275,6 +1276,9 @@ export function botFileAnswer(command: { artifactId: string }, chat?: Transcript
  */
 export type SavedFile = { name: string; data: string; fileId?: string; file?: WorkFilePlace };
 
+/** Where every save of the fixture's host says its file is. */
+export const SAVED_PLACE: SavedPlace = { id: "saved", showLabel: "Show in Finder" };
+
 /** The host's save: it says "saved" only once it has the bytes, and waits while answers are held. */
 export function botFileSave(
   saved: SavedFile[],
@@ -1286,7 +1290,7 @@ export function botFileSave(
         let binary = "";
         for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
         saved.push({ name: file.name, data: btoa(binary) });
-        resolve({ status: "saved", name: file.name });
+        resolve({ status: "saved", name: file.name, place: SAVED_PLACE });
       }),
     );
 }
@@ -1300,7 +1304,7 @@ export function botFileSaveHanded(
     new Promise((resolve) =>
       later(() => {
         saved.push({ name: file.name, data: "", fileId: file.fileId });
-        resolve({ status: "saved", name: file.name });
+        resolve({ status: "saved", name: file.name, place: SAVED_PLACE });
       }),
     );
 }
@@ -1314,7 +1318,7 @@ export function botFileSaveWork(
     new Promise((resolve) =>
       later(() => {
         saved.push({ name, data: "", file });
-        resolve({ status: "saved", name });
+        resolve({ status: "saved", name, place: SAVED_PLACE });
       }),
     );
 }
@@ -1331,6 +1335,7 @@ export function botFilesSaveHanded(
         resolve({
           status: "done",
           files: fileIds.map((fileId) => ({ status: "saved", name: fileId })),
+          place: SAVED_PLACE,
         });
       }),
     );

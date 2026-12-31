@@ -14,6 +14,7 @@ import {
   numberedFileName,
   type OpenPictureResult,
   type SavedPicture,
+  type SavedPlace,
 } from "@clawtrate/core";
 import { safeFileName } from "@clawtrate/engine/safe-file-name";
 import { createHash, randomUUID } from "node:crypto";
@@ -206,7 +207,7 @@ export async function savePicture(root: string, folder: string, name: string, by
 
 export class OpenedPictures {
   /** Recent reveal actions expire. The files stay where the person saved them. */
-  private readonly folders = new Map<string, string>();
+  private readonly folders = new Map<string, readonly string[]>();
   /** The requests waiting their turn, the one being opened included, each with its file's name. */
   private readonly waiting: Array<{ name: string; bytes: Uint8Array }> = [];
   private last: Promise<unknown> = Promise.resolve();
@@ -247,10 +248,29 @@ export class OpenedPictures {
   }
 
   async show(id: unknown): Promise<boolean> {
-    const path = typeof id === "string" && this.folders.get(id);
-    if (!path || !(await lstat(path).catch(() => null))?.isFile()) return false;
-    this.host.show(path);
-    return true;
+    for (const path of (typeof id === "string" && this.folders.get(id)) || []) {
+      if (!(await lstat(path).catch(() => null))?.isFile()) continue;
+      this.host.show(path);
+      return true;
+    }
+    return false;
+  }
+
+  /** Keeps where a save put its files, in order: `show` shows the first that is still there. */
+  remember(paths: readonly string[]): SavedPlace {
+    const id = randomUUID();
+    if (this.folders.size >= MAX_OPENED_PICTURES)
+      this.folders.delete(this.folders.keys().next().value!);
+    this.folders.set(id, paths);
+    return {
+      id,
+      showLabel:
+        process.platform === "darwin"
+          ? "Show in Finder"
+          : process.platform === "win32"
+            ? "Show in File Explorer"
+            : "Show in folder",
+    };
   }
 
   private async openOne(name: string, bytes: Uint8Array): Promise<OpenPictureResult> {
@@ -268,19 +288,7 @@ export class OpenedPictures {
         return refused(isFull(error) ? NO_ROOM : NOT_WRITTEN);
       }
     }
-    const saved: SavedPicture = {
-      id: randomUUID(),
-      downloads,
-      showLabel:
-        process.platform === "darwin"
-          ? "Show in Finder"
-          : process.platform === "win32"
-            ? "Show in File Explorer"
-            : "Show in folder",
-    };
-    if (this.folders.size >= MAX_OPENED_PICTURES)
-      this.folders.delete(this.folders.keys().next().value!);
-    this.folders.set(saved.id, path);
+    const saved: SavedPicture = { ...this.remember([path]), downloads };
     // System errors may include the full path. The saved file can still be revealed.
     const answer = await this.answered(path).catch(() => "failed");
     if (!answer) return { status: "opened", saved };

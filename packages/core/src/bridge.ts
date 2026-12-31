@@ -3136,7 +3136,7 @@ export type ClawtrateBridge = {
    * Absent where the host has no system to ask: the web preview.
    */
   openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
-  /** Reveal a recent picture by the host's receipt. The page never supplies a path. */
+  /** Reveal a recent picture or saved file by the host's receipt. The page never supplies a path. */
   showPicture?(id: string): Promise<boolean>;
   /**
    * After the bridge reconnects, a task is held again only once the host accepts its open.
@@ -3240,13 +3240,19 @@ export function thermalStateOf(raw: unknown): ThermalState {
 }
 
 /**
+ * Where the host saved something, for `showPicture`: a receipt, never the path, and its button's
+ * words on the host's system.
+ */
+export type SavedPlace = { id: string; showLabel: string };
+
+/**
  * How a save ended. A failed write is read back before anything is said about
  * the file that was there: `unchanged` only when it still holds exactly its
  * earlier bytes, `absent` when nothing is there, `saved-anyway` when it holds
  * exactly the new bytes, and `unknown` otherwise.
  */
 export type SaveResult =
-  | { status: "saved"; name: string }
+  | { status: "saved"; name: string; place?: SavedPlace }
   | { status: "cancelled" }
   | {
       status: "failed";
@@ -3269,7 +3275,8 @@ export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
  * How a save of several handed files into one folder ended: the folder picker closed, nothing
  * written; `busy` when one of them is still being saved from an earlier press, nothing written;
  * or each file's own end, in the order asked, saved under the name it took in the folder. A failed
- * one says why and what to do, never in a file system's own words, which name the folder.
+ * one says why and what to do, never in a file system's own words, which name the folder. `place`
+ * is one for all that were saved.
  */
 export type HandedFilesSaveResult =
   | { status: "cancelled" }
@@ -3277,9 +3284,10 @@ export type HandedFilesSaveResult =
   | {
       status: "done";
       files: Array<{ status: "saved"; name: string } | { status: "failed"; message: string }>;
+      place?: SavedPlace;
     };
 
-export type SavedPicture = { id: string; downloads: boolean; showLabel: string };
+export type SavedPicture = SavedPlace & { downloads: boolean };
 export type OpenPictureResult =
   | { status: "opened"; saved: SavedPicture }
   | { status: "cancelled" }

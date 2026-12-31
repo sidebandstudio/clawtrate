@@ -62,5 +62,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await expect.poll(async () => (await saved()).map(({ name }) => name)).toEqual([NAME]);
       // Named by its id: the page never held its bytes.
       expect((await saved())[0]!.fileId).toBeTruthy();
+      await expect(reader.locator(".files-alert")).toHaveText(`Saved ${NAME}Show in Finder`);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`large-file-saved-dark-${size.name}.png`);
     });
   });

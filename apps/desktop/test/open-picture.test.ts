@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -18,7 +19,7 @@ import {
 import type * as FilePromises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   MAX_OPENED_PICTURES,
   MAX_WAITING_PICTURE_OPENS,
@@ -169,6 +170,62 @@ describe("a picture opened in the default app", () => {
     expect(readFileSync(second)).toEqual(edited);
     await restart().open(file);
     expect(opened.at(-1)).toBe(opened[2]);
+  });
+
+  it("#8996: a saved file is shown while a file stands at its path, edited or saved again too, and never once moved, deleted or a link", async () => {
+    const { data, pictures, shown } = setUp();
+    const at = (name: string) => join(data, name);
+    const saved = (name: string) => {
+      writeFileSync(at(name), name);
+      return pictures.remember([at(name)]).id;
+    };
+    const first = saved("plan.docx");
+    const again = saved("plan.docx");
+    expect(again).not.toBe(first);
+    // As a program does that saves over a file by putting a new one in its place.
+    writeFileSync(at("edited"), "edited");
+    renameSync(at("edited"), at("plan.docx"));
+    expect([await pictures.show(first), await pictures.show(again)]).toEqual([true, true]);
+    expect(shown.splice(0)).toEqual([at("plan.docx"), at("plan.docx")]);
+
+    const moved = saved("moved.pdf");
+    renameSync(at("moved.pdf"), at("elsewhere.pdf"));
+    const deleted = saved("deleted.pdf");
+    unlinkSync(at("deleted.pdf"));
+    const link = saved("link.pdf");
+    unlinkSync(at("link.pdf"));
+    symlinkSync(at("elsewhere.pdf"), at("link.pdf"));
+    const folder = saved("folder.pdf");
+    unlinkSync(at("folder.pdf"));
+    mkdirSync(at("folder.pdf"));
+    for (const id of [moved, deleted, link, folder]) expect(await pictures.show(id)).toBe(false);
+    expect(shown).toEqual([]);
+  });
+
+  it.each([
+    ["darwin", "Show in Finder"],
+    ["win32", "Show in File Explorer"],
+    ["linux", "Show in folder"],
+  ])("#8996: on %s a saved file's button says what a picture's does", async (platform, label) => {
+    const { data, pictures } = setUp();
+    const own = Object.getOwnPropertyDescriptor(process, "platform")!;
+    onTestFinished(() => void Object.defineProperty(process, "platform", own));
+    Object.defineProperty(process, "platform", { ...own, value: platform });
+    expect(pictures.remember([join(data, "one.txt")]).showLabel).toBe(label);
+    expect(await pictures.open({ name: "two.png", data: buffer(PNG) })).toMatchObject({
+      saved: { showLabel: label },
+    });
+  });
+
+  it(`#8996: pictures and files share the ${MAX_OPENED_PICTURES} places kept, and the oldest goes first`, async () => {
+    const { data, pictures } = setUp();
+    const path = join(data, "one.txt");
+    writeFileSync(path, "one");
+    const ids = Array.from({ length: MAX_OPENED_PICTURES }, () => pictures.remember([path]).id);
+    expect(await pictures.show(ids[0])).toBe(true);
+    await pictures.open({ name: "one.png", data: buffer(PNG) });
+    expect(await pictures.show(ids[0])).toBe(false);
+    expect(await pictures.show(ids[1])).toBe(true);
   });
 
   it("#7508: a link replacing the download is never opened, even with matching bytes", async () => {

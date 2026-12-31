@@ -16,6 +16,7 @@ import {
   type ChatFile,
   type ClawtrateBridge,
   type Transcript,
+  type SavedPlace,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -32,6 +33,7 @@ import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { ChevronIcon, DownloadIcon, FileIcon } from "./icons.tsx";
 import { messageFileDetail } from "./same-name-files.ts";
+import { Saved } from "./SavedPlace.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
@@ -56,7 +58,7 @@ export type Phase =
   /** `note`: a press while the host still saves this file from an earlier one says so. */
   | { status: "ready"; note?: string }
   | { status: "saving" }
-  | { status: "saved"; note?: string }
+  | { status: "saved"; note?: string; place?: SavedPlace }
   | { status: "downloaded" }
   | { status: "too-large" }
   | { status: "failed"; message: string };
@@ -123,6 +125,7 @@ export async function saveChatFile(
     else if (!outcome.ok)
       set({ status: "failed", message: outcome.detail ?? outcome.announcement });
     else if (outcome.alreadyThere) set({ status: "saved", note: outcome.announcement });
+    else if (outcome.place) set({ status: "saved", place: outcome.place });
     else set({ status: bridge.save ? "saved" : "downloaded" });
     return outcome;
   };
@@ -301,7 +304,11 @@ export function BotFile({
         )}
         {/* One live region, always in the page with the same role: each state's words are announced. */}
         <span className="bot-file-note" role="status">
-          {note}
+          {note !== null && phase.status === "saved" ? (
+            <Saved words={note} place={phase.place} />
+          ) : (
+            note
+          )}
         </span>
       </div>
       {!sent &&

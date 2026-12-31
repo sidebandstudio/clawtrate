@@ -14,6 +14,7 @@ import {
   type ImportModelCheck,
   type PictureLost,
   type SaveResult,
+  type SavedPlace,
 } from "@clawtrate/core";
 import { otherInside } from "../computer-title.ts";
 import { accountName, type CopyOffer } from "./copy-words.ts";
@@ -162,7 +163,12 @@ export const sizeWords = (bytes: number): string =>
       ? `${Math.round(bytes / 1000)} KB`
       : megabytes(bytes);
 
-export type SaveView = { title: string; line: string | null; done: boolean };
+export type SaveView = {
+  title: string;
+  line: string | null;
+  done: boolean;
+  place?: SavedPlace;
+};
 
 /** How Export file… ended, as the host reported it; only `saved` names a file. */
 export function saveView(result: SaveResult | "download", size: number): SaveView {
@@ -174,7 +180,12 @@ export function saveView(result: SaveResult | "download", size: number): SaveVie
       done: true,
     };
   if (result.status === "saved")
-    return { title: `Saved ${result.name}, ${shown}`, line: null, done: true };
+    return {
+      title: `Saved ${result.name}, ${shown}`,
+      line: null,
+      done: true,
+      ...(result.place && { place: result.place }),
+    };
   if (result.status === "cancelled")
     return {
       title: "Not saved",
