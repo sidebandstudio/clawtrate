@@ -1493,24 +1493,40 @@ describe("a start after an update while another program holds a file it needs", 
             writeSwitch({ from: "1.0.0", to, kept: undefined, home, schema: BEFORE });
           switched(start === OLDER ? "2.0.0" : start.version);
           const free = failOnce(name, nth);
-          const said = heldAt(home, start);
-          if (!free()) break;
+          let at = `${what}, look ${nth}`;
+          if (start === OLDER) {
+            // Its own part alone: this build's schema would migrate what it put back once more.
+            let refused: unknown;
+            try {
+              backAt(home, OLDER);
+            } catch (error) {
+              refused = error;
+            }
+            if (!free()) break;
+            // What stops it is that look, never a record it takes for one too new for it.
+            if (refused !== undefined) expect(refused, at).toMatchObject({ code: "EBUSY" });
+            else expect(schemaAt(record), at).toBe(BEFORE);
+          } else {
+            const said = heldAt(home, start);
+            if (!free()) break;
+            at += `: ${said.mode} ${said.why ?? ""}`;
+            expect(said, at).not.toHaveProperty("copyGone");
+            // Open only as it was before the update, and never as the update left it.
+            if (said.mode === "open") expect(schemaAt(record), at).toBe(BEFORE);
+            switched(readAttempt(home)?.version ?? "2.0.0");
+          }
           looks[what] = nth;
-          const at = `${what}, look ${nth}: ${said.mode} ${said.why ?? ""}`;
-          expect(said, at).not.toHaveProperty("copyGone");
-          // Open only as it was before the update, and never as the update left it.
           expect(markAt(record), at).toBe(BEFORE);
-          if (said.mode === "open") expect(schemaAt(record), at).toBe(BEFORE);
           // The version before still has every row, or puts it back now.
-          switched(readAttempt(home)?.version ?? "2.0.0");
           if (schemaAt(record) === SCHEMA_VERSION) expect(backAt(home, OLDER), at).toBe("restored");
+          expect([schemaAt(record), markAt(record)], at).toEqual([BEFORE, BEFORE]);
           expect(rowsAt(record), at).toEqual(before);
         }
       }
-      // Each note is read once for one decision; the version before decides again on what it put back.
-      const once = start === OLDER ? 2 : 1;
-      expect([looks.note, looks.back]).toEqual([once, once]);
-      if (start !== OLDER) expect(looks.switch).toBe(1);
+      // Each note is read once for one decision. The version before looks at the switch again to
+      // retire it, once the record is back.
+      expect([looks.note, looks.back]).toEqual([1, 1]);
+      expect(looks.switch).toBe(start === OLDER ? 2 : 1);
       // The same version goes on from the changed record, and looks at no copy.
       const again = times === 1 && start.version === "2.0.0";
       for (const what of ["list", "copy", "link"])
@@ -1680,6 +1696,33 @@ describe("a start after an update while another program holds a file it needs", 
     expect(undecided(record)).toEqual([SCHEMA_VERSION, BEFORE]);
     expect(readAttempt(home)).toEqual(made);
     expect(heldAt(home, { version: "2.0.0", now: 6 }).mode).toBe("closed");
+  });
+
+  it("#5672: says the disk is full, and not that the copy failed, when it can't write its first note", async () => {
+    const { home, record, before } = oldHome();
+    const free = holdFile(["rename", NOTE, "ENOSPC"]);
+    const said = await appsOwn(home);
+    expect(said).toBeInstanceOf(EngineHeldError);
+    expect(said).toMatchObject({ why: "blocked", detail: "The disk is full." });
+    // Later than the first, as each copy is named by its time.
+    const clock = manualClock();
+    clock.jump(5);
+    const engine = await startEngine(options(home, { clock, runsOnItsOwn: true }));
+    onTestFinished(() => engine.close());
+    expect(await status(home)).toMatchObject({ why: "blocked", detail: "The disk is full." });
+    expect((await statusSaid(home)).words).toBe(
+      "The engine 2.0.0 is not open to apps. The disk is full. Your record is safe, and the engine is staying closed until it can go on. It tries again by itself every five minutes.\n",
+    );
+    await engine.close();
+    // As it was, with nothing migrated and one copy.
+    expect(undecided(record)).toEqual([BEFORE, BEFORE]);
+    expect(rowsAt(record)).toEqual(before);
+    expect(readAttempt(home)).toBeUndefined();
+    const copies = readdirSync(home).filter((name) => COPY.test(name));
+    expect(copies).toHaveLength(1);
+    expect(isOwnCopy(home, copies[0]!)).toBe(true);
+    free();
+    expect(heldAt(home, { version: "2.0.0", now: 9 }).mode).toBe("closed");
   });
 
   it("#5672: opens although the note of its finished update can't be removed, and removes it at a later start", async () => {

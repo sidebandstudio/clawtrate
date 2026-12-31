@@ -778,14 +778,15 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       };
       // Nothing migrates without its note: a start that failed after it could neither count the
       // failure nor put this copy back. One whose note can't be written holds the record as it is,
-      // and the next start tries again. It has its copy, so it is not said to have none, but where
-      // the disk is full: room is what both need.
+      // and the next start tries again. It has its copy, so it is never said to have none, on a full
+      // disk either.
       try {
         writeAttempt(home, attempt);
       } catch (error) {
+        const problem = isFull(error)
+          ? new HeldStart("blocked", blockedBy(error, home))
+          : blocked(error, home);
         const unwritten = "The engine's note of this start couldn't be written.";
-        if (isFull(error)) throw noCopy(error, home, unwritten);
-        const problem = blocked(error, home);
         throw problem instanceof HeldStart ? problem : new HeldStart("blocked", unwritten);
       }
       // Persist the result before migration. An interrupted attempt may already have blanked the
