@@ -436,11 +436,11 @@ describe("a task's files", () => {
       writeFileSync(at("new.tmp"), theirs);
       renameSync(at("new.tmp"), at(name));
     };
-    for (const name of ["kept.md", "replaced.md", "linked.md"]) writeFileSync(at(name), NOTES);
+    for (const name of ["kept.md", "replaced.md"]) writeFileSync(at(name), NOTES);
     const reported = [
       { path: "kept.md", kind: "changed" as const },
       { path: "replaced.md", kind: "made" as const },
-      { path: "linked.md", kind: "made" as const },
+      { path: "linked.md", kind: "removed" as const },
       { path: "gone.md", kind: "removed" as const },
       { path: "back.md", kind: "removed" as const },
     ];
@@ -451,7 +451,6 @@ describe("a task's files", () => {
     await turn(e.peer, taskId, 1);
     replace("replaced.md");
     replace("back.md");
-    unlinkSync(at("linked.md"));
     symlinkSync(tempDir("engine-task-files-away-"), at("linked.md"), "junction");
     const page = () => read(e.peer, "task.files", { taskId });
     const open = (path: string) => read(e.peer, "task.files.file", { taskId, path });
