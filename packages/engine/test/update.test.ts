@@ -912,7 +912,11 @@ describe("#8908: a start while the engine goes back", () => {
   /** The service manager starts 2.0.0 again, the one before it ended. */
   const startsAgain = (s: Stand) => void (s.engine = engineOn(s, "2.0.0"));
   /** `update --back` with 2.0.0 started again right before the links move, or before the restart. */
-  const goingBack = (s: Stand, when: "links" | "restart", start = () => startsAgain(s)) => {
+  const goingBack = (
+    s: Stand,
+    when: "links" | "restart",
+    start: () => void = () => startsAgain(s),
+  ) => {
     let met = false;
     const startOnce = () => {
       if (!met) start();
