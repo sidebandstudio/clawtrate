@@ -225,6 +225,8 @@ export class EngineRecord {
   modelsThere: ModelsThere = () => undefined;
   /** The chat service checks current links, rights and expiry inside the archive decision. */
   serviceChoices?: StateView["serviceChoices"];
+  /** Set where computers can bring bots: only their open links know it. */
+  chatArriving?: StateView["chatArriving"];
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -1255,6 +1257,7 @@ export class EngineRecord {
       this.movingBots,
     );
     if (this.serviceChoices) state.serviceChoices = this.serviceChoices;
+    if (this.chatArriving) state.chatArriving = this.chatArriving;
     return state;
   }
 

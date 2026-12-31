@@ -100,6 +100,9 @@ export const messagesWait = (count: number): string =>
     ? "You have a message waiting in this chat. Edit or cancel it first."
     : "You have messages waiting in this chat. Edit or cancel them first.";
 
+/** The original goes once the move ends, so a chat deleted before all of it came would be lost whole. */
+export const CHAT_ARRIVING = "This chat is still being moved. Delete it once the move is done.";
+
 /** Only the chat writer's own messages go back in their box. */
 export function waitingToSettle(state: StateView, taskId: string): string[] {
   const ids = state.queuedForSettle(taskId);
@@ -330,6 +333,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    if (state.chatArriving?.(task.id)) return { refused: CHAT_ARRIVING };
     const unseen = unseenMessages(state, command, { taskId: task.id });
     if (unseen !== undefined) return unseen;
     const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));

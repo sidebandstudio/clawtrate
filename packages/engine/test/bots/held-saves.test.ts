@@ -147,7 +147,7 @@ it("#6130: a waiting notes save finishes while the same chat exists", async () =
   expect(e.read()).toBe(text);
 });
 
-it("a chat's notes save that waited behind another one goes through once its turn comes", async () => {
+it("#6377: a chat's notes save that waited behind another one goes through once its turn comes", async () => {
   const e = await setUp("memory/tasks/id-1.md", "EBUSY");
   expect(createTask(e.record).receipt.made[0]).toBe("id-1");
   const first = e.save();

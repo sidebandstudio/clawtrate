@@ -52,7 +52,7 @@ import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
-import { takeInNotes } from "./memory/index.ts";
+import { landedNotes } from "./memory/index.ts";
 import { writersLeaving } from "./moved-writer.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
@@ -1281,6 +1281,12 @@ function limitedTo(botId: string, was: Limits, now: Limits): NewEvent[] {
 }
 
 /**
+ * The chats a link still brings messages of, in the order those come: of each bot by its source,
+ * each chat's id at its machine and its task here.
+ */
+export type ArrivingChats = Map<string, Map<string, string>>;
+
+/**
  * The home's side: each part a machine sends, landed for the bot of that machine's own source
  * alone. A bot lands with no subscription chosen and its routines off, so it starts nothing here
  * until it arrives; once it has, nothing more of it is taken from the machine, wherever it works
@@ -1304,14 +1310,10 @@ export function moveLander(options: {
   agents: readonly string[],
   mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
+  /** The link's own, so it ends with the link. */
+  arriving?: ArrivingChats,
 ) => Promise<Payload> {
   const { record, botsRoot, machineName, now = Date.now, carries = new Map() } = options;
-  /**
-   * The chats each arriving bot has at its computer, as its last try named them, by the bot's source.
-   * One of them that isn't here any more was deleted here. A try ends with its link, so this needn't
-   * outlast the engine: the next one names them again, and makes each that isn't here.
-   */
-  const chatsThere = new Map<string, Set<string>>();
   const commit = (kind: string, payload: Payload) =>
     record.commit({ id: `${REPORT_ID_PREFIX}move:${randomUUID()}`, kind, payload, at: now() });
   const taken = (kind: string, payload: Payload) => {
@@ -1321,7 +1323,7 @@ export function moveLander(options: {
     return written;
   };
 
-  return async (machineId, body, agents, mayBring, once) => {
+  return async (machineId, body, agents, mayBring, once, arriving = new Map()) => {
     const { from, born } = body;
     if (typeof from !== "string" || !BOT_FOLDER.test(from) || from.length > 64 || !isTime(born)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -1330,9 +1332,6 @@ export function moveLander(options: {
     const source = `${MACHINE_SOURCE}${machineId}:${from}:${born}`;
     const taskSource = (task: string) => `${source}:${task}`;
     const taskOf = (task: string) => record.view((state) => state.taskOfSource(taskSource(task)));
-    /** Whether a person here deleted the chat since this try began: nothing more of it is taken. */
-    const deletedHere = (task: string) =>
-      chatsThere.get(source)?.has(task) === true && taskOf(task) === undefined;
     // Keep a fixed-size key even for a chat or a file name the home will refuse.
     const onlyOnce = (...named: (string | ChatEntry[])[]) => {
       if (!once(hashText(JSON.stringify([source, body.part, ...named])))) {
@@ -1442,10 +1441,8 @@ export function moveLander(options: {
           }
           if (task.archived === true) taken("task.archive", { taskId: taskOf(task.from) });
         }
-        chatsThere.set(
-          source,
-          new Set((tasks as unknown as MovingTask[]).map((task) => task.from)),
-        );
+        const chats = (tasks as unknown as MovingTask[]).map((task) => task.from);
+        arriving.set(source, new Map(chats.map((chat) => [chat, taskOf(chat)!])));
         return { botId: row.id, arrived: false };
       }
 
@@ -1457,7 +1454,6 @@ export function moveLander(options: {
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
-        if (note !== undefined && deletedHere(note)) return {};
         const name = taskId === undefined ? sent : `memory/tasks/${taskId}.md`;
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
@@ -1465,7 +1461,10 @@ export function moveLander(options: {
           const here = readBotFileBytes(botsRoot, botId, name);
           writeBotFile(botsRoot, botId, name, read, here.hash);
           record.keepLastLook(botId, null);
-          if (taskId !== undefined) takeInNotes({ record, botsRoot }, botId, taskId);
+          if (taskId !== undefined) {
+            const text = new TextDecoder().decode(read);
+            landedNotes({ record, botsRoot }, botId, taskId, text, now());
+          }
         } catch (error) {
           if (error instanceof BotError) break;
           throw error;
@@ -1504,9 +1503,13 @@ export function moveLander(options: {
         if (!entries.every(isEntry)) break;
         // Known by what it holds: a chat's parts have no names.
         onlyOnce(task, entries);
+        // A machine sends one chat after another, as it listed them: those before it are all here.
+        const missing = arriving.get(source);
+        for (const chat of missing?.has(task) ? missing.keys() : []) {
+          if (chat === task) break;
+          missing!.delete(chat);
+        }
         const taskId = taskOf(task);
-        // Its machine goes on with the rest of the bot.
-        if (deletedHere(task)) return {};
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
         }
@@ -1535,6 +1538,8 @@ export function moveLander(options: {
         const { routine } = body;
         if (!isObject(routine) || !isKey(routine.from)) break;
         onlyOnce(routine.from);
+        // Routines come after every chat.
+        arriving.delete(source);
         const { name, text, schedule, target, task, purpose, reads, deliver } = routine;
         const { googleRead, files } = routine;
         if (googleRead !== undefined && !isGoogleReads(googleRead)) break;
@@ -1573,7 +1578,7 @@ export function moveLander(options: {
         // moved on here by its owner since: nothing changes.
         if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
-        chatsThere.delete(source);
+        arriving.delete(source);
         // No more of its chats comes, nor of one deleted before its bot arrived.
         record.view((state) => {
           for (const taskId of carries.keys()) {

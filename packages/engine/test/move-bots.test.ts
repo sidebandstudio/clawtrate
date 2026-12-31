@@ -76,6 +76,7 @@ import { googleReads, markGoogleRead } from "../src/connections/google-models.ts
 import { watchMemory } from "../src/memory/index.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { EngineRecord } from "../src/record.ts";
+import { CHAT_ARRIVING } from "../src/tasks/commands.ts";
 import { arrivingAwayLine, noSubscriptionLine, STILL_ARRIVING } from "../src/turns/commands.ts";
 import { rulesNotHeldLine } from "../src/turns/runner.ts";
 import { processStartedAt } from "../src/update.ts";
@@ -622,7 +623,7 @@ async function machineParts(at: At, agents = ["codex"]) {
   const offered = Object.fromEntries(agents.map((agent) => [agent, caps]));
   machine.send({ t: "work", body: { kind: "agents", agents: offered } });
   let parts = 0;
-  return async (body: Frame) => {
+  const send = async (body: Frame) => {
     const id = `p${++parts}`;
     const names = body.part === "bot" && body.dropped !== true && { limits: MOVED_LIMITS };
     machine.send({ t: "work", body: { kind: "move", id, ...names, ...body } });
@@ -632,6 +633,7 @@ async function machineParts(at: At, agents = ["codex"]) {
     );
     return answer.body as Frame;
   };
+  return Object.assign(send, { close: () => machine.socket.close() });
 }
 
 describe("moving this computer's bots to the engine it joined", () => {
@@ -3535,9 +3537,10 @@ describe("moving this computer's bots to the engine it joined", () => {
   });
 
   /**
-   * Wren's own move, a part at a time: `before` runs ahead of each part, and what it answers stops
-   * the move there. Wren's "Launch" chat here has notes and a routine of its own. With `older`,
-   * this computer's engine is from before it says that the bot is still here.
+   * Wren's own move, a part at a time: `before` runs ahead of each part, and what it throws stops
+   * the move there. The link closes once the move ends or stops. Wren's "Launch" chat here has notes
+   * and a routine of its own. With `older`, this computer's engine is from before it says that the
+   * bot is still here.
    */
   async function wrenAtParts(at: At, older = false) {
     const launch = (await shellNow(at.mac.me)).tasks.find((task) => task.title === "Launch")!;
@@ -3577,15 +3580,36 @@ describe("moving this computer's bots to the engine it joined", () => {
         return answer.value;
       };
       const home = [undefined, true, true, MOVED_LIMITS] as const;
-      return moveOut(at.mac.running.own!, send, parent, "home/join", [at.wren], ...home);
+      const own = at.mac.running.own!;
+      try {
+        return await moveOut(own, send, parent, "home/join", [at.wren], ...home);
+      } finally {
+        part.close();
+      }
     };
     const launchAtHome = async () =>
       (await shellNow(at.home.me)).tasks.filter((task) => task.title === "Launch");
-    const deleteLaunch = async () => {
-      const [there] = await launchAtHome();
-      expect(await command(at.home.me, "task.delete", { taskId: there!.id })).toMatchObject({
-        ok: true,
-      });
+    /** Deletes Launch at home from each of these devices at once: what each is told. */
+    const askDelete = async (...peers: Peer[]) => {
+      const taskId = (await launchAtHome())[0]!.id;
+      return Promise.all(peers.map((peer) => command(peer, "task.delete", { taskId })));
+    };
+    /** Once a stopped move's link has closed at home too. */
+    const deleteLaunch = () =>
+      settle(async () => expect(await askDelete(at.home.me)).toMatchObject([{ ok: true }]));
+    /**
+     * What a move is given to run `then` once, as soon as home knows that all of Launch is there:
+     * after the part that follows its last message. Two routines come after every chat.
+     */
+    const onceLaunchCame = (then: () => Promise<void>) => {
+      let [came, followed] = [false, false];
+      return async (body: Payload) => {
+        if (followed) {
+          came = followed = false;
+          await then();
+        } else if (body.task === launch.id) came = true;
+        else if (came) followed = true;
+      };
     };
     /** All of Wren but the deleted chat is at home, and nothing of that chat. */
     const cameWithoutLaunch = async (botId: string) => {
@@ -3604,15 +3628,15 @@ describe("moving this computer's bots to the engine it joined", () => {
       const routines = (await routinesOf(at.home.me, botId)).map(({ name }) => name);
       expect(routines.toSorted()).toEqual(["Countdown", "Morning"]);
     };
-    /** A try the link is lost in, once some of Wren is at home and Launch was deleted there. */
-    const deletedAndStopped = async () => {
-      let files = 0;
-      const stopped = move(async (body) => {
-        if (body.part !== "file" || ++files < 2) return;
-        await deleteLaunch();
-        throw new MoveRefused(MOVE_LOST);
+    /** A try the link is lost in with no message of Launch at home yet, which is deleted there then. */
+    const stoppedAndDeleted = async (restarts = false) => {
+      const stopped = move(async ({ part }) => {
+        if (part === "messages") throw new MoveRefused(MOVE_LOST);
       });
       await expect(stopped).rejects.toThrow(MOVE_LOST);
+      if (restarts) await homeStartsAgain(at);
+      expect(await launchAtHome()).toHaveLength(1);
+      await deleteLaunch();
     };
     /** Said in Launch on this computer, its turn there over: the stand-in has an answer only once. */
     const says = async (text: string) => {
@@ -3638,8 +3662,8 @@ describe("moving this computer's bots to the engine it joined", () => {
       expect(readFileSync(join(folder, "ideas.md"), "utf8")).toBe("Paint the boat.");
     };
     return {
-      ...{ launch, move, deleteLaunch, launchAtHome, cameWithoutLaunch },
-      ...{ deletedAndStopped, says, cameWithLaunch },
+      ...{ launch, move, askDelete, deleteLaunch, onceLaunchCame, launchAtHome },
+      ...{ cameWithoutLaunch, stoppedAndDeleted, says, cameWithLaunch },
     };
   }
 
@@ -3653,29 +3677,145 @@ describe("moving this computer's bots to the engine it joined", () => {
     at.home = { running, me: await owner(running.port) };
   }
 
-  it("#6377: a chat deleted at home while its bot arrives leaves no notes there, and the rest of the bot still comes", async () => {
+  it("#6377: a chat isn't deleted at home while its messages are on their way, on any device, and once they came it goes with its notes and the move goes on", async () => {
     const at = await thisComputerAndHome({ joined: true });
-    const { launch, move, deleteLaunch, cameWithoutLaunch } = await wrenAtParts(at);
-    const sent: unknown[] = [];
-    const [moved] = await move(async (body) => {
-      if (body.part !== "bot" && sent.length === 0) await deleteLaunch();
-      if (body.part !== "bot") sent.push(body.name ?? body.task ?? body.part);
+    const { move, askDelete, deleteLaunch, onceLaunchCame, cameWithoutLaunch } =
+      await wrenAtParts(at);
+    const other = await owner(at.home.running.port);
+    const refused: unknown[] = [];
+    const later: unknown[] = [];
+    let gone = false;
+    const once = onceLaunchCame(async () => {
+      gone = true;
+      await deleteLaunch();
     });
-    // Its notes and its messages were sent after it was deleted.
-    expect(sent.filter((name) => String(name).includes(launch.id))).toEqual([
-      `memory/tasks/${launch.id}.md`,
-      launch.id,
-    ]);
+    const [moved] = await move(async (body) => {
+      await once(body);
+      if (gone) later.push(body.part);
+      if (gone || body.part === "bot") return;
+      const no = { ok: false, reason: CHAT_ARRIVING };
+      expect(await askDelete(at.home.me, other)).toMatchObject([no, no]);
+      refused.push(body.part);
+    });
+    expect(refused).toEqual(expect.arrayContaining(["file", "messages"]));
+    // Every file comes before any message, so none of its notes can come after it was deleted.
+    expect(later).toContain("routine");
+    expect(later).not.toContain("file");
     await cameWithoutLaunch(moved!.botId);
   });
 
+  /** A home and its computers' links, each of which brings Pip a part at a time. */
+  function homeWithLinks() {
+    const record = testRecord();
+    const botsRoot = tempDir("move-links-");
+    const worker = record.startWorker({
+      handlers: botEffectHandlers(record, botsRoot, async () => {}),
+    });
+    onTestFinished(() => worker.stop());
+    const hub = createMachineHub({ names: () => [], land: moveLander({ record, botsRoot }) });
+    record.chatArriving = hub.chatArriving;
+    const link = () => {
+      const sent: Payload[] = [];
+      const { receive, close } = hub.link("machine-1", (body) => sent.push(body));
+      const canResumeAfterRestart = false;
+      const codex = { canSteer: false, canResumeAfterRestart, permissionModes: [] };
+      receive({ kind: "agents", agents: { codex: { ...codex, hasSpeedOption: false } } });
+      const allow = () => expect(hub.allowMoves("machine-1", 1)).toBe(true);
+      allow();
+      const part = async (body: Payload) => {
+        const id = randomUUID();
+        receive({ kind: "move", id, from: "pip", born: 1, ...body });
+        const answer = await settle(() => {
+          const found = sent.find((each) => each.id === id);
+          expect(found).toBeDefined();
+          return found!;
+        });
+        return answer.ok === true ? "taken" : answer.reason;
+      };
+      const bot = {
+        ...{ name: "Pip", label: null, picture: null, agent: "codex", model: null, effort: null },
+        ...{ fast: false, permissions: "full", usesProfile: true, rules: null },
+      };
+      const brings = async (...chats: string[]) => {
+        const tasks = chats.map((from) => ({ from, title: from, createdAt: 1 }));
+        expect(await part({ part: "bot", bot, tasks, limits: MOVED_LIMITS })).toBe("taken");
+      };
+      const says = async (task: string) => {
+        const entry = { type: "message", source: `${task}-1`, role: "person", text: "Hi.", at: 1 };
+        const page = { part: "messages", task, entries: [entry], first: true };
+        expect(await part(page)).toBe("taken");
+      };
+      return { allow, brings, says, part, close };
+    };
+    /** Why the chat isn't deleted, or undefined once it is. */
+    const remove = (chat: string) => {
+      const taskId = record.view((state) => state.taskOfSource(`machine:machine-1:pip:1:${chat}`));
+      const payload = { taskId };
+      return record.commit({ id: randomUUID(), kind: "task.delete", payload, at: 2 }).receipt.error;
+    };
+    return { link, remove };
+  }
+
+  it("#6377: with nothing sent after it, a bot's last chat can be deleted once the bot has arrived, also after its move was allowed again", async () => {
+    const { link, remove } = homeWithLinks();
+    const { allow, brings, says, part } = link();
+    await brings("one", "two");
+    await says("one");
+    // More of it may come.
+    expect(remove("one")).toBe(CHAT_ARRIVING);
+    allow();
+    expect(remove("two")).toBe(CHAT_ARRIVING);
+    await says("two");
+    expect(remove("two")).toBe(CHAT_ARRIVING);
+    expect(remove("one")).toBeUndefined();
+    expect(await part({ part: "arrived", on: [] })).toBe("taken");
+    expect(remove("two")).toBeUndefined();
+  });
+
+  it("#6377: a refused part ends the move, so its chats can be deleted while the link stays open", async () => {
+    const { link, remove } = homeWithLinks();
+    const { brings, part } = link();
+    await brings("one");
+    expect(remove("one")).toBe(CHAT_ARRIVING);
+    expect(await part({ part: "file", name: "../one.md", bytes: "" })).toBe(MOVE_NOT_TAKEN);
+    expect(remove("one")).toBeUndefined();
+  });
+
+  it("#6377: another link that brings the same bot without a chat doesn't let that chat go while the first still brings it", async () => {
+    const { link, remove } = homeWithLinks();
+    const first = link();
+    await first.brings("one", "two");
+    const second = link();
+    await second.brings("one");
+    expect(remove("two")).toBe(CHAT_ARRIVING);
+    second.close();
+    expect(remove("two")).toBe(CHAT_ARRIVING);
+    await first.says("two");
+    expect(await first.part({ part: "arrived", on: [] })).toBe("taken");
+    expect(remove("two")).toBeUndefined();
+  });
+
+  it("#6377: a chat only a later link brings can be deleted once that link closes, while the first one stays", async () => {
+    const { link, remove } = homeWithLinks();
+    const first = link();
+    await first.brings("one");
+    const second = link();
+    await second.brings("one", "two");
+    expect(remove("two")).toBe(CHAT_ARRIVING);
+    second.close();
+    expect(remove("two")).toBeUndefined();
+    expect(remove("one")).toBe(CHAT_ARRIVING);
+    first.close();
+    expect(remove("one")).toBeUndefined();
+  });
+
   it.each(["nothing new", "new words", "new notes"])(
-    "#6377: moved again after a stop, a chat deleted from the unfinished copy stays out of it, and comes back whole once that copy is removed (%s in it since)",
+    "#6377: after a move stops, a chat can be deleted from the unfinished copy, also after a restart, and comes back whole once that copy is removed and the bot moved again (%s in it since)",
     async (since) => {
       const at = await thisComputerAndHome({ joined: true });
       const moving = await wrenAtParts(at);
-      const { launch, move, deletedAndStopped, launchAtHome, says, cameWithLaunch } = moving;
-      await deletedAndStopped();
+      const { launch, move, stoppedAndDeleted, launchAtHome, says, cameWithLaunch } = moving;
+      await stoppedAndDeleted(since === "nothing new");
       const more = since === "new words" ? ["New words."] : [];
       const notes = since === "new notes" ? "The launch is on Friday." : "The launch is a secret.";
       if (more.length > 0) await says(more[0]!);
@@ -3695,14 +3835,12 @@ describe("moving this computer's bots to the engine it joined", () => {
 
   it("#6377: words written in a chat deleted at home while the move goes on keep the bot here, and come with it once the unfinished copy is removed", async () => {
     const at = await thisComputerAndHome({ joined: true });
-    const { move, deleteLaunch, says, cameWithLaunch } = await wrenAtParts(at);
-    let files = 0;
-    const changed = move(async (body) => {
-      if (body.part !== "file" || ++files !== 2) return;
+    const { move, deleteLaunch, onceLaunchCame, says, cameWithLaunch } = await wrenAtParts(at);
+    const deletedThenSaid = onceLaunchCame(async () => {
       await deleteLaunch();
       await says("New words.");
     });
-    await expect(changed).rejects.toThrow(MOVE_CHANGED);
+    await expect(move(deletedThenSaid)).rejects.toThrow(MOVE_CHANGED);
     expect((await shellNow(at.mac.me)).bots).toContainEqual(
       expect.objectContaining({ id: at.wren, status: "ready" }),
     );
@@ -3713,8 +3851,8 @@ describe("moving this computer's bots to the engine it joined", () => {
 
   it("#6377: an engine from before that fills the unfinished copy brings a chat deleted there back whole", async () => {
     const at = await thisComputerAndHome({ joined: true });
-    const { move, deletedAndStopped, says, cameWithLaunch } = await wrenAtParts(at, true);
-    await deletedAndStopped();
+    const { move, stoppedAndDeleted, says, cameWithLaunch } = await wrenAtParts(at, true);
+    await stoppedAndDeleted();
     const { id } = (await wrenAtHome(at))[0]!;
     await says("New words.");
     const [moved] = await move(async () => {});
@@ -3726,18 +3864,18 @@ describe("moving this computer's bots to the engine it joined", () => {
     "#6377: a chat deleted at home %s stays deleted when the move is finished after a stop, also after a restart",
     async (when) => {
       const at = await thisComputerAndHome({ joined: true });
-      const { move, deleteLaunch, cameWithoutLaunch } = await wrenAtParts(at);
-      let gone = false;
-      const stopped = move(async ({ part }) => {
-        if (part === "file" && when === "while it arrives" && !gone) {
-          gone = true;
-          await deleteLaunch();
-        }
-        if (part === "arrived") throw new MoveRefused(MOVE_LOST);
+      const { move, deleteLaunch, onceLaunchCame, cameWithoutLaunch } = await wrenAtParts(at);
+      const early = when === "while it arrives";
+      const once = onceLaunchCame(async () => {
+        if (early) await deleteLaunch();
+      });
+      const stopped = move(async (body) => {
+        await once(body);
+        if (body.part === "arrived") throw new MoveRefused(MOVE_LOST);
       });
       await expect(stopped).rejects.toThrow(MOVE_LOST);
       const { id } = (await wrenAtHome(at))[0]!;
-      if (!gone) await deleteLaunch();
+      if (!early) await deleteLaunch();
       await homeStartsAgain(at);
       const [moved] = await move(async () => {});
       expect(moved!.botId).toBe(id);
