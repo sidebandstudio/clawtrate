@@ -980,7 +980,7 @@ function GatewayDetails({
                 : connection.status === "connected"
                   ? "This iPhone doesn't have permission to install updates."
                   : byApp
-                    ? `${byApp.title} ${byApp.line}`
+                    ? byApp.title
                     : "Reconnect to check for updates."}
             </Words>
           )
@@ -1339,7 +1339,7 @@ export function Settings({
       <RowContent
         icon="arrow.triangle.2.circlepath"
         label="Software update"
-        line={`${byApp.title} ${byApp.line}`}
+        line={byApp.title}
         lineID="engine-update-row-line"
       />
     ) : update && updateWords ? (

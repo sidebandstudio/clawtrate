@@ -1048,7 +1048,7 @@ it("#4280: the page of a Mac's engine that runs while Clawtrate is open says so 
 });
 
 describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
-  const byApp = "The Clawtrate app on Garden Mac updates it. Update the app there.";
+  const byApp = "The Clawtrate app on Garden Mac updates it.";
   const check = { type: "checkEngineUpdate" };
   const shown = (renderer: ReactTestRenderer, id: string) =>
     renderer.root
@@ -1083,7 +1083,7 @@ describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
     press(renderer, "gateway-details-open");
     press(renderer, "machine-open-2");
     expect(shown(renderer, "engine-update-row-line")).toEqual([
-      "The Clawtrate app on Garden Mac 2 updates it. Update the app there.",
+      "The Clawtrate app on Garden Mac 2 updates it.",
     ]);
     act(() => renderer.unmount());
   });
