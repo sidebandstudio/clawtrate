@@ -22,6 +22,7 @@
 // A bot that asks reads a connected account with no card only where every word its chat was given
 // is known to be from who connected it (`allFromConnector`). So what the engine carries for a
 // person also says whether anything not known to be theirs is behind it (`unproven`).
+import { planningTurn } from "../bots/plan-gate.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Outside } from "../chat/tables.ts";
 import { worksElsewhere } from "../bots/bot.ts";
@@ -234,7 +235,9 @@ export function stamped(
   event: NewEvent,
   team: boolean,
 ): NewEvent {
-  if (from === undefined) return event;
+  // Start approves the lead's handoffs. They keep the speaker of the original turn,
+  // even if a Manager approved the plan in a Member's chat.
+  if (from === undefined || kind === "botTeam.plan.start") return event;
   const { allowed, person } = from;
   const who = senderOf({ from });
   if (event.kind === "task.titled")
@@ -708,7 +711,9 @@ export const asksForWords = (state: StateView, turnId: string | undefined): bool
 
 /** Whether a turn of the bot's asks before changes: as its bot is set, or for its words. */
 export const turnAsks = (state: StateView, botId: string, turnId: string | undefined): boolean =>
-  state.bot(botId)?.permissions === "ask" || asksForWords(state, turnId);
+  state.bot(botId)?.permissions === "ask" ||
+  asksForWords(state, turnId) ||
+  planningTurn(state, turnId);
 
 /** Whether a message holds a Member's words, with a team. */
 const saidAsMember = (state: StateView, { id }: Pick<Message, "id">): boolean =>

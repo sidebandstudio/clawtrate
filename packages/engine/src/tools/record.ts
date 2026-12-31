@@ -1,5 +1,6 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
+import { planRefusal, planRoutineRefusal } from "../bots/plan-gate.ts";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -36,6 +37,8 @@ import {
 } from "../turns/commands.ts";
 import type {
   Decider,
+  Command,
+  Decision,
   Handoff,
   Message,
   NewEvent,
@@ -434,6 +437,214 @@ const WRITE_REFUSED = {
 /** A command that changes nothing. */
 const NONE = { events: [], effects: [] };
 
+/**
+ * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
+ * task keeps which bot and task started it and is one deeper than that task; a message from
+ * another bot is marked as that bot's, and refused when that bot is closed to it. Its name is
+ * the one given, else made from the message.
+ */
+export function startTaskFrom(
+  state: StateView,
+  command: Command,
+  newId: () => string,
+  plan?: { chatOrdinal: number },
+): Decision {
+  const { botId, text, title, startedBy } = command.payload;
+  const target = typeof botId === "string" ? state.bot(botId) : undefined;
+  if (typeof botId !== "string" || target?.status !== "ready") {
+    return { refused: plan && target ? `${target.name} is not ready.` : "That bot is not ready." };
+  }
+  const body = words(text);
+  if (body === undefined) return { refused: "A message needs text." };
+  const by = (startedBy ?? {}) as {
+    botId?: unknown;
+    taskId?: unknown;
+    turnId?: unknown;
+    tool?: unknown;
+  };
+  const parent = typeof by.taskId === "string" ? state.task(by.taskId) : undefined;
+  if (typeof by.botId !== "string" || parent === undefined) {
+    return { refused: "A started task names the task that started it." };
+  }
+  if (!plan) {
+    const reason = planRefusal(state, parent.id);
+    if (reason) return { refused: reason };
+  }
+  // A tool's task is bound to the turn whose call made it, which is still running and not asked
+  // to stop: a Stop decided first leaves nothing for a late call to start.
+  const tool = by.tool === "message_bot" || by.tool === "start_task" ? by.tool : undefined;
+  const source = typeof by.turnId === "string" ? state.turn(by.turnId) : undefined;
+  if (by.turnId !== undefined || by.tool !== undefined) {
+    if (tool === undefined || source === undefined || source.taskId !== parent.id) {
+      return { refused: "A started task names the turn that started it." };
+    }
+    if (!plan && (source.status !== "running" || source.stopRequested))
+      return { refused: TURN_STOPPED };
+    const why = teamRunRefusal(state, source.id, tool === "message_bot" ? botId : undefined);
+    if (why) return { refused: why };
+  }
+  const fromBot = botId === by.botId ? undefined : by.botId;
+  const handoff = command.payload.handoff;
+  if (
+    handoff !== undefined &&
+    ((handoff !== "here" && handoff !== "task") ||
+      tool !== "start_task" ||
+      source === undefined ||
+      parent.botId !== botId ||
+      fromBot !== undefined ||
+      !state.sentByClient(source.messageId))
+  )
+    return { refused: "Only the person's request can be handed to a task of your own." };
+  // Only a new task is refused: one started before, and its reply, go on.
+  if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
+    return {
+      refused: plan
+        ? `The lead can't message ${target.name}.`
+        : `You can't message ${target.name}.`,
+    };
+  }
+  if (fromBot !== undefined && keptFromBot(state, parent.id, target.id)) {
+    return { refused: notSentTo(target.name) };
+  }
+  // The turn keeps its computer even if the person moves the bot while it runs.
+  const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
+  if (!reachesComputer(machine, target.worksOn)) {
+    return { refused: fromBot === undefined ? MOVED_DURING_RUN : OTHER_COMPUTER };
+  }
+  // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
+  const unrunnable =
+    whyNotRunnable(state, { botId, model: null }) ?? whyCommandRefused(state, botId, body);
+  if (unrunnable !== undefined) return { refused: unrunnable };
+  // One deeper than the turn that started it: a turn a message the bot sent from another task of
+  // its own started may be deeper than its task.
+  const depth =
+    (source === undefined ? (parent.startedBy?.depth ?? 0) : turnDepth(state, source)) + 1;
+  if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+  // However deep, every task one message leads to counts for that message.
+  const firstMessageId = source && firstMessageOf(state, source);
+  if (firstMessageId !== undefined && state.tasksStarted(firstMessageId) >= MAX_TASKS_PER_MESSAGE) {
+    return { refused: MESSAGE_FULL };
+  }
+  // Files go only with a message to another bot, kept already in the engine's store.
+  const outgoing = startedFiles(command.payload.files, tool === "message_bot", newId);
+  if ("refused" in outgoing) return outgoing;
+  // Last, so its chat says its runs are used only when that alone stopped this.
+  const pastLimit = startPastLimit(state, target, command.at, {
+    fromBot: fromBot !== undefined,
+    persons: handoff !== undefined,
+  });
+  if (pastLimit !== undefined) return { refused: pastLimit };
+  const pastWeek = startPastWeek(state, target, command.at, {
+    fromBot: fromBot !== undefined,
+    persons: handoff !== undefined,
+  });
+  if (pastWeek !== undefined) return { refused: pastWeek };
+  // A call that does not wait has the reply come back, with no turn of its own when the turn
+  // making it answers a reply that came back: two bots never answer each other's on and on.
+  const answering = source !== undefined && answersReply(state, source);
+  const comesBack = tool === "message_bot" && command.payload.replyBack === true;
+  const replyBack = plan !== undefined || handoff === "here" || (comesBack && !answering);
+  const taskId = newId();
+  const named = words(title);
+  // A handoff carries the files the person gave the turn so far, from the record alone. The
+  // caller cannot supply ids or extend another task's linked-task access.
+  // Keep the indentation of a helper's brief. Validation above still refuses blank requests.
+  const checked = checkedMessage(state, taskId, { text: tool === "message_bot" ? text : body });
+  if ("refused" in checked) return checked;
+  const { files, left } =
+    handoff !== undefined && source
+      ? carriedFiles(state, source)
+      : { files: outgoing.files, left: [] };
+  // The task's bot is told, in its brief, the names of any files that stayed behind.
+  const brief = left.length
+    ? `${checked.body}\n\nThese files were attached but stayed in the chat this task came ` +
+      `from: ${left.join(", ")}. If you need them, say so.`
+    : checked.body;
+  const sent = sendToTask(state, taskId, brief, newId, { ...(files.length && { files }), botId });
+  const [message, ...rest] = sent.events;
+  if (message === undefined) throw new Error("A sent message has its event.");
+  if (handoff !== undefined && files.length) message.payload.copiedFromTask = parent.id;
+  // It is the words of the turn that started it, whichever bot it goes to.
+  Object.assign(message.payload, carried(state, source?.id), firstMessageId && { firstMessageId });
+  // What did not fit is named in the new task, as a result's files that do not fit are.
+  const leftLine: NewEvent[] = left.length
+    ? [
+        {
+          kind: "message.sent",
+          taskId,
+          payload: {
+            messageId: newId(),
+            role: "system",
+            ordinal: Number(message.payload.ordinal) + 1,
+            text: `Not all the files fit in this task. These stayed in the chat it was started from: ${left.join(", ")}.`,
+          },
+        },
+      ]
+    : [];
+  // Asked from a bot team's open chat, it is given what was said there.
+  const chatNote =
+    tool !== "message_bot"
+      ? []
+      : chatNoteEvents(
+          state,
+          {
+            ...{ source: parent, target, taskId },
+            ordinal: Number(message.payload.ordinal) + 1,
+            chatOrdinal: plan?.chatOrdinal ?? nextOrdinal(state, parent.id),
+            request: message.payload.speaker as Payload | undefined,
+            // Asked about first: nothing of the chat goes that the card didn't say.
+            ...(command.payload.chatApproved !== undefined && {
+              approved: command.payload.chatApproved as ChatApproved,
+            }),
+          },
+          newId,
+        );
+  const events: NewEvent[] = [
+    {
+      kind: "task.created",
+      taskId,
+      payload: { botId, title: "", ...chatOfTurn(state, source?.id) },
+    },
+    {
+      kind: "task.origin",
+      taskId,
+      payload: {
+        botId: by.botId,
+        taskId: by.taskId,
+        depth,
+        // Bound together when made: the turn and tool that started it, and its own first turn.
+        ...(source === undefined
+          ? {}
+          : {
+              turnId: source.id,
+              tool,
+              to: botId,
+              firstTurnId: message.payload.startsTurn,
+              firstMessageId,
+              ...(handoff && { handoff }),
+              ...(replyBack ? { replyBack } : {}),
+              ...(comesBack && !replyBack && { replyLate: true }),
+            }),
+      },
+    },
+    // The files are the new task's before its message, in the same commit, carries them.
+    ...outgoing.puts.map((payload) => ({ kind: "file.put", taskId, payload })),
+    fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
+    ...rest,
+    ...leftLine,
+    ...chatNote,
+    {
+      kind: "task.titled",
+      taskId,
+      payload:
+        named === undefined
+          ? { title: titleFrom(body), source: "first-message" }
+          : { title: named, source: "agent" },
+    },
+  ];
+  return { events, effects: sent.effects };
+}
+
 export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
    * A person's sign-in that a bot opened or waited for (`signed-in`), or a bot's read of a
@@ -622,206 +833,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "handoff.late", taskId: sourceTaskId, payload }], effects: [] };
   },
 
-  /**
-   * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
-   * task keeps which bot and task started it and is one deeper than that task; a message from
-   * another bot is marked as that bot's, and refused when that bot is closed to it. Its name is
-   * the one given, else made from the message.
-   */
-  "task.start"(state, command, newId) {
-    const { botId, text, title, startedBy } = command.payload;
-    const target = typeof botId === "string" ? state.bot(botId) : undefined;
-    if (typeof botId !== "string" || target?.status !== "ready") {
-      return { refused: "That bot is not ready." };
-    }
-    const body = words(text);
-    if (body === undefined) return { refused: "A message needs text." };
-    const by = (startedBy ?? {}) as {
-      botId?: unknown;
-      taskId?: unknown;
-      turnId?: unknown;
-      tool?: unknown;
-    };
-    const parent = typeof by.taskId === "string" ? state.task(by.taskId) : undefined;
-    if (typeof by.botId !== "string" || parent === undefined) {
-      return { refused: "A started task names the task that started it." };
-    }
-    // A tool's task is bound to the turn whose call made it, which is still running and not asked
-    // to stop: a Stop decided first leaves nothing for a late call to start.
-    const tool = by.tool === "message_bot" || by.tool === "start_task" ? by.tool : undefined;
-    const source = typeof by.turnId === "string" ? state.turn(by.turnId) : undefined;
-    if (by.turnId !== undefined || by.tool !== undefined) {
-      if (tool === undefined || source === undefined || source.taskId !== parent.id) {
-        return { refused: "A started task names the turn that started it." };
-      }
-      if (source.status !== "running" || source.stopRequested) return { refused: TURN_STOPPED };
-      const why = teamRunRefusal(state, source.id, tool === "message_bot" ? botId : undefined);
-      if (why) return { refused: why };
-    }
-    const fromBot = botId === by.botId ? undefined : by.botId;
-    const handoff = command.payload.handoff;
-    if (
-      handoff !== undefined &&
-      ((handoff !== "here" && handoff !== "task") ||
-        tool !== "start_task" ||
-        source === undefined ||
-        parent.botId !== botId ||
-        fromBot !== undefined ||
-        !state.sentByClient(source.messageId))
-    )
-      return { refused: "Only the person's request can be handed to a task of your own." };
-    // Only a new task is refused: one started before, and its reply, go on.
-    if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
-      return { refused: `You can't message ${target.name}.` };
-    }
-    if (fromBot !== undefined && keptFromBot(state, parent.id, target.id)) {
-      return { refused: notSentTo(target.name) };
-    }
-    // The turn keeps its computer even if the person moves the bot while it runs.
-    const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
-    if (!reachesComputer(machine, target.worksOn)) {
-      return { refused: fromBot === undefined ? MOVED_DURING_RUN : OTHER_COMPUTER };
-    }
-    // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
-    const unrunnable =
-      whyNotRunnable(state, { botId, model: null }) ?? whyCommandRefused(state, botId, body);
-    if (unrunnable !== undefined) return { refused: unrunnable };
-    // One deeper than the turn that started it: a turn a message the bot sent from another task of
-    // its own started may be deeper than its task.
-    const depth =
-      (source === undefined ? (parent.startedBy?.depth ?? 0) : turnDepth(state, source)) + 1;
-    if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
-    // However deep, every task one message leads to counts for that message.
-    const firstMessageId = source && firstMessageOf(state, source);
-    if (
-      firstMessageId !== undefined &&
-      state.tasksStarted(firstMessageId) >= MAX_TASKS_PER_MESSAGE
-    ) {
-      return { refused: MESSAGE_FULL };
-    }
-    // Files go only with a message to another bot, kept already in the engine's store.
-    const outgoing = startedFiles(command.payload.files, tool === "message_bot", newId);
-    if ("refused" in outgoing) return outgoing;
-    // Last, so its chat says its runs are used only when that alone stopped this.
-    const pastLimit = startPastLimit(state, target, command.at, {
-      fromBot: fromBot !== undefined,
-      persons: handoff !== undefined,
-    });
-    if (pastLimit !== undefined) return { refused: pastLimit };
-    const pastWeek = startPastWeek(state, target, command.at, {
-      fromBot: fromBot !== undefined,
-      persons: handoff !== undefined,
-    });
-    if (pastWeek !== undefined) return { refused: pastWeek };
-    // A call that does not wait has the reply come back, with no turn of its own when the turn
-    // making it answers a reply that came back: two bots never answer each other's on and on.
-    const answering = source !== undefined && answersReply(state, source);
-    const comesBack = tool === "message_bot" && command.payload.replyBack === true;
-    const replyBack = handoff === "here" || (comesBack && !answering);
-    const taskId = newId();
-    const named = words(title);
-    // A handoff carries the files the person gave the turn so far, from the record alone. The
-    // caller cannot supply ids or extend another task's linked-task access.
-    // Keep the indentation of a helper's brief. Validation above still refuses blank requests.
-    const checked = checkedMessage(state, taskId, { text: tool === "message_bot" ? text : body });
-    if ("refused" in checked) return checked;
-    const { files, left } =
-      handoff !== undefined && source
-        ? carriedFiles(state, source)
-        : { files: outgoing.files, left: [] };
-    // The task's bot is told, in its brief, the names of any files that stayed behind.
-    const brief = left.length
-      ? `${checked.body}\n\nThese files were attached but stayed in the chat this task came ` +
-        `from: ${left.join(", ")}. If you need them, say so.`
-      : checked.body;
-    const sent = sendToTask(state, taskId, brief, newId, { ...(files.length && { files }), botId });
-    const [message, ...rest] = sent.events;
-    if (message === undefined) throw new Error("A sent message has its event.");
-    if (handoff !== undefined && files.length) message.payload.copiedFromTask = parent.id;
-    // It is the words of the turn that started it, whichever bot it goes to.
-    Object.assign(
-      message.payload,
-      carried(state, source?.id),
-      firstMessageId && { firstMessageId },
-    );
-    // What did not fit is named in the new task, as a result's files that do not fit are.
-    const leftLine: NewEvent[] = left.length
-      ? [
-          {
-            kind: "message.sent",
-            taskId,
-            payload: {
-              messageId: newId(),
-              role: "system",
-              ordinal: Number(message.payload.ordinal) + 1,
-              text: `Not all the files fit in this task. These stayed in the chat it was started from: ${left.join(", ")}.`,
-            },
-          },
-        ]
-      : [];
-    // Asked from a bot team's open chat, it is given what was said there.
-    const chatNote =
-      tool !== "message_bot"
-        ? []
-        : chatNoteEvents(
-            state,
-            {
-              ...{ source: parent, target, taskId },
-              ordinal: Number(message.payload.ordinal) + 1,
-              chatOrdinal: nextOrdinal(state, parent.id),
-              request: message.payload.speaker as Payload | undefined,
-              // Asked about first: nothing of the chat goes that the card didn't say.
-              ...(command.payload.chatApproved !== undefined && {
-                approved: command.payload.chatApproved as ChatApproved,
-              }),
-            },
-            newId,
-          );
-    const events: NewEvent[] = [
-      {
-        kind: "task.created",
-        taskId,
-        payload: { botId, title: "", ...chatOfTurn(state, source?.id) },
-      },
-      {
-        kind: "task.origin",
-        taskId,
-        payload: {
-          botId: by.botId,
-          taskId: by.taskId,
-          depth,
-          // Bound together when made: the turn and tool that started it, and its own first turn.
-          ...(source === undefined
-            ? {}
-            : {
-                turnId: source.id,
-                tool,
-                to: botId,
-                firstTurnId: message.payload.startsTurn,
-                firstMessageId,
-                ...(handoff && { handoff }),
-                ...(replyBack ? { replyBack } : {}),
-                ...(comesBack && answering && { replyLate: true }),
-              }),
-        },
-      },
-      // The files are the new task's before its message, in the same commit, carries them.
-      ...outgoing.puts.map((payload) => ({ kind: "file.put", taskId, payload })),
-      fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
-      ...rest,
-      ...leftLine,
-      ...chatNote,
-      {
-        kind: "task.titled",
-        taskId,
-        payload:
-          named === undefined
-            ? { title: titleFrom(body), source: "first-message" }
-            : { title: named, source: "agent" },
-      },
-    ];
-    return { events, effects: sent.effects };
-  },
+  "task.start": (state, command, newId) => startTaskFrom(state, command, newId),
 
   /**
    * A message a bot's agent sends from a task of its own (`from`, with the running turn the call
@@ -839,7 +851,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "A message names the turn that sent it." };
     }
     if (state.task(source.taskId)?.botId !== botId) return { refused: "That task is not yours." };
-    const stale = teamRunRefusal(state, source.id);
+    const stale = planRefusal(state, source.taskId) ?? teamRunRefusal(state, source.id);
     if (stale) return { refused: stale };
     if (target === undefined) return { refused: WRITE_REFUSED.gone };
     if (target.botId !== botId) return { refused: WRITE_REFUSED.otherBot };
@@ -897,6 +909,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (turn?.worksOn !== undefined && turn.worksOn !== bot.worksOn)
       return { refused: MOVED_DURING_RUN };
     const stale =
+      (target !== "one-task" ? planRoutineRefusal(state, task.id) : undefined) ??
       (turn && teamRunRefusal(state, turn.id)) ??
       (target === "one-task" ? teamChatRefusal(state, task.id) : undefined);
     if (stale) return { refused: stale };

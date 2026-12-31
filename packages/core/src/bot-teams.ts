@@ -17,6 +17,7 @@ export const MAX_BOT_TEAMS = 100;
 export const BOT_TEAMS_FULL = `Clawtrate shows ${MAX_BOT_TEAMS} bot teams at most. Remove one first.`;
 
 export interface BotTeam {
+  planFirst?: boolean;
   id: string;
   name: string;
   /** What the team is for, in the person's words; null for none. */
@@ -57,6 +58,7 @@ export interface TeamChat {
 
 /** A team as a person gives it: what New team and Edit team send. */
 export interface BotTeamSettings {
+  planFirst?: boolean;
   name: string;
   goal: string;
   example: string;

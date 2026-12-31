@@ -205,6 +205,7 @@ type More = {
   team?: "led-by-removed-marlow" | null;
   /** What a Member's connection may do. */
   member?: true;
+  plan?: true | "stopped";
 };
 
 async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", more: More = {}) {
@@ -224,6 +225,7 @@ async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", 
         const helper = row("marlow", keys.marlow, "Nearby sales", texts.marlow);
         const team = {
           id: "team-homes",
+          ...(more.plan && { planFirst: true }),
           name,
           goal: "Decide whether a listing is worth a tour and explain the price.",
           leadBotId: more.team === "led-by-removed-marlow" ? "marlow" : "otto",
@@ -250,6 +252,7 @@ async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", 
           connection: {
             ...state.connection,
             botTeams: true,
+            ...(more.plan && { botTeamPlans: true }),
             ...(more.member && { canManage: false }),
           },
           botTeams: more.team === null ? [] : [team],
@@ -296,7 +299,81 @@ async function open(page: Page, scene: Scene, theme: "dark" | "light" = "dark", 
     {
       keys: { chat: TASK, marlow: MARLOW_TASK, pip: PIP_TASK },
       name: NAME,
-      transcript: chat(scene),
+      transcript: more.plan
+        ? fold(taskOf(TASK, "otto", NAME), [
+            [
+              0,
+              "message.sent",
+              {
+                messageId: "m1",
+                role: "person",
+                ordinal: 1,
+                startsTurn: "u1",
+                text: "Is 14 Willow Lane worth a tour?",
+              },
+            ],
+            [0, "turn.began", { turnId: "u1", canSteer: false }],
+            [
+              1,
+              "message.sent",
+              {
+                messageId: "p1",
+                role: "system",
+                ordinal: 2,
+                status: "whole",
+                text: "The lead proposed a plan.",
+                line: {
+                  kind: "team-plan",
+                  botId: "otto",
+                  teamId: "team-homes",
+                  planId: "p1",
+                  turnId: "u1",
+                  open: false,
+                  receipt: null,
+                  steps: [
+                    { id: "price", botId: "marlow", name: "Marlow", brief: TO_MARLOW },
+                    { id: "tour", botId: "pip", name: "Pip", brief: TO_PIP },
+                  ],
+                },
+              },
+            ],
+            [
+              2,
+              "bot.message",
+              {
+                messageId: "b1",
+                turnId: "u1",
+                ordinal: 3,
+                status: "whole",
+                text: "Review the plan and press Start when you’re ready.",
+              },
+            ],
+            [2, "turn.ended", { turnId: "u1", status: "finished" }],
+            ...(more.plan === "stopped"
+              ? ([
+                  [
+                    3,
+                    "botTeam.plan.receipt",
+                    {
+                      messageId: "p1",
+                      receipt: {
+                        steps: [
+                          { id: "price", botId: "marlow", name: "Marlow", taskId: MARLOW_TASK },
+                          { id: "tour", botId: "pip", name: "Pip", taskId: PIP_TASK },
+                        ],
+                        leftOut: [],
+                      },
+                    },
+                  ],
+                  [
+                    4,
+                    "handoff.stop",
+                    { turnId: "u1", taskId: PIP_TASK, botId: "pip", stop: "cancelled" },
+                  ],
+                ] as Told[])
+              : []),
+          ])
+        : chat(scene),
       theirs: waits && marlow(waits),
       waits,
       more,
@@ -411,6 +488,59 @@ for (const [size, theme] of [
 
   test.describe(`a bot team's chat ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
+
+    test("#8116: another helper at work keeps the waiting plan from saying nothing has started", async ({
+      page,
+    }) => {
+      await open(page, "question", theme, { plan: true });
+      const card = page.getByTestId("team-plan");
+      await expect(card.getByRole("button", { name: "Start", exact: true })).toBeEnabled();
+      await expect(card).not.toContainText("Nothing has started yet.");
+    });
+
+    test("#8116: review each helper’s whole message and take out a step with the keyboard", async ({
+      page,
+    }) => {
+      await open(page, "stopped", theme, { plan: true });
+      const card = page.getByTestId("team-plan");
+      await expect(card).toContainText(TO_MARLOW);
+      await expect(card).toContainText(TO_PIP);
+      const start = card.getByRole("button", { name: "Start", exact: true });
+      await expect(start).toBeEnabled();
+      await expect(card.getByText("Nothing has started yet.")).toBeVisible();
+      await expect(card.locator("li .avatar")).toHaveCount(2);
+      await shot(page, "plan");
+      await card.getByRole("button", { name: "Take out step 2" }).press("Space");
+      await expect(card.getByRole("button", { name: "Put back step 2" })).toBeFocused();
+      await expect(card.getByText(TO_PIP)).toBeVisible();
+      await shot(page, "plan-removed");
+      await card.getByRole("button", { name: "Take out step 1" }).press("Enter");
+      await expect(start).toBeDisabled();
+    });
+
+    test("#8116: a started plan says Stopped on the step that Stop cancelled and on no other", async ({
+      page,
+    }) => {
+      await open(page, "stopped", theme, { plan: "stopped" });
+      const steps = page.getByTestId("team-plan").getByRole("listitem");
+      const stopped = (step: number) => steps.nth(step).getByText("Stopped", { exact: true });
+      await expect(stopped(1)).toBeVisible();
+      await expect(stopped(0)).toHaveCount(0);
+      // An older plan, whose steps the chat no longer holds, says it on its one line.
+      await page.evaluate((key) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const chat = state.transcripts[key]!;
+          const items = chat.items.map((item) =>
+            item.engineLine?.kind === "team-plan"
+              ? { ...item, engineLine: { ...item.engineLine, steps: [] } }
+              : item,
+          );
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+        });
+      }, TASK);
+      await expect(page.getByText("Plan started with 2 steps. 1 stopped.")).toBeVisible();
+    });
 
     test("#4322: the heading names the team and who leads, and its press says who can see the chat", async ({
       page,

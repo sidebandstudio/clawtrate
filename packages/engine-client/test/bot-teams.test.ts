@@ -587,3 +587,63 @@ describe("a person's bot teams in the app", () => {
     });
   });
 });
+
+it("#8116: two devices choose different helpers and both see the one winning receipt", async () => {
+  const { address } = await engine([
+    [
+      {
+        type: "tool",
+        id: "plan",
+        tool: "show_team_plan",
+        input: { steps: [{ bot: "June", brief: "Check the price." }] },
+      },
+    ],
+  ]);
+  const me = await peer(address);
+  const pip = await bot(me, "Pip", undefined, "full");
+  const june = await bot(me, "June");
+  const otto = await bot(me, "Otto");
+  const { teamId } = await me.apply({
+    type: "createBotTeam",
+    team: settings({
+      planFirst: true,
+      members: [pip, june, otto].map((botId) => ({ botId, role: "" })),
+    }),
+    stamp: stamp(me.client),
+  });
+  const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
+  const other = await peer(address);
+  for (const device of [me, other]) await device.apply({ type: "openSession", key });
+  const plan = (device: Peer) => {
+    const item = device.client.state.transcripts[key]?.items.find(
+      (each) => each.engineLine?.kind === "team-plan",
+    );
+    if (item?.engineLine?.kind === "team-plan")
+      return { messageId: item.messageId!, line: item.engineLine };
+    return undefined;
+  };
+  await me.apply({
+    type: "sendMessage",
+    key,
+    text: "Compare homes",
+    mode: "auto",
+    attachmentIds: [],
+  });
+  const press = async (device: Peer, botId: string) => {
+    const { messageId, line } = await until(device.client, () => plan(device));
+    return device.apply({
+      type: "startBotTeamPlan",
+      messageId,
+      planId: line.planId,
+      steps: [{ id: line.steps[0]!.id, botId }],
+      stamp: stamp(device.client),
+    });
+  };
+  const results = await Promise.allSettled([press(me, june), press(other, otto)]);
+  expect(results.map((each) => each.status).sort()).toEqual(["fulfilled", "rejected"]);
+  const winner = results[0]!.status === "fulfilled" ? june : otto;
+  const first = await until(me.client, () => plan(me)?.line.receipt);
+  const second = await until(other.client, () => plan(other)?.line.receipt);
+  expect(first).toEqual(second);
+  expect(first).toMatchObject({ steps: [{ botId: winner }], leftOut: [] });
+});

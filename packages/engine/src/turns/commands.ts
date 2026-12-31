@@ -1,3 +1,4 @@
+import { planChat } from "../bots/plan-gate.ts";
 import {
   ALLOW_ALWAYS,
   ALLOW_LASTING,
@@ -16,6 +17,7 @@ import {
 } from "@clawtrate/agents";
 import { APP_GONE } from "../apps/apps.ts";
 import { APPS_OFF } from "../apps/on.ts";
+import { stoppedIn } from "../bots/team-stop.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { doesByItself } from "../bots/ask-words.ts";
 import { ownerTold } from "../bots/changes.ts";
@@ -92,6 +94,7 @@ import {
   MAX_MESSAGE_REACTIONS,
   type ChatService,
   type MessageCall,
+  type ChatStopped,
   type MessageReply,
   type MessageQuote,
   REACTION_NOT_ONE,
@@ -1061,6 +1064,72 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
+/** Before deleting the handoffs, stop work that could escape a team's restrictions.
+ * Ordinary requests can outlive their chat. A helper's personal work stays its own. */
+export function stopTeamWorkOnDelete(
+  state: StateView,
+  removing: { chatId: string } | { leadId: string },
+): Decided {
+  function stopIfRestricted(chatId: string): Decided {
+    const chat = state.botTeamChat(chatId);
+    if (chat?.taskId !== chatId || !chat.planFirst) return NOTHING;
+    return stopTeamRuns(state, chatId, "delete");
+  }
+  if ("chatId" in removing) return stopIfRestricted(removing.chatId);
+  // A lead may have more than one chat, including ones it no longer leads on the team.
+  const chats = new Set<string>();
+  for (const taskId of state.tasksAtWork()) {
+    const chat = state.botTeamChat(taskId);
+    if (chat?.leadBotId === removing.leadId) chats.add(chat.taskId);
+  }
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const chatId of chats) {
+    const stopped = stopIfRestricted(chatId);
+    events.push(...stopped.events);
+    effects.push(...stopped.effects);
+  }
+  return { events, effects };
+}
+
+/** Stop all and deleting the chat reach the same team work, including retries. */
+export function stopTeamRuns(state: StateView, chatId: string, action: "stop" | "delete") {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  const found: ChatStopped["runs"] = [];
+  let under: Turn | undefined;
+  for (const { taskId, retries, runs } of stoppedIn(state, chatId)) {
+    const inChat = taskId === chatId;
+    // Deletion handles the chat itself. Do not stop its own turns twice.
+    if (inChat && action === "delete") continue;
+    const handoff = inChat ? undefined : state.handoffOf(taskId);
+    // Not a person's doing in a helper's task, which stays read or unread.
+    const from = (event: NewEvent): NewEvent =>
+      inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
+    events.push(...retries.map((retry) => from(cancelled(retry, "stop"))));
+    for (const { turn, kept } of runs) {
+      const queued = turn.status === "queued";
+      const stopped = kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+      if (!queued && stopped.events.length > 0) under ??= turn;
+      events.push(...stopped.events.map(from));
+      effects.push(...stopped.effects);
+      if (action === "stop" && stopped.events.length > 0 && !kept) {
+        const waits = state.openRequests(taskId).some(({ turnId }) => turnId === turn.id);
+        const was = queued ? "queued" : waits ? "waiting" : "working";
+        found.push({ botId: state.task(taskId)!.botId, taskId, turnId: turn.id, was });
+      }
+      // What it did is told where the run was asked for.
+      if (stopped.events.length === 0 || handoff?.turnId !== turn.id) continue;
+      if (handoff.tool === "message_bot" && handoff.stop === null) {
+        events.push(handoffStop(handoff, queued ? "cancelled" : "pending"));
+      } else if (handoff.tool === "person" && queued) {
+        events.push(...targetEnded(state, handoff, "stopped"));
+      }
+    }
+  }
+  return { events, effects, found, under };
+}
+
 /**
  * What a person's Stop reaches of the call `handoff` made: the run it asked for, as last tried, or a
  * run its answer (`reply`) started or waits to start.
@@ -1788,6 +1857,11 @@ function mayJoin(
   { isTheirs }: Pick<Command, "isTheirs">,
   { spoken = false, queued }: { spoken?: boolean; queued?: string },
 ): boolean {
+  if (
+    state.message(turn.messageId)?.fromTask !== undefined &&
+    planChat(state, turn.taskId)?.taskId === turn.taskId
+  )
+    return false;
   if (isTheirs === undefined) return true;
   const messageIds = [turn.messageId, ...(queued === undefined ? [] : [queued])];
   const turnIds = [...retriedTurns(state, turn), turn.id];

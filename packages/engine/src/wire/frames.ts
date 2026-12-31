@@ -1729,6 +1729,20 @@ export type TaskLine =
         timeZone: string;
       } | null;
     }
+  /** A helper's instructions stay on this card until a person starts the chosen steps. */
+  | {
+      kind: "team-plan";
+      botId: string;
+      teamId: string;
+      planId: string;
+      turnId: string;
+      open: boolean;
+      steps: { id: string; botId: string; name: string; brief: string }[];
+      receipt: {
+        steps: { id: string; botId: string; name: string; taskId: string }[];
+        leftOut: string[];
+      } | null;
+    }
   /**
    * `bot-team-proposed`: the task's bot proposed a bot team (`propose_bot_team`): what `team` would
    * be, whole, each bot with its name as it was then. Nothing is made or changed by it: a person
@@ -4524,6 +4538,7 @@ export type BotTeamRoute = "lead" | "open";
 
 /** Several of a person's bots that work together, one of them the lead, as `botTeams.list` gives it. */
 export interface BotTeam {
+  planFirst?: boolean;
   id: string;
   name: string;
   /** What the team is for, in the person's words; null for none. */
@@ -5605,7 +5620,7 @@ export type ServerFrame =
        * `botTeam.update` take the `proposal` they were reviewed from and write its receipt or refuse
        * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
        */
-      botTeams?: { proposals?: true; open?: true };
+      botTeams?: { proposals?: true; open?: true; plans?: true };
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
       /** Deleting a bot keeps its saved apps. */

@@ -710,7 +710,12 @@ const loadsOf = ({
  * for a bot now, which a setup is held to.
  */
 export interface BotResolver {
-  (botId: string, taskId?: string, sent?: SentFor): Promise<BotSetup | undefined>;
+  (
+    botId: string,
+    taskId?: string,
+    sent?: SentFor,
+    planning?: boolean,
+  ): Promise<BotSetup | undefined>;
   current?(botId: string, sent?: SentFor): BotSettings | undefined;
   /** The missing-folder line for a ready bot whose folder is gone, which queued work can keep ready. */
   missing?(botId: string): string | undefined;
@@ -737,7 +742,13 @@ export function createBotResolver(options: {
   const current = (botId: string, sent?: SentFor) =>
     record.view((state) => botSettingsOf(state, botId, sent));
   /** A preview (`look` false) changes nothing: it takes no memory in and marks no folder gone. */
-  const setupOf = (botId: string, taskId: string | undefined, look: boolean, sent?: SentFor) => {
+  const setupOf = (
+    botId: string,
+    taskId: string | undefined,
+    look: boolean,
+    sent?: SentFor,
+    planning = false,
+  ) => {
     const settings = current(botId, sent);
     if (settings === undefined) return undefined;
     const row = record.view((state) => state.bot(botId));
@@ -763,7 +774,10 @@ export function createBotResolver(options: {
       const ever = record.everGivenReferences(botId);
       if (elsewhere && ever) remoteReferences = given;
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
-      const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
+      // Codex leaves the file to us when the session asks. Keep the recorded setting
+      // on the setup for the runner to check against any changes during resolution.
+      const session = planning ? { ...settings, permissions: "ask" as const } : settings;
+      const agentsMd = elsewhere || !loadsOf(session).includes("AGENTS.md");
       parts = turnParts(botsRoot, botId, {
         agentsMd,
         ...(!elsewhere && {
@@ -807,7 +821,8 @@ export function createBotResolver(options: {
       ...(identity === "held" && { withoutAccounts: true as const }),
     };
   };
-  const resolve: BotResolver = async (botId, taskId, sent) => setupOf(botId, taskId, true, sent);
+  const resolve: BotResolver = async (botId, taskId, sent, planning) =>
+    setupOf(botId, taskId, true, sent, planning);
   const preview = (botId: string, taskId: string) => setupOf(botId, taskId, false);
   const missing = (botId: string) => {
     const row = record.view((state) => state.bot(botId));

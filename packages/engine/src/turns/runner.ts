@@ -1,3 +1,4 @@
+import { planningTurn, planReplyNote } from "../bots/plan-gate.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -373,6 +374,7 @@ function settingsOf(state: StateView, taskId: string, botId: string, turnId: str
     fast,
     permissions,
     modelSubscription,
+    planning: planningTurn(state, turnId),
     taskModel: (sent ?? task).model,
     rules,
     askFirst,
@@ -525,6 +527,7 @@ export interface TurnRunnerOptions {
     botId: string,
     taskId?: string,
     sent?: SentFor,
+    planning?: boolean,
   ) => Promise<BotSetup | undefined>) & {
     current?(botId: string, sent?: SentFor): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
@@ -4121,7 +4124,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     for (let tries = 1; ; tries++) {
       const botId = task.botId;
       const before = record.view((state) => settingsOf(state, task.id, botId, turn.id));
-      bot = await resolveBot(botId, task.id, sent);
+      bot = await resolveBot(botId, task.id, sent, before?.planning);
       if (bot === undefined) {
         const row = record.view((state) => state.bot(botId));
         const line =
@@ -4278,6 +4281,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return finish(turn, "failed", { kind: "other" }, why);
       }
       bot = { ...bot, permissions: "ask", forWords: true };
+    }
+    if (record.view((state) => planningTurn(state, turn.id))) {
+      const capabilities = adapter.capabilities();
+      if (
+        !canAskFirst(agents, bot.agent) ||
+        capabilities.ownPermissions === true ||
+        asksNotYet(capabilities)
+      )
+        return finish(
+          turn,
+          "failed",
+          { kind: "other" },
+          "The lead can't ask before changes. Choose another lead to see a plan first.",
+        );
+      bot = { ...bot, permissions: "ask" };
     }
     const canSteer = adapter.capabilities().canSteer && message.via === undefined;
     const subscription = bot.subscription ?? bot.agent;
@@ -4670,6 +4688,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const context = [
         owing ? history : undefined,
         assignment,
+        record.view((state) => planReplyNote(state, task.id, message.fromTask)),
         chatText,
         brief?.handoff,
         asksAnew ? requestFilesText(message) : undefined,

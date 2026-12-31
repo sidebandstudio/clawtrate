@@ -868,7 +868,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["make_app", "revise_app"],
     ...["widget_guide", "make_widget", "update_widget"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
-    ...["list_bot_teams", "propose_bot_team"],
+    ...["list_bot_teams", "propose_bot_team", "show_team_plan"],
   ];
   expect(TOOLS.map(({ name }) => name).sort()).toEqual([...kept, ...answered, ...none].sort());
 });

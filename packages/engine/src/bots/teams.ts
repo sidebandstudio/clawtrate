@@ -1,6 +1,7 @@
 // Bot teams (#4322): several of a person's bots, one that leads, and what each does
 // there. Joining changes nothing of a bot: its rules, access, memory, folder and subscription stay
 // its own, and a role is words, never a permission. Nothing here starts a run.
+import { readMeta, writeMeta } from "../schema.ts";
 import { settingRefusal } from "../setting-refusal.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -71,11 +72,19 @@ export interface BotTeamView {
 
 type Row = Record<string, unknown>;
 
+const planKey = (id: string) => "team-plan-first:" + id;
+export const plansFirst = (db: DatabaseSync, id: string) => readMeta(db, planKey(id)) === "1";
+function savePlanSetting(db: DatabaseSync, team: BotTeamSettings & { id: string }): void {
+  if (team.planFirst) writeMeta(db, planKey(team.id), 1);
+  else db.prepare("DELETE FROM meta WHERE key = ?").run(planKey(team.id));
+}
+
 function toTeam(db: DatabaseSync, row: Row): KeptBotTeam {
   const id = String(row.id);
   return {
     id,
     name: String(row.name),
+    ...(plansFirst(db, id) && { planFirst: true }),
     goal: row.goal === null ? null : String(row.goal),
     leadBotId: row.lead_bot_id === null ? null : String(row.lead_bot_id),
     route: row.route as BotTeamRoute,
@@ -124,6 +133,8 @@ function text(value: unknown, max: number, oneLine: boolean): string | undefined
 const UNSEEN =
   /(?<!\p{Emoji})\ufe0f|(?<!\p{Emoji}\ufe0f?)\u200d|(?![\ufe0f\u200d])[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]/gu;
 
+export const visibleText = (text: string) => text.replace(UNSEEN, "");
+
 /**
  * A proposal without the characters a person couldn't see in its goal and example: a save carries
  * only what they could read. A name and a role with one are refused, as in a person's own save.
@@ -132,7 +143,7 @@ function shown(payload: Payload): Payload {
   const seen = { ...payload };
   for (const field of ["goal", "example"]) {
     const given = seen[field];
-    if (typeof given === "string") seen[field] = given.replace(UNSEEN, "");
+    if (typeof given === "string") seen[field] = visibleText(given);
   }
   return seen;
 }
@@ -160,6 +171,8 @@ function settingsOf(
   if (goal === undefined) return { refused: BOT_TEAM_GOAL_REFUSED };
   const example = text(given.example ?? "", BOT_TEAM_GOAL_MAX_CHARS, false);
   if (example === undefined) return { refused: BOT_TEAM_EXAMPLE_REFUSED };
+  if (given.planFirst !== undefined && typeof given.planFirst !== "boolean")
+    return { refused: "Choose whether to see the plan first." };
   const { route } = given;
   if (route !== "lead" && route !== "open") return { refused: BOT_TEAM_ROUTE_REFUSED };
 
@@ -204,6 +217,7 @@ function settingsOf(
   return {
     name,
     goal: goal || null,
+    ...(given.planFirst === true && { planFirst: true }),
     leadBotId: leader.id,
     route,
     example: example || null,
@@ -299,7 +313,7 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     if (before !== undefined && payload.revision !== before.revision) {
       return { refused: BOT_TEAM_PROPOSE_OLD };
     }
-    const settings = settingsOf(state, shown(payload), before);
+    const settings = settingsOf(state, { ...shown(payload), planFirst: before?.planFirst }, before);
     if ("refused" in settings) return settings;
     if (before !== undefined) {
       const { id: _id, revision: _revision, ...now } = before;
@@ -346,6 +360,7 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
 };
 
 function writeMembers(db: DatabaseSync, team: BotTeamSettings & { id: string }): void {
+  savePlanSetting(db, team);
   db.prepare("DELETE FROM bot_team_members WHERE team_id = ?").run(team.id);
   const add = db.prepare(
     "INSERT INTO bot_team_members (team_id, bot_id, role, position) VALUES (?, ?, ?, ?)",
@@ -379,6 +394,9 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
         `DELETE FROM ${table} WHERE team_id IN (SELECT id FROM bot_teams WHERE removed_at <= ?)`,
       ).run(past);
     }
+    db.prepare(
+      "DELETE FROM meta WHERE key IN (SELECT ? || id FROM bot_teams WHERE removed_at <= ?)",
+    ).run(planKey(""), past);
     db.prepare("DELETE FROM bot_teams WHERE removed_at <= ?").run(past);
     db.prepare("UPDATE bot_teams SET removed_at = ? WHERE id = ?").run(
       event.occurredAt,
@@ -386,6 +404,7 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
     );
   },
   "botTeam.proposal.receipt": receiptProjector,
+  "botTeam.plan.receipt": receiptProjector,
   "botTeam.restored"(db, { payload }) {
     keepLeadOnly(db);
     const id = String(payload.teamId);

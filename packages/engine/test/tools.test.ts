@@ -3070,6 +3070,7 @@ if (process.argv[2] === "serve") {
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",
+      "show_team_plan",
       "start_brief",
       "publish_brief",
       "propose_brief",

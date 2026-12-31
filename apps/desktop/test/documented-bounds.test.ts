@@ -164,6 +164,7 @@ const taskParts: Row[] = [
       pool(T, "items", "attachments"),
       pool(T, "items", "quotes"),
       pool(T, "items", "briefRows"),
+      pool(T, "items", "planSteps"),
     ],
     size(T, "items"),
   ],

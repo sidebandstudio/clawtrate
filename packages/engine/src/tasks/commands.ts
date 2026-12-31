@@ -4,7 +4,13 @@ import { BotError } from "../bots/files.ts";
 import { chatPerson, writesIn } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
-import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
+import {
+  closedUnanswered,
+  goneHandoffs,
+  setAside,
+  stopTeamWorkOnDelete,
+  stopTurn,
+} from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { senderOf } from "../turns/sender.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -341,6 +347,9 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));
     if (refused !== undefined) return { refused };
     const { events, effects } = stopTurns(state, task.id);
+    const team = stopTeamWorkOnDelete(state, { chatId: task.id });
+    events.push(...team.events);
+    effects.push(...team.effects);
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {
       kind: "task.deleted",

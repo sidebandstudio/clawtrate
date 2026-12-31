@@ -4927,7 +4927,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {}, branchTask: true }),
-      botTeams: { proposals: true, open: true },
+      botTeams: { proposals: true, open: true, plans: true },
       ...(APPS_OFF === undefined && {
         apps: true as const,
         appsStay: true as const,

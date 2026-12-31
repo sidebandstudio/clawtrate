@@ -2,6 +2,7 @@
 // stateless, one MCP server a request. Each agent session gets its own token; only its SHA-256 is
 // kept, in memory, with the bot and task it stands for, and every tool acts as that bot in that
 // task. The engine server checks `Host` and refuses an `Origin` before a request reaches here.
+import { planRefusal, planRoutineRefusal } from "../bots/plan-gate.ts";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -61,7 +62,7 @@ import { googleTools, refusedAccess, withAccount, withTimes } from "./google.ts"
 import { NOT_MANAGING, RUN_READ_OTHERS } from "../devices/writes.ts";
 import { askQuestion } from "./ask-question.ts";
 import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
-import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
+import { listBotTeams, proposeBotTeam, showTeamPlan } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
 import { hidesPaths } from "./key-review.ts";
@@ -170,6 +171,7 @@ export const TOOLS: readonly Tool[] = [
   makeBot,
   listBotTeams,
   proposeBotTeam,
+  showTeamPlan,
   startBrief,
   publishBrief,
   proposeBrief,
@@ -1087,6 +1089,15 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           heldToTeam();
           heldToWork();
           heldToWords(tool, grant.taskId, turnId);
+          // Refuse before askPerson reads outgoing files or opens an approval.
+          if (tool === messageBot || tool === startTask || tool === messageTask) {
+            const refusal = record.view((state) => planRefusal(state, grant.taskId));
+            if (refusal) throw new ToolRefusal(refusal);
+          }
+          if (tool === scheduleCheckIn && input.new_task_each_time === true) {
+            const refusal = record.view((state) => planRoutineRefusal(state, grant.taskId));
+            if (refusal) throw new ToolRefusal(refusal);
+          }
           // From here the call is for one account and the same days, also while a card waits.
           if (grant.work) closedToUnnamed(tool, input, call);
           input = withTimes(tool.name, withAccount(tool.name, input, call));

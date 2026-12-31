@@ -224,6 +224,10 @@ export function roleRefusal(
   computer?: string,
 ): string | undefined {
   if (standing === undefined || standing === "original") return undefined;
+  if (kind === "botTeam.plan.start") {
+    if (standing === "unassigned") return unmarkedChanges(computer);
+    if (standing === "member") return ALLOW_REFUSED;
+  }
   if (IMPORT_KINDS.has(kind) || OWNERS_KINDS.has(kind)) return OWNER_DOES;
   if (standing === "owner") return undefined;
   if (PEOPLE_KINDS.has(kind)) return ownerDoes(kind);

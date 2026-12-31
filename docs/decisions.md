@@ -330,7 +330,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Outbox: 16 outgoing messages
   - Questions: (4 pending + 4 settled) question cards
   - Approvals: (16 pending + 8 settled) approval cards
-  - History page: 200 items, plus 300 blocks, 16 pictures, 40 files a bot handed over, 40 sent files, 40 reply quotes and 48 rows of briefs shared by the page
+  - History page: 200 items, plus 300 blocks, 16 pictures, 40 files a bot handed over, 40 sent files, 40 reply quotes, 48 rows of briefs and 5 bot team plan steps shared by the page
   - Inter-session messages: 64 messages
   - Linked runs: 32 × (key 1,024 + a linked run)
   - Steer aliases: 16 × (key 1,024 + an id)
@@ -383,8 +383,9 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Outgoing message: 150,000, today's figure plus headroom: 134,822 on 2026-12-15
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
-  - Per task: 37,000,000, today's figure plus headroom: 36,204,500 on 2026-12-24
-  - State: 415,000,000, today's figure plus headroom: 411,136,479 on 2026-12-29
+  - Per task: 37,000,000, today's figure plus headroom: 35,765,881 on 2026-12-30
+    The latest team plan keeps the full text the person can send with Start. Its five steps share the page. Allowing for JSON escaping adds up to 202,295 characters per task and 1,618,360 across eight tasks. Older plans keep their receipts.
+  - State: 415,000,000, today's figure plus headroom: 404,250,005 on 2026-12-30
     It was 410,000,000. The widgets the bots made add at most 4,194,304 characters (`MAX_WIDGETS_CHARS`), as their designs and values are drawn from the state; the engine refuses one that would pass it. The 500,000,000-character limit still protects each viewer's snapshot.
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20

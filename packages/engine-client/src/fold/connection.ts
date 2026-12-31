@@ -106,6 +106,7 @@ export function welcomed(
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,
+    botTeamPlans: frame.botTeams?.plans === true,
     routineRestore: frame.routineRestore === true,
     sendsAtReset: frame.sendsAtReset === true,
     sendsRunAgain: frame.sendsRunAgain === true,

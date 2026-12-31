@@ -139,6 +139,7 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "list_bot_teams",
   // Shows the person a card proposing a bot team; only their own save makes or changes one.
   "propose_bot_team",
+  "show_team_plan",
   // Save to, remove from and correct in place the bot's own memory, its task's notes or the
   // person's profile.
   "remember",

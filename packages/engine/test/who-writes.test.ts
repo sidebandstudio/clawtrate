@@ -431,7 +431,14 @@ const WRITES_NOT = [
   // The run, and what waits or is there: whose each is decides (`notTheirs`), and a card has its own
   // rule (`maySettle`).
   ...["turn.stop", "turn.retry.cancel", "queued.cancel", "message.delete", "message.unlink"],
-  ...["message.react", "message.save", "request.answer", "request.skip", "botTeam.stop"],
+  ...[
+    "message.react",
+    "message.save",
+    "request.answer",
+    "request.skip",
+    "botTeam.stop",
+    "botTeam.plan.start",
+  ],
   // A chat's own name, place and model.
   ...["task.rename", "task.name.again", "task.pin", "task.mark", "task.unseen", "task.archive"],
   ...["tasks.archive", "tasks.restore"],
