@@ -973,7 +973,7 @@ test("runs its renderer in the operating system's sandbox", () => {
     const levels = integrityLevels([APP_PID, ...renderers.map(({ pid }) => pid)]);
     // One can end before its level is read, as the frame of a page that was closed does.
     const now = new Set(helpers().map(({ pid }) => pid));
-    const read = renderers.filter(({ pid }) => levels.has(pid) || now.has(pid));
+    const read = renderers.filter(({ pid }) => levels.get(pid) !== undefined || now.has(pid));
     expect(read.length, "renderers that still ran").toBeGreaterThan(0);
     for (const { pid } of read)
       expect(levels.get(pid), `integrity level of renderer ${pid}`).toBe(0);
