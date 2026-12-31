@@ -1148,6 +1148,10 @@ export const MAX_QUOTE_CHARS = 1_000;
 export const QUOTE_TOO_MANY = `A message quotes at most ${MAX_MESSAGE_QUOTES} passages.`;
 export const QUOTE_COMMENT_TOO_LONG = `Shorten the comment to ${MAX_QUOTE_CHARS.toLocaleString("en-US")} characters.`;
 
+/** A relative target in a bot's reply. Only the task holding the reply supplies the bot. */
+export const MAIN_CHAT_LINK = { href: "clawtrate-chat:main", label: "Open main chat" } as const;
+export const MAIN_CHAT_MARKDOWN = `[${MAIN_CHAT_LINK.label}](${MAIN_CHAT_LINK.href})`;
+
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
 

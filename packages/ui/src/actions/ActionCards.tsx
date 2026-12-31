@@ -15,7 +15,6 @@ import {
   isOpenOutcome,
   lineOf,
   makeBotMainChat,
-  openChatWith,
   outcomeCounts,
   insideWords,
   outcomeOf,
@@ -54,6 +53,7 @@ import {
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import { CardEnvContext, OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
+import { OpenMainChat } from "../MainChatButton.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { asRunning, clawtrateToolName, clawtrateToolRow, elapsed, ownToolWords } from "../live.ts";
@@ -438,15 +438,7 @@ function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
   if (!mainChat || !openTask) return null;
   return (
     <p className="action-help">
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        data-testid="open-main-chat"
-        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
-      >
-        {openChatWith(mainChat.bot.name)}
-      </button>
+      <OpenMainChat name={mainChat.bot.name} open={() => openTask(mainChat.bot.id, mainChat.key)} />
     </p>
   );
 }

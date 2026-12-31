@@ -187,9 +187,7 @@ export function markClientUse(db: DatabaseSync, command: Command, events: Stored
 }
 
 /** Shown to the person on the failed card too, so it names the maker rather than addressing it. */
-const notMain = (name: string): string =>
-  `${name} makes new bots only from its main chat. To get there, choose ${name} in the sidebar, ` +
-  `above its tasks, or ${name}'s row on Home on the iPhone, then ask there.`;
+const notMain = (name: string): string => `${name} makes new bots only from its main chat.`;
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';
