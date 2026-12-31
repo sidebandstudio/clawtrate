@@ -44,6 +44,7 @@ import {
   schemaOf,
   SWITCH_FILE,
   WRITTEN_FILE,
+  roomFor,
 } from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
@@ -1226,6 +1227,43 @@ describe("a disk that is full while a start changes the record", () => {
     onTestFinished(free);
     return free;
   }
+
+  it("#8836: a copy there is no room for says how much was free only when that was too little, not for a full quota", async () => {
+    const { home, record, before } = oldHome();
+    const { prepare } = DatabaseSync.prototype;
+    const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (sql !== "VACUUM INTO ?") return prepare.call(this, sql);
+      const errno = -system.errno.EDQUOT;
+      throw Object.assign(new Error("quota"), { code: `Unknown system error ${errno}`, errno });
+    });
+    const { statfsSync } = fs;
+    const freeIs = (bytes: number) => {
+      fs.statfsSync = (() => ({ bavail: bytes, bsize: 1 })) as never;
+      syncBuiltinESMExports();
+    };
+    onTestFinished(() => {
+      spy.mockRestore();
+      fs.statfsSync = statfsSync;
+      syncBuiltinESMExports();
+    });
+    const { needed } = roomFor(home, () => 0);
+    for (const [free, room] of [
+      [100 * needed, undefined],
+      [needed, undefined],
+      [needed - 1, { needed, free: needed - 1 }],
+    ] as const) {
+      freeIs(free);
+      // As in the app: without the control socket such a start ends.
+      const { control: _, ...own } = options(home);
+      const held: unknown = await startEngine(own).catch((error: unknown) => error);
+      expect(held).toMatchObject({ why: "no-copy", detail: "The disk is full." });
+      expect((held as EngineHeldError).room).toEqual(room);
+      expect(rowsAt(record)).toEqual(before);
+    }
+  });
 
   it("#5907: says there is not enough space, leaves the record as it was, and opens once there is", async () => {
     const { home, record, before } = oldHome(EARLIER_ANSWERS_MIGRATION - 1);
