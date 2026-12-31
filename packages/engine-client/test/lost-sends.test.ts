@@ -1197,10 +1197,11 @@ describe("a file that goes again in a chat that is almost full", () => {
     connection.end();
     await ended;
     await back(me);
-    const again = pressed();
+    let why: string | undefined;
+    void pressed().then((error) => (why = error?.message));
     await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
     await drop(me);
-    expect((await again)?.message).toBe(NOT_CONNECTED);
+    await expect.poll(() => why).toBe(NOT_CONNECTED);
     disk!.go();
     await back(me);
     await expect.poll(() => calls(me)).toEqual(["file.put.end lost", "file.drop"]);
