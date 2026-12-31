@@ -67,7 +67,8 @@ import { liveRead } from "../../../../packages/ui/src/task-model.ts";
 import { unreadKey, unreadReplies, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { TASKS_FAILED, unreadSeenOnPhone } from "../lists.ts";
 import { arrangementPlace } from "./bot-actions.ts";
-import { TASK_WORDS } from "./summary.ts";
+import { LIST_WORDS, TASK_WORDS } from "./summary.ts";
+import { tasksToCome } from "./access.ts";
 import { filesGroup } from "../../../../packages/ui/src/search/files.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import { routineList } from "./routines.ts";
@@ -326,7 +327,11 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
   const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
   const discoveryFailed = state.discovery.status === "error";
+  // More of its tasks are found as they come, so nothing is said not to be there until then.
+  const toCome = tasksToCome(state);
+  const online = from.status === "connected";
   const shows = SCOPE_GROUPS[scope];
+  const cutShort = toCome && !online && shows.includes("tasks");
   const asks = asksMessages(scope);
   const groups: Array<SearchGroup & { searching: boolean }> = [];
   const facts = (
@@ -437,9 +442,11 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     });
     facts("tasks", {
       count: rows.length,
+      partial: toCome,
       lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
       sections: [{ line: null, rows }],
       actions: [],
+      searching: toCome && online,
     });
   }
 
@@ -475,6 +482,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
             const started = task?.askedFromChat ?? task?.startedBy?.fromKey;
             const fallback =
               !team &&
+              !toCome &&
               (hit.teamAnswerIn ||
                 (hit.role === "assistant" &&
                   hit.teamAnswerIn === undefined &&
@@ -684,13 +692,14 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     groups,
     firstReply: reply,
     readsOn: !!older,
-    saysHowFar: !!below,
+    saysHowFar: !!below || cutShort,
     discoveryFailed,
     connected: state.connection.status === "connected",
     notSearched: asks && !engine ? sources : null,
     where: engine,
     gatewayName: gatewayLabel(state.connection.gatewayUrl),
   }).map(redact);
+  if (cutShort) status.push(LIST_WORDS.partial);
   if (below && !older.reading) status.push(below.line || below.action.label);
   if (engine && asks && from.status !== "connected")
     status.push(redact(SEARCH_WORDS.notConnectedOn(engine, sources)));
@@ -724,7 +733,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
  * from its list, where Back and its chat can find it, so it says so instead.
  */
 export function placeLine(
-  state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "discovery">,
   botName: (id: string) => string,
   hit: Pick<OpeningHit, "botId" | "key" | "sessionId" | "wasListed">,
 ): string | null {
@@ -732,7 +741,8 @@ export function placeLine(
   if (gone) return gone;
   const tasks = Object.hasOwn(state.tasksByBot, hit.botId) ? state.tasksByBot[hit.botId]! : [];
   if (!hit.wasListed && hit.key === botMainConversationKey(hit.botId, tasks)) return null;
-  return unheldLine({ tasksByBot: { [hit.botId]: tasks } }, hit.key, hit.wasListed);
+  const unheld = unheldLine({ tasksByBot: { [hit.botId]: tasks } }, hit.key, hit.wasListed);
+  return unheld && tasksToCome(state) ? TASK_WORDS.stillLoading : unheld;
 }
 
 /**
@@ -754,7 +764,7 @@ function cut(group: SearchGroup, { scope, shown, messages }: SearchInput): Searc
   });
   const [one, many] = GROUP_WORD[group.id];
   const word = total === 1 ? one : many;
-  const rest = group.partial ? "more messages" : `all ${total} ${word}`;
+  const rest = group.partial ? `more ${many}` : `all ${total} ${word}`;
   const more = seeAll
     ? action(`${group.id}:see-all`, `See ${rest}`, { kind: "see-all", scope: seeAll })
     : action(`${group.id}:all`, `Show ${rest}`, { kind: "show-all", group: key });

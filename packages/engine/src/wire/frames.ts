@@ -5348,6 +5348,9 @@ export type ClientFrame =
    * With `holds` too, after a welcome that has `shellMarks`, each shell carries `marks`. `holds` is
    * the marks of the tasks the client holds from an earlier connection, in their order, empty for
    * none: the first shell then has only what changed since.
+   * With `pages` too, after a welcome that has `shellPages`, the first shell lists the newest tasks
+   * and those that can't wait, and `more` asks for the next ones (`more` of the shell). `pages` is
+   * the tasks the client has open: one of these the first shell doesn't list is gone.
    */
   | {
       t: "follow";
@@ -5358,10 +5361,13 @@ export type ClientFrame =
       widgets?: true;
       changes?: true;
       holds?: string;
+      pages?: string[];
     }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
+  /** Asks for the next tasks of a list followed with `pages`. */
+  | { t: "more" }
   /** A machine bots work on leaves: its session ends, as `machine.remove` ends it. */
   | { t: "leave" }
   /** Only on a machine's session: what it says of the turns it runs (`remote.ts` reads `body`). */
@@ -5562,6 +5568,8 @@ export type ServerFrame =
       shellChanges?: true;
       /** It marks each task for a client that says what it `holds`, and sends it only the others. */
       shellMarks?: true;
+      /** It sends the list a part at a time to a client that asks (`follow` with `pages`). */
+      shellPages?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -5699,9 +5707,11 @@ export type ServerFrame =
     }
   /**
    * With `changed`, `tasks` holds only the tasks that changed since the shell before it. `marks`
-   * has `MARK_CHARS` characters for each of `tasks`, to a client that follows with `holds`.
+   * has `MARK_CHARS` characters for each of `tasks`, to a client that follows with `holds`. `more`,
+   * to one that follows with `pages`, is in the first shell and in each that answers a `more`: true
+   * while there are tasks it was not sent. Until then `changed` is about those it was sent.
    */
-  | ({ t: "shell"; changed?: ShellChanges; marks?: string } & Shell)
+  | ({ t: "shell"; changed?: ShellChanges; marks?: string; more?: boolean } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
       t: "task.snapshot";
@@ -5835,6 +5845,7 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
           ...(frame.changes === true && "holds" in frame && { holds: marks(frame.holds) }),
+          ...(frame.changes === true && "pages" in frame && { pages: names(frame.pages) }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);
         return { t: "follow", stream: "shell", ...asks };
@@ -5858,6 +5869,7 @@ export function decodeClientFrame(text: string): ClientFrame {
       exactKeys(frame, ["t", "stream", "taskId"]);
       return { t: "unfollow", stream: taskStream(frame), taskId: name(frame.taskId) };
     case "ping":
+    case "more":
     case "leave":
       exactKeys(frame, ["t"]);
       return { t: frame.t };
@@ -5911,6 +5923,10 @@ function string(value: unknown): string {
 function name(value: unknown): string {
   const text = string(value);
   return text !== "" && text.length <= MAX_NAME_CHARS ? text : bad("Bad id or kind.");
+}
+
+function names(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(name) : bad("Bad list of ids.");
 }
 
 function bad(message: string): never {

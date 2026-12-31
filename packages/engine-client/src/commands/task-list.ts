@@ -397,7 +397,8 @@ export const TASK_LIST_COMMANDS = {
       if (command.settledAfter) return found;
     }
     // The list holds every task that is not archived: a hit in any other is left out and counted,
-    // but for one the engine says is archived when those are asked for too.
+    // but for one the engine says is archived when those are asked for too, and one of a list still
+    // on its way.
     const shown = new Set(
       Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
     );
@@ -417,7 +418,8 @@ export const TASK_LIST_COMMANDS = {
         if (command.settled && hit.archived && hit.cantChange) continue;
         const settled =
           !shown.has(hit.taskId) && command.settled && hit.archived && bots.has(hit.botId);
-        if (!shown.has(hit.taskId) && !settled) {
+        const toCome = client.state.discovery.partial && !hit.archived && bots.has(hit.botId);
+        if (!shown.has(hit.taskId) && !settled && !toCome) {
           excluded.add(hit.taskId);
           continue;
         }

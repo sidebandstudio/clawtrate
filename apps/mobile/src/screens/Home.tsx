@@ -6,7 +6,8 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { LIST_WORDS, listNote } from "../presentation/summary.ts";
+import { LIST_WORDS, listNote, TASK_WORDS } from "../presentation/summary.ts";
+import { tasksToCome } from "../presentation/access.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import {
   memo,
@@ -530,7 +531,11 @@ function MoreChats({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const words = more.all ? "Show less" : `Show ${more.count - TASKS_SHOWN} more`;
+  const words = more.all
+    ? "Show less"
+    : more.loading
+      ? "Show more"
+      : `Show ${more.count - TASKS_SHOWN} more`;
   return (
     <View style={{ flexDirection: "row" }}>
       <GuideLine inset={inset} />
@@ -1992,7 +1997,9 @@ function HomeInner({
             )}
             {state.discovery.partial && (
               <Txt size={S["text-sm"]} color="text-faint" style={{ padding: 10 }}>
-                {LIST_WORDS.partial}
+                {tasksToCome(state) && state.connection.status === "connected"
+                  ? TASK_WORDS.loading
+                  : LIST_WORDS.partial}
               </Txt>
             )}
             {otherMachines}

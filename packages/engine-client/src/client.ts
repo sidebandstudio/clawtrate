@@ -321,6 +321,11 @@ export type EngineClientOptions = {
    * itself: without it what waits names the channel alone.
    */
   showsWorkspaces?: boolean;
+  /**
+   * It shows the newest chats while the others are still to come (`DiscoveryState.partial`), so a
+   * long list comes a part at a time. Without it the list comes whole.
+   */
+  showsPartList?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -688,6 +693,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsLimit = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
+    showsPartList = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -1234,8 +1240,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.shellChanges && { changes: true as const }),
           ...(marks && { holds: "" }),
         };
-        send({ ...shellFollow, ...(marks && { holds: holdsOf(listed) }) });
-        listed &&= { ...listed, nth: 0 };
+        // What changed in a list it had all of comes at once.
+        const pages = marks && frame.shellPages && showsPartList && (!listed || listed.more);
+        send({
+          ...shellFollow,
+          ...(marks && { holds: holdsOf(listed) }),
+          ...(pages && { pages: [...follows.keys()] }),
+        });
+        // Not asked for in parts, all of it comes now.
+        listed &&= { tasks: listed.tasks, nth: 0, ...(pages && { more: true }) };
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -1316,6 +1329,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           return;
         }
         listed = next;
+        // One part at a time, so what the person does meanwhile never waits behind the whole list.
+        if (frame.more) send({ t: "more" });
         bots = frame.bots;
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
@@ -1365,6 +1380,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                     ...(changed && !changed.lost && { changed }),
                     bots: frame.bots.map(shownAllowed),
                     tasks: next.tasks.map(shownPreview),
+                    more: next.more === true,
                   },
                   read,
                   pictures.urlOf,
@@ -2137,6 +2153,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         clearRecords();
+        listed = undefined;
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];

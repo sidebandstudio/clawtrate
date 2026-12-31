@@ -8,6 +8,7 @@ import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { profileTasks, TASKS_FAILED, taskRows, unreadSeenOnPhone } from "../lists.ts";
 import { COMPOSER_WORDS } from "../presentation/composer.ts";
 import { TASK_WORDS } from "../presentation/summary.ts";
+import { tasksCurrent } from "../presentation/access.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -39,7 +40,7 @@ export function ProfileTasks({
   const runtime = useRuntime();
   const { redact } = runtime;
   const listed = profileTasks(bot, state.tasksByBot[bot.id]);
-  const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const current = tasksCurrent(state);
   const rows =
     listed &&
     taskRows(
