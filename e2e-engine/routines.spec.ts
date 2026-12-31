@@ -47,7 +47,10 @@ function spelled(ms: number, tz: string): string {
   const now = Date.now();
   const relative =
     day(ms) === day(now) ? "Today, " : day(ms) === day(now + 86_400_000) ? "Tomorrow, " : "";
-  return `${relative}${date}, ${time}`;
+  // The year is said only where it isn't the one now, as in "Fri Jan 1, 2027" read in December.
+  const yearOf = (at: number) => day(at).slice(0, 4);
+  const year = yearOf(ms) === yearOf(now) ? "" : `, ${yearOf(ms)}`;
+  return `${relative}${date}${year}, ${time}`;
 }
 
 const view = (page: Page) => page.getByTestId("routines-view");

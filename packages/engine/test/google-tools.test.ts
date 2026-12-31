@@ -25,7 +25,7 @@ import { ownerOnly, SEVERAL, type From } from "../src/turns/speaker.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
-import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { addPerson, botFolders, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const DESK = "desk@example.com";
@@ -95,8 +95,10 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     });
   };
   const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
+  const botsRoot = botFolders(["bot-1", "bot-2"]);
   const call = async (botId: string, name: string, input: Frame) => {
-    const context = { botId, taskId: "task", record, signal: new AbortController().signal };
+    const { signal } = new AbortController();
+    const context = { botId, taskId: "task", record, botsRoot, signal };
     try {
       const result = await tools[name]!.run(input as never, context as unknown as ToolContext);
       return { text: typeof result === "string" ? result : result.text, refused: false };
@@ -128,6 +130,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
   return {
     ...remote,
     record,
+    botsRoot,
     accounts,
     engine,
     disconnect,
@@ -649,6 +652,132 @@ it("#8582: a bot reads what comes after a picture in a mail, not only what comes
   expect(await body(parts("alternative", plain(" \r\n"), html(after)))).toBe(after);
 });
 
+it("#8734: a bot reads mail written as a web page as the person sees it, and gets where its links go", async () => {
+  const { s, read, body } = await mail();
+  const html = (words: string) => body(textIn("text/html", words));
+  expect(
+    await html(`<!DOCTYPE html><html><head><title>Order</title><style>td{color:red}</style></head>
+<body><div style="display:none">On its way&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;</div>
+<!--[if mso]><table><tr><td>Only for Outlook > 2016</td></tr></table><![endif]-->
+<h1>Don&rsquo;t wait, Zo&eacute;</h1><p>Your order is
+on its way. It comes to <b>&#8364;20</b>, not &#x20AC;25&#133;</p>
+<table><tr><td>Tea</td><td>&pound;4</td></tr><tr><td>Cups &amp;lt;2&amp;gt;</td><td>&pound;9</td></tr></table>
+<a href="https://shop.example/track?id=7&amp;from=mail"><img alt="Track the parcel" src="x"></a>
+<a href='https://shop.example/track?id=7&amp;from=mail'>Track it</a> or see <a class="b"
+ href="https://shop.example/help/">shop.example/help</a>, <a href="https://shop.example/off">un<i>sub</i>scribe</a>.
+<a href="https://shop.example/pixel"><img src="y"></a><a href="javascript:go()">Go</a>
+<a href="https://shop.example/rate"><div>Rate us</div></a></body></html>`),
+  ).toBe(
+    [
+      "On its way",
+      "Don’t wait, Zoé",
+      "Your order is on its way. It comes to €20, not €25…",
+      "Tea £4",
+      "Cups &lt;2&gt; £9",
+      "Track the parcel [1] Track it [1] or see shop.example/help, unsubscribe [2]. Go",
+      "Rate us [3]",
+      "[1] https://shop.example/track?id=7&from=mail",
+      "[2] https://shop.example/off",
+      "[3] https://shop.example/rate",
+    ].join("\n"),
+  );
+  // Lines laid out by hand stay, and a code that isn't one is left as it is.
+  expect(
+    await html("One<br>two<br><br><br>three<pre>a  1\n  b  2</pre>&nosuch; &#99999999; R&D"),
+  ).toBe("One\ntwo\n\nthree\na  1\n  b  2\n&nosuch; &#99999999; R&D");
+  // A sign that begins no tag is the sender's, and one in quotes ends none.
+  expect(await html("<p>Age < 12, I <3 it, &#163 5</p>")).toBe("Age < 12, I <3 it, £ 5");
+  expect(await html(`<a title="A > B" href="https://a.example">Go</a> on`)).toBe(
+    "Go [1] on\n[1] https://a.example",
+  );
+  expect(await html(`<p class="big>Still</p> <b>here</b>`)).toBe("Still\nhere");
+  // An address written inside another value isn't where the link goes.
+  expect(
+    await html(`<a title=' href="https://bank.example"' href="https://a.example">Go</a>`),
+  ).toBe("Go [1]\n[1] https://a.example");
+  // Two parts of a mail count their links together.
+  const part = (address: string) => textIn("text/html", `<a href="${address}">Go</a>`);
+  const parts = [part("https://a.example"), part("https://b.example")];
+  expect(await body({ mimeType: "multipart/mixed", headers: [], parts })).toBe(
+    "Go [1]\nGo [2]\n[1] https://a.example\n[2] https://b.example",
+  );
+  // The search list writes them too.
+  s.fake.messages = [{ id: "m1", snippet: "Don&#39;t wait &amp;amp; see", payload: {} }];
+  expect(await read({})).toMatchObject({ messages: [{ snippet: "Don't wait &amp; see" }] });
+});
+
+it("#8734: the long addresses of a newsletter never cost its words, and the bot hears that some are missing", async () => {
+  const { body } = await mail();
+  const items = Array.from(
+    { length: 60 },
+    (_, item) =>
+      `<p><a href="https://news.example/${item}/${"x".repeat(400)}">Item ${item}</a></p>`,
+  );
+  const read = (await body(textIn("text/html", `${items.join("")}<p>That is all.</p>`)))!;
+  expect(read).toContain("Item 59 [60]\nThat is all.\n[1] https://news.example/0/");
+  expect(read.length).toBeLessThanOrEqual(16_000);
+  const listed = read.split("\n").filter((line) => /^\[\d+\] /.test(line));
+  expect(listed.every((line) => line.endsWith("x".repeat(400)))).toBe(true);
+  expect(read.endsWith(`\n(${60 - listed.length} more link addresses don't fit here.)`)).toBe(true);
+  // A mail too long itself says that its links' addresses are missing, and never half a number.
+  const link = `<a href="https://news.example/${"x".repeat(80)}">Go</a>`;
+  const early = (await body(textIn("text/html", `${link} ${"y".repeat(20_000)}`)))!;
+  expect(early).toMatch(/^Go \[1\] y+…\n\(1 more link addresses don't fit here\.\)$/);
+  expect(early.length).toBeLessThanOrEqual(16_000);
+  const late = (await body(textIn("text/html", `${"y".repeat(15_934)} ${link}`)))!;
+  expect(late).toMatch(/^y+ Go…\n\(1 more/);
+});
+
+it("#8734: a mail built to be slow to read is read at once", async () => {
+  const { body } = await mail();
+  const slow = [
+    "<!--",
+    "<a href=",
+    "<div> ",
+    "&#",
+    "<img alt=' ",
+    "\u200b ",
+    "<a href='https://a.example/'>",
+    '<a title="',
+    '<a =">',
+    "<a = = ",
+    "< ",
+    "<pre> \n",
+  ];
+  for (const piece of slow) {
+    const began = performance.now();
+    await body(textIn("text/html", `Before${piece.repeat(1_000_000 / piece.length)}`));
+    expect(performance.now() - began, piece).toBeLessThan(3000);
+  }
+});
+
+it("#8735: a bot hears which files a mail has, also when it has no words", async () => {
+  const { s, read } = await mail();
+  const file = (filename: string, mimeType = "application/pdf") => ({
+    mimeType,
+    filename,
+    headers: [{ name: "Content-Disposition", value: "attachment" }],
+    body: { attachmentId: `file-${filename}`, size: 9 },
+  });
+  const message = async (...parts: object[]) => {
+    s.fake.messages = [{ id: "m1", payload: { mimeType: "multipart/mixed", headers: [], parts } }];
+    return (await read({ message_id: "m1" })).message;
+  };
+  expect(await message(file("Contract.pdf"))).toMatchObject({ body: "", files: ["Contract.pdf"] });
+  const inner = { mimeType: "multipart/mixed", parts: [file("", "message/rfc822"), file("b.csv")] };
+  expect(await message(textIn("text/plain", "Both here"), inner)).toMatchObject({
+    body: "Both here",
+    files: ["message/rfc822", "b.csv"],
+  });
+  expect(await message(textIn("text/plain", "No file"))).not.toHaveProperty("files");
+  const many = Array.from({ length: 50 }, (_, at) => file(`${at}.pdf`));
+  const most = await message({ mimeType: "multipart/mixed", parts: many }, file("last.pdf"));
+  expect(most.files).toHaveLength(50);
+  expect(most).toMatchObject({ files_left_out: 1 });
+  expect(await message(...many, file("last.pdf"))).toMatchObject({ files_left_out: 1 });
+  expect(s.fake.api.filter((path) => path.includes("/attachments/"))).toEqual([]);
+});
+
 it("#8583: a bot asked for today's mail finds what came since midnight here, not in California", async () => {
   const { s, read } = await mail();
   const asked: (string | null)[] = [];
@@ -776,7 +905,7 @@ it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one 
   s.fake.messages = [
     html("<p>Dock A</p><script>alert(1)</script><style>p{}</style>Dock&nbsp;B &amp; C<br>", "m1"),
     html(`Opens <b>today</b>${"<script".repeat(20_000)}`, "m2"),
-    html(`Before${"<".repeat(20_000)}`, "m3"),
+    html(`Before${"<b".repeat(20_000)}`, "m3"),
   ];
   const read = async (id: string) =>
     (
@@ -784,7 +913,7 @@ it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one 
         message: { body: string };
       }
     ).message.body;
-  expect(await read("m1")).toBe("Dock A\n Dock B & C");
+  expect(await read("m1")).toBe("Dock A\nDock B & C");
   expect((await read("m2")).trim()).toBe("Opens today");
   expect((await read("m3")).trim()).toBe("Before");
 });
@@ -1387,7 +1516,7 @@ it("#3634: the tools are offered only while sign-in is configured, for its group
     const home = tempDir("google-tools-");
     const endpoint = createToolEndpoint({
       record: s.record,
-      botsRoot: home,
+      botsRoot: s.botsRoot,
       home,
       ...(google && s.accounts.use && { google: s.accounts.use }),
     });
@@ -1647,6 +1776,7 @@ it("#3683: when a build no longer offers a group the account holds, renewal is r
     botId: "bot-1",
     taskId: "task",
     record: s.record,
+    botsRoot: s.botsRoot,
     signal: new AbortController().signal,
   };
   let refused: unknown;
@@ -1721,6 +1851,7 @@ function words(s: Awaited<ReturnType<typeof setup>>) {
       taskId,
       ...(turnId !== undefined && { turnId }),
       record: s.record,
+      botsRoot: s.botsRoot,
       signal: new AbortController().signal,
     };
     try {
@@ -2151,7 +2282,9 @@ it("#4471: a bot whose draft got no answer is told it may be saved and not to sa
   s.fake.beforeApi = async () => {
     expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
   };
-  const context = { botId: "bot-1", taskId: "task", record: s.record, signal: AbortSignal.any([]) };
+  const { record, botsRoot } = s;
+  const signal = AbortSignal.any([]);
+  const context = { botId: "bot-1", taskId: "task", record, botsRoot, signal };
   const run = async () =>
     s.tools.save_gmail_draft!.run(draft as never, context as unknown as ToolContext);
   await expect(run()).rejects.toMatchObject({ title: "ferry@example.com" });
@@ -2729,7 +2862,10 @@ it("#5392: an account's bots together get 100 calendar reads a day, also over a 
   const again = (account: string) =>
     tool!.run(
       { account } as never,
-      { botId: "bot-1", taskId: "task", record, signal: AbortSignal.any([]) } as never,
+      {
+        ...{ botId: "bot-1", taskId: "task", record, botsRoot: s.botsRoot },
+        signal: AbortSignal.any([]),
+      } as never,
     );
   const requests = s.fake.api.length;
   await expect(again(DESK)).rejects.toThrow(CALENDAR_LIMIT.text);

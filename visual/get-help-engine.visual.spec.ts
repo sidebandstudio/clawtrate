@@ -452,7 +452,6 @@ const WHY: {
     title: "a run stopped for the bot's rules says so, and where to change them",
     error: { kind: "other", rules: true },
     line: "The agent couldn't enforce the bot's rules for this run.",
-    instead: "Review Rules in the bot's settings, then try again.",
     opens: `${OPENS} The message includes “The agent couldn't enforce the bot's rules for that run.”`,
   },
   {
@@ -518,6 +517,10 @@ for (const size of SHOWN) {
         await expect(panel.getByTestId("help-ask-opens")).toHaveText(opens);
         await expect(panel.getByTestId("help-ask")).toHaveText("Ask Otto to fix this");
         await picture(panel, `get-help-engine-${name}-dark-${size.name}.png`);
+        if (error.rules) {
+          await panel.getByRole("button", { name: "Open Rules" }).click();
+          await expect(panel).toHaveCount(0);
+        }
       });
 
     test("#1649: Get help says when no bot can answer, and keeps its own repairs", async ({

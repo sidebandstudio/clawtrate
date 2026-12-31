@@ -50,6 +50,19 @@ export const updateBusyThen = (on: string): string =>
 const about = (bytes: number): string =>
   bytes > 9e8 ? `about ${Math.ceil(bytes / 1e9)} GB` : `about ${Math.ceil(bytes / 1e8) * 100} MB`;
 
+/**
+ * What keeps `file` from the engine, as a person reads it, from the system's `code`. Windows gives
+ * one code for a file another program holds and for one this user may not change.
+ */
+export function fileBlocked(code: unknown, file: string, platform: string): string {
+  if (code === "EBUSY") return `Another program is using ${file}.`;
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS")
+    return platform === "win32" && code !== "EROFS"
+      ? `Another program is using ${file}, or Clawtrate isn't allowed to change it.`
+      : `Clawtrate isn't allowed to open or change ${file}.`;
+  return `Clawtrate couldn't read or write ${file}.`;
+}
+
 export const MAKE_ROOM = "Make some room, then try again.";
 
 /** `missing`: how many bytes more have to be free, where the engine said it. */
@@ -65,6 +78,10 @@ export const updateDiskFull = (on: string): string =>
   `There isn't enough free space ${on} for the update.`;
 export const updateDiskFullThen = (on: string): string =>
   `There wasn't enough free space ${on} for the update.`;
+
+/** The desktop app there runs the engine, and updates it with itself. */
+export const updateInApp = (on: string): string =>
+  `Open Clawtrate ${on}: it offers its own updates.`;
 
 export const updateUnfinished = (on: string): string =>
   `An earlier update ${on} isn't finished. Try again in a minute.`;

@@ -639,9 +639,13 @@ describe("bringing bots over", () => {
     expect(read(atlas, "USER.md")).toBe("Lives by the sea.\n");
     expect(read(coder, "SOUL.md")).toBe("# Coder\n");
     expect(read(writer, "MEMORY.md")).toBe("Writes poems.\n");
-    expect(readdirSync(join(atlas as string, "skills")).sort()).toEqual(["brew", "tidy"]);
-    expect(row.bots[0]?.left).toMatchObject({ skillSecretFiles: 1, pictureNotImage: 1 });
-    expect(row.bots[0]?.came).toMatchObject({ files: 4, skills: 2, chats: 3 });
+    expect(readdirSync(join(atlas as string, "skills")).sort()).toEqual(["brew"]);
+    expect(row.bots[0]?.left).toMatchObject({
+      skillSecretFiles: 1,
+      pictureNotImage: 1,
+      skillsOff: 1,
+    });
+    expect(row.bots[0]?.came).toMatchObject({ files: 4, skills: 1, chats: 3 });
 
     const tasks = tasksOf(e);
     expect(tasks.map((task) => task.title).sort()).toEqual(["Compacted", "Long chat", "Weather"]);
