@@ -1482,6 +1482,11 @@ export type TranscriptItem = {
   /** On the engine, a message in the person's place of a chat brought over from another app. */
   broughtOver?: true;
   /**
+   * On the engine, with a team: it refuses this person to have the message sent again at a plan's
+   * reset. An engine from before says nothing, and refuses the press.
+   */
+  notAtReset?: true;
+  /**
    * On the engine, with a team, to a Member: the message isn't theirs to cancel, take back, send
    * now, delete or unlink.
    */

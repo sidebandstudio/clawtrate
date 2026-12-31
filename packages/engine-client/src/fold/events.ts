@@ -543,6 +543,7 @@ export const PROJECT: Record<string, Projector> = {
       ...handedToOf(payload.handedTo),
       ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
       ...(payload.via != null && { via: payload.via as NonNullable<Message["via"]> }),
+      ...(payload.notAtReset === true && { notAtReset: true as const }),
       ...(payload.cantChange === true && { cantChange: true as const }),
       ...(payload.directInstruction === true && { directInstruction: true as const }),
     };

@@ -1528,6 +1528,26 @@ describe("#3617: what each role may ask for", () => {
     expect((await read(me))[3]).toBeUndefined();
   });
 
+  it("#8812: each app is told which messages it can't have sent again at a plan's reset, as they come and when it opens the chat", async () => {
+    const e = engine();
+    const { kit, me } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    const read = async (peer: Peer) =>
+      (await snapshotOf(peer, taskId)).messages.map((each) => each.notAtReset);
+    await read(me);
+    for (const from of [OWNERS, PHONES]) e.send(taskId, from);
+    const came: unknown[] = [];
+    while (came.length < 2) {
+      const { events } = await until(me, (frame) => frame.t === "task.events");
+      for (const { kind, payload } of events as { kind: string; payload: Frame }[])
+        if (kind === "message.sent") came.push(payload.notAtReset);
+    }
+    expect(came).toEqual([undefined, true]);
+    me.send({ t: "unfollow", stream: "task", taskId });
+    expect(await read(me)).toEqual([undefined, true]);
+    expect(await read(kit)).toEqual([true, true]);
+  });
+
   it("#3617: a search tells each app who sent each message it finds", async () => {
     const e = engine();
     const { sam, me } = await apps(e);

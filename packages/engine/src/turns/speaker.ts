@@ -75,6 +75,16 @@ export interface From {
   person?: string;
 }
 
+/**
+ * Whether the message `id` names whoever asks as its sender, so that with a team they may have it
+ * sent again. One that names nobody is the owner's only while the engine has no reference for them.
+ */
+export const isSendersOwn = (
+  state: StateView,
+  { owner, person }: { owner: boolean; person?: string | null },
+  id: string,
+): boolean => state.speakerOf(id).person === (owner ? state.ownerPerson() : (person ?? null));
+
 /** What the people themselves said in a bot team's open chat, apart from the bots (`ownerOnly`). */
 export interface SaidThere {
   /** All of it is the original owner's, sent from an app. */

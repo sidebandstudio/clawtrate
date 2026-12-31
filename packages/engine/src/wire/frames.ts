@@ -385,6 +385,12 @@ export interface Message {
    */
   from?: PersonShown;
   /**
+   * With a team, on a message a person sent: it doesn't name this app's person as its sender, so the
+   * engine refuses them to have it sent again at a plan's reset (`message.at-reset`), and no other
+   * message goes with it (`saidInto`). Absent from an engine before it.
+   */
+  notAtReset?: true;
+  /**
    * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
    * the person's own. Also on one with no `from`, where the label over the message before it stands
    * for it too. An app from before this leaves it alone.
@@ -743,7 +749,7 @@ export const REPLY_PREVIEW_CHARS = 512;
  * What a person said into the run of their message `first`, that one first and the rest in order:
  * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
  * run and those it retries. A message that got a run of its own is in none of them, and one that
- * `went` again by itself has gone already.
+ * `went` again by itself has gone already. One marked `notAtReset` goes with no other.
  */
 export function saidInto(
   first: Message,
@@ -754,6 +760,8 @@ export function saidInto(
   const more = messages.filter(
     (each) =>
       each.id !== first.id &&
+      !first.notAtReset &&
+      !each.notAtReset &&
       each.role === "person" &&
       // A client sent it: no routine's, no other bot's and none of the engine's own words.
       each.commandId !== null &&

@@ -16,6 +16,7 @@ import {
 import { answerBody } from "./commands.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { wasInstruction } from "./repeats-answer.ts";
+import { isSendersOwn } from "./speaker.ts";
 
 const STILL_GIVING =
   "Clawtrate is still finding out whether the bot got your last message. Try again in a moment.";
@@ -36,8 +37,7 @@ export function saidIntoRun(
   if ((status !== "failed" && status !== "stopped") || first.commandId === null) return [first];
   const person = state.speakerOf(first.id).person;
   const team = state.team();
-  if (team && from && (from.owner ? state.ownerPerson() : (from.person ?? null)) !== person)
-    return [first];
+  if (team && from && !isSendersOwn(state, from, first.id)) return [first];
   const all = saidInto(
     first,
     new Set(turns.map(({ id }) => id)),

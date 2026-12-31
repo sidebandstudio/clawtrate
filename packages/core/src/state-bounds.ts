@@ -1588,6 +1588,7 @@ const item = flagged<TranscriptItem>()({
   from: person,
   writerUnknown: FLAG,
   broughtOver: FLAG,
+  notAtReset: FLAG,
   cantChange: FLAG,
   directInstruction: FLAG,
   engineLine,

@@ -5,6 +5,9 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Effect, EngineRecord } from "../src/index.ts";
+import type { Viewer } from "../src/devices/people.ts";
+import type { Standing } from "../src/devices/roles.ts";
+import { notTheirs, notWritten, whoseMessages } from "../src/devices/whose.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { weekOf } from "../src/turns/week-limit.ts";
@@ -17,6 +20,8 @@ const GRACE = 10 * 60_000;
 const LATE = 12 * 60 * 60_000;
 const ME: From = { allowed: "owner", owner: true };
 const NOOR: From = { allowed: "manage", owner: false, person: "noor" };
+/** A phone never marked as the owner's, nor as anyone's of a team. */
+const PHONE: From = { allowed: "manage", owner: false, device: "phone" };
 
 function engine() {
   const path = recordPath();
@@ -64,6 +69,7 @@ function engine() {
   return {
     ...{ db, commit, ok, stops, stopped, press, fire },
     record: () => record,
+    now: () => now,
     retry: ({ taskId, turnId }: Stopped) =>
       record.snapshot(taskId).turns.find((turn) => turn.id === turnId)?.retry,
     messages: ({ taskId }: Stopped) => record.snapshot(taskId).messages,
@@ -421,6 +427,94 @@ describe("#5276: a message sent again when the plan resets", () => {
     const theirs = e.stopped({}, NOOR);
     expect(e.press(theirs).error).toBe("Only your own message is tried again.");
     expect(e.press(theirs, NOOR).error).toBeNull();
+  });
+
+  describe("#8812: the engine marks a message for each app exactly where it refuses to send it again at the reset", () => {
+    const PEOPLE: readonly [string, Standing, From][] = [
+      ["the original owner", "original", ME],
+      ["a later Owner", "owner", NOOR],
+      ["a Manager", "manager", { ...NOOR, person: "max" }],
+      ["a Member", "member", { ...NOOR, allowed: "operate", person: "kit" }],
+      ["an unmarked phone", "unassigned", PHONE],
+    ];
+    type Engine = ReturnType<typeof engine>;
+    type Chat = ReturnType<Engine["stopped"]>;
+    const team = (e: Engine) => {
+      for (const [person, role] of [
+        ["noor", "owner"],
+        ["max", "manager"],
+        ["kit", "member"],
+      ] as const)
+        addPerson(e.db, person, role, e.now());
+    };
+    /** Who is there with no team, or once everyone else left it. */
+    const ALONE = PEOPLE.filter(([, , from]) => from.person === undefined);
+    /** For each person and chat: whether the engine refuses the press, once its mark said the same. */
+    const refusals = (e: Engine, chats: readonly Chat[], people = PEOPLE) =>
+      Object.fromEntries(
+        people.map(([name, standing, from]) => {
+          const { owner, person = null } = from;
+          const viewer = { standing, scopes: [], owner, person } as unknown as Viewer;
+          const each = chats.map((chat) => {
+            const { marked, gate } = e.record().view((state) => {
+              const { taskId, turnId } = chat;
+              const asks = ["message.at-reset", { taskId, turnId }] as const;
+              return {
+                marked: whoseMessages(state, [chat.messageId], viewer).get(chat.messageId)!
+                  .notAtReset,
+                gate:
+                  notWritten(state, viewer, ...asks, undefined) ??
+                  (standing === "member" ? notTheirs(state, person, ...asks) : undefined),
+              };
+            });
+            const refused = (gate ?? e.press(chat, from).error) !== null;
+            expect(marked, `${name}, ${chats.indexOf(chat)}`).toBe(refused || undefined);
+            return refused;
+          });
+          return [name, each];
+        }),
+      );
+
+    it("#8812: with no team nothing is marked", () => {
+      const e = engine();
+      const chats = [e.stopped(), e.stopped({}, PHONE)];
+      expect(Object.values(refusals(e, chats, ALONE)).flat()).not.toContain(true);
+    });
+
+    it("#8812: with a team, also once everyone else left it", () => {
+      const e = engine();
+      const before = [e.stopped(), e.stopped({}, PHONE)];
+      team(e);
+      const chats = [...before, ...PEOPLE.map(([, , from]) => e.stopped({}, from))];
+      // From before the team, the owner's own and a phone's; since, one of each of `PEOPLE`.
+      const refused = {
+        "the original owner": [false, true, false, true, true, true, true],
+        "a later Owner": [true, true, true, false, true, true, true],
+        "a Manager": [true, true, true, true, false, true, true],
+        "a Member": [true, true, true, true, true, false, true],
+        "an unmarked phone": [true, true, true, true, true, true, true],
+      };
+      expect(refusals(e, chats)).toEqual(refused);
+      e.db.exec("UPDATE people SET removed_at = 3000");
+      expect(refusals(e, chats, ALONE)).toEqual({
+        "the original owner": refused["the original owner"],
+        "an unmarked phone": refused["an unmarked phone"],
+      });
+    });
+
+    it("#8812: an owner who never wrote from their own app keeps the button on what their phone sent", () => {
+      const e = engine();
+      const chat = e.stopped({}, PHONE);
+      team(e);
+      expect(e.record().view((state) => state.ownerPerson())).toBeNull();
+      expect(refusals(e, [chat])).toEqual({
+        "the original owner": [false],
+        "a later Owner": [true],
+        "a Manager": [true],
+        "a Member": [true],
+        "an unmarked phone": [true],
+      });
+    });
   });
 });
 

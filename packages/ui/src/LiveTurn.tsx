@@ -1161,6 +1161,7 @@ function RunEndingCard({
     connection?.sendsAtReset === true &&
     connection.canOperate &&
     available !== null &&
+    !asked?.notAtReset &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
   // come while the engine still sends it.
