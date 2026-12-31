@@ -690,6 +690,45 @@ it("#8696: the reason and the installer to run by hand stay beside a later offer
   const running = { kind: "downloading", version: "1.1.0", received: 1, expected: 9 } as const;
   expect(shown(running).html.split(said)).toHaveLength(2);
 
+  // Downloaded again and ready: nothing beside it may say that no update installs here.
+  const elsewhere = kept({
+    kind: "handoff-failed",
+    version: "1.1.0",
+    reason: "no-installer-path",
+  });
+  const ready = shown(
+    { kind: "verified", offerId: "opaque", version: "1.1.0", size: 100 },
+    { ...elsewhere, install: { kind: "restart-available", offerId: "opaque" } },
+  );
+  expect(ready.html).toContain("Ready to install.");
+  expect(ready.html).toContain("Clawtrate 1.1.0 wasn't installed. Couldn't install it from here.");
+  expect(ready.html).not.toContain("can't install updates on this system");
+  expect(ready.actions).toEqual(["Restart to Update"]);
+  expect(ready.html.match(/data-variant="primary"/g)).toHaveLength(1);
+  // A folder no update can go into has its own notice, and that alone.
+  const quoted = {
+    ...kept({ kind: "handoff-failed", version: "1.1.0", reason: "windows-folder-quote" }),
+    install: { kind: "unavailable-in-this-build", reason: "windows-folder-quote" },
+  } as const;
+  const alone = shown(offered("1.1.0"), quoted).html;
+  expect(alone).toBe(shown(offered("1.1.0"), { install: quoted.install }).html);
+  expect(alone).toContain("has an apostrophe");
+  // Beside an attempt at the same version, that version is named once, on one line.
+  const lastAttempt = {
+    kind: "old-version-running",
+    from: "1.0.0",
+    running: "1.0.0",
+    target: "1.1.0",
+    track: "stable",
+  } as const;
+  expect(shown(offered("1.2.0"), { ...download, lastAttempt }).html).toContain(
+    ">Clawtrate 1.0.0 is running, not 1.1.0. Couldn't save the update on this device.</small>",
+  );
+  const other = { ...lastAttempt, target: "1.0.5" } as const;
+  expect(shown(offered("1.1.0"), { ...download, lastAttempt: other }).html).toContain(
+    "is running, not 1.0.5. Clawtrate 1.1.0 wasn't installed. Couldn't save",
+  );
+
   // The failure itself says it once, and a check with nothing newer leaves nothing to install.
   expect(shown(handOver.lastFailure.state).html).not.toContain("wasn't installed");
   const quiet = [

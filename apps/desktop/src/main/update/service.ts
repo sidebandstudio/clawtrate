@@ -386,6 +386,8 @@ export class DesktopUpdateService {
     const { state: before, selectedTrack: track, lastFailure } = this.snapshot;
     if (state.kind === "verified" && lastFailure?.state.kind === "failed") this.forgetFailure();
     if (!updateTryFailed(state) || !track) return;
+    // The app's own download says nothing about a hand-over that failed.
+    if (state.kind === "failed" && lastFailure?.state.kind === "handoff-failed") return;
     // A download that changed after its check names no version: the state it ends does.
     const of = "version" in state ? state : (state.lastOffer ?? before);
     if ("version" in of)
@@ -1235,6 +1237,7 @@ export class DesktopUpdateService {
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
       return this.reply("accepted");
     };
+    const { lastFailure } = this.snapshot;
     this.triedAgain();
     this.publish({ kind: "preparing", version, offerId: id });
     const file = await engine.verifiedArtifact(id, selectedTrack, version);
@@ -1304,6 +1307,7 @@ export class DesktopUpdateService {
         this.writes = this.writes.then(() => this.options.store.forgetAttempt?.()).catch(() => {});
         await this.writes;
         if (this.closed) return this.reply("superseded");
+        if (lastFailure) this.snapshot = { ...this.snapshot, lastFailure };
         this.pendingInstall = install;
         this.publish(state);
         return this.reply("accepted");

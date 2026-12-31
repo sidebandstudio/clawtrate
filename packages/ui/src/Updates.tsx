@@ -119,9 +119,12 @@ function registrationFailed({ install }: DesktopUpdateSnapshot) {
   );
 }
 
-/** The failed try that still stands beside what shows now; null while it is what shows. */
+/**
+ * The failed try that still stands beside what shows now; null while it is what shows, and where no
+ * update goes in from here, which has a notice of its own.
+ */
 function failedBefore(s: DesktopUpdateSnapshot, pending: UpdateTrack | null) {
-  const last = s.lastFailure;
+  const last = downloadBlocked(s.install) ? null : s.lastFailure;
   const stands = !pending && s.state.kind !== "nothing-newer" && !updateTryFailed(s.state);
   return last && stands && last.track === s.selectedTrack ? last : null;
 }
@@ -834,11 +837,18 @@ export function Updates({
           (state.kind === "failed" && state.reason === "invalid-version"))))
       ? attemptLine(s.lastAttempt, s.runningTrack, state.kind === "not-checked")
       : null;
-  // It names its own version: the offer beside it may be a newer one, which nobody tried yet.
+  // It names its own version, unless the attempt before it on its line does: the offer beside it may
+  // be a newer one, which nobody tried yet.
   const before = failedBefore(s, pending);
   const failedLine =
     before &&
-    `Clawtrate ${versionLabel(before.version, before.track)} wasn't installed. ${updateRow({ ...s, state: before.state }, null).line}`;
+    (attempt && s.lastAttempt?.target === before.version
+      ? ""
+      : `Clawtrate ${versionLabel(before.version, before.track)} wasn't installed. `) +
+      // Its own words say that no update ever installs here, which the offer beside it denies.
+      (before.state.reason === "no-installer-path"
+        ? "Couldn't install it from here."
+        : updateRow({ ...s, state: before.state }, null).line);
   const saving = s.pendingTrack
     ? `Saving ${names[s.pendingTrack]} as the update track…`
     : pending
@@ -938,8 +948,9 @@ export function Updates({
             {!failureInNotice && failureDetails}
             {cleanupLine(s) && <small className="sp-line">{cleanupLine(s)}</small>}
             {notice && !pending && <small className="sp-line">{notice}</small>}
-            {attempt && <small className="sp-line">{attempt}</small>}
-            {failedLine && <small className="sp-line">{failedLine}</small>}
+            {(attempt || failedLine) && (
+              <small className="sp-line">{[attempt, failedLine].filter(Boolean).join(" ")}</small>
+            )}
             {message && <small className="sp-line">{message}</small>}
           </div>
           {shownAction && (

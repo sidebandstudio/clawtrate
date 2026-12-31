@@ -383,7 +383,10 @@ it("#8696: on Windows the app still tries a failed download again by itself, and
 
 it("#8696: on Windows a failed hand-over stays, also once the app downloaded the update again", async () => {
   const launch = vi.fn(async (): Promise<"installer-failed" | null> => "installer-failed");
-  const service = await startWindows({ installer: { ...installer, launch } });
+  const service = await startWindows({
+    installer: { ...installer, launch },
+    quitAfterLaunch: () => {},
+  });
   await service.checkQuietly();
   const first = (state(service) as Offered).offerId;
   await service.download(first);
@@ -396,13 +399,26 @@ it("#8696: on Windows a failed hand-over stays, also once the app downloaded the
   expect(service.get()).toMatchObject({ state: lastFailure.state, lastFailure });
   await service.checkQuietly();
   expect(service.get()).toMatchObject({ state: { kind: "offered" }, lastFailure });
+  // The app's own download fails first, then works: neither says the hand-over would.
+  server.route("/files/setup.exe", (_req, res) => res.destroy());
   await service.setBackgroundDownload(true);
-  await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"), settled);
+  await vi.waitFor(() => expect(state(service).kind).toBe("failed"), settled);
+  expect(service.get().lastFailure).toEqual(lastFailure);
+  server.route("/files/setup.exe", bytes(fixture.body));
+  await service.checkQuietly();
+  expect(service.get().install.kind).toBe("restart-available");
   expect(service.get().lastFailure).toEqual(lastFailure);
   // Cancel at the question is no try.
   const { offerId } = state(service) as { offerId: string };
   await service.restart(offerId, () => "cancel");
   expect(service.get().lastFailure).toEqual(lastFailure);
+  // Nor at the second one, right before the installer.
+  const answers = ["stop", "cancel"] as const;
+  let asked = 0;
+  await service.restart(offerId, () => answers[asked++]);
+  expect(asked).toBe(2);
+  expect(launch).toHaveBeenCalledOnce();
+  expect(service.get()).toMatchObject({ state: { kind: "verified" }, lastFailure });
   launch.mockResolvedValue(null);
   await service.restart(offerId);
   expect(launch).toHaveBeenCalledTimes(2);
