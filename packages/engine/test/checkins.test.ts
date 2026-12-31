@@ -27,7 +27,7 @@ import { lastRun, nextRun } from "../src/checkins/schedule.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { moveTo } from "./moved.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
-import { connect, serve, SECRET } from "./socket.ts";
+import { connect, manualClock, owner, serve, SECRET } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -181,6 +181,214 @@ describe("check-ins", () => {
       prepare.mockRestore();
       db.close();
     }
+  });
+
+  it("#8337: waking during a file check sends one late interval run without a second catch-up", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    const awake = T0 + 3 * HOUR + MINUTE;
+    e.clock.set(awake);
+    scan.resolve([]);
+    await scan.promise;
+    await e.worker.drain();
+    scheduler.tick();
+    await scan.promise;
+    expect(sent(e.record, id)).toHaveLength(1);
+    expect(runs(e.record, id)).toMatchObject([{ slot: T0 + HOUR, firedAt: awake }]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 4 * HOUR);
+  });
+
+  it("#8337: a missed hour does not hide one that came due during the file check", async () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 * * * *", timeZone: "UTC" });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    e.clock.set(T0 + HOUR + GRACE + 1);
+    scheduler.tick();
+    e.clock.set(T0 + 2 * HOUR);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toMatchObject([{ slot: T0 + 2 * HOUR, status: "sent" }]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 3 * HOUR);
+  });
+
+  it("#8337: a file check begun within the ten minutes keeps the scheduled run even if it finishes later", async () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 10 * * *", timeZone: "UTC" });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    const due = T0 + HOUR;
+    e.clock.set(due + GRACE);
+    scheduler.tick();
+    e.clock.set(due + GRACE + 1);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toMatchObject([
+      { slot: due, firedAt: due + GRACE + 1, status: "sent" },
+    ]);
+  });
+
+  it.each(["immediate", "shared"] as const)(
+    "#8323: answers a read between due routines and respects edits, pauses and removals with a %s folder check",
+    async (folder) => {
+      const e = engine();
+      await e.worker.stop();
+      const ids = Array.from({ length: 20 }, () =>
+        create(e, { kind: "once", at: T0 + HOUR }),
+      ).sort();
+      const [edit, pause, remove, move] = ids.slice(-5);
+      const ran: string[] = [];
+      const peer = await owner((await serve(e.record)).port);
+      e.record.subscribe((event) => {
+        if (event.kind !== "checkin.ran") return;
+        ran.push(String(event.payload.checkInId));
+        if (ran.length === 1)
+          peer.send({ t: "read", id: "read", kind: "checkin.get", payload: { checkInId: edit } });
+      });
+      const clock = manualClock();
+      clock.jump(T0);
+      const recheckBot = vi.fn(() => (folder === "shared" ? Promise.resolve() : undefined));
+      const scheduler = createCheckInScheduler({ record: e.record, clock, recheckBot });
+      onTestFinished(() => scheduler.stop());
+      scheduler.start();
+      clock.advance(HOUR);
+      expect(await peer.next()).toMatchObject({ t: "answer", id: "read", ok: true });
+      expect(ran.length).toBeGreaterThan(0);
+      expect(ran.length).toBeLessThan(ids.length - 5);
+      e.clock.set(clock.now());
+      e.command("checkin.update", { checkInId: edit, text: "New plan." });
+      e.command("checkin.disable", { checkInId: pause });
+      e.command("checkin.remove", { checkInId: remove });
+      e.command("checkin.update", {
+        checkInId: move,
+        schedule: { kind: "once", at: T0 + 2 * HOUR },
+      });
+      clock.advance(MINUTE);
+      await vi.waitFor(() =>
+        expect(ran).toEqual(ids.filter((id) => ![pause, remove, move].includes(id))),
+      );
+      expect(sent(e.record, edit!)[0]?.text).toBe("New plan.");
+      expect(checkIn(e.record, move!)?.nextRunAt).toBe(T0 + 2 * HOUR);
+      expect(scheduler.lastError).toBeUndefined();
+      if (folder === "shared") expect(recheckBot).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("#8323: a clock rollback between sends leaves the later cron slot due", async () => {
+    const e = engine();
+    await e.worker.stop();
+    const hourly = { kind: "cron", expression: "0 * * * *", timeZone: "UTC" };
+    const ids = [create(e, hourly), create(e, hourly)].sort();
+    e.scheduler.start();
+    onTestFinished(() => e.scheduler.stop());
+    e.clock.set(T0 + 2 * HOUR);
+    e.scheduler.tick();
+    e.clock.set(T0 + HOUR);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs(e.record, ids[0]!)).toMatchObject([{ slot: T0 + 2 * HOUR }]);
+    expect(runs(e.record, ids[1]!)).toMatchObject([{ slot: T0 + HOUR, firedAt: T0 + HOUR }]);
+    expect(checkIn(e.record, ids[1]!)?.nextRunAt).toBe(T0 + 2 * HOUR);
+  });
+
+  it("#8323: a file replaced after its scan is checked again before the routine runs", async () => {
+    const e = engine();
+    await e.worker.stop();
+    const taskId = e.command("task.create", { botId: "bot-1" }).receipt.made[0]!;
+    const put = (name: string) =>
+      e.command("file.put", {
+        taskId,
+        name,
+        type: "text/plain",
+        size: 1,
+        hash: name[0]!.repeat(64),
+        forRoutine: true,
+      }).receipt.made[0]!;
+    const id = create(e, { kind: "once", at: T0 + HOUR }, { files: [put("a.txt")] });
+    const lostFiles = async () => {
+      const file = e.record.view((s) => s.keptFiles(id)[0]!);
+      return file.name === "b.txt" ? [file.id] : [];
+    };
+    const scheduler = createCheckInScheduler({ ...e, lostFiles });
+    scheduler.start();
+    onTestFinished(() => scheduler.stop());
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    await Promise.resolve();
+    const edit = e.command("checkin.update", { checkInId: id, files: [put("b.txt")] });
+    expect(edit.receipt.error).toBeNull();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs(e.record, id)).toEqual([]);
+    scheduler.tick();
+    await vi.waitFor(() =>
+      expect(runs(e.record, id)).toMatchObject([
+        { status: "failed", reason: "b.txt is missing. Choose it again." },
+      ]),
+    );
+  });
+
+  it("#8323: a second sleep between sends leaves both missed runs attributed to the first sleep", async () => {
+    const e = engine();
+    const daily = { kind: "cron", expression: "0 10 * * *", timeZone: "UTC" };
+    const ids = [create(e, daily), create(e, daily)];
+    const clock = manualClock();
+    clock.jump(T0);
+    const scheduler = createCheckInScheduler({ record: e.record, clock });
+    scheduler.start();
+    onTestFinished(() => scheduler.stop());
+    clock.advance(HOUR + 20 * MINUTE);
+    clock.advance(HOUR);
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const id of ids)
+      expect(runs(e.record, id)).toMatchObject([
+        { status: "skipped-missed", reason: "The computer was asleep when it was due." },
+      ]);
+  });
+
+  it("#8323: closing mid-tick leaves only the remaining slots due on restart", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    await e.worker.stop();
+    const ids = Array.from({ length: 8 }, () => create(e, { kind: "once", at: T0 + HOUR })).sort();
+    e.clock.set(T0 + HOUR);
+    e.scheduler.start();
+    e.scheduler.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    e.scheduler.stop();
+    const fired = ids.filter((id) => runs(e.record, id).length);
+    expect(fired.length).toBeGreaterThan(0);
+    expect(fired.length).toBeLessThan(ids.length);
+    expect(fired).toEqual(ids.slice(0, fired.length));
+    e.record.close();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(e.scheduler.lastError).toBeUndefined();
+    const again = engine(path);
+    again.clock.set(T0 + HOUR);
+    expect(again.scheduler.tick()).toBe(ids.length - fired.length);
+    expect(again.scheduler.tick()).toBe(0);
+    for (const id of ids) expect(runs(again.record, id)).toHaveLength(1);
+    await again.worker.drain();
+  });
+
+  it("#7940: repeated ticks share a pending file check and Stop prevents it from firing", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const scan = Promise.withResolvers<string[]>();
+    const lostFiles = vi.fn((_id: string, _stop: AbortSignal) => scan.promise);
+    const scheduler = createCheckInScheduler({ ...e, lostFiles });
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    scheduler.tick();
+    expect(lostFiles).toHaveBeenCalledTimes(1);
+    scheduler.stop();
+    expect(lostFiles.mock.calls[0]![1].aborted).toBe(true);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toEqual([]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + HOUR);
   });
 
   it("an every whose anchor is past fires at the next multiple and moves on by its interval", async () => {

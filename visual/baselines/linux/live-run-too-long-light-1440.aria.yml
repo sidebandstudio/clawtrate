@@ -128,7 +128,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - alert:
+    - group:
       - paragraph: Otto couldn't finish this turn
       - button "Dismiss this error"
       - paragraph: This conversation got too long for Codex. Your next message carries on from what was said so far.

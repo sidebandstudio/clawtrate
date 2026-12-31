@@ -178,7 +178,7 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
     .toBe("completed");
   // Past the wait the card stays open, with its options, and its task still waits.
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
+  await expect(card.getByRole("button", { name: /Lake loop/ })).toBeEnabled();
   await expect(transcript(page)).not.toContainText("Expired");
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   expect(await status(key)).toBe("waiting");
@@ -205,12 +205,12 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   await expect.poll(() => status(key)).toBe("waiting");
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
+  await expect(card.getByRole("button", { name: /Lake loop/ })).toBeEnabled();
   await page.reload();
   await botRow(page, "Greenshank").click();
   await taskRow(page, "Greenshank", "Needs me").click();
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
+  await expect(card.getByRole("button", { name: /Lake loop/ })).toBeEnabled();
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   // A second window shows the same open card.
   const other = await page.context().newPage();
@@ -276,7 +276,7 @@ test("F-113: an answer after the agent stops waiting but before its turn ends ap
   expect(own.relay!.stopWaiting("ask_question")).toBe(1);
   await expect.poll(() => own.pausing()).toBe(1);
   try {
-    await card.getByRole("radio", { name: /Lake loop/ }).click();
+    await card.getByRole("button", { name: /Lake loop/ }).click();
     await expect(card).toHaveCount(0);
   } finally {
     own.release();

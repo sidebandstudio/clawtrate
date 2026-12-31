@@ -2,9 +2,9 @@
 // F-368): kept on it, sent with the push address at once and on each connection, and a deleted bot
 // let go.
 
-import { createStore, QUIET_HOURS_DEFAULT, type ClawtrateState } from "@clawtrate/core";
+import { createStore, QUIET_HOURS_DEFAULT, type ClawtrateState, type Task } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Permission, PushHost } from "../src/host/push.ts";
+import type { DeliveredAlert, Permission, PushHost } from "../src/host/push.ts";
 import { createPush } from "../src/push.ts";
 
 afterEach(() => {
@@ -51,8 +51,125 @@ function setUp(
   const push = createPush(host, { call, store, onShell }, kept, engineId);
   const sets = () => calls.filter(({ kind }) => kind === "device.push.set").map((c) => c.payload);
   const shell = () => shells.forEach((listener) => listener());
-  return { push, store, sets, shell };
+  return { push, store, sets, shell, system: host.system };
 }
+
+function alerts() {
+  const { push, store, shell, system } = setUp();
+  const tap = { engineId: "engine-1", botId: "code", taskId: "task" };
+  const shown: DeliveredAlert[] = [];
+  const show = (kind: string, fields = {}, date = 10) => {
+    const dismiss = vi.fn(async () => {});
+    shown.push({ date, payload: { ...tap, kind, ...fields }, dismiss });
+    return dismiss;
+  };
+  system.delivered = async () => shown.slice();
+  const read = (task: Partial<Task>, connectedAt = 20) => {
+    const stamp = { gatewayId: tap.engineId, target: 1, connectedAt };
+    store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, ...stamp, status: "connected" },
+      discovery: { ...state.discovery, tasksRead: stamp },
+      tasksByBot: {
+        pip: [
+          {
+            key: tap.taskId,
+            sessionId: tap.taskId,
+            botId: "pip",
+            status: "done",
+            unread: false,
+            ...task,
+          } as Task,
+        ],
+      },
+    }));
+    shell();
+  };
+  return { push, store, show, read };
+}
+
+it("#8398: an answered approval leaves while another still waits and a stopped run loses its alerts", async () => {
+  const { show, read } = alerts();
+  const first = show("approval", { turnId: "first", requestId: "ask" });
+  const second = show("approval", { turnId: "second", requestId: "ask" });
+  const question = show("question");
+  const generic = show("approval");
+  read({ status: "waiting", openRequests: ["second:ask"] });
+  await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
+  expect(second).not.toHaveBeenCalled();
+  expect(question).not.toHaveBeenCalled();
+  expect(generic).not.toHaveBeenCalled();
+  read({
+    status: "stopped",
+    unread: true,
+    serviceWaits: [{ seq: 1, service: "slack", stands: "post", place: null, at: 5 }],
+  });
+  await vi.waitFor(() => expect(second).toHaveBeenCalledOnce());
+  expect(question).toHaveBeenCalledOnce();
+  expect(generic).not.toHaveBeenCalled();
+  read({ status: "stopped", unread: true });
+  await vi.waitFor(() => expect(generic).toHaveBeenCalledOnce());
+});
+
+it("#8398: a read chat loses its reply and routine alerts while a question waits for the last request to close", async () => {
+  const { show, read } = alerts();
+  const reply = show("finished");
+  const routine = show("routine");
+  const question = show("question");
+  read({ status: "running", unread: true });
+  await Promise.resolve();
+  expect(reply).not.toHaveBeenCalled();
+  expect(routine).not.toHaveBeenCalled();
+  read({ status: "running" });
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
+  expect(routine).toHaveBeenCalledOnce();
+  expect(question).not.toHaveBeenCalled();
+  read({ status: "running", openRequests: [] });
+  await vi.waitFor(() => expect(question).toHaveBeenCalledOnce());
+});
+
+it("#8398: coming to the front checks only this connection’s rows and alerts older than its welcome", async () => {
+  const { push, store, show, read } = alerts();
+  read({});
+  await Promise.resolve();
+  const old = show("approval");
+  const newer = show("question", {}, 21);
+  const away = show("approval", { engineId: "other" });
+  const missing = show("finished", { taskId: "missing" });
+  const unknown = show("other");
+  const failure = show("failed");
+  const lost = show("disconnected");
+  const { connection } = store.get();
+  store.update((state) => ({ ...state, connection: { ...connection, connectedAt: 22 } }));
+  push.foreground(true);
+  await Promise.resolve();
+  expect(old).not.toHaveBeenCalled();
+  store.update((state) => ({ ...state, connection }));
+  push.foreground(true);
+  await vi.waitFor(() => expect(old).toHaveBeenCalledOnce());
+  expect(newer).not.toHaveBeenCalled();
+  read({}, 30);
+  await vi.waitFor(() => expect(newer).toHaveBeenCalledOnce());
+  expect(away).not.toHaveBeenCalled();
+  expect(missing).not.toHaveBeenCalled();
+  expect(unknown).not.toHaveBeenCalled();
+  expect(failure).not.toHaveBeenCalled();
+  expect(lost).not.toHaveBeenCalled();
+});
+
+it("#8398: a computer that disconnects while iOS lists alerts keeps them until it reconnects", async () => {
+  const { store, show, read } = alerts();
+  const question = show("question");
+  read({});
+  store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, status: "disconnected" },
+  }));
+  await Promise.resolve();
+  expect(question).not.toHaveBeenCalled();
+  read({}, 30);
+  await vi.waitFor(() => expect(question).toHaveBeenCalledOnce());
+});
 
 it("#7632: local approval notes follow the kept ends, including a coded bot, and resume without a write", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
