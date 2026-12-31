@@ -247,6 +247,8 @@ export type ConnectionState = {
    * (its welcome's `botTeams.open`). False on an engine from before: the choice isn't offered.
    */
   botTeamOpen?: boolean;
+  /** A helper can be paused in just one team. */
+  botTeamPause?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
@@ -1000,6 +1002,8 @@ export type Task = {
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
   activityAt?: number | null;
+  /** The first run waits for this bot to resume on its team. */
+  teamHeld?: true;
   /** On the engine, it is a chat of a bot team, not of one since removed. */
   teamChat?: TeamChat;
   /** The team chat that asked for this task's latest run. */
@@ -1808,6 +1812,8 @@ export type EngineAgent = {
   updateTo?: string;
   /** The same, where any later one will do too. */
   updateFrom?: string;
+  /** On Windows, too old: the last look found the same copy as the one before, not updated since. */
+  sameCopy?: true;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
@@ -2567,6 +2573,16 @@ export type Transcript = TaskActivity & {
    * or what a read reads. Present and true only then.
    */
   earlierLimit?: true;
+  /**
+   * With `earlierLimit`: the page before what is shown can be read all the same (`loadEarlier` with
+   * a `way`), and what is farthest from it is let go.
+   */
+  readsBack?: true;
+  /**
+   * Messages between two parts shown were let go: the first item below them, empty when none below
+   * is drawn. Above it is what the reader reads, from it on the newest messages, which always stay.
+   */
+  gapBefore?: string;
   /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.

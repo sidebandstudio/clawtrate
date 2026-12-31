@@ -929,7 +929,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string; oldest?: string };
+) => { value: unknown } | { refused: string; oldest?: string; through?: number };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

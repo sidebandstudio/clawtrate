@@ -41,11 +41,9 @@ import {
   type SharedSkill,
   type DeletedSkill,
   MEMORY_FORMAT_UPDATE,
-  type MemoryEntry,
   type MemoryItems,
   type MemoryItemSource,
   type MemoryCut,
-  type MemoryUnread,
   type MemoryFile,
   type TurnContext,
 } from "@clawtrate/core";
@@ -611,11 +609,32 @@ export const BOT_COMMANDS = {
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {
-    const { items, unread = [] } = (await client.read("bot.memory", { botId: command.botId })) as {
-      items: MemoryEntry[];
-      unread?: MemoryUnread[];
+    const {
+      items,
+      unread = [],
+      shareTeams,
+      missingShares,
+    } = (await client.read("bot.memory", { botId: command.botId })) as MemoryItems;
+    return {
+      items,
+      unread,
+      ...(shareTeams && { shareTeams }),
+      ...(missingShares && { missingShares }),
     };
-    return { items, unread };
+  },
+  async shareMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    await client
+      .call("bot.memory.share", {
+        botId: command.botId,
+        teamId: command.teamId,
+        ...listedAs(command),
+      })
+      .catch(asChanged);
+  },
+  async unshareMemoryItem({ teamId, entryId, stamp }, { client }) {
+    heldTo(client, stamp);
+    await client.call("bot.memory.unshare", { teamId, entryId });
   },
   async readTurnContext(command, { client }) {
     return (await client.read("task.context", { botId: command.botId })) as TurnContext;

@@ -710,7 +710,8 @@ export class AcpAdapter implements AgentAdapter {
     const stopped = new Promise<AgentLook>((resolve) =>
       input.signal.addEventListener("abort", () => resolve(COULD_NOT_LOOK), { once: true }),
     );
-    return Promise.race([this.#oneAtATime(run), stopped]);
+    const seen = await Promise.race([this.#oneAtATime(run), stopped]);
+    return host.platform === "win32" && "needs" in seen ? { ...seen, program } : seen;
   }
 
   /**

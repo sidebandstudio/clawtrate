@@ -66,6 +66,7 @@ type TeamStopRow = TeamStopped & {
 export type TeamItem = TranscriptItem & { team?: TeamPart };
 
 export type TeamMemberState =
+  | "paused"
   | "needs"
   | "working"
   /** The lead, while what it asked is still out. */
@@ -210,6 +211,7 @@ export function openChat(
   transcript: Transcript,
   leadId: string,
   read: { entries: readonly TeamEntry[]; asked: readonly TeamAsked[] },
+  paused: readonly string[] = [],
 ): OpenChat {
   const asks = teamAsks(transcript, read);
   const answers = new Map(
@@ -429,7 +431,7 @@ export function openChat(
         ({ sourceSessionKey: key }) => key === null || !asks.has(key),
       ),
     },
-    atWork: atWorkOf(transcript, leadId, asks, chains, rowOf, answers),
+    atWork: atWorkOf(transcript, leadId, asks, chains, rowOf, answers, paused),
     quiet: quietRuns(base, chains, rowOf),
     lastAnswer:
       drawn.findLast(
@@ -595,7 +597,16 @@ function closingsOf(
 }
 
 const URGENT: readonly TeamMemberState[] = [
-  ...(["needs", "working", "waiting", "failed", "no-answer", "stopped", "answered"] as const),
+  ...([
+    "needs",
+    "working",
+    "paused",
+    "waiting",
+    "failed",
+    "no-answer",
+    "stopped",
+    "answered",
+  ] as const),
 ];
 
 function atWorkOf(
@@ -605,6 +616,7 @@ function atWorkOf(
   chains: readonly Chain[],
   rowOf: Rows,
   answers: ReadonlyMap<string, Extract<TeamEntry, { kind: "answer" }>>,
+  paused: readonly string[],
 ): TeamAtWork | null {
   const active = activeRun(transcript);
   const going = chains.filter(
@@ -623,7 +635,8 @@ function atWorkOf(
     ),
   ];
   for (const ask of asked) {
-    const state = memberState(ask);
+    const state =
+      ask.stand?.state === "queued" && paused.includes(ask.botId) ? "paused" : memberState(ask);
     if (state === null) continue;
     const row = rowOf.get(ask.taskKey)?.row ?? null;
     const next: TeamMember = {

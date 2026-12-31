@@ -600,8 +600,12 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
-  /** Read the page before what an open task shows: its reader reached the top (#1670). */
-  | { type: "loadEarlier"; key: string }
+  /**
+   * Read the page before what an open task shows: its reader reached the top (#1670). With `way`,
+   * also once no more fits, and what is farthest from there is let go (`Transcript.gapBefore`):
+   * `up`, above all that is shown; `down`, below the older part; `newest`, above the newest one.
+   */
+  | { type: "loadEarlier"; key: string; way?: "up" | "down" | "newest" }
   /**
    * Where the reader is in an open task, on another machine's engine: the message at the reading
    * line and how far its top is from it, or null at the end. The desktop app keeps it with the
@@ -834,6 +838,8 @@ export type BridgeCommand =
       key: string;
       questionId: string;
       answers: Record<string, QuestionAnswer[]>;
+      /** For the run that waits alone: it starts no other if that one is over by then. */
+      liveOnly?: true;
       stamp?: GatewayStamp;
     }
   /** With `skip`, a `needs_` question is answered with the skip's words (`dismissQuestion`). */
@@ -938,6 +944,16 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  | {
+      type: "shareMemoryItem";
+      botId: string;
+      id: string;
+      revision: string;
+      entryId: string;
+      teamId: string;
+      stamp: GatewayStamp;
+    }
+  | { type: "unshareMemoryItem"; entryId: string; teamId: string; stamp: GatewayStamp }
   /** On the engine: what the bot gets when its next turn starts in its main task. */
   | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
@@ -2301,6 +2317,14 @@ export type BridgeCommand =
       proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
+  | {
+      type: "pauseBotTeamHelper";
+      teamId: string;
+      botId: string;
+      revision: number;
+      paused: boolean;
+      stamp: GatewayStamp;
+    }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
   | { type: "removeBotTeam"; teamId: string; stamp: GatewayStamp }
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
@@ -2678,6 +2702,8 @@ export type BridgeResultByType = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  shareMemoryItem: void;
+  unshareMemoryItem: void;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
   readMemoryItemSource: MemoryItemSource;
@@ -2946,6 +2972,7 @@ export type BridgeResultByType = {
   decideServiceWait: void;
   createBotTeam: { teamId: string; unavailable?: true };
   updateBotTeam: void;
+  pauseBotTeamHelper: void;
   removeBotTeam: void;
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
@@ -6760,6 +6787,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         answers: answers(command.answers),
+        ...(command.liveOnly === true && { liveOnly: true as const }),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "dismissQuestion":
@@ -6902,7 +6930,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
     case "loadEarlier":
-      return { type: "loadEarlier", key: sessionKey(command.key) };
+      if (
+        command.way !== undefined &&
+        command.way !== "up" &&
+        command.way !== "down" &&
+        command.way !== "newest"
+      )
+        throw new Error("invalid way");
+      return {
+        type: "loadEarlier",
+        key: sessionKey(command.key),
+        ...(command.way && { way: command.way }),
+      };
     case "keepPlace": {
       const { item, offset } = command;
       if (typeof offset !== "number" || !Number.isFinite(offset) || Math.abs(offset) > 1e6)
@@ -7004,6 +7043,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text,
         stamp: gatewayStampOf(command.stamp),
       };
+    }
+    case "shareMemoryItem":
+    case "unshareMemoryItem": {
+      const target = {
+        teamId: id(command.teamId, "team"),
+        entryId: id(command.entryId, "memory entry"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+      return command.type === "unshareMemoryItem"
+        ? { type: command.type, ...target }
+        : {
+            type: command.type,
+            ...target,
+            botId: botId(command.botId),
+            id: id(command.id, "memory id"),
+            revision: id(command.revision, "memory revision"),
+          };
     }
     case "removeMemoryItem":
     case "readMemoryItemSource":
@@ -7431,6 +7487,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "stopBotTeam":
       return { type: command.type, key: sessionKey(command.key) };
+    case "pauseBotTeamHelper":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        botId: botId(command.botId),
+        revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
+        paused: flag(command.paused),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":

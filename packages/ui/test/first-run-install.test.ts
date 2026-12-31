@@ -28,7 +28,14 @@ const { create, act } = createRequire(import.meta.url)(
   act(work: () => Promise<void> | void): Promise<void>;
 };
 let bridge: ClawtrateBridge;
-vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
+vi.mock("../src/bridge.tsx", async () => {
+  const { initialState } = await import("@clawtrate/core");
+  return {
+    useBridge: () => bridge,
+    shallowEqual: Object.is,
+    useClawtrateSelector: (select: (state: typeof initialState) => unknown) => select(initialState),
+  };
+});
 vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
   return {
@@ -186,6 +193,48 @@ describe("#8657: Check again on a Windows computer", () => {
     expect(page.words()).not.toContain(AGAIN);
     await page.press(W.checkAgain);
     expect(page.words()).toContain(AGAIN);
+  });
+});
+
+describe("#8992: Check again under a copy too old on a Windows computer", () => {
+  const STILL =
+    "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+  const old: Partial<EngineAgent> = {
+    ...{ agent: "claude", state: "ready", programNeeds: "runs", canInstall: false },
+    installCommand: "irm https://claude.ai/install.ps1 | iex",
+  };
+
+  it.each([
+    ["the command", { updateCommand: "winget upgrade Anthropic.ClaudeCode" }],
+    ["no command", {}],
+  ])("#8992: with %s, that found the same copy says the old one comes first", async (_, more) => {
+    let answered = () => {};
+    const look = new Promise<void>((resolve) => (answered = resolve));
+    const page = await mount(row({ ...old, ...more }), { computer: "this PC", look: () => look });
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    // As the engine does it: the row says it looks until the look is over.
+    await page.give({ ...old, ...more, state: "looking" });
+    await act(async () => answered());
+    expect(page.words()).not.toContain(STILL);
+    await page.give({ ...old, ...more, sameCopy: true });
+    expect(page.words()).toContain(STILL);
+    // Another copy, too old as well: nothing of it.
+    await page.give({ ...old, ...more });
+    expect(page.words()).not.toContain(STILL);
+    // The same one again, found by a look nobody asked for here.
+    await page.give({ ...old, ...more, sameCopy: true });
+    expect(page.words()).not.toContain(STILL);
+  });
+
+  it("#8992: nobody pressed it, or it couldn't be answered: nothing of an old copy", async () => {
+    const page = await mount(row({ ...old, sameCopy: true }), {
+      computer: "this PC",
+      look: () => Promise.reject(new Error("away")),
+    });
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    expect(page.words()).not.toContain(STILL);
   });
 });
 

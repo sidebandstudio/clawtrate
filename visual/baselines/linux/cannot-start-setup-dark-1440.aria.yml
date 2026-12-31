@@ -25,17 +25,19 @@
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
-      - paragraph: Claude Code
-      - paragraph: Clawtrate found Claude Code on this PC but can't start this copy. Install Claude Code from Anthropic, then press Check again.
-      - button "Get Claude Code"
+      - paragraph: Install Claude Code
+      - paragraph: Clawtrate found Claude Code on this PC but can't start this copy.
+      - paragraph: Clawtrate uses Claude Code, not the Claude desktop app. Run this in PowerShell, then press Check again.
+      - code: irm https://claude.ai/install.ps1 | iex
+      - button "Copy"
       - button "Check again"
-      - group: Other ways
     - listitem:
-      - paragraph: Codex
-      - paragraph: Clawtrate found Codex on this PC but can't start this copy. Install Codex from OpenAI, then press Check again.
-      - button "Get Codex"
+      - paragraph: Install Codex
+      - paragraph: Clawtrate found Codex on this PC but can't start this copy.
+      - paragraph: Clawtrate uses Codex, not the ChatGPT desktop app. Run this in PowerShell, then press Check again.
+      - code: $env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex
+      - button "Copy"
       - button "Check again"
-      - group: Other ways
   - button "Skip for now"
   - button "Set up your first bot" [disabled]
 - status

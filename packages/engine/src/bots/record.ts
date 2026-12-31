@@ -119,6 +119,7 @@ import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList, type KeptModel } from "../agents/models.ts";
+import { effortRefused, EFFORT_NOT_OFFERED } from "./effort.ts";
 import { importChoice, isHere } from "./reviewed.ts";
 import {
   forgetGoogleRead,
@@ -137,6 +138,7 @@ import {
   goneHandoffs,
   needsSubscription,
   STILL_ARRIVING,
+  stopTeamWorkOnDelete,
   stopTurn,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -1116,9 +1118,13 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 }
 
 /** The bot `payload` names goes from the record, with everything of its tasks. */
-function purged(state: StateView, payload: BotPurged): Decision {
+function purged(state: StateView, payload: BotPurged, at: number, newId: () => string): Decision {
   const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
-  return { events: [...gone, { kind: "bot.purged", payload: { ...payload } }], effects: [] };
+  const stopped = stopTeamWorkOnDelete(state, { leadId: payload.botId }, at, newId);
+  return {
+    events: [...stopped.events, ...gone, { kind: "bot.purged", payload: { ...payload } }],
+    effects: stopped.effects,
+  };
 }
 
 /** What a bot's file work settles in its row. */
@@ -1158,7 +1164,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     if (!ok && copy !== undefined) {
       // One a bot made says so in the chat it was asked in, before its make goes with it.
       const said = madeLine(state, botId, false, newId);
-      const gone = purged(state, { botId, copy });
+      const gone = purged(state, { botId, copy }, command.at, newId);
       return "refused" in gone ? gone : { ...gone, events: [...said, ...gone.events] };
     }
     const payload = ok
@@ -1184,7 +1190,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
     const { folder } = command.payload as { folder?: FolderGone };
     const went = folder === "trash" || folder === "deleted" ? { folder } : {};
-    return purged(state, { botId, ...went });
+    return purged(state, { botId, ...went }, command.at, newId);
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // A failed removal or a write that finished before the loss cannot confirm a return.
@@ -1405,6 +1411,12 @@ export function createBot(
       permissions: checkOneOf(PERMISSIONS, payload.permissions ?? "ask", "permissions"),
       createdAt: command.at,
     };
+    if (
+      command.kind === "bot.create" &&
+      typeof payload.effort === "string" &&
+      effortRefused(state, { agent, subscription, model: bot.model, worksOn: null }, payload.effort)
+    )
+      return EFFORT_NOT_OFFERED;
     const main = before && state.mainTask(before.id);
     // The job, the instructions and the soul stay in the work's payload until it settles, never
     // in an event.
@@ -2050,6 +2062,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const on = { agent, subscription: subscription ?? row.subscription, model, worksOn };
       const held = googleChoiceRefused(state, command, row, on);
       if (held !== undefined) return { refused: held };
+      // A change of model or subscription alone keeps the saved effort, even when the
+      // new model doesn't list it. Only check a level the command asks to save.
+      if (
+        command.kind === "bot.update" &&
+        !row.arriving &&
+        typeof command.payload.effort === "string" &&
+        effortRefused(state, on, command.payload.effort)
+      )
+        return EFFORT_NOT_OFFERED;
       // Rules and the limit live in the record alone: nothing of the bot's files changes with them.
       if (
         Object.keys(change).length === 0 &&
@@ -2116,12 +2137,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
         events.push(...written("reads-about-you"));
       events.push(...recordOnly);
-      const to = {
-        agent,
-        subscription: subscription ?? row.subscription,
-        model: "model" in change ? (change.model as string | null) : row.model,
-        effort: "effort" in change ? (change.effort as string | null) : row.effort,
-      };
+      const effort = "effort" in change ? (change.effort as string | null) : row.effort;
+      const to = { agent, subscription: on.subscription, model, effort };
       return { ...decided, events: withRunsOnLine(state, command, newId, row, to, events) };
     }),
 

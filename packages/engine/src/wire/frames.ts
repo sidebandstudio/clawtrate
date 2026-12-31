@@ -3163,6 +3163,8 @@ export interface MemoryCut {
 
 /** One memory item, as `bot.memory` lists it. */
 export interface MemoryEntry {
+  /** The bot teams this note is shared with. */
+  sharedWith?: string[];
   /** The same while it stays the same item with the same text: what `bot.memory.item` names. */
   id: string;
   /** This item in this version of its file: what `bot.memory.source` and `.edit` name with `id`. */
@@ -3211,7 +3213,7 @@ export type RememberedEntry =
  * is, with the engine's rules.
  */
 export interface ContextPart {
-  kind: "instructions" | "job" | "frame" | "memory" | "left-out" | "situation";
+  kind: "instructions" | "job" | "frame" | "memory" | "team-notes" | "left-out" | "situation";
   text: string;
   scope?: MemoryScope;
   /** A memory part's file: `USER.md` of the profile, or a path in the bot's folder. */
@@ -3937,7 +3939,7 @@ export interface ShellAgent {
   canUpdate?: true;
   /** With `canUpdate`: chats the person had in the program itself won't show there after it. */
   updateLosesChats?: true;
-  /** With `programNeeds`: what a person runs to update it, where that is known. */
+  /** With `programNeeds`: what a person runs to update it, where that is known; on Windows, in PowerShell. */
   updateCommand?: string;
   /**
    * With `programNeeds`: Homebrew's own formula put it there, and that one now has only a version
@@ -3952,6 +3954,11 @@ export interface ShellAgent {
   updateTo?: string;
   /** The same, where any later version within its first number will do too. */
   updateFrom?: string;
+  /**
+   * With `programNeeds`, on Windows: the last look found the very copy the one before it found, the
+   * same file saying the same version. Never where it is: that is a path of the person's.
+   */
+  sameCopy?: true;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
   updateWaits?: true;
   /** While that update runs, with `installing`, which an app from before this field goes by. */
@@ -4197,6 +4204,8 @@ export interface ShellTask extends Task {
    * before it.
    */
   activityAt?: number | null;
+  /** The first run waits for this helper to resume on its team. */
+  teamHeld?: true;
   /**
    * It is a chat of a bot team that is not removed, to a connection that follows with `botTeams`.
    * Its own bot leads in it, whoever leads the team now.
@@ -4583,6 +4592,8 @@ export interface BotTeam {
 }
 
 export interface BotTeamMember {
+  /** New work from this team waits until resumed. */
+  paused?: true;
   botId: string;
   /** What it does in the team, in the person's words: it allows the bot nothing. Empty for none. */
   role: string;
@@ -5655,9 +5666,10 @@ export type ServerFrame =
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
        * told inside: `proposals`, that a bot can propose one, and `botTeam.create` and
        * `botTeam.update` take the `proposal` they were reviewed from and write its receipt or refuse
-       * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
+       * whole; `open`, that a team can talk in the open (`BotTeamRoute`), and `pause`, that a
+       * helper can wait without changing who is on the team.
        */
-      botTeams?: { proposals?: true; open?: true };
+      botTeams?: { proposals?: true; open?: true; pause?: true };
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
       /** Deleting a bot keeps its saved apps. */
@@ -5668,6 +5680,11 @@ export type ServerFrame =
       shellChanges?: true;
       /** It marks each task for a client that says what it `holds`, and sends it only the others. */
       shellMarks?: true;
+      /**
+       * `task.history` takes `below`, a message's ordinal, in place of `before`: the page after it,
+       * with `later` and `through`. An engine without it refuses that read.
+       */
+      historyBelow?: true;
       /** It sends the list a part at a time to a client that asks (`follow` with `pages`). */
       shellPages?: true;
       /** This connection may ask for `skills.inventory`. */
@@ -5797,6 +5814,7 @@ export type ServerFrame =
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
    * `own-skill`, the bots that have one. `oldest`: with `ANSWER_TOO_LARGE` for a page of
    * `task.history`, the id of its newest message, too large alone: the page before is read from it.
+   * For a page read with `below`, `through` is the ordinal to continue from.
    */
   | {
       t: "answer";
@@ -5807,6 +5825,7 @@ export type ServerFrame =
       connectionId?: string;
       botIds?: string[];
       oldest?: string;
+      through?: number;
     }
   /**
    * With `changed`, `tasks` holds only the tasks that changed since the shell before it. `marks`

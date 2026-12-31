@@ -8,7 +8,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { useBotOf } from "./context.ts";
 import { useTeamHistory, useTeamRead } from "./reads.ts";
 import { teamSaid, type TeamHeard } from "./words.ts";
@@ -35,7 +35,14 @@ export function useOpenChat(
   const team = task.teamChat?.route === "open" ? task.teamChat : null;
   const since = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
   const read = useTeamRead(useBridge(), task.key, team !== null, since);
-  const chat = useTeamHistory(transcript, task.botId, team ? read : null);
+  const members = useClawtrateSelector((state) =>
+    team ? state.botTeams?.find((each) => each.id === team.teamId)?.members : undefined,
+  );
+  const paused = useMemo(
+    () => members?.filter((row) => row.paused).map((row) => row.botId),
+    [members],
+  );
+  const chat = useTeamHistory(transcript, task.botId, team ? read : null, paused);
   const botOf = useBotOf();
   const heard = useRef<TeamHeard | null>(null);
   useEffect(() => {

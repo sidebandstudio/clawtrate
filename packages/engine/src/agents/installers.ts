@@ -142,7 +142,7 @@ export const signInCommand = (
 };
 
 /** A variable's value, read the way the system reads its names; blank is none. */
-function variable(
+export function variable(
   env: Readonly<Record<string, string>>,
   name: string,
   windows: boolean,
@@ -175,7 +175,7 @@ export function claudeByPlace(
  * WinGet's folder for Claude Code: its package's id and that of WinGet's own source, as WinGet names
  * it (`GetPortableProductCode` in winget-cli's PortableFlow.cpp). The program there is `claude.exe`.
  */
-const WINGET_CLAUDE = "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe";
+export const WINGET_CLAUDE = "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe";
 
 /**
  * The folders the installers put their programs in, in the table's order, each once. On Windows

@@ -22,7 +22,7 @@ import { ownerTold } from "../bots/changes.ts";
 import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
-import { waitsAgain } from "../bots/team-stop.ts";
+import { stoppedIn, waitsAgain } from "../bots/team-stop.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { DECLINE, ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
@@ -94,6 +94,7 @@ import {
   MAX_MESSAGE_REACTIONS,
   type ChatService,
   type MessageCall,
+  type ChatStopped,
   type MessageReply,
   type MessageQuote,
   REACTION_NOT_ONE,
@@ -490,12 +491,22 @@ const answerOfTurn = (state: StateView, { taskId, turnId, id }: AgentRequest) =>
     .messages(taskId)
     .find((message) => message.turnId === turnId && message.answers?.requestId === id);
 
-/** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
+/** Why an answer meant for the run that asked isn't taken once that run is over. */
+const RUN_OVER = "The run that asked is over. You can still send your answer as a new message.";
+
+const stillGoes = (turn: Turn | undefined): boolean =>
+  turn?.status === "running" && !turn.stopRequested;
+
+/**
+ * The answer to a question whose turn has ended, sent as a new message: questions never expire.
+ * `starts` false: one its turn took goes to the task's next turn, and starts none.
+ */
 function answerAsMessage(
   state: StateView,
   request: AgentRequest,
   answer: Answer,
   newId: () => string,
+  starts = true,
 ): Decided {
   const body = answerBody(request, answer);
   // A running turn may have stopped waiting after we recorded the answer in it.
@@ -510,7 +521,7 @@ function answerAsMessage(
     }));
     // An archived task runs nothing: the answer is set aside at once, as its archive sets aside
     // one about to run.
-    if (state.task(request.taskId)?.archivedAt !== null) {
+    if (!starts || state.task(request.taskId)?.archivedAt !== null) {
       const turn = {
         id: String(queued.events[0]?.payload.turnId),
         taskId: request.taskId,
@@ -1083,6 +1094,93 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
     events: [stopping],
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
   };
+}
+
+/** Before deleting the handoffs, stop work that could escape a team's restrictions.
+ * Ordinary requests can outlive their chat. A helper's personal work stays its own. One that had
+ * begun and waits to go again ends as stopped, and its request stays in the helper's task. */
+export function stopTeamWorkOnDelete(
+  state: StateView,
+  removing: { chatId: string } | { leadId: string },
+  at: number,
+  newId: () => string,
+): Decided {
+  function stopIfRestricted(chatId: string): Decided {
+    const chat = state.botTeamChat(chatId);
+    if (chat?.taskId !== chatId) return NOTHING;
+    // A running helper can ask another bot, including one added since the chat began.
+    const team = state.botTeams().find(({ id }) => id === chat.teamId);
+    if (
+      !chat.planFirst &&
+      !team?.members.some(({ botId }) => state.helperPaused(chat.teamId, botId))
+    )
+      return NOTHING;
+    return stopTeamRuns(state, chatId, "delete", at, newId);
+  }
+  if ("chatId" in removing) return stopIfRestricted(removing.chatId);
+  // A lead may have more than one chat, including ones it no longer leads on the team.
+  const chats = new Set<string>();
+  for (const taskId of state.tasksAtWork()) {
+    const chat = state.botTeamChat(taskId);
+    if (chat?.leadBotId === removing.leadId) chats.add(chat.taskId);
+  }
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const chatId of chats) {
+    const stopped = stopIfRestricted(chatId);
+    events.push(...stopped.events);
+    effects.push(...stopped.effects);
+  }
+  return { events, effects };
+}
+
+/** Stop all and deleting the chat reach the same team work, including retries. */
+export function stopTeamRuns(
+  state: StateView,
+  chatId: string,
+  action: "stop" | "delete",
+  at: number,
+  newId: () => string,
+) {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  const found: ChatStopped["runs"] = [];
+  let under: Turn | undefined;
+  for (const { taskId, retries, runs } of stoppedIn(state, chatId)) {
+    const inChat = taskId === chatId;
+    // Deletion handles the chat itself. Do not stop its own turns twice.
+    if (inChat && action === "delete") continue;
+    const handoff = inChat ? undefined : state.handoffOf(taskId);
+    // Not a person's doing in a helper's task, which stays read or unread.
+    const from = (event: NewEvent): NewEvent =>
+      inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
+    events.push(...retries.map((retry) => from(cancelled(retry, "stop"))));
+    for (const { turn, kept, again } of runs) {
+      const queued = turn.status === "queued" && !again;
+      const stopped = kept
+        ? { events: [setAside(turn)], effects: [] }
+        : again
+          ? stopWaiting(state, turn, at, newId)
+          : stopTurn(turn);
+      if (!queued && stopped.events.length > 0) under ??= turn;
+      events.push(...stopped.events.map(from));
+      effects.push(...stopped.effects);
+      if (action === "stop" && stopped.events.length > 0 && !kept) {
+        const waits = state.openRequests(taskId).some(({ turnId }) => turnId === turn.id);
+        const was = queued ? "queued" : waits ? "waiting" : "working";
+        found.push({ botId: state.task(taskId)!.botId, taskId, turnId: turn.id, was });
+      }
+      // What it did is told where the run was asked for.
+      if (stopped.events.length === 0 || handoff?.turnId !== turn.id) continue;
+      if (handoff.tool === "message_bot" && handoff.stop === null) {
+        const stop = again ? "stopped" : queued ? "cancelled" : "pending";
+        events.push(handoffStop(handoff, stop));
+      } else if (handoff.tool === "person" && queued) {
+        events.push(...targetEnded(state, handoff, "stopped"));
+      }
+    }
+  }
+  return { events, effects, found, under };
 }
 
 /**
@@ -2274,10 +2372,12 @@ const PERSON: Record<string, Decider> = {
     // A private answer is for the program that waits for it alone: never a message to another run.
     const isPrivate = request.kind === "question" && request.secret === true;
     if (request.action?.installClawtrate || sends || isPrivate) {
-      const turn = state.turn(request.turnId);
-      if (turn?.status !== "running" || turn.stopRequested)
+      if (!stillGoes(state.turn(request.turnId)))
         return { refused: "That question is no longer open." };
     }
+    // Pressed while the bot waited for it: never a message to another run by itself.
+    const liveOnly = request.kind === "question" && command.payload.liveOnly === true;
+    if (liveOnly && !stillGoes(state.turn(request.turnId))) return { refused: RUN_OVER };
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
     const refused =
       refusedForWork(state, command, request) ?? refusedForTeam(state, command, request);
@@ -2377,7 +2477,9 @@ const PERSON: Record<string, Decider> = {
       }
       return {
         events: [answered, ...forGood.events, ...said],
-        effects: [respond(state, request, answer, kept, isPrivate)],
+        effects: [
+          respond(state, request, answer, { ...kept, ...(liveOnly && { liveOnly }) }, isPrivate),
+        ],
       };
     }
     // A question's answer would start a turn: refused as `message.send` refuses one, the question
@@ -3498,9 +3600,7 @@ const RUNNER: Record<string, Decider> = {
     if (request.delivery !== undefined) {
       // A restart may have said already what became of it.
       if (request.delivery !== "sending") return NOTHING;
-      const turn = state.turn(request.turnId);
-      const waits = turn?.status === "running" && !turn.stopRequested;
-      if (command.payload.stillAsks === true && waits)
+      if (command.payload.stillAsks === true && stillGoes(state.turn(request.turnId)))
         return { events: [deliveryOf(request, "not-given", true)], effects: [] };
       const bot = state.bot(state.task(request.taskId)?.botId ?? "")?.name ?? "The bot";
       const payload = {
@@ -3531,6 +3631,19 @@ const RUNNER: Record<string, Decider> = {
         teamRunRefusal(state, request.turnId) !== undefined)
     ) {
       return NOTHING;
+    }
+    // Its run ended before it had the answer: the chat keeps it for the next one, and says so.
+    if (command.payload.liveOnly === true && !stillGoes(state.turn(turnId))) {
+      const kept = answerAsMessage(state, request, answer, newId, false);
+      const bot = state.bot(state.task(taskId)?.botId ?? "")?.name ?? "The bot";
+      const payload = {
+        messageId: newId(),
+        role: "system",
+        status: "whole",
+        ordinal: nextOrdinal(state, taskId) + 1,
+        text: `The run ended before ${bot} had your answer. ${bot} gets it with your next message.`,
+      };
+      return { ...kept, events: [...kept.events, { kind: "message.sent", taskId, payload }] };
     }
     const after = afterTurnEnded(state, request, answer, newId);
     // An approved email whose call had ended: nothing was there to send it.

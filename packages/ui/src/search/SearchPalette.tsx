@@ -42,7 +42,8 @@ import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
 import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
-import { findHistory, searchEarlier } from "../find-history.ts";
+import { findHistory, searchEarlier, searchWay } from "../find-history.ts";
+import { pageEdge, type SeekWay } from "../read-back.ts";
 import { namesHomes } from "../computer-title.ts";
 import { gatewayLabel, homeLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
@@ -79,6 +80,8 @@ import { runsBots } from "../whose.ts";
 import { shortcutKeys } from "../shortcut-keys.ts";
 import { findIn, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
+  itemOf,
+  MISSING,
   announcement,
   asksRoutines,
   botRowName,
@@ -187,6 +190,10 @@ type Opening = {
   reread?: boolean;
   /** The first item when we asked for more history. Only a new first item can start another read. */
   pageFrom?: string;
+  /** Which page is read next, once one is. */
+  way?: SeekWay;
+  /** The chat is as long as it can be shown, so the read says which page. */
+  full?: boolean;
   /** Its settled chat is being reopened, or couldn't be: nothing of its history is asked yet. */
   reopening?: true;
   /** A saved answer's: shows it here, for a chat that can't. `line` says why it didn't open. */
@@ -1293,12 +1300,24 @@ export function SearchPalette({
         unshown &&
         (current.connection.engine === true || bridge.info?.engine === true) &&
         page &&
-        findHistory(open.key, page, latest.current.connected) === "searching"
+        findHistory(open.key, page, latest.current.connected) !== "unavailable"
       ) {
-        const pageFrom = page.items[0]?.id ?? "";
-        if (pageFrom !== open.pageFrom)
-          setOpening((now) => (now === open ? { ...open, pageFrom } : now));
-        return;
+        // One it holds and doesn't draw isn't further on.
+        const way =
+          itemOf(page, open.hit.messageId) === undefined
+            ? searchWay(page, open.hit.timestamp, open.way)
+            : null;
+        const pageFrom = pageEdge(page.items, page.gapBefore);
+        if (way !== null) {
+          const next = { ...open, pageFrom, way, full: page.earlierLimit === true };
+          if (pageFrom !== open.pageFrom) setOpening((now) => (now === open ? next : now));
+          return;
+        }
+        // Looked for all the way, whatever its time says of where it was. A chat that ends at the
+        // most it can show, as with an engine from before, wasn't.
+        const ends = page.earlierLimit === true && page.gapBefore === undefined;
+        if (open.way !== undefined && !ends)
+          return setOpening({ ...open, status: "missing", line: MISSING });
       }
       if (open.read) return open.read(unshown ? undefined : outcome.line);
       setOpening({ ...open, status: outcome.status, line: outcome.line });
@@ -1310,13 +1329,13 @@ export function SearchPalette({
   }, [opening, state.transcripts, finishOpening]);
   useEffect(() => {
     if (opening?.status !== "loading" || opening.pageFrom === undefined) return;
-    const { key, gen } = opening;
+    const { key, gen, way, full } = opening;
     // A command can finish before the page arrives. Leave the current chat alone until
     // finishOpening sees the result, and cancel the wait on a new choice or query.
     return searchEarlier(
       async () => {
         if (gen !== generation.current || stampFor(gen) === null) return;
-        await bridge.send({ type: "loadEarlier", key });
+        await bridge.send({ type: "loadEarlier", key, ...(full && way && { way }) });
       },
       () => {
         const line = "Couldn't load earlier messages.";

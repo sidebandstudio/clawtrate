@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findAcpProgram } from "../src/acp/launch.ts";
+import { acpFileOnWindows, findAcpProgram } from "../src/acp/launch.ts";
 import { OPENCODE } from "../src/acp/opencode.ts";
 import { ClaudeAdapter } from "../src/claude/adapter.ts";
 import { findClaude } from "../src/claude/launch.ts";
@@ -1001,6 +1001,18 @@ describe("#3024: OpenCode installed with npm or pnpm on Windows", () => {
       [`${NPM}\\node_modules\\other\\bin\\opencode.exe`]: PROGRAM,
     };
     expect((await found(files))?.toLowerCase()).toBe(LAUNCHER.toLowerCase());
+  });
+
+  it("#8992: its file is found through npm's launcher of its Node script, and never through another's", async () => {
+    const script = `${NPM}\\node_modules\\opencode-ai\\bin\\opencode`;
+    const fileOf = async (launcher: string, more: Record<string, string | Uint8Array> = {}) => {
+      const files = { [LAUNCHER]: launcher, [script]: "made up", ...more };
+      return acpFileOnWindows((await found(files))!, madeUp(files));
+    };
+    const launcher = npmScriptLauncher("node_modules\\opencode-ai\\bin\\opencode");
+    expect(await fileOf(launcher)).toBe(script);
+    expect(await fileOf(npmLauncher(IN_PACKAGE), { [PROGRAM_PATH]: PROGRAM })).toBe(PROGRAM_PATH);
+    expect((await fileOf(`${launcher}echo more\r\n`))?.toLowerCase()).toBe(LAUNCHER.toLowerCase());
   });
 
   it("#3024: a launcher given by its path leads to it too", async () => {

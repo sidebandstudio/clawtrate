@@ -2643,6 +2643,8 @@ describe("#3617: what each role may ask for", () => {
       "bot.file.write",
       // It answers everyone but the original owner that it can't be told (`kept-always.test.ts`).
       "bot.kept-always",
+      "bot.memory.share",
+      "bot.memory.unshare",
       "bot.memory.item",
       "bot.memory.edit",
       "bot.memory.remove",
@@ -2661,6 +2663,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.setting.undo",
       "botTeam.create",
       "botTeam.update",
+      "botTeam.pause",
       "botTeam.remove",
       "botTeam.restore",
       "app.save",
@@ -5361,4 +5364,42 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     expect(CALL_SCOPES["profile.memory.item"]).toBe("manage");
     expect(CALL_SCOPES["profile.memory.add"]).toBe("manage");
   });
+});
+
+it("#8114: a Manager can share and stop sharing bot notes, while operate alone allows neither", async () => {
+  const e = engine();
+  addPerson(e.db, "kit", "manager");
+  addPerson(e.db, "sam", "member");
+  const kit = deviceOf(e, "kit", DEVICES);
+  const sam = deviceOf(e, "sam", ["read", "operate"]);
+  const { port } = await serve(e.record, { readers: botReaders(e), callers: botCallers(e) });
+  const manager = (await welcomed(port, { credential: kit })).peer;
+  const member = (await welcomed(port, { credential: sam })).peer;
+  const teamId = e.commit("botTeam.create", {
+    name: "Trips",
+    leadBotId: e.bo,
+    members: [{ botId: e.bo }, { botId: e.ada }],
+  }).receipt.made[0]!;
+  const list = async (peer: Peer) =>
+    (await request(peer, "read", "bot.memory", { botId: e.ada })).value as {
+      items: MemoryEntry[];
+      shareTeams?: string[];
+    };
+  expect((await list(member)).shareTeams).toBeUndefined();
+  const memory = await list(manager);
+  expect(memory.shareTeams).toEqual([teamId]);
+  const { id, revision, entryId } = memory.items.find((i) => i.text === PLAN)!;
+  const share = { botId: e.ada, teamId, id, revision, entryId };
+  expect(await member.call("bot.memory.share", share)).toMatchObject({
+    ok: false,
+    reason: "not allowed",
+  });
+  expect(await manager.call("bot.memory.share", share)).toMatchObject({ ok: true });
+  expect(await member.call("bot.memory.unshare", { teamId, entryId })).toMatchObject({
+    ok: false,
+    reason: "not allowed",
+  });
+  expect((await list(manager)).items.find((i) => i.id === id)?.sharedWith).toEqual([teamId]);
+  expect(await manager.call("bot.memory.unshare", { teamId, entryId })).toMatchObject({ ok: true });
+  expect((await list(manager)).items.find((i) => i.id === id)?.sharedWith).toBeUndefined();
 });

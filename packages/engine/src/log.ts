@@ -206,8 +206,7 @@ export function page(
     steps?: boolean;
   },
 ): Page {
-  const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
-  const { steps = true } = options;
+  const { limit, before = Number.MAX_SAFE_INTEGER, given = false } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
   // not imported) that has no handover mark. With a part's name, of that only the part.
   const ungiven = typeof given === "string" ? `${GIVEN} ${PARTS[given]}` : given ? GIVEN : "";
@@ -218,6 +217,51 @@ export function page(
     )
     .all(taskId, before, limit + 1);
   const messages = toMessages(db, rows.slice(0, limit).reverse());
+  return pageOf(db, taskId, messages, { ...options, before, earlier: rows.length > limit });
+}
+
+/**
+ * The oldest `limit` messages of the task below the ordinal `below`, as `page` gives them: `later`
+ * when there are more below them, and `through`, the ordinal of the last one read.
+ */
+export function pageBelow(
+  db: DatabaseSync,
+  taskId: string,
+  options: { limit: number; below: number; steps?: boolean },
+): Page & { later: boolean; through: number; order: string[] } {
+  const { limit, below } = options;
+  const rows = db
+    .prepare("SELECT * FROM messages WHERE task_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?")
+    .all(taskId, below, limit + 1);
+  const later = rows.length > limit;
+  const messages = toMessages(db, rows.slice(0, limit));
+  const through = messages.at(-1)?.ordinal ?? below;
+  const above = db
+    .prepare(
+      "SELECT id FROM messages WHERE task_id = ? AND ordinal <= ? ORDER BY ordinal DESC LIMIT 1",
+    )
+    .get(taskId, below);
+  const earlier = above !== undefined;
+  const before = later ? through + 1 : Number.MAX_SAFE_INTEGER;
+  const read = pageOf(db, taskId, messages, { ...options, before, earlier });
+  const from = { id: String(above?.id), ordinal: below };
+  return { ...read, later, through, order: orderOf(db, taskId, read.turns, from, true) };
+}
+
+/** A page of `messages` with all that belongs to them. */
+function pageOf(
+  db: DatabaseSync,
+  taskId: string,
+  messages: Message[],
+  options: {
+    before: number;
+    earlier: boolean;
+    atWork?: boolean;
+    given?: boolean | keyof typeof PARTS;
+    steps?: boolean;
+  },
+): Page {
+  const { before, earlier, atWork = false, given = false, steps = true } = options;
   const ids = JSON.stringify(messages.map((message) => message.id));
   const turnIds = JSON.stringify(messages.map((message) => message.turnId));
   const turns = stmt(
@@ -234,7 +278,6 @@ export function page(
     stmt(db, `${rows} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`).all(
       JSON.stringify(turns.map((turn) => turn.id)),
     );
-  const earlier = rows.length > limit;
   const leftOut = new Set(
     steps ? [] : ofTurns("SELECT turn_id FROM items").map((row) => String(row.turn_id)),
   );
@@ -253,30 +296,32 @@ export function page(
 
 /**
  * The ids of the task's turns from those of a page to the one it was read before, whichever way, in
- * their order: a message sent ahead leaves it other than the messages'. `before` is the message the
- * page was read before, and its ordinal.
+ * their order: a message sent ahead leaves it other than the messages'. `from` is the message the
+ * page was read before, and its ordinal; with `below`, the one the page was read after.
  */
 export function orderOf(
   db: DatabaseSync,
   taskId: string,
   turns: readonly Turn[],
-  before: { id: string; ordinal: number },
+  from: { id: string; ordinal: number },
+  below = false,
 ): string[] {
   return stmt(
     db,
     `WITH ends AS (
        SELECT rowid AS place FROM turns WHERE id IN (SELECT value FROM json_each(?2))
        UNION ALL
-       -- The app's messages can begin inside a run, with none after them that starts another.
+       -- The app's messages can begin or end inside a run, with none past them that starts another.
        SELECT rowid FROM turns WHERE id = (SELECT turn_id FROM messages WHERE id = ?3)
        UNION ALL
        SELECT * FROM (SELECT turns.rowid FROM turns JOIN messages ON messages.id = turns.message_id
-         WHERE turns.task_id = ?1 AND messages.ordinal >= ?4 ORDER BY messages.ordinal LIMIT 1))
+         WHERE turns.task_id = ?1 AND messages.ordinal ${below ? "<=" : ">="} ?4
+         ORDER BY messages.ordinal ${below ? "DESC" : "ASC"} LIMIT 1))
      SELECT id FROM turns WHERE task_id = ?1
        AND rowid BETWEEN (SELECT MIN(place) FROM ends) AND (SELECT MAX(place) FROM ends)
      ORDER BY rowid`,
   )
-    .all(taskId, JSON.stringify(turns.map((turn) => turn.id)), before.id, before.ordinal)
+    .all(taskId, JSON.stringify(turns.map((turn) => turn.id)), from.id, from.ordinal)
     .map((row) => String(row.id));
 }
 
@@ -292,7 +337,9 @@ function callsAmong(
   page: { before: number; earlier: boolean; atWork: boolean },
 ) {
   const said = [...new Set(messages.flatMap((message) => (message.call ? [message.call.id] : [])))];
-  const from = page.earlier ? (messages[0]?.createdAt ?? 0) : Number.MIN_SAFE_INTEGER;
+  const from = page.earlier
+    ? (messages[0]?.createdAt ?? Number.MAX_SAFE_INTEGER)
+    : Number.MIN_SAFE_INTEGER;
   const next =
     page.before === Number.MAX_SAFE_INTEGER
       ? undefined

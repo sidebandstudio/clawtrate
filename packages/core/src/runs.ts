@@ -701,7 +701,10 @@ export type Run = {
   sentAgain?: true;
   /** On the engine: stopped before its message was given to the bot's program, as the record says. */
   notGiven?: true;
-  /** On the engine: how many of the person's messages Try again sends, when more than one. */
+  /**
+   * On the engine: how many of the person's messages Try again sends, when more than one. 0: maybe
+   * more than one, as those after it aren't all loaded.
+   */
   sendsAgain?: number;
   /** The other computer the failed run ran on, even when its error doesn't name one. */
   failedOn?: string;

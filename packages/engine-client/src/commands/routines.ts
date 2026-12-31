@@ -1069,7 +1069,11 @@ export const ROUTINE_COMMANDS = {
     const record = shownRecord(await recordOf(client, taskId, signal, matches), client.hideOwn);
     const asked = record.messages.find(matches);
     if (asked === undefined)
-      return { status: "none", reason: record.earlier ? "too-long" : "not-kept", error: null };
+      return {
+        status: "none",
+        reason: record.earlier || record.gap ? "too-long" : "not-kept",
+        error: null,
+      };
     const transcript = transcriptOf(taskId, record, null);
     const turn = transcript.runs.find((each) => each.anchorItemId === asked.id);
     const messages = new Map(record.messages.map((message) => [message.id, message]));

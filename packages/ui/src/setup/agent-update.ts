@@ -1,7 +1,12 @@
 import type { Bot, ClawtrateState, ConnectionState, EngineAgent, Run } from "@clawtrate/core";
 import { runsComputer } from "../access.ts";
 import { workingBots } from "../engine-update.ts";
-import { AGENT_FACTS, FIRST_RUN_WORDS as W, type UPDATE_WITH_GET } from "./first-run-words.ts";
+import {
+  AGENT_FACTS,
+  FIRST_RUN_WORDS as W,
+  onWindows,
+  type UPDATE_WITH_GET,
+} from "./first-run-words.ts";
 
 export const mayUpdateAgent = (connection: ConnectionState) =>
   connection.canManage && runsComputer(connection);
@@ -31,7 +36,11 @@ export function updateByHand(row: EngineAgent, words: typeof UPDATE_WITH_GET = W
       check: true,
     };
   if (row.updateCommand !== undefined)
-    return { line: words.updateByHand, command: row.updateCommand, check: true };
+    return {
+      line: onWindows(row.installCommand) ? W.updateInPowerShell : words.updateByHand,
+      command: row.updateCommand,
+      check: true,
+    };
   return null;
 }
 

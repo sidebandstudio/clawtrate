@@ -426,12 +426,14 @@ export type AgentLook =
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
    * asks before changes (`asks`), and `tooOld` is then the version it said; `version` when it
    * should have said one and didn't. `untried` is the first number of a version too new to have been
-   * tried here: no bot runs on it, and nothing else of the program was looked at.
+   * tried here: no bot runs on it, and nothing else of the program was looked at. `program` is the
+   * file that was started, with `needs` on Windows, where an adapter gives it: for the engine alone.
    */
   | {
       readonly found: true;
       readonly needs?: ProgramNeeds;
       readonly tooOld?: string;
+      readonly program?: string;
       readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";

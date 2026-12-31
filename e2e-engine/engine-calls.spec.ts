@@ -178,7 +178,7 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
     .toBe("completed");
   // Past the wait the card stays open, with its options, and its task still waits.
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(card.getByRole("button", { name: /Lake loop/ })).toBeEnabled();
+  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
   await expect(transcript(page)).not.toContainText("Expired");
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   expect(await status(key)).toBe("waiting");
@@ -205,12 +205,12 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   await expect.poll(() => status(key)).toBe("waiting");
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(card.getByRole("button", { name: /Lake loop/ })).toBeEnabled();
+  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
   await page.reload();
   await botRow(page, "Greenshank").click();
   await taskRow(page, "Greenshank", "Needs me").click();
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(card.getByRole("button", { name: /Lake loop/ })).toBeEnabled();
+  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   // A second window shows the same open card.
   const other = await page.context().newPage();
@@ -219,7 +219,19 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   const theirs = other.getByTestId("question-card");
   await expect(theirs).toHaveAttribute("data-state", "pending");
   const turns = own.turns.length;
-  const choice = await answerFromBoth(mine, yours);
+  // Its run is over: a choice is only marked, and each window sends its own as a new message.
+  const chosen = async (on: Page, answer: typeof mine) => {
+    await on
+      .getByTestId("question-card")
+      .getByRole("radio", { name: answer.choice, exact: true })
+      .click();
+    const goes = on.getByRole("button", { name: "Send as new message" });
+    await expect(goes).toBeEnabled();
+    return { ...answer, press: () => goes.click() };
+  };
+  const both = [await chosen(page, mine), await chosen(other, yours)] as const;
+  expect(own.turns.length).toBe(turns);
+  const choice = await answerFromBoth(...both);
   await expect.poll(() => own.turns.length).toBe(turns + 1);
   const late = `Answer to "${NEEDED.question}": ${choice}`;
   expect(own.turns.at(-1)!.text).toBe(late);

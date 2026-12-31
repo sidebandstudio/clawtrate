@@ -114,6 +114,7 @@ import {
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
 import {
   copyOf,
+  copyOnWindows,
   newestAt,
   npmLaunch,
   ownLaunch,
@@ -154,6 +155,8 @@ export const INSTALL_SETTLE_MS = 3_000;
 export const INSTALL_STEP_MS = 1_000;
 /** How long npm has to say what the person set (`CopyHost.ask`). */
 export const NPM_ASK_MS = 10_000;
+/** How long a look on Windows has to tell how a copy that is too old came. */
+export const WINDOWS_COPY_MS = 2_000;
 /** How long a try of an install's lock may take: then it is ended, and says nothing of the lock. */
 export const LOCK_TRY_MS = 10_000;
 /** How often a sign-in under way looks again, and for how long at most it is waited on. */
@@ -549,7 +552,7 @@ const OUTCOME_OF: Readonly<Record<SignInEnd, SignInOutcome>> = {
 /** A subscription's look: its program's state, its own models as kept, and its sign-in's. */
 export interface SubscriptionLook extends Pick<
   ShellAgent,
-  "models" | "modelsListed" | "modelsAt" | "launcherRefused"
+  "models" | "modelsListed" | "modelsAt" | "launcherRefused" | "sameCopy"
 > {
   subscription: string;
   agent: BotAgent;
@@ -719,6 +722,8 @@ interface Looked {
   needs?: "runs" | "asks";
   /** Then, its copy: whether this engine can update it, and how a person does. */
   copy?: Copy;
+  /** On Windows, that copy is the one the look before found (`ShellAgent.sameCopy`). */
+  sameCopy?: true;
   /** The first number of a version no bot runs on yet (`ShellAgent.programUntried`). */
   untried?: number;
   /** Why the look did not finish; never on a finished one. */
@@ -1369,6 +1374,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.copy?.updateFrom === undefined
           ? {}
           : { updateFrom: seen.copy.updateFrom }),
+        ...(!looking && seen.sameCopy && { sameCopy: true }),
         ...(waiting.has(agent) && { updateWaits: true }),
         ...(updates.has(agent) && { updating: true }),
         ...(broken.has(agent) && { updateBroke: true }),
@@ -1647,18 +1653,26 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const {
           needs = undefined,
           tooOld = undefined,
+          program = undefined,
           untried = undefined,
         } = answer.found ? answer : {};
         const isOld = needs === "runs" || needs === "asks";
         const old = tooOld ?? (isOld ? (facts.version ?? undefined) : undefined);
         const copy =
-          isDefault && canInstallHere && old !== undefined
-            ? await copyOf(target.agent, old, copyHost())
-            : undefined;
+          !isDefault || old === undefined
+            ? undefined
+            : canInstallHere
+              ? await copyOf(target.agent, old, copyHost())
+              : windows !== undefined && setUp !== undefined
+                ? await windowsCopy(target.agent, old, windows, program, cutShort)
+                : undefined;
+        const sameCopy =
+          windows !== undefined && copy !== undefined && copy.mark === was?.copy?.mark;
         const version = {
           ...(facts.version === null ? {} : { version: facts.version }),
           ...(isOld && { needs }),
           ...(copy !== undefined && { copy }),
+          ...(sameCopy && { sameCopy: true as const }),
           ...(untried !== undefined && { untried }),
         };
         const cutOff =
@@ -1895,6 +1909,36 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     };
     return { env, home, lang, cwd, ask };
+  };
+
+  /**
+   * The copy of `agent` that a session starts on Windows, which said `version`: the
+   * file its look gave, `program`, or the one a sign-in starts. A folder on a share may never answer: past
+   * `WINDOWS_COPY_MS`, or once `stopped`, there is none, and the look goes on with what it knows.
+   */
+  const windowsCopy = async (
+    agent: BotAgent,
+    version: string,
+    programs: WindowsPrograms,
+    program: string | undefined,
+    stopped: Promise<unknown>,
+  ): Promise<Copy | undefined> => {
+    const read = async () => {
+      const file =
+        program === undefined
+          ? startsHere.get(agent)
+          : ((await programs.fileOf?.(program).catch(() => undefined)) ?? program);
+      return copyOnWindows(agent, version, file, env, setUp!.home, programs);
+    };
+    let cancel = () => {};
+    const late = new Promise<undefined>((resolve) => {
+      cancel = clock.after(WINDOWS_COPY_MS, () => resolve(undefined));
+    });
+    try {
+      return await Promise.race([read(), late, stopped.then(() => undefined)]);
+    } finally {
+      cancel();
+    }
   };
 
   /** An install, with its row saying what it does (`progress`) until it is over. */

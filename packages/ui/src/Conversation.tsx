@@ -222,6 +222,22 @@ import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
 import { droppedFiles } from "./file-refusals.ts";
 import { earlierReader, findHistory } from "./find-history.ts";
+import { GapContext, GapLine, GAP_WORDS, LoadFailed, LoadMore } from "./GapLine.tsx";
+import {
+  byItself,
+  EARLIER_AT_PX,
+  gapBetween,
+  gapFrom,
+  goesUp,
+  moves,
+  MOVES,
+  pageEdge,
+  READ_PAST,
+  seekOn,
+  selectsIn,
+  type SeekWay,
+  type Way,
+} from "./read-back.ts";
 import {
   allowedOn,
   availableScreen,
@@ -600,6 +616,11 @@ function moveBetweenMessages(event: ReactKeyboardEvent<HTMLDivElement>) {
   }
   if (!next) return;
   event.preventDefault();
+  // Over the gap of a chat being read back there is more: it is read first.
+  if (at !== region && gapBetween(region, at, next)) {
+    region.dispatchEvent(new CustomEvent(READ_PAST, { detail: down ? "down" : "newest" }));
+    return;
+  }
   next.focus({ preventScroll: true });
   const box = next.getBoundingClientRect();
   if (box.top < top) region.scrollTop += box.top - top;
@@ -626,24 +647,17 @@ export const EARLIER_NOT_SHOWN = "Earlier messages aren't shown here.";
 /** Said at the top while the page before what is shown is read (#1670). */
 export const EARLIER_LOADING = "Loading earlier messages…";
 
-/** How near the top the reader is when the page before what is shown is read, in pixels. */
-export const EARLIER_AT_PX = 400;
+export { EARLIER_AT_PX };
 
 /**
  * Whether the page before what is shown is to be read (#1670): the reader is within
  * `EARLIER_AT_PX` of the top, and the task has history before it that it can still keep.
  */
 export function wantsEarlier(
-  transcript: Pick<Transcript, "status" | "hasMore" | "startsInRun" | "earlierLimit">,
+  transcript: Pick<Transcript, "status" | "hasMore" | "startsInRun" | "earlierLimit" | "readsBack">,
   scrollTop: number,
 ): boolean {
-  return (
-    transcript.status === "ready" &&
-    transcript.hasMore &&
-    transcript.startsInRun !== true &&
-    transcript.earlierLimit !== true &&
-    scrollTop < EARLIER_AT_PX
-  );
+  return transcript.status === "ready" && goesUp(transcript) && scrollTop < EARLIER_AT_PX;
 }
 
 /**
@@ -653,18 +667,30 @@ export function wantsEarlier(
 export function EarlierNotShown({
   transcript,
   loading = false,
+  onAgain,
+  onLoad,
 }: {
-  transcript: Pick<Transcript, "startsInRun" | "earlierLimit">;
+  transcript: Pick<Transcript, "startsInRun" | "earlierLimit" | "readsBack" | "gapBefore">;
   /** The page before what is shown is being read (`loadEarlier`). */
   loading?: boolean;
+  /** That read failed: a press tries it again. */
+  onAgain?: () => void;
+  /** The chat is as long as it can be shown: a press brings the page before, if no scroll did. */
+  onLoad?: () => void;
 }) {
-  if (loading && transcript.startsInRun !== true && transcript.earlierLimit !== true)
+  const ends =
+    transcript.startsInRun === true ||
+    (transcript.earlierLimit === true &&
+      transcript.readsBack !== true &&
+      transcript.gapBefore === undefined);
+  if (loading && !ends)
     return (
       <p className="event-line" data-side="center" data-testid="earlier-loading" role="status">
         {EARLIER_LOADING}
       </p>
     );
-  if (transcript.startsInRun !== true && transcript.earlierLimit !== true) return null;
+  if (onAgain && !ends) return <LoadFailed words={GAP_WORDS.earlierFailed} onAgain={onAgain} />;
+  if (!ends) return onLoad ? <LoadMore words={GAP_WORDS.loadEarlier} onLoad={onLoad} /> : null;
   return (
     <p className="event-line" data-side="center" data-testid="earlier-not-shown">
       {EARLIER_NOT_SHOWN}
@@ -758,7 +784,7 @@ const TranscriptView = memo(function TranscriptView({
   wrap: HTMLDivElement | null;
   /** Something looks for a message in the transcript, such as Find: every message is drawn. */
   whole: boolean;
-  readEarlier: (() => Promise<void>) | null;
+  readEarlier: ((way?: Way) => Promise<void>) | null;
   /** The approval "Needs you" points at is on screen, so the pill doesn't repeat it. */
   approvalInView: boolean;
 }) {
@@ -939,6 +965,9 @@ const TranscriptView = memo(function TranscriptView({
   const items: TeamItem[] = transcript.items;
   const heldCalls = transcript.calls;
   const hasMore = transcript.hasMore;
+  const { gapBefore } = transcript;
+  // With a gap and nothing more above it, the first message shown is the chat's first.
+  const moreAbove = gapBefore === undefined ? hasMore : goesUp(transcript);
   // The calls opened here, kept while this task's transcript is drawn: a row moved into another
   // history section by an earlier page is drawn anew and opens as it was.
   const [openedCalls] = useState<OpenedCalls>(() => new Set());
@@ -986,7 +1015,23 @@ const TranscriptView = memo(function TranscriptView({
       Math.min(DRAWN_AT_A_TIME, Math.max(20, Math.ceil(height / 40))),
     );
   });
-  const [initial] = useState(() => ({ first: items[0]?.id, breaks: historyBreaks(items) }));
+  // Where the sections of older messages end. They stay as pages come above and below, and go with
+  // their messages, so no row is drawn anew.
+  const [sections, setSections] = useState(() => ({
+    first: items[0]?.id,
+    breaks: historyBreaks(items),
+  }));
+  if (sections.first !== items[0]?.id) {
+    const held = new Set(items.map(({ id }) => id));
+    const older = items.findIndex((item) => item.id === sections.first);
+    setSections({
+      first: items[0]?.id,
+      breaks: [
+        ...(older > 0 ? historyBreaks(items, older) : []),
+        ...sections.breaks.filter((id) => held.has(id)),
+      ],
+    });
+  }
   if (whole && firstDrawn !== null) setFirstDrawn(null);
   const drawWhole = useCallback(() => setFirstDrawn(null), []);
   // Read the latest history when the batch runs. A reply can change every
@@ -1098,7 +1143,8 @@ const TranscriptView = memo(function TranscriptView({
     // In a short window the end of a request can push its title behind the floating header.
     const request =
       live.needsYou && window.matchMedia(SHORT_WINDOW).matches
-        ? element.querySelector(".request[data-pending]")
+        ? (element.querySelector('.request[data-pending]:not([data-pending="late"])') ??
+          element.querySelector(".request[data-pending]"))
         : null;
     // A reader can scroll down past that heading. Releasing a click in the answer field
     // follows the end too, but must not put the heading back over the field.
@@ -1190,38 +1236,121 @@ const TranscriptView = memo(function TranscriptView({
   // Its top in view asks by itself only once for each first item: a read that brought nothing is
   // asked again by the reader scrolling, never in a loop.
   const send = useCommand();
-  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [loading, setLoading] = useState<Way | null>(null);
+  const loadingEarlier = loading !== null;
+  const [failed, setFailed] = useState<{ way: Way; edge: string } | null>(null);
   const asking = useRef(false);
   const askedFor = useRef<string | null>(null);
-  const firstShown = itemIdentity(items[0]?.id);
+  const edge = useMemo(() => pageEdge(items, gapBefore, itemIdentity), [items, gapBefore]);
+  // Another page takes the place of what is farthest from the reader.
+  const full = transcript.earlierLimit === true;
+  const threadOpen = thread !== null;
+  const letFocusGo = useRef(false);
+  // Whether the reader scrolled since the last page, and which way the search for a message goes.
+  const moved = useRef(false);
+  const seek = useRef<SeekWay | null>(null);
   // Only a change to the start of the loaded window needs an automatic check.
   // Reading scrollTop on every new token would force the browser to lay it out.
   const earlierAvailable = firstDrawn === null && wantsEarlier(transcript, 0);
   const askEarlier = useCallback(
-    (source: "scroll" | "auto" | "quote") => {
+    (source: "scroll" | "auto" | "quote" | Way) => {
       const element = scroller.current;
-      // The page before is asked for only once every message here is drawn.
-      if (
-        !element ||
-        asking.current ||
-        !readEarlier ||
-        !earlierAvailable ||
-        (source !== "quote" && element.scrollTop >= EARLIER_AT_PX)
-      )
-        return false;
-      if (source === "auto" && askedFor.current === firstShown) return false;
-      askedFor.current = firstShown;
+      // A page is asked for only once every message here is drawn.
+      if (!element || asking.current || !readEarlier || firstDrawn !== null) return false;
+      const gap = gapBefore === undefined ? null : gapFrom(element, followsEnd());
+      const unasked = source === "scroll" || source === "auto";
+      let way: Way | null;
+      if (unasked) {
+        const up = earlierAvailable && element.scrollTop < EARLIER_AT_PX;
+        way = byItself({ gap, up, full, moved: moved.current });
+      } else if (source === "quote") {
+        // A quote's message is above it, and a place left from the end above that: in the gap when
+        // that is where the search begins, then only further up.
+        const from = seek.current ?? (gap?.way === "newest" ? "newest" : "up");
+        way = seekOn({ gap: gap !== null, up: earlierAvailable }, from);
+        seek.current = way;
+        // Looked for all the way: the place is gone.
+        if (way === null) sought.current = null;
+      } else way = source;
+      if (way === null || (source === "auto" && askedFor.current === edge)) return false;
+      if (unasked) {
+        // One that failed waits for the press that tries it again.
+        if (failed?.way === way && failed.edge === edge) return false;
+        if (full && (threadOpen || selectsIn(element))) return false;
+      }
+      askedFor.current = edge;
+      moved.current = false;
       asking.current = true;
-      setLoadingEarlier(true);
-      void readEarlier()
-        .catch(() => {})
+      const focused = document.activeElement;
+      letFocusGo.current = full && focused !== element && element.contains(focused);
+      setFailed(null);
+      setLoading(way);
+      void readEarlier(full ? way : undefined)
+        .catch(() => setFailed({ way, edge }))
         .finally(() => {
           asking.current = false;
-          setLoadingEarlier(false);
+          setLoading(null);
         });
       return true;
     },
-    [readEarlier, earlierAvailable, firstShown],
+    [
+      readEarlier,
+      earlierAvailable,
+      firstDrawn,
+      gapBefore,
+      edge,
+      failed,
+      full,
+      threadOpen,
+      followsEnd,
+    ],
+  );
+  // A scroll moves the view after its own event, and at the top not at all: so the event asks too.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || !full) return;
+    const onMove = (event: Event) => {
+      if (!moves(event, element)) return;
+      moved.current = true;
+      askEarlier("scroll");
+    };
+    for (const kind of MOVES) element.addEventListener(kind, onMove, { passive: true });
+    return () => {
+      for (const kind of MOVES) element.removeEventListener(kind, onMove);
+    };
+  }, [full, askEarlier]);
+  // The message that had the keyboard was let go: the transcript has it now, not the page.
+  useLayoutEffect(() => {
+    if (letFocusGo.current && document.activeElement === document.body)
+      scroller.current?.focus({ preventScroll: true });
+  }, [edge]);
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const past = (event: Event) => void askEarlier((event as CustomEvent<Way>).detail);
+    element.addEventListener(READ_PAST, past);
+    return () => element.removeEventListener(READ_PAST, past);
+  }, [askEarlier]);
+  // The newest search wins: a place still looked for is given up for a quote's message.
+  const openQuote = useCallback(() => {
+    drawWhole();
+    sought.current = null;
+    seek.current = null;
+  }, [drawWhole]);
+  const gapLine = useMemo(
+    () => ({
+      loading: loading === "down" || loading === "newest",
+      failed: failed !== null && failed.way !== "up" && failed.edge === edge,
+      load:
+        readEarlier === null
+          ? null
+          : () => {
+              const element = scroller.current;
+              const from = element && gapFrom(element, followsEnd());
+              if (from) askEarlier(from.way);
+            },
+    }),
+    [loading, failed, edge, readEarlier, askEarlier, followsEnd],
   );
   useEffect(() => {
     if (!loadingEarlier) askEarlier("auto");
@@ -1470,13 +1599,13 @@ const TranscriptView = memo(function TranscriptView({
       following.current = false;
       toPlace(place);
       setAtEnd(false);
-    } else if (!place && askedFor.current !== firstShown) askEarlier("quote");
+    } else if (!place && askedFor.current !== edge) askEarlier("quote");
   }, [
     items,
     transcript.hasMore,
     loadingEarlier,
     firstDrawn,
-    firstShown,
+    edge,
     askEarlier,
     followsEnd,
     toPlace,
@@ -1500,21 +1629,27 @@ const TranscriptView = memo(function TranscriptView({
       onReturn((key, place) => {
         if (key !== task.key) return false;
         if (place === null) jumpToLatest();
-        else {
+        else if (!placeAmong(items, place)) {
+          // Let go meanwhile: read again from the end, as a chat opened where it was left is.
+          jumpToLatest();
+          sought.current = place;
+          seek.current = null;
+          askEarlier("quote");
+        } else {
           following.current = false;
           toPlace(place);
           setAtEnd(false);
         }
         return true;
       }),
-    [task.key, jumpToLatest, toPlace],
+    [task.key, items, askEarlier, jumpToLatest, toPlace],
   );
   useHoldPlace(scroller, following, followTop, follow, press, firstDrawn, holdPlace, lost);
   // After the hold, which says that the place went. Each page before is read until one has it or the
   // chat holds no more, and the view then stays as it is. A page can come after its read has ended.
   useLayoutEffect(() => {
     const before = oldest.current;
-    oldest.current = firstShown;
+    oldest.current = itemIdentity(items[0]?.id);
     const place = lost.current;
     if (!place) return;
     // The shorter page can clamp the view to its end. Holding it there as older rows appear
@@ -1525,6 +1660,7 @@ const TranscriptView = memo(function TranscriptView({
       // A message that went by itself, from a chat still held as far back, isn't there to be read.
       if (items.some(({ id }) => itemIdentity(id) === before)) return void (lost.current = null);
       // The page before the same message may have been read before the gap.
+      seek.current = null;
       askedFor.current = null;
     }
     if (asking.current || firstDrawn !== null) return;
@@ -1532,9 +1668,8 @@ const TranscriptView = memo(function TranscriptView({
       const at = placeAmong(items, place);
       if (at && scroller.current?.querySelector(`[data-item="${CSS.escape(at.item)}"]`))
         toPlace(at);
-      else if (!at && transcript.hasMore && transcript.earlierLimit !== true) {
-        if (askedFor.current !== firstShown) askEarlier("quote");
-        return;
+      else if (!at && (earlierAvailable || gapBefore !== undefined)) {
+        if (askedFor.current === edge || askEarlier("quote")) return;
       }
     }
     lost.current = null;
@@ -1554,14 +1689,14 @@ const TranscriptView = memo(function TranscriptView({
   const echoed = [...live.echoes].join("\n");
   const restarted = [...live.resumedBefore.keys()].join("\n");
   const withFiles = useMemo(() => {
-    const { folded } = foldCalls({ items, calls: heldCalls, hasMore });
+    const { folded } = foldCalls({ items, calls: heldCalls, hasMore: moreAbove });
     const hidden = new Set([...echoed.split("\n"), ...folded.keys()]);
     return messageFiles(items, {
       documents: opens ? documents : null,
       hidden,
       restarts: new Set(restarted.split("\n")),
     });
-  }, [items, heldCalls, hasMore, documents, opens, echoed, restarted]);
+  }, [items, heldCalls, moreAbove, documents, opens, echoed, restarted]);
 
   // Drawing more history moves just the start of the window. Keep the previous rows
   // intact so a prepend does not rebuild and reconcile every message already shown.
@@ -1595,7 +1730,7 @@ const TranscriptView = memo(function TranscriptView({
           rows.push(<ThemeExchangeRow key={`studio-${turn.id}`} turn={turn} />);
     };
     // A held call is one row at its start; the messages said in it fold under that row.
-    const calls = foldCalls({ items, calls: heldCalls, hasMore });
+    const calls = foldCalls({ items, calls: heldCalls, hasMore: moreAbove });
     const callRows = (list: readonly TaskCall[] | undefined) => {
       for (const call of list ?? [])
         rows.push(
@@ -1632,6 +1767,7 @@ const TranscriptView = memo(function TranscriptView({
     /** Who sent the row before, when that was someone else's message. */
     let lastBy: string | null = null;
     for (const [index, item] of items.entries()) {
+      if (item.id === gapBefore) rows.push(<GapLine key="gap" />);
       const start = rows.length;
       starts.set(item.id, start);
       if (exchanges.length) addExchanges(index);
@@ -1802,6 +1938,7 @@ const TranscriptView = memo(function TranscriptView({
       if (suggestions && answered && item.messageId === task.suggestionsAfter)
         rows.push(suggestions);
     }
+    if (gapBefore === "") rows.push(<GapLine key="gap" />);
     const trailing = endingsBefore.get(null);
     if (trailing) rows.push(...trailing);
     callRows(calls.after);
@@ -1812,6 +1949,8 @@ const TranscriptView = memo(function TranscriptView({
     withFiles,
     heldCalls,
     hasMore,
+    moreAbove,
+    gapBefore,
     openedCalls,
     callWrites,
     onAnnounce,
@@ -1837,18 +1976,14 @@ const TranscriptView = memo(function TranscriptView({
     [replies, starts, cut],
   );
   const visible = useMemo(() => {
-    // Continue backwards from the first page. Its rows stay in their original
-    // sections, and an earlier page doesn't become one large block to lay out.
-    const older =
-      items[0]?.id === initial.first ? 0 : items.findIndex((item) => item.id === initial.first);
-    const breaks = older > 0 ? historyBreaks(items, older).concat(initial.breaks) : initial.breaks;
+    const { breaks } = sections;
     if (!breaks.length) return cut ? rows.slice(cut) : rows;
-    const sections: ReactNode[] = [];
+    const drawn: ReactNode[] = [];
     let from = cut;
     for (const id of breaks) {
       const to = starts.get(id);
       if (to === undefined || to <= from) continue;
-      sections.push(
+      drawn.push(
         <div
           className="history-section"
           key={`history-${id}`}
@@ -1859,8 +1994,8 @@ const TranscriptView = memo(function TranscriptView({
       );
       from = to;
     }
-    return sections.concat(rows.slice(from));
-  }, [initial, items, starts, rows, cut]);
+    return drawn.concat(rows.slice(from));
+  }, [sections, starts, rows, cut]);
 
   return (
     <TeamChatContext.Provider value={teamView}>
@@ -1882,7 +2017,13 @@ const TranscriptView = memo(function TranscriptView({
               {starter && <StartedLine starter={starter} onOpen={openTask} />}
               <TaskContext task={task} />
               {note}
-              <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
+              <EarlierNotShown
+                transcript={transcript}
+                loading={loading === "up"}
+                {...(failed?.way === "up" &&
+                  failed.edge === edge && { onAgain: () => void askEarlier("up") })}
+                {...(full && earlierAvailable && { onLoad: () => void askEarlier("up") })}
+              />
               <FollowingContext.Provider value={followsEnd}>
                 <MessageFilesProvider
                   taskKey={task.key}
@@ -1894,10 +2035,10 @@ const TranscriptView = memo(function TranscriptView({
                     transcript={transcript}
                     loadingEarlier={loadingEarlier}
                     askEarlier={askEarlier}
-                    onOpen={drawWhole}
+                    onOpen={openQuote}
                     jumps={jumps}
                   >
-                    {visible}
+                    <GapContext.Provider value={gapLine}>{visible}</GapContext.Provider>
                     {keptApart(<BudgetLine bot={bot} />)}
                     <TrailingCards except={live.drawsCards} />
                     <VoiceKeyLines taskId={task.key} />
@@ -4190,6 +4331,9 @@ export function Conversation({
                   ? {
                       ...{ name: team.name, atWork: task.teamChat!.atWork },
                       members: team.members.map((member) => member.botId),
+                      paused: team.members
+                        .filter((member) => member.paused && member.botId !== task.botId)
+                        .map((member) => member.botId),
                       open: openTeam
                         ? { botIds: task.teamChat!.botIds, empty: transcriptState === null }
                         : null,

@@ -1120,6 +1120,7 @@ export async function pairByCode(options: {
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsBack: true,
       readsRoutineFiles: true,
       here,
       waits: true,
@@ -1728,6 +1729,7 @@ export async function withOtherComputer(
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsBack: true,
       readsRoutineFiles: true,
       liveness: true,
     });

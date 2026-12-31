@@ -23,7 +23,8 @@ export const ABOUT_YOU_CHANGED = "This changed while you were editing. Your text
 export const ADD_FACT = "Add fact";
 export const NOTHING_SAVED = "Nothing saved yet.";
 export const remembersGroup = (bot: string) => `${bot} remembers`;
-export const botGroupLine = (bot: string) => `Only ${bot} sees these.`;
+export const botGroupLine = (bot: string) =>
+  `Clawtrate gives these only to ${bot}, except the ones you share.`;
 export const THIS_CONVERSATION = "This conversation";
 export const conversationLine = (bot: string) =>
   `Only ${bot} sees these, and only in the conversation they're from.`;

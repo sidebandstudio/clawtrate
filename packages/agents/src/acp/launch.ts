@@ -12,6 +12,7 @@ import type {
 } from "../adapter.ts";
 import {
   isProgram,
+  launchedFile,
   launchedProgram,
   programOnPath,
   THESE_FILES,
@@ -462,6 +463,18 @@ export async function findAcpProgram(
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);
+}
+
+/**
+ * On Windows, the file of the copy `findAcpProgram` found: npm's or pnpm's launcher followed to the
+ * package's own file, a program or a Node script.
+ */
+export async function acpFileOnWindows(
+  found: string,
+  files: WindowsFiles = THESE_FILES,
+): Promise<string> {
+  if (!/\.cmd$/iu.test(found)) return found;
+  return (await launchedFile(found, "script", files))?.real ?? found;
 }
 
 /**

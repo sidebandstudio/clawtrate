@@ -61,6 +61,7 @@ import {
   UPDATE_WITH_GET,
   usesNpm,
   leadsWithCommand,
+  NOT_THE_APP,
   installs,
   isOff,
   onWindows,
@@ -122,7 +123,7 @@ interface Done {
   freeModels?: "pending" | { line: string | undefined } | undefined;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
-  /** Check again was answered, and the agent hasn't been found since. */
+  /** Check again was answered, and the agent hasn't been found, or updated, since. */
   missed?: boolean | undefined;
 }
 
@@ -458,21 +459,35 @@ function UpdateByHand({
   how,
   checkAgain,
   primary = false,
+  stillOld = false,
 }: {
   row: EngineAgent;
   how: ReturnType<typeof updateByHand>;
-  checkAgain?: () => void;
+  checkAgain: () => void;
   primary?: boolean;
+  /** Check again found the same copy as before. */
+  stillOld?: boolean;
 }) {
-  const bridge = useBridge();
-  const look =
-    checkAgain ??
-    (() => void bridge.invoke({ type: "refreshAccounts", fresh: true }).catch(() => {}));
   const check = (
-    <Button primary={false} onClick={look}>
+    <Button primary={false} onClick={checkAgain}>
       {W.checkAgain}
     </Button>
   );
+  const still = stillOld && (
+    <p className="fr-line" role="status">
+      {W.oldCopyFirst}
+    </p>
+  );
+  // On Windows the command that updates this copy is the one way: Get could put another beside it.
+  if (how?.command !== undefined && onWindows(row.installCommand))
+    return (
+      <>
+        <p className="fr-line">{how.line}</p>
+        <Code line={how.command} primary={primary} />
+        <div className="fr-acts">{check}</div>
+        {still}
+      </>
+    );
   return (
     <>
       {how && how.command === undefined && <p className="fr-line">{how.line}</p>}
@@ -482,6 +497,7 @@ function UpdateByHand({
           {check}
         </div>
       )}
+      {still}
       {how?.command !== undefined && (
         <OtherWays line={how.line}>
           <Code line={how.command} />
@@ -503,6 +519,7 @@ export function AgentUpdate({
   agent: string | null | undefined;
   className?: string;
 }) {
+  const bridge = useBridge();
   const connection = useClawtrateSelector((state) => state.connection);
   const agents = useClawtrateSelector((state) => state.engineAgents);
   const row = agents?.find((each) => each.agent === agent);
@@ -511,6 +528,18 @@ export function AgentUpdate({
     row,
     setNotSent,
   );
+  /**
+   * The connection its Check again was answered on, until a look finds another copy: as `missed` on
+   * the first run.
+   */
+  const [checked, setChecked] = useState<number | null>(null);
+  if (checked !== null && row && row.state !== "looking" && row.sameCopy !== true) setChecked(null);
+  const { hello } = connection;
+  const checkAgain = () =>
+    void bridge.invoke({ type: "refreshAccounts", fresh: true }).then(
+      () => setChecked(hello),
+      () => {},
+    );
   if (row?.programNeeds === undefined || !mayUpdateAgent(connection)) return null;
   const get = !running && !row.canUpdate;
   const { name } = AGENT_FACTS[row.agent];
@@ -536,7 +565,14 @@ export function AgentUpdate({
           </Button>
         </div>
       )}
-      {(get || byHand) && <UpdateByHand row={row} how={byHand} />}
+      {(get || byHand) && (
+        <UpdateByHand
+          row={row}
+          how={byHand}
+          checkAgain={checkAgain}
+          stillOld={checked === hello && row.sameCopy === true}
+        />
+      )}
     </div>
   );
 }
@@ -549,6 +585,7 @@ function OldAgent({
   primary,
   fold,
   checkAgain,
+  stillOld,
 }: {
   row: EngineAgent;
   computer: string;
@@ -556,6 +593,7 @@ function OldAgent({
   fold: Fold | undefined;
   setNotSent: (value: boolean) => void;
   checkAgain: () => void;
+  stillOld: boolean;
 }) {
   const { agent, state } = row;
   const { name } = AGENT_FACTS[agent];
@@ -588,7 +626,13 @@ function OldAgent({
       </div>
       {((!running && !row.canUpdate) || byHand) && (
         <div className="fr-by-hand">
-          <UpdateByHand row={row} how={byHand} checkAgain={checkAgain} primary={primary} />
+          <UpdateByHand
+            row={row}
+            how={byHand}
+            checkAgain={checkAgain}
+            primary={primary}
+            stillOld={stillOld}
+          />
         </div>
       )}
     </li>
@@ -1912,7 +1956,12 @@ export function FirstRun({
   // by its own mark where the engine gives one, seen running or not; else once it was seen running.
   for (const each of agents) {
     if (done[each.agent]?.codeWay && doneHere(each)) mark(each.agent, { codeWay: undefined });
-    if (done[each.agent]?.missed && each.state !== "not-found" && each.state !== "looking")
+    if (
+      done[each.agent]?.missed &&
+      each.state !== "not-found" &&
+      each.state !== "looking" &&
+      each.sameCopy !== true
+    )
       mark(each.agent, { missed: undefined });
     const was = done[each.agent]?.signIn;
     const waiting = was === "pending" || was === "started" || was === "running";
@@ -2575,6 +2624,7 @@ export function FirstRun({
           primary={lead === agent}
           fold={fold}
           checkAgain={() => checkAgain(agent)}
+          stillOld={done[agent]?.missed === true && row.sameCopy === true}
         />
       );
     const missing = state === "not-found";
@@ -2584,28 +2634,31 @@ export function FirstRun({
     const leads = leadsWithCommand(row);
     const how =
       command &&
-      (usesNpm(command) ? (
-        <>
-          {W.needsNode}{" "}
-          <a
-            className="fr-link"
-            href="https://nodejs.org"
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            {W.nodeSite}
-          </a>{" "}
-          {W.afterNode(facts.maker)}
-        </>
-      ) : (
-        W.runCommand(facts.maker, shell)
-      ));
+      ((leads && NOT_THE_APP[agent]) ||
+        (usesNpm(command) ? (
+          <>
+            {W.needsNode}{" "}
+            <a
+              className="fr-link"
+              href="https://nodejs.org"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              {W.nodeSite}
+            </a>{" "}
+            {W.afterNode(facts.maker)}
+          </>
+        ) : (
+          W.runCommand(facts.maker, shell)
+        )));
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (missing)
       line = row.launcherRefused
-        ? W.cantStartCopy(facts.name, computer, facts.maker)
+        ? leads
+          ? W.cantStartFound(facts.name, computer)
+          : W.cantStartCopy(facts.name, computer, facts.maker)
         : W.cantInstall(computer, facts.maker);
     else if (off) line = W.untried(facts.name, row.programUntried!);
     else if (signsIn) line = W.noFreeModels;

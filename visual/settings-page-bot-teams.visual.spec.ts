@@ -25,6 +25,8 @@ const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`;
 /** What another window, or the engine, changed while the page is open. */
 type Changed =
   | "pip-removed"
+  | "helper-menus"
+  | "helper-paused"
   | "teams-unknown"
   | "keeps-none"
   | "member"
@@ -37,6 +39,19 @@ const changes = (page: Page, what: Changed) =>
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
     clawtrateFixture.setState((state) => {
       const { botTeams = [], ...rest } = state;
+      if (what === "helper-menus")
+        return { ...state, connection: { ...state.connection, botTeamPause: true } };
+      if (what === "helper-paused")
+        return {
+          ...state,
+          connection: { ...state.connection, botTeamPause: true },
+          botTeams: botTeams.map((team) => ({
+            ...team,
+            members: team.members.map((member) =>
+              member.botId === "otto" ? { ...member, paused: true } : member,
+            ),
+          })),
+        };
       if (what === "teams-unknown") return rest;
       if (what === "keeps-none")
         return { ...rest, connection: { ...state.connection, botTeams: false } };
@@ -135,6 +150,41 @@ for (const [size, theme] of [
 
   test.describe(`bot teams ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
+
+    test("#8111: Pause is in the helper menu and only a paused helper shows Resume", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "one");
+      const roles = settings.getByTestId("team-roles");
+      await expect(roles.getByRole("button")).toHaveCount(0);
+      await changes(page, "helper-menus");
+      const more = roles.getByRole("button", { name: "More for Otto" });
+      await expect(more).toBeVisible();
+      await expect(roles.getByRole("button", { name: /^Pause/ })).toHaveCount(0);
+      await expect(roles.getByRole("button", { name: "More for Pip" })).toHaveCount(0);
+      await shot(page, "helper-menus");
+      await more.click();
+      const menu = page.getByRole("menu", { name: "More for Otto" });
+      const pause = menu.getByRole("menuitem", { name: "Pause", exact: true });
+      await expect(pause).toBeFocused();
+      await expect(more).toHaveAttribute("aria-expanded", "true");
+      await shot(page, "helper-pause-menu");
+      await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+      await expect(more).toHaveAttribute("aria-expanded", "false");
+      await more.click();
+      await settings.getByText("How they work", { exact: true }).click();
+      await expect(menu).toHaveCount(0);
+      await changes(page, "helper-paused");
+      await expect(more).toHaveCount(0);
+      await expect(roles.getByRole("button", { name: "Resume Otto in this team" })).toBeVisible();
+      await expect(roles.getByRole("button", { name: "More for Marlow" })).toBeVisible();
+      await expect(roles.getByRole("button")).toHaveCount(2);
+      await shot(page, "helper-paused");
+      await changes(page, "member");
+      await expect(roles.getByText("Paused", { exact: true })).toBeVisible();
+      await expect(roles.getByRole("button")).toHaveCount(0);
+    });
 
     test("#4322: the page shows a team, who leads, what each bot does and its example task", async ({
       page,
@@ -326,6 +376,24 @@ for (const [size, theme] of [
       await question.getByRole("button", { name: "Discard" }).click();
       await expect(sheet).toHaveCount(0);
       await expect(settings.getByTestId("describe-team")).toBeFocused();
+    });
+
+    test("#8114: adding a bot explains shared notes before saving the team", async ({ page }) => {
+      const settings = await open(page, theme, "many");
+      await settings.getByTestId("edit-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      const warning = sheet.getByText("Bots you add get any notes shared with this team.");
+      await expect(warning).toHaveCount(0);
+      const bot = sheet.getByRole("checkbox", { name: "Juniper" });
+      await bot.press("Space");
+      await expect(warning).toBeVisible();
+      await warning.scrollIntoViewIfNeeded();
+      await shot(page, "add-bot-notes");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await expect(warning).toBeVisible();
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await bot.press("Space");
+      await expect(warning).toHaveCount(0);
     });
 
     test("#4322: Edit team changes the lead, and Remove team can be undone", async ({ page }) => {

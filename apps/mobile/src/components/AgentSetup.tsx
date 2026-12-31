@@ -11,6 +11,7 @@ import {
   installs,
   isOff,
   leadsWithCommand,
+  NOT_THE_APP,
   onWindows,
   startsSignIn,
   toSetUp,
@@ -164,13 +165,15 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
     const failure = held?.step === "said" ? held.words : null;
     const label = missing ? W.install(name) : W.signIn;
     const leads = leadsWithCommand(row);
-    const byHand = command
-      ? usesNpm(command)
-        ? `${W.needsNode} ${W.nodeSite} ${W.afterNode(maker)}`
-        : W.runCommand(maker, onWindows(row.installCommand) ? "PowerShell" : "Terminal")
-      : missing
-        ? `Install ${name} on ${computer}, then press Check again.`
-        : W.signInThere(name);
+    const byHand =
+      (leads && NOT_THE_APP[agent]) ||
+      (command
+        ? usesNpm(command)
+          ? `${W.needsNode} ${W.nodeSite} ${W.afterNode(maker)}`
+          : W.runCommand(maker, onWindows(row.installCommand) ? "PowerShell" : "Terminal")
+        : missing
+          ? `Install ${name} on ${computer}, then press Check again.`
+          : W.signInThere(name));
     return (
       <>
         {failure && <Txt color="danger">{failure}</Txt>}
@@ -192,7 +195,9 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
         {!allowed && (
           <Txt color="text-muted" size={S["text-sm"]}>
             {missing && row.launcherRefused
-              ? W.cantStartCopy(name, computer, maker)
+              ? leads
+                ? W.cantStartFound(name, computer)
+                : W.cantStartCopy(name, computer, maker)
               : !command
                 ? byHand
                 : missing

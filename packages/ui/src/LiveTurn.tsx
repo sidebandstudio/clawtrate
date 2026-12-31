@@ -1946,7 +1946,10 @@ function RunEndingCard({
           The full text of this message isn't available here. To try again, send it again in full.
         </p>
       )}
-      {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
+      {/* Kept through a look, where it shows nothing: it knows its Check again was answered. */}
+      {(updates || program?.state === "looking") && (
+        <AgentUpdate agent={binding?.provider} className="turn-error-reason" />
+      )}
       {tries && <SendsAll count={sendsAll} className="turn-error-reason" />}
       {runNow?.under}
       {continueError && (

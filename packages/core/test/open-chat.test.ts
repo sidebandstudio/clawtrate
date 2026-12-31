@@ -471,3 +471,17 @@ describe("a bot team's open chat", () => {
     expect(openChat(until, "pip", read("working")).quiet.has("r2")).toBe(true);
   });
 });
+
+it("#8111: the team shows a paused helper's queued work as paused and its active run as working", () => {
+  const transcript = chat(
+    [item("hi", 1)],
+    [run("r1", "hi", { steps: [called("june", "request", 2)] })],
+  );
+  const state = (status: TeamAsked["state"]) =>
+    openChat(transcript, "pip", { entries: [], asked: [stands("request", "june", status)] }, [
+      "june",
+    ]).atWork?.members.find((member) => member.botId === "june")?.state;
+  expect(state("queued")).toBe("paused");
+  expect(state("working")).toBe("working");
+  expect(state("waiting")).toBe("needs");
+});

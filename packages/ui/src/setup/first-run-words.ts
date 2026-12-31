@@ -83,21 +83,30 @@ export const AGENT_FACTS: Readonly<
  */
 export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command);
 
+/** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
+export const onWindows = (command: string | null): boolean =>
+  command !== null && (usesNpm(command) || /\| iex$/u.test(command));
+
+/** Above its command on Windows: which program it is, for one whose maker has a desktop app too. */
+export const NOT_THE_APP: Partial<Record<EngineAgentKind, string>> = {
+  claude:
+    "Clawtrate uses Claude Code, not the Claude desktop app. Run this in PowerShell, then press Check again.",
+  codex:
+    "Clawtrate uses Codex, not the ChatGPT desktop app. Run this in PowerShell, then press Check again.",
+};
+
 /**
- * An agent that isn't there and whose row leads with npm's command: OpenCode on Windows. Its maker's
- * page there is a list of loose files, which no look finds where a person unpacks them.
+ * An agent that isn't there and whose row leads with its command: Claude Code, Codex and OpenCode on
+ * Windows. The pages of the first two offer a desktop app first, which Clawtrate doesn't use.
+ * OpenCode's is a list of loose files, which no look finds where a person unpacks them.
  */
 export const leadsWithCommand = (
   row: Pick<EngineAgent, "agent" | "state" | "canInstall" | "installCommand">,
 ): boolean =>
-  row.agent === "opencode" &&
+  (row.agent in NOT_THE_APP || row.agent === "opencode") &&
   row.state === "not-found" &&
   !row.canInstall &&
-  usesNpm(row.installCommand ?? "");
-
-/** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
-export const onWindows = (command: string | null): boolean =>
-  command !== null && (usesNpm(command) || /\| iex$/u.test(command));
+  onWindows(row.installCommand);
 
 /** Agents with a separate setup row when the engine cannot start the next step. */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
@@ -177,6 +186,10 @@ export const FIRST_RUN_WORDS = {
   didntUpdate: (name: string) => `${name} didn't update.`,
   brokeUpdating: (name: string) => `${name} didn't update, and now it doesn't start.`,
   updateByHand: "Run this command in Terminal, then press Check again.",
+  updateInPowerShell: "Run this in PowerShell to update it, then press Check again.",
+  /** On Windows, once Check again found the same copy as before, not updated. */
+  oldCopyFirst:
+    "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.",
   /**
    * Once bots run on OpenCode 2, this becomes "Homebrew installed this copy, so it updates there."
    * with `brew upgrade opencode` under Other ways.
@@ -218,6 +231,9 @@ export const FIRST_RUN_WORDS = {
   /** On Windows, in its place where a launcher of the program's name is there and can't be started. */
   cantStartCopy: (name: string, where: string, maker: string) =>
     `Clawtrate found ${name} on ${where} but can't start this copy. Install ${name} from ${maker}, then press Check again.`,
+  /** The same right above the command that installs it, whose own line says the rest. */
+  cantStartFound: (name: string, where: string) =>
+    `Clawtrate found ${name} on ${where} but can't start this copy.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,

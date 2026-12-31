@@ -14,6 +14,7 @@ import {
   type ProgramResult,
 } from "../../src/index.ts";
 import { AcpAdapter, LOOK_VERSION_DEADLINE_MS } from "../../src/acp/adapter.ts";
+import type { LaunchHost } from "../../src/codex/launch.ts";
 import { spawnProgram } from "../../src/name.ts";
 import {
   OPENCODE,
@@ -86,6 +87,7 @@ function looking(
     version?: string | null;
   } = {},
   programPath?: string,
+  host: LaunchHost = { platform: "darwin", exists: () => false },
 ) {
   /** Every run, its version's too, by its first argument. */
   const runs: string[] = [];
@@ -97,7 +99,7 @@ function looking(
   const adapter = new AcpAdapter({
     agent: OPENCODE,
     version: "0.0.0-test",
-    host: { platform: "darwin", exists: () => false },
+    host,
     ...(programPath !== undefined && { programPath }),
     start: (launch) => {
       launches.push(launch);
@@ -371,6 +373,16 @@ describe("a look at OpenCode", () => {
     expect(await adapter.look(input)).toMatchObject({ needs: "runs" });
     answers.version = "1.19.6\n";
     expect(await adapter.look(input)).toEqual({ found: true, signedIn: true });
+  });
+
+  it("#8992: on Windows, one too old says which file it is, for the engine to tell how it came", async () => {
+    const program = "C:\\made-up\\opencode.exe";
+    const answers = { version: "1.0.215\n" };
+    const { adapter } = looking(answers, program, { platform: "win32", exists: () => true });
+    const input = lookOf({ readModels: () => false });
+    expect(await adapter.look(input)).toMatchObject({ needs: "runs", program });
+    answers.version = "1.19.6\n";
+    expect(await adapter.look(input)).not.toHaveProperty("program");
   });
 
   it("#5467: a version that doesn't come in time costs nothing else, nor another read of the models", async () => {
