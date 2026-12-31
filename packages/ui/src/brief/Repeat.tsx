@@ -352,6 +352,10 @@ async function createBrief(
       const existing =
         goesThere(before, input) ??
         before.find((each) => briefHere(each, brief.routineId, env.taskKey));
+      if (existing && repeats(existing)) {
+        await refresh().catch(() => undefined);
+        return { listed: true };
+      }
       if (existing) return occupied(existing);
     }
   }
