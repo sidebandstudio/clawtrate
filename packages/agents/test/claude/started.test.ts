@@ -218,6 +218,34 @@ describe("a session says that its Claude Code started", () => {
     }
   });
 
+  it.each(["refuses", "nothing"] as const)(
+    "#8789: and no longer waits once it is closed, though its output never ends (%s)",
+    async (closes) => {
+      const e = await opened({}, { closes });
+      expect(e.at.started).toBe(false);
+      await e.session.close();
+      await settled();
+      expect(e.last()).toEqual(CLOSED);
+      expect(e.timers()).toBe(0);
+      expect(e.at.started).toBe(true);
+    },
+  );
+
+  it("#8789: and by its next start, though the output of the one before never ends", async () => {
+    const e = await opened(
+      { resumeSessionId: "s1", beforeActing: () => {} },
+      { closes: "refuses" },
+    );
+    e.programs[0]!.refuses(NOT_FOUND);
+    await settled();
+    expect(e.programs).toHaveLength(2);
+    expect(e.at.started).toBe(false);
+    e.programs[1]!.answer();
+    await settled();
+    expect(e.session.starting!()).toBe(false);
+    expect(e.at.started).toBe(true);
+  });
+
   it("#8789: and one that says its conversation is gone before a turn came is closed and started again right then", async () => {
     const e = await opened({ resumeSessionId: "s1" }, { closes: "nothing" });
     e.programs[0]!.answer();

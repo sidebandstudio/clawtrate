@@ -279,7 +279,10 @@ export class ClaudeSession implements AgentSession {
   #answered = false;
   /** Claude Code says of each message when it takes it. */
   #saysTaken = false;
-  /** The time this start has to answer: `over` once it had it, given up once it isn't needed. */
+  /**
+   * The time this start has to answer: `over` once it had it, given up once it isn't needed. `late`
+   * resolves on either, so who waits for it looks again at how things are.
+   */
   #startWait: { stop: AbortController; over: boolean; late: Promise<void> } | undefined;
   /** Why the program ended when it had said nothing, while and once it is asked its version. */
   #early: Promise<TurnFailure> | undefined;
@@ -426,7 +429,11 @@ export class ClaudeSession implements AgentSession {
     if (this.#startWait === undefined) {
       const stop = new AbortController();
       const late = this.#deps.clock.sleep(START_ANSWER_MS, stop.signal);
-      const wait = { stop, over: false, late: late.then(() => void (wait.over = true)) };
+      const givenUp = new Promise<void>((resolve) =>
+        stop.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      const over = late.then(() => void (wait.over = true));
+      const wait = { stop, over: false, late: Promise.race([over, givenUp]) };
       this.#startWait = wait;
     }
     return this.#startWait.late;
