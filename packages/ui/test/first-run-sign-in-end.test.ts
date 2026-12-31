@@ -286,7 +286,9 @@ function mount(
 }
 /** All the words in it. */
 const spoken = (node: Instance | string): string =>
-  typeof node === "string" ? node : node.children.map((child) => spoken(child as Instance | string)).join("");
+  typeof node === "string"
+    ? node
+    : node.children.map((child) => spoken(child as Instance | string)).join("");
 const pages: { leave(): Promise<void> }[] = [];
 afterEach(async () => {
   for (const page of pages.splice(0)) await page.leave().catch(() => {});
@@ -1084,7 +1086,7 @@ describe("a sign-in here whose page may not have opened", () => {
     ["codex", "codex login"],
   ] as const)
     it(`#8994: ${command} stands under the wait once the engine says it goes on, with Copy and Cancel, and goes with it`, async () => {
-      const page = await open(waits({ agent }));
+      const page = await open(waits({ agent, signInCommand: command }));
       expect(page.texts()).not.toContain(LINE);
       expect(page.codeShown()).toBeNull();
       await page.give(slow({ agent, signInCommand: command }));

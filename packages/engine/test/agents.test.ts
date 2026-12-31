@@ -2226,10 +2226,14 @@ describe("a sign-in", () => {
     ] as const) {
       const slow = () => entry(agent).signInSlow;
       const start = () => call("agent.sign-in", { agent });
+      const told: unknown[] = [];
+      onTestFinished(work.subscribe(() => void told.push(slow())));
       await start();
       clock.advance(SIGN_IN_SLOW_MS - 1);
       expect(slow()).toBeUndefined();
+      expect(told).not.toContain(true);
       clock.advance(1);
+      expect(told.at(-1)).toBe(true);
       expect(entry(agent)).toMatchObject({
         signingIn: true,
         signInSlow: true,
