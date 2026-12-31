@@ -6,7 +6,8 @@ import { open } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { AgentLook } from "../src/adapter.ts";
 import { acpFileOnWindows, findAcpProgram } from "../src/acp/launch.ts";
 import { OPENCODE } from "../src/acp/opencode.ts";
 import { ClaudeAdapter } from "../src/claude/adapter.ts";
@@ -56,6 +57,7 @@ import {
   pnpm11Codex,
   pnpm10Codex,
 } from "./windows-installs.ts";
+import { ManualClock } from "./acp/scripted.ts";
 
 /**
  * Made-up files on a made-up Windows computer. A name matches in any case, and the file system
@@ -827,20 +829,40 @@ describe("#2108: a PATH folder that doesn't answer", () => {
 
 describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
   const FOLDER = "C:\\Tools\\bin";
+  const SHARE = "\\\\server\\tools";
+
+  /** `made`, where a question for a `.bat` waits until a test answers it. */
+  function slowBats(made: WindowsFiles) {
+    const bats: { path: string; answer: () => void }[] = [];
+    const files: WindowsFiles = {
+      ...made,
+      isFile: async (path) => {
+        if (path.endsWith(".bat")) await new Promise<void>((answer) => bats.push({ path, answer }));
+        return made.isFile(path);
+      },
+    };
+    return { files, bats };
+  }
 
   /** Each agent's look with `path` over `files`; it fails the test when it would start anything. */
-  function looks(files: WindowsFiles, path = FOLDER, platform: NodeJS.Platform = "win32") {
+  function looks(
+    files: WindowsFiles,
+    path = FOLDER,
+    platform: NodeJS.Platform = "win32",
+    clock = new ManualClock(),
+  ) {
     let started = 0;
     const never = () => {
       started += 1;
       throw new Error("nothing may be started");
     };
     const adapters = {
-      claude: new ClaudeAdapter({ platform, files, startProgram: never }),
+      claude: new ClaudeAdapter({ platform, files, startProgram: never, clock }),
       codex: new CodexAdapter({
         version: "0.0.0",
         host: { ...codexHost(files), platform },
         start: never,
+        clock,
       }),
     };
     return async (name: "claude" | "codex", signal = new AbortController().signal) => {
@@ -867,6 +889,62 @@ describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
       expect(files.heads.map(([path]) => path)).toEqual([`${FOLDER}\\${name}.cmd`]);
     });
 
+    it(`#9023: ${name}: a .bat alone is said to be there too, and is never opened or started`, async () => {
+      const files = madeUp({ [`${FOLDER}\\${name}.bat`]: "@echo made up\r\n" });
+      expect(await looks(files, `C:\\Other;${FOLDER}`)(name)).toEqual({
+        found: false,
+        launcherRefused: true,
+      });
+      // Asked for once the whole search has found nothing.
+      expect(files.asked.map((path) => path.split(".").at(-1))).toEqual([
+        ...["exe", "cmd", "exe", "cmd", "bat", "bat"],
+      ]);
+      expect(files.heads).toEqual([]);
+    });
+
+    it(`#9023: ${name}: a .bat that never answers doesn't hide the program in a folder after it`, async () => {
+      const npm = name === "claude" ? npmGlobal("C:\\Users\\sam") : npmCodex("C:\\Users\\sam");
+      const made = madeUp(npm.files);
+      const { files, bats } = slowBats(made);
+      const started: unknown[] = [];
+      const start = (...given: unknown[]) => {
+        started.push(given);
+        throw new Error("nothing is started here");
+      };
+      const adapter =
+        name === "claude"
+          ? new ClaudeAdapter({ platform: "win32", files, startProgram: start })
+          : new CodexAdapter({ version: "0.0.0", host: codexHost(files), start });
+      const env = { Path: `${SHARE};${npm.folder}` };
+      const { signal } = new AbortController();
+      await adapter.look({ env, cwd: BOT, signal }).catch(() => {});
+      expect(JSON.stringify(started)).toContain(JSON.stringify(npm.program).slice(1, -1));
+      expect(bats).toEqual([]);
+    });
+
+    it(`#9023: ${name}: with no program anywhere, a .bat that never answers is waited for two seconds in all, and the look says not found`, async () => {
+      const { files, bats } = slowBats(madeUp({ [`${FOLDER}\\${name}.bat`]: "made up" }));
+      const clock = new ManualClock();
+      let answer: AgentLook | undefined;
+      void looks(
+        files,
+        `${SHARE};${FOLDER}`,
+        "win32",
+        clock,
+      )(name).then((found) => (answer = found));
+      await vi.waitFor(() => expect(bats).toHaveLength(1));
+      await sleep(5);
+      // One question at a time, so a look never waits on more than one file.
+      expect(bats.map(({ path }) => path)).toEqual([`${SHARE}\\${name}.bat`]);
+      expect(answer).toBeUndefined();
+      clock.pass(2_000);
+      await vi.waitFor(() => expect(answer).toEqual({ found: false }));
+      // An answer after that asks for nothing more.
+      bats[0]!.answer();
+      await sleep(5);
+      expect(bats).toHaveLength(1);
+    });
+
     it(`#5684: ${name}: npm's own launcher whose program is gone is said to be there`, async () => {
       const npm = name === "claude" ? npmGlobal("C:\\Users\\sam") : npmCodex("C:\\Users\\sam");
       const { [npm.program]: _, ...rest } = npm.files as Record<string, string | Uint8Array>;
@@ -880,8 +958,8 @@ describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
       const other = name === "claude" ? "codex" : "claude";
       const files = madeUp({
         [`${FOLDER}\\${other}.cmd`]: "made up",
+        [`${FOLDER}\\${other}.bat`]: "made up",
         [`${FOLDER}\\${name}.ps1`]: "made up",
-        [`${FOLDER}\\${name}.bat`]: "made up",
         [`${FOLDER}\\${name}`]: "made up",
         [`C:\\Elsewhere\\${name}.cmd`]: "made up",
       });

@@ -342,13 +342,13 @@ export class ClaudeAdapter implements AgentAdapter {
    * limits when `readLimits` says so. Signed out on macOS, the keychain list too.
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const { claudePath, platform, files } = this.#options;
-    const noted = notingLauncher("claude", files ?? THESE_FILES);
+    const { claudePath, platform, files, clock = SYSTEM_CLOCK } = this.#options;
+    const noted = notingLauncher("claude", files ?? THESE_FILES, clock);
     const executable = await findClaude(input.env, claudePath, platform, noted.files).catch(
       () => undefined,
     );
     if (executable === undefined)
-      return { found: false, ...(noted.met() && { launcherRefused: true }) };
+      return { found: false, ...((await noted.isRefused()) && { launcherRefused: true }) };
     const start = this.#options.startProgram ?? spawnProgram;
     const env = claudeEnv(input.env, input.home);
     const stamp = stampOf(executable);

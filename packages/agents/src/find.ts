@@ -2,6 +2,7 @@
 import { constants } from "node:fs";
 import { access, open, realpath, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join, win32 } from "node:path";
+import type { Clock } from "./clock.ts";
 
 /** The agent's program is not on this computer: a turn on it ends `not_found`. */
 export class ProgramNotFoundError extends Error {
@@ -444,17 +445,42 @@ export async function windowsProgramOnPath(
   return undefined;
 }
 
+/** How long a look may ask for `.bat` launchers, in all the PATH's folders together. */
+export const BAT_LAUNCHERS_MS = 2_000;
+
 /**
- * `files` for one search of the PATH for `name`, and whether that search met a `<name>.cmd`: where
- * it found no program, that is a launcher Clawtrate doesn't start. Nothing is asked for it that the
- * search doesn't ask anyway, so a slow PATH folder costs a look no more time.
+ * `files` for one search of the PATH for `name`, and whether a launcher Clawtrate doesn't start is
+ * there where that search found no program (`isRefused`): a `<name>.cmd` the search met, which it
+ * asks for anyway, or a `<name>.bat` in a folder it went through. A `.bat` is asked for only after
+ * the search and is never opened. Folders are asked one at a time, and after `BAT_LAUNCHERS_MS` no
+ * answer is waited for, so one that never answers changes nothing of what the search found.
  */
-export function notingLauncher(name: string, files: WindowsFiles) {
+export function notingLauncher(name: string, files: WindowsFiles, clock: Clock) {
   let met = false;
+  const folders = new Set<string>();
   const isFile = async (path: string) => {
     const there = await files.isFile(path);
-    met ||= there && win32.basename(path) === `${name}.cmd`;
+    if (win32.basename(path) === `${name}.cmd`) {
+      folders.add(win32.dirname(path));
+      met ||= there;
+    }
     return there;
   };
-  return { files: { ...files, isFile }, met: () => met };
+  const isRefused = async (): Promise<boolean> => {
+    if (met || folders.size === 0) return met;
+    let late = false;
+    const over = clock.sleep(BAT_LAUNCHERS_MS).then(() => {
+      late = true;
+      return false;
+    });
+    const askEach = async () => {
+      for (const folder of folders) {
+        if (late) break;
+        if (await files.isFile(win32.join(folder, `${name}.bat`))) return true;
+      }
+      return false;
+    };
+    return Promise.race([askEach(), over]);
+  };
+  return { files: { ...files, isFile }, isRefused };
 }

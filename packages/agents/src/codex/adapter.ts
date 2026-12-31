@@ -318,14 +318,15 @@ export class CodexAdapter implements AgentAdapter {
    * A Codex older than one a bot that asks before changes runs on is said to be (`needs`).
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const { codexPath, host = THIS_CODEX_HOST } = this.#options;
-    const noted = notingLauncher("codex", host.files);
+    const { codexPath, host = THIS_CODEX_HOST, clock = SYSTEM_CLOCK } = this.#options;
+    const noted = notingLauncher("codex", host.files, clock);
     const noting = { ...host, files: noted.files };
     const codex = await findCodexProgram(input.env, codexPath, noting, input.signal).catch(
       () => null,
     );
     if (codex === null || input.signal.aborted) return COULD_NOT_LOOK;
-    if (codex === undefined) return { found: false, ...(noted.met() && { launcherRefused: true }) };
+    if (codex === undefined)
+      return { found: false, ...((await noted.isRefused()) && { launcherRefused: true }) };
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {

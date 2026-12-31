@@ -3931,7 +3931,7 @@ export interface ShellAgent {
   signedOutBecause?: "unreachable";
   /**
    * With `not-found`, and while a look after it runs: on Windows, a launcher of the program's name
-   * (`.cmd`) is on the PATH and is none the engine starts. Never where it is: that is a path of the
+   * (`.cmd` or `.bat`) is on the PATH and is none the engine starts. Never where it is: that is a path of the
    * person's.
    */
   launcherRefused?: true;
