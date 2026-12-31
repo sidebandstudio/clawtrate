@@ -153,6 +153,34 @@ function row(transcript: Transcript, connected = true, dues = new Map<string, nu
   return { state, label, words };
 }
 
+it("#1326: a waiting run points only to a question or approval shown for that run", () => {
+  for (const from of [{ fromBot: "pip" }, { checkInId: "daily-disks" }]) {
+    const begin = [...queuedBehind(from), ...started()];
+    const waiting = (kind: string) =>
+      folded([
+        ...begin,
+        event("request.changed", {
+          turnId: "u2",
+          requestId: kind,
+          kind,
+          prompt: "Go on?",
+          options: [{ id: "decline", label: "Deny" }],
+          status: "open",
+        }),
+      ]);
+    const chat = waiting("question");
+    expect(row(chat).words).toContain("Show the question");
+    expect(row(waiting("approval")).words).toContain("Show the approval");
+
+    for (const questions of [[], chat.questions.map((card) => ({ ...card, runId: "u1" }))]) {
+      const missing = row({ ...chat, questions });
+      expect(missing.state).toBe("waiting");
+      expect(missing.label).toContain("Waiting.");
+      expect(missing.words).not.toMatch(/question|approval|Waiting for you/);
+    }
+  }
+});
+
 it("#6494: only a routine's own finished turn can say No brief posted in chat", () => {
   const begin = [...queuedBehind({ checkInId: "daily-disks" }), ...started()];
   const end = (status: string) => event("turn.ended", { turnId: "u2", status, noBrief: true });

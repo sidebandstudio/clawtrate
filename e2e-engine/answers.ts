@@ -49,7 +49,7 @@ export async function watchAnswer(page: Page, choice: string) {
     answers,
     choice,
     press: () =>
-      page.getByTestId("question-card").getByRole("radio", { name: choice, exact: true }).click(),
+      page.getByTestId("question-card").getByRole("button", { name: choice, exact: true }).click(),
     hold: () => void (holding = true),
     /** What was held goes to the page, in order, and the host speaks to it freely again. */
     letGo() {

@@ -24,6 +24,18 @@ export type JobDrafts = {
   saved: Record<string, string>;
 };
 
+/**
+ * Whether one of the jobs the field doesn't show now is the person's: not what a suggestion filled in,
+ * nor what stood in the field before (`selected`).
+ */
+export const wroteOther = ({ selected, saved }: JobDrafts): boolean =>
+  Object.entries(saved).some(
+    ([title, job]) =>
+      title !== selected &&
+      job.trim() !== "" &&
+      job !== JOB_IDEAS.find((each) => each.title === title)?.job,
+  );
+
 /** Keep edits to each job while trying the others, including the person's original words. */
 export function chooseJob(draft: { job: string; jobs?: JobDrafts | undefined }, title: string) {
   const saved = { ...draft.jobs?.saved, [draft.jobs?.selected ?? ""]: draft.job };

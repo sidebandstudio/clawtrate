@@ -21,6 +21,7 @@ import {
   type TaskNotify,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useBridge } from "./bridge.tsx";
 import { liveRead } from "./TaskModel.tsx";
 
 /** The host's switches and the system's answer, once read; null before, and where there are none. */
@@ -45,13 +46,6 @@ export function useNotificationsSnapshot(
   }, [host]);
   return host ? snapshot : null;
 }
-
-/** Where the system's own switch for Clawtrate is. */
-const SYSTEM_PLACE: Record<NotificationsSnapshot["platform"], string> = {
-  darwin: "in System Settings › Notifications › Clawtrate",
-  win32: "in Settings › System › Notifications › Clawtrate",
-  other: "in your system's settings",
-};
 
 /** This computer, as the notifications rows name it. */
 const DEVICE_NAME: Record<NotificationsSnapshot["platform"], string> = {
@@ -124,11 +118,18 @@ export function notificationsNote(
   kept = "Kept on this device.",
 ) {
   if (snapshot.enabled === false) return kept;
-  if (snapshot.system === "failed")
-    return `Windows couldn't show the last notification. If none show, look ${SYSTEM_PLACE.win32}. ${kept}`;
-  return snapshot.system === "off"
-    ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
-    : kept;
+  const warning = systemNotificationWarning(snapshot);
+  return warning ? `${warning} ${kept}` : kept;
+}
+
+export function systemNotificationWarning({
+  system,
+  platform,
+}: Pick<NotificationsSnapshot, "system" | "platform">) {
+  if (system === "failed") return "Windows couldn't show the last notification.";
+  if (system !== "off") return null;
+  const name = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Your system";
+  return `${name} has notifications off for Clawtrate.`;
 }
 
 /** The grey line under "Notifications on this Mac". */
@@ -157,6 +158,13 @@ export function botRefusal(failure: unknown, name?: string): string {
   return `Couldn't keep this for ${name}.${full ? ` ${limit}` : ""}`;
 }
 
+const notificationHome = ({ botHomeId, connection }: ClawtrateState) =>
+  botHomeId ?? connection.gatewayId;
+
+/** The same bot id can be listed on more than one computer. */
+export const botNotificationKey = (state: ClawtrateState, botId: string): string =>
+  JSON.stringify([notificationHome(state), botId]);
+
 // Settings can open over a bot's own settings. A retry in either retires the other's earlier save.
 const botSaveStarts = new WeakMap<DesktopNotifications, Set<(id: string) => void>>();
 
@@ -165,6 +173,7 @@ export function useBotNotificationSaves(
   host: DesktopNotifications | undefined,
   refused: (id: string) => void,
 ) {
+  const bridge = useBridge();
   const pending = useRef(new Map<string, Promise<NotificationsSnapshot>>());
   const [errors, setErrors] = useState(new Map<string, string>());
   useLayoutEffect(() => {
@@ -188,11 +197,17 @@ export function useBotNotificationSaves(
     };
   }, [host]);
   const save = async (id: string, request: Promise<NotificationsSnapshot>, name?: string) => {
+    const from = bridge.getState();
     if (host) for (const clear of botSaveStarts.get(host) ?? []) clear(id);
     pending.current.set(id, request);
     try {
       const kept = await request;
-      return pending.current.get(id) === request ? kept : null;
+      const here = bridge.getState();
+      return pending.current.get(id) === request &&
+        notificationHome(from) === notificationHome(here) &&
+        from.connection.target === here.connection.target
+        ? kept
+        : null;
     } catch (failure) {
       if (pending.current.get(id) === request) {
         refused(id);

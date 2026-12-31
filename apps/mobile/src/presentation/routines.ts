@@ -11,10 +11,12 @@ import {
 } from "@clawtrate/core";
 import { editorEntry, othersRoutineWords } from "../../../../packages/ui/src/others-chat-words.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
+import { runRevision } from "../../../../packages/ui/src/routines/runHistory.ts";
 import {
   ordered,
   omittedWords,
   scheduleLine,
+  skippedTime,
   nextRunWords,
   nextRunZoneWords,
   folderWaitWords,
@@ -23,6 +25,7 @@ import {
 import { partsIn, viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
 import { capital } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { skipCommand } from "../../../../packages/ui/src/routines/runnable.ts";
 import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
 
 export const ROUTINES_BACK = "Back to routines";
@@ -110,6 +113,10 @@ export function routineRow(
   const title = redactExcerpt(routine.name);
   const schedule = redact(scheduleLine(routine, on).text);
   const next = redact(nextRunWords(routine, now));
+  const skipping =
+    routine.skipAction === "undo" && routine.skipAt !== undefined
+      ? `Skipping ${skippedTime(routine, routine.skipAt, now)}`
+      : null;
   const status = !routine.enabled ? "Paused" : null;
   const since = waitingSince(routine, owner, now);
   const waits = since === null ? null : redact(folderWaitWords(since, owner.name));
@@ -117,11 +124,18 @@ export function routineRow(
     title,
     schedule,
     next,
+    skipping,
     nextZone: nextRunZoneWords(routine, now, on),
     status,
     /** While it waits for its bot's folder, what that says in place of its next run. */
     waits,
-    spoken: [title, status, schedule, waits ?? (routine.enabled ? `Next run, ${next}` : next)]
+    spoken: [
+      title,
+      status,
+      schedule,
+      skipping,
+      waits ?? (routine.enabled ? `Next run, ${next}` : next),
+    ]
       .filter(Boolean)
       .join(", "),
   };
@@ -155,9 +169,7 @@ export function runReadKey(connection: ClawtrateState["connection"], routine: Ro
     connection.target,
     connection.gatewayId,
     connection.connectedAt,
-    routine.id,
-    routine.lastRunAt,
-    routine.runningAt,
+    runRevision(routine),
   ]);
 }
 
@@ -186,6 +198,7 @@ export function routineActionTarget(state: ClawtrateState, routine: Routine) {
     scopedRevision: state.routines.omitted > 0 ? state.routines.revision : null,
     listedOn: state.routines.listedOn,
     stamp,
+    skip: skipCommand(state, routine),
     drawn: shownStamp(state.connection),
   };
 }

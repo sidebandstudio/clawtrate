@@ -173,12 +173,12 @@ describe("a failed turn's card in the engine's words, on iPhone", () => {
     ...fields,
   });
 
-  it("keeps each connection's existing title and reason for turns stopped at the time limit", () => {
+  it("#8489: a turn stopped at the time limit names the page of iPhone Settings that holds it", () => {
     const run = ended({ state: "stopped", turnLimit: 30 });
     expect(alone(run, true)).toMatchObject({
       title: "Ada's turn reached the time limit",
       reason:
-        "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
+        "Clawtrate stopped it at the time limit set in Settings › Conversation. Send a message to pick up where it left off.",
     });
     expect(alone(run, false)).toMatchObject({
       title: "Ada's turn reached its 30 minute limit",

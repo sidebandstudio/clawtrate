@@ -13,6 +13,7 @@ import {
   type QuietHours,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { SystemNotifications } from "../SystemNotifications.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
@@ -20,6 +21,7 @@ import { OffForAWhile, OffUntilTime, useUntilField } from "../bots/OffForAWhile.
 import { BellIcon, MoonIcon, PhoneIcon, WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  botNotificationKey,
   botNotifyOff,
   botOffUntil,
   clockText,
@@ -106,7 +108,8 @@ export function NotificationsPage({
 }) {
   const host = useBridge().notifications;
   const snapshot = useNotificationsSnapshot(host);
-  const showGatewayBot = useClawtrateState().showGatewayBot === true;
+  const state = useClawtrateState();
+  const keyOf = (id: string) => botNotificationKey(state, id);
   const paired = usePairedPhone(connection);
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const [pending, setPending] = useState<QuietHours | null>(null);
@@ -116,7 +119,8 @@ export function NotificationsPage({
   const field = useUntilField((whose) => {
     if (!snapshot) return null;
     if (whose === DEVICE) return snapshot.forAWhile?.device ?? null;
-    return bots.some((bot) => bot.id === whose) ? botOffUntil(snapshot, whose) : undefined;
+    const bot = bots.find((bot) => keyOf(bot.id) === whose);
+    return bot ? botOffUntil(snapshot, bot.id) : undefined;
   });
   // Only the newest change puts a row back or clears what it shows.
   const botSaves = useBotNotificationSaves(host, field.refused);
@@ -125,7 +129,7 @@ export function NotificationsPage({
   if (!host || !snapshot) return null;
   const { clock } = snapshot;
   // The gateway's own bot stays out of this list as out of every other (F-562).
-  const listed = bots.filter((bot) => !gatewayBotHidden(bot, bots, showGatewayBot));
+  const listed = bots.filter((bot) => !gatewayBotHidden(bot, bots, state.showGatewayBot === true));
   const enabled = pendingEnabled ?? !deviceNotifyOff(snapshot);
   const deviceUntil = enabled ? null : (snapshot.forAWhile?.device ?? null);
   const quiet = pending ?? snapshot.quiet;
@@ -177,7 +181,7 @@ export function NotificationsPage({
     setFailed(false);
     if (bot)
       return botSaves
-        .save(bot.id, host.setOffFor({ botId: bot.id }, offFor), bot.name)
+        .save(keyOf(bot.id), host.setOffFor({ botId: bot.id }, offFor), bot.name)
         .then((kept) => kept && botOffUntil(kept, bot.id));
     return host.setOffFor("device", offFor).then(
       (kept) => kept.forAWhile?.device ?? null,
@@ -189,7 +193,7 @@ export function NotificationsPage({
     );
   };
   const choose = (bot: Bot | null) => (offFor: OffFor, timed: boolean) => {
-    if (timed) field.open(bot?.id ?? DEVICE);
+    if (timed) field.open(bot ? keyOf(bot.id) : DEVICE);
     else field.close();
     void pause(bot, offFor).then((until) => {
       if (!timed && until !== null) speak(bot)(until);
@@ -197,7 +201,7 @@ export function NotificationsPage({
   };
   const saveBot = (bot: Bot, on: boolean) => {
     field.close();
-    void botSaves.save(bot.id, host.setBot(bot.id, on), bot.name).then((kept) => {
+    void botSaves.save(keyOf(bot.id), host.setBot(bot.id, on), bot.name).then((kept) => {
       if (kept)
         announce(on ? `Notifications on for ${bot.name}` : `Notifications off for ${bot.name}`);
     });
@@ -241,7 +245,9 @@ export function NotificationsPage({
                 </>
               }
               line={
-                deviceUntil === null ? (
+                systemWarning ? (
+                  <SystemNotifications snapshot={snapshot} open={host.openSystem} />
+                ) : deviceUntil === null ? (
                   DEVICE_NOTIFY_LINE
                 ) : (
                   <span id="device-notify-until">
@@ -342,11 +348,12 @@ export function NotificationsPage({
           <SettingsGroup heading={NOTIFICATIONS_PAGE_WORDS.bots}>
             <SettingsCard testId="notify-bots">
               {listed.map((bot) => {
+                const key = keyOf(bot.id);
                 const off = botNotifyOff(snapshot, bot.id);
                 // Off on this device: every row is as its switch alone.
                 const until = enabled ? botOffUntil(snapshot, bot.id) : null;
                 return (
-                  <SwitchRow key={bot.id}>
+                  <SwitchRow key={key}>
                     {(toggle) => (
                       <>
                         <SettingsSwitchRow
@@ -373,7 +380,7 @@ export function NotificationsPage({
                           describedBy={enabled ? undefined : "quiet-hours-line"}
                           onToggle={() => saveBot(bot, off)}
                         />
-                        {until !== null && field.isOf(bot.id) && (
+                        {until !== null && field.isOf(key) && (
                           <OffUntilTime
                             name={bot.name}
                             until={until}
@@ -384,9 +391,9 @@ export function NotificationsPage({
                             speak={speak(bot)}
                           />
                         )}
-                        {botSaves.errors.has(bot.id) && (
+                        {botSaves.errors.has(key) && (
                           <p className="b-field-error" role="alert">
-                            {botSaves.errors.get(bot.id)}
+                            {botSaves.errors.get(key)}
                           </p>
                         )}
                       </>

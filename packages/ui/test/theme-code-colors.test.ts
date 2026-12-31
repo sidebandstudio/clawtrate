@@ -258,7 +258,7 @@ describe("#3454: code's own colors in a file and on the device", () => {
       expect(raw()).toEqual({ ...kept, name: "Harbour night" });
       // Delete then Undo keeps it.
       const undo = store.deleteTheme(ID)!;
-      expect(storage.has("saved-themes")).toBe(false);
+      expect(storage.get("saved-themes")).toBe("[]");
       expect(store.restoreTheme(undo)).toBe(true);
       expect(raw()).toEqual({ ...kept, name: "Harbour night" });
     });

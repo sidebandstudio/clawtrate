@@ -1,0 +1,6 @@
+- alertdialog "Remove 2 bots again?":
+  - heading "Remove 2 bots again?" [level=2]
+  - paragraph: Marlow, Pip
+  - paragraph: Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought them over. The originals in OpenClaw stay as they are. You can bring them over again. This removes only the bots you just brought over. The ones from before stay. In bots already here, only chats added this time go, unless they changed since.
+  - button "Keep"
+  - button "Remove"

@@ -313,7 +313,11 @@ it("#6426: an engine that doesn't say what Run now did is asked once, and the pr
   });
   const phone = createEngineSession(me.client, { retryRoutineStarts: true });
   const { runNow } = await routineOf(me, phone);
-  expect(await runNow()).toEqual({ status: "unknown", error: "The engine didn't confirm it." });
+  expect(await runNow()).toEqual({
+    status: "unknown",
+    error:
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  });
   expect(starts(me)).toHaveLength(1);
   // It was answered: the next press is a run of its own.
   await runNow();

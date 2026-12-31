@@ -1,6 +1,6 @@
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Use your own plan or use OpenCode without an account.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -10,11 +10,11 @@
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
+      - button "Set up Claude Code": Set up
     - listitem:
       - button "More agents" [expanded]
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Free models, no account needed, or your own provider. Not on this Mac.
-      - button "Set up"
+      - paragraph: Use OpenCode without an account or with your own provider. Not on this Mac.
+      - button "Set up OpenCode": Set up
   - button "Done"

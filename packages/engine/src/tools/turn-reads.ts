@@ -7,6 +7,7 @@
 // before it does either: one a retry runs again keeps what it did before, after a restart or once the
 // chat it read is deleted too, and what it hands on carries such words (`carriedFrom`). Who wrote
 // them is kept in memory.
+import { settingRefusal } from "../setting-refusal.ts";
 import { handedSources, type BriefMaterial } from "../briefs/state.ts";
 import type { EngineRecord, MarkTurn } from "../record.ts";
 import {
@@ -38,7 +39,7 @@ const SOMEONE_ELSE = "someone else";
 
 /** `on`: the bot asks from its next run, as it was set to since this one began. */
 const DOES_NOT_ASK = (who: string, on: boolean): string =>
-  `This run changes things without asking, so it can't read a chat ${who} wrote in. ${on ? NEXT : "Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings."}`;
+  `This run changes things without asking, so it can't read a chat ${who} wrote in. ${on ? NEXT : "The person can ask you in that chat or turn on Ask before changes."}`;
 
 const CANT_ASK = (who: string): string =>
   `This bot can't ask before it makes changes, so it can't read a chat ${who} wrote in. Tell the person they can ask you in that chat itself.`;
@@ -142,7 +143,8 @@ export function createTurnReads(record: EngineRecord): TurnReads {
       if (member !== undefined) {
         const on = state.bot(context.botId)?.permissions === "ask";
         const never = context.asksChanges === "never";
-        return said(state, context, never ? CANT_ASK(member) : DOES_NOT_ASK(member, on));
+        const why = said(state, context, never ? CANT_ASK(member) : DOES_NOT_ASK(member, on));
+        return never || on ? why : settingRefusal(why, { part: "ask-first" });
       }
       const who = othersIn(state, other);
       if (who !== undefined && own(state, context).some(({ id }) => usedAccount(state, id)))

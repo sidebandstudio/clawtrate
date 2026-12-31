@@ -1067,6 +1067,19 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
     await panel.end();
   });
 
+  it("#8340: a later version replaces the update result in an open panel on the same computer", async () => {
+    function Result() {
+      return useEngineResult(true)?.to ?? null;
+    }
+    const here = { gatewayId: "studio", serverVersion: "0.1.0" };
+    const panel = await mounted(createElement(Result), at(UPDATED, 0, "done", here));
+    await panel.set(at(undefined, 0, "done", here));
+    expect(panel.text()).toBe("0.1.0");
+    await panel.set(at(undefined, 0, "done", { ...here, serverVersion: "0.2.0" }));
+    expect(panel.text()).toBe("");
+    await panel.end();
+  });
+
   it("#5484: a screen reader hears Clawtrate update there, and Engine update on this Mac", () => {
     const name = (change: Partial<ClawtrateState["connection"]>) =>
       renderToStaticMarkup(

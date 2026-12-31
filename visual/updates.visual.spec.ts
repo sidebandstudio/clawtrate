@@ -225,7 +225,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
       await page.getByRole("switch", { name: "Download updates in the background" }).click();
       await expect(idle).toHaveAttribute("aria-checked", "true");
       await expect(idle).toHaveAccessibleDescription(
-        "Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is working or waiting for you.",
+        "Only when the screen is locked or the screen saver is on, this Mac has been idle for 10 minutes, and no bot on this Mac would be interrupted.",
       );
       expect(
         await page

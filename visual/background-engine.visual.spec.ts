@@ -197,7 +197,7 @@ async function computers(page: Page, background: string, theme?: Theme, answer?:
   return settings;
 }
 
-const NOT_STARTED = "The new version didn't start. Your data is as it was before the update.";
+const NOT_STARTED = "The new version didn't start. Your data was put back.";
 
 /**
  * Each state the cover shows, its words and buttons, and what the rail's foot says.
@@ -278,7 +278,7 @@ const STATES: {
     name: "held-no-copy",
     foot: "Not connected",
     title: "Your bots on this Mac couldn't finish updating",
-    line: "Your data couldn't be backed up first, so nothing was changed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.",
+    line: "Your data couldn't be backed up first, so the update wasn't installed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.",
     buttons: ["Go back to 1.4.0", "Open without them"],
   },
   {

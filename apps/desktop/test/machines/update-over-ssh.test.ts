@@ -482,6 +482,17 @@ it("#5412: ends as the command says, until the engine is on another version all 
   expect(updated.left).not.toHaveBeenCalled();
 });
 
+it("#8340: a later version replaces an unseen update result over SSH", async () => {
+  const f = follow();
+  await f.engine("0.3.0");
+  await f.answers({ updated: "0.3.0" });
+  await f.engine(null);
+  await f.engine("0.3.0");
+  expect(f.left).not.toHaveBeenCalled();
+  await f.engine("0.2.60");
+  expect(f.left).toHaveBeenCalledOnce();
+});
+
 it("#5412: stopped, it lets go of the command and its waits, and shows nothing more", async () => {
   const f = follow();
   await f.engine(null);
