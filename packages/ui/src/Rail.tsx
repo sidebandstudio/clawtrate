@@ -17,6 +17,7 @@ import {
   gatewayAddress,
   listedBots,
   MAX_BOT_NAME_CHARS,
+  NEEDS_A_NAME,
   MAX_GATEWAY_NAME_CHARS,
   namedInAutoLabel,
   pastFailures,
@@ -169,7 +170,7 @@ import { backgroundFoot, backgroundRestarting, backgroundUpdating } from "./back
 import { restartingOn, restartingSaid, restarts } from "./engine-update.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
-import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
+import { InPlaceField } from "./bots/InPlace.tsx";
 import {
   couldnt,
   APPS_CHANGED,

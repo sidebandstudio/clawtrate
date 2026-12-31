@@ -9,6 +9,7 @@ import {
   initialAccountsState,
   initialState,
   BOT_PROPOSAL_ANSWERED,
+  JOB_TOO_LONG,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -204,11 +205,14 @@ async function sheet(
     nodes?: (node: ReactElement) => object | null;
     connection?: Partial<ClawtrateState["connection"]>;
     engineAgents?: ClawtrateState["engineAgents"];
+    bots?: Bot[];
+    accountsStatus?: ClawtrateState["accounts"]["status"];
   },
 ) {
   let state: ClawtrateState = {
     ...initialState,
     ...(options?.engineAgents && { engineAgents: options.engineAgents }),
+    ...(options?.bots && { bots: options.bots }),
     connection: {
       ...initialState.connection,
       ...stamp,
@@ -223,7 +227,7 @@ async function sheet(
     accounts: {
       ...initialAccountsState,
       readOn: stamp,
-      status: "ready",
+      status: options?.accountsStatus ?? "ready",
       modelsStatus: "ready",
       accounts: options?.accounts ?? [
         account,
@@ -310,7 +314,13 @@ async function sheet(
       renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
       ),
-    job: (text = JOB) => act(async () => void host("new-bot-job").props.onChangeText(text)),
+    /** Fills the form as Next takes it: a name too, where none is there. */
+    job: (text = JOB) =>
+      act(async () => {
+        if (host("new-bot-name").props.value === "")
+          host("new-bot-name").props.onChangeText("Fern");
+        host("new-bot-job").props.onChangeText(text);
+      }),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
@@ -346,11 +356,15 @@ async function sheet(
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
     },
-    setAccounts: (next: GatewayAccount[], engineAgents = state.engineAgents) => {
+    setAccounts: (
+      next: GatewayAccount[],
+      engineAgents = state.engineAgents,
+      status = state.accounts.status,
+    ) => {
       state = {
         ...state,
         ...(engineAgents && { engineAgents }),
-        accounts: { ...state.accounts, accounts: next },
+        accounts: { ...state.accounts, accounts: next, status },
       };
       return revise();
     },
@@ -908,6 +922,65 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain(NEEDS_A_JOB);
   });
 
+  it("#8490: a long job stays whole on iPhone and is said, and Next waits until it fits", async () => {
+    const ui = await sheet("openai/model");
+    const long = "Sorts my mail. ".repeat(40);
+    await ui.job(long);
+    expect(ui.host("new-bot-job").props.maxLength).toBeUndefined();
+    expect(ui.host("new-bot-job").props.value).toBe(long);
+    expect(ui.host("new-bot-job-too-long").props.children).toBe(JOB_TOO_LONG);
+    await ui.press("new-bot-next");
+    expect(ui.focus).toHaveBeenCalledOnce();
+    expect(ui.text()).not.toContain("new-bot-create");
+    await ui.job();
+    expect(ui.text()).not.toContain(JOB_TOO_LONG);
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("new-bot-create");
+  });
+
+  it("#8491: on iPhone, Next says that a bot needs a name, and that another bot has it, until the name is edited", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [account],
+      bots: [plainBot("moss", "Moss")],
+    });
+    await ui.job();
+    for (const [name, problem] of [
+      [" ", "A bot needs a name."],
+      ["moss", "Another bot is already called Moss."],
+    ] as const) {
+      await ui.type(name);
+      expect(ui.text()).not.toContain("new-bot-name-error");
+      await ui.press("new-bot-next");
+      expect(ui.host("new-bot-name-error").props.children).toBe(problem);
+      expect(ui.text()).not.toContain("new-bot-create");
+    }
+    await ui.type("Fern");
+    expect(ui.text()).not.toContain("new-bot-name-error");
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("new-bot-create");
+  });
+
+  it("#8492: on iPhone, New bot takes a ready account while another is still being checked, and keeps it", async () => {
+    const slow = { ...account, id: "openai:home", label: "Home", status: null } as GatewayAccount;
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [account, slow],
+      accountsStatus: "loading",
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    // Not chosen for the person: the one still being checked may be the one they want.
+    expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+    expect(ui.radio("OpenAI · Home").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(ui.radio("OpenAI · Home").props.accessibilityLabel).toContain("Checking…");
+    await act(async () => ui.radio("OpenAI · Work").props.onPress({ nativeEvent: {} }));
+    expect(ui.host("new-bot-create").props.disabled).toBeFalsy();
+    await ui.setAccounts([account, { ...slow, status: "ok" }], undefined, "ready");
+    expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(ui.radio("OpenAI · Home").props.accessibilityState.disabled).toBeFalsy();
+  });
+
   it.each([true, false])(
     "F-627: a replacement bot cannot inherit the removed bot's setup (automatic: %s)",
     async (automatic) => {
@@ -1142,7 +1215,7 @@ describe("New bot on iPhone", () => {
     await ui.press("new-bot-create");
     expect(ui.send).toHaveBeenCalledWith({
       type: "createBot",
-      name: "",
+      name: "Fern",
       avatar: expect.stringMatching(/^data:image\/png;base64,/),
       job: JOB,
       account: account.id,
@@ -1393,8 +1466,8 @@ describe("New bot on iPhone", () => {
     ["a gateway", undefined],
     ["the engine", true],
   ] as const)("Create and set up's ask on %s", async (_, engine) => {
-    // A job past the most a bot's job keeps.
-    const long = `Keeps my reading list. ${"Notes every book. ".repeat(30)}`;
+    // Nearly the most a bot's job keeps.
+    const long = `Keeps my reading list. ${"Notes every book. ".repeat(20)}`.trim();
     const ui = await sheet("openai/model", true, engine ? { engine } : undefined);
     await ui.type("Test bot");
     await ui.job(long);
@@ -1409,9 +1482,7 @@ describe("New bot on iPhone", () => {
       expect(ask.text).not.toContain("Keeps my reading list.");
     } else {
       expect(ask.text).toBe(setupMessage(long));
-      const said = /^What you're for: (.*)\n\n/s.exec(ask.text)![1]!;
-      expect(Array.from(said)).toHaveLength(400);
-      expect(long.startsWith(said)).toBe(true);
+      expect(ask.text).toContain(long);
     }
     expect(ask).toMatchObject({
       botId: "test-bot",
@@ -1755,6 +1826,11 @@ it("F-627: the phone reads the job, and saves in place on the read's stamp", asy
   await act(async () => field.props.onChangeText(" ## "));
   await press("bot-job-save");
   expect(JSON.stringify(renderer.toJSON())).toContain(NEEDS_A_JOB);
+  expect(send).not.toHaveBeenCalled();
+  // #8490: never the first 400 characters of it.
+  await act(async () => field.props.onChangeText("Keeps my notes. ".repeat(40)));
+  await press("bot-job-save");
+  expect(find("bot-job-field-too-long")[0]!.props.children).toBe(JOB_TOO_LONG);
   expect(send).not.toHaveBeenCalled();
   await act(async () => field.props.onChangeText("  Keeps my notes.  "));
   await press("bot-job-save");

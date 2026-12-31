@@ -224,6 +224,36 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(text()).toContain("mac.example.com, the address you gave.");
   });
 
+  it.each(["failed", "rejected"])(
+    "a new code for an address that isn't made (%s) leaves the old code's sheet, with the address and why under its field",
+    async (how) => {
+      const answer = how === "failed" ? { kind: "failed" } : Promise.reject(new Error("Gone"));
+      if (answer instanceof Promise) answer.catch(() => {});
+      await mount(
+        createElement(ThisMacPhoneSheet, {
+          connection: mine,
+          initial: { kind: "offer" },
+          onClose() {},
+        }),
+        { phoneAddressCode: [{ ...made, expiresAtMs: Date.now() - 60_000 }, answer] },
+      );
+      const field = () => shown.root.findAll((node) => node.type === "input")[0]!;
+      await press("Have a secure address?");
+      await act(async () =>
+        field().props.onChange!({ target: { value: "https://mac.example.com" } }),
+      );
+      await press("Make a code");
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(text()).toContain("This code has expired.");
+      });
+      await press("Make a new code");
+      expect(text()).not.toContain("Making a code…");
+      expect(text()).toContain("Couldn't make a code. Press Try again.");
+      expect(field().props.value).toBe("https://mac.example.com");
+    },
+  );
+
   it("#4551: the Sharing card has Make a new key in place of Try again, and turns nothing on itself", async () => {
     await mount(createElement(ThisMacSharing, { connection: mine }), {
       engineKeyRenew: [{ kind: "made" }],
