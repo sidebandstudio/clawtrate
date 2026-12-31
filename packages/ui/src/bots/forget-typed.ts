@@ -182,7 +182,8 @@ export function typedFor(engineId: string): TypedFor {
     ...draftKeys(threadsOf(engineId))
       .filter(hasWords)
       .flatMap((key) => tasksIn(key)[2] ?? []),
-    ...tasksWithQuotes(engineId),
+    // One set aside for a waiting message is its chat's too.
+    ...tasksWithQuotes(engineId).map((key) => key.split("|")[0]!),
   ]);
   const writes = appWritesOf(engineId);
   // With those the storage had no room for (#7301).

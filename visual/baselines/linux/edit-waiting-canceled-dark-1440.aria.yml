@@ -1,0 +1,6 @@
+- group "You":
+  - paragraph: Then send me a summary.
+- text: Message taken back. It goes back to the message box once that's empty.
+- button "Copy"
+- button "Send"
+- button "Delete"

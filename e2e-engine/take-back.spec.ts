@@ -1,5 +1,5 @@
-// A queued message taken back on the engine with Edit: its words come back above the draft, a blank
-// line between, its file and thread chip join the draft's, and the caret is after its words.
+// A queued message edited in the message box on the engine: it is there alone, with its file and thread
+// chip, and the draft that was there comes back after it.
 // A queued reply in a thread offers no Edit: the composer cannot hold the message it answers.
 
 import { expect, test, type Page } from "@playwright/test";
@@ -21,7 +21,7 @@ async function paste(page: Page, name: string): Promise<void> {
   await expect(page.locator(".composer .attachments [aria-busy]")).toHaveCount(0);
 }
 
-test("Edit on a queued message puts it back above the draft, with its file and thread", async ({
+test("#6500: Edit on a queued message has it alone in the box, with its file and thread, and the draft is back after Cancel and after Send", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Marjoram");
@@ -47,21 +47,65 @@ test("Edit on a queued message puts it back above the draft, with its file and t
   await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(attached(page)).toHaveCount(0);
 
-  // A draft of its own, then Edit: nothing typed is lost.
+  // A draft of its own, then Edit: neither has anything of the other.
+  const line = page.getByTestId("editing-waiting");
+  const chip = page.locator(".composer").getByTestId("thread-chip");
+  const edit = async (words = "Then check the beds") => {
+    await expect(line).toContainText(
+      "Editing a waiting message. Your draft comes back after this.",
+    );
+    await expect(row).toHaveCount(0);
+    await expect(field(page)).toHaveValue(words);
+    await expect(attached(page)).toContainText("seeds.txt");
+    await expect(attached(page)).not.toContainText("shed.txt");
+    await expect(chip).toContainText("Greenhouse rota");
+  };
+  const draft = async () => {
+    await expect(line).toHaveCount(0);
+    await expect(field(page)).toHaveValue("And the shed");
+    // Opened anew the page no longer has a file that was only added: it says so by its name.
+    await expect(page.locator(".composer")).toContainText("shed.txt");
+    await expect(attached(page).filter({ hasText: "seeds.txt" })).toHaveCount(0);
+    await expect(chip).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+  };
+  // What waits on the engine, by the files of each.
+  const viewer = await openViewer(URL);
+  const key = await openMain(viewer, botId);
+  const queued = () =>
+    viewer
+      .state()
+      .transcripts[key]?.outbox.map(({ attachments }) => attachments.map((file) => file.fileName));
+  await expect.poll(queued).toEqual([["seeds.txt"]]);
   await paste(page, "shed.txt");
   await field(page).fill("And the shed");
   await row.getByRole("button", { name: "Edit" }).click();
-  await expect(row).toHaveCount(0);
-  await expect(field(page)).toHaveValue("Then check the beds\n\nAnd the shed");
-  await expect(attached(page)).toContainText("shed.txt");
-  await expect(attached(page)).toContainText("seeds.txt");
-  await expect(page.locator(".composer").getByTestId("thread-chip")).toContainText(
-    "Greenhouse rota",
-  );
+  await edit();
   await expect(field(page)).toBeFocused();
-  expect(await field(page).evaluate((input) => (input as HTMLTextAreaElement).selectionStart)).toBe(
-    "Then check the beds".length,
-  );
+  // Nothing can start it while it is edited.
+  await expect.poll(queued).toEqual([]);
+  await line.getByRole("button", { name: "Cancel" }).click();
+  await draft();
+  await expect(row).toContainText("Then check the beds");
+  await expect.poll(queued).toEqual([["seeds.txt"]]);
+
+  // Opened anew while it is edited, the page has both still.
+  await row.getByRole("button", { name: "Edit" }).click();
+  await edit();
+  await field(page).fill("Then check the beds twice");
+  await page.reload();
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Marjoram(,|$)/ })
+    .click();
+  await edit("Then check the beds twice");
+  await field(page).press("Alt+Enter");
+  await draft();
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Then check the beds twice");
+  await expect(row).toContainText("seeds.txt");
+  await expect.poll(queued).toEqual([["seeds.txt"]]);
+  viewer.close();
   // The turn it waited behind is stopped, so no other check waits on it.
   await page.getByRole("button", { name: "Stop Marjoram" }).click();
   await expect(page.getByRole("button", { name: "Stop Marjoram" })).toHaveCount(0);
@@ -116,6 +160,95 @@ test("#4791: a message taken back has its file again after the page is opened an
   }
   await page.getByRole("button", { name: "Stop Cicely" }).click();
   await expect(page.getByRole("button", { name: "Stop Cicely" })).toHaveCount(0);
+});
+
+test("#6500: canceled once the bot is done, the message waits beside the draft without starting it, and Send on it sends it once with its file", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Salsify");
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Salsify(,|$)/ })
+    .click();
+  await field(page).fill("Please wait");
+  await field(page).press("Enter");
+  await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
+  await paste(page, "seeds.txt");
+  await field(page).fill("Then check the beds");
+  await field(page).press("Alt+Enter");
+  await expect(page.getByTestId("shelf-row")).toHaveCount(1);
+  const viewer = await openViewer(URL);
+  try {
+    const key = await openMain(viewer, botId);
+    const chat = () => viewer.state().transcripts[key];
+    /** The files of each time the message is in the chat, waiting or sent. */
+    const there = () =>
+      [...(chat()?.outbox ?? []), ...(chat()?.items ?? [])].flatMap((each) =>
+        JSON.stringify(each).includes("Then check the beds")
+          ? [(each.attachments ?? []).map((file) => file.fileName)]
+          : [],
+      );
+    await expect.poll(there).toEqual([["seeds.txt"]]);
+    await field(page).fill("And the shed");
+    await page.getByTestId("shelf-row").getByRole("button", { name: "Edit" }).click();
+    await expect(field(page)).toHaveValue("Then check the beds");
+    // The turn it waited behind ends while it is edited.
+    await page.getByRole("button", { name: "Stop Salsify" }).click();
+    await expect(page.getByTestId("status-line")).toHaveCount(0);
+    const runs = () => chat()?.runs.length;
+    const before = runs();
+    await page.getByTestId("editing-waiting").getByRole("button", { name: "Cancel" }).click();
+    await expect(field(page)).toHaveValue("And the shed");
+    const row = page.getByTestId("waiting-send");
+    await expect(row).toContainText("Then check the beds");
+    await expect(row).toContainText("seeds.txt");
+    await expect(row.getByRole("button")).toHaveText(["Copy", "Send", "Delete"]);
+    expect([there(), runs()]).toEqual([[], before]);
+    await row.getByRole("button", { name: "Send" }).click();
+    await expect(row).toHaveCount(0);
+    await expect.poll(there).toEqual([["seeds.txt"]]);
+    await expect(field(page)).toHaveValue("And the shed");
+  } finally {
+    viewer.close();
+  }
+});
+
+test("#6500: with two messages waiting, Cancel puts the edited one back behind the other", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Scorzonera");
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Scorzonera(,|$)/ })
+    .click();
+  await field(page).fill("Please wait");
+  await field(page).press("Enter");
+  await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
+  const row = page.getByTestId("shelf-row");
+  for (const [at, words] of ["Then the pots", "And the shed"].entries()) {
+    await field(page).fill(words);
+    await field(page).press("Alt+Enter");
+    await expect(row).toHaveCount(at + 1);
+  }
+  const viewer = await openViewer(URL);
+  try {
+    const key = await openMain(viewer, botId);
+    const queued = () => viewer.state().transcripts[key]?.outbox.map(({ text }) => text);
+    await expect.poll(queued).toEqual(["Then the pots", "And the shed"]);
+    await row.filter({ hasText: "Then the pots" }).getByRole("button", { name: "Edit" }).click();
+    await expect(field(page)).toHaveValue("Then the pots");
+    await expect.poll(queued).toEqual(["And the shed"]);
+    await field(page).fill("Then the pots and the path");
+    await page.getByTestId("editing-waiting").getByRole("button", { name: "Cancel" }).click();
+    await expect(field(page)).toHaveValue("");
+    await expect.poll(queued).toEqual(["And the shed", "Then the pots"]);
+  } finally {
+    viewer.close();
+  }
+  await page.getByRole("button", { name: "Stop Scorzonera" }).click();
+  await expect(page.getByRole("button", { name: "Stop Scorzonera" })).toHaveCount(0);
 });
 
 test("#6623: “And west”, taken back into an empty box, is there once wherever the app ended, and goes once with its files", async ({

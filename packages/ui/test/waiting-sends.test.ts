@@ -156,11 +156,15 @@ async function rows(
     has: (words: string) =>
       JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON()).includes(words),
     offers: () => buttons().map(({ name }) => name),
-    /** Presses the button, as often as `times` says before it is drawn again. */
-    async press(name: string, times = 1) {
-      const { onClick } = named(name)!.props as { onClick(): void };
+    disabled: (name: string) => named(name)!.props.disabled === true,
+    /**
+     * Presses the button, as often as `times` says before it is drawn again. `detail`: which click of
+     * a double one each is.
+     */
+    async press(name: string, times = 1, detail = 1) {
+      const { onClick } = named(name)!.props as { onClick(event: object): void };
       await act(async () => {
-        for (let at = 0; at < times; at += 1) onClick();
+        for (let at = 0; at < times; at += 1) onClick({ detail });
       });
       await settled();
     },
@@ -296,6 +300,60 @@ it.each([
   const at = await rows(engine);
   expect(at.has(`"${shown}"`)).toBe(true);
   expect(at.has("back here")).toBe(false);
+  await at.close();
+});
+
+/** One that Cancel left beside the box, as nothing was before it in its chat. */
+const CANCELED: Partial<KeptSend> = {
+  canceled: true,
+  alone: true,
+  tasks: ["t9"],
+  files: [file("a1", "plan.pdf")],
+  said: { title: "Message taken back.", reason: null },
+};
+it("#6500: Send on the row of a canceled message sends it as it was, with its files, once", async () => {
+  const engine = engineId();
+  waits(engine, CANCELED);
+  const answer = Promise.withResolvers<unknown>();
+  const at = await rows(engine, () => answer.promise);
+  expect([at.offers(), at.sent]).toEqual([["Copy", "Send", "Delete"], []]);
+  // The second click of a double click on Cancel may land on it.
+  await at.press("Send", 1, 2);
+  await at.press("Delete", 1, 2);
+  expect([at.offers(), at.sent]).toEqual([["Copy", "Send", "Delete"], []]);
+  await at.press("Send", 2);
+  expect(at.sent).toMatchObject([
+    {
+      ...{ type: "sendMessage", key: "t1", mode: "queue", sendId: "send-1", linkKeys: ["t9"] },
+      ...{ attachmentIds: ["a1"], text: expect.stringMatching(/^Water the beds\n\n\[Beds\]/) },
+    },
+  ]);
+  // On its way it is kept, and has its own row.
+  expect([at.sent.length, at.count(), sendings().length]).toEqual([1, 0, 1]);
+  await act(async () => answer.resolve({ messageId: "m3" }));
+  expect(sendings()).toEqual([]);
+  await at.close();
+});
+
+it("#6500: a canceled message its engine refuses is there with why, and one with no way to go has no Send to press", async () => {
+  const engine = engineId();
+  waits(engine, CANCELED);
+  const away = await rows(engine, undefined, { connected: false });
+  expect(away.disabled("Send")).toBe(true);
+  await away.close();
+  const closed = await rows(engine, undefined, { box: false });
+  expect(closed.offers()).toEqual(["Copy", "Delete"]);
+  await closed.close();
+  const at = await rows(engine, () => Promise.reject(new Error("Not now.")));
+  await at.press("Send");
+  expect([at.has("Couldn't send this message."), at.has("Not now."), at.has("plan.pdf")]).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  // The engine keeps to its answer under that id: from here on it goes by way of the box.
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  expect(sendings()).toHaveLength(1);
   await at.close();
 });
 

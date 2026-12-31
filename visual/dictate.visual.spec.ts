@@ -1410,7 +1410,7 @@ test("#3471: unconsumed Escape on a chip discards dictation and leaves the chip"
 });
 
 for (const how of ["Done", "leaving", "pending Edit"] as const) {
-  test(`#3471: restoring a queued message preserves the selected draft range on ${how}`, async ({
+  test(`#6500: Edit on a waiting message leaves a draft being dictated into as it is on ${how}`, async ({
     page,
   }) => {
     await holdClock(page);
@@ -1429,7 +1429,7 @@ for (const how of ["Done", "leaving", "pending Edit"] as const) {
         const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
         w.clawtrateFixture.invoke = async (command) => {
           const result = await invoke(command);
-          if (command.type === "takeBackMessage" && !command.look)
+          if (command.type === "takeBackMessage" && command.look)
             await new Promise<void>((resolve) => {
               w.releaseEdit = resolve;
             });
@@ -1443,8 +1443,11 @@ for (const how of ["Done", "leaving", "pending Edit"] as const) {
     if (how === "pending Edit")
       await page.evaluate(() => (window as unknown as { releaseEdit: () => void }).releaseEdit());
     else await edit.click();
-    const prefix = "Then send me a summary.\n\n";
-    await expect(field(page)).toHaveValue(prefix + "AAA BBB");
+    await expect(page.getByTestId("composer")).toContainText(
+      "The message box is busy. Try again in a moment.",
+    );
+    await expect(edit).toBeVisible();
+    await expect(field(page)).toHaveValue("AAA BBB");
     if (how === "leaving") {
       await toBackup(page);
       await expect(field(page)).toHaveValue("");
@@ -1453,7 +1456,7 @@ for (const how of ["Done", "leaving", "pending Edit"] as const) {
       await done(page).click();
       await run(page, SETTLE_MS);
     }
-    await expect(field(page)).toHaveValue(prefix + (how === "leaving" ? HEARD : SAID) + " BBB");
+    await expect(field(page)).toHaveValue((how === "leaving" ? HEARD : SAID) + " BBB");
     expect(await sentMessages(page)).toEqual([]);
   });
 }
