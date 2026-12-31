@@ -693,7 +693,10 @@ describe("the Mac in a run a bot's own message starts (#4327)", () => {
       const words = { turnId, messageId: randomUUID(), text: "The test one.", whole: true };
       expect(e.commit("turn.message", words).receipt.error).toBeNull();
       expect(e.commit("turn.end", { turnId, status: "finished" }).receipt.error).toBeNull();
-      await e.endTurn(site);
+      // At the time limit: a person's Stop would keep the answer for the next run.
+      const next = e.begins((id) => id === site);
+      e.commit("turn.limit", { turnId: e.running(site)?.id });
+      await next;
       expect(e.record.snapshot(site).messages.at(-1)?.text).toBe("The test one.");
     };
     e.commit("message.send", { taskId: site, text: "Now the front page." });

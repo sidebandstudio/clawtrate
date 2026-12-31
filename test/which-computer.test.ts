@@ -26,8 +26,10 @@ const APP = "the Clawtrate app on your computer";
 const START = "The Clawtrate app on your computer";
 
 it("#5661: the words of listing computers name the computer the person uses Clawtrate on, or the one meant by its name", () => {
-  expect(LISTED.noApp(undefined)).toBe(`Open ${APP} to see your computers.`);
-  expect(LISTED.olderApp(undefined)).toBe(`Update ${APP} to see your computers.`);
+  expect(LISTED.noApp(undefined)).toBe("The original app’s computer list is unavailable.");
+  expect(LISTED.olderApp(undefined)).toBe(
+    "That version of Clawtrate can't list computers in chat.",
+  );
   expect(LISTED.busy(undefined)).toBe(
     `${START} is already changing a computer. Try again once that's done.`,
   );
@@ -61,7 +63,7 @@ it("#5661: the words of listing computers name the computer the person uses Claw
       "under Settings › Computers.",
   );
   // A computer with a name is called by it, as before.
-  expect(LISTED.noApp("Studio")).toBe("Open Clawtrate on Studio to see your computers.");
+  expect(LISTED.noApp("Studio")).toBe("The computer list in Clawtrate on Studio is unavailable.");
   expect(LISTED.nothingToAdd("pi", "Studio")).toContain("Clawtrate on Studio finds no computer");
   expect(LISTED.onlyHereThere("pi")).toBe(
     "The person does this in Clawtrate on the computer they use it on: Settings › Computers, pi, " +
@@ -81,9 +83,7 @@ it("#5661: the words of listing computers name the computer the person uses Claw
 });
 
 it("#5661: a speech key, which only a Mac's app keeps, and an update that waits for an idle Mac say Mac", () => {
-  expect(NO_SPEECH_KEY_WORDS.phone).toBe(
-    "Clawtrate keeps that key only on a Mac. Ask again in Clawtrate there.",
-  );
+  expect(NO_SPEECH_KEY_WORDS.phone).toBe("Clawtrate keeps that key only on a Mac.");
   // Only a Mac's app installs an update by itself.
   expect(APP_SETTINGS_TOOL_WORDS.ready("1.4.0", "Studio", true)).toContain("once that Mac is idle");
   expect(changeAppSetting.description).toContain("installing them while the Mac is idle");
@@ -147,16 +147,18 @@ it("#5661: the line of a removed computer names the computer whose app said why"
   );
 });
 
-it("#5661: a refused Undo of a computer's name says on which computer to open Clawtrate", () => {
-  expect(RENAME.noApp(undefined)).toBe(`Open ${APP} to change this.`);
-  expect(RENAME.olderApp(undefined)).toBe(`Update ${APP} to change this.`);
+it("#5661: a refused Undo of a computer's name explains which app is unavailable", () => {
+  expect(RENAME.noApp(undefined)).toBe("The Clawtrate app for this change is unavailable.");
+  expect(RENAME.olderApp(undefined)).toBe("That version of Clawtrate can't make this change.");
   expect(RENAME.busy(undefined)).toBe(
     `${START} is already changing a computer. Try again once that's done.`,
   );
   expect(RENAME.notListed(undefined)).toBe(
     `That computer is no longer in ${APP}, so there's nothing to undo.`,
   );
-  expect(RENAME.notKnown(undefined)).toBe(`${START} closed before it answered. Try again.`);
+  expect(RENAME.notKnown(undefined)).toBe(
+    `${START} didn't answer, so the name may already have changed back.`,
+  );
 });
 
 /** Every text in `source`, without its comments: whole where `+` joins it, on one line. */

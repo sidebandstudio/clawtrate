@@ -4,7 +4,7 @@
 // one folder at a time, and opens each in the viewer for its kind. A picture a person sends goes up
 // to the engine's store, and is read back from there on another viewer and after a reload.
 
-import { chmodSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
@@ -497,4 +497,112 @@ test("#3358: a 6.1 MiB picture you send draws on your message from a reduced cop
   } finally {
     await context.close();
   }
+});
+
+test("#8859: a page in the bot's folder is drawn with the styles and pictures in files beside it, and none from elsewhere", async ({
+  page,
+}) => {
+  const elsewhere = watchElsewhere(page, URL);
+  const botId = await seedBot(URL, "Cudweed");
+  writeBotFiles(botId, {
+    "site/pages/index.html":
+      '<!doctype html><html><head><link rel="stylesheet" href="../css/site.css?v=2">' +
+      '<link rel="stylesheet" href="https://trails.example/site.css"></head><body><h1>Cudweed walks</h1>' +
+      '<img src="/../pictures/the%20gate.png" alt="Gate"><img src="../pictures/route.svg" alt="Route"><img src="gone.png" alt="Gone">' +
+      '<img src="https://trails.example/map.png" alt="Map"></body></html>\n',
+    "site/css/site.css": "h1 { color: rgb(10, 120, 60); }\n",
+    "site/pictures/the gate.png": solidPng(48, 32, [40, 160, 90]),
+    // Longer than a page itself may be.
+    "site/pictures/route.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40"><!--${"x".repeat(400_000)}--></svg>`,
+  });
+  await openBotFolder(page, URL, "Cudweed");
+  await row(page, "site").click();
+  await row(page, "pages").click();
+  await row(page, "index.html").click();
+  const drawn = files(page).frameLocator('[data-testid="page-frame"]');
+  await expect(drawn.getByRole("heading", { name: "Cudweed walks" })).toHaveCSS(
+    "color",
+    "rgb(10, 120, 60)",
+  );
+  const width = (name: string) =>
+    drawn.getByAltText(name).evaluate((img) => (img as HTMLImageElement).naturalWidth);
+  await expect.poll(() => width("Gate")).toBe(48);
+  await expect.poll(() => width("Route")).toBe(64);
+  expect(elsewhere).toEqual([]);
+});
+
+test("#8861: a long folder read on with Show more is as long, and at the same row, after a file in it is opened and closed", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Silverweed");
+  const name = (n: number) => `day-${String(n).padStart(3, "0")}.md`;
+  writeBotFiles(
+    botId,
+    Object.fromEntries(Array.from({ length: 450 }, (_, n) => [`log/${name(n)}`, `Day ${n}.\n`])),
+  );
+  await openBotFolder(page, URL, "Silverweed");
+  await row(page, "log").click();
+  await files(page).getByRole("button", { name: "Show more" }).click();
+  await row(page, name(390)).click();
+  await expect(files(page).getByTestId("file-reader")).toContainText("Day 390.");
+  await files(page).getByRole("button", { name: "Back to log" }).click();
+  await expect(row(page, name(390))).toBeFocused();
+  await expect(row(page, name(390))).toBeInViewport();
+});
+
+test("#8857: typing a file's name after @ finds it in a folder with many others before it", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Moneywort");
+  writeBotFiles(botId, {
+    ...Object.fromEntries(Array.from({ length: 14 }, (_, n) => [`app/part-${n}/main.ts`, "\n"])),
+    "reports/2026/quarterly.md": "# Quarterly\n",
+  });
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Moneywort(,|$)/ })
+    .click();
+  const field = page.getByTestId("composer-input");
+  const menuRow = (name: string) =>
+    page.getByTestId("composer-menu").locator(`[data-name="${name}"]`);
+  await field.fill("Read @");
+  await expect(menuRow("main.ts").first()).toBeVisible();
+  await field.pressSequentially("quarterly");
+  await menuRow("quarterly.md").click();
+  await expect(field).toHaveValue(/reports\/2026\/quarterly\.md/);
+});
+
+test("#8857: a file's name typed after @ is searched for when the first folders read hold no file, and the menu says when not every file was searched", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Navelwort");
+  // The one row of a bare "@".
+  await seedBot(URL, "Spleenwort");
+  writeBotFiles(botId, {
+    ...Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`part-${n}/in/main.ts`, "\n"])),
+    [`${"deep/".repeat(33)}buried.md`]: "\n",
+  });
+  for (const name of readdirSync(join(botsRoot(), botId)))
+    if (/\.md$/.test(name) && name !== "CLAUDE.md") unlinkSync(join(botsRoot(), botId, name));
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Navelwort(,|$)/ })
+    .click();
+  const field = page.getByTestId("composer-input");
+  const menu = page.getByTestId("composer-menu");
+  await field.fill("Read @");
+  await expect(menu.getByRole("option").first()).toBeVisible();
+  await expect(menu.locator('[data-kind="file"]')).toHaveCount(0);
+  await field.pressSequentially("main");
+  await expect(menu.locator('[data-kind="file"]')).toHaveCount(12);
+  const unsearched = "Some of the bot's files weren't searched, so one may be missing.";
+  await expect(menu).toContainText(unsearched);
+  await field.fill("Read @");
+  await field.pressSequentially("buried");
+  await expect(menu).toHaveText(unsearched);
+  // The words go on: the menu closes at the space.
+  await field.pressSequentially(" it is");
+  await expect(menu).toHaveCount(0);
 });

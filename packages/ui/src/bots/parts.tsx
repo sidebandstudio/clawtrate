@@ -2,7 +2,7 @@
 // results, the waiting line, commands and codes with their copy buttons, the
 // model and effort selects, and the announcer.
 
-import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
+import { jobProblem } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import {
   useCallback,
@@ -596,7 +596,7 @@ export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean
 
 /**
  * "What is it for?" (#1444), as New bot asks it: a bot's job, required. Duplicate and Import a bot
- * show it filled with the job read, or empty, and say that it's needed while it's empty.
+ * show it filled with the job read, or empty, and say what is wrong with it while something is.
  */
 export function JobField({
   value,
@@ -610,7 +610,7 @@ export function JobField({
   testId: string;
 }) {
   const id = useId();
-  const empty = !jobGiven(value);
+  const problem = jobProblem(value);
   return (
     <>
       <label className="b-field">
@@ -618,19 +618,22 @@ export function JobField({
         <textarea
           className="input b-job"
           rows={2}
-          maxLength={MAX_BOT_JOB_CHARS}
           placeholder={JOB_EXAMPLE}
           value={value}
           disabled={disabled}
           data-testid={testId}
-          aria-invalid={empty || undefined}
-          aria-describedby={empty ? `${id}-error` : undefined}
+          aria-invalid={problem !== null || undefined}
+          aria-describedby={problem !== null ? `${id}-error` : undefined}
           onChange={(event) => onChange(event.target.value)}
         />
       </label>
-      {empty && (
-        <p className="b-field-error" id={`${id}-error`}>
-          {NEEDS_A_JOB}
+      {problem !== null && (
+        <p
+          className="b-field-error"
+          id={`${id}-error`}
+          role={jobGiven(value) ? "alert" : undefined}
+        >
+          {problem}
         </p>
       )}
     </>

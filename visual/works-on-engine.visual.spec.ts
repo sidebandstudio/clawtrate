@@ -470,7 +470,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, { needsSubscription: true, arriving: true, isDefault: false });
       // The engine's own refusal (`arrivingAwayLine` in packages/engine/src/turns/commands.ts).
       const why =
-        "Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it in Settings › Computers, then choose a subscription for Otto.";
+        "Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it, then choose a subscription for Otto.";
       await page.evaluate((why) => {
         const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
         const invoke = fixture.invoke.bind(fixture);
@@ -559,7 +559,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await waitsFor(
         page,
         "m-pro",
-        "Spare laptop disconnected. We couldn't confirm how this run ended.",
+        "Spare laptop disconnected. We couldn't confirm how this run ended. Check what Otto did before you send it again.",
       );
       const strip = page.getByTestId("status-strip");
       await expect(strip).toContainText("Spare laptop isn't connected");
@@ -567,7 +567,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(strip.getByRole("button")).toHaveCount(0);
       await expect(page.getByTestId("shelf-row")).toContainText("Waiting for Spare laptop");
       await expect(page.getByTestId("cut-off-note")).toHaveText(
-        "Spare laptop disconnected. We couldn't confirm how this run ended.",
+        "Spare laptop disconnected. We couldn't confirm how this run ended. Check what Otto did before you send it again.",
       );
       if (size.name === "1440")
         await expect(page.locator('[data-key="agent:otto:disk-space"] .task-mark')).toHaveText(

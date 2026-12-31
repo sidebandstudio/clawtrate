@@ -5,7 +5,7 @@
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement, type FunctionComponent } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Bot,
   BridgeCommand,
@@ -40,7 +40,16 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock: () => unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-vi.stubGlobal("document", { getElementById: () => ({}) });
+beforeEach(() => {
+  vi.stubGlobal("document", { getElementById: () => ({}) });
+  // A fresh device for each test. Reopening a sheet in the same test keeps its choices.
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  });
+});
 
 // Plain stand-ins for the modal and for the picker, whose menu needs a page.
 vi.mock("../src/bots/Dialog.tsx", async () => {
@@ -155,6 +164,7 @@ let tree: Renderer | undefined;
 afterEach(async () => {
   await act(() => tree?.unmount());
   tree = undefined;
+  vi.unstubAllGlobals();
 });
 
 const text = (node: Instance | string): string =>
@@ -241,7 +251,7 @@ async function sheet(first: Now, here: string[] = [], ran?: Pick<BringRun, "resu
     start,
     /** The one press: its words and whether it can be pressed. */
     press: () => {
-      const main = button(/^Bring (\d+ bots? over|over what's new)$/)!;
+      const main = button(/^Bring (\d+ bots? over|over what's new( and add \d+ bots?)?)$/)!;
       return [text(main), main.props.disabled !== true];
     },
     /** What each row's end shows: the picker's value, or words. */
@@ -262,6 +272,13 @@ async function sheet(first: Now, here: string[] = [], ran?: Pick<BringRun, "resu
       }
     },
     enable: () => button(/^Enable free models$/),
+    toggle: (name: string) =>
+      act(() =>
+        (
+          all((node) => node.type === "input" && node.props["aria-label"] === name)[0]!.props
+            .onChange as () => void
+        )(),
+      ),
     click: (words: RegExp) =>
       act(async () => {
         await (button(words)!.props.onClick as () => Promise<void> | void)();
@@ -352,6 +369,30 @@ describe("a signed-in OpenCode whose own default is a free model", () => {
     const at = await sheet(free({ ...ON, accounts: { models: models("free", { named: false }) } }));
     expect(at.press()).toEqual(WAITS);
     expect(at.line("bring-free-models")).toContain("Demo Free");
+  });
+
+  it("#8075: a missing price replaces Free while the model's privacy warning stays", async () => {
+    const note = "Free. Its maker may use your chats. Don't send anything private.";
+    const shown =
+      "Demo · OpenCode didn't say what it costs. Its maker may use your chats. Don't send anything private.";
+    const prices = (price: "free" | "unknown") => ({
+      models: models("free", { free: "Demo", note }).map((model) =>
+        model.id === "opencode/demo-free" ? { ...model, price } : model,
+      ),
+    });
+    const accounts = prices("unknown");
+    const at = await sheet(free({ accounts }));
+    expect(at.line("bring-free-off")).toContain(shown);
+    await at.become(free({ ...ON, accounts: prices("free") }));
+    expect(at.notes()).toEqual([["opencode", `Demo · ${note}`]]);
+    await at.choose("opencode");
+    await at.become(free({ ...ON, accounts }));
+    expect(at.notes()).toEqual([["opencode", shown]]);
+    expect(at.line("bring-free-models")).toContain(shown);
+    expect(at.line("bring-free-models")).toContain("anything private");
+    expect(at.press()).toEqual(READY);
+    await at.click(/^Bring 2/);
+    expect(at.start.mock.calls[0]![2][0]?.starts?.note).toBe(note);
   });
 
   it("#6462: a default whose price OpenCode didn't say waits the same, and is never called free", async () => {
@@ -532,11 +573,32 @@ describe("while free models are off for the computer", () => {
     };
     const at = await sheet(free({ accounts }), ["Pebble"]);
     expect(at.ends()).toEqual(["OpenCode", "Free models off"]);
-    expect(at.press()).toEqual(["Bring over what's new", false]);
+    expect(at.press()).toEqual(["Bring over what's new and add 1 bot", false]);
     expect(at.line("bring-free-off")).toContain("Demo Free · Free. Read this.");
     await at.become(free({ accounts, ...ON }));
     expect(at.ends()).toEqual(["OpenCode", "pick:"]);
     expect(at.line("bring-next-step")).toBe("Choose what Scout runs on.");
+  });
+
+  it("#6689: a new bot left out asks for no free model and stays out, and added again it waits for one", async () => {
+    const accounts = {
+      models: models("free"),
+      bindings: [{ botId: "pebble", provider: "opencode" }],
+    };
+    // A computer of its own: what is left out is kept for each.
+    const now = free({ accounts, connection: { ...OWNER, gatewayId: "engine-6689" } });
+    const first = await sheet(now, ["Pebble"]);
+    await first.toggle("Scout");
+    expect(first.press()).toEqual(["Bring over what's new", true]);
+    expect(first.line("bring-free-off")).toBeNull();
+    await first.click(/what's new/);
+    expect(first.start.mock.calls[0]![2].map((bot) => bot.name)).toEqual(["Pebble"]);
+    await act(() => tree?.unmount());
+    const again = await sheet(now, ["Pebble"]);
+    expect(again.press()).toEqual(["Bring over what's new", true]);
+    await again.toggle("Scout");
+    expect(again.press()).toEqual(["Bring over what's new and add 1 bot", false]);
+    expect(again.line("bring-free-off")).toContain("Demo Free · Free. Read this.");
   });
 
   it("#6462: bots on Claude Code wait for nothing, and only one that lost its agent is told", async () => {
@@ -1045,8 +1107,8 @@ describe.each(["openclaw", "hermes"] as const)("Check again from %s", (product) 
     expect(others).toEqual([true, true, true]);
     // Every bot that is ticked starts on the default again.
     expect(at.picks()).toEqual(at.ticks().flatMap((ticked) => (ticked ? ["codex"] : [])));
-    // Fern was left out, and a fresh opening offers it again. #6689 changes this line alone.
-    expect(fern).toBe(true);
+    // Fern was left out by hand. New was only absent from the stopped run.
+    expect(fern).toBe(false);
   });
 
   it("#6481: the next press sends the chosen agent even when the source suggests another", async () => {

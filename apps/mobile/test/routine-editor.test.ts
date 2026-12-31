@@ -999,6 +999,41 @@ it("#8240: an unanswered Delete survives reconnect and Check now stays on the sa
   expect(send).toHaveBeenCalledTimes(calls);
 });
 
+it.each([
+  ["Couldn't delete it. No longer allowed.", { status: "refused", error: "No longer allowed." }],
+  ["This Mac didn't answer. This routine may have been deleted.", { status: "unknown" }],
+  [
+    "This routine changed. Check it before deleting it.",
+    { status: "conflict", current: { ...initialRoutine, change: "new" } },
+  ],
+])(
+  "#8954: deleted at once, a sheet that opens to say “%s” says it once it is up, after its focus, and again for the same answer",
+  async (words, result) => {
+    const said = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    const focus = vi.mocked(AccessibilityInfo.sendAccessibilityEvent);
+    const state = fixture();
+    state.connection.routineRestore = state.connection.routineGuards = true;
+    send.mockResolvedValue(EMPTY_RUNS);
+    await render(state, initialRoutine.id);
+    said.mockClear();
+    focus.mockClear();
+    send.mockResolvedValueOnce(result);
+    await press("routine-delete");
+    expect(said).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    await act(async () => view!.root.findByType(nativeType("Modal")).props.onShow());
+    expect(said.mock.calls).toEqual([[words, { queue: true }]]);
+    if (result.status === "conflict")
+      expect(focus.mock.invocationCallOrder[0]).toBeLessThan(said.mock.invocationCallOrder[0]!);
+    if (result.status === "unknown") return;
+    const again = deferred<unknown>();
+    send.mockReturnValueOnce(again.promise);
+    await press("routine-delete-confirm");
+    await act(async () => again.resolve(result));
+    expect(said.mock.calls.map(([each]) => each)).toEqual([words, words]);
+  },
+);
+
 it("#8240: Delete again checks the original guard before asking about changed instructions", async () => {
   const routine = { ...initialRoutine, change: "original" };
   const current = { ...routine, change: "updated", text: "Read next week's notes." };
@@ -1209,6 +1244,7 @@ it("#6427: Delete is held to the version the sheet showed, and one changed since
   await render({ ...state, connection: { ...state.connection, routineGuards: true } }, shown.id);
   await press("routine-delete");
   expect(AccessibilityInfo.sendAccessibilityEvent).not.toHaveBeenCalled();
+  await act(async () => view!.root.findByType(nativeType("Modal")).props.onShow());
   await press("routine-delete-confirm");
 
   // Kept, and nothing says it was deleted: the sheet asks again about the routine as it is now.
@@ -1221,7 +1257,10 @@ it("#6427: Delete is held to the version the sheet showed, and one changed since
     [{ testID: "routine-delete-cancel" }, "focus"],
   ]);
   expect(onBack).not.toHaveBeenCalled();
-  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+  // #8954: VoiceOver, moved to Cancel, hears why.
+  expect(vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls).toEqual([
+    ["This routine changed. Check it before deleting it.", { queue: true }],
+  ]);
 
   // Only a new press deletes it, held to the version it asked about.
   await press("routine-delete-confirm");
@@ -1566,18 +1605,19 @@ it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOv
   );
 });
 
+const foldedDuo: WindowShape = {
+  width: 382,
+  height: 644,
+  hasHinge: true,
+  sizeClass: "compact",
+  verticalBarEdge: "none",
+  safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
+  regions: [],
+};
+
 it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard hides, on the same page", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
-  const folded: WindowShape = {
-    width: 382,
-    height: 644,
-    hasHinge: true,
-    sizeClass: "compact",
-    verticalBarEdge: "none",
-    safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
-    regions: [],
-  };
-  for (const shape of [undefined, folded]) {
+  for (const shape of [undefined, foldedDuo]) {
     if (view) await act(async () => view!.unmount());
     view = undefined;
     await render(fixture({ admin: true }), null, shape);
@@ -1588,6 +1628,22 @@ it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard 
     expect(stack() === before).toBe(shape === undefined);
     expect(stack().props.path).toEqual(["zones"]);
   }
+});
+
+it("#8997: Return in a new routine’s Name goes to Instruction, and the folded Duo’s new stack waits until its keyboard hides", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ admin: true }), null, foldedDuo);
+  await press("new-routine");
+  const focus = vi.fn(async () => {});
+  byId("routine-instruction").props.ref.current = { focus };
+  const before = stack();
+  await act(async () => (modifierOf(byId("routine-name").props, "onSubmit") as () => void)());
+  expect(focus).toHaveBeenCalledOnce();
+  await keyboardEvent("keyboardDidHide");
+  expect(stack()).toBe(before);
+  await keyboardEvent("keyboardDidShow");
+  await keyboardEvent("keyboardDidHide");
+  expect(stack()).not.toBe(before);
 });
 
 it("#3473: a failed save shows its banner, and the sheet can't be closed while saving", async () => {

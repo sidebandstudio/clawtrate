@@ -1711,7 +1711,7 @@ test.describe("Repeat this brief", () => {
       await card(page).getByRole("button", { name: "Phone notification" }).click();
       await turnOn(page);
       await expect(notice(page)).toHaveText(
-        "Otto's brief was already on, so your changes weren't saved. Make them in Routines.",
+        "Otto's brief was already on, so your changes weren't saved.Open in Routines",
       );
       await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
       expect(await writes(page)).toEqual(["createBriefRoutine", "createBriefRoutine"]);
@@ -1902,7 +1902,7 @@ test.describe("Repeat this brief", () => {
         }, once!);
         await run(page, 1000);
         await expect(notice(page)).toHaveText(
-          "Couldn't turn it on. That chat already has a brief routine.",
+          "Couldn't turn it on. That chat already has a brief routine.Open in Routines",
         );
         await expect(card(page)).toHaveCount(0);
         await expect(page.getByTestId("repeat-paused")).toHaveCount(0);
@@ -2953,7 +2953,7 @@ test.describe("Repeat this brief", () => {
       ]);
       await expect(notice(page)).toHaveAttribute("role", "alert");
       await expect(notice(page)).toHaveText(
-        "Marlow's brief was already on, so your changes weren't saved. Make them in Routines.",
+        "Marlow's brief was already on, so your changes weren't saved.Open in Routines",
       );
       await expect(notice(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
       await expect(page.getByTestId("repeat-on")).toContainText("1:40 PM");
@@ -3119,6 +3119,26 @@ test.describe("Repeat this brief", () => {
     expect(Object.keys(back.edit)).toEqual(["schedule"]);
     expect(back.edit.schedule).toMatchObject({ kind: "cron", expr: "40 13 * * 1-5" });
   });
+
+  for (const size of SIZES)
+    test(
+      "#8662: Repeat opens the brief created on another device at " + size.name,
+      async ({ page }) => {
+        await open(page, "dark", size, "&briefon=taken");
+        await change(page, "no-routine");
+        await openCard(page);
+        await turnOn(page);
+        const link = notice(page).getByRole("button", { name: "Open in Routines" });
+        await expect(link).toBeVisible();
+        await picture(notice(page), "brief-repeat-existing-dark-" + size.name + ".png");
+        expect(await writes(page)).toEqual(["createBriefRoutine"]);
+        await link.click();
+        await run(page, 500);
+        await expect(
+          page.getByTestId("routines-view").getByRole("heading", { name: "Marlow's brief" }),
+        ).toBeVisible();
+      },
+    );
 
   test("a refused Turn on keeps the card, and one made elsewhere meanwhile is shown", async ({
     page,

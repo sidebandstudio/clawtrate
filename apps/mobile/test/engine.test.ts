@@ -404,6 +404,11 @@ describe("the app on an engine", () => {
         sizeBytes: NOTES.length,
       },
     ]);
+    // What Save reads a file over 5 MB with, from the engine this runtime is on.
+    const back: Uint8Array[] = [];
+    const file = runtime.handedFile!(stamp(), key, sent.attachments![0]!.fileId!);
+    for await (const piece of file.pieces()) back.push(piece);
+    expect(Buffer.concat(back).toString()).toBe(NOTES);
   });
 
   it("links a task the engine lists, from its own list, and none it doesn't or while not connected", async () => {

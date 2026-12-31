@@ -364,3 +364,20 @@ test("#1670: history longer than the engine's page shows its first message once 
   await expect(userRows(page)).toHaveCount(51);
   await expect(said(page, HELLO)).toHaveCount(51);
 });
+
+test("#8937: a message over the limit comes back whole, with the limit and what to do", async ({
+  page,
+}) => {
+  await seedBot(SHARED, "Teasel");
+  await openBot(page, "Teasel");
+  const long = "x".repeat(32_001);
+  await field(page).fill(long);
+  await field(page).press("Enter");
+  await expect(
+    page.getByText(
+      "A message can have up to 32,000 characters. Shorten it, or add the text as a file.",
+    ),
+  ).toBeVisible();
+  await expect(field(page)).toHaveValue(long);
+  await expect(userRows(page)).toHaveCount(0);
+});

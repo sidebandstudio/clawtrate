@@ -3,6 +3,7 @@
 
 import { initialState, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import { createElement } from "react";
+import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { approvalCard } from "../../../packages/engine-client/src/fold/cards.ts";
@@ -25,7 +26,6 @@ vi.mock("react-native", async () => {
     useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
-      announceForAccessibilityWithOptions: () => {},
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => false,
     },
@@ -71,51 +71,69 @@ afterEach(async () => {
   view = undefined;
 });
 
+const CONNECTED = { ...OPENED, connectedAt: 5 };
+const state = {
+  ...initialState,
+  connection: {
+    ...initialState.connection,
+    ...CONNECTED,
+    status: "connected",
+    canOperate: true,
+    canApprove: true,
+    engine: true,
+  },
+  discovery: { ...initialState.discovery, tasksRead: CONNECTED },
+} as ClawtrateState;
+
+/** The card, with the parts drawn for it. */
+async function draw(send: (command: BridgeCommand) => Promise<void>) {
+  runtime.mockReturnValue({
+    client: { store: { get: () => state, subscribe: () => () => {} } },
+    send,
+    redact: (text: string) => text,
+    engine: true,
+  });
+  await act(async () => {
+    view = create(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(ApprovalCard, {
+          card: approvalCard(request, "nova"),
+          bot: { id: "nova", name: "Nova" } as Parameters<typeof ApprovalCard>[0]["bot"],
+          taskKey: "t1",
+          opened: OPENED,
+          enabled: true,
+          connection: state.connection,
+        }),
+      ),
+    );
+  });
+  return view!.root.findAll((node) => typeof node.type === "string");
+}
+
+it("#8954: VoiceOver hears why an answer to an approval didn't go", async () => {
+  const said = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+  said.mockClear();
+  const drawn = await draw(async () => {
+    throw new Error("The connection closed.");
+  });
+  expect(said).not.toHaveBeenCalled();
+  const allow = drawn.find((node) => node.props.testID === "approval-approve")!;
+  await act(async () => allow.props.onPress({ nativeEvent: {} }));
+  expect(said.mock.calls).toEqual([["The connection closed.", { queue: true }]]);
+});
+
 describe("#4325: a card that asks to send files, on iPhone", () => {
   it("#4325: it lists every file by name and size above Allow, and Allow answers it", async () => {
     const sent: BridgeCommand[] = [];
-    const now = { ...OPENED, connectedAt: 5 };
-    const state = {
-      ...initialState,
-      connection: {
-        ...initialState.connection,
-        ...now,
-        status: "connected",
-        canOperate: true,
-        canApprove: true,
-        engine: true,
-      },
-      discovery: { ...initialState.discovery, tasksRead: now },
-    } as ClawtrateState;
-    runtime.mockReturnValue({
-      client: { store: { get: () => state, subscribe: () => () => {} } },
-      send: async (command: BridgeCommand) => void sent.push(command),
-      redact: (text: string) => text,
-      engine: true,
-    });
-    await act(async () => {
-      view = create(
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(ApprovalCard, {
-            card: approvalCard(request, "nova"),
-            bot: { id: "nova", name: "Nova" } as Parameters<typeof ApprovalCard>[0]["bot"],
-            taskKey: "t1",
-            opened: OPENED,
-            enabled: true,
-            connection: state.connection,
-          }),
-        ),
-      );
-    });
-    const drawn = view!.root.findAll((node) => typeof node.type === "string");
+    const drawn = await draw(async (command) => void sent.push(command));
     const at = (id: string) => drawn.findIndex((node) => node.props.testID === id);
     expect(
       drawn
         .filter((node) => node.props.testID === "file-name")
         .map((node) => node.props.accessibilityLabel as string),
-    ).toEqual(["report.pdf, 2.3 MB", "budget.xlsx, 48 KB", "notes.txt, 1 KB"]);
+    ).toEqual(["report.pdf, 2.3 MB", "budget.xlsx, 48 KB", "notes.txt, 12 B"]);
     expect(at("file-names")).toBeLessThan(at("approval-approve"));
     await act(async () => drawn[at("approval-approve")]!.props.onPress({ nativeEvent: {} }));
     expect(sent).toMatchObject([{ type: "resolveApproval", decision: "allow-once" }]);

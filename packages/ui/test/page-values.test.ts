@@ -2,6 +2,7 @@
 // are its own, only text within the limit is kept, the result used longest ago goes first, and they
 // come through a reload of the window and nothing else.
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A window's session storage, with room for `room` characters. */
@@ -334,4 +335,59 @@ describe("#3918 the check of a page's values, the same in the worker, the displa
     expect(display().run(pairs)).toEqual(expected);
     expect(host.pageValuesOf(pairs)).toEqual(expected);
   });
+});
+
+it("#7139: Delete carries the draft’s original revision through the frame and still accepts an id", () => {
+  const worker = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
+  const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+  const parse = runInNewContext(
+    display.slice(display.indexOf("  const MAX_APP_OPS"), display.indexOf("  const body =")) +
+      "\nappWriteOf",
+    { TextEncoder },
+  ) as (data: object) => unknown;
+  const messages: unknown[] = [];
+  const { told, items } = runInNewContext(
+    worker.slice(worker.indexOf("let told ="), worker.indexOf("const rectOf =")) +
+      '\n({ told, items: env.app.records("sets") })',
+    {
+      asApp: { connected: true },
+      env: {},
+      invalidate() {},
+      send: ({ appWrite }: { appWrite: object }) => messages.push(parse(appWrite)),
+    },
+  ) as {
+    told(message: object): void;
+    items: { items: object[]; remove(entry: object | string): Promise<void> };
+  };
+  const show = (revision: number) => {
+    const row = { id: "row", collection: "sets", values: { revision: "user field" }, revision };
+    told({ appRecords: { changed: [row], removed: [] } });
+  };
+  show(3);
+  const react = readFileSync(new URL("../../engine/pages/react.js", import.meta.url), "utf8");
+  let kept = "";
+  const useDraft = runInNewContext(
+    "({" + react.slice(react.indexOf("  useDraft("), react.lastIndexOf("};")) + "}).useDraft",
+    {
+      React: {
+        useState: (get: () => unknown) => [kept ? get() : { original }],
+        useEffect: (f: () => void) => f(),
+      },
+      localStorage: { getItem: () => kept, setItem: (_: string, text: string) => (kept = text) },
+    },
+  ) as (key: string, initial: object) => [{ original: { revision: string } }];
+  const original = items.items[0]!;
+  expect(Object.keys(original)).not.toContain("$revision");
+  useDraft("edit", {});
+  const [restored] = useDraft("edit", {});
+  const draft = restored.original;
+  expect(Object.keys(draft)).not.toContain("$revision");
+  expect(draft.revision).toBe("user field");
+  show(4);
+  void items.remove(draft);
+  void items.remove("row");
+  expect(messages).toEqual([
+    { n: 1, ops: [{ op: "remove", id: "row", collection: "sets", revision: 3 }] },
+    { n: 2, ops: [{ op: "remove", id: "row", collection: "sets" }] },
+  ]);
 });

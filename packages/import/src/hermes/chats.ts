@@ -96,7 +96,13 @@ export function readHermesChats(
   );
   if (!("why" in read)) return read;
   if (read.why !== WHY.missing)
-    skipped.push({ what: "database", where: join(profile, DB), why: fromDatabase(read.why) });
+    skipped.push({
+      what: "database",
+      where: join(profile, DB),
+      why: fromDatabase(read.why),
+      left: read.why === WHY.newer ? "storesFromNewer" : "unreadableStores",
+      count: 1,
+    });
   return [];
 }
 

@@ -1,7 +1,14 @@
 // A bot's job (#1444, F-627): bounded and cleaned before it is kept.
 
 import { describe, expect, it } from "vitest";
-import { cleanJob, jobDigest, MAX_BOT_JOB_CHARS } from "../src/bot-job.ts";
+import {
+  cleanJob,
+  JOB_TOO_LONG,
+  jobDigest,
+  jobProblem,
+  MAX_BOT_JOB_CHARS,
+  NEEDS_A_JOB,
+} from "../src/bot-job.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 
 describe("F-627: a bot made with a job", () => {
@@ -31,4 +38,13 @@ describe("F-627: a bot made with a job", () => {
     for (const expected of ["abc", digest.toUpperCase(), 7, {}])
       expect(() => parseBridgeCommand(command(expected))).toThrow("invalid job digest");
   });
+});
+
+it("#8490: a job is too long by the characters it would keep, not by what was typed around them", () => {
+  const full = "🌱".repeat(MAX_BOT_JOB_CHARS);
+  expect(jobProblem(full)).toBeNull();
+  expect(cleanJob(full)).toBe(full);
+  expect(jobProblem(`#  ${"a ".repeat(MAX_BOT_JOB_CHARS / 2)}\n\n\n`)).toBeNull();
+  expect(jobProblem(`${full}a`)).toBe(JOB_TOO_LONG);
+  expect(jobProblem(" \u202e\n")).toBe(NEEDS_A_JOB);
 });

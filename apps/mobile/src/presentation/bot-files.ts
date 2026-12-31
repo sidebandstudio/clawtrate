@@ -32,6 +32,8 @@ export const BOT_FILE_WORDS = {
   unreadable: "The gateway didn't hand this file over, so it can't be saved.",
   unreadableHere: "This file didn't come through, so it can't be saved.",
   tooLarge: `Too large to save here: Clawtrate saves files up to ${LIMIT}.`,
+  /** Save alone takes a larger one, on an engine. */
+  tooLargeToOpen: "Too large to open here. Save it to open it in another app.",
   /** The iPhone read a gateway's files only over https. */
   cannotLoad: "This connection can't load the file from the gateway. A wss:// address can.",
   reading: "Reading…",
@@ -62,12 +64,16 @@ export const canLoadFiles = (gatewayUrl: string | null): boolean =>
 export const canLoadHere = (engine: boolean, gatewayUrl: string | null): boolean =>
   engine || canLoadFiles(gatewayUrl);
 
-/** The row for `file` in `phase`, at a connection that can (or can't) load files. */
+/**
+ * The row for `file` in `phase`, at a connection that can (or can't) load files. `savesLarge`: Save
+ * reads it a piece at a time, so the most a viewer is handed whole isn't Save's.
+ */
 export function botFileView(
   file: ChatFile,
   phase: BotFilePhase,
   canLoad: boolean,
   engine = false,
+  savesLarge = false,
 ): BotFileView {
   const W = BOT_FILE_WORDS;
   const still = (state: BotFileView["state"], note: string): BotFileView => ({
@@ -78,8 +84,8 @@ export function botFileView(
   });
   if (file.artifactId === null)
     return still("unreadable", engine ? W.unreadableHere : W.unreadable);
-  if (phase.status === "too-large" || isTooLargeToSave(file.sizeBytes))
-    return still("too-large", W.tooLarge);
+  const large = isTooLargeToSave(file.sizeBytes);
+  if (phase.status === "too-large" || (large && !savesLarge)) return still("too-large", W.tooLarge);
   if (!canLoad) return still("cannot-load", W.cannotLoad);
   switch (phase.status) {
     case "reading":
@@ -99,7 +105,12 @@ export function botFileView(
         busy: false,
       };
     case "ready":
-      return { state: "ready", note: null, action: "save", busy: false };
+      return {
+        state: "ready",
+        note: large ? W.tooLargeToOpen : null,
+        action: "save",
+        busy: false,
+      };
   }
 }
 

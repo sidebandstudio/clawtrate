@@ -5,7 +5,8 @@
 // with Review work where its target is drawn (#3888), with and without the line to check the last
 // action; a question it waits on,
 // which says nothing of its own; an approval the restart closed; and a run its agent took again. Each scene is the engine client's
-// fold of the task's events (packages/engine-client/src/fold/transcript.ts).
+// fold of the task's events (packages/engine-client/src/fold/transcript.ts). Beside them, a run the
+// person stopped before its bot had the message (#8692).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import type { StoredEvent, Task, TurnRecovery } from "../packages/engine/src/wire/frames.ts";
@@ -90,6 +91,11 @@ const approvalAsked = () =>
     status: "open",
   });
 
+const stoppedBy = (handed: boolean) => [
+  event("turn.stopping", { turnId: "u1", handed }),
+  event("turn.ended", { turnId: "u1", status: "stopped", handed }),
+];
+
 /** Each state, as the events that make it. */
 const SCENES: Record<string, () => StoredEvent[]> = {
   "not-resumed-one": () => [
@@ -124,6 +130,14 @@ const SCENES: Record<string, () => StoredEvent[]> = {
     event("turn.began", { turnId: "u1", canSteer: false }),
     reply("The thumbnail cache takes 18 GB. I'll clear the oldest", "streaming"),
     ended({ generation: 1, outcome: "unknown", at, boundary: { message: 2 } }),
+  ],
+  // Stopped by the person, before and after the bot's program was given the message.
+  "stopped-early": () => [message(), ...stoppedBy(false)],
+  "stopped-given": () => [
+    message(),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    event("turn.handed", { turnId: "u1", handed: true }),
+    ...stoppedBy(true),
   ],
   waiting: () => [
     message(),
@@ -375,6 +389,23 @@ for (const { size, theme } of SHOTS) {
       }
     });
 
+    test(`#8692: a run stopped before its bot had the message says so with Send again, and one stopped after reads as before, ${theme}`, async ({
+      page,
+    }) => {
+      await onScene(page, "stopped-given", theme);
+      const note = page.getByTestId("transcript").getByTestId("stop-note");
+      await expect(note).toContainText("Completed actions are not undone.");
+      await expect(note.getByRole("button")).toHaveCount(0);
+
+      await onScene(page, "stopped-early", theme);
+      await expect(note).toHaveCount(1);
+      await expect(note.locator("p")).toHaveText(
+        "Stopped before it reached the bot. Send it again if you still want it. Send again",
+      );
+      await expect(note.getByRole("button", { name: "Send again" })).toBeEnabled();
+      await shoot(page, name("stopped-early"));
+    });
+
     test(`work whose outcome is unknown: couldn't continue, the line to check an open action, and Review work where its reply is drawn, ${theme}`, async ({
       page,
     }) => {
@@ -385,6 +416,7 @@ for (const { size, theme } of SHOTS) {
       );
       await expect(note.getByTestId("restart-line")).toHaveText([
         "Check whether the last action finished.",
+        "Send a message to pick up where it left off.",
       ]);
       // Its step is drawn only with Show commands on, so there is nowhere to review (#3888).
       await expect(note.getByRole("button", { name: "Review work" })).toHaveCount(0);
@@ -396,7 +428,9 @@ for (const { size, theme } of SHOTS) {
       await expect(plain.locator("p b")).toHaveText(
         "Otto couldn't continue after the engine restarted.",
       );
-      await expect(plain.getByTestId("restart-line")).toHaveCount(0);
+      await expect(plain.getByTestId("restart-line")).toHaveText([
+        "Send a message to pick up where it left off.",
+      ]);
       await expect(plain.getByRole("button", { name: "Review work" })).toBeVisible();
       await shoot(page, name("unknown-reply"));
     });
@@ -519,6 +553,7 @@ test.describe("What a restart did to a run, in the page", () => {
     );
     await expect(note.getByTestId("restart-line")).toHaveText([
       "Check whether the last action finished.",
+      "Send a message to pick up where it left off.",
     ]);
     await expect(page.getByRole("button", { name: "Review work" })).toHaveCount(0);
   });

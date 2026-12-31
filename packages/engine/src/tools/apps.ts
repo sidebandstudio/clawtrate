@@ -493,7 +493,7 @@ const ordered = (values?: AppValues) =>
 
 export const changeAppRecords = defineTool({
   name: "change_app_records",
-  description: `Log up to ${MAX_APP_OPS} changes together, all or none. Keep the app version. Each op: {op:'add',collection,values} (dates YYYY-MM-DD), {op:'update',id,set,was} (old values of just those fields), or {op:'remove',id,revision}.`,
+  description: `Log up to ${MAX_APP_OPS} changes together, all or none. Keep the app version. Each op: {op:'add',collection,values} (dates YYYY-MM-DD), {op:'update',collection,id,set,was} (old values of just those fields), or {op:'remove',id,revision}.`,
   input: {
     app: APP,
     ops: z
@@ -522,7 +522,13 @@ export const changeAppRecords = defineTool({
         op === "add"
           ? { op, collection, values: ordered(values) ?? {} }
           : op === "update"
-            ? { op, id, set: ordered(set), was: ordered(was) }
+            ? {
+                op,
+                id,
+                ...(collection !== undefined && { collection }),
+                set: ordered(set),
+                was: ordered(was),
+              }
             : { op, id, revision },
       ),
     };
@@ -667,7 +673,7 @@ async function looked(
   { kind, source }: Source,
   collections: AppCollection[],
   { sample = {}, check }: { sample: AppSample | undefined; check: string | undefined },
-  next: string,
+  next: { told: string; forPerson: string },
 ) {
   const page = await compileSource(kind, source, true).catch((error: unknown) => {
     if (!(error instanceof ToolRefusal)) throw error;
@@ -677,13 +683,32 @@ async function looked(
     collections.map((each) => [each.key, sample[each.key] ?? standIns(each)]),
   );
   const given = { page, collections, sample: { ...sample, ...filled }, ...(check && { check }) };
-  const look = checkApp(given, context.signal, context.log).catch((error: unknown) => {
-    if (!(error instanceof NotLookedAt) || context.signal.aborted) throw error;
-    const { message, cause } = error;
-    throw new ToolRefusal(`${message} ${next}`, { cause, forPerson: message });
+  // Stop need not close the agent's tool connection. End the look with its own turn as well.
+  const stop = new AbortController();
+  const signal = AbortSignal.any([context.signal, stop.signal]);
+  const unsubscribe = context.record.subscribe((event) => {
+    if (
+      (event.kind === "task.deleted" && event.taskId === context.taskId) ||
+      ((event.kind === "turn.stopping" || event.kind === "turn.ended") &&
+        event.payload.turnId === context.turnId)
+    )
+      stop.abort();
   });
-  const { problems, png, unchecked } = await look;
-  if (context.signal.aborted) return refuse("Cancelled.");
+  let report;
+  try {
+    if (signal.aborted || !goesOn(context)) return refuse("Canceled.");
+    report = await checkApp(given, signal, context.log, context.checkingApp);
+  } catch (error) {
+    if (!(error instanceof NotLookedAt) || signal.aborted) throw error;
+    throw new ToolRefusal(`${error.message} ${next.told}`, {
+      cause: error.cause,
+      forPerson: next.forPerson,
+    });
+  } finally {
+    unsubscribe();
+  }
+  if (signal.aborted || !goesOn(context)) return refuse("Canceled.");
+  const { problems, png, unchecked } = report;
   if (problems.length > 0)
     return refuseApp(
       `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
@@ -779,6 +804,7 @@ export const makeApp = defineTool({
     const fields = shape.collections;
     const { page, told, png } = await looked(context, version, fields, seen, APP_NOT_MADE);
     await reviewApp(context, name!, version.source, path);
+    if (context.signal.aborted || !goesOn(context)) return refuse("Canceled.");
     // Words can have joined the turn while it was looked at.
     askerOf(context);
     const other = already();
@@ -857,6 +883,7 @@ const revised = defineTool({
       const fields = shape.collections;
       const { told, png } = await looked(context, version, fields, seen, APP_NOT_CHANGED);
       await reviewApp(context, app.name, version.source, path);
+      if (context.signal.aborted || !goesOn(context)) return refuse("Canceled.");
       // The bot's hold on the app, or whose words these are, can have changed meanwhile.
       const current = reach(context, app.id, "own").app;
       if (repeated(context, "revise_app", same)) return made();
