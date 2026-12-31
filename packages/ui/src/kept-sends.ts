@@ -13,6 +13,7 @@ import {
   type OutgoingMessage,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { draftHome } from "./draft-home.ts";
 import { keptReason } from "./draft-why.ts";
 import type { HandTo } from "./hand-to.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
@@ -394,10 +395,12 @@ function remove(name: string, retrying = false): void {
 export function leavesSends(key: string, { id, fileName }: AttachmentInfo): boolean {
   endStale();
   const isIt = ({ info, held }: KeptSendFile) => (info ?? held)?.id === id;
-  // The engine names a file it gives back by an id of its own, so in this chat its name counts too.
+  // The engine names a file it gives back by an id of its own, so its name counts too in a copy whose
+  // draft is this one by now.
   let leaves = ![...stale.keys()].some((name) => {
-    const isHere = name.startsWith(`${START}${key}|`);
-    return read(name)?.files.some((file) => isIt(file) || (isHere && file.name === fileName));
+    const send = read(name);
+    const isHere = send !== null && draftHome(keyIn(name, send)) === draftHome(key);
+    return send?.files.some((file) => isIt(file) || (isHere && file.name === fileName));
   });
   for (const { name, send } of keptWhere(() => true))
     if (send.files.some(isIt))

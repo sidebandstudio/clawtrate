@@ -202,6 +202,15 @@ async function start(dir: string | null, task = "t1") {
     type,
     /** The host takes a file, as from the view that has it open. */
     hold,
+    /** The host lets go of files, as where the engine has them now. One that is held stays. */
+    release: (ids: string[]) =>
+      ids.forEach((id) => {
+        try {
+          files.release([id]);
+        } catch {
+          // Another program has it.
+        }
+      }),
     /** What one message may carry changes, as after a reconnect. */
     async limit(limits: SendLimits | null) {
       shown = { ...shown, limits };
@@ -1941,9 +1950,10 @@ it.each([
 const STAND_IN = "agent:ada:main";
 /**
  * A message pressed in the stand-in of a new bot's chat, whose draft moves to that chat before the
- * engine refuses it. `fault` comes in between.
+ * engine refuses it. `fault` comes in between. `renames`: the engine has the files by then, and gives
+ * them back by ids of its own.
  */
-async function backAfterMove(dir: string, fault: () => void) {
+async function backAfterMove(dir: string, fault: () => void, renames = false) {
   const app = await start(dir, STAND_IN);
   await app.type("Water these");
   await app.add("plan.txt", "The old plan.");
@@ -1952,6 +1962,7 @@ async function backAfterMove(dir: string, fault: () => void) {
   const saved = () => JSON.parse(kept.get(list) ?? "[]") as AttachmentInfo[];
   await waitUntil(() => saved().length === 2 && saved().every(({ id }) => app.has(id)), "saved");
   await settled();
+  const were = kept.get(list)!;
   const answer = Promise.withResolvers<unknown>();
   engine = ({ type }) =>
     type === "sendMessage"
@@ -1962,7 +1973,16 @@ async function backAfterMove(dir: string, fault: () => void) {
   await app.press();
   await app.follow("t1");
   fault();
-  await act(async () => answer.reject(new Error("Your bot has no room for this.")));
+  const [error, held] = [new Error("Your bot has no room for this."), JSON.parse(were)];
+  if (renames) app.release((held as AttachmentInfo[]).map(({ id }) => id));
+  const files = {
+    kept: (held as AttachmentInfo[]).map((file) => ({
+      id: file.id,
+      file: { ...file, id: `engine-${file.id}` },
+    })),
+    missing: [],
+  };
+  await act(async () => answer.reject(renames ? Object.assign(error, { files }) : error));
   await settled();
   expect([app.typed(), app.chips().length]).toEqual(["Water these", 2]);
   expect([...kept.keys()].filter(isCopy)).toEqual([expect.stringContaining(`|${STAND_IN}|`)]);
@@ -2031,6 +2051,36 @@ it.each([
     await app.press();
     expect(app.sent).toEqual([{ text: "Water these", files: ["Beds first."] }]);
     await app.exit();
+  },
+);
+
+it.each([
+  ["can be deleted", false],
+  ["is held by another program", true],
+])(
+  "#8642: after a new bot's draft moved to its chat, a file the engine gave back by an id of its own stays on the message too while the copy from before would bring it back (the file on the disk %s)",
+  async (_, isHeld) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const fault = () => {
+      locks = refuses = isCopy;
+      disk.held = isHeld;
+    };
+    const app = await backAfterMove(dir, fault, true);
+    await app.takeOff("plan.txt");
+    expect(app.chips()).toHaveLength(2);
+    expect(app.lost()).toEqual([REFUSED]);
+    expect(await goes(app)).toEqual([]);
+    working();
+    await app.choose("Try again");
+    expect([app.chips().length, app.lost(), copies()]).toEqual([1, [], []]);
+    await app.type("Water these today");
+    await app.exit();
+
+    const later = await start(dir);
+    expect(later.typed()).toBe("Water these today");
+    expect(later.chips()).toEqual([expect.stringContaining("beds.txt")]);
+    expect(await goes(later)).toEqual([["Water these today", 1]]);
+    await later.exit();
   },
 );
 
