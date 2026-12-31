@@ -86,10 +86,8 @@ export function useAttach(
   const chips = useSyncExternalStore(attached.subscribe, () => attached.get(draft));
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
-  // The draft of each pick under way: a picker closes before iOS has handed over its photos, which
-  // takes a while for many of them or for one still in iCloud.
-  const [picking, setPicking] = useState<readonly string[]>([]);
-  const adding = picking.includes(draft) ? W.adding : null;
+  const picking = useSyncExternalStore(attached.subscribe, () => attached.picking(draft));
+  const adding = picking ? W.adding : null;
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
   const gone = chips.filter((chip) => chip.gone === true);
   // The file limit as it is now, for a pick that comes back to this draft.
@@ -123,18 +121,17 @@ export function useAttach(
       files: () => pickers.files(),
     };
     setSaid(null);
-    setPicking((now) => [...now, to]);
     try {
-      const picked = await pick[item.what]();
-      if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
-      if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
-      const now = latest.current.draft === to ? { ...since, most: latest.current.most } : since;
-      const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
-      if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
+      await attached.pick(to, async () => {
+        const picked = await pick[item.what]();
+        if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
+        if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
+        const now = latest.current.draft === to ? { ...since, most: latest.current.most } : since;
+        const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
+        if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
+      });
     } catch {
       setSaid({ draft: to, line: nothingAdded(item.title) });
-    } finally {
-      setPicking((now) => now.filter((_, at) => at !== now.indexOf(to)));
     }
   };
 
@@ -151,7 +148,7 @@ export function useAttach(
     /** The files that go with the message: not those gone (`notKept`). */
     count: chips.filter((chip) => !chip.gone).length,
     notKept: gone.length === 0 ? null : notKeptNote(gone.map((chip) => redact(chip.name))),
-    line: said?.draft === draft ? said.line : adding,
+    line: adding ?? (said?.draft === draft ? said.line : null),
     /** "+"'s menu; `chosen` hears a choice before its picker opens. */
     menu: (chosen: () => void): MenuActions => ({
       menu: {

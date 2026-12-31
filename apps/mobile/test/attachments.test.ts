@@ -1465,6 +1465,32 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(all(drawn, "attach-line")).toHaveLength(0);
   });
 
+  it("#8935: Send still waits for the photos after the chat was left and opened again", async () => {
+    const { drawn, sent, kept } = await onEngine();
+    await type(drawn, "What is in these?");
+    const photos = deferred<Picked>();
+    drawn.pickers.photos = () => photos.promise;
+    await act(async () => pick(drawn, "photos"));
+    await drawn.update({ newTask: true });
+    await drawn.update({});
+    expect(one(drawn, "composer-field").props.value).toBe("What is in these?");
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    // A second pick that fails first says so only once the photos are there.
+    await choose(drawn, "files", new Error("No view to present from"));
+    expect(texts(drawn, "attach-line")).toEqual(["Adding your files…"]);
+    await press(one(drawn, "send"));
+    expect(sent()).toEqual([]);
+    await act(async () =>
+      photos.resolve(files(chosen(drawn.pickers, "shot.png", "image/png", SHOT))),
+    );
+    expect(texts(drawn, "attach-line")).toEqual([
+      "Nothing was added from Files. Try again, or choose fewer at a time.",
+    ]);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["What is in these?", ["shot.png"]]]);
+  });
+
   it("#8936: photos iOS can't hand over say none was added and what to try, not that Photos didn't open", async () => {
     const { drawn } = await onEngine();
     await type(drawn, "What is in these?");
