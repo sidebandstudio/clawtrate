@@ -11,9 +11,9 @@ import { notTheirs, notWritten, whoseMessages } from "../src/devices/whose.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { weekOf } from "../src/turns/week-limit.ts";
-import type { Payload } from "../src/wire/frames.ts";
+import type { Message, Payload } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
-import { serve } from "./socket.ts";
+import { manualClock, owner, serve } from "./socket.ts";
 
 const RESET = 50_000;
 const GRACE = 10 * 60_000;
@@ -502,7 +502,7 @@ describe("#5276: a message sent again when the plan resets", () => {
       });
     });
 
-    it("#8812: an owner who never wrote from their own app keeps the button on what their phone sent", () => {
+    it("#8812: nothing marks what an unmarked phone sent for an owner who never wrote from their own app, as the engine takes their press", () => {
       const e = engine();
       const chat = e.stopped({}, PHONE);
       team(e);
@@ -514,6 +514,36 @@ describe("#5276: a message sent again when the plan resets", () => {
         "a Member": [true],
         "an unmarked phone": [true],
       });
+    });
+
+    it("#8812: a chat that stays open gets the mark once the owner first writes from their own app elsewhere", async () => {
+      const e = engine();
+      const chat = e.stopped({}, PHONE);
+      const other = e.ok("task.create", { botId: "bo" }, undefined, PHONE).events[0]!.taskId;
+      team(e);
+      e.db.exec("UPDATE people SET removed_at = 3000");
+      const clock = manualClock();
+      clock.jump(e.now());
+      const { port } = await serve(e.record(), { clock });
+      const open = await owner(port);
+      /** The message as the open chat was last sent it, up to now. */
+      const shown = async () => {
+        open.send({ t: "ping" });
+        let message: Message | undefined;
+        for (;;) {
+          const frame = await open.next();
+          if (frame.t === "pong") return message;
+          if (frame.t === "task.snapshot") message = (frame.messages as Message[])[0];
+        }
+      };
+      open.send({ t: "follow", stream: "task", taskId: chat.taskId });
+      expect((await shown())!.notAtReset).toBeUndefined();
+      const elsewhere = await owner(port);
+      const said = { taskId: other, text: "Mine" };
+      elsewhere.send({ t: "command", id: "say", kind: "message.send", payload: said });
+      while ((await elsewhere.next()).t !== "result");
+      expect(await shown()).toHaveProperty("notAtReset", true);
+      expect(e.press(chat).error).toBe("Only your own message is tried again.");
     });
   });
 });
