@@ -253,8 +253,8 @@ describe("what shows of this Mac's background engine", () => {
     const held = { state: "held", version: "1.5.0", app: "on" } as const;
     const can = { ...held, launcher: true, back: "1.4.0" } as const;
     const title = "Your bots on this Mac couldn't finish updating";
-    const failing = "The new version didn't start. Your data is as it was before the update.";
-    const noCopy = "Your data couldn't be backed up first, so nothing was changed.";
+    const failing = "The new version didn't start. Your data was put back.";
+    const noCopy = "Your data couldn't be backed up first, so the update wasn't installed.";
     const restart = "Restart this Mac, then press Try again.";
     const room = "To try the update again, make room on this Mac, then restart it.";
     const row = (engine: BackgroundEngine) => {
@@ -312,7 +312,7 @@ describe("what shows of this Mac's background engine", () => {
       })!;
       expect(row).toMatchObject({
         title,
-        line: "The new version didn't start. Your data is as it was before the update.",
+        line: "The new version didn't start. Your data was put back.",
         main: { send: "back", to: "1.4.0", label: "Try again" },
       });
       return row.failed;

@@ -101,7 +101,7 @@ export type GatewayAccount = {
   /** On the engine, on one whose folder has moved or changed until the person confirms it. */
   homeChanged?: true;
   /**
-   * On the engine, on one whose program has only its own free models (`EngineAgent.freeModels`).
+   * On the engine, on one whose program offers only its own models without an account (`EngineAgent.freeModels`).
    * `offered`: nobody chose them yet, and a new bot waits for that. Bots already on it run as they
    * did.
    */
@@ -118,6 +118,11 @@ export type GatewayAccount = {
     /** While the engine skips the routines due on it for that. Absent from one that doesn't say. */
     skips?: true;
   };
+  /**
+   * On the engine, while the last reading of its plan's own limits has one full, also by use outside
+   * Clawtrate: when the last of those resets (#7386).
+   */
+  fullUntil?: number;
   /**
    * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
    * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
@@ -279,6 +284,8 @@ export type CatalogModel = {
   today?: string;
   /** For OpenCode's own pick, the exact model a new bot would start on at this reading. */
   startingModelId?: string;
+  /** OpenCode's reported price on this list. An older engine leaves it out. */
+  price?: "free" | "paid" | "unknown";
   /** On the engine, a line to read before choosing it, shown under its name. */
   note?: string;
   /** On the engine, a bot on it can't use a Google account: not for one held to that (`Bot.google`). */

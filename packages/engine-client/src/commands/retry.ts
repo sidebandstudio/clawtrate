@@ -5,6 +5,7 @@
 // is made from the message's own (`sendAgainId`): the record says which message it is again, also
 // after a restart and on every device, and one pressed twice, wherever, goes once.
 import {
+  SENT_AGAIN,
   sendAgainId,
   sendAgainPrefix,
   unsureSend,
@@ -134,7 +135,8 @@ function sendCopy(
       const payload = {
         taskId: key,
         text: message.text,
-        // The engine takes one copy of it, whichever device sends one and under whatever id.
+        // The engine takes one copy of it, whichever device sends one and under whatever id. It also
+        // keeps whether that one was an instruction: a copy of an answer doesn't say so itself.
         again: message.id,
         ...(app && { app }),
         ...(message.quotes?.length && { quotes: message.quotes }),
@@ -193,6 +195,9 @@ const sendAgain = (viewer: Viewer, key: string, messageId: string, how: How = {}
   }));
 };
 
+/** The engine's answers of a fault of its own, after which what was asked may have been done. */
+const MAY_BE_DONE = /^failed$|It isn't known whether this was done\./;
+
 /** The command a not-run card sends: its type is one of two, so it is typed here whole. */
 type NotRun = Extract<BridgeCommand, { type: "retryNotRun" | "dismissNotRun" }>;
 
@@ -219,8 +224,12 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
         : { messageId, failed: error };
     }
   });
-  if (retried.kept !== undefined) throw new Error(retried.kept.reason);
-  if (retried.failed !== undefined) throw retried.failed;
+  // Either way its copy went, which comes first: why alone reads as if nothing was sent.
+  const refused = retried.kept?.reason;
+  if (refused !== undefined && !MAY_BE_DONE.test(refused))
+    throw new Error(`${SENT_AGAIN} The original couldn't be removed. ${refused}`);
+  if (refused !== undefined || retried.failed !== undefined)
+    throw new Error(`${SENT_AGAIN} Clawtrate couldn't confirm that the original was removed.`);
 }
 
 /** Its card put away on this device: the message stays, with its files and links. */

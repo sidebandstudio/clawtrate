@@ -1,7 +1,32 @@
 // The words of the engine's first-run page, "What your bots run on". `where` is the computer the
 // bots run on as the app says it: "this Mac", "this PC", or the computer's name.
-import type { AgentInstallEnd, EngineAgentKind, InstallStep, SignInAccount } from "@clawtrate/core";
+import {
+  DEFAULT_MODEL,
+  type CatalogModel,
+  type AgentInstallEnd,
+  type EngineAgent,
+  type EngineAgentKind,
+  type InstallStep,
+  type SignInAccount,
+} from "@clawtrate/core";
 import { atStart } from "../format.ts";
+
+/** Whether the engine can start the sign-in of `row`'s agent, in any way. */
+export const startsSignIn = (row: EngineAgent | undefined): boolean =>
+  row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
+
+/**
+ * An agent whose version there runs no bot, too old or not tried yet, or that doesn't start since
+ * an update failed: nothing else of it counts.
+ */
+export const isOff = (row: EngineAgent): boolean =>
+  (row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true) &&
+  row.state !== "not-found" &&
+  row.state !== "looking";
+
+/** The engine shows an install under way: its installer running, or its own step before or after. */
+export const installs = (row: EngineAgent): boolean =>
+  row.installing || row.installStep !== undefined;
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 
@@ -33,7 +58,7 @@ export const AGENT_FACTS: Readonly<
     name: "OpenCode",
     maker: "OpenCode",
     plan: "Your providers in OpenCode",
-    needs: "Free models, no account needed, or your own provider",
+    needs: "Use OpenCode without an account or with your own provider",
     account: "OpenCode sign-in",
   },
   kiro: {
@@ -78,14 +103,27 @@ export const INSTALL_ENDS: Partial<
   busy: () => "Try again in a few minutes.",
 };
 
+/** An older engine sends only the line shown under the model. A new look with no prices
+ * overrides that line, which can still describe the last price the agent gave. */
+export const modelPrice = (model: CatalogModel) =>
+  model.price ?? (/^Free(?:\.|$)/u.test(model.note ?? "") ? "free" : "unknown");
+
+export function openCodePrice(models: readonly CatalogModel[]) {
+  const listed = models.filter((each) => each.provider === "opencode" && each.id !== DEFAULT_MODEL);
+  if (listed.some((each) => modelPrice(each) === "paid")) return "paid";
+  return listed.length > 0 && listed.every((each) => modelPrice(each) === "free")
+    ? "free"
+    : "unknown";
+}
+
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
   lead: "Your bots run on an agent on your computer.",
-  leadFree: "Your bots run on an agent on your computer, with your own plan or free models.",
+  leadOpenCode: "Use your own plan or use OpenCode without an account.",
   /** While none of the programs is on the computer, and until the first one set up is ready. */
-  leadNone: (free: boolean, folded: readonly EngineAgentKind[]) =>
-    free
-      ? `Use your Claude or ChatGPT plan, or choose a free model${folded.includes("opencode") ? " under More agents" : ""}.`
+  leadNone: (openCode: boolean, folded: readonly EngineAgentKind[]) =>
+    openCode
+      ? `Use your Claude or ChatGPT plan, or choose OpenCode${folded.includes("opencode") ? " under More agents" : ""}.`
       : "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   part: "What your bots run on",
   /** The row the agents that aren't on the computer fold under. */
@@ -228,13 +266,17 @@ export const FIRST_RUN_WORDS = {
   /** The program has no key store on the computer to keep a sign-in in. */
   noKeyStore: (name: string, where: string) =>
     `${name} can't save its sign-in on ${where} by itself. Other ways has its command.`,
-  // OpenCode with no sign-in: its own free models, once the person says so.
+  // OpenCode without an account: the same consent at any price.
+  priceUnknown: "No account needed. OpenCode doesn't say what these models cost.",
+  priced: "No account needed. Some models cost money.",
+  useOwnModels: "Use OpenCode's models",
+  usesOwnModels: "Uses OpenCode's own models",
   freeNoAccount: "Free models, no account needed.",
   useFreeModels: "Use free models",
   freeModelsLine:
     "The companies behind these models may use your chats to improve them. " +
     "Don't send anything private.",
-  noFreeModels: "Couldn't load the free models.",
+  noFreeModels: "Couldn't load OpenCode's models.",
   usesFreeModels: "Uses OpenCode's free models",
   openThePage: "Open the page",
   waitingForEntry: "Waiting for you to enter the code",

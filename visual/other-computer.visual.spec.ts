@@ -806,7 +806,43 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen).not.toContainText("isn't connected yet");
     });
 
-    test("#6053: a locked SSH key on Windows shows the command and Try again in the window and Settings", async ({
+    test("#7174: a saved computer keeps its SSH name and user when the sign-in is refused", async ({
+      page,
+    }) => {
+      const target = "sam@homelab";
+      const kept = { name: "studio", current: true, revoked: false, removal: null };
+      await open(
+        page,
+        {
+          status: "reconnecting",
+          otherComputer: { name: "studio", host: target, current: true, here: "this Mac" },
+          wait: { ...wait(2_000, 1), gaveUp: { why: "sign-in-failed" } },
+          machine: { kept, list: [{ ...kept, id: "home-studio", target }], run: null },
+        },
+        false,
+      );
+      const screen = page.getByTestId("other-screen");
+      await expect(screen).toContainText("studio refused the sign-in.");
+      await expect(screen).not.toContainText(
+        "Clawtrate has to be running on that computer already.",
+      );
+      await expect(screen.locator(".command code")).toBeHidden();
+      await screen.getByRole("button", { name: "Check name and user" }).click();
+      await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue(target);
+      await page.keyboard.press("Escape");
+      const settings = await computer(page);
+      await settings.locator('[data-machine="ssh"] .mh-open').click();
+      const card = settings.getByTestId("other-waiting");
+      await expect(card).toContainText("studio refused the sign-in.");
+      await expect(card).not.toContainText("Clawtrate has to be running on that computer already.");
+      await expect(card.locator(".command code")).toBeHidden();
+      await card.getByText("Other ways").click();
+      await expect(card.locator(".command code")).toHaveText(`ssh ${target}`);
+      await card.getByRole("button", { name: "Connect with a code" }).click();
+      await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+    });
+
+    test("#6053 #7501: a locked SSH key on Windows offers a code and Check again in the window and Settings, its command behind Other ways", async ({
       page,
     }) => {
       await open(
@@ -823,27 +859,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         false,
       );
       const steps = async (card: ReturnType<Page["getByTestId"]>) => {
-        await expect(card).toContainText("Your SSH key for studio needs its passphrase.");
-        await expect(card).toContainText("Then run ssh-add in a normal PowerShell window");
-        await expect(card.locator(".command code")).toHaveText(
-          "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+        await expect(card).toContainText("Your SSH key for studio is locked");
+        await expect(card).not.toContainText(
+          "Clawtrate has to be running on that computer already.",
         );
-        await expect(card.getByRole("button", { name: "Copy command" })).toBeVisible();
-        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(card.locator(".other-actions").getByRole("button")).toHaveText([
+          "Connect with a code",
+          "Check again",
+        ]);
+        await expect(card.locator(".command code")).toBeHidden();
       };
       const screen = page.getByTestId("other-screen");
       await steps(screen);
       await picture(page, `other-computer-passphrase-dark-${size.name}.png`);
-      await screen.getByRole("button", { name: /^About Your SSH key/ }).click();
-      await expect(screen.getByRole("note")).toContainText("Windows' SSH agent");
-      await page.keyboard.press("Escape");
+      await screen.getByText("Other ways").click();
+      await expect(screen.locator(".command code")).toHaveText(
+        "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+      );
       const settings = await computer(page);
       await settings.locator('[data-machine="ssh"] .mh-open').click();
       const card = settings.getByTestId("other-waiting");
       await steps(card);
       await picture(page, `other-computer-passphrase-page-dark-${size.name}.png`);
-      await card.getByRole("button", { name: "Try again" }).click();
-      await expect(card.getByRole("button", { name: "Copy command" })).toHaveCount(0);
+      await card.getByRole("button", { name: "Check again" }).click();
+      await expect(card.getByText("Other ways")).toHaveCount(0);
     });
 
     test("#5442: over SSH, a computer that shows another key while the app reconnects is a clear stop, and an open chat stays as it was", async ({
@@ -979,7 +1018,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(
         sheet.getByText(
-          "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+          "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
         ),
       ).toBeVisible();
       await picture(page, `other-computer-used-dark-${size.name}.png`);

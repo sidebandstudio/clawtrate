@@ -74,6 +74,8 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machineAdd":
         return machines.add(command.name, command.by, command.trust) as Answer;
       case "machineConnectAgain":
+        if (command.newKey && !command.cancel)
+          return (await machines.makeKey(command.homeId, command.by)) as Answer;
         return (
           command.cancel
             ? machines.cancelConnectAgain(command.homeId)

@@ -29,6 +29,7 @@ it("#7312: says the engine's minutes, in place of how long nothing came", () => 
 });
 
 it("#7312: says none while the run stops or isn't seen live", () => {
+  expect(beside({ limitIn: 4 }, run({ state: "waiting" }))).toBeUndefined();
   const stopping = run({ state: "stopping", stopRequestedAt: START });
   expect(beside({ limitIn: 4 }, stopping)).toBeUndefined();
   expect(beside({ limitIn: 4, connected: false })).toBeUndefined();

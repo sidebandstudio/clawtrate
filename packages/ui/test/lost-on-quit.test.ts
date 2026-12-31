@@ -4,7 +4,12 @@
 import { initialState, quoteOf, type ClawtrateState } from "@clawtrate/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { lostWords, whereLost } from "../../../apps/desktop/src/main/lost-words.ts";
-import { forgetInstructions } from "../src/bots/Instructions.tsx";
+import {
+  adoptInstructions,
+  forgetInstructions,
+  forgetInstructionsOf,
+  hasUnsaved,
+} from "../src/bots/Instructions.tsx";
 import { saveForm } from "../src/bots/bot-forms.ts";
 import { dropDrafts, keepWords, writeDraft } from "../src/kept-drafts.ts";
 import { keepSend, type KeptSend } from "../src/kept-sends.ts";
@@ -191,6 +196,32 @@ it("#6988: a bot's instructions deleted with it are none a quit loses", () => {
   holdWords("engine:e1|instructions:otto", true);
   expect(at.where()).toBe("They're in Otto's settings.");
   forgetInstructions("e1", "otto");
+  expect(at.told.at(-1)).toEqual([]);
+  at.stop();
+});
+
+it("#7757: quitting warns only about instruction drafts on computers and bots that remain", () => {
+  const typed = JSON.stringify({ "SOUL.md": { text: "Dig", base: { name: "SOUL.md", text: "" } } });
+  // Binding a saved draft to its bot while storage is full leaves the change in this window.
+  for (const [engine, id] of [
+    ["e1", "otto"],
+    ["e1", "pip"],
+    ["e2", "ada"],
+  ] as const) {
+    kept.set(`clawtrate.instructions-draft.${engine}\n${id}`, typed);
+    adoptInstructions(engine, [{ id, createdAt: 1 }]);
+    expect(hasUnsaved(engine, id, "SOUL.md", 1)).toBe(true);
+  }
+  const at = follow();
+  const other = "engine:e2|instructions:ada";
+  expect(at.told.at(-1)).toContain("engine:e1|instructions:pip");
+  forgetInstructionsOf("e1", (bot) => bot === "otto");
+  expect(at.told.at(-1)).toEqual(["engine:e1|instructions:otto", other]);
+  forgetInstructionsOf("e1");
+  expect(at.told.at(-1)).toEqual([other]);
+  expect(hasUnsaved("e1", "otto", "SOUL.md", 1)).toBe(false);
+  expect(hasUnsaved("e2", "ada", "SOUL.md", 1)).toBe(true);
+  forgetInstructionsOf("e2");
   expect(at.told.at(-1)).toEqual([]);
   at.stop();
 });

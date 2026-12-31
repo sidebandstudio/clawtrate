@@ -34,7 +34,7 @@ import {
   type ComputerStore,
   type OtherComputerRuntime,
 } from "../src/host/other-computer.ts";
-import { followEngine, MAX_REQUESTS_KEPT, startNotifications } from "../src/main/notifications.ts";
+import { followEngine, startNotifications } from "../src/main/notifications.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { heldWaits } from "./machines/engine-box.ts";
 
@@ -1482,7 +1482,7 @@ describe("#2112: With Tailscale on this computer", () => {
   });
 });
 
-it("#3875 review: across 100 pairings again, questions answered meanwhile keep no more than MAX_REQUESTS_KEPT open", async () => {
+it("#3875 review: across 100 pairings, forgetting a computer closes its question exactly once", async () => {
   const count = 100;
   const local = await thisMac();
   const remote = await otherComputer(
@@ -1571,6 +1571,7 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
     oldIds.add(homeId);
     await runtime.forget(homeId);
     expect(runtime.homeClients().has(homeId)).toBe(false);
+    expect(handles[i]!.closes).toBe(1);
     const question = await until(
       remote.owner.store,
       (state) => state.transcripts[key]?.questions[0],
@@ -1591,9 +1592,8 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
       ),
     );
   }
-  // Each was answered while its computer was forgotten, so nothing here could match it. Past the
-  // limit the oldest were closed, and a stop closes what is kept: never more than the limit open.
-  expect(handles.filter((entry) => entry.closes === 1)).toHaveLength(count - MAX_REQUESTS_KEPT);
+  // Neither an answer while the computer is gone nor a new pairing closes a banner again.
+  expect(handles.every((entry) => entry.closes === 1)).toBe(true);
   notifications.stop();
   expect(handles.every((entry) => entry.closes === 1)).toBe(true);
   expect(statuses).toHaveLength(count);

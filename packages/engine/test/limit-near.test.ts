@@ -91,7 +91,6 @@ it("#7312: a wait for the person in the middle takes the minutes away, and they 
   const request = () => e.record.snapshot(e.taskId).requests[0];
   e.go();
   await vi.waitFor(() => expect(request()?.status).toBe("open"));
-  e.clock.advance(TURN_LIMIT_CHECK_MS);
   expect((await told(peer, e.taskId)).at(-1)).toBeUndefined();
   e.clock.advance(30 * MINUTE);
   expect((await told(peer, e.taskId)).filter((minutes) => minutes !== undefined)).toEqual([]);
@@ -99,7 +98,6 @@ it("#7312: a wait for the person in the middle takes the minutes away, and they 
   const answer = { text: "The first." };
   e.command("request.answer", { turnId: e.turn()!.id, requestId: request()!.id, answer });
   await e.paused(2);
-  e.clock.advance(TURN_LIMIT_CHECK_MS);
   expect((await told(peer, e.taskId)).at(-1)).toBe(4);
   // The run is stopped when they are over, and the row says no more.
   e.clock.advance(4 * MINUTE);
@@ -129,5 +127,16 @@ it("#7312: an app that doesn't ask for the minutes is sent none", async () => {
     const said = await told(other, e.taskId);
     expect(said.length).toBeGreaterThan(0);
     expect(said.filter((minutes) => minutes !== undefined)).toEqual([]);
+  }
+});
+
+it("#7312: changing the minute preference updates a shell already being followed", async () => {
+  const e = await working([HOLD], 10);
+  const peer = await app(e.port, false);
+  e.clock.advance(6 * MINUTE);
+  await told(peer, e.taskId);
+  for (const limitIn of [true, false]) {
+    await peer.call("connection.understands", { limitIn });
+    expect(await told(peer, e.taskId)).toEqual([limitIn ? 4 : undefined]);
   }
 });

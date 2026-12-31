@@ -1,7 +1,9 @@
 // The plain name a bot's Knowledge page gives a file or steps (#3857): a name with nothing plain
-// before its extension takes the fallback's and keeps its own extension.
+// before its extension takes the fallback's and keeps its own extension. And how long a note it
+// takes to remember (#8463).
 import { describe, expect, it } from "vitest";
-import { plainName } from "../src/bots/BotKnowledge.tsx";
+import { TOO_LONG_TO_REMEMBER } from "../src/bots/knowledge-words.ts";
+import { blank, giveProblem, plainName } from "../src/bots/knowledge.ts";
 
 describe("plainName", () => {
   it("#3857: a name with no Latin letters keeps its own extension", () => {
@@ -32,4 +34,10 @@ describe("plainName", () => {
     expect(plainName("before-a-trip", "steps")).toBe("before-a-trip");
     expect(plainName("trip.txt", "notes.txt")).toBe("trip.txt");
   });
+});
+
+it("#8463: a note's length counts its first line's indent and no blank lines around it", () => {
+  const problem = (text: string) => giveProblem({ ...blank, use: "memory", text });
+  expect(problem(`\n  \n  ${"x".repeat(1998)}\n\n`)).toBeNull();
+  expect(problem(`  ${"x".repeat(1999)}`)).toBe(TOO_LONG_TO_REMEMBER);
 });

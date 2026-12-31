@@ -136,6 +136,44 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, `asks-not-yet-settings-${theme}-${size.name}.png`);
       });
 
+      test("#6247: Duplicate checks whether the bot can ask on its own computer", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onWindows(page);
+        const there = (limited: boolean) =>
+          page.evaluate((limited) => {
+            (window as unknown as Host).clawtrateFixture.setState((state) => ({
+              ...state,
+              botsElsewhere: true,
+              bots: state.bots.map((each) =>
+                each.id === "otto"
+                  ? { ...each, worksOn: "air", createdAt: 1, botSequence: 1 }
+                  : each,
+              ),
+              workMachines: [
+                {
+                  id: "air",
+                  name: "Air",
+                  connected: true,
+                  lastSeenAt: 0,
+                  canDuplicate: true,
+                  ...(limited && { asksNotYet: { agents: ["opencode"], limited: true as const } }),
+                },
+              ],
+            }));
+          }, limited);
+        await there(false);
+        await page.getByRole("button", { name: "Duplicate…" }).click();
+        const dialog = page.getByTestId("duplicate-bot");
+        await expect(dialog.getByTestId("copy-send")).toBeEnabled();
+        await there(true);
+        await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+        await expect(dialog.getByTestId("copy-not-yet")).toHaveText(
+          fullNotAllowedLine("OpenCode", "Otto"),
+        );
+      });
+
       test("Duplicate of a bot that asks says why it can't be made, and isn't offered", async ({
         page,
       }) => {

@@ -1,0 +1,11 @@
+- dialog "Duplicate Pip":
+  - banner:
+    - heading "Duplicate Pip" [level=2]
+    - button "Close"
+  - text: Name of the copy
+  - textbox "Name of the copy": Pip copy
+  - paragraph: The copy will also work on Air.
+  - contentinfo:
+    - button "Cancel"
+    - button "Duplicate"
+  - status

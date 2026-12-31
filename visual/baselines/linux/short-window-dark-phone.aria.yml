@@ -86,11 +86,11 @@
     - 'region "Otto asks: Which old backups should I keep?"':
       - heading "Which old backups should I keep?" [level=2]
       - button "Dismiss Otto's question"
-      - radiogroup "Which old backups should I keep?":
+      - group "Which old backups should I keep?":
         - listitem:
-          - radio "The last two weeks"
+          - button "The last two weeks"
         - listitem:
-          - radio "Only the monthly ones"
+          - button "Only the monthly ones"
       - textbox "Type your own answer"
       - button "Send this answer" [disabled]
     - group "Otto, waiting for you.": Waiting for you

@@ -249,6 +249,27 @@ async function inUse(page: Page, name: string) {
   }, name);
 }
 
+/** The computer in use, where the bots live, is away: it restarts on its update, or didn't in time. */
+async function away(page: Page, how: "restarting" | "late") {
+  await page.evaluate((how) => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const engineUpdate =
+      how === "restarting"
+        ? ({ phase: "restarting" } as const)
+        : ({ phase: "failed", reason: "not-running", asked: true } as const);
+    fixture.setState((state) => ({
+      ...state,
+      engineUpdate,
+      botHomes: state.botHomes!.map((home) =>
+        home.current
+          ? { ...home, connected: false, engineUpdate, bots: state.bots }
+          : { ...home, bots: [], tasksByBot: {} },
+      ),
+      connection: { ...state.connection, status: "reconnecting" as const, retryAt: null },
+    }));
+  }, how);
+}
+
 /** Settings › Computers once the window has gone to the computer now in use: opened again if closed. */
 async function computersAgain(page: Page) {
   const heading = settingsPage(page).getByRole("heading", { name: "Computers" });
@@ -754,6 +775,43 @@ async function switchEach(settings: Locator, names: string[]) {
   }
 }
 
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`a computer that restarts on its update, dark, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6441: the list of bots, its foot and Settings all say that it restarts, with no Retry until that took too long", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["mini"]);
+      await inUse(page, "mini");
+      const settings = await computersAgain(page);
+      await away(page, "restarting");
+      const retry = page.getByRole("button", { name: /Retry/ }).filter({ visible: true });
+      await expect(row(settings, "mini")).toContainText("Restarting…");
+      await expect(retry).toHaveCount(0);
+      await expect(settings.getByText(/offline|Reconnecting/i)).toHaveCount(0);
+      await picture(page, `computer-restarting-settings-dark-${size.name}.png`);
+      await toBots(page);
+      await showList(page);
+      const line = page.locator(".rail-offline");
+      const juniper = page
+        .getByTestId("bot")
+        .filter({ hasText: "Juniper" })
+        .locator(".bot-machine");
+      await expect(line).toHaveText("Restarting Clawtrate on mini…");
+      await expect(juniper).toHaveText("mini · Restarting…");
+      await expect(page.locator(".gateway-pill:visible")).toContainText("Restarting…");
+      await expect(retry).toHaveCount(0);
+      await expect(page.locator(".rail").getByText(/offline|Reconnecting/i)).toHaveCount(0);
+      await picture(page, `computer-restarting-list-dark-${size.name}.png`);
+      await away(page, "late");
+      await expect(line).toHaveText(/^mini offline/);
+      await expect(line.getByRole("button", { name: "Retry mini" })).toBeVisible();
+      await expect(juniper).toHaveText("mini · Offline");
+    });
+  });
+}
+
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     const name = (scene: string) => `several-computers-${scene}-${theme}-${size.name}.png`;
@@ -1020,7 +1078,7 @@ for (const theme of ["dark", "light"] as const) {
           await row(settings, each).locator(".mh-open").click();
           await settings.getByRole("button", { name: button }).click();
           const sheet = page.getByTestId("machine-remove");
-          await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+          await sheet.getByRole("button", { name: "Delete and remove", exact: true }).click();
           await expect(sheet).toHaveCount(0);
         }
         const drafts = await page.evaluate(() =>
@@ -1101,11 +1159,10 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("passphrase-list"));
         await row(settings, "mini").locator(".mh-open").click();
         const card = settings.getByTestId("machine-away");
-        await expect(card).toContainText("Your SSH key for mini needs its passphrase.");
-        await expect(card).toContainText("Then run ssh-add in a normal PowerShell window");
-        await expect(card.getByRole("button", { name: "Copy command" })).toBeVisible();
+        await expect(card).toContainText("Your SSH key for mini is locked");
+        await expect(card.locator(".command code")).toBeHidden();
         await picture(page, name("passphrase-away"));
-        await card.getByRole("button", { name: "Try again" }).click();
+        await card.getByRole("button", { name: "Check again" }).click();
         expect(await calls(page)).toEqual([{ type: "retryBotHome", homeId: "home-mini" }]);
       });
 

@@ -1609,6 +1609,23 @@ describe("the local network through the control socket", () => {
     expect(asked).toEqual(["status", "key-renew", "key-renew"]);
   });
 
+  it("#7445: only the installation named in an SSH request can renew its key", async () => {
+    const { personHome, home } = homes();
+    const first = await serveHere(personHome, home);
+    const key = join(home, LAN_FOLDER, LAN_KEY_FILE);
+    await first.engine.close();
+    rmSync(key);
+    const { engine } = await serveHere(personHome, home);
+    const renew = (id: string) => pairIn(personHome, ["--home", home, "--renew-for", id]);
+    await expect(renew("0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f")).rejects.toThrow();
+    expect(existsSync(key)).toBe(false);
+    expect(await renew(engine.engineId)).toBe("");
+    expect(existsSync(key)).toBe(true);
+    const pin = keyOf(home);
+    expect(await renew(engine.engineId)).toBe("");
+    expect(keyOf(home)).toBe(pin);
+  });
+
   it("#4551: with the engine's key gone, pair makes no code, says how to make a new key, and only then makes both", async () => {
     const { personHome, home } = homes();
     const key = join(home, LAN_FOLDER, LAN_KEY_FILE);
