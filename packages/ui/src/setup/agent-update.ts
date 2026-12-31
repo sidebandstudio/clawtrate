@@ -1,7 +1,7 @@
 import type { Bot, ClawtrateState, ConnectionState, EngineAgent, Run } from "@clawtrate/core";
 import { runsComputer } from "../access.ts";
 import { workingBots } from "../engine-update.ts";
-import { AGENT_FACTS, FIRST_RUN_WORDS as W } from "./first-run-words.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS as W, type UPDATE_WITH_GET } from "./first-run-words.ts";
 
 export const mayUpdateAgent = (connection: ConnectionState) =>
   connection.canManage && runsComputer(connection);
@@ -22,16 +22,16 @@ export function updateForRun(
   return run.error?.kind === "other" && last?.id === run.id && blocksBot(row, bot);
 }
 
-export function updateByHand(row: EngineAgent) {
-  if (row.homebrewAhead) return { line: W.homebrewAhead, check: false };
+export function updateByHand(row: EngineAgent, words: typeof UPDATE_WITH_GET = W) {
+  if (row.homebrewAhead) return { line: words.homebrewAhead, check: false };
   const version = row.updateTo ?? row.updateFrom;
   if (version !== undefined)
     return {
-      line: W.updateYourself(AGENT_FACTS[row.agent].name, version, row.updateTo === undefined),
+      line: words.updateYourself(AGENT_FACTS[row.agent].name, version, row.updateTo === undefined),
       check: true,
     };
   if (row.updateCommand !== undefined)
-    return { line: W.updateByHand, command: row.updateCommand, check: true };
+    return { line: words.updateByHand, command: row.updateCommand, check: true };
   return null;
 }
 
@@ -54,6 +54,7 @@ export function agentUpdate(
   row: EngineAgent | undefined,
   work: Work,
   press: "pending" | "failed" | null,
+  words: typeof UPDATE_WITH_GET = W,
 ) {
   const waits = row?.updateWaits ? updateWaits(row, work) : undefined;
   const running = waits !== undefined || row?.updating === true || press === "pending";
@@ -66,6 +67,6 @@ export function agentUpdate(
     failure:
       name && failed ? (row.updateBroke ? W.brokeUpdating(name) : W.didntUpdate(name)) : null,
     label: !running && row?.canUpdate ? (failed ? W.tryAgain : W.update) : null,
-    byHand: row && !running && (failed || !row.canUpdate) ? updateByHand(row) : null,
+    byHand: row && !running && (failed || !row.canUpdate) ? updateByHand(row, words) : null,
   };
 }

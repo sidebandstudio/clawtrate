@@ -1439,7 +1439,7 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(noteRow(drawn)).toBeDefined();
   });
 
-  it("F-320 F-449: replaces failed lists and previews on retry and shows why a file it can't show has no share actions", async () => {
+  it("F-320 F-449: replaces failed lists and previews on retry, and a PDF, read whole, opens and is shared", async () => {
     const pdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x01, 0x02, 0x80]);
     const { chat, drawn } = await setup({}, { files: { [NOTE]: content, "lease.pdf": pdf } });
     // The engine refuses the reads this phone sends while this is set.
@@ -1469,11 +1469,10 @@ describe("a task's files on iPhone, on the engine", () => {
     const preview = textOf(one(drawn, "task-file-preview"));
     expect(preview).toContain("lease.pdf");
     expect(preview).toContain(`${pdf.length} B`);
-    // Why it isn't shown, and no Share or Save for what can't be given whole.
     expect(preview).toContain("PDF");
-    expect(preview).toContain("lease.pdf isn't text or a picture, so it can't be shown here.");
-    expect(buttons(drawn, "Share")).toHaveLength(0);
-    expect(buttons(drawn, "Save to Files")).toHaveLength(0);
+    expect(preview).not.toContain("can't be shown here");
+    for (const action of ["Preview", "Share", "Save to Files"])
+      expect(buttons(drawn, action)).toHaveLength(1);
   });
 
   it("F-319 F-450: sends the original bytes to both share actions, deletes the file after the sheet ends, and keeps the same chat mounted", async () => {

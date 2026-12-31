@@ -73,6 +73,7 @@
       - paragraph: Otto was allowed to work without asking you, from its next run.
     - region "Otto's settings":
       - status: You turned off Ask before changes for Otto. It starts with Otto's next run.
+      - button "Open Ask before changes for Otto": Open Ask before changes
     - status
   - button "Attach files"
   - textbox "Message Otto"

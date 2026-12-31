@@ -1,4 +1,3 @@
 - dialog "Clawtrate update":
   - group "Clawtrate update":
-    - status: Couldn't update Clawtrate on Devbox. Devbox can't update Clawtrate from the app.
-    - group: Other ways
+    - status: Couldn't update Clawtrate on Devbox. Clawtrate on Devbox can't start its updater. Update it the way it was installed.

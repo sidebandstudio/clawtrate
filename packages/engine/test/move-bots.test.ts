@@ -1849,7 +1849,7 @@ describe("moving this computer's bots to the engine it joined", () => {
       ok: false,
       reason:
         "This Mac can't be reached. Finish moving Wren when it's back. If it's gone for good, " +
-        "remove it in Settings › Computers, then choose a subscription for Wren.",
+        "remove it, then choose a subscription for Wren.",
     };
     const chosen = { botId, subscription: "codex" };
     for (const [kind, payload] of [
@@ -2018,7 +2018,7 @@ describe("moving this computer's bots to the engine it joined", () => {
       ok: false,
       reason:
         "Two computers have connected as This Mac, so Wren can't finish moving. To go on with " +
-        "what has arrived, remove This Mac in Settings › Computers, then choose a subscription " +
+        "what has arrived, remove This Mac, then choose a subscription " +
         "for Wren. The rest stays on the computer Wren came from.",
     });
     return landing!.id;

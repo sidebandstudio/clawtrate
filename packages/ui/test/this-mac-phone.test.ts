@@ -536,8 +536,7 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
         "Tailscale isn't installed on this PC. Install it and sign in, then press Try again.",
       "not-signed-in": "Tailscale on this PC isn't signed in. Sign in, then press Try again.",
       "not-running": "Tailscale isn't running on this PC. Open it, then press Try again.",
-      "no-https":
-        "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
+      "no-https": "HTTPS certificates are off for your Tailscale network.",
       version: "Tailscale on this PC is too old. Update it, then press Try again.",
       "not-supported": "Clawtrate can't use Tailscale on this PC.",
       "no-port":
