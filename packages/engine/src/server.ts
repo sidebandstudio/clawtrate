@@ -5455,7 +5455,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (connection.scopes === undefined && connection.waiting === undefined) socket.terminate();
     });
     socket.on("message", (data, isBinary) => {
-      connection.answered = true;
+      heard(connection);
       if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
         return refuse(connection, "malformed");
       }
@@ -5467,7 +5467,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }
       receive(connection, frame);
     });
-    socket.on("close", () => {
+    socket.on("close", (code) => {
       cancelDeadline();
       connection.pending.clear();
       connection.refreshes.clear();
@@ -5487,15 +5487,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
       }
       if (deviceId === undefined || deviceConnected(deviceId)) return;
+      const missed = unheard.get(deviceId) ?? [];
+      unheard.delete(deviceId);
       try {
         devices.flush(deviceId);
         screens?.disconnected(deviceId);
+        // Cut, or gone without a close frame. One that closed properly was still there.
+        if (code === 1006 && closing === undefined)
+          for (const { event, again } of missed) if (!answeredSince(event)) again();
       } catch {
         // The record was closed first: what it last wrote stands.
       }
     });
     socket.on("pong", (value) => {
-      connection.answered = true;
+      heard(connection);
       try {
         connection.work?.answered(String(value));
       } catch {
@@ -5658,6 +5663,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   tools?.listening(`http://${local}${MCP_PATH}`);
 
   /**
+   * By device, what it was taken to be showing since its sockets last sent anything. One that lost
+   * its network looks connected until the ping cuts it, and then this is done over without it.
+   */
+  const unheard = new Map<string, { event: StoredEvent; again: () => void }[]>();
+  const unlessHeard = (deviceId: string, event: StoredEvent, again: () => void): void => {
+    unheard.set(deviceId, [...(unheard.get(deviceId) ?? []), { event, again }]);
+  };
+  const heard = (connection: Connection): void => {
+    connection.answered = true;
+    if (connection.deviceId !== undefined) unheard.delete(connection.deviceId);
+  };
+  const answeredSince = ({ kind, payload }: StoredEvent): boolean =>
+    kind === "request.changed" &&
+    record.view((state) => state.request(String(payload.turnId), String(payload.requestId)))
+      ?.status !== "open";
+
+  /**
    * A socket holding a task out of sight (`task.unseen`) doesn't count as reading it.
    * With a team only the sockets of the person whose chat it is count.
    */
@@ -5686,7 +5708,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         connection.tasks.has(taskId) &&
         !connection.unseen.has(taskId) &&
         (whose === undefined || isTheirs(viewerOf(connection), whose.person));
-      if ([...connections].some(reads)) return;
+      const readers = [...connections].filter(reads);
+      if (readers.length > 0) {
+        const [{ deviceId } = {}] = readers;
+        if (deviceId !== undefined && readers.every((each) => each.deviceId === deviceId))
+          unlessHeard(deviceId, event, () => markUnread(event));
+        return;
+      }
       record.commit({
         id: `${REPORT_ID_PREFIX}unread:${event.eventId}`,
         kind: "task.mark",
@@ -5706,11 +5734,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * again.
    */
   const notify = (event: StoredEvent): void => {
-    const { taskId, payload } = event;
+    const { payload } = event;
     const raised = event.kind === "request.changed" && payload.status === "open";
-    if (notifier === undefined || taskId === null || !(raised || event.kind === "turn.ended")) {
-      return;
-    }
+    if (event.taskId === null || !(raised || event.kind === "turn.ended")) return;
     const turnId = typeof payload.turnId === "string" ? payload.turnId : "";
     if (raised) {
       const requestId = String(payload.requestId);
@@ -5718,13 +5744,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (asked.has(requestId)) return;
       notified.set(turnId, asked.add(requestId));
     } else notified.delete(turnId);
+    tell(event, event.taskId);
+  };
+
+  /** `late` is the one device to tell, once its socket was cut: not of an answer read meanwhile. */
+  const tell = (event: StoredEvent, taskId: string, late?: string): void => {
+    if (notifier === undefined) return;
+    const { payload } = event;
     try {
-      const targets = alertTargets().filter(({ id }) => !deviceConnected(id));
+      const targets = alertTargets().filter(({ id }) => {
+        if (late !== undefined && id !== late) return false;
+        if (!deviceConnected(id)) return true;
+        unlessHeard(id, event, () => tell(event, taskId, id));
+        return false;
+      });
       if (targets.length === 0) return;
       const moment = record.view((state) => {
         const kind = pushKindOf(event, state);
-        const botId = state.task(taskId)?.botId;
+        const task = state.task(taskId);
+        const botId = task?.botId;
         if (kind === undefined || botId === undefined || state.bot(botId) === undefined) {
+          return undefined;
+        }
+        if (late !== undefined && !task?.unread && (kind === "finished" || kind === "routine")) {
           return undefined;
         }
         const brief = targets.some(({ key }) => key !== null)
@@ -5733,7 +5775,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const approval = kind === "approval" ? answerableApproval(event, state) : undefined;
         const request =
           kind === "approval" || kind === "question"
-            ? state.request(turnId, String(payload.requestId))
+            ? state.request(String(payload.turnId), String(payload.requestId))
             : undefined;
         return { kind, botId, approval, request, ...(brief !== undefined && { brief }) };
       });

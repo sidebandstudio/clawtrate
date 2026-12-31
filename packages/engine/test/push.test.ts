@@ -2431,6 +2431,94 @@ describe("notifications to a closed device", () => {
     expect(sender.bodies).toHaveLength(1);
   });
 
+  describe("a phone whose network went while its socket still looked open", () => {
+    /** Ends the interval it went quiet in, then the one it doesn't answer: its socket is cut. */
+    const cutOff = async (me: Peer, clock: ReturnType<typeof manualClock>, id: string) => {
+      for (let pings = 0; pings < 2; pings += 1) {
+        const pinged = new Promise((resolve) => me.socket.once("ping", resolve));
+        clock.advance(PING_INTERVAL_MS);
+        await pinged;
+        await ask(me, "read", "devices.list");
+      }
+      const { value } = (await ask(me, "read", "devices.list")) as {
+        value: { id: string; connected: boolean }[];
+      };
+      expect(value.find((each) => each.id === id)?.connected).toBe(false);
+    };
+    const setUp = async (steps: ScriptStep[][]) => {
+      const sender = await standInSender();
+      const { engine, me, clock } = await engineWith([steps], { pushUrl: sender.url });
+      const { taskId } = await botAndTask(me);
+      const device = await pairDevice(engine.port, me);
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS });
+      const kinds = () => parsed(sender).map((body) => body.kind);
+      return { sender, me, clock, taskId, device, kinds };
+    };
+
+    it("#8894: is told of a question asked meanwhile once its socket is cut, and once only", async () => {
+      const { sender, me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      device.peer.socket.pause();
+      await message(me, taskId, "request.changed");
+      await settle();
+      expect(kinds()).toEqual([]);
+      await cutOff(me, clock, device.id);
+      await sender.received(1);
+      await settle();
+      expect(kinds()).toEqual(["question"]);
+    });
+
+    it("#8894: isn't told of a question answered before its socket is cut", async () => {
+      const { me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      device.peer.socket.pause();
+      const { turnId, requestId } = (await message(me, taskId, "request.changed")).payload;
+      const answer = { text: "Blue" };
+      await command(me, "request.answer", { turnId, requestId, answer });
+      await eventOf(me, taskId, "turn.ended");
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+
+    it("#8894: isn't told of a question it was still there for", async () => {
+      const { me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      await message(me, taskId, "request.changed");
+      await ask(device.peer, "read", "devices.list");
+      device.peer.socket.pause();
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+
+    it("#8894: is told of a reply in the chat it had open, which is unread then", async () => {
+      const { sender, me, clock, taskId, device, kinds } = await setUp([say("One")]);
+      device.peer.send({ t: "follow", stream: "task", taskId });
+      await until(device.peer, (frame) => frame.t === "task.snapshot");
+      me.send({ t: "unfollow", stream: "task", taskId });
+      device.peer.socket.pause();
+      await command(me, "message.send", { taskId, text: "Hi" });
+      await settle();
+      expect(kinds()).toEqual([]);
+      await cutOff(me, clock, device.id);
+      await sender.received(1);
+      expect(kinds()).toEqual(["finished"]);
+      me.send({ t: "follow", stream: "task", taskId });
+      const { task } = await until(me, (frame) => frame.t === "task.snapshot");
+      expect(task).toMatchObject({ unread: true });
+    });
+
+    it("#8894: isn't told of a reply read on another device before its socket is cut", async () => {
+      const { me, clock, taskId, device, kinds } = await setUp([say("One")]);
+      me.send({ t: "unfollow", stream: "task", taskId });
+      device.peer.socket.pause();
+      await command(me, "message.send", { taskId, text: "Hi" });
+      await settle();
+      await command(me, "task.mark", { taskId, unread: false });
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+  });
+
   it("#5276: an answer in the chat somebody is at isn't sent to their phone, until they leave or the app says nothing more; a failure, a question and another chat's answer are", async () => {
     const sender = await standInSender();
     const { engine, me, clock } = await engineWith(
