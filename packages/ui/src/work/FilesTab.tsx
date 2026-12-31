@@ -36,8 +36,10 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import { hostReadsSave } from "../BotFiles.tsx";
+import { Menu } from "../Menu.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
@@ -1464,11 +1466,7 @@ function FolderLevel({
     setSortState(next);
     writePreference(`workspaceSort.${botId}`, next);
   };
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-  }, [menu]);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
@@ -1489,7 +1487,7 @@ function FolderLevel({
           className="icon-button"
           data-variant="quiet"
           aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
+          title={`${backLabel} (${shortcutKeys("⌘[")})`}
           onClick={onBack}
         >
           <BackIcon />
@@ -1502,53 +1500,33 @@ function FolderLevel({
             type="button"
             className="sort-button"
             aria-haspopup="menu"
-            aria-expanded={menu}
+            aria-expanded={menu !== null}
             aria-label={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
-            onClick={() => setMenu((open) => !open)}
+            onClick={(event) => setMenu(menu ? null : event.currentTarget)}
           >
             {sort === "name" ? "Name" : "Modified"}
             <SortIcon />
           </button>
           {menu && (
-            <ul
-              className="menu files-sort-menu"
-              role="menu"
-              aria-label="Sort"
-              ref={menuRef}
-              onKeyDown={(event) => {
-                const items = [
-                  ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-                ];
-                const at = items.indexOf(document.activeElement as HTMLElement);
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
-                  items[
-                    (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length
-                  ]?.focus();
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setMenu(false);
-                }
+            <Menu
+              label="Sort"
+              className="files-sort-menu"
+              trigger={menu}
+              entries={(["name", "modified"] as const).map((each) => ({
+                kind: "radio",
+                label: each === "name" ? "Name" : "Modified, newest first",
+                checked: sort === each,
+                onSelect: () => {
+                  setSort(each);
+                  menu.focus();
+                  setMenu(null);
+                },
+              }))}
+              onClose={(refocus) => {
+                if (refocus) menu.focus();
+                setMenu(null);
               }}
-            >
-              {(["name", "modified"] as const).map((each) => (
-                <li role="none" key={each}>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    role="menuitemradio"
-                    aria-checked={sort === each}
-                    onClick={() => {
-                      setSort(each);
-                      setMenu(false);
-                    }}
-                  >
-                    {each === "name" ? "Name" : "Modified, newest first"}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            />
           )}
         </div>
       </div>

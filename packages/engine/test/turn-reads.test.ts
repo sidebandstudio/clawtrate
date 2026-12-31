@@ -252,7 +252,7 @@ async function engine({
     return { taskId, turnId, ...(await session(taskId)) };
   };
   /** The bot's own folder, for what is written there. */
-  const folder = () => expect(createBot(home, { name: BOT, agent: "codex" }).id).toBe(BOT);
+  const folder = () => expect(createBot(home, { name: BOT, agent: "codex", at: 0 }).id).toBe(BOT);
   /** The files the engine keeps with `text` in them. */
   const files = (text: string) =>
     readdirSync(home, { recursive: true, withFileTypes: true })

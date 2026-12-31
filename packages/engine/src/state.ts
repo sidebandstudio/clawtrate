@@ -53,7 +53,13 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { forgetAgain, keepAgain, keepInstruction, sentAgain } from "./turns/again-kept.ts";
+import {
+  againById,
+  forgetAgain,
+  keepAgain,
+  keepInstruction,
+  sentAgain,
+} from "./turns/again-kept.ts";
 import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
@@ -1018,6 +1024,7 @@ export function stateView(
       );
     },
     sentAgain: (messageId) => sentAgain(db, messageId),
+    againById: (taskId, commandId) => againById(db, taskId, commandId),
     repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),

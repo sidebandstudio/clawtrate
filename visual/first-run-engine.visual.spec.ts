@@ -87,7 +87,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         row("codex", "not-signed-in"),
       ]);
       await expect(claude).toContainText("Sign-in didn't finish.");
-      await expect(claude.getByRole("button")).toHaveText(["Sign in", "Check again"]);
+      await expect(claude.getByRole("button")).toHaveText(["Sign in", "Check again", "Get help"]);
     });
   });
 
@@ -177,7 +177,9 @@ test.describe("The engine's first run at 1440", () => {
     await picture(page, "nothing-yet", "1440");
   });
 
-  test("Set up installs once, and Show command shows the engine's line", async ({ page }) => {
+  test("Set up installs once and keeps the installer's command under Other ways", async ({
+    page,
+  }) => {
     await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
     await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
     await agents(page, [
@@ -187,7 +189,8 @@ test.describe("The engine's first run at 1440", () => {
     const claude = agentRow(page, "claude");
     await expect(claude).toContainText("Installing Claude Code…");
     await expect(claude.getByRole("button", { name: "Cancel" })).toHaveCount(0);
-    await claude.getByRole("button", { name: "Show command" }).click();
+    await expect(claude.locator("code")).toBeHidden();
+    await claude.getByText("Other ways").click();
     await expect(claude.locator("code")).toHaveText(COMMANDS.claude);
     expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
     await picture(page, "installing", "1440");
@@ -199,7 +202,7 @@ test.describe("The engine's first run at 1440", () => {
     const claude = agentRow(page, "claude");
     await expect(claude).toContainText("Checking Claude Code…");
     await expect(claude).not.toContainText("Installing");
-    await expect(claude.getByRole("button", { name: "Show command" })).toHaveCount(0);
+    await expect(claude.getByText("Other ways")).toHaveCount(0);
     await picture(page, "checking", "1440");
     await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
     await expect(claude).toContainText("Ready");
@@ -242,13 +245,13 @@ test.describe("The engine's first run at 1440", () => {
     await expect(claude.getByRole("button", { name: "Check again" })).toBeVisible();
   });
 
-  test("where the engine starts no sign-in, Sign in sends nothing", async ({ page }) => {
+  test("where the engine starts no sign-in, Check again and Get help replace Sign in", async ({
+    page,
+  }) => {
     await firstRun(page, [row("claude", "not-signed-in", { canSignIn: false })], "this PC");
-    await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
     const claude = agentRow(page, "claude");
-    await expect(claude).toContainText(
-      "Sign in inside Claude Code itself, then press Check again.",
-    );
+    await expect(claude).toContainText("Clawtrate can't start Claude Code's sign-in here.");
+    await expect(claude.getByRole("button")).toHaveText(["Check again", "Get help"]);
     expect(await calls(page)).toEqual([]);
   });
 
@@ -271,7 +274,7 @@ test.describe("The engine's first run at 1440", () => {
     ["claude", "Claude account", "Claude Code"],
     ["codex", "ChatGPT account", "Codex"],
   ] as const)
-    test(`a sign-in to ${name} that didn't finish says what Sign in opens, with the program itself under Other ways`, async ({
+    test(`a sign-in to ${name} that didn't finish says what Sign in opens, with help beside it`, async ({
       page,
     }) => {
       const other = agent === "claude" ? "codex" : "claude";
@@ -283,12 +286,9 @@ test.describe("The engine's first run at 1440", () => {
       await expect(shown).toContainText(
         `Try again. Your browser opens a page where you sign in with your ${account}.`,
       );
-      await expect(shown.getByRole("button")).toHaveText(["Sign in", "Check again"]);
-      const inside = shown.getByText(`Sign in inside ${name} itself, then press Check again.`);
-      await expect(inside).toBeHidden();
+      await expect(shown.getByRole("button")).toHaveText(["Sign in", "Check again", "Get help"]);
+      await expect(shown.getByText("Other ways")).toHaveCount(0);
       if (agent === "claude") await picture(page, "sign-in-unfinished", "1440");
-      await shown.getByText("Other ways").click();
-      await expect(inside).toBeVisible();
     });
 
   test("a long install names its step and size, and says it can take a few minutes", async ({
@@ -332,14 +332,14 @@ test.describe("The engine's first run at 1440", () => {
     await expect(codex.getByRole("button", { name: "Set up" })).toBeVisible();
   });
 
-  test("taking longer than usual: Try again only", async ({ page }) => {
+  test("taking longer than usual: Try again and Get help", async ({ page }) => {
     await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
     await answers(page, { installAgent: { result: "failed", reason: "timed-out" } });
     await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
     const codex = agentRow(page, "codex");
     await expect(codex).toContainText("Installing is taking longer than usual.");
     await expect(codex).toContainText("Its installer is still running. It may finish by itself.");
-    await expect(codex.getByRole("button")).toHaveText(["Try again"]);
+    await expect(codex.getByRole("button")).toHaveText(["Try again", "Get help"]);
     await picture(page, "install-slow", "1440");
   });
 });
@@ -350,7 +350,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const otherWays = (page: Page, agent: string) =>
       agentRow(page, agent).locator("details", { hasText: "Other ways" });
 
-    test("Try again is the one button, and the maker's command waits under Other ways", async ({
+    test("Try again stands beside Get help, and the maker's command waits under Other ways", async ({
       page,
     }) => {
       await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
@@ -361,7 +361,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(codex.locator(".fr-step[data-at=now] .fr-line").first()).toHaveText(
         "The download didn't finish.",
       );
-      await expect(codex.getByRole("button")).toHaveText(["Try again"]);
+      await expect(codex.getByRole("button")).toHaveText(["Try again", "Get help"]);
       await expect(codex.locator("code")).toBeHidden();
       await expect(codex.getByRole("link")).toHaveCount(0);
       await picture(page, "install-unfinished", size.name);
@@ -388,7 +388,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const codex = agentRow(page, "codex");
       await codex.getByRole("button", { name: "Set up" }).click();
       await expect(codex).toContainText("Its last install was cut off.");
-      await expect(codex.getByRole("button")).toHaveText(["Try again"]);
+      await expect(codex.getByRole("button")).toHaveText(["Try again", "Get help"]);
       await picture(page, "install-cut-off", size.name);
       await codex.getByRole("button", { name: "Try again" }).click();
       expect(await calls(page)).toEqual([
@@ -404,11 +404,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await codex.getByRole("button", { name: "Set up" }).click();
       await expect(codex).toContainText("Codex is being installed already.");
       await expect(codex).toContainText("Try again in a few minutes.");
-      await expect(codex.getByRole("button")).toHaveText(["Try again"]);
+      await expect(codex.getByRole("button")).toHaveText(["Try again", "Get help"]);
       await picture(page, "install-busy", size.name);
     });
 
-    test("under More agents, OpenCode, Kiro and GitHub Copilot install with Set up, and then show their sign-in command where the engine can't start it", async ({
+    test("under More agents, OpenCode, Kiro and GitHub Copilot install with Set up and keep their sign-in command under Other ways where the engine can't start it", async ({
       page,
     }) => {
       const byHand = { canSignIn: false } as const;
@@ -432,7 +432,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "more-agents-installing", size.name);
       const signIn = { ...byHand, signInCommand: "kiro-cli login" };
       await agents(page, rows(row("kiro", "not-signed-in", signIn)));
-      await expect(kiro!).toContainText("Not signed in yet.");
+      await expect(kiro!).toContainText("Clawtrate can't start Kiro's sign-in here.");
+      await expect(kiro!.locator("code")).toBeHidden();
+      await kiro!.getByText("Other ways").click();
       await expect(kiro!.locator("code")).toHaveText("kiro-cli login");
       expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro" }]);
     });
@@ -507,7 +509,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "opencode-free-models-ready", size.name);
     });
 
-    test("an OpenCode too old for any bot says to update it, with only Check again, and isn't ready", async ({
+    test("an OpenCode too old for any bot says to update it, with Get OpenCode and Check again, and isn't ready", async ({
       page,
     }) => {
       const shown = await firstRun(page, [
@@ -519,8 +521,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }),
       ]);
       const openCode = agentRow(page, "opencode");
-      await expect(openCode).toContainText("Update OpenCode on this Mac to use it.");
-      await expect(openCode.getByRole("button")).toHaveText(["Check again"]);
+      await expect(openCode).toContainText("OpenCode on this Mac needs an update.");
+      await expect(openCode.getByRole("button")).toHaveText(["Get OpenCode", "Check again"]);
       await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
       await picture(page, "opencode-needs-update", size.name);
     });
@@ -680,7 +682,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(kiro).toContainText("How do you sign in to Kiro?");
     });
 
-    test("where GitHub Copilot can't save its sign-in, the row says so, with its command", async ({
+    test("where GitHub Copilot can't save its sign-in, the row offers another attempt and keeps its command under Other ways", async ({
       page,
     }) => {
       const signIn = {
@@ -693,15 +695,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const copilot = agentRow(page, "copilot");
       await copilot.getByRole("button", { name: "Sign in" }).click();
       await expect(copilot).toContainText(
-        "GitHub Copilot can't save its sign-in on Studio by itself. Other ways has its command.",
+        "Clawtrate couldn't find a key store for GitHub Copilot on Studio.",
       );
-      // None was started, so none didn't finish; its command is there without a press.
       await expect(copilot).toContainText("Sign in on Studio");
       await expect(copilot).not.toContainText("didn't finish");
-      await expect(copilot.getByRole("button")).toHaveText(["Check again", "Copy"]);
-      await expect(copilot.locator("code")).toHaveText("copilot login");
-      await expect(copilot.locator("code")).toBeVisible();
+      await expect(copilot.getByRole("button")).toHaveText([
+        "Try again",
+        "Check again",
+        "Get help",
+      ]);
+      await expect(copilot.locator("code")).toBeHidden();
       await picture(page, "copilot-no-key-store", size.name);
+      await otherWays(page, "copilot").locator("summary").click();
+      await expect(copilot.locator("code")).toHaveText("copilot login");
+      await copilot.getByRole("button", { name: "Try again" }).click();
+      await expect(copilot.locator("code")).toBeHidden();
+      expect(await calls(page)).toEqual(Array(2).fill({ type: "signInAgent", agent: "copilot" }));
     });
 
     test("where the engine can't install, Other ways has the maker's command", async ({ page }) => {
@@ -711,12 +720,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         [row("claude", "not-found", { canInstall: false, installCommand: line })],
         "this PC",
       );
-      await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
       const claude = agentRow(page, "claude");
-      await expect(claude).toContainText(
-        "Clawtrate can't install it on this PC yet. Other ways has Anthropic's command.",
-      );
-      await expect(claude.getByRole("button")).toHaveText(["Check again"]);
+      await expect(claude).toContainText("Clawtrate can't install it on this PC.");
+      await expect(claude.getByRole("button")).toHaveText(["Get Claude Code", "Check again"]);
       await expect(claude.locator("code")).toBeHidden();
       await picture(page, "by-hand", size.name);
       await otherWays(page, "claude").locator("summary").click();

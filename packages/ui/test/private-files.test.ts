@@ -138,6 +138,22 @@ describe("#6804: which of a sent message's files were added beside a secret", ()
     expect([...kept]).toEqual([]);
   });
 
+  it("#6185: hides every file of messages sent again together, in a chat that has a private one", () => {
+    const key = chat();
+    markPrivate(key, SEND, [1]);
+    privateSent(key, SEND, "m2");
+    // The private file is in the second message, and goes along with the first.
+    expect(beforeAgain({} as never, key, "t1", "m1", true)).toBeUndefined();
+    const all = FILES.map(({ fileName }) => fileName);
+    expect(privates(key, "m3", sendAgainId("m1", 1))).toEqual(all);
+    expect(privates(key, "m2", SEND)).toEqual(DOOR);
+    expect(privates(key, "m9", sendAgainId("m8", 1))).toEqual([]);
+
+    const none = chat();
+    beforeAgain({} as never, none, "t1", "m1", true);
+    expect(privates(none, "m3", sendAgainId("m1", 1))).toEqual([]);
+  });
+
   it("is over at once for a message that never went, and lasts no longer for being tried again", () => {
     const key = chat();
     markPrivate(key, SEND, [1]);

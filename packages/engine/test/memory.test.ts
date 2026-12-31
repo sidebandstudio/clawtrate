@@ -80,7 +80,12 @@ function setUp() {
   let ids = 0;
   // The first new id is the task's.
   const record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
-  const { id } = createBot(botsRoot, { name: "Planner", job: "Plans the week.", agent: "codex" });
+  const { id } = createBot(botsRoot, {
+    name: "Planner",
+    job: "Plans the week.",
+    agent: "codex",
+    at: 0,
+  });
   const db = new DatabaseSync(path);
   db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
@@ -123,6 +128,21 @@ describe("memory provenance", () => {
     expect(rows.kept("bot/a/MEMORY.md").get("Runs on Fridays.")?.updatedAt).toBe(6000);
     rows.forget("bot/a/");
     expect(rows.kept("bot/a/MEMORY.md").size).toBe(0);
+  });
+
+  it("#8563: a note with a § line of its own in a fenced block stays one, and is no change on each look", () => {
+    const { record } = setUp();
+    const rows = record.memoryRows();
+    const note = "```\nfirst\n§\nsecond\n```\n";
+    rows.seen("bot/a/MEMORY.md", note, 1000);
+    const kept = [...rows.kept("bot/a/MEMORY.md")];
+    expect(kept).toHaveLength(1);
+    let changes = 0;
+    record.onFilesChanged(() => changes++);
+    rows.seen("bot/a/MEMORY.md", note, 1000);
+    rows.seen("bot/a/MEMORY.md", note, 1000);
+    expect(changes).toBe(0);
+    expect([...rows.kept("bot/a/MEMORY.md")]).toEqual(kept);
   });
 
   it("#3546: saves to each scope's file, takes a bot's own edit at its turn's end as that turn's, and loses nothing", () => {
