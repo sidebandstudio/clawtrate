@@ -81,9 +81,7 @@ it("#5661: the words of listing computers name the computer the person uses Claw
 });
 
 it("#5661: a speech key, which only a Mac's app keeps, and an update that waits for an idle Mac say Mac", () => {
-  expect(NO_SPEECH_KEY_WORDS.phone).toBe(
-    "Clawtrate keeps that key only on a Mac. Ask again in Clawtrate there.",
-  );
+  expect(NO_SPEECH_KEY_WORDS.phone).toBe("Clawtrate keeps that key only on a Mac.");
   // Only a Mac's app installs an update by itself.
   expect(APP_SETTINGS_TOOL_WORDS.ready("1.4.0", "Studio", true)).toContain("once that Mac is idle");
   expect(changeAppSetting.description).toContain("installing them while the Mac is idle");
