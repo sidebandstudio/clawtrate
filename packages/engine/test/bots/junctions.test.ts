@@ -780,6 +780,29 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(await retry).toEqual([]);
   });
 
+  it("#8610: another folder put in place while a run waits for an earlier helper gets no links", async () => {
+    const [root, others] = [tempDir("junction-replaced-"), tempDir("junction-other-")];
+    for (const [at, place] of [root, others].entries()) {
+      createBot(place, { id: "one", name: "One", agent: "codex", at });
+      addSkillFile(place, "one", ["skills", "alpha", "SKILL.md"], Buffer.from("# Alpha"));
+    }
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const edit = linkBotSkills(root, "one").catch(() => {});
+    const helper = last();
+    const { signal } = new AbortController();
+    const run = expect(linkBotSkills(root, "one", {}, signal, undefined, 0)).rejects;
+    const refused = run.toThrow("no such bot");
+    const count = programs().length;
+    renameSync(join(root, "one"), join(root, "own"));
+    renameSync(join(others, "one"), join(root, "one"));
+    await answer(helper, ["made 0 alpha", "made 1 alpha", "done"]);
+    await edit;
+    await refused;
+    expect(programs()).toHaveLength(count);
+    expect(existsSync(join(root, "one/.claude"))).toBe(false);
+  });
+
   it("#2112: a one-time routine stays due without repeating a timed-out scan each tick", async () => {
     const botsRoot = tempDir("junction-once-");
     const record = testRecord(recordPath(), { botsRoot });

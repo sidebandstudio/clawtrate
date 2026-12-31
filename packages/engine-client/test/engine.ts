@@ -259,6 +259,7 @@ export async function peer(
     showsServiceWaits?: boolean;
     showsWidgets?: boolean;
     showsWorkspaces?: boolean;
+    showsPartList?: boolean;
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
     holdsQueued?: boolean;
@@ -295,6 +296,7 @@ export async function peer(
     showsWidgets: options.showsWidgets ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.showsWorkspaces && { showsWorkspaces: true }),
+    ...(options.showsPartList && { showsPartList: true }),
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),

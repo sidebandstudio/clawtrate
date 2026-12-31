@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { folderHeld } from "../bots/folder-held.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import type { Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import type {
@@ -119,6 +120,7 @@ export type GrantUse =
   | "ask"
   | "off"
   | "stale"
+  | "held"
   | "unconfirmed"
   | "disconnected"
   | "missing-scope";
@@ -206,6 +208,13 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
       ...(row.stale === 1 && { stale: true as const }),
     });
   }
+  // As `grantUse` answers `held`.
+  for (const account of accounts.values()) {
+    const held = [...new Set(account.grants.map(({ botId }) => botId))].filter(
+      (botId) => folderHeld(db, botId) !== undefined,
+    );
+    if (held.length > 0) account.heldBots = held;
+  }
   return [...accounts.values()];
 }
 
@@ -252,6 +261,8 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
     if (!scopes.includes(required[capability])) return "missing-scope";
     if (!grant) return "off";
     if (grant.current !== 1) return "stale";
+    // Kept, and no use, while the bot's folder can't be told to be its own.
+    if (folderHeld(db, botId) !== undefined) return "held";
     return grant.mode === "allow" ? "allow" : "ask";
   },
   grantSince: (connectionId, botId, capability) => {

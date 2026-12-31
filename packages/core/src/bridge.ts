@@ -159,7 +159,13 @@ import {
   type RemovedApp,
   MAX_APPS,
 } from "./apps.ts";
-import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
+import type {
+  WorkCode,
+  LocalWorkRequest,
+  LocalWorkResult,
+  WorkJoinResult,
+  WorkMachineRemoval,
+} from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
@@ -287,7 +293,7 @@ import {
   type SearchedTo,
   type RoutineSearch,
 } from "./search.ts";
-import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
+import { MAX_MENU_QUERY_CHARS, type MenuAnswer } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   MAX_ROUTINE_NAME_CHARS,
@@ -2601,7 +2607,7 @@ export type BridgeResultByType = {
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
   setShowGatewayBot: void;
-  readComposerMenu: MenuRow[];
+  readComposerMenu: MenuAnswer;
   linkTasks: LinkedThread[];
   attachLibrarySkill: { command: string | null };
   detachLibrarySkill: { detached: boolean };
@@ -3068,11 +3074,14 @@ export type ClawtrateBridge = {
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
-   * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
+   * Paste in Connect to another computer: a work invitation or the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
    * Absent where the host has none.
    */
   pasteSetupLink?(): Promise<string | null>;
+  /** A local confirmation, never a command on the selected computer. */
+  joinWork?(text: string): Promise<WorkJoinResult>;
+  localWork?(request: LocalWorkRequest): Promise<LocalWorkResult>;
   /**
    * Choose folder in Bring your bots over: the system's folder picker, and the folder chosen, or
    * null when it was closed. Absent where the host has none, or isn't on the engine's computer.

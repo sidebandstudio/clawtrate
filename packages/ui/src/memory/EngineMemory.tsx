@@ -34,7 +34,8 @@ import {
   memorySourceParts,
   OPENING_CHAT,
   profileOffLine,
-  readingStops,
+  readingTurns,
+  readsFromHere,
   readsToHere,
   remembersGroup,
   SOURCE_CHAT_GONE,
@@ -706,13 +707,15 @@ export function EngineMemory({
     );
 
   const groups = items && memoryGroups(items, usesProfile);
-  const stops = groups && readingStops(groups);
-  const tooLong = !!stops && stops.size > 0;
-  /** An item's row, under the line where the bot's reading stops when it stops before it. */
+  const turns = groups && readingTurns(groups);
+  const tooLong = !!turns && turns.size > 0;
+  /** An item's row, under the line where the bot's reading stops or starts when it does so there. */
   const rowOf = (item: MemoryEntry) =>
-    stops?.has(item) ? (
+    turns?.has(item) ? (
       <Fragment key={keyOf(item)}>
-        <li className="memory-stop">{readsToHere(name)}</li>
+        <li className="memory-stop">
+          {(turns.get(item) === "stops" ? readsToHere : readsFromHere)(name)}
+        </li>
         {row(item)}
       </Fragment>
     ) : (

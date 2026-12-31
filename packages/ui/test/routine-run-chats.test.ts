@@ -92,6 +92,7 @@ async function drawn(run = failed, held = routine) {
   } as unknown as ClawtrateBridge;
   const opened: unknown[][] = [];
   const focused: unknown[] = [];
+  const helped: unknown[] = [];
   const View = () =>
     createElement(RoutinesView, {
       state: useClawtrateState(),
@@ -106,7 +107,10 @@ async function drawn(run = failed, held = routine) {
     });
   let tree!: Renderer;
   await act(async () => {
-    const view = createElement(HelpProvider, { open: () => {}, children: createElement(View) });
+    const view = createElement(HelpProvider, {
+      open: (subject) => void helped.push(subject),
+      children: createElement(View),
+    });
     tree = create(createElement(BridgeProvider, { bridge, children: view }), {
       createNodeMock: ({ props }: { props: Record<string, unknown> }) => ({
         focus: () => focused.push(props["data-testid"]),
@@ -133,6 +137,7 @@ async function drawn(run = failed, held = routine) {
     sent,
     opened,
     focused,
+    helped,
     buttons,
     rows,
     press,
@@ -246,6 +251,17 @@ describe("a failed run's page after Run now", () => {
       expect(row!.findAll((node) => node.type === "button")).toHaveLength(3);
       expect(textOf(words!)).toBe(next === running ? `Running Garden check${NEW}` : NEW);
     }
+  });
+
+  it("#8864: Get help is about the run that failed, so it can say why, and about its bot alone where none began", async () => {
+    const page = await drawn({ ...failed, turnId: "turn-failed" });
+    await page.press("Get help");
+    expect(page.helped).toEqual([
+      { botId: "sol", routine: "garden", run: { key: "chat-failed", runId: "turn-failed" } },
+    ]);
+    const unsent = await drawn({ ...failed, sessionKey: null });
+    await unsent.press("Get help");
+    expect(unsent.helped).toEqual([{ botId: "sol", routine: "garden" }]);
   });
 
   it("#6498: the keyboard goes from Run now to what is said of the run, once, and on to its chat", async () => {

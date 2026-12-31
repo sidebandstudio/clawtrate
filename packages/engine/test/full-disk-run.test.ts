@@ -6,12 +6,12 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
-  NOT_SAVED_LINE,
   SAVED_AT_ONCE,
   STREAM_WRITE_MS,
   UNSAVED_MAX_BYTES,
   WRITE_AGAIN_MS,
 } from "../src/turns/runner.ts";
+import { NOT_SAVED_LINE } from "../src/turns/commands.ts";
 import { startEngine, type Command } from "../src/index.ts";
 import { testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET } from "./socket.ts";
@@ -537,7 +537,7 @@ it("#8331: the limit interrupts once with a full disk and leaves an ordinary cha
   const slow = Promise.withResolvers<void>();
   engine.program.stop = () => slow.promise;
   const room = fill(engine, (command) => command?.kind === "turn.limit");
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   await settled();
   expect(engine.program.stopped).toEqual([1]);
   room();
@@ -560,7 +560,7 @@ it("#8331: a routine's limit stops its blocked helper with a full disk and recor
   const taskId = String(ran.events.find((event) => event.kind === "message.sent")!.taskId);
   const helper = await juneAsks(engine, taskId);
   const room = fill(engine, (command) => command?.kind === "turn.limit");
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   await settled();
   expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
   expect(lastTurn(engine, helper).status).toBe("running");
@@ -590,7 +590,7 @@ it("#8331: a run that finishes before its interrupt and the next write keeps its
   const slow = Promise.withResolvers<void>();
   engine.program.stop = () => slow.promise;
   const room = fill(engine, (command) => command?.kind === "turn.limit");
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   expect(engine.program.stopped).toEqual([1]);
   await goOn(engine);
   slow.resolve();
@@ -606,7 +606,7 @@ it("#8331: a kill before the limit can be written leaves the interrupted run sto
   send(engine, taskId, "Go");
   await settled();
   fill(engine, reports);
-  engine.clock.advance(65_000);
+  engine.clock.work(65_000);
   await settled();
   expect(engine.program.stopped).toEqual([1]);
   const next = killed(engine);

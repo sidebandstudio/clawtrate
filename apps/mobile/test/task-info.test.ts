@@ -322,7 +322,7 @@ describe("Task details", () => {
       [[card], { ...asking, connection: { ...asking.connection, canApprove: false } }],
     ] as const) {
       const screen = await open([...approvals], now);
-      expect(texts(screen).join()).toContain("Turn on Screen Recording for Clawtrate on the Mac");
+      expect(texts(screen).join()).toContain("Turn on Screen Recording for Clawtrate on Garden");
       expect(buttons(screen)).not.toContain(label);
       vi.useRealTimers();
     }
@@ -499,7 +499,7 @@ describe("Task details", () => {
     await act(async () => late.resolve(true));
     expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
     expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
-    expect(texts(screen)).toContain("Couldn’t change control. Check the Mac and try again.");
+    expect(texts(screen)).toContain("Couldn’t change control. Check Garden and try again.");
   });
 
   it("#3350: losing the Mac capability hands back control and discards the screen", async () => {
@@ -597,7 +597,7 @@ describe("Task details", () => {
     const field = screen.root.find(
       (node) =>
         String(node.type) === "TextInput" &&
-        node.props.accessibilityLabel === "Text to type on the Mac",
+        node.props.accessibilityLabel === "Text to type on Garden",
     );
     await act(async () => field.props.onChangeText("x".repeat(33)));
     expect(button(screen, "Type").props.disabled).toBe(true);
@@ -834,6 +834,44 @@ describe("Task details", () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(buttons(renderer)).toContain("Show more");
     expect(texts(renderer).filter((text) => /\bitems$/.test(text))).toEqual([]);
+  });
+
+  it("#8861: a folder read on with Show more is as long after a file in it is opened and closed", async () => {
+    const at = (n: number) => ({
+      kind: "file",
+      size: 1,
+      updatedAt: 1,
+      name: `${n}.md`,
+      path: `${n}.md`,
+    });
+    const all = Array.from({ length: 450 }, (_, n) => at(n));
+    const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
+    renderer.send.mockImplementation(async (command: BridgeCommand) => {
+      if (command.type !== "listWorkspace") return new Promise(() => {});
+      const nextOffset = Math.min(command.offset + 200, 450);
+      return {
+        path: "",
+        entries: all.slice(command.offset, nextOffset),
+        missing: false,
+        nextOffset,
+        totalEntries: 450,
+        checkedAt: 2,
+      };
+    });
+    const press = async (label: string) => {
+      const target = renderer.root.find(
+        (node) =>
+          String(node.type) === "Pressable" &&
+          String(node.props.accessibilityLabel).startsWith(label),
+      );
+      await act(async () => target.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    };
+    await press("Ada's workspace");
+    await press("Show more");
+    await press("390.md");
+    await press("Back");
+    expect(buttons(renderer).some((label) => label?.startsWith("390.md"))).toBe(true);
   });
 
   it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {

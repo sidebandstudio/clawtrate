@@ -768,6 +768,14 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     expect(await e.lines()).toEqual([]);
   });
 
+  it("#8501: starting a manual download only suggests restarting if the app offers it", () => {
+    const reply = W.started("The download started.");
+    expect(reply).toContain(
+      "The person can check Settings › Updates there and restart if offered.",
+    );
+    expect(reply).not.toContain("the button is");
+  });
+
   it("#8341: a downloaded update may already be with the system and have no restart button", () => {
     const reply = W.ready("1.4.0", "Studio");
     expect(reply).toContain("Clawtrate 1.4.0 was downloaded on Studio.");

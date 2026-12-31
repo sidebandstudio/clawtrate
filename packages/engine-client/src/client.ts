@@ -87,7 +87,7 @@ import {
 } from "./fold/record.ts";
 import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
-import { listAfter, type Listed } from "./fold/shell-changes.ts";
+import { holdsOf, listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
 import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
@@ -321,6 +321,11 @@ export type EngineClientOptions = {
    * itself: without it what waits names the channel alone.
    */
   showsWorkspaces?: boolean;
+  /**
+   * It shows the newest chats while the others are still to come (`DiscoveryState.partial`), so a
+   * long list comes a part at a time. Without it the list comes whole.
+   */
+  showsPartList?: boolean;
   /** Whether the app has the people of a shared engine: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
   /**
@@ -562,6 +567,8 @@ export interface EngineClient extends HostClient {
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
   readonly lan: Welcome["lan"];
+  /** Whether that welcome said that the engine runs only while Clawtrate is open on its computer. */
+  readonly withApp: boolean;
   /** Whether that shell tells this person how much of each subscription is used (`toldLimits`). */
   toldLimits(): boolean;
   /**
@@ -688,6 +695,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsLimit = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
+    showsPartList = false,
     people = PEOPLE,
     showsMarkCode = false,
     holdsQueued = false,
@@ -858,7 +866,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellRead = false;
   /**
    * The engine's list as this connection has it, which each shell with only the changes is put
-   * into; undefined before a whole one came, also while one is asked for again.
+   * into; undefined before a whole one came, also while one is asked for again. After a drop it
+   * stays what the last connection left, for the next to say what it holds (`holdsOf`).
    */
   let listed: Listed | undefined;
   let shellFollow: ClientFrame = { t: "follow", stream: "shell" };
@@ -1223,6 +1232,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         anothers = device ? undefined : false;
         sayCarries();
         sayCarriesApp();
+        const marks = frame.shellChanges && frame.shellMarks;
         shellFollow = {
           ...{ t: "follow", stream: "shell" },
           ...(frame.botTeams && { botTeams: true as const }),
@@ -1230,8 +1240,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.appsStay && { appsStay: true as const }),
           ...(frame.widgets && showsWidgets && { widgets: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
+          ...(marks && { holds: "" }),
         };
-        send(shellFollow);
+        // What changed in a list it had all of comes at once.
+        const pages = marks && frame.shellPages && showsPartList && (!listed || listed.more);
+        send({
+          ...shellFollow,
+          ...(marks && { holds: holdsOf(listed) }),
+          ...(pages && { pages: [...follows.keys()] }),
+        });
+        // Not asked for in parts, all of it comes now.
+        listed &&= { tasks: listed.tasks, nth: 0, ...(pages && { more: true }) };
         toldUnseen.clear();
         for (const taskId of follows.keys()) {
           send(followFrame(taskId));
@@ -1312,6 +1331,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           return;
         }
         listed = next;
+        // One part at a time, so what the person does meanwhile never waits behind the whole list.
+        if (frame.more) send({ t: "more" });
         bots = frame.bots;
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
@@ -1348,6 +1369,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.
         modelsOn.follow(frame.machines);
+        const { changed, ...shell } = frame;
         const fold = () =>
           update((state) =>
             foldUsage(
@@ -1355,9 +1377,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 foldShell(
                   state,
                   {
-                    ...frame,
+                    ...shell,
+                    // Back after a break all of it is read anew, as from a whole one.
+                    ...(changed && !changed.lost && { changed }),
                     bots: frame.bots.map(shownAllowed),
                     tasks: next.tasks.map(shownPreview),
+                    more: next.more === true,
                   },
                   read,
                   pictures.urlOf,
@@ -1836,6 +1861,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reaching.clear();
     clearRecords();
     forgetSendings();
+    listed = undefined;
     bots = [];
     pictures.forget();
     modelsOn.forget();
@@ -2108,6 +2134,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     get lan() {
       return ready ? said?.lan : undefined;
     },
+    get withApp() {
+      return ready && said?.computer?.withApp === true;
+    },
     async start() {},
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };
@@ -2129,6 +2158,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         clearRecords();
+        listed = undefined;
         // What waits for its answer keeps its row while it may still go to the same engine.
         if (reconnect) forgetSendings();
         bots = [];
@@ -2194,6 +2224,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       address = null;
       clearRecords();
       forgetSendings();
+      listed = undefined;
       bots = [];
       pictures.forget();
       modelsOn.forget();

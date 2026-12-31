@@ -206,12 +206,7 @@ export function briefOf(event: StoredEvent, state: StateView, kind: PushKind): s
   if (kind === "finished" || kind === "routine") {
     const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
     const reply =
-      turn &&
-      state
-        .messages(turn.taskId)
-        .findLast(
-          (each) => each.role === "bot" && each.turnId === turn.id && each.text.trim() !== "",
-        );
+      turn && state.saidIn(turn).findLast((each) => each.role === "bot" && each.text.trim() !== "");
     text = reply === undefined ? undefined : plain(reply.text);
     const checkInId = turn && state.message(turn.messageId)?.checkInId;
     const routine = checkInId == null ? undefined : state.checkIn(checkInId);

@@ -717,7 +717,7 @@ const saidAsMember = (state: StateView, { id }: Pick<Message, "id">): boolean =>
 /** `asksForWords` of a turn about to begin: the late replies its bot is given with it count too. */
 export const willAskForWords = (state: StateView, turnId: string): boolean =>
   asksForWords(state, turnId) ||
-  state.lateReplies(turnId).some((reply) => saidAsMember(state, reply));
+  (state.team() && state.lateReplies(turnId).some((reply) => saidAsMember(state, reply)));
 
 /**
  * The late replies the turn gives its bot, in a session that asks for such words or not (`asks`).
@@ -1103,6 +1103,17 @@ export function memberIn(state: StateView, taskIds: readonly string[]): string |
   }
   return undefined;
 }
+
+/** Whether the turn's words could use an account now if the bot's settings file could be opened. */
+export const missesAccounts = (state: StateView, botId: string, turnId: string): boolean =>
+  state
+    .connections()
+    .some(
+      ({ id, grants }) =>
+        grants.some(
+          (each) => each.botId === botId && state.grantUse(id, botId, each.capability) === "held",
+        ) && wordsMayUse(state, turnId, state.connector(id)),
+    );
 
 /**
  * What a run of the owner's routine is told in a chat it stays in, once someone else's words there

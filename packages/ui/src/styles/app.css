@@ -4549,6 +4549,11 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
+/* The app's words, never part of a selection of the code around them. */
+.reply-code > .unfold {
+  user-select: none;
+}
+
 .reply-code-copy {
   width: 28px;
   height: 28px;

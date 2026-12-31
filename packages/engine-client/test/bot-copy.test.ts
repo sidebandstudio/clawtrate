@@ -367,7 +367,7 @@ describe("a bot copied, exported and imported on the engine", () => {
       },
     });
     const botId = await bot(me);
-    const message = "Update Clawtrate on this computer before duplicating or exporting a bot.";
+    const message = "Update Clawtrate on your bots' machine before duplicating or exporting a bot.";
     await expect(me.apply({ type: "readBotExport", botId })).rejects.toThrow(message);
     await expect(me.apply({ type: "readBotCopy", botId })).rejects.toThrow(message);
     expect(
@@ -381,6 +381,24 @@ describe("a bot copied, exported and imported on the engine", () => {
       }),
     ).toMatchObject({ kind: "not-sent", message });
     expect(me.sockets[0]!.sent.some((frame) => frame.kind === "bot.duplicate")).toBe(false);
+  });
+
+  it("#8876: what an older engine can't copy or import names the bots' machine, as an iPhone or another Mac says it too", async () => {
+    const { me, store, session } = await setUp({
+      reshape(frame) {
+        if (frame.t === "welcome") {
+          delete frame.copySource;
+          delete frame.importFileTarget;
+        }
+      },
+    });
+    const botId = await bot(me);
+    const where = "Update Clawtrate on your bots' machine before ";
+    await expect(me.apply({ type: "readBotExport", botId })).rejects.toThrow(where);
+    const id = attach(store, { ...FILE, references: [TRIP] });
+    expect(await importShown(session, me, id, "Wren")).toMatchObject({
+      message: expect.stringContaining(where),
+    });
   });
 
   it("duplicates a bot with its instructions, job and settings", async () => {
@@ -905,7 +923,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     const id = attach(store, { ...FILE, references: [TRIP] });
     expect(await importShown(session, me, id, "Wren")).toMatchObject({
       kind: "not-sent",
-      message: "Update Clawtrate on this computer before importing a bot with files.",
+      message: "Update Clawtrate on your bots' machine before importing a bot with files.",
     });
     const sent = me.sockets.flatMap((each) => each.sent).map((frame) => frame.kind);
     expect(sent).not.toContain("bot.create");
