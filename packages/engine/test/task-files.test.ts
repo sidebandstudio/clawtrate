@@ -490,7 +490,7 @@ describe("a task's files", () => {
     ]);
   });
 
-  it("#8703: reading a file whose check had no answer settles it, and it stays the run's after a restart", async () => {
+  it("#8703: reading a file whose check had no answer settles it in the record, and leaves the others to be checked", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
     const taskId = await newTask(e.peer, botId);
