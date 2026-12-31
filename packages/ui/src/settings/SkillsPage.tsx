@@ -15,8 +15,19 @@ import {
   type WaitingSkill,
 } from "@clawtrate/core";
 import type { SettingLink } from "@clawtrate/engine/wire";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
+import { OpenSettings } from "../settings-close.ts";
+import { skillRemovalUpdate } from "../feature-update.tsx";
 import { canOperate } from "../access.ts";
 import { Avatar } from "../Avatar.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
@@ -338,6 +349,7 @@ export function useSkillsSection({
   onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
+  const openSettings = useContext(OpenSettings);
   const { connection, tasksByBot } = useClawtrateState();
   const { gatewayId: engineId, hello, canManage } = connection;
   const [library, setLibrary] = useState<(SkillLibrary & { of: string | null }) | null>(null);
@@ -732,7 +744,9 @@ export function useSkillsSection({
           return;
         }
         setRefused({ of, at: where, text: message(failure), own });
-        announce(message(failure));
+        announce(
+          skillRemovalUpdate(message(failure), connection.computer)?.line ?? message(failure),
+        );
       } finally {
         waiting.current.delete(what);
         if (waiting.current.size === 0) sharedAs.current.clear();
@@ -1142,8 +1156,24 @@ export function useSkillsSection({
   // ---------- The pages ----------
   const toldAt = (where: Told["at"]) =>
     told?.at === where && <ToldLine told={told} busy={busy.length > 0} onUndo={undo} />;
+  const update = skillRemovalUpdate(
+    error?.text,
+    connection.computer,
+    openSettings
+      ? () => {
+          setDeleting(null);
+          openSettings("updates");
+        }
+      : undefined,
+  );
   const errorAt = (where: Told["at"]) =>
-    error?.at === where && (
+    error?.at === where &&
+    (update ? (
+      <span className="b-field-error" role="alert">
+        {" "}
+        {update.line} {update.button}
+      </span>
+    ) : (
       <p className="b-field-error" role="alert">
         {error.text}
         {error.own && (
@@ -1163,7 +1193,7 @@ export function useSkillsSection({
           </>
         )}
       </p>
-    );
+    ));
   const frame = (body: ReactNode) => (
     <div className="sk-page" data-testid="skills-page">
       <SettingsPage>{body}</SettingsPage>

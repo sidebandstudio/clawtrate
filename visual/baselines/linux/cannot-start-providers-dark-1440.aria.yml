@@ -1,0 +1,48 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "Providers":
+  - heading "Providers" [level=3]
+  - button "Add account"
+  - group "Subscriptions":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "Claude Code, No bots yet, Signed in. Open.": Claude Code Signed in
+      - listitem:
+        - text: Codex Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.
+        - button "Set up Codex": Set up
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - button "main"
+    - button "Juniper": Juniper research
+    - button "Marlow": Marlow editing
+    - button "Otto": Otto home server operations
+    - button "Pip": Pip planning
+    - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands household logistics
+  - button "View all usage"
+  - status
+- status

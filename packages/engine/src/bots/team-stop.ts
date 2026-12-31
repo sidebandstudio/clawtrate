@@ -5,6 +5,16 @@ import type { Retry } from "../turns/retry.ts";
 import type { StateView } from "../types.ts";
 import type { Turn } from "../wire/frames.ts";
 
+/**
+ * Whether the run waits to go again: it had begun, and its program, or its computer, went before it
+ * was given anything. One that only waited for its turn hasn't, also when a restart put its start
+ * back, which counts as an attempt too.
+ */
+export function waitsAgain(state: StateView, { id, status }: Turn): boolean {
+  if (status !== "queued") return false;
+  return (state.attempt(id)?.generation ?? 0) > state.recoveriesSince(id, 0);
+}
+
 /** Whether the message that waits in the chat is the person's or a routine's, not an answer. */
 function ownMessage(state: StateView, messageId: string): boolean {
   const message = state.message(messageId);
@@ -70,28 +80,31 @@ function heldTurn(state: StateView, turn: Turn): boolean {
 
 /**
  * The runs at work in `taskId`, the chat or a task under it, that a Stop of the chat ends: not a
- * message the person has waiting there, nor work that is a helper's own (`ownWork`). A retry's run
- * that waits is cancelled as that retry.
+ * message the person has waiting there whose run hasn't begun, nor work that is a helper's own
+ * (`ownWork`). A retry's run that waits is cancelled as that retry.
  */
 export const endedIn = (state: StateView, chatId: string, taskId: string): Turn[] =>
   state.activeTurns(taskId).filter((turn) => {
     const queued = turn.status === "queued";
     if (queued && turn.retryOf !== undefined) return false;
     return taskId === chatId
-      ? !queued || !ownMessage(state, turn.messageId)
+      ? !queued || waitsAgain(state, turn) || !ownMessage(state, turn.messageId)
       : !ownWork(state, chatId, turn);
   });
 
-/** What a Stop of the chat ends in one of its tasks; `kept`: a run that waits, whose reply stays. */
+/**
+ * What a Stop of the chat ends in one of its tasks. `kept`: a run that waits, whose reply stays for
+ * the next one. `again`: any other that waits to go again, stopped as one at work is.
+ */
 interface Stopped {
   taskId: string;
   retries: Retry[];
-  runs: { turn: Turn; kept: boolean }[];
+  runs: { turn: Turn; kept: boolean; again: boolean }[];
 }
 
 /**
  * What a Stop of the chat ends, in the chat and each task under it: every retry that waits and every
- * run, but a message a person has waiting in the chat and what `ownWork` leaves alone.
+ * run, but a message a person has waiting in the chat, not begun, and what `ownWork` leaves alone.
  */
 export function stoppedIn(state: StateView, chatId: string): Stopped[] {
   return [chatId, ...state.tasksUnder(chatId)].map((taskId) => {
@@ -106,13 +119,20 @@ export function stoppedIn(state: StateView, chatId: string): Stopped[] {
         (message.answers !== undefined ||
           message.t3Code !== undefined ||
           (message.fromTask !== undefined && !ownWritten(state, message)));
-      return { turn, kept: turn.status === "queued" && reply };
+      return {
+        turn,
+        kept: turn.status === "queued" && reply,
+        again: !reply && waitsAgain(state, turn),
+      };
     });
     return { taskId, retries, runs };
   });
 }
 
-/** The messages a Stop of the chat takes back: each whose run or whose retry waits, and isn't kept. */
+/**
+ * The messages a Stop of the chat takes back, or keeps from ever running: each whose run or whose
+ * retry waits, but for the replies it keeps.
+ */
 export const takenBack = (state: StateView, chatId: string): string[] =>
   stoppedIn(state, chatId).flatMap(({ retries, runs }) => [
     ...retries.map(({ messageId }) => messageId),

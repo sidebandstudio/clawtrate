@@ -3,6 +3,6 @@
   - button "Back to settings": Settings
   - heading "Connections" [level=3]
   - heading "No connections to show" [level=4]
-  - paragraph: Ask the owner to connect an account, such as Gmail, and choose what each bot can do with it.
+  - paragraph: Only the owner can connect an account and choose what each bot can do with it.
   - status
 - status

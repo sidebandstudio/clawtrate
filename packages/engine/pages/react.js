@@ -47,12 +47,21 @@ globalThis.ClawtrateApp = {
     const name = "draft:" + key;
     const [value, set] = React.useState(() => {
       try {
-        return JSON.parse(localStorage.getItem(name)) ?? initial;
+        return (
+          JSON.parse(localStorage.getItem(name), (_, item) => {
+            if (Number.isSafeInteger(item?.$revision))
+              Object.defineProperty(item, "$revision", { enumerable: false });
+            return item;
+          }) ?? initial
+        );
       } catch {
         return initial;
       }
     });
-    const text = JSON.stringify(value);
+    // Preserve the original revision in drafts without copying it into a new entry's fields.
+    const text = JSON.stringify(value, (_, item) =>
+      Number.isSafeInteger(item?.$revision) ? { ...item, $revision: item.$revision } : item,
+    );
     const empty = text === JSON.stringify(initial);
     React.useEffect(() => {
       try {

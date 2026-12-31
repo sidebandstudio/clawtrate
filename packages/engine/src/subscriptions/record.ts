@@ -674,6 +674,33 @@ export function planOutUntil(
   return out ? kept.outUntil : undefined;
 }
 
+/** A named refusal only narrows the failure if the plan's own recent readings agree. */
+export function onlyModelLimited(
+  limits: string | null | undefined,
+  window: string,
+  reset: number,
+  at: number,
+  freshFor: number,
+): boolean {
+  if (!limits || !(reset > at)) return false;
+  const { windows } = storedLimits(limits, at);
+  const full = windows.filter((w) => w.usedPercent === 100);
+  const shared = windows.filter((w) => WHOLE_PLAN.includes(w.id));
+  const fresh = ({ recordedAt }: StoredWindow) =>
+    recordedAt !== undefined && recordedAt <= at && at - recordedAt < freshFor;
+  const model = full[0];
+  // The plan read rounds to the minute, the rejection names the second.
+  return (
+    full.length === 1 &&
+    model?.id === window &&
+    fresh(model) &&
+    model.resetsAt !== undefined &&
+    Math.abs(Date.parse(model.resetsAt) - reset) <= 60_000 &&
+    shared.length > 0 &&
+    shared.every((w) => fresh(w) && w.usedPercent !== undefined && w.usedPercent < 100)
+  );
+}
+
 /**
  * Whether `limits`, read at `at`, say that a plan has room (#7384): a window of its own was read then,
  * not only kept from before, and none is full, one model's or another quota's included.

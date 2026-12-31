@@ -181,7 +181,7 @@ import {
 import { Glass } from "./Glass.tsx";
 import { ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, PencilIcon } from "./icons.tsx";
 import { useReduceMotion } from "./motion.ts";
-import { Button, secondaryLine, Txt } from "./ui.tsx";
+import { Button, say, secondaryLine, Txt, useSpoken } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
 function Round({
@@ -280,9 +280,6 @@ type Menu = {
   actions: AccessibilityActionInfo[];
   onAction: (event: AccessibilityActionEvent) => void;
 };
-
-const say = (words: string) =>
-  AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
 
 /** Why a message with tasks waits: their links are made from the connected gateway's list. */
 export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
@@ -492,9 +489,11 @@ export function Composer({
   useEffect(() => {
     if (asideAt === asideSaid.current) return;
     asideSaid.current = asideAt;
+    // Another one's words are those already shown, which `useSpoken` takes as heard.
+    if (notice?.title === W.takenBack && notice.reason === W.afterAnswer)
+      say(`${W.takenBack} ${W.afterAnswer}`);
     setNotice({ title: W.takenBack, reason: W.afterAnswer, quiet: true });
-    say(`${W.takenBack} ${W.afterAnswer}`);
-  }, [asideAt]);
+  }, [asideAt, notice]);
   // One send at a time: while one is handed over, another press does nothing. A task's message
   // lets go once its words leave the field, and the next waits behind it (`ahead`).
   const sending = useRef(false);
@@ -878,6 +877,14 @@ export function Composer({
       ? [{ id: "composer", ...notice }]
       : []),
   ];
+  useSpoken(
+    attach.line,
+    attach.notKept,
+    attach.view.sendReason,
+    ...notices.map(({ title, reason }) =>
+      reason === null ? redact(title) : `${redact(title)} ${refusalWords(reason, redact)}`,
+    ),
+  );
   const dismiss = (shown: readonly Notice[]) => {
     if (shown.some((each) => each.stop === undefined)) {
       setNotice(null);

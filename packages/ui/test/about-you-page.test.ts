@@ -385,7 +385,9 @@ describe("#6382: a fact edited in About you", () => {
     await page.open();
     await page.shown(() => page.facts().length === 2);
     await page.press("Edit");
-    await page.shown(() => /Update Clawtrate on .+ to make this change\./.test(page.text()));
+    await page.shown(() =>
+      /The engine on .+ needs an update to edit this note\./.test(page.text()),
+    );
     expect(page.typed()).toBeUndefined();
     expect(page.sent).not.toContain("changeProfileItem");
   });
@@ -402,11 +404,9 @@ describe("#6451: a fact added in About you", () => {
     await page.type(text);
     await page.save();
     await page.shown(() =>
-      page
-        .text()
-        .includes(
-          "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
-        ),
+      /The engine on .+ needs an update to keep line breaks, spacing, links and formatting\./.test(
+        page.text(),
+      ),
     );
     expect(page.typed()).toBe(text);
     expect(page.file()).toBe(profile);

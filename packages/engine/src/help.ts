@@ -65,10 +65,12 @@ function facts(
   const rows = programs?.list() ?? [];
   const program = (agent: BotAgent, state?: AgentState) => {
     const row = rows.find((each) => each.agent === agent);
+    // No row: this engine doesn't look at programs, so whether it is there is not known.
+    const stands = unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown");
     return {
       agent,
-      // No row: this engine doesn't look at programs, so whether it is there is not known.
-      state: unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown"),
+      state: stands,
+      ...(stands === "not-found" && row?.launcherRefused && { launcherRefused: true as const }),
       ...(row?.version === undefined ? {} : { version: row.version }),
       signInCommand: row?.signInCommand ?? null,
     };

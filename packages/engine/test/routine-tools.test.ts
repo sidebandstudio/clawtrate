@@ -138,11 +138,17 @@ async function engine({
     const headers = { Authorization: `Bearer ${bearer}` };
     await mcp.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
     onTestFinished(() => mcp.close());
-    return async (name: string, args: Frame) => {
+    return async (name: string, args: Frame, includeAdvice = false) => {
       try {
         const result = await mcp.callTool({ name, arguments: args });
         const text = (result.content as { text: string }[])[0]?.text ?? "";
-        return { text, error: result.isError === true };
+        return {
+          text,
+          error: result.isError === true,
+          ...(includeAdvice && {
+            advice: (result.content as { text: string }[])[1]?.text,
+          }),
+        };
       } catch (error) {
         // Input that is not of the tool's kinds is refused before the tool runs.
         return { text: error instanceof Error ? error.message : String(error), error: true };
@@ -442,6 +448,28 @@ describe("a bot's tools for its own routines", () => {
       pausedReason: "person",
       nextRunAt: null,
     });
+  });
+
+  it("#8662: only the bot's own imported routine gets an Open link before approval", async () => {
+    const e = await engine({ permissions: "ask" });
+    const own = e.routine();
+    const other = e.routine({}, "bo");
+    for (const checkInId of [own, other])
+      e.commit("checkin.disable", { checkInId, pausedReason: "imported" });
+    const ask = (routine_id: string) => e.call("resume_routine", { routine_id }, true);
+    expect(await ask(own)).toEqual({
+      text: CAME_OVER,
+      error: true,
+      advice:
+        "End your reply with [Open in Routines](clawtrate-setting:routine/" +
+        e.record.engineId +
+        "/ada/" +
+        own +
+        ")",
+    });
+    expect(await ask(other)).toEqual({ text: NOT_YOUR_ROUTINE, error: true, advice: undefined });
+    expect(e.checkIn(own)?.enabled).toBe(false);
+    expect(e.lines()).toEqual([]);
   });
 
   it("#4118: resume_routine never turns on one brought over with its bot: only the person does", async () => {
@@ -1040,7 +1068,13 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
       time,
       time_zone: "Europe/Berlin",
     });
-    expect(await fromRun("change_routine_schedule", at("13:05"))).toEqual({
+    expect(await fromRun("change_routine_schedule", at("13:05"), true)).toEqual({
+      advice:
+        "End your reply with [Open in Routines](clawtrate-setting:routine/" +
+        e.record.engineId +
+        "/ada/" +
+        id +
+        ")",
       text:
         'That would run "Morning tide" at 2026-12-21 13:05 (Europe/Berlin), less than 10 minutes ' +
         "after its last planned run at 2026-12-21 13:01 (Europe/Berlin). A routine you change " +
@@ -1383,7 +1417,13 @@ describe("a bot's changes to its routines, with nothing missed (#4242)", () => {
       time,
       time_zone: "Europe/Berlin",
     });
-    expect(await fromRun("change_routine_schedule", at("13:05"))).toEqual({
+    expect(await fromRun("change_routine_schedule", at("13:05"), true)).toEqual({
+      advice:
+        "End your reply with [Open in Routines](clawtrate-setting:routine/" +
+        e.record.engineId +
+        "/ada/" +
+        other +
+        ")",
       text:
         'That would run "Evening tide" at 2026-12-21 13:05 (Europe/Berlin), less than 10 minutes ' +
         `after the run of "Morning tide" that started this turn, at ${BERLIN_1300}. A routine you ` +

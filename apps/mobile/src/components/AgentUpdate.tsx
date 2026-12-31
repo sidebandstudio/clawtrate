@@ -31,7 +31,7 @@ import { copyAndSay } from "../screens/SelectText.tsx";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { SettingsDivider } from "./SettingsRows.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, foldState } from "./ui.tsx";
 
 type Programs = Pick<
   ClawtrateState,
@@ -245,7 +245,7 @@ export function OtherWays({
         testID={testID}
         accessibilityRole="button"
         accessibilityLabel={W.otherWays}
-        accessibilityState={{ expanded: open }}
+        {...foldState(open)}
         onPress={() => setOpen((was) => !was)}
         style={{
           flexDirection: "row",

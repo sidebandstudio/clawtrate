@@ -498,15 +498,16 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
    * Stops everyone at work in the chat `taskId`: the lead's run, and each run in the tasks started
    * from it, however deep and from whichever run, one that waits for an approval too. What waits to
    * run is taken back, and so is a retry; an answer or a reply that waits is kept, and given to the
-   * next run there. A message the person has waiting still runs, as after `turn.stop`, and so does
-   * what they started by themselves in a helper's task, with all it led to (`ownWork`). With a team
-   * of people, the chat gets one line that says who stopped it, as after `turn.stop`.
+   * next run there. A run that had begun and waits to go again ends as stopped, and its message or
+   * request stays. A message the person has waiting that hasn't begun still runs, and so does what
+   * they started by themselves in a helper's task, with all it led to (`ownWork`). With a team of
+   * people, the chat gets one line that says who stopped it, as after `turn.stop`.
    */
-  "botTeam.stop"(state, { payload, from: sender }, newId) {
+  "botTeam.stop"(state, { payload, at: now, from: sender }, newId) {
     const chatId = typeof payload.taskId === "string" ? payload.taskId : "";
     const chat = state.botTeamChat(chatId);
     if (chat?.taskId !== chatId) return { refused: BOT_TEAM_CHAT_GONE };
-    const { events, effects, found, under } = stopTeamRuns(state, chatId, "stop");
+    const { events, effects, found, under } = stopTeamRuns(state, chatId, "stop", now, newId);
     const by = under && stoppedBy(state, under.id, sender);
     if (by !== undefined) events.push(lineIn(state, chatId, by, newId()));
     if (chat.open && found.length > 0) {

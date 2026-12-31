@@ -311,6 +311,87 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`An email to approve at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    for (const owner of [true, false]) {
+      const reader = owner ? "owner" : "reader";
+      test(`#8650: Google access for the ${reader} opens only the named bot for its owner, with no grant`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `${OPEN}&panel=closed&engine=on&connections=reconnect&google=mail,calendar`,
+          "dark",
+        );
+        const held = record("closed", "waiting");
+        held.requests = [];
+        held.messages = [
+          ...held.messages,
+          {
+            ...held.messages[0]!,
+            id: "access",
+            role: "system",
+            ordinal: 2,
+            text: "Otto can't use a Google account yet.",
+            line: { kind: "google-access", botId: "otto", botSequence: 7 },
+          },
+        ];
+        await fold(page, held, owner ? OWNER : DEVICE);
+        await page.evaluate(() => {
+          const { clawtrateFixture: f } = window as unknown as { clawtrateFixture: Fixture };
+          f.setState((s) => ({
+            ...s,
+            connection: { ...s.connection, googleAccounts: s.connection.scopes.includes("owner") },
+            bots: s.bots.map((b) => (b.id === "otto" ? { ...b, botSequence: 7 } : b)),
+          }));
+        });
+        const card = page.getByTestId("google-access");
+        const choose = card.getByRole("button", { name: "Choose account" });
+        await expect(card).toBeVisible();
+        await expect(choose).toHaveCount(owner ? 1 : 0);
+        await expect(card).not.toContainText("@");
+        await picture(card, `google-access-${reader}-dark-${size.name}.png`);
+        if (!owner) return;
+        const commands = () =>
+          page.evaluate(() =>
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter((c) =>
+              /setGoogle|removeGoogle|googleSignIn|answerRequest|resolveApproval/i.test(c.type),
+            ),
+          );
+        await choose.click();
+        await expect(page.locator("#b-section-title")).toHaveText("Otto");
+        const bot = page.getByTestId("connections-bot");
+        await bot.getByRole("button", { name: "Google, desk@example.com", exact: true }).click();
+        await expect(
+          page.getByRole("heading", { name: "Sign in to desk@example.com again" }),
+        ).toBeVisible();
+        expect(await commands()).toEqual([]);
+        await page.getByRole("button", { name: "Continue with Google" }).click();
+        await expect
+          .poll(commands)
+          .toMatchObject([
+            { type: "googleSignIn", ask: { kind: "reconnect", connectionId: "account-desk" } },
+          ]);
+      });
+    }
+    test("#8650: an unconfirmed email opens only the sender's Sent folder and offers no resend", async ({
+      page,
+    }) => {
+      const held = record("answered", "unconfirmed", { optionId: "send" });
+      const card = await show(page, held, OWNER, "dark");
+      await expect(card.getByRole("link", { name: "Open Sent" })).toHaveAttribute(
+        "href",
+        "https://mail.google.com/mail/?authuser=desk%40example.com#sent",
+      );
+      await expect(card.getByRole("button")).toHaveCount(0);
+      await fold(page, held, DEVICE);
+      await expect(card.getByRole("link")).toHaveCount(0);
+      await page.evaluate(() => {
+        const { clawtrateFixture: f } = window as unknown as { clawtrateFixture: Fixture };
+        f.setState((s) => ({ ...s, connection: { ...s.connection, ownersDevice: true } }));
+      });
+      await expect(card.getByRole("link", { name: "Open Sent" })).toBeVisible();
+      await expect(card.getByRole("button")).toHaveCount(0);
+    });
+
     test("#3617: an email someone else has to send waits for them by name, with no bar over a plain message box", async ({
       page,
     }) => {

@@ -73,15 +73,15 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
 
 /**
- * Whether the message `messages` had a run, and each one it had was stopped before a program was
- * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't. A stopped
- * run is looked for first, by the index: only a message with one goes through its chat's turns.
+ * Whether the message `messages` of the task `task` had a run, and each one it had was stopped before
+ * a program was given it. It stays in the chat, and no bot has it. Sent again it has a run that
+ * wasn't. For many messages `task` is a value and not `messages.task_id`: the task's runs are then
+ * gone through once in all, and not for each message.
  */
-export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns WHERE turns.task_id = messages.task_id
-    AND turns.status = 'stopped' AND turns.message_id = messages.id)
-  AND NOT EXISTS (SELECT 1 FROM turns
-    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id
-      AND (turns.status <> 'stopped' OR ${HANDED})))`;
+export const stoppedUngivenIn = (task: string): string => `(messages.id IN (
+    SELECT turns.message_id FROM turns WHERE turns.task_id = ${task} AND turns.status = 'stopped')
+  AND messages.id NOT IN (SELECT turns.message_id FROM turns
+    WHERE turns.task_id = ${task} AND (turns.status <> 'stopped' OR ${HANDED})))`;
 
 /** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
@@ -386,6 +386,7 @@ function keptDetails(
   | "ruleAsked"
   | "secret"
   | "optionsOnly"
+  | "several"
   | "delivery"
   | "unanswered"
   | "byOwner"
@@ -399,7 +400,7 @@ function keptDetails(
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
   const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...kinds } = more;
-  const { routineTarget, optionsOnly, ...action } = kinds;
+  const { routineTarget, optionsOnly, several, ...action } = kinds;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -410,6 +411,7 @@ function keptDetails(
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
     ...(optionsOnly === true ? { optionsOnly: true as const } : {}),
+    ...(several === true ? { several: true as const } : {}),
     ...(delivery == null ? {} : { delivery: delivery as NonNullable<AgentRequest["delivery"]> }),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
@@ -437,6 +439,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
     optionsOnly: payload.optionsOnly === true ? true : undefined,
+    several: payload.several === true ? true : undefined,
     delivery: undefined,
     unanswered: undefined,
     accountsClosed: undefined,
@@ -508,6 +511,7 @@ type TurnView = Pick<
   | "attempt"
   | "finishedOn"
   | "firstAttempt"
+  | "awakeAt"
   | "recoveriesSince"
   | "turnStart"
   | "turnOutput"
@@ -896,6 +900,10 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    awakeAt(turnId) {
+      const at = readMeta(db, AWAKE_TURN + turnId);
+      return at === undefined ? undefined : Number(at);
+    },
     recoveriesSince: (turnId, since) =>
       Number(
         db
@@ -956,10 +964,7 @@ export function turnView(db: DatabaseSync): TurnView {
     stoppedUngiven: (taskId) =>
       new Set(
         db
-          .prepare(
-            `SELECT id FROM messages WHERE from_task IS NULL AND ${STOPPED_UNGIVEN}
-               AND id IN (SELECT message_id FROM turns WHERE task_id = ? AND status = 'stopped')`,
-          )
+          .prepare(`SELECT id FROM messages WHERE from_task IS NULL AND ${stoppedUngivenIn("?1")}`)
           .all(taskId)
           .map((row) => String(row.id)),
       ),
@@ -1231,7 +1236,11 @@ const asksNoMore = (db: DatabaseSync, turnId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(ASKS_TURN + turnId);
 export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
-  db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
+  db.prepare("DELETE FROM meta WHERE key IN (?, ?, ?)").run(
+    SENT_TURN + turnId,
+    BEGAN_TURN + turnId,
+    AWAKE_TURN + turnId,
+  );
 };
 /**
  * Kept of a turn an attempt of which began while its bot's settings file couldn't be opened
@@ -1246,6 +1255,12 @@ export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void 
   writeMeta(db, TRIED_TURN + turnId, String(at));
 /** What a turn began on, until it ends: what tells that a message is for something else. */
 const BEGAN_TURN = "began-turn:";
+/** How long this computer had been awake as a turn first began, until it ends (`awakeAt`). */
+const AWAKE_TURN = "awake-turn:";
+export const keepAwakeAt = (db: DatabaseSync, turnId: string, at: number): void => {
+  const runs = db.prepare("SELECT 1 FROM turns WHERE id = ? AND status = 'running'");
+  if (runs.get(turnId) !== undefined) writeMeta(db, AWAKE_TURN + turnId, Math.round(at));
+};
 /**
  * What a turn begins on: what its message was sent for, or, for one that keeps none (a routine's, a
  * bot's), its own computer and the subscription and model it `begins` on, wherever its bot is now.
@@ -1321,7 +1336,15 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN, FOLDER_HELD_TURN])
+  for (const kept of [
+    HELD_TURN,
+    SENT_TURN,
+    ASKS_TURN,
+    BEGAN_TURN,
+    AWAKE_TURN,
+    TRIED_TURN,
+    FOLDER_HELD_TURN,
+  ])
     drop.run(kept, taskId);
 };
 
@@ -1694,6 +1717,7 @@ const projectors: Record<string, Projector> = {
     db.prepare(
       "UPDATE turns SET status = 'queued', started_at = NULL, can_steer = 0 WHERE id = ?",
     ).run(turnId);
+    db.prepare("DELETE FROM meta WHERE key = ?").run(AWAKE_TURN + turnId);
     // Its attempt gave nothing, so it doesn't count as begun: the time limit counts from the begin
     // whose input goes. Kept, ended, so the next attempt is a new one with ids of its own.
     db.prepare(
@@ -2020,7 +2044,7 @@ function leaveOutOfNotes(db: DatabaseSync, turnId: string): void {
   const message = db
     .prepare(
       `SELECT id, task_id FROM messages WHERE id = (SELECT message_id FROM turns WHERE id = ?)
-         AND from_task IS NULL AND ${STOPPED_UNGIVEN}`,
+         AND from_task IS NULL AND ${stoppedUngivenIn("messages.task_id")}`,
     )
     .get(turnId);
   if (message === undefined) return;

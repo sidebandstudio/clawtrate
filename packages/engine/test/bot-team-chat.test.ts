@@ -1001,6 +1001,32 @@ describe("a helper's run that didn't finish", () => {
     expect(late.map(({ text }) => text)).toEqual(["Booked"]);
   });
 
+  it("#8884: Stop of a run that waits again reaches the bot it had asked, so its reply starts nothing", () => {
+    const e = homes();
+    const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    for (const [chat, team] of [
+      [plain, false],
+      [e.chat(), true],
+    ] as const) {
+      const lead = e.says(chat);
+      const june = e.begin("june", e.asks(lead, "june").taskId);
+      const otto = e.asks(june, "otto");
+      // Its program ended before it was given the message.
+      e.commit("turn.requeue", { turnId: lead.turnId });
+      expect(e.turns(chat)).toMatchObject([{ status: "queued" }]);
+      e.commit("turn.stop", { turnId: lead.turnId });
+      expect(e.atWork()).toEqual([]);
+      expect(e.turns(chat)).toMatchObject([{ status: "stopped" }]);
+      expect(e.turns(otto.taskId)).toEqual([]);
+      // In a team's chat its answer can still come, when it was on its way.
+      if (team) e.answers(june, "Three flats");
+      else e.ends(june, "stopped");
+      expect(e.atWork()).toEqual([]);
+      expect(e.turns(chat)).toHaveLength(1);
+      expect(heard(e, chat).map(({ text }) => text)).toEqual(team ? ["Three flats"] : []);
+    }
+  });
+
   it("#8787: Stop reaches a run a reply started in a helper's chat, and one that waits there", () => {
     const e = homes();
     const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
@@ -1666,6 +1692,34 @@ describe("a paused helper's waiting work", () => {
       e.restart();
       expect(e.atWork()).toEqual([]);
       expect(e.turns(held.taskId)).toEqual([]);
+    },
+  );
+
+  it.each(["chat", "lead"])(
+    "#8111: deleting the %s ends as stopped a helper's run that waits to go again, keeps its request, and answers nobody",
+    (what) => {
+      const e = homes();
+      const chat = e.chat();
+      const lead = e.says(chat);
+      const june = e.begin("june", e.asks(lead, "june").taskId);
+      const otto = e.begin("otto", e.asks(june, "otto", { text: "Book it" }).taskId);
+      e.ends(lead, "finished");
+      // Its program ended before it was given anything.
+      e.commit("turn.requeue", { turnId: otto.turnId });
+      e.commit("botTeam.pause", { teamId: e.teamId, botId: "otto", revision: 1, paused: true });
+      remove(e, chat, what);
+      const isStopped = () => {
+        expect(e.turns(otto.taskId)).toMatchObject([
+          { id: otto.turnId, status: "stopped", stopRequested: true, stopReason: null },
+        ]);
+        expect(e.messages(otto.taskId).map(({ text }) => text)).toEqual(["Book it"]);
+        expect(e.turns(june.taskId).map(({ id }) => id)).toEqual([june.turnId]);
+      };
+      isStopped();
+      expect(e.turns(june.taskId)[0]?.handoffs).toMatchObject([{ stop: "stopped" }]);
+      e.restart();
+      isStopped();
+      expect(e.atWork()).toEqual([]);
     },
   );
 

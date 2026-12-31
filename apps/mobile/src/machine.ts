@@ -7,6 +7,7 @@ import { sharedMachineInside } from "./machine-name.ts";
 import { useRuntime, type Runtime } from "./runtime.ts";
 
 export {
+  computerName,
   endedMachineInside,
   machineInside,
   machineLabel,

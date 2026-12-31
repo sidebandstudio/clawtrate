@@ -335,7 +335,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: made.flatMap((id) => restoredNow(state, id)), effects: [], made };
   },
 
-  "task.delete"(state, command) {
+  "task.delete"(state, command, newId) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
@@ -347,7 +347,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));
     if (refused !== undefined) return { refused };
     const { events, effects } = stopTurns(state, task.id);
-    const team = stopTeamWorkOnDelete(state, { chatId: task.id });
+    const team = stopTeamWorkOnDelete(state, { chatId: task.id }, command.at, newId);
     events.push(...team.events);
     effects.push(...team.effects);
     // Its bot, for what the engine keeps of the task outside the record: its notes.

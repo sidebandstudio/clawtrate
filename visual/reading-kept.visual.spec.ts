@@ -26,6 +26,8 @@ type Fixture = {
   left?: ClawtrateState["transcripts"][string];
   /** Lets the page before what a chat shows through (`readAgain`). */
   readEarlier?: () => void;
+  /** The message with a bot's page, in the scene that has one (`afterGap`). */
+  withPage?: ClawtrateState["transcripts"][string]["items"][number];
 };
 
 /** Paragraph `n` of the long answer, wrapping onto several lines at any width. */
@@ -41,13 +43,14 @@ const jump = (page: Page) => page.getByTestId("jump-latest");
 const task = (page: Page, name: string) => page.getByTestId("task").filter({ hasText: name });
 
 /** Otto's disk task, ending in one long answer, with `before` short messages above it. */
-async function open(page: Page, before = 6, query = "") {
-  await openFixture(page, `scene=main&bot=otto&task=${DISK}&panel=closed${query}`);
+async function open(page: Page, before = 6, query = "", scene = "main") {
+  await openFixture(page, `scene=${scene}&bot=otto&task=${DISK}&panel=closed${query}`);
   await page.evaluate(
     ({ key, answer, before }) => {
-      const { clawtrateFixture } = window as unknown as Fixture;
-      clawtrateFixture.setState((state) => {
+      const w = window as unknown as Fixture;
+      w.clawtrateFixture.setState((state) => {
         const chat = state.transcripts[key]!;
+        w.withPage = chat.items.at(-1)!;
         const at = chat.items.at(-1)!.timestamp!;
         const said = (id: string, role: "user" | "assistant", text: string) => ({
           ...{ id, role, timestamp: at, model: null, messageId: id },
@@ -639,6 +642,28 @@ test.describe("a chat read again while it is open", () => {
       expect(await asked(page)).toBe(pages.length);
     });
 
+  for (const [where, at] of [
+    ["near the end of", 58],
+    ["in the middle of", 30],
+    ["near the start of", 2],
+  ] as const)
+    test(`#8912: after a long gap the line being read is back with a bot's page ${where} what came`, async ({
+      page,
+    }) => {
+      await open(page, 40, "", "page-budget");
+      await readTo(page, 9);
+      const before = await reading(page);
+      await afterGap(page, ["held"], at);
+      await expect(said(page, ENDING)).toHaveCount(0);
+      await expect(page.getByTestId("interactive-page")).toHaveCount(1);
+      await settle(page);
+      await lets(page);
+      await expect(said(page, ENDING)).toHaveCount(1);
+      await settle(page);
+      await isReading(page, before);
+      expect(await asked(page)).toBe(1);
+    });
+
   test("#7275: a second gap that leaves the same newest messages brings the line back too", async ({
     page,
   }) => {
@@ -781,11 +806,16 @@ const readAgain = (page: Page) =>
  * Otto's disk task, open, as the engine sends it after more came than it sends one by one: 60 newer
  * messages and none of those before. Once let through (`readEarlier`), each page asked for brings
  * what it held (`held`, and `late` a moment after its answer), 60 other messages (`other`, the last
- * of them all that the chat can hold), or nothing (`fails`).
+ * of them all that the chat can hold), or nothing (`fails`). `pageAt`: how many of the newer messages
+ * come before one with a bot's page.
  */
-const afterGap = (page: Page, pages: readonly ("held" | "late" | "other" | "fails")[]) =>
+const afterGap = (
+  page: Page,
+  pages: readonly ("held" | "late" | "other" | "fails")[],
+  pageAt?: number,
+) =>
   page.evaluate(
-    ({ key, pages }) => {
+    ({ key, pages, pageAt }) => {
       const w = window as unknown as Fixture;
       const fixture = w.clawtrateFixture;
       const { send } = fixture;
@@ -804,7 +834,9 @@ const afterGap = (page: Page, pages: readonly ("held" | "late" | "other" | "fail
           role: n % 2 ? ("assistant" as const) : ("user" as const),
           blocks: [{ kind: "text" as const, text: `${words} ${n + 1} is filed.` }],
         }));
-      put(() => ({ items: filed("later", "Later"), hasMore: true }));
+      const newer: Chat["items"] = filed("later", "Later");
+      if (pageAt !== undefined) newer.splice(pageAt, 0, w.withPage!);
+      put(() => ({ items: newer, hasMore: true }));
       const read = new Promise<void>((done) => (w.readEarlier = done));
       let at = 0;
       fixture.send = async (command) => {
@@ -827,7 +859,7 @@ const afterGap = (page: Page, pages: readonly ("held" | "late" | "other" | "fail
         );
       };
     },
-    { key: DISK, pages },
+    { key: DISK, pages, pageAt },
   );
 /** A point on a message in the middle of the view. */
 const inSight = (page: Page) =>

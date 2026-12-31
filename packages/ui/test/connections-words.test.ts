@@ -110,6 +110,46 @@ describe("Connections words", () => {
     expect(rows.includes("without asking each time")).toBe(!readsAsk);
   });
 
+  it("#7379: Calendar alone counts only the bots that can use Calendar on the account", () => {
+    const list = renderToStaticMarkup(
+      createElement(ConnectionsList, {
+        accounts: [desk],
+        bots: [
+          { id: "pip", name: "Pip" },
+          { id: "otto", name: "Otto" },
+        ] as Bot[],
+        offer: { groups: ["calendar"], disconnect: true },
+        onOpen: () => {},
+      }),
+    );
+    expect(list).toContain("Pip has access");
+    expect(list).not.toContain("Otto");
+  });
+
+  it("#7379: an unavailable group cannot be turned on, while its saved switches can go off", () => {
+    const rows = (group: "calendar" | "mail", id: string) =>
+      renderToStaticMarkup(
+        createElement(AbilityRows, {
+          account: desk,
+          bot: { id, name: "Bot" } as Bot,
+          busy: false,
+          send: null,
+          offer: { groups: [group], disconnect: true },
+          onToggle: () => {},
+        }),
+      );
+    const calendar = rows("calendar", "pip");
+    expect(calendar).toContain("Gmail is unavailable here.");
+    expect(calendar).not.toContain(ABILITY_WORDS.read.line);
+    expect(calendar).toContain(ABILITY_WORDS["calendar-read"].line);
+    expect(calendar).toMatch(/data-testid="access-draft"[^>]*disabled/);
+    expect(calendar).not.toMatch(/data-testid="access-read"[^>]*disabled/);
+    const mail = rows("mail", "otto");
+    expect(mail).toContain("Calendar is unavailable here.");
+    expect(mail).toMatch(/data-testid="access-calendar-read"[^>]*disabled/);
+    expect(mail).not.toMatch(/data-testid="access-read"[^>]*disabled/);
+  });
+
   it("#4249: where no Google account can be connected, the list says so of the bots' computer, and names nothing to install", () => {
     const list = (notHere?: string) =>
       renderToStaticMarkup(

@@ -316,8 +316,13 @@ describe("what the engine gets of the person's computer", () => {
       const plain = real.realEngineOptions();
       real.realEngineOptions.mockImplementation(() => ({ ...plain, pushUrl }));
       const env = { CLAWTRATE_ENGINE_PUSH_URL: pushUrl };
-      const from = fromThisComputer(engineReachesHome(kind), env, programs, real, "darwin");
-      expect({ ...("pushUrl" in from && { pushUrl: from.pushUrl }) }, kind).toEqual(given);
+      for (const platform of ["darwin", "win32"] as const) {
+        const from = fromThisComputer(engineReachesHome(kind), env, programs, real, platform);
+        expect(
+          { ...("pushUrl" in from && { pushUrl: from.pushUrl }) },
+          `${kind} on ${platform}`,
+        ).toEqual(given);
+      }
     }
   });
 

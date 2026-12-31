@@ -55,7 +55,7 @@ import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts
 import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
-import { CloseSettings, CoveredBot } from "../settings-close.ts";
+import { CloseSettings, CoveredBot, OpenNewBot } from "../settings-close.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { couldnt } from "../task-menu.ts";
 import { useOpenTeamChat } from "../team-chat/useOpenTeamChat.ts";
@@ -81,6 +81,8 @@ import "./bot-teams.css";
 export const TEAM_PAGE_WORDS = {
   none: "No bot teams",
   noneLine: "Choose two or more bots and give each a part of the job.",
+  needsBots: "A team needs at least two bots.",
+  makeNew: "Make a new bot first.",
   permissions:
     "Each bot keeps its own permissions. Joining a team shares no logins or private chats.",
   leadHint: "The lead coordinates the work and replies to you.",
@@ -349,6 +351,11 @@ export function BotTeamsSection({
     const keptAs = sheetKey(engineId, null, ...(of ? ["team", of.id] : ["new-team"]));
     setSheet({ team: teamToOpen(keptAs, of), step, keptAs });
   };
+  // Too few bots for a team: New bot is offered instead of a form that can't be finished, unless
+  // one was left with words in it.
+  const tooFew = bots.length < BOT_TEAM_MIN_BOTS;
+  const newTeamKept = keptSheet(sheetKey(connection.gatewayId ?? "", null, "new-team")) !== null;
+  const openNewBot = useContext(OpenNewBot);
   const [describing, setDescribing] = useState(false);
   const [changing, setChanging] = useState(false);
   const notices = useActionRunner(announce);
@@ -361,6 +368,11 @@ export function BotTeamsSection({
   useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
   const rows = team === null ? [] : botTeamRows(team, bots);
   const lead = rows.find((row) => row.lead && row.bot !== null) ?? null;
+  // A removed bot still counts while it's on the team, so the team can be changed without another.
+  const canFinish =
+    bots.length + rows.filter((row) => row.bot === null).length >= BOT_TEAM_MIN_BOTS ||
+    (team !== null &&
+      keptSheet(sheetKey(connection.gatewayId ?? "", null, "team", team.id)) !== null);
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   /** The title, which stays while what was pressed may go: the keyboard goes there, and the page. */
@@ -457,6 +469,7 @@ export function BotTeamsSection({
   };
 
   const { canManage, gatewayId } = connection;
+  const makesBot = canManage ? openNewBot : null;
   const asked = botToAsk(bots, tasksByBot, useContext(CoveredBot));
   const proposals =
     canManage &&
@@ -508,6 +521,12 @@ export function BotTeamsSection({
       Remove team
     </button>
   );
+  const newBot = makesBot && (
+    <button type="button" className="button" data-testid="teams-new-bot" onClick={() => makesBot()}>
+      <PlusIcon />
+      New bot
+    </button>
+  );
   return (
     <SettingsPage>
       {canManage && botTeams && (
@@ -525,15 +544,17 @@ export function BotTeamsSection({
               {DESCRIBE_TEAM_WORDS.title}
             </button>
           )}
-          <button
-            type="button"
-            className="button"
-            data-testid="new-team"
-            onClick={() => openSheet(null, "bots")}
-          >
-            <PlusIcon />
-            New team
-          </button>
+          {(!tooFew || newTeamKept) && (
+            <button
+              type="button"
+              className="button"
+              data-testid="new-team"
+              onClick={() => openSheet(null, "bots")}
+            >
+              <PlusIcon />
+              New team
+            </button>
+          )}
         </PageAction>
       )}
       <div className="sp-teams" data-testid="bot-teams">
@@ -558,7 +579,11 @@ export function BotTeamsSection({
               <ChatsIcon />
             </span>
             <h4>{TEAM_PAGE_WORDS.none}</h4>
-            <p>{TEAM_PAGE_WORDS.noneLine}</p>
+            <p>
+              {tooFew ? TEAM_PAGE_WORDS.needsBots : TEAM_PAGE_WORDS.noneLine}
+              {tooFew && makesBot && ` ${TEAM_PAGE_WORDS.makeNew}`}
+            </p>
+            {tooFew && newBot}
           </div>
         )}
         {team !== null && (
@@ -612,7 +637,8 @@ export function BotTeamsSection({
                         Open chat
                       </button>
                     )
-                  : canManage && (
+                  : canManage &&
+                    canFinish && (
                       <button
                         type="button"
                         className="button"
@@ -629,10 +655,23 @@ export function BotTeamsSection({
                     )}
               </div>
             </section>
+            {tooFew && canManage && (
+              <div className="sp-teams-few">
+                <SettingsCard>
+                  <SettingsRow
+                    title={TEAM_PAGE_WORDS.needsBots}
+                    line={makesBot && TEAM_PAGE_WORDS.makeNew}
+                  >
+                    {newBot}
+                  </SettingsRow>
+                </SettingsCard>
+              </div>
+            )}
             <SettingsGroup
               heading="How they work"
               action={
-                canManage && (
+                canManage &&
+                canFinish && (
                   <button
                     type="button"
                     className="link-button sp-team-link"
