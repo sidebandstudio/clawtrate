@@ -1,5 +1,8 @@
 // Undo on a bot's change to its own settings, pressed on the real line over a stand-in bridge: it
 // stays after a failure that may pass, and goes after a refusal that won't. A skill's line does too.
+import { bridgeError, crossedRefusal, type Bot } from "@clawtrate/core";
+import { ThreadLinksContext } from "../src/ThreadLink.tsx";
+import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import type { ClawtrateBridge, EngineLine, LimitLowered, TranscriptItem } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
@@ -32,6 +35,7 @@ const state = {
 /** Each Undo sent, held until the test answers it. */
 const sent: { command: unknown; answer(): void; refuse(words: string, kind?: string): void }[] = [];
 const bridge = {
+  getState: () => state,
   invoke: (command: unknown) =>
     new Promise((answer, reject) =>
       sent.push({
@@ -43,6 +47,7 @@ const bridge = {
 } as unknown as ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({
   useBridge: () => bridge,
+  useBridgeIfAny: () => bridge,
   useClawtrateState: () => state,
 }));
 
@@ -177,6 +182,67 @@ describe("#3873: Undo on a bot's change to one of the person's settings", () => 
     });
   afterEach(() => {
     state.connection.canManage = true;
+  });
+
+  it("#8625: a typed full-list refusal opens the recorded bot's Rules without repeating Undo", async () => {
+    const { refusedFor } = crossedRefusal(
+      Object.assign(new Error("Full."), { kind: "undo-rules-full" }),
+    );
+    const error = bridgeError(
+      refusedFor.error,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      refusedFor.kind,
+    );
+    const opened: string[] = [];
+    const forget = setBotSettingsOpener((id) => opened.push(id));
+    const render = () =>
+      act(() => {
+        const element = createElement(
+          ThreadLinksContext.Provider,
+          {
+            value: {
+              gatewayId: "engine-a",
+              engine: true,
+              tasks: [],
+              open: () => {},
+              bot: (id: string) => (id === "ada" ? ({ id, name: "Ada" } as Bot) : null),
+            },
+          },
+          createElement(SettingChangeLine, {
+            change: { ...change, setting: "asks-again", rulesBotId: "ada" },
+            text: "Someone else asks again.",
+          }),
+        );
+        if (tree === null) tree = create(element);
+        else tree.update(element);
+      });
+    try {
+      await render();
+      await press();
+      await act(async () =>
+        sent[0]!.refuse(error.message, (error as Error & { kind?: string }).kind),
+      );
+      expect(button()!.props["aria-label"]).toBe("Open Rules for Ada");
+      await press();
+      expect(opened).toEqual(["ada"]);
+      expect(sent).toHaveLength(1);
+      state.connection.canManage = false;
+      await render();
+      expect(button()).toBeUndefined();
+    } finally {
+      forget();
+    }
+  });
+
+  it("#8625: a lost Undo answer never infers Rules from the refusal text", async () => {
+    await draw({ setting: "asks-again", rulesBotId: "ada" });
+    await press();
+    await act(async () => sent[0]!.refuse("The Always allow list is full.", "undo-unknown"));
+    expect(button()!.props["aria-label"]).toBe(`Undo: ${SAID}`);
+    expect(sent).toHaveLength(1);
   });
 
   it("#3873: Undo sends the change once and goes, and the undone line says what is back", async () => {

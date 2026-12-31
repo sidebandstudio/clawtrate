@@ -83,6 +83,7 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "new-messages" ||
   kind === "bot-kept" ||
   kind === "undo-blocked" ||
+  kind === "undo-rules-full" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
   kind === "group-unavailable" ||

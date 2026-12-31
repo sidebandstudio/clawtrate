@@ -1482,6 +1482,8 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The bot whose own Always allow list this Ask again line changed. */
+    rulesBotId?: string;
     setting?: string;
     undone: boolean;
     replaced: boolean;

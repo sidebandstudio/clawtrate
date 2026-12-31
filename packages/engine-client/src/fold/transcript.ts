@@ -725,6 +725,7 @@ const toldWords = ({ text, change, line }: Message): string =>
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
 const settingChangeOf = ({
+  botId,
   changeId,
   setting,
   undone,
@@ -734,6 +735,10 @@ const settingChangeOf = ({
   settingChange: {
     changeId,
     setting: settingId(setting),
+    // ask_again changes only the calling bot. Discard an inconsistent or incomplete key.
+    ...(isId(botId) &&
+      setting.slice(0, setting.lastIndexOf(":")) === `asks-again:${botId}` &&
+      setting.length > setting.lastIndexOf(":") + 1 && { rulesBotId: botId }),
     undone,
     replaced: replacedBy !== undefined,
     ...(yours !== undefined && { yours }),

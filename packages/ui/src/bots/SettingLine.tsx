@@ -7,6 +7,7 @@
 // Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
 import {
   gatewayStamp,
+  refusedRulesFull,
   refusedUndoUnfinished,
   type EngineLine,
   type LimitLowered,
@@ -42,6 +43,7 @@ import {
   undoRefusedWords,
   type LineUndo,
 } from "./line-words.ts";
+import { SettingLinkButton } from "./SettingLink.tsx";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
@@ -365,20 +367,37 @@ export function SettingChangeLine({
   const whole = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
   // What a change still lacks to hold is on a line of its own (#5129).
   const [text = "", more] = whole.split("\n");
-  const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  type Pressed = LineUndo & {
+    changeId: string;
+    rules?: { engine: string; botId: string; target: number };
+  };
+  const [pressed, setPressed] = useState<Pressed | null>(null);
   const shows = settingChangeShows(
     change,
     pressed?.changeId === change.changeId ? pressed : null,
     connection,
   );
   const undo = () => {
-    const { changeId } = change;
+    const { changeId, rulesBotId } = change;
+    const stamp = gatewayStamp(connection);
     setPressed({ changeId, refused: null });
-    bridge.invoke({ type: "undoSetting", changeId, stamp: gatewayStamp(connection) }).then(
+    bridge.invoke({ type: "undoSetting", changeId, stamp }).then(
       () => setPressed(null),
-      (error: unknown) => setPressed({ changeId, ...settingUndoRefusal(error) }),
+      (error: unknown) => {
+        const refusal = settingUndoRefusal(error);
+        const rules =
+          change.setting === "asks-again" &&
+          rulesBotId &&
+          stamp.gatewayId &&
+          refusedRulesFull(error) &&
+          !refusal.whole
+            ? { engine: stamp.gatewayId, botId: rulesBotId, target: stamp.target }
+            : undefined;
+        setPressed({ changeId, ...refusal, ...(rules && { rules, again: true }) });
+      },
     );
   };
+  const rules = pressed?.rules;
   return (
     <section
       className="c-composer-note name-line engine-note"
@@ -390,6 +409,19 @@ export function SettingChangeLine({
         {text}
         {more !== undefined && <span className="name-line-more">{more}</span>}
         {shows.refused !== null && ` ${undoRefusedWords(shows.refused, pressed?.whole)}`}
+        {shows.undo &&
+          shows.refused !== null &&
+          rules &&
+          !connection.onlyReads &&
+          rules.engine === connection.gatewayId &&
+          rules.target === connection.target && (
+            <>
+              {" "}
+              <SettingLinkButton
+                link={{ engine: rules.engine, botId: rules.botId, part: "rules" }}
+              />
+            </>
+          )}
       </p>
       {shows.undo && (
         <div className="name-line-actions">

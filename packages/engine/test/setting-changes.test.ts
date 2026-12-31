@@ -3,6 +3,7 @@
 // the same setting stands, and the card a run no person's own words began gets. Each command is
 // committed as the tool endpoint and the runner commit it, against the engine's record alone.
 import {
+  ALLOWED_MAX,
   ASK_FIRST_TOOLS,
   ScriptedAgent,
   type AgentAdapter,
@@ -1113,6 +1114,26 @@ describe("#3873: a bot changes its own access", () => {
         "Ada may run git push without asking, as before.",
       );
       expect(asks(s, turnId, PUSH).open).toBe(false);
+    });
+
+    it("#8625: Undo of Ask again identifies a full list without restoring the action", async () => {
+      const s = setting({ permissions: "ask" });
+      const turnId = s.asked();
+      always(s, turnId, PUSH);
+      await again(s, "git push");
+      for (let i = 0; i < ALLOWED_MAX; i++)
+        always(s, turnId, { kind: "command", command: `echo ${i}` });
+      const changeId = s.changeOf(0);
+      expect(s.undo(changeId).receipt).toMatchObject({
+        status: "refused",
+        refusedKind: "undo-rules-full",
+        error: "The Always allow list is full.",
+      });
+      expect(ada(s).allowed).not.toContainEqual(PUSH);
+      expect(s.lines()[0]!.change).toMatchObject({ botId: "ada", undone: false });
+      await again(s, "echo 0");
+      expect(ada(s).allowed).not.toContainEqual(PUSH);
+      expect(s.undo(changeId).receipt.status).toBe("accepted");
     });
 
     it("#3873: a person's newer Always allow of the same action takes the Undo, and another action's leaves it", async () => {
