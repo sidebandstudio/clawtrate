@@ -11285,7 +11285,7 @@ describe("the iOS app", () => {
   // the chat was changed elsewhere meanwhile.
   it(
     "on the engine: #1383 pictures: on iPhone, the Model page keeps why a change failed while the chat waits to reconnect, and once it is back",
-    { tags: ["engine"] },
+    { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
       const { engine, link, launchThrough } = await cuttableEngine();
       const { url, credential } = engine;
@@ -11327,7 +11327,7 @@ describe("the iOS app", () => {
         await link.restore();
       };
       try {
-        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+        const model = async (size: "large" | "accessibility-extra-extra-extra-large") => {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
           const key = await engineTask(url, credential, bot, "Sort the seed packets", title);
@@ -11346,13 +11346,24 @@ describe("the iOS app", () => {
           ]);
           await shoot(`model-kept-2-back-${tag}`);
           await link.cut();
+          const waits = "Waiting for the chat to reconnect.";
           await steps(`model-kept-waiting-${tag}`, [
-            waitFor("Waiting for the chat to reconnect.", 60_000),
             waitFor(lit(`Couldn't change the model: ${elsewhere}`), 60_000),
+            ...(tag === "default" ? [see(waits)] : []),
             notSee("Try again"),
             still,
           ]);
           await shoot(`model-kept-3-waiting-${tag}`);
+          if (tag === "ax5") {
+            // The list has the lower third of the screen: the rest of the reason, then the wait.
+            await steps("model-kept-waiting-ax5-middle", [
+              { swipe: { start: "50%,90%", end: "50%,68%", duration: 1000 } },
+              still,
+            ]);
+            await shoot("model-kept-3-waiting-ax5-middle");
+            await steps("model-kept-waiting-ax5-end", [part({ text: waits }, "DOWN"), still]);
+            await shoot("model-kept-3-waiting-ax5-end");
+          }
           await link.restore();
           await steps(`model-kept-again-${tag}`, [
             waitFor("Try again", 120_000),
@@ -11368,40 +11379,56 @@ describe("the iOS app", () => {
             "the engine keeps the model of Try again",
             async () => (await kept(key)).model === "codex/garden-nursery",
           );
-        }
-        textSize("large");
-        const key = await engineTask(url, credential, bot, "Label the pots", null);
-        const toggle = { id: "task-fast-mode" };
-        launchThrough();
-        await steps("model-kept-fast-open", [
-          ...toPicker(key),
-          scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
-          still,
-        ]);
-        link.holdFrom("task.model.set");
-        await steps(
-          "model-kept-fast-press",
-          tapUntilShown(
-            await switchPoint(toggle.id),
-            { ...toggle, checked: true },
-            "Turn on fast mode",
-          ),
-        );
-        await refused(key, { fast: false });
-        const line = { text: lit(`Couldn't change fast mode: ${elsewhere}`) };
-        await steps("model-kept-fast-back", [
-          waitFor({ id: "task-model-choice", text: "Garden Small" }, 120_000),
-          scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
-          still,
-        ]);
-        await shoot("model-kept-4-fast-back-default");
-        await link.cut();
-        await steps("model-kept-fast-waiting", [
-          waitFor("Waiting for the chat to reconnect.", 60_000),
-          waitFor(line, 60_000),
-          still,
-        ]);
-        await shoot("model-kept-5-fast-waiting-default");
+        };
+        const fast = async () => {
+          textSize("large");
+          const key = await engineTask(url, credential, bot, "Label the pots", null);
+          const toggle = { id: "task-fast-mode" };
+          launchThrough();
+          await steps("model-kept-fast-open", [
+            ...toPicker(key),
+            scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+          ]);
+          link.holdFrom("task.model.set");
+          await steps(
+            "model-kept-fast-press",
+            tapUntilShown(
+              await switchPoint(toggle.id),
+              { ...toggle, checked: true },
+              "Turn on fast mode",
+            ),
+          );
+          await refused(key, { fast: false });
+          const line = { text: lit(`Couldn't change fast mode: ${elsewhere}`) };
+          await steps("model-kept-fast-back", [
+            waitFor({ id: "task-model-choice", text: "Garden Small" }, 120_000),
+            scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
+            still,
+          ]);
+          await shoot("model-kept-4-fast-back-default");
+          await link.cut();
+          await steps("model-kept-fast-waiting", [
+            waitFor("Waiting for the chat to reconnect.", 60_000),
+            waitFor(line, 60_000),
+            still,
+          ]);
+          await shoot("model-kept-5-fast-waiting-default");
+          await link.restore();
+        };
+        // Each part on its own, so one that fails takes no picture from the others.
+        const failed: unknown[] = [];
+        const large = "accessibility-extra-extra-extra-large";
+        for (const each of [() => model("large"), fast, () => model(large)])
+          try {
+            await each();
+          } catch (error) {
+            failed.push(error);
+            link.release();
+            await link.cut();
+            await link.restore();
+          }
+        if (failed.length > 0) throw new AggregateError(failed, failed.map(String).join("\n"));
       } finally {
         await reset(() => textSize("large"));
       }
