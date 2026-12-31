@@ -94,7 +94,9 @@
     - radio "Ask me first" [checked]
     - radio "Let it work without asking"
   - status: Update OpenCode on this Mac to use Ask before changes.
-  - paragraph: Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.
+  - paragraph: Homebrew offers OpenCode 2, but bots need OpenCode 1.
+  - button "Get OpenCode"
+  - button "Check again"
   - text: First request
   - button "Fill in an example"
   - textbox "First request":

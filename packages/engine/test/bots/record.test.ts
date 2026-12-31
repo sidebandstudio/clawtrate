@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   linkSync,
@@ -2908,6 +2909,23 @@ describe("a copy of a bot", () => {
     expect(treeOf(outside)).toEqual(outsideBefore);
     expect(treeOf(from)).toEqual(before);
   });
+
+  // Windows has no mark that says a file may be run.
+  it.skipIf(process.platform === "win32")(
+    "#8905: a skill's script that could be run can be run in the copy, and no other file",
+    async () => {
+      const w = worked();
+      const from = await w.source();
+      write(from, "skills/plan/SKILL.md", "Plans.");
+      write(from, "skills/plan/run.sh", "#!/bin/sh\n");
+      chmodSync(join(from, "skills/plan/run.sh"), 0o755);
+      w.duplicate({ botId: "notes", name: "Copy" });
+      await w.worker.drain();
+      const runs = (name: string) =>
+        (statSync(join(w.root, "copy/skills/plan", name)).mode & 0o111) !== 0;
+      expect(["run.sh", "SKILL.md"].map(runs)).toEqual([true, false]);
+    },
+  );
 
   it("fails whole past each bound, leaving no folder, and copies at the bounds", async () => {
     const w = worked();

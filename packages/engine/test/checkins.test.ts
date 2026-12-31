@@ -23,9 +23,10 @@ import {
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
+import { CHECKIN_DECIDERS } from "../src/checkins/commands.ts";
 import { lastRun, nextRun } from "../src/checkins/schedule.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { moveTo } from "./moved.ts";
+import { moveTo, removeUnfinished } from "./moved.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, SECRET } from "./socket.ts";
 
@@ -176,6 +177,29 @@ describe("check-ins", () => {
       const plan = db.prepare(`EXPLAIN QUERY PLAN ${queries[0]![0]}`).all();
       expect(plan.map((step) => step.detail).join("\n")).toContain(
         "SEARCH check_in_files USING INDEX check_in_files_by_check_in",
+      );
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
+  it("#8985: a run in a chat with months of runs looks up the chat's creation, not all its events", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    create(e, { kind: "every", ms: HOUR, anchor: T0 }, { target: "one-task" });
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      for (const hour of [1, 2]) {
+        e.clock.set(T0 + hour * HOUR);
+        e.scheduler.tick();
+        await e.worker.drain();
+      }
+      const query = prepare.mock.calls.find(([sql]) => sql.includes("AS by_run"))![0];
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${query}`).all();
+      expect(plan.map((step) => step.detail)).toContain(
+        "SEARCH made USING INTEGER PRIMARY KEY (rowid=?)",
       );
     } finally {
       prepare.mockRestore();
@@ -463,7 +487,7 @@ describe("check-ins", () => {
     expect(sent(e.record, id)).toHaveLength(1);
   });
 
-  it("a cron run missed by less than the grace fires; one missed by more is skipped with one line", () => {
+  it("a cron run missed by less than the grace fires; one missed by more is skipped with a line", () => {
     const e = engine();
     const schedule = { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" };
     const late = create(e, schedule, { name: "Late" });
@@ -484,7 +508,7 @@ describe("check-ins", () => {
     e.scheduler.tick();
     expect(runs(e.record, missed)).toMatchObject([{ status: "skipped-missed", slot: eight }]);
     expect(checkIn(e.record, missed)?.nextRunAt).toBe(eight + 24 * HOUR);
-    // Missed again the next day: still the one line.
+    // Missed again the next day: a line for that day too (#6703).
     e.clock.set(eight + 24 * HOUR + HOUR);
     e.scheduler.tick();
     expect(runs(e.record, missed).map((run) => run.status)).toEqual([
@@ -494,6 +518,7 @@ describe("check-ins", () => {
     const lines = messagesOf(e.record, missed);
     expect(lines.map(({ role, text }) => [role, text])).toEqual([
       ["system", 'The routine "Missed" was missed at 2026-12-08 08:00 (UTC).'],
+      ["system", 'The routine "Missed" was missed at 2026-12-09 08:00 (UTC).'],
     ]);
     expect(sent(e.record, missed)).toHaveLength(0);
   });
@@ -528,6 +553,208 @@ describe("check-ins", () => {
       { status: "skipped-missed", reason: "Its time was missed." },
       { status: "skipped-missed", reason: "Its time was missed." },
     ]);
+  });
+
+  describe("#6703: a routine whose computer was off for days", () => {
+    const DAY = 24 * HOUR;
+    /** 8:15 on that day of December 2026. The 8th is a Tuesday. */
+    const at = (day: number, hour = 8, minute = 15) => Date.UTC(2026, 11, day, hour, minute);
+    const daily = { kind: "cron", expression: "15 8 * * *", timeZone: "UTC" };
+    const UNKNOWN = "Its time was missed.";
+    const CLOSED = "Clawtrate was closed when it was due.";
+    const report = (more = {}, schedule: Record<string, unknown> = daily, from = at(7, 12)) => {
+      const e = engine();
+      e.clock.set(from);
+      return { e, id: create(e, schedule, more) };
+    };
+    /** The engine started at `now` on a computer that started at `booted`, and its first look. */
+    const back = (e: Engine, now: number, booted?: number) => {
+      let look = () => {};
+      e.clock.set(now - 5000);
+      createCheckInScheduler({
+        record: e.record,
+        clock: { now: e.clock.now, after: (_, fn) => ((look = fn), () => {}) },
+        ...(booted !== undefined && { bootedAt: booted }),
+      }).start();
+      e.clock.set(now);
+      look();
+    };
+    const missed = (e: Engine, id: string) =>
+      runs(e.record, id)
+        .toReversed()
+        .map((run) => [run.slot, run.status, run.reason]);
+    const lines = (e: Engine, id: string) =>
+      messagesOf(e.record, id).filter((message) => message.role === "system");
+
+    for (const target of ["one-task", "new-task"]) {
+      it(`#6703: each missed day has its own run, with one line for the gap and nothing sent, for a ${target} routine`, () => {
+        const { e, id } = report({ target });
+        back(e, at(10, 18), at(10, 17));
+        expect(missed(e, id)).toEqual(
+          [8, 9, 10].map((day) => [at(day), "skipped-missed", UNKNOWN]),
+        );
+        // The newest is the latest day's, in the runs of the routine and as its last.
+        const newest = page<{ runs: CheckInRun[] }>(e.record, "checkin.runs", {
+          ...{ checkInId: id, limit: 1 },
+        }).runs;
+        expect(newest).toMatchObject([{ slot: at(10) }]);
+        expect(page<{ runs: HistoryRun[] }>(e.record, "checkins.runs", {}).runs).toHaveLength(3);
+        expect(lines(e, id)).toMatchObject([
+          {
+            text: 'The routine "Morning" was missed on 3 days, from 2026-12-08 08:15 (UTC) to 2026-12-10 08:15 (UTC).',
+            missedRun: {
+              ...{ kind: "routine-missed", dueAt: at(10), wallAt: at(10) },
+              ...{ sinceWallAt: at(8), days: 3 },
+            },
+          },
+        ]);
+        expect(lines(e, id)[0]?.missedRun).not.toHaveProperty("why");
+        expect(sent(e.record, id)).toEqual([]);
+        expect(checkIn(e.record, id)).toMatchObject({
+          ...{ enabled: true, nextRunAt: at(11), lastStatus: "skipped-missed" },
+        });
+        // Looked at again it adds nothing, and Friday's goes at its time.
+        e.scheduler.tick();
+        expect(runs(e.record, id)).toHaveLength(3);
+        e.clock.set(at(11));
+        expect(e.scheduler.tick()).toBe(1);
+        expect(sent(e.record, id)).toHaveLength(1);
+      });
+    }
+
+    it("#6703: a longer gap counts each day once and leaves out the days it was paused", () => {
+      const { e, id } = report({ target: "one-task" });
+      back(e, at(9, 18), at(9, 17));
+      e.command("checkin.disable", { checkInId: id });
+      // Thursday and Friday go by while it is paused.
+      e.clock.set(at(11, 12));
+      e.command("checkin.enable", { checkInId: id });
+      back(e, at(16, 18), at(16, 17));
+      expect(runs(e.record, id).toReversed()).toMatchObject(
+        [8, 9, 12, 13, 14, 15, 16].map((day) => ({ slot: at(day), status: "skipped-missed" })),
+      );
+      expect(lines(e, id).map(({ missedRun }) => missedRun)).toMatchObject([
+        { sinceWallAt: at(8), wallAt: at(9), days: 2 },
+        { sinceWallAt: at(12), wallAt: at(16), days: 5 },
+      ]);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(at(17));
+    });
+
+    it("#6703: a day the person skipped is none of the missed ones, after the clock went back", () => {
+      const { e, id } = report({ target: "one-task" });
+      skipSlot(e, id, at(8));
+      e.command("checkin.disable", { checkInId: id });
+      e.clock.set(at(6, 12));
+      e.command("checkin.enable", { checkInId: id });
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(at(7));
+      back(e, at(10, 18), at(10, 17));
+      expect(missed(e, id)).toEqual([7, 9, 10].map((day) => [at(day), "skipped-missed", UNKNOWN]));
+      expect(lines(e, id)).toMatchObject([{ missedRun: { sinceWallAt: at(7), days: 3 } }]);
+    });
+
+    it("#6703: a missed day has a reason only from the computer's last start on, as Clawtrate may have been closed before it", () => {
+      const { e, id } = report({ target: "one-task" });
+      // The computer started again on Wednesday at noon, and Clawtrate on Thursday evening.
+      back(e, at(10, 18), at(9, 12));
+      expect(missed(e, id).map(([, , reason]) => reason)).toEqual([UNKNOWN, UNKNOWN, CLOSED]);
+      // Not one reason for them all, so the line gives none.
+      expect(lines(e, id)[0]?.missedRun).not.toHaveProperty("why");
+      // On all the while with Clawtrate closed, and not started again: that is known for each day.
+      const on = report({ target: "one-task" });
+      back(on.e, at(10, 18), at(7, 13));
+      expect(missed(on.e, on.id).map(([, , reason]) => reason)).toEqual([CLOSED, CLOSED, CLOSED]);
+      expect(lines(on.e, on.id)).toMatchObject([{ missedRun: { days: 3, why: "closed" } }]);
+      const other = report();
+      back(other.e, at(8, 18));
+      expect(missed(other.e, other.id)).toEqual([[at(8), "skipped-missed", UNKNOWN]]);
+      expect(lines(other.e, other.id)[0]?.missedRun).not.toHaveProperty("days");
+    });
+
+    it("#6703: each record asks for its id without an argument, as one that takes none may refuse it", () => {
+      const { e, id } = report({ target: "one-task" });
+      const newId = (...given: unknown[]) => {
+        if (given.length > 0) throw new TypeError("an id takes no argument");
+        return randomUUID();
+      };
+      const decide = (kind: string, payload: Record<string, unknown>) =>
+        e.record.view((state) =>
+          CHECKIN_DECIDERS[kind]!(state, { id: "look", kind, payload, at: at(10, 18) }, newId),
+        );
+      const ran = (decision: ReturnType<typeof decide>) =>
+        "refused" in decision
+          ? decision.refused
+          : decision.events.filter(({ kind }) => kind === "checkin.ran").length;
+      expect(ran(decide("checkin.run", { checkInId: id }))).toBe(1);
+      expect(ran(decide("checkin.fire", { checkInId: id, slot: at(8) }))).toBe(3);
+    });
+
+    it("#6703: back within today's ten minutes, the days before are missed and only today's is sent", () => {
+      const { e, id } = report({ target: "one-task" });
+      back(e, at(10, 8, 20), at(10, 8, 18));
+      expect(runs(e.record, id).toReversed()).toMatchObject([
+        { slot: at(8), status: "skipped-missed" },
+        { slot: at(9), status: "skipped-missed" },
+        { slot: at(10), status: "sent" },
+      ]);
+      expect(messagesOf(e.record, id).map(({ role }) => role)).toEqual(["system", "person"]);
+      expect(checkIn(e.record, id)).toMatchObject({ lastStatus: "sent", nextRunAt: at(11) });
+    });
+
+    it("#6703: missed days and the run sent on time with them aren't said to be started by hand", () => {
+      const { e, id } = report({ target: "one-task" });
+      back(e, at(10), at(9, 12));
+      e.command("checkin.run", { checkInId: id });
+      for (const [kind, of] of [
+        ["checkin.runs", { checkInId: id }],
+        ["checkins.runs", {}],
+      ] as const) {
+        const { runs: all } = page<{ runs: ListedRun[] }>(e.record, kind, of);
+        const told = all.map(({ slot, status, manual }) => [slot, status, manual]);
+        expect(told).toHaveLength(4);
+        expect(told).toEqual(
+          expect.arrayContaining([
+            [at(8), "skipped-missed", undefined],
+            [at(9), "skipped-missed", undefined],
+            [at(10), "sent", undefined],
+            [at(10), "skipped-busy", true],
+          ]),
+        );
+      }
+    });
+
+    it("#6703: a routine with a few times a day misses each, and one that runs all day a day at a time", () => {
+      const twice = { ...daily, expression: "15 8,17 * * *" };
+      const few = report({ target: "one-task" }, twice, at(8, 7));
+      back(few.e, at(8, 18), at(8, 17, 50));
+      expect(runs(few.e.record, few.id).toReversed()).toMatchObject([
+        { slot: at(8) },
+        { slot: at(8, 17) },
+      ]);
+      expect(lines(few.e, few.id)).toMatchObject([{ missedRun: { days: 1, sinceWallAt: at(8) } }]);
+
+      const often = { ...daily, expression: "*/15 * * * *" };
+      const { e, id } = report({ target: "one-task" }, often, at(8, 9, 50));
+      e.clock.set(at(8, 10, 0));
+      e.scheduler.tick();
+      // Off from Tuesday morning, back on Friday: Wednesday and Thursday had no run at all.
+      back(e, at(11, 8, 5), at(11, 8, 1));
+      expect(runs(e.record, id).toReversed()).toMatchObject([
+        { slot: at(8, 10, 0), status: "sent" },
+        { slot: at(9, 0, 0), status: "skipped-missed" },
+        { slot: at(10, 0, 0), status: "skipped-missed" },
+        { slot: at(11, 8, 0) },
+      ]);
+    });
+
+    it("#6703: a gap of years records the last one alone, a year of days", () => {
+      const { e, id } = report({ target: "one-task" });
+      const now = at(8, 18) + 3 * 365 * DAY;
+      back(e, now, now - HOUR);
+      const slots = runs(e.record, id).map((run) => run.slot);
+      expect(slots).toHaveLength(365);
+      expect(slots[0]).toBe(at(8) + 3 * 365 * DAY);
+      expect(new Set(slots).size).toBe(365);
+    });
   });
 
   describe("#5276: a routine whose bot's plan is used up", () => {
@@ -703,17 +930,13 @@ describe("check-ins", () => {
       expect(runs(e.record, id).map((run) => run.status)).toEqual([status]);
     });
 
-    it("#5276: one time only, it is off and stays, and Run now runs it", async () => {
+    it("#8850: one time only, it is sent all the same, so its chat and a notification say it failed", async () => {
       const e = engine();
       const id = create(e, { kind: "once", at: T0 + HALF });
       usedUp(e, T0 + 2 * HALF);
       await due(e, 1);
-      const held = checkIn(e.record, id);
-      expect(held).toMatchObject({ enabled: false, lastStatus: "skipped-run-limit" });
-      // Neither of its bot's own limits stopped it.
-      expect(held).not.toHaveProperty("notRun");
-      expect(e.command("checkin.run", { checkInId: id }).receipt.error).toBeNull();
-      expect(sent(e.record, id)).toHaveLength(1);
+      expect(checkIn(e.record, id)).toMatchObject({ enabled: false, lastStatus: "sent" });
+      expect([chats(e), sent(e.record, id).length]).toEqual([1, 1]);
     });
   });
 
@@ -795,7 +1018,7 @@ describe("check-ins", () => {
     expect(result.events).toHaveLength(0);
   });
 
-  it("#3612: consecutive misses keep the first due time and name, and an older line replays as text", () => {
+  it("#3612: a missed run's line keeps its due time and the name it had, a later miss has its own, and an older line replays as text", () => {
     const e = engine();
     const timeZone = "America/New_York";
     const id = create(e, { kind: "cron", expression: "30 7 * * *", timeZone });
@@ -809,6 +1032,10 @@ describe("check-ins", () => {
     e.clock.set(dueAt + 25 * HOUR);
     e.scheduler.tick();
     expect(runs(e.record, id)).toHaveLength(2);
+    const later = {
+      text: 'The routine "Renamed" was missed at 2026-12-08 07:30 (America/New_York).',
+      missedRun: { name: "Renamed", dueAt: dueAt + 24 * HOUR },
+    };
     const text = 'The routine "Morning" was missed at 2026-12-07 07:30 (America/New_York).';
     const missedRun = {
       kind: "routine-missed",
@@ -820,10 +1047,12 @@ describe("check-ins", () => {
     const events = e.record.eventsAfter(0).filter((event) => event.kind === "message.sent");
     expect(events.map(({ payload }) => payload)).toMatchObject([
       { checkInId: id, text, missedRun },
+      { checkInId: id, ...later },
     ]);
     expect(events[0]!.payload.line).toBeUndefined();
     expect(messagesOf(e.record, id)).toMatchObject([
       { role: "system", line: null, text, missedRun },
+      { role: "system", line: null, ...later },
     ]);
 
     // Replay the original task and message as written before the extra fields.
@@ -1281,6 +1510,39 @@ describe("check-ins", () => {
     expect(checkIn(e.record, id)).toMatchObject({ nextRunAt: T0 + HOUR, enabled: true });
   });
 
+  it("#7249: purging an unfinished bot releases only its own expired routine deletion", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const botId = "bot-1";
+    const landing = "machine:office:wren:1";
+    const source = `${landing}:routine:morning`;
+    const older = `${landing}:routine:evening`;
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(landing, botId);
+      db.prepare("INSERT INTO removed_check_in_sources (source_id) VALUES (?)").run(older);
+    } finally {
+      db.close();
+    }
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const made = e.record.commit({
+      id: "effect:move:morning",
+      kind: "checkin.create",
+      payload: { botId, name: "Morning", text: "Plan.", schedule, target: "new-task", source },
+      at: T0,
+    });
+    const checkInId = (made.events[0]?.payload.checkIn as CheckIn).id;
+    e.command("checkin.remove", { checkInId });
+    e.clock.set(T0 + HOUR + 1);
+    e.scheduler.tick();
+    expect(e.record.view((state) => state.removedCheckIn(checkInId))).toBeUndefined();
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(true);
+    e.bot("remove");
+    e.bot("purge");
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(false);
+    expect(e.record.view((state) => state.checkInSourceRemoved(older))).toBe(true);
+  });
+
   it("a removed bot's check-ins stop and come back on restore with a run from then; purged, they go", () => {
     const e = engine();
     const on = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
@@ -1731,7 +1993,8 @@ describe("check-ins across daylight-saving changes", () => {
       e.clock.set(utc("2027-03-14T07:30") + late);
       expect(e.scheduler.tick()).toBe(late <= GRACE ? 1 : 0);
       expect(timeline(e, id)).toEqual([
-        late <= GRACE ? ["2027-03-14T07:30", "sent"] : ["2027-03-13T07:30", "skipped-missed"],
+        ["2027-03-13T07:30", "skipped-missed"],
+        ["2027-03-14T07:30", late <= GRACE ? "sent" : "skipped-missed"],
       ]);
       expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2027-03-15T06:30"));
     }
@@ -2622,6 +2885,7 @@ describe("skipping one run of a repeating routine", () => {
         await expect(move()).rejects.toThrow(/Undo the skip/);
         stop();
         expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
       }
       const due = slot + count * five;
       for (let at = slot; at < due; at += five) {
@@ -2669,6 +2933,7 @@ describe("skipping one run of a repeating routine", () => {
         await expect(move()).rejects.toThrow();
         stop();
         expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
       }
       const cron = (expression: string) => ({ kind: "cron", expression, timeZone: "UTC" });
       if (after === "edit" || after === "edit to other times") {

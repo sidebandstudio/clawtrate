@@ -26,6 +26,7 @@ import {
   type LimitLowered,
   type MissedRun,
   type RoutineMade,
+  MISSED_WHYS,
   MAX_HISTORY_ITEMS,
   MAX_REACTION_NAMES,
   MAX_REACTIONS_PER_MESSAGE,
@@ -59,7 +60,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
+import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS, saidInto } from "@clawtrate/engine/wire";
 import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
@@ -227,6 +228,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "google-access":
+      return { kind: line.kind, botId: line.botId, botSequence: line.botSequence };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
     case "folder-tools-off":
@@ -725,6 +728,7 @@ const toldWords = ({ text, change, line }: Message): string =>
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
 const settingChangeOf = ({
+  botId,
   changeId,
   setting,
   undone,
@@ -734,6 +738,13 @@ const settingChangeOf = ({
   settingChange: {
     changeId,
     setting: settingId(setting),
+    // ask_again changes only the calling bot. Discard an inconsistent or incomplete key.
+    ...(isId(botId) &&
+      setting.slice(0, setting.lastIndexOf(":")) === `asks-again:${botId}` &&
+      setting.length > setting.lastIndexOf(":") + 1 && { rulesBotId: botId }),
+    ...(setting.startsWith("agent-install:") && {
+      installAgent: setting.slice("agent-install:".length),
+    }),
     undone,
     replaced: replacedBy !== undefined,
     ...(yours !== undefined && { yours }),
@@ -743,7 +754,7 @@ const settingChangeOf = ({
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun === undefined) return null;
-  const { kind, name, dueAt, timeZone, wallAt, plan } = missedRun;
+  const { kind, name, dueAt, timeZone, wallAt, plan, sinceWallAt, days, why } = missedRun;
   const out =
     kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
       ? { id: plan.id, name: plan.name, until: plan.until }
@@ -758,6 +769,10 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     dueAt: dueAt >= 0 ? date(dueAt) : null,
     timeZone: words(timeZone),
     wallAt: date(wallAt),
+    ...(isCount(sinceWallAt) &&
+      date(sinceWallAt) !== null &&
+      isCount(days) && { sinceWallAt, days }),
+    ...(why !== undefined && MISSED_WHYS.includes(why) && { why }),
     ...(out && { plan: out }),
   };
 }
@@ -1512,8 +1527,12 @@ function foldTurn(
   started: (item: WorkItem) => string | null,
   sentAgain = false,
   onNo?: Run["endedOnNo"],
+  sendsAgain?: number,
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
+  const from = [
+    ...[work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo],
+    sendsAgain,
+  ];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1522,6 +1541,7 @@ function foldTurn(
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(sendsAgain === undefined ? {} : { sendsAgain }),
     ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
@@ -1609,6 +1629,8 @@ function staticFoldOf(
   // What the ids the messages here were sent under begin with: of one that is another sent again,
   // what that one's are known by (`sendAgainPrefix`).
   const sentUnder = new Set<string>();
+  // The runs the person said more into, or answered a question of.
+  const saidMore = new Set<string>();
 
   const brief = briefOf(record);
   const running = record.turns.find((turn) => turn.status === "running");
@@ -1637,6 +1659,7 @@ function staticFoldOf(
         if (message.status === "streaming") storedStreamingByTurn.set(message.turnId, message);
       }
       if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
+      if (message.role === "person") saidMore.add(message.turnId);
     }
 
     // An answer to a question goes on in the thread of the run that asked.
@@ -1713,6 +1736,16 @@ function staticFoldOf(
     messagedOf(item, record.task, botNames, listedIndex, repliedFrom);
   const started = (item: WorkItem) => startedOf(item, record.task, listedIndex);
 
+  /** How many messages go with `messageId` when it is sent again; undefined for it alone. */
+  const sendsWith = (messageId: string): number | undefined => {
+    const attempts = startedBy.get(messageId) ?? [];
+    const first = record.messages[messageFirstIndex.get(messageId) ?? -1];
+    if (first === undefined || !attempts.some((id) => saidMore.has(id))) return undefined;
+    const went = (id: string) => sentUnder.has(sendAgainPrefix(id));
+    const { length } = saidInto(first, new Set(attempts), record.messages, went);
+    return length > 1 ? length : undefined;
+  };
+
   const staticRuns: Run[] = [];
   const gaveBackByTurn: boolean[] = [];
   const messagedByTurn: (Messaged | null)[][] = [];
@@ -1740,6 +1773,10 @@ function staticFoldOf(
     const sentAgain =
       (turn.status === "failed" || turn.status === "stopped") &&
       sentUnder.has(sendAgainPrefix(turn.messageId));
+    const sendsAgain =
+      (turn.status === "failed" || turn.status === "stopped") && !sentAgain
+        ? sendsWith(turn.messageId)
+        : undefined;
     gaveBackByTurn.push(gave);
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
@@ -1758,6 +1795,7 @@ function staticFoldOf(
           started,
           sentAgain,
           endedOnNo(turn, work, reqs, record.messages),
+          sendsAgain,
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],

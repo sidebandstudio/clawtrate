@@ -6,6 +6,7 @@ import {
   gatewayStamp,
   listedBots,
   sameStamp,
+  WHILE_OPEN,
   type GatewayStamp,
   type ClawtrateState,
   type ConnectionState,
@@ -135,7 +136,14 @@ import {
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
-import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
+import {
+  computerName,
+  machineInside,
+  machineLabel,
+  sharedMachineInside,
+  sharedMachineLabel,
+  useMachines,
+} from "../machine.ts";
 import { conversationRoute, mainRoute, type Route } from "../navigation.ts";
 import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
@@ -160,8 +168,10 @@ import {
   type OwnMarkModel,
 } from "../own-mark.ts";
 import {
+  appUpdatesIt,
   mayUpdateEngine,
   updateOn,
+  updatesWithApp,
   updateAsked,
   updateEnded,
   updateView,
@@ -900,6 +910,18 @@ function PairedDevices({
   );
 }
 
+/** An engine that the Clawtrate app there updates: nothing to press. */
+function UpdatedByApp({ title }: { title: string }) {
+  return (
+    <RowContent
+      icon="arrow.triangle.2.circlepath"
+      label="Software update"
+      line={title}
+      lineID="engine-update-row-line"
+    />
+  );
+}
+
 function GatewayDetails({
   paired,
   connection,
@@ -916,12 +938,19 @@ function GatewayDetails({
   const { send, redact, engine, engineSession } = runtime;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  const label = sharedMachineLabel(runtime);
   const mark = useOwnMark(runtime.ownMark);
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
+  // It needs no connection and no permission, so this row is there without them too.
+  const byApp =
+    connection.cantRunComputer === true
+      ? null
+      : appUpdatesIt(runtime, () => computerName(runtime), undefined);
+  const software = updateRow || (byApp && <UpdatedByApp title={byApp.title} />);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
   const stamp = gatewayStamp(connection);
@@ -934,6 +963,12 @@ function GatewayDetails({
 
   return (
     <Form testID="gateway-details" modifiers={look}>
+      {/* The bar cuts a long title at its end, where it says which of a Mac's two engines this is. */}
+      {label?.endsWith(WHILE_OPEN) && (
+        <Group>
+          <Words testID="machine-full-name">{label}</Words>
+        </Group>
+      )}
       {actions.reconnect && (
         <Group>
           <UIButton
@@ -955,7 +990,7 @@ function GatewayDetails({
         title="Connection"
         footer={
           engine &&
-          !updateRow && (
+          !software && (
             <Words style="footnote" color="text-muted" testID="engine-update-access">
               {connection.cantRunComputer === true
                 ? OWNER_UPDATES
@@ -1001,7 +1036,7 @@ function GatewayDetails({
             </Words>
           </LabeledContent>
         ) : null}
-        {updateRow}
+        {software}
       </Group>
       {isCleartext(connection.gatewayUrl) && (
         <Hosted>
@@ -1243,7 +1278,7 @@ export function Settings({
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
   // A popped page stays drawn for the slide out. Its alerts stop taking presses as soon as it goes.
   const paired = usePairedDevices(
@@ -1286,6 +1321,7 @@ export function Settings({
         ? `Couldn't read this. ${[...new Set(facts.unread.map((file) => redact(file.reason)))].join(" ")}`
         : null;
   const canUpdate = manage && (connected || asked);
+  const byApp = canUpdate ? appUpdatesIt(runtime, () => computerName(runtime), update) : null;
   const updateWords =
     canUpdate && machine !== undefined && update
       ? updateView(update, {
@@ -1301,18 +1337,21 @@ export function Settings({
   if (updatingForAlerts && (!visible || !machines.includes(updatingForAlerts)))
     setUpdatingForAlerts(null);
   const checked = useRef(new Set<number>());
+  const withApp = updatesWithApp(runtime);
   useEffect(() => {
     if (!visible) checked.current.clear();
-    else if (manage && connected && !checked.current.has(runtime.generation)) {
+    else if (manage && connected && !withApp && !checked.current.has(runtime.generation)) {
       checked.current.add(runtime.generation);
       if (!asked && phase !== "checking") void send({ type: "checkEngineUpdate" }).catch(() => {});
     }
-  }, [visible, manage, connected, runtime, phase, asked, send]);
+  }, [visible, manage, connected, withApp, runtime, phase, asked, send]);
   const pressUpdate = (press: UpdatePress) => void send(press).catch(() => {});
   const updateRow =
     canUpdate &&
     machine &&
-    (update && updateWords ? (
+    (byApp ? (
+      <UpdatedByApp title={byApp.title} />
+    ) : update && updateWords ? (
       <ButtonRow
         icon="arrow.triangle.2.circlepath"
         label={update.phase === "available" || asked ? updateOn(machine) : "Software update"}
@@ -1486,11 +1525,11 @@ export function Settings({
     supported:
       connection.pushOffUntil === true ||
       machines.some((each) => each.client.state.connection.pushOffUntil),
-    update: older.length ? `${updateOn(listNames(older.map(machineLabel)))} to pause alerts.` : "",
+    update: older.length ? `${updateOn(listNames(older.map(machineInside)))} to pause alerts.` : "",
     updates: older.flatMap((each) => {
       const link = each.client.state.connection;
       if (link.status !== "connected" || !mayUpdateEngine(each, link)) return [];
-      const spoken = updateOn(machineLabel(each));
+      const spoken = updateOn(machineInside(each));
       return {
         id: `alerts-update-${each.generation}`,
         label: older.length > 1 ? spoken : FIRST_RUN_WORDS.update,
@@ -1499,7 +1538,7 @@ export function Settings({
       };
     }),
     waiting: waiting.length
-      ? `${listNames(waiting.map(machineLabel))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
+      ? `${listNames(waiting.map(machineInside))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
       : "",
   };
   const alertTerms = `${NOTIFICATIONS} alerts`;
@@ -1604,7 +1643,10 @@ export function Settings({
               {...(machine !== undefined
                 ? {
                     label: M.machines,
-                    line: M.line(machine, connection.status === "connected"),
+                    line: M.line(
+                      sharedMachineLabel(runtime) ?? machine,
+                      connection.status === "connected",
+                    ),
                     lineID: "settings-machine-line",
                   }
                 : {

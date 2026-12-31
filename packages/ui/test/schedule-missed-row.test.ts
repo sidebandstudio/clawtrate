@@ -183,8 +183,8 @@ describe("a missed run on its row", () => {
     expect(rowLabel(unknown, "Otto", later)).toMatch(/, done today$/u);
   });
 
-  // What the engine gives: the first run due while it was away, and when it was back
-  // (packages/engine-client/test/routine-missed-recovery.test.ts).
+  // What an engine from before #6703 gives: the first run due while it was away, and when it was
+  // back. One since then gives the last run due (packages/engine-client/test/routine-missed-recovery.test.ts).
   it("#6706: a daily routine away from Friday evening to Monday at 9 says so up to today, not Saturday alone", () => {
     const nine = at("2026-11-16T14:00:00Z");
     const away = { ...missed, lastDueAt: at("2026-11-14T13:15:00Z"), lastRunAt: nine };

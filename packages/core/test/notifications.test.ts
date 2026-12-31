@@ -118,6 +118,37 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     });
   });
 
+  it("#7751: a word of a reply looks at no chat for news, and one chat's news looks at each once", () => {
+    let reads = 0;
+    const counted = (at: number, init: Partial<Task> = {}): Task => {
+      const key = `${A}-${at}`;
+      return Object.defineProperty(task(key, init), "key", {
+        enumerable: true,
+        get() {
+          reads += 1;
+          return key;
+        },
+      });
+    };
+    const chats = Array.from({ length: 100 }, (_, at) => counted(at));
+    chats[99] = counted(99, { status: "running" });
+    const before = state({ marlow: chats });
+    reads = 0;
+    expect(noticesBetween(before, { ...before }, VIEW)).toEqual([]);
+    expect(reads).toBe(0);
+
+    const after = { ...before, tasksByBot: { marlow: chats.with(99, counted(99)) } };
+    after.tasksByBot.marlow[99]!.status = "done";
+    reads = 0;
+    expect(noticesBetween(before, after, VIEW).map(({ event }) => event)).toEqual(["finished"]);
+    expect(reads).toBeLessThan(1_000);
+
+    // A whole run between two lists is told, though the rows are the same.
+    const same = state({ marlow: [task(A, { status: "done" })] });
+    const news = noticesBetween(same, { ...same, taskNews: [A] }, VIEW);
+    expect(news.map(({ event }) => event)).toEqual(["finished"]);
+  });
+
   it("F-204 a bot's main conversation has no task name: the text alone", () => {
     const [notice] = between(
       running(A, { isMain: true }),
@@ -478,9 +509,34 @@ describe("who is looking (section 2)", () => {
     pip: [task(B, { status: "done" })],
   });
 
-  it("F-204 a focused window silences only the bot on screen; every other bot notifies", () => {
+  it("F-204 a run that finished is silent for the bot on screen in a focused window; every other bot's notifies", () => {
     const shown = noticesBetween(before, after, { onScreenBot: "marlow", focused: true, off: [] });
     expect(shown.map((each) => each.botId)).toEqual(["pip"]);
+  });
+
+  it("#7372 F-204: a focused window silences the chat on screen; in the bot's other chats what needs the person notifies, and a finished run doesn't", () => {
+    const OTHER = "agent:marlow:other";
+    const chats = (each: (key: string) => Task) => state({ marlow: [each(A), each(OTHER)] });
+    const shown = (init: Partial<Task>, view: Partial<NoticeView> = {}) =>
+      noticesBetween(
+        chats((key) => running(key)),
+        chats((key) => task(key, init)),
+        { ...VIEW, onScreenBot: "marlow", onScreenTask: A, focused: true, ...view },
+      ).map((each) => each.taskKey);
+    const needs: Partial<Task>[] = [
+      { status: "waiting", waitingFor: "question" },
+      { status: "waiting", waitingFor: "approval" },
+      { status: "failed" },
+    ];
+    for (const init of needs) {
+      expect(shown(init)).toEqual([OTHER]);
+      // The bot is open with no chat of its own on screen yet.
+      expect(shown(init, { onScreenTask: null })).toEqual([A, OTHER]);
+      expect(shown(init, { focused: false })).toEqual([A, OTHER]);
+      expect(shown(init, { off: ["marlow"] })).toEqual([]);
+    }
+    expect(shown({ status: "done" })).toEqual([]);
+    expect(shown({ status: "done" }, { focused: false })).toEqual([A, OTHER]);
   });
 
   it("#3535: the live call's completion stays quiet, but questions, failures and other tasks still notify", () => {
@@ -877,9 +933,9 @@ describe("a held Finished. (section 2)", () => {
     notifier.update(state(one(A, running())), true);
     fire();
     expect(shown).toEqual([]);
-    // Waiting while its bot is on screen: the question is silenced, and the Finished. goes too.
+    // Waiting while it is on screen: the question is silenced, and the Finished. goes too.
     notifier.update(state(one(A, task(A, { status: "done" }))), true);
-    view = { onScreenBot: "marlow", focused: true, off: [] };
+    view = { onScreenBot: "marlow", onScreenTask: A, focused: true, off: [] };
     notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "question" }))), true);
     view = VIEW;
     fire();
@@ -1084,11 +1140,11 @@ describe("a task's own setting (section 8)", () => {
 
   it("F-367 the focus rule and quiet hours still apply to a task set to On", () => {
     const tasks = [choice(A, true)];
-    expect(
-      noticesBetween(before, after, { ...VIEW, tasks, onScreenBot: "marlow", focused: true }).map(
-        (each) => each.taskKey,
-      ),
-    ).toEqual([B]);
+    const view = { ...VIEW, tasks, onScreenBot: "marlow", onScreenTask: A, focused: true };
+    expect(noticesBetween(before, after, view).map((each) => each.taskKey)).toEqual([
+      "agent:marlow:c",
+      B,
+    ]);
     const shown: TaskNotice[] = [];
     const notifier = createNotifier({
       view: () => ({ ...VIEW, tasks, quiet: true }),

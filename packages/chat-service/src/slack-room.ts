@@ -832,7 +832,7 @@ export class SlackRoom extends InstallationRoom {
     link: Link,
     thread: string,
     eventId?: string,
-    only?: "question" | "working",
+    only?: "question" | "working" | "waiting",
     /** The question whose own working line stays. */
     but: string | false = false,
   ): Promise<void> {
@@ -841,6 +841,7 @@ export class SlackRoom extends InstallationRoom {
     for (const [name, line] of this.host.kept.list<Line>(prefix)) {
       if (line.says === "working") {
         if (
+          only === "waiting" ||
           !name.startsWith(`${prefix}:`) ||
           name === `${prefix}:${but}` ||
           (eventId !== undefined && name !== `${prefix}:${eventId}`)
@@ -1063,7 +1064,9 @@ export class SlackRoom extends InstallationRoom {
         }
         if (!thread) return { outcome: "failed", why: "refused" };
         const spot = this.#spot(link, thread);
-        if (status !== "waiting") await this.#clearLine(link, thread, send.eventId);
+        // What still works keeps the line it has where Slack takes no status.
+        const only = status === "working" ? "waiting" : undefined;
+        if (status !== "waiting") await this.#clearLine(link, thread, send.eventId, only);
         const answer = await this.#status(
           link,
           channel,

@@ -55,6 +55,7 @@ import {
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
+  type Took,
   workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
@@ -542,6 +543,8 @@ type Watching = {
   end(): void;
 };
 
+/** How long an engine joined by a link has to say whether a message still without an answer came. */
+const CAME_WAIT_MS = 4_000;
 /** Until the machine or endMade takes over, the try owns the slot and forward together. */
 type PairingAttempt = { pending?: { slot: RemovalSlot; held: Held } };
 
@@ -1652,6 +1655,25 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   // By the engine's id, never the address: a forward's is loopback wherever it leads, and `ssh` to
   // this computer's own name leads back here.
   const here = async (engineId: string) => options.runsHere?.(engineId);
+  /**
+   * What became of a message, by the engine `client` is connected to: it closes the message's id, so
+   * one it doesn't have can't come any more, also not from a session that still holds there. Null
+   * where it can't say: then the message may still have come.
+   */
+  const closedBy =
+    (client: EngineClient): Took =>
+    async (taskId, id) => {
+      const made = await client.settleSend(taskId, id);
+      return typeof made === "string" || made;
+    };
+  /** The same as `asks` finds it, or null when that takes too long for a link just used. */
+  const inTime =
+    (asks: Took): Took =>
+    (...asked) => {
+      const late = Promise.withResolvers<null>();
+      const timer = setTimeout(() => late.resolve(null), CAME_WAIT_MS);
+      return Promise.race([asks(...asked), late.promise]).finally(() => clearTimeout(timer));
+    };
   /** How each machine's client dials: a later connection may bring the same client a new way. */
   const dials = new WeakMap<EngineClient, (url: string) => EngineSocket>();
   /** Its silence is noticed, as with the computers joined with a code (`onSilent` in `follow`). */
@@ -1679,6 +1701,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsRoutineFiles: true,
     });
     dials.set(client, dial);
     return client;
@@ -2181,6 +2204,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsLimit: true,
         showsServiceWaits: true,
         showsWorkspaces: true,
+        readsRoutineFiles: true,
       });
       const outcome = await joined(pairing, url, engineId, signal, watching, openMs, sendBy);
       if (outcome === "in" && paired !== null) {
@@ -2302,9 +2326,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.checkOpen = false;
     machine.keyAsked = 0;
     machine.endAsked = 0;
-    // Its engine ended the session before, so takes nothing more of it: what it holds now says
-    // whether a message still without an answer came (#5762).
-    if (machine.revoked) before.client?.replacedBy(next.holds);
+    // The engine this computer had, by its id and the key kept for it, says whether a message still
+    // without an answer came (#5762). Any other, or one whose key wasn't known, isn't asked. A
+    // session it ended takes nothing more, so there what it holds now is enough.
+    const itsEngine = before.client?.state.connection.gatewayId ?? before.kept?.engineId;
+    if (known !== undefined && !another && itsEngine === engineId) {
+      const asks = machine.revoked ? next.holds : closedBy(next);
+      before.client?.replacedBy(given ? inTime(asks) : asks);
+    }
     machine.client = next;
     machine.forward = held;
     attempt.pending?.slot.release();

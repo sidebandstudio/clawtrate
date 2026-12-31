@@ -55,6 +55,7 @@ import { keepShown } from "../reading-line.ts";
 import {
   briefHere,
   CHANGED_SINCE,
+  CHAT_HAS_BRIEF,
   changesFrom,
   choiceOf,
   draftFor,
@@ -66,7 +67,7 @@ import {
   writeNote,
   type Choice,
 } from "./proposals.ts";
-import type { BriefShell } from "./BriefReply.tsx";
+import type { BriefShell } from "./shell.ts";
 import { dayWords } from "./words.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
 
@@ -92,7 +93,15 @@ type CreateAnswer =
   | { made: Routine; change: string | null; back?: BriefRoutineEdit }
   // `under`: what is said under the line once the card is gone, unless the record shows it on as
   // the press `asked`, on the routine `id` its write addressed when it named one.
-  | { error: string; under?: string; asked?: Choice; id?: string; close?: boolean; retry?: boolean }
+  | {
+      error: string;
+      open?: Pick<Routine, "id" | "botId">;
+      under?: string;
+      asked?: Choice;
+      id?: string;
+      close?: boolean;
+      retry?: boolean;
+    }
   | { listed: true; retry?: boolean };
 
 type Creation = {
@@ -261,14 +270,14 @@ async function createBrief(
   const receipt = (commandId: string) =>
     env.invoke({ type: "readRoutineCreate", commandId, stamp }).catch(() => null);
   const occupied = async (existing: Routine, retry = false): Promise<CreateAnswer> => {
-    await refresh();
-    return repeats(existing)
-      ? { listed: true, retry }
-      : {
-          retry,
-          error: "Couldn't turn it on. That chat already has a brief routine.",
-          close: true,
-        };
+    await refresh().catch(() => undefined);
+    if (repeats(existing) && (retry || !input.taskId)) return { listed: true, retry };
+    return {
+      retry,
+      error: "Couldn't turn it on. That chat already has a brief routine.",
+      close: true,
+      open: { id: existing.id, botId: existing.botId },
+    };
   };
 
   // A receipt or replay proves the original create. Only a further press can
@@ -288,7 +297,8 @@ async function createBrief(
     if (!env.connection.routineGuards) {
       if (!same)
         return {
-          error: `${name}'s brief was already on, so your changes weren't saved. Make them in Routines.`,
+          error: `${name}'s brief was already on, so your changes weren't saved.`,
+          open: { id: made.id, botId: made.botId },
           close: true,
         };
       return { made, change: null };
@@ -342,6 +352,10 @@ async function createBrief(
       const existing =
         goesThere(before, input) ??
         before.find((each) => briefHere(each, brief.routineId, env.taskKey));
+      if (existing && repeats(existing)) {
+        await refresh().catch(() => undefined);
+        return { listed: true };
+      }
       if (existing) return occupied(existing);
     }
   }
@@ -369,6 +383,21 @@ async function createBrief(
       ? settle(result.routine)
       : { made: result.routine, change: result.change ?? null };
 
+  if (result.status === "refused" && result.error === CHAT_HAS_BRIEF) {
+    const one = result.existingBrief;
+    if (
+      one?.purpose === "brief" &&
+      one.botId === choice.botId &&
+      input.taskId &&
+      one.sharedSessionKey === input.taskId
+    ) {
+      seen([one]);
+      return occupied(one);
+    }
+    // An older engine or an intervening deletion gives no target. A later
+    // list may already show a different brief in this chat.
+    return { error: "Couldn't turn it on. That chat already has a brief routine.", close: true };
+  }
   const after = await read().catch(() => null);
   const unknown = result.status === "unknown";
   const keep = unknown || (result.status === "not-sent" && commandId === retry);
@@ -1298,7 +1327,28 @@ function RepeatHere({
         if (mine && !answer.close) say(answer.error);
         else {
           if (mine) close();
-          if (answer.under === undefined) tell("danger", answer.error);
+          const target = answer.open;
+          if (target && shell && admin && !away && !env.connection.onlyReads) {
+            const at = stamp();
+            undoing.current = null;
+            runner.tell({
+              tone: "danger",
+              text: answer.error,
+              action: {
+                label: "Open in Routines",
+                onSelect: () => {
+                  const { connection } = bridge.getState();
+                  if (
+                    connection.status === "connected" &&
+                    connection.canManage &&
+                    !connection.onlyReads &&
+                    sameStamp(at, gatewayStamp(connection))
+                  )
+                    shell.openRoutine(target);
+                },
+              },
+            });
+          } else if (answer.under === undefined) tell("danger", answer.error);
           else if (!failedTurnOn(answer.under, { botId, choice: answer.asked, id: answer.id }))
             continue;
           break;

@@ -1,0 +1,7 @@
+- heading "New routine" [level=2]
+- status: This routine was created.
+- textbox "Routine name": Weekly reading list
+- textbox "Instructions": Collect the articles I saved this week and list the three worth reading first.
+- button "Open in Routines"
+- button "Close"
+- button "Discard"
