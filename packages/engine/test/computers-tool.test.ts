@@ -198,28 +198,36 @@ async function engineWith(
   };
 }
 
+function withUpdate(
+  e: Awaited<ReturnType<typeof engineWith>>,
+  app = "local",
+  computer = "Studio",
+  list = false,
+) {
+  const reason = list ? "list computers in chat" : "make this change";
+  return `This version of Clawtrate on ${computer} can't ${reason}.\nEnd your reply with [Open Updates](clawtrate-setting:place/updates/${e.engine.engineId}/${app})`;
+}
+
 describe("#3873: a bot's tools for the person's computers, carried out by their Mac app", () => {
-  it("#3873: both tools are offered with no app seen since the engine started, and a call says to open Clawtrate", async () => {
+  it("#3873: both tools are offered with no app seen since the engine started, and a call says the list is unavailable", async () => {
     expect(TOOLS.map((each) => each.name)).toEqual(
       expect.arrayContaining(["list_computers", "connect_computer_again"]),
     );
     const e = await engineWith({ [LIST]: [tool("list", "list_computers")] });
     await e.say(LIST);
     expect(replies(await e.ended(1))).toEqual([
-      "Open the Clawtrate app on your computer to see your computers.",
+      "The computer list in Clawtrate on Studio is unavailable.",
     ]);
   });
 
-  it("#3873: an older app of the owner's open on the engine's computer is told to update", async () => {
+  it("#3873: an older app of the owner's open on the engine's computer gets its own Updates link", async () => {
     const e = await engineWith({ [LIST]: [tool("list", "list_computers")] });
     // It follows the shell, as an app does, and never says it carries requests.
     const older = await owner(e.engine.port);
     older.send({ t: "follow", stream: "shell" });
     await until(older, (frame) => frame.t === "shell");
     await e.say(LIST);
-    expect(replies(await e.ended(1))).toEqual([
-      "Update Clawtrate on Studio to see your computers.",
-    ]);
+    expect(replies(await e.ended(1))).toEqual([withUpdate(e, "local", "Studio", true)]);
   });
 
   it("#3873: a list goes to the app that carries requests, holds only its action, and gives the bot the engine's own ids", async () => {
@@ -314,8 +322,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     await app.closed;
     expect(replies(await e.ended(2)).slice(-2)).toEqual([
       COMPUTERS_WORDS.listAgain,
-      "Clawtrate on Studio closed before it answered, so it isn't known whether that happened. " +
-        "Call list_computers before you try again.",
+      "Clawtrate on Studio closed before it answered, so it isn't known whether that happened.",
     ]);
   });
 
@@ -329,7 +336,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     );
     await e.say(LIST);
     expect(replies(await e.ended(1))).toEqual([
-      "Open the Clawtrate app on your computer to see your computers.",
+      "The computer list in Clawtrate on Studio is unavailable.",
     ]);
     expect(askedEver(device)).toBe(false);
   });
@@ -380,16 +387,14 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     expect(askedEver(app)).toBe(false);
   });
 
-  it("#3873: an app that goes before it answers a list is only asked again, and nothing it sends later is taken", async () => {
+  it("#3873: a closed app leaves the list unavailable and its late answer is ignored", async () => {
     const e = await engineWith({ [LIST]: [tool("list", "list_computers")] });
     const app = await carrier(e.engine.port);
     await e.say(LIST);
     const request = await requestOf(app);
     app.socket.close();
     await app.closed;
-    expect(replies(await e.ended(1))).toEqual([
-      "Clawtrate on Studio closed before it answered. Try again.",
-    ]);
+    expect(replies(await e.ended(1))).toEqual(["Clawtrate on Studio closed before it answered."]);
     // The same app, back on a new connection, can't answer what the old one was asked.
     const back = await carrier(e.engine.port);
     const late = await send(back, "call", "computers.answer", {
@@ -399,19 +404,19 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     expect(late).toMatchObject({ ok: false, reason: "not allowed" });
   });
 
-  it("#3873: a request is answered once, only by the connection asked, and never sent again", async () => {
+  it("#3873: the newest connection of the same app receives the request and only it can answer once", async () => {
     const e = await engineWith({ [LIST]: [tool("list", "list_computers")] });
-    const app = await carrier(e.engine.port);
-    const other = await carrier(e.engine.port);
+    const previous = await carrier(e.engine.port);
+    const newest = await carrier(e.engine.port);
     await e.say(LIST);
-    const request = await requestOf(app);
+    const request = await requestOf(newest);
     const answer = { requestId: request.requestId, answer: { listed: [] } };
-    expect(await send(other, "call", "computers.answer", answer)).toMatchObject({ ok: false });
-    expect(await send(app, "call", "computers.answer", answer)).toMatchObject({ ok: true });
-    expect(await send(app, "call", "computers.answer", answer)).toMatchObject({ ok: false });
+    expect(await send(previous, "call", "computers.answer", answer)).toMatchObject({ ok: false });
+    expect(await send(newest, "call", "computers.answer", answer)).toMatchObject({ ok: true });
+    expect(await send(newest, "call", "computers.answer", answer)).toMatchObject({ ok: false });
     expect(replies(await e.ended(1))).toEqual([COMPUTERS_WORDS.none("Studio")]);
-    expect(app.texts.filter((text) => text.includes('"computers.request"'))).toHaveLength(1);
-    expect(askedEver(other)).toBe(false);
+    expect(newest.texts.filter((text) => text.includes('"computers.request"'))).toHaveLength(1);
+    expect(askedEver(previous)).toBe(false);
   });
 
   it("#3873: an answer with anything the engine doesn't take reads as not known, and none of it reaches the bot", async () => {
@@ -622,7 +627,7 @@ describe("#3873: a bot gives one of the person's computers a name", () => {
     });
   });
 
-  it("#3873: with the app closed, or closing in the middle, Undo says so and may be pressed again", async () => {
+  it("#3873: Undo distinguishes a lost answer from a closed app and can be pressed again in both cases", async () => {
     const e = await listed();
     await e.say(RENAME);
     await answers(e.app, { renamed: { from: OWN, to: OFFICE } });
@@ -632,12 +637,12 @@ describe("#3873: a bot gives one of the person's computers a name", () => {
     await requestOf(e.app);
     e.app.socket.close();
     expect(await cut).toMatchObject({
-      ...{ ok: false, kind: "undo-unfinished" },
-      reason: "Clawtrate on Studio closed before it answered. Try again.",
+      ...{ ok: false, kind: "undo-unknown" },
+      reason: "Clawtrate on Studio didn't answer, so the name may already have changed back.",
     });
     expect(await undo(e.peer, line)).toMatchObject({
       ...{ ok: false, kind: "undo-unfinished" },
-      reason: "Open Clawtrate on Studio to change this.",
+      reason: "Clawtrate on Studio is unavailable for this change.",
     });
     // Open again, the same app on a new connection: the Undo it made already is done.
     const back = await carrier(e.engine.port);
@@ -663,7 +668,7 @@ describe("#3873: a bot gives one of the person's computers a name", () => {
     expect(refused).not.toHaveProperty("kind");
   });
 
-  it("#3873: Undo says to rename it in Settings once the app that renamed it isn't paired any more", async () => {
+  it("#3873: Undo stops once the app that renamed the computer is no longer paired", async () => {
     const plays: Record<string, ScriptStep[]> = { [LIST]: [tool("list", "list_computers")] };
     const e = await engineWith(plays);
     const { device: laptop, id } = await e.pairDevice();
@@ -686,8 +691,7 @@ describe("#3873: a bot gives one of the person's computers a name", () => {
     const refused = await undo(e.peer, line);
     expect(refused).toMatchObject({
       ok: false,
-      reason:
-        "The app that renamed it isn't paired here any more. Rename it in Settings › Computers.",
+      reason: "The app that renamed it isn't paired here any more.",
     });
     expect(refused).not.toHaveProperty("kind");
   });
@@ -756,7 +760,7 @@ describe("#3873: a bot gives one of the person's computers a name", () => {
   it("#3873: an app that names no actions is from before renames: it is sent none, and the bot says to update it", async () => {
     const e = await listed("full", null);
     await e.say(RENAME);
-    expect(replies(await e.ended(2)).at(-1)).toBe("Update Clawtrate on Studio to change this.");
+    expect(replies(await e.ended(2)).at(-1)).toBe(withUpdate(e));
     expect(e.app.texts.some((text) => text.includes('"rename"'))).toBe(false);
     expect(lines(await e.ended(2))).toEqual([]);
   });
@@ -1034,7 +1038,7 @@ describe("#3873: a bot adds one of the person's computers", () => {
     e.plays[ADD] = [tool("later", "add_computer", { computer: "mini-2" })];
     await e.say(ADD);
     const after = await e.ended(2);
-    expect(replies(after).at(-1)).toBe("Open Clawtrate on Studio to change this.");
+    expect(replies(after).at(-1)).toBe("Clawtrate on Studio is unavailable for this change.");
     expect(cards(after)).toHaveLength(1);
   });
 
@@ -1162,7 +1166,7 @@ describe("#3873: a bot adds one of the person's computers", () => {
     for (const actions of [null, ["list", "connect-again", "rename"]]) {
       const e = await told("full", actions);
       await e.say(ADD);
-      expect(replies(await e.ended(1))).toEqual(["Update Clawtrate on Studio to change this."]);
+      expect(replies(await e.ended(1))).toEqual([withUpdate(e)]);
       expect(askedEver(e.app)).toBe(false);
     }
   });
@@ -1423,7 +1427,7 @@ describe("#3873: a bot removes one of the person's computers", () => {
       ...{ t: "computers.request", requestId: looked.requestId },
       ...{ action: "removal", computer: "home-1" },
     });
-    expect(replies(await e.ended(2)).at(-1)).toBe("Update Clawtrate on Studio to change this.");
+    expect(replies(await e.ended(2)).at(-1)).toBe(withUpdate(e));
     await e.say(ONLY);
     await answers(e.app, WITH_CODE);
     await e.answerCard("allow_once");
@@ -1558,7 +1562,7 @@ describe("#3873: a bot removes one of the person's computers", () => {
   it("#3873: an app from before it is sent none", async () => {
     const older = await listed(["list", "connect-again", "rename", "find", "add"]);
     await older.say(REMOVE);
-    expect(replies(await older.ended(2)).at(-1)).toBe("Update Clawtrate on Studio to change this.");
+    expect(replies(await older.ended(2)).at(-1)).toBe(withUpdate(older));
     expect(actions(older.app)).toEqual(["list"]);
   });
 
@@ -1607,7 +1611,7 @@ describe("#3873: a change to the computers an app on another computer asks the p
     await markOwn(e.peer, app, id);
     const says = { computers: true, computerActions: carries };
     expect(await send(app, "call", "connection.understands", says)).toMatchObject({ ok: true });
-    return { ...e, app, plays };
+    return { ...e, app, plays, id };
   }
 
   it.each([
@@ -1768,9 +1772,7 @@ describe("#3873: a change to the computers an app on another computer asks the p
     const older = await told(HERE_ACTIONS);
     for (const [n, words] of [ADD_PI, REMOVE].entries()) {
       await older.say(words, older.app);
-      expect(replies(await older.ended(n + 1)).at(-1)).toBe(
-        "Update Clawtrate on Laptop to change this.",
-      );
+      expect(replies(await older.ended(n + 1)).at(-1)).toBe(withUpdate(older, older.id, "Laptop"));
     }
     const e = await told();
     const { device } = await e.pairDevice();
@@ -1797,6 +1799,23 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     return carrier;
   };
 
+  it("#8807: a closed app leaves no list or add request on a different computer with the same name", async () => {
+    const requests = createComputerRequests();
+    const here = stand(true, "Studio");
+    const other = stand(false, "Studio", "second");
+    requests.join(here);
+    const leave = requests.join(other);
+    const words = ["message"];
+    requests.heard(words, other.from);
+    leave();
+    const signal = new AbortController().signal;
+    const list = requests.ask("list", undefined, signal, words);
+    const add = requests.add("office", words);
+    expect(here.sent).toEqual([]);
+    expect(await list).toEqual({ kind: "no-app", mac: undefined });
+    expect(await add).toEqual({ kind: "no-app", mac: undefined });
+  });
+
   it("#3873: with no app, a request is refused at once and nothing waits", async () => {
     const requests = createComputerRequests();
     const outcome = await requests.ask("list", undefined, new AbortController().signal);
@@ -1807,7 +1826,8 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     const requests = createComputerRequests();
     const app = stand(true, "Studio");
     requests.join(app);
-    const asking = requests.ask("list", undefined, new AbortController().signal);
+    requests.heard(["local-message"], app.from);
+    const asking = requests.ask("list", undefined, new AbortController().signal, ["local-message"]);
     app.ok = false;
     const { requestId } = app.sent[0]!;
     expect(requests.answer(app, requestId, { listed: [] })).toBe(false);
@@ -1823,7 +1843,10 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     const leave = requests.join(app);
     /** One list of 64 computers the app gives new ids each round; the engine's ids for them. */
     const list = async (round: number) => {
-      const listing = requests.ask("list", undefined, new AbortController().signal);
+      requests.heard(["local-message"], app.from);
+      const listing = requests.ask("list", undefined, new AbortController().signal, [
+        "local-message",
+      ]);
       const listed = Array.from({ length: 64 }, (_, n) => ({
         id: `home-${round}-${n}`,
         name: `box-${n}`,
@@ -1854,7 +1877,10 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     const requests = createComputerRequests();
     const app = stand(true, "Studio");
     requests.join(app);
-    const listing = requests.ask("list", undefined, new AbortController().signal);
+    requests.heard(["local-message"], app.from);
+    const listing = requests.ask("list", undefined, new AbortController().signal, [
+      "local-message",
+    ]);
     const listed = [{ id: "home-1", name: "mini-2", kind: "ssh", connected: true }];
     requests.answer(app, app.sent.at(-1)!.requestId, { listed });
     const { answer } = (await listing) as { answer: { listed: { id: string }[] } };
@@ -1875,7 +1901,10 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     const app = stand(true, "Studio");
     const leave = requests.join(app);
     const list = async (name: string) => {
-      const listing = requests.ask("list", undefined, new AbortController().signal);
+      requests.heard(["local-message"], app.from);
+      const listing = requests.ask("list", undefined, new AbortController().signal, [
+        "local-message",
+      ]);
       const listed = [{ id: "home-1", name, kind: "ssh", connected: true }];
       requests.answer(app, app.sent.at(-1)!.requestId, { listed });
       return ((await listing) as { answer: { listed: { id: string }[] } }).answer.listed[0]!.id;
@@ -1892,7 +1921,7 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     expect(requests.nameOf(id)).toBeUndefined();
   });
 
-  it("#3873: a list asks the app the turn's newest word came from, else this computer's, else the newest, and forgets the oldest past its bound", async () => {
+  it("#3873: a list asks the app the turn's newest word came from, never another app, and forgets the oldest past its bound", async () => {
     const requests = createComputerRequests();
     const here = stand(true, "Studio");
     const laptop = stand(false, "Laptop", "device-1");
@@ -1906,20 +1935,18 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     };
     requests.heard(["m-1"], "device-1");
     requests.heard(["m-2"], THIS_COMPUTER);
+    expect(await asked([])).toBeUndefined();
+    expect(await asked()).toBeUndefined();
     expect(await asked(["m-1"])).toBe("Laptop");
     expect(await asked(["m-2", "m-1"])).toBe("Studio");
-    // A word it never heard, as after a restart: this computer's app.
-    expect(await asked(["m-0", "m-1"])).toBe("Laptop");
-    expect(await asked(["m-0"])).toBe("Studio");
-    // The app it came from can't carry now: this computer's app; with neither, the newest.
+    // Neither missing history nor a disconnected app authorizes a different list.
+    expect(await asked(["m-0", "m-1"])).toBeUndefined();
+    expect(await asked(["m-0"])).toBeUndefined();
     laptop.ok = false;
-    expect(await asked(["m-1"])).toBe("Studio");
+    expect(await asked(["m-1"])).toBeUndefined();
     here.ok = false;
     laptop.ok = true;
-    expect(await asked(["m-2"])).toBe("Laptop");
-    laptop.ok = false;
-    expect(await asked(["m-2"])).toBe("Desk");
-    laptop.ok = true;
+    expect(await asked(["m-2"])).toBeUndefined();
     here.ok = true;
     requests.heard(
       Array.from({ length: MAX_HEARD - 2 }, (_, n) => `later-${n}`),
@@ -1928,7 +1955,7 @@ describe("#3873: the engine's requests to the owner's apps", () => {
     expect(await asked(["m-1"])).toBe("Laptop");
     // One more, and m-1 goes with the bound: where it was written is no longer known.
     requests.heard(["one-more"], "device-2");
-    expect(await asked(["m-1"])).toBe("Studio");
+    expect(await asked(["m-1"])).toBeUndefined();
   });
 
   it("#3873: a refusal for someone else's words names the engine's computer, else the bot's", () => {
