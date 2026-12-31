@@ -47,6 +47,7 @@ import { SETTING_CHANGE_NOTHING_TO_UNDO } from "../src/setting-changes.ts";
 import { CHANGED, DECLINED } from "../src/tools/asking.ts";
 import { SETTINGS_RULES } from "../src/tools/index.ts";
 import { CHECK_BOT_WORDS, REPAIRS_OVER } from "../src/tools/check-bot.ts";
+import { INSTALL_WORDS } from "../src/agents/install-line.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
 import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
 import { ADD_TOOL_REFUSALS, SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
@@ -1772,6 +1773,10 @@ describe("#3873: a bot installs an agent's program", () => {
     expect(said(await e.ended(1)).map(({ text }) => text)).toEqual([
       `${INSTALLED} Codex's installer or another program changed the PATH on the bot's computer. Clawtrate left it as it is.`,
     ]);
+    // One that Clawtrate ended itself says what may be left there.
+    expect(INSTALL_WORDS.failed["too-long"]("Codex")).toBe(
+      "Codex didn't finish installing. It took too long, so Clawtrate stopped it. Files it had downloaded may still be on the bot's computer.",
+    );
   });
 
   it("#3873: a bot chooses only between Claude Code and Codex, and no address, version or option of its own reaches the install", async () => {
