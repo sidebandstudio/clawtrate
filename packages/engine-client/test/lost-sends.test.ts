@@ -1577,7 +1577,7 @@ describe("a file that goes again in a chat that is almost full", () => {
       me.hold.when = null;
       await back(me);
     },
-    "it is taken back here too, and the engine says that it had come": async (waits) => {
+    "it is taken back here too, and the engine can't say what became of it": async (waits) => {
       const { me, key, session, takeBack } = waits;
       await takeBack();
       await session.apply({ type: "cancelQueued", key, messageId: rowOf(waits) });
