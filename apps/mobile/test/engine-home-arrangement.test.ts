@@ -392,6 +392,29 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
+  it("#8896: folded, Hidden bots says that a bot in it has something to read, and unfolded the bot's row does", async () => {
+    const chat = await engineWithBots();
+    const drawn = await home(chat);
+    await choose(await hold(drawn, "bot-otto"), "Hide from sidebar");
+    await settle(() => has(drawn, "hidden-toggle"));
+    const { client } = chat.me;
+    const dots = () =>
+      one(drawn, "hidden-toggle").findAll(
+        (node) => (node.type as unknown) === "View" && node.props.style?.width === 8,
+      ).length;
+    expect(dots()).toBe(0);
+    const { key } = client.state.tasksByBot["otto"]![0]!;
+    const mark = { type: "markTask", key, unread: true, opened: false } as const;
+    await act(() => chat.session.apply({ ...mark, stamp: stamp(client) }));
+    await settle(() => client.state.tasksByBot["otto"]![0]!.unread);
+    expect(one(drawn, "hidden-toggle").props.accessibilityLabel).toBe("Hidden bots, 1, unread");
+    expect(dots()).toBe(1);
+    await press(one(drawn, "hidden-toggle"));
+    expect(one(drawn, "hidden-toggle").props.accessibilityLabel).toBe("Hidden bots, 1");
+    expect(dots()).toBe(0);
+    expect(one(drawn, "bot-otto").props.accessibilityLabel).toContain("unread");
+  });
+
   it("F-027: with every bot hidden, Show hidden bots opens them, and Unhide brings one back", async () => {
     const chat = await engineWithBots();
     const store = settings();

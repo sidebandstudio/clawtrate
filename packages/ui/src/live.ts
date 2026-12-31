@@ -60,7 +60,7 @@ import {
 } from "@clawtrate/core";
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { availableScreen, machineName, sentence } from "./format.ts";
+import { availableScreen, machineName, sentence, sessionMac, waitingForMac } from "./format.ts";
 import { refusalWords } from "./refusal-words.ts";
 
 /** The state avatar's states (section 4). */
@@ -639,7 +639,11 @@ export const pausedOn = (
   bot: Bot,
   connection: ConnectionState,
 ): string | undefined =>
-  task.macWaits ? (availableScreen(connection, bot) ?? machineName(connection)) : undefined;
+  !task.macWaits
+    ? undefined
+    : connection.otherComputer?.current
+      ? sessionMac(connection)
+      : (availableScreen(connection, bot) ?? machineName(connection));
 
 /**
  * The status line of a run that is running, waiting or stopping: one phrase
@@ -669,8 +673,8 @@ export function statusLineFor(
     readCall?: (call: ActionCall) => ActionCall;
     /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
     nothingNewFor?: number | null;
-    /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
-    personAtMac?: boolean | undefined;
+    /** The Mac someone is using, or just the wait flag where the name isn't given. */
+    personAtMac?: string | boolean | undefined;
     /** The computer the bot waits for while someone has control of it (`pausedOn`). */
     pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
@@ -739,7 +743,9 @@ export function statusLineFor(
     view = {
       state: "thinking",
       badge: null,
-      phrase: options.pausedOn ? `Paused on ${options.pausedOn}` : "Waiting while you use the Mac",
+      phrase: options.pausedOn
+        ? `Paused on ${options.pausedOn}`
+        : waitingForMac(typeof options.personAtMac === "string" ? options.personAtMac : "this Mac"),
       tone: "muted",
       startedAt: null,
       callId: null,
@@ -1233,6 +1239,7 @@ export function couldNotStart(message: OutgoingMessage): boolean {
  * again, or hears nothing.
  */
 export const ON_ITS_WAY_WORDS = {
+  unconfirmed: "Send unconfirmed",
   takingBack: "Taking it back…",
   again: "Sending again…",
   still: "Still sending…",
@@ -1889,6 +1896,16 @@ const CHANGE_FIRST = new Set([
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
+function turnLimitReason(engine: boolean, limitPage?: string) {
+  if (limitPage !== undefined)
+    return engine
+      ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. ${GO_ON}`
+      : `Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. ${GO_ON}`;
+  return engine
+    ? "Clawtrate stopped this reply."
+    : `The gateway confirmed that Clawtrate stopped this reply. ${GO_ON}`;
+}
+
 /**
  * What the failed-turn card says, and what its Try again sends (section 17; #663, #686): its title
  * and reason, a message the gateway couldn't run in plain words (`notRun`), whether it happened on
@@ -1902,8 +1919,8 @@ export function turnErrorOf(
   bot: string,
   /** On the engine: its own words, and its limit stopped it, set now perhaps to another length. */
   connection?: EngineConnection,
-  /** The page of Settings that holds the time limit in this app. */
-  limitPage = "General",
+  /** A caller without a Change the limit button supplies the page to name instead. */
+  limitPage?: string,
 ) {
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
@@ -1952,9 +1969,7 @@ export function turnErrorOf(
         ? `${notRun.reason} Try again.`
         : notRun.reason
     : ending.kind === "turn-limit"
-      ? engine
-        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. ${GO_ON}`
-        : `Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. ${GO_ON}`
+      ? turnLimitReason(engine, limitPage)
       : ending.kind === "gateway-timeout"
         ? `The gateway ended the turn so it would not hang. ${GO_ON}`
         : ending.kind === "failed"

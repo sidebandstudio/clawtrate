@@ -59,7 +59,7 @@ const chooser = vi.hoisted(() => vi.fn());
 const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({
-  AppState: { currentState: "active" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Linking: { openURL: vi.fn(async () => {}) },
   ActionSheetIOS: { showActionSheetWithOptions: chooser, dismissActionSheet: vi.fn() },
   StyleSheet: { hairlineWidth: 1 },
@@ -2190,6 +2190,8 @@ describe("Setting up an agent in New bot", () => {
     const ui = await open(rows);
     expect(ui.text()).not.toContain("setup-install-codex");
     expect(ui.text()).not.toContain("setup-sign-in-kiro");
+    await ui.press("setup-other-ways-kiro");
+    await ui.press("setup-other-ways-codex");
     expect(ui.host("setup-copy-kiro").props.accessibilityLabel).toBe("Copy kiro-cli login");
     expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
     await ui.press("setup-check");
@@ -2198,6 +2200,34 @@ describe("Setting up an agent in New bot", () => {
       const other = await open([missing], access);
       expect(other.text()).toContain("Only the owner can do this.");
       expect(other.text()).not.toContain("setup-install-codex");
+    }
+  });
+
+  it("#8714: setting up an agent on iPhone leads with its button, and a command stands only under Other ways, closed", async () => {
+    const ui = await open([
+      { ...missing, installUnfinished: true },
+      { agent: "claude", state: "not-found", canInstall: false, installCommand: "install claude" },
+      { agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" },
+    ] as EngineAgent[]);
+    expect(ui.host("setup-install-codex").props.accessibilityLabel).toBe(
+      "Install Codex on Garden Mac",
+    );
+    expect(ui.text()).toContain("Clawtrate can't install it on Garden Mac.");
+    expect(ui.text()).toContain("Kiro isn't signed in on Garden Mac.");
+    for (const [agent, maker, command] of [
+      ["codex", "OpenAI", "install codex"],
+      ["claude", "Anthropic", "install claude"],
+      ["kiro", "Kiro", "kiro-cli login"],
+    ]) {
+      const line = `Run ${maker}'s command in Terminal, then press Check again.`;
+      const ways = () => ui.host(`setup-other-ways-${agent}`).props;
+      expect(ways().accessibilityState).toEqual({ expanded: false });
+      expect(ui.text()).not.toContain(line);
+      expect(ui.text()).not.toContain(`setup-copy-${agent}`);
+      await ui.press(`setup-other-ways-${agent}`);
+      expect(ways().accessibilityState).toEqual({ expanded: true });
+      expect(ui.text()).toContain(line);
+      expect(ui.host(`setup-copy-${agent}`).props.accessibilityLabel).toBe(`Copy ${command}`);
     }
   });
 
@@ -2224,6 +2254,7 @@ describe("Setting up an agent in New bot", () => {
     ui.send.mockResolvedValueOnce({ result: "failed", reason: "download-failed" });
     await ui.press("setup-install-codex");
     expect(ui.text()).toContain("The download didn't finish.");
+    await ui.press("setup-other-ways-codex");
     expect(ui.text()).toContain("Copy install codex");
     await ui.reconnect("other");
     ui.send.mockClear();

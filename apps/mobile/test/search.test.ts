@@ -57,6 +57,7 @@ function searching(state = at()) {
     query: string;
     botId: string | null;
     after: string | undefined;
+    settled: string | boolean;
     answer: (reply: MessageSearch) => void;
     refuse: (error: Error) => void;
   }> = [];
@@ -68,6 +69,7 @@ function searching(state = at()) {
             query: command.query,
             botId: command.botId,
             after: command.after?.id,
+            settled: command.settledAfter?.id ?? command.settled === true,
             answer,
             refuse,
           }),
@@ -95,6 +97,39 @@ describe("the message search", () => {
     search.subscribe(() => changes.push(search.get().messages.status));
     search.type("disks");
     expect(changes).toEqual(["searching"]);
+  });
+
+  it("#8910: asks for settled chats only where one can be reopened, and for more of them once", async () => {
+    const reads = searching();
+    reads.search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(reads.asked[0]!.settled).toBe(false);
+
+    const { search, asked } = searching(at({ canOperate: true }));
+    const chat = (key: string) => ({
+      ...{ key, botId: "otto", sessionId: key, title: `Disk ${key}` },
+      ...{ preview: null, archivedAt: 1, updatedAt: 1 },
+    });
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(asked[0]!.settled).toBe(true);
+    asked[0]!.answer({ ...REPLY, settled: [chat("a")], settledNext: { at: 1, id: "a" } });
+    await flush();
+    void search.moreSettled();
+    void search.moreSettled();
+    expect(asked.map((each) => each.settled)).toEqual([true, "a"]);
+    asked[1]!.refuse(new Error("no"));
+    await flush();
+    expect(search.get().messages).toMatchObject({ settledMore: "failed" });
+    void search.moreSettled();
+    asked[2]!.answer({ ...REPLY, settled: [chat("b")] });
+    await flush();
+    const { messages } = search.get();
+    expect(messages).toMatchObject({
+      settledMore: null,
+      reply: { settled: [{ key: "a" }, { key: "b" }] },
+    });
+    expect(messages).not.toHaveProperty("reply.settledNext");
   });
 
   it("is asked once typing pauses for 250 ms, for the latest text, trimmed", async () => {

@@ -69,12 +69,12 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
-  - group "Notifications":
-    - alert:
-      - text: Couldn't confirm this message. It may have arrived. Look in the chat before you send it again.
-      - button "Dismiss"
+    - group "You":
+      - paragraph: Also keep anything from this month.
+    - text: This message isn't confirmed yet. Clawtrate is checking whether it arrived.
+    - button "Copy"
   - button "Attach files"
-  - textbox "Message Otto": Also keep anything from this month. Typed since
+  - textbox "Message Otto": Typed since
   - button "Send"
   - status
 - status

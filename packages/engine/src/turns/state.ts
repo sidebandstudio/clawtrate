@@ -16,6 +16,7 @@ import { speakerColumns } from "./speaker.ts";
 import type {
   AgentRequest,
   AskedFile,
+  ChatNote,
   FailureKind,
   Handoff,
   HandoffOutcome,
@@ -40,7 +41,7 @@ import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
-import { forgetAgain } from "./again-kept.ts";
+import { forgetAgain, passAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -70,6 +71,17 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
     WHERE messages.id = turns.message_id AND messages.handed_at IS NOT NULL)
   OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
+
+/**
+ * Whether the message `messages` had a run, and each one it had was stopped before a program was
+ * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't. A stopped
+ * run is looked for first, by the index: only a message with one goes through its chat's turns.
+ */
+export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns WHERE turns.task_id = messages.task_id
+    AND turns.status = 'stopped' AND turns.message_id = messages.id)
+  AND NOT EXISTS (SELECT 1 FROM turns
+    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id
+      AND (turns.status <> 'stopped' OR ${HANDED})))`;
 
 /** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
@@ -504,6 +516,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "stoppedUngiven"
   | "waitingBehind"
   | "waitingTurns"
 >;
@@ -592,7 +605,9 @@ export function turnView(db: DatabaseSync): TurnView {
         `SELECT 1 FROM turns WHERE task_id = ? AND works_on IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
       ).get(taskId) !== undefined,
-    lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    // Found first: ordered, every turn of a long chat is built to keep one.
+    lastTurn: (taskId) =>
+      turn(`${TURNS} WHERE rowid = (SELECT MAX(rowid) FROM turns WHERE task_id = ?)`, taskId),
     turnBefore: (turnId) =>
       turn(
         `${TURNS} WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
@@ -941,6 +956,16 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(taskId, taskId)
           .map((row) => String(row.id)),
       ),
+    stoppedUngiven: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT id FROM messages WHERE from_task IS NULL AND ${STOPPED_UNGIVEN}
+               AND id IN (SELECT message_id FROM turns WHERE task_id = ? AND status = 'stopped')`,
+          )
+          .all(taskId)
+          .map((row) => String(row.id)),
+      ),
     waitingBehind({ id, taskId, worksOn }) {
       // Cancelling a message frees its ordinal for reuse. The pending effects retain acceptance
       // order, including a Send now that superseded the message's original start. A turn that came
@@ -1072,6 +1097,7 @@ function keepRecovery(db: DatabaseSync, turnId: string, given: unknown): void {
  */
 function beginAttempt(db: DatabaseSync, event: StoredEvent): void {
   const turnId = value(event, "turnId");
+  if (event.payload.folderHeld === true) writeMeta(db, FOLDER_HELD_TURN + turnId, 1);
   const on = [
     typeof event.payload.subscriptionId === "string" ? event.payload.subscriptionId : null,
     typeof event.payload.model === "string" ? event.payload.model : null,
@@ -1210,6 +1236,13 @@ export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
   db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
 };
+/**
+ * Kept of a turn an attempt of which began while its bot's settings file couldn't be opened
+ * (`bots/folder-held.ts`): no attempt or call of it, however late, gets the bot's accounts.
+ */
+const FOLDER_HELD_TURN = "folder-held-turn:";
+export const beganHeld = (db: DatabaseSync, turnId: string): boolean =>
+  readMeta(db, FOLDER_HELD_TURN + turnId) !== undefined;
 /** When the message of a turn a limit stopped went again, where that was late (`TurnRetry.triedAt`). */
 const TRIED_TURN = "tried-turn:";
 export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void =>
@@ -1291,7 +1324,7 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN])
+  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN, FOLDER_HELD_TURN])
     drop.run(kept, taskId);
 };
 
@@ -1538,6 +1571,7 @@ const projectors: Record<string, Projector> = {
     // One whose agent never had its message stays held for when that is sent again (`heldRun`).
     const had = db.prepare(`SELECT 1 FROM turns WHERE id = ? AND ${HANDED}`).get(turnId);
     if (event.payload.status === "finished" || had) dropHeld(db, turnId);
+    if (event.payload.status === "stopped" && !had) leaveOutOfNotes(db, turnId);
     dropSentFor(db, turnId);
     const { replyId, answeredRequest } = event.payload;
     if (typeof replyId === "string" && typeof answeredRequest === "string") {
@@ -1589,6 +1623,7 @@ const projectors: Record<string, Projector> = {
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
+    passAgain(db, messageId);
     forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
@@ -1977,6 +2012,51 @@ const projectors: Record<string, Projector> = {
     );
   },
 };
+
+/**
+ * Takes the message of a turn stopped before its program had it out of each line that gives its chat
+ * to another bot and hasn't been given yet (`chat-note.ts`): its words, and who the line is from.
+ * With nobody else's words in it, the line is from who asked that bot. Sent again, the message
+ * stays out, as the line no longer counts who wrote it.
+ */
+function leaveOutOfNotes(db: DatabaseSync, turnId: string): void {
+  const message = db
+    .prepare(
+      `SELECT id, task_id FROM messages WHERE id = (SELECT message_id FROM turns WHERE id = ?)
+         AND from_task IS NULL AND ${STOPPED_UNGIVEN}`,
+    )
+    .get(turnId);
+  if (message === undefined) return;
+  const lines = db
+    .prepare(
+      `SELECT id, task_id, line_json FROM messages
+       WHERE task_id IN (SELECT task_id FROM handoffs WHERE source_task_id = ?1) AND from_task = ?1
+         AND handed_at IS NULL AND ${isChatNote("messages")}`,
+    )
+    .all(String(message.task_id));
+  for (const { id, task_id: taskId, line_json: line } of lines) {
+    const { ifStopped, ...note } = JSON.parse(String(line)) as ChatNote;
+    if (ifStopped === undefined) continue;
+    if (ifStopped.id !== message.id) continue;
+    const read = note.read.filter((each) => each.id !== message.id);
+    db.prepare("UPDATE messages SET line_json = ? WHERE id = ?").run(
+      JSON.stringify({ ...note, read, said: ifStopped.said }),
+      String(id),
+    );
+    if (ifStopped.alone)
+      db.prepare(
+        `UPDATE messages SET (person_id, allowed, unproven) = (
+           SELECT person_id, allowed, unproven FROM messages AS request
+           WHERE request.task_id = ? AND request.role = 'person' ORDER BY request.ordinal LIMIT 1)
+         WHERE id = ?`,
+      ).run(String(taskId), String(id));
+    else
+      db.prepare("UPDATE messages SET person_id = ?, allowed = ?, unproven = ? WHERE id = ?").run(
+        ...speakerColumns(db, ifStopped.speaker),
+        String(id),
+      );
+  }
+}
 
 /**
  * In SQL, whether the message is the line that says its task's bot is given what was said in a bot

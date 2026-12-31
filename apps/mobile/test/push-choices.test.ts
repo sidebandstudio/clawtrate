@@ -3,6 +3,7 @@
 // let go.
 
 import { createStore, QUIET_HOURS_DEFAULT, type ClawtrateState, type Task } from "@clawtrate/core";
+import type { EngineClient } from "@clawtrate/engine-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeliveredAlert, Permission, PushHost } from "../src/host/push.ts";
 import { createPush } from "../src/push.ts";
@@ -48,10 +49,15 @@ function setUp(
     return null;
   };
   const onShell = (listener: () => void) => (shells.add(listener), () => shells.delete(listener));
-  const push = createPush(host, { call, store, onShell }, kept, engineId);
+  const removed = new Set<string>();
+  const bot = (id: string) =>
+    (removed.has(id)
+      ? { id, status: "removed" }
+      : store.get().bots.find((each) => each.id === id)) as ReturnType<EngineClient["bot"]>;
+  const push = createPush(host, { bot, call, store, onShell }, kept, engineId);
   const sets = () => calls.filter(({ kind }) => kind === "device.push.set").map((c) => c.payload);
   const shell = () => shells.forEach((listener) => listener());
-  return { push, store, sets, shell, system: host.system };
+  return { push, store, sets, shell, removed, system: host.system };
 }
 
 function alerts() {
@@ -284,6 +290,23 @@ describe("F-795: a bot's notifications switch on iPhone", () => {
     shell();
     expect(push.choices.get().off).toEqual(["bot-otto"]);
     expect(setUp(settings).push.choices.get().off).toEqual(["bot-otto"]);
+  });
+
+  it("#8881: a deleted bot put back with Undo keeps its notifications off", () => {
+    const { push, store, shell, removed } = setUp();
+    const until = Date.now() + 3_600_000;
+    push.setBot("bot-otto", until);
+    push.setBot("bot-pip", false);
+    const chosen = push.choices.get();
+    expect(chosen).toMatchObject({ off: ["bot-pip"], bots: [{ id: "bot-otto", until }] });
+    const { bots } = store.get();
+    for (const { id } of bots) removed.add(id);
+    store.set({ ...store.get(), bots: [] });
+    shell();
+    removed.clear();
+    store.set({ ...store.get(), bots });
+    shell();
+    expect(push.choices.get()).toEqual(chosen);
   });
 });
 

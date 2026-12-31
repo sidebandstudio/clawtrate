@@ -18,7 +18,7 @@ import {
   shownPath,
   type DatabaseIds,
 } from "./chats.ts";
-import { WHY, entries, entryId, findInside, isDir } from "./files.ts";
+import { WHY, entriesOrNone, entryId, findInside, isDir } from "./files.ts";
 import { record, text, time, toMessage, type SaidMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
 import { Forward, Refused, failedRead, lines, openInside, readStart, whyOf } from "./streams.ts";
@@ -151,7 +151,7 @@ export function readFileChats(
       chats.push(chat);
     }
   }
-  for (const entry of entries(folder.path)) {
+  for (const entry of entriesOrNone(folder.path)) {
     if (entry.isFile() && isTranscript(entry.name) && !listed.has(entry.name))
       skipped.push({
         what: "chat file",

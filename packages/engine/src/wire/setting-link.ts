@@ -1,3 +1,5 @@
+import { AGENT_NAMES } from "./subscription-name.ts";
+
 /** A reply may point at a control. No URL can give the control a value. */
 export const SETTING_LABELS = {
   "mac-level": "Open View and control",
@@ -52,4 +54,101 @@ export function parseSettingAddress(value: string): SettingLink | null {
   } catch {
     return null;
   }
+}
+
+/** Pages independent of a bot. A saved computer and a speech service belong to one app. */
+export const PLACE_LABELS = {
+  connect: "Open Connect a phone or computer",
+  "current-computer": "Open this computer",
+  computer: "Open computer",
+  "paired-devices": "Open Paired devices",
+  "add-computer": "Open Add a computer",
+  subscription: "Open subscription",
+  "confirm-folder": "Open Confirm the folder",
+  agent: "Open agent setup",
+  subscriptions: "Open Subscriptions",
+  "add-subscription": "Open Add account",
+  "speech-key": "Open speech key",
+  usage: "Open Usage",
+  appearance: "Open Appearance",
+  updates: "Open Updates",
+} as const;
+
+export type PlaceTarget =
+  | { place: "computer" | "speech-key"; app: string; id: string }
+  | { place: "subscription" | "confirm-folder" | "agent"; id: string }
+  | { place: "add-computer" | "appearance" | "updates"; app?: string }
+  | {
+      place:
+        | "current-computer"
+        | "connect"
+        | "paired-devices"
+        | "subscriptions"
+        | "add-subscription"
+        | "usage";
+    };
+export type PlaceLink = PlaceTarget & { engine: string };
+
+const identifier = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/u.test(value);
+
+/** Validate receipts as well as Markdown. Never pass through extra fields from either. */
+export function isPlaceTarget(value: unknown): value is PlaceTarget {
+  if (!value || typeof value !== "object" || !Object.hasOwn(value, "place")) return false;
+  const { place, app, id } = value as Record<string, unknown>;
+  const fields = Object.keys(value).length;
+  switch (place) {
+    case "computer":
+    case "speech-key":
+      return (
+        fields === 3 &&
+        identifier(app) &&
+        identifier(id) &&
+        (place === "computer" || id === "openai" || id === "elevenlabs")
+      );
+    case "agent":
+    case "subscription":
+    case "confirm-folder":
+      return (
+        fields === 2 && identifier(id) && (place !== "agent" || Object.hasOwn(AGENT_NAMES, id))
+      );
+    case "add-computer":
+    case "appearance":
+    case "updates":
+      return fields === 1 || (fields === 2 && identifier(app));
+    case "connect":
+    case "current-computer":
+    case "paired-devices":
+    case "subscriptions":
+    case "add-subscription":
+    case "usage":
+      return fields === 1;
+    default:
+      return false;
+  }
+}
+
+const prefix = "clawtrate-setting:place/";
+export function placeAddress({ engine, ...target }: PlaceLink): string | null {
+  if (!identifier(engine) || !isPlaceTarget(target)) return null;
+  const app = "app" in target && target.app ? "/" + target.app : "";
+  const id = "id" in target ? "/" + target.id : "";
+  return prefix + target.place + "/" + engine + app + id;
+}
+
+export function parsePlaceAddress(value: string): PlaceLink | null {
+  if (!value.startsWith(prefix) || value.length > 512) return null;
+  const [place, engine, first, second] = value.slice(prefix.length).split("/");
+  if (!identifier(engine)) return null;
+  const target =
+    place === "computer" || place === "speech-key"
+      ? { place, app: first, id: second }
+      : first === undefined
+        ? { place }
+        : place === "agent" || place === "subscription" || place === "confirm-folder"
+          ? { place, id: first }
+          : { place, app: first };
+  if (!isPlaceTarget(target)) return null;
+  const link = { engine, ...target };
+  return placeAddress(link) === value ? link : null;
 }

@@ -19,6 +19,8 @@ export type ReadingAsk = {
    * file against what a message may carry by.
    */
   file: { key: string; name: string; type: string; bytes: number };
+  /** The person took this file off the message (#8608): it goes with none until it is opened again. */
+  isOff?: boolean;
   /** Hands the file to the host as the composer hands a chosen file: its attachment. */
   attach: () => Promise<AttachmentInfo>;
   /**
@@ -36,7 +38,12 @@ const changed = () => listeners.forEach((listener) => listener());
 
 /** The reader's file and page, while the reading view shows; null clears it. */
 export function setReadingAsk(next: ReadingAsk | null): void {
-  current = next;
+  const isSame =
+    current?.isOff === true &&
+    next?.file.key === current.file.key &&
+    next.taskKey === current.taskKey &&
+    next.gatewayId === current.gatewayId;
+  current = next && isSame ? { ...next, isOff: true } : next;
   changed();
 }
 
@@ -47,6 +54,13 @@ export const currentReadingAsk = (): ReadingAsk | null => current;
 export function dropReadingChip(): void {
   if (!current) return;
   current = { ...current, chip: false };
+  changed();
+}
+
+/** The file open there is off the message, or the person keeps it on it after all. */
+export function setReadingOff(isOff: boolean): void {
+  if (!current) return;
+  current = { ...current, isOff };
   changed();
 }
 

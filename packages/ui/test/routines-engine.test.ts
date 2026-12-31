@@ -4,6 +4,7 @@
 import {
   initialState,
   type Bot,
+  type BotHome,
   type BotTeam,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -147,6 +148,20 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
     }),
   );
 }
+
+it("#8929: with several computers the page says whose routines it lists, also when there are none", () => {
+  const title = (homes?: Partial<BotHome>[], listed = LISTED) => {
+    const page = view({ ...stateOf(listed), ...(homes && { botHomes: homes as BotHome[] }) });
+    return /<h1[^>]*>(.*?)<\/h1>/.exec(page)![1]!.replace(/<[^>]+>/g, "");
+  };
+  const mac: Partial<BotHome> = { id: "here", name: "This Mac", kind: "here", bots: [bot] };
+  const studio: Partial<BotHome> = { id: "studio", name: "Studio", kind: "code", bots: [] };
+  expect(title()).toBe("Routines");
+  expect(title([{ ...mac, current: true }])).toBe("Routines");
+  expect(title([{ ...mac, current: true }, studio])).toBe("Routines on this Mac");
+  expect(title([mac, { ...studio, current: true }], [])).toBe("Routines on Studio");
+});
+
 const draw = (chosen: string | null = null) => view(stateOf(LISTED), { bot: chosen });
 
 const editor = (editing?: Routine, given?: ClawtrateState) => {

@@ -27,6 +27,7 @@ import {
   Welcome,
 } from "../src/screens/Connect.tsx";
 import { engineConnectView } from "../src/navigation.ts";
+import { ATTACH_WORDS } from "../src/presentation/attachments.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
@@ -45,6 +46,7 @@ const sheets = vi.hoisted(() => ({
 }));
 /** Each address the app asked the system to open. */
 const opened = vi.hoisted(() => [] as string[]);
+const appChanges = vi.hoisted(() => new Set<(state: string) => void>());
 /** What went on the clipboard. */
 const copied = vi.hoisted(() => [] as string[]);
 const announced = vi.hoisted(() => [] as string[]);
@@ -73,7 +75,13 @@ vi.mock("react-native", async () => {
       ) => void sheets.shown.push({ options, chosen }),
       dismissActionSheet: () => {},
     },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      currentState: "active",
+      addEventListener: (_event: string, changed: (state: string) => void) => {
+        appChanges.add(changed);
+        return { remove: () => appChanges.delete(changed) };
+      },
+    },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => void announced.push(words),
       sendAccessibilityEvent: () => {},
@@ -391,6 +399,47 @@ describe("joining an engine, on screen", () => {
       opened.length = 0;
       await press(renderer, "open-iphone-settings");
       expect(opened).toEqual(["app-settings:"]);
+    }
+  });
+
+  it("#8746: Scan's page says the camera is off as a chat does, centred under its title", async () => {
+    const renderer = await draw(
+      createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }),
+      { engine: true, setupCodes: engineCodes("paired"), prepareScan: async () => "camera-off" },
+    );
+    const note = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "setup-code-camera-note",
+    );
+    const off = ATTACH_WORDS.cameraOff.split(". ")[0]!;
+    expect(texts(renderer)).toContain(`${off}. Paste a setup code instead.`);
+    expect(Object.assign({}, ...[note.props.style].flat(9)).textAlign).toBe("center");
+  });
+
+  it("#8716: back from iPhone Settings with the camera on, Scan opens again, and a code already typed stays", async () => {
+    const back = () =>
+      act(async () => {
+        for (const change of [...appChanges]) change("active");
+      });
+    for (const typed of [false, true]) {
+      const prepareScan = vi.fn<Runtime["prepareScan"]>(async () => "camera-off");
+      const renderer = await draw(
+        createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }),
+        { engine: true, setupCodes: engineCodes("paired"), prepareScan },
+      );
+      const field = () =>
+        renderer.root.findAll(
+          (node) => typeof node.type === "string" && node.props.testID === "setup-code-field",
+        );
+      if (typed) await act(async () => field()[0]!.props.onChangeText("half a code"));
+      await press(renderer, "open-iphone-settings");
+      await back();
+      expect(prepareScan).toHaveBeenCalledTimes(typed ? 1 : 2);
+      expect(ids(renderer)).toContain("open-iphone-settings");
+      prepareScan.mockResolvedValue("ready");
+      await press(renderer, "open-iphone-settings");
+      await back();
+      expect(ids(renderer).includes("scan-setup-code-paste")).toBe(!typed);
+      if (typed) expect(field()[0]!.props.value).toBe("half a code");
     }
   });
 

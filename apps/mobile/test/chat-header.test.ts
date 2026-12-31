@@ -13,6 +13,7 @@ const native = vi.hoisted(() => ({
   timing: vi.fn((to: number) => to),
   cancel: vi.fn(),
   accessibility: vi.fn(),
+  runtime: { redact: (text: string) => text } as object,
 }));
 
 vi.mock("react-native", async () => {
@@ -38,7 +39,7 @@ vi.mock("react-native-reanimated", async (load) => ({
   withTiming: native.timing,
   cancelAnimation: native.cancel,
 }));
-vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ redact: (text: string) => text }) }));
+vi.mock("../src/runtime.ts", () => ({ useRuntime: () => native.runtime }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "CreatureAvatar" }));
 vi.mock("../src/components/Top.tsx", () => ({
@@ -72,6 +73,40 @@ afterEach(async () => {
   renderer = undefined;
   native.timing.mockClear();
   native.cancel.mockClear();
+});
+
+it("#4280: beside the bot, until when its engine runs takes a second line rather than being cut", async () => {
+  const alone = native.runtime;
+  const engineOf = (withApp: boolean) => ({
+    ...alone,
+    client: { state: { connection: { computer: "Forge" } } },
+    engineSession: { computer: "Forge", named: true, withApp },
+  });
+  const all = [engineOf(false), engineOf(true)].map((each) =>
+    Object.assign(each, { machines: { get: () => all } }),
+  ) as object[];
+  const title = async (runtime: object, compact = false) => {
+    native.runtime = runtime;
+    await act(async () => {
+      renderer = create(createElement(ChatHeader, { ...props, compact }));
+    });
+    const pill = renderer!.root.find((node) => node.props.testID === "title-pill");
+    const [name] = pill.findAll((node) => String(node.type) === "Text");
+    const words = [name!.props.children].flat(3).map((each) => each?.props?.children ?? each);
+    const { numberOfLines } = name!.props;
+    const label = pill.props.accessibilityLabel;
+    await act(async () => renderer?.unmount());
+    return [label, words.filter(Boolean).join(""), numberOfLines];
+  };
+  try {
+    const open = "Forge, while Clawtrate is open";
+    expect(await title(all[0]!)).toEqual(["Pip, Forge", "Pip · Forge", 1]);
+    expect(await title(all[1]!)).toEqual([`Pip, ${open}`, `Pip · ${open}`, 2]);
+    // Beside the wide window's compact title there is room on its one line.
+    expect((await title(all[1]!, true))[2]).toBe(1);
+  } finally {
+    native.runtime = alone;
+  }
 });
 
 it("F-646: enabling Reduce Motion stops a reply reaction and does not replay it", async () => {

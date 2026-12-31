@@ -17,7 +17,9 @@ import type { Command, Decider, NewEvent, StateView } from "./types.ts";
 import { UPDATE_KEY, type EngineUpdates, type UpdateOutcome } from "./update-calls.ts";
 import {
   UPDATE_REASONS,
+  UPDATE_THE_APP,
   updateBusy,
+  updatedByApp,
   updateDiskFull,
   updateNoRoom,
   updateTooOld,
@@ -71,7 +73,7 @@ function why(
       return updateUnsupported(on);
     case "not-packaged":
       return inApp
-        ? `The Clawtrate app${at(computer)} updates it. Update the app there.`
+        ? `${updatedByApp(at(computer))} ${UPDATE_THE_APP}`
         : "It wasn't installed from a release, so update it the way it was installed.";
     case "failed":
       return `A file of Clawtrate's ${on} couldn't be changed.`;
