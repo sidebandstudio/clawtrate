@@ -60,11 +60,28 @@ export const ELSEWHERE_REFUSALS = {
   noModel: "That model isn't on that subscription's list.",
 } as const;
 
+/** `agent`'s program is there as a launcher Clawtrate doesn't start (`ShellAgent.launcherRefused`). */
+export const refusedCopy = (agent: BotAgent): string =>
+  `${AGENT_NAMES[agent]} is on the bot's computer, but Clawtrate can't start that copy`;
+
+/** `agent`'s program is there and doesn't start (`ShellAgent.doesntStart`). */
+export const brokenCopy = (agent: BotAgent): string =>
+  `${AGENT_NAMES[agent]} is installed on the bot's computer, but it doesn't start`;
+const DOESNT_START = "its program is on the bot's computer, but it doesn't start";
+
+/** Why the program in `row` can't be started, when it is there. */
+const cantStart = (row: ShellAgent | undefined): string | undefined =>
+  row?.doesntStart
+    ? brokenCopy(row.agent)
+    : row?.launcherRefused
+      ? refusedCopy(row.agent)
+      : undefined;
+
 /** add_subscription's own refusals, before the engine's: fixed sentences. */
 export const ADD_TOOL_REFUSALS = {
   elsewhere: "On another computer, a bot can't add a subscription.",
-  notHere: (agent: BotAgent) =>
-    `${AGENT_NAMES[agent]} isn't on the bot's computer, so a subscription can't be added for it.`,
+  notHere: (agent: BotAgent, refused = false) =>
+    `${refused ? refusedCopy(agent) : `${AGENT_NAMES[agent]} isn't on the bot's computer`}, so a subscription can't be added for it.`,
   noSignIn: (agent: BotAgent) =>
     `Clawtrate can't start ${AGENT_NAMES[agent]}'s sign-in on the bot's computer, so a subscription ` +
     "can't be added for it here.",
@@ -173,18 +190,15 @@ function modelsSentence(agent: BotAgent, models: readonly ShellModel[]): string 
   return own.length === 0 ? "Models: none listed." : `Models: ${own[0]} only; it listed no others.`;
 }
 
-/** What an agent's program is on the bot's computer when it is there and can't be started. */
-const cantStart = (row: ShellAgent | undefined): string | undefined =>
-  row?.doesntStart
-    ? "is installed on the bot's computer but doesn't start"
-    : row?.launcherRefused && "is on the bot's computer, but Clawtrate can't start that copy";
-
 /** How a subscription's sign-in stands, as its last look found it. */
-function signInWords(state: string | undefined, plan: string | undefined): string {
+function signInWords(state: string | undefined, plan: string | undefined, refused = false): string {
   if (state === "ready") return plan === undefined ? "signed in" : `signed in (${plan})`;
   if (state === "needs-plan") return "signed in but needs a paid plan";
   if (state === "not-signed-in") return "not signed in";
-  if (state === "not-found") return "its program isn't on the bot's computer";
+  if (state === "not-found")
+    return refused
+      ? "its program is on the bot's computer, but Clawtrate can't start that copy"
+      : "its program isn't on the bot's computer";
   return "not checked yet";
 }
 
@@ -221,8 +235,8 @@ function listed(context: ToolContext, programs: ToolPrograms) {
     const row = agentRow(programs, subscription.agent);
     const state = subscription.isDefault ? row?.state : signIn?.state;
     if (held?.homeChanged) problems.push({ place: "confirm-folder", id: subscription.id });
-    else if (state === "not-found" || state === "not-signed-in" || cantStart(row))
-      problems.push(repair(subscription, cantStart(row) ? "not-found" : state));
+    else if (state === "not-found" || state === "not-signed-in" || row?.doesntStart)
+      problems.push(repair(subscription, row?.doesntStart ? "not-found" : state));
     const plan = subscription.isDefault ? row?.plan : signIn?.plan;
     const models = modelsOf(context, programs, subscription);
     const on = bots
@@ -238,7 +252,7 @@ function listed(context: ToolContext, programs: ToolPrograms) {
     return (
       `- ${subscriptionName(subscription)}, agent ${AGENT_NAMES[subscription.agent]}, ` +
       `id ${subscription.id}: ` +
-      `${cantStart(row) ? `its program ${cantStart(row)}` : signInWords(state, plan)}.${held === undefined ? "" : heldWords(held)} ` +
+      `${row?.doesntStart ? DOESNT_START : signInWords(state, plan, row?.launcherRefused)}.${held === undefined ? "" : heldWords(held)} ` +
       `${modelsSentence(subscription.agent, models)} ` +
       `Bots on it: ${on.length === 0 ? "none" : on.join(", ")}.`
     );
@@ -428,9 +442,13 @@ export const setBotModel = defineTool({
     const program = agentRow(programs, subscription.agent);
     const signIn = subscription.isDefault ? program?.state : programs.signInOf(subscription)?.state;
     const name = subscriptionName(subscription);
-    if (signIn === "not-found" || cantStart(program))
+    const cant = cantStart(program);
+    if (signIn === "not-found" || program?.doesntStart)
       return {
-        text: `${runsOn} ${bot.name} can't answer because ${AGENT_NAMES[subscription.agent]} ${cantStart(program) ?? "isn't installed on the bot's computer"}.`,
+        text:
+          cant === undefined
+            ? `${runsOn} ${bot.name} can't answer because ${AGENT_NAMES[subscription.agent]} isn't installed on the bot's computer.`
+            : `${runsOn} ${bot.name} can't answer. ${cant}.`,
         setting: repair(subscription, "not-found"),
       };
     if (signIn === "needs-plan") return `${runsOn} ${name} is ${signInWords(signIn, undefined)}.`;
@@ -503,12 +521,15 @@ export const refreshModels = defineTool({
     const found =
       "agents" in look ? look.agents.find((each) => each.agent === subscription.agent) : look;
     const program = agentRow(programs, subscription.agent);
-    if (found === undefined || (found.checkFailed !== undefined && !cantStart(program)))
+    if (found === undefined || (found.checkFailed !== undefined && !program?.doesntStart))
       return refuse(SUBSCRIPTION_REFUSALS.lookFailed);
     const name = subscriptionName(subscription);
-    if (found.state === "not-found" || cantStart(program))
+    const cant = program?.doesntStart
+      ? brokenCopy(subscription.agent)
+      : found.launcherRefused && refusedCopy(subscription.agent);
+    if (found.state === "not-found" || program?.doesntStart)
       return {
-        text: `${AGENT_NAMES[subscription.agent]} ${cantStart(program) ?? "isn't installed on the bot's computer"}. Nothing changed.`,
+        text: `${cant || `${AGENT_NAMES[subscription.agent]} isn't installed on the bot's computer`}. Nothing changed.`,
         setting: repair(subscription, "not-found"),
       };
     if (found.state !== "ready" && found.state !== "needs-plan") {
@@ -588,7 +609,10 @@ export const addSubscription = defineTool({
     const row = agentRow(programs, agent);
     if (row === undefined || row.state === "not-found")
       return refuse(
-        settingRefusal(ADD_TOOL_REFUSALS.notHere(agent), { place: "agent", id: agent }),
+        settingRefusal(ADD_TOOL_REFUSALS.notHere(agent, row?.launcherRefused), {
+          place: "agent",
+          id: agent,
+        }),
       );
     // Never one that would end at signed out with no way on: as Settings offers it.
     if (!row.canSignIn)

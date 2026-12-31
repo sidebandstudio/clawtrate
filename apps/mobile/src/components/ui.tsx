@@ -2,13 +2,20 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import { Background, Text as UIText, TextField, type TextFieldProps } from "@expo/ui/swift-ui";
+import {
+  Background,
+  Text as UIText,
+  TextField,
+  type TextFieldProps,
+  useNativeState,
+} from "@expo/ui/swift-ui";
 import {
   accessibilityHidden,
   buttonStyle,
   fixedSize,
   foregroundStyle,
   lineLimit,
+  onAppear,
   onGeometryChange,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
@@ -104,7 +111,7 @@ export function MultilineField({
   max,
   modifiers = [],
   ...props
-}: Omit<TextFieldProps, "axis" | "onFocusChange"> & {
+}: Omit<TextFieldProps, "axis" | "onFocusChange" | "selection"> & {
   min: number;
   max: number;
 }) {
@@ -115,13 +122,23 @@ export function MultilineField({
   const lines =
     keyboard && line ? Math.max(1, Math.min(max, Math.floor((keyboard - top) / line))) : null;
   const limit = lineLimit(lines ? { min: lines, max: lines } : { min, max });
+  const caret = useNativeState({ start: 0, end: 0 });
+  const placed = useRef(false);
+  // From iOS 18 the field has a selection, and SwiftUI starts an unset one after the first letter
+  // when no tap placed it. It takes one only once on screen, and cuts one past the end to the end.
+  const toEnd = onAppear(() => {
+    if (placed.current) return;
+    placed.current = true;
+    caret.set({ start: Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER });
+  });
   return (
     <Background alignment="top">
       <TextField
         {...props}
         axis="vertical"
+        selection={caret}
         onFocusChange={onFocusChange}
-        modifiers={[...modifiers, limit]}
+        modifiers={[...modifiers, limit, toEnd]}
       />
       {/* Blank lines measure the native line spacing at this text size, independently of the field's own limit. */}
       <Background.Content>

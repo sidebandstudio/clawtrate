@@ -12,7 +12,10 @@ import { act, bridgeFor, create, setUpRailWorld, textOf, waitUntil } from "./rai
 setUpRailWorld();
 /** The browser's storage: what outlives the app. */
 const kept = new Map<string, string>();
+/** Told after each change to it: the app can end there. */
+let wrote = () => {};
 beforeEach(() => {
+  wrote = () => {};
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   vi.stubGlobal("localStorage", {
@@ -21,8 +24,13 @@ beforeEach(() => {
     },
     key: (at: number) => [...kept.keys()][at] ?? null,
     getItem: (name: string) => kept.get(name) ?? null,
-    setItem: (name: string, value: string) => void kept.set(name, value),
-    removeItem: (name: string) => void kept.delete(name),
+    setItem: (name: string, value: string) => {
+      kept.set(name, value);
+      wrote();
+    },
+    removeItem: (name: string) => {
+      if (kept.delete(name)) wrote();
+    },
   });
 });
 afterEach(() => {
@@ -104,6 +112,13 @@ async function start(me: Peer) {
         const at = { preventDefault: none, stopPropagation: none, currentTarget };
         await act(async () => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
         await waitUntil(() => asked(me, text), `${text} on its way`);
+      },
+      /** Presses Edit on the message that waits. */
+      async edit() {
+        const [button] = tree.root.findAll(
+          (each) => each.type === "button" && textOf(each) === "Edit",
+        );
+        await act(async () => (button!.props as unknown as { onClick(): void }).onClick());
       },
       leave: () => act(() => tree.unmount()),
     };
@@ -414,3 +429,67 @@ it("#6900: a thread reply restored just before closing stays once with its warni
   }
   expect(asked.mock.calls.every(([command]) => command.type === "findSent")).toBe(true);
 }, 40_000);
+
+it("#6623: wherever the app ends as Edit puts “And west” in an empty box, each later start has it there once, and it goes only when sent", async () => {
+  // The first run never ends, so what is written behind it waits.
+  const sleep = () => new Promise<void>(none);
+  const home = await engine([[{ type: "pause", ms: 1 }], []], { agent: { clock: { sleep } } });
+  const me = await peer(home.address);
+  const ada = await bot(me, "Ada");
+  const { key } = await me.apply({ type: "newTask", botId: ada, label: "Beds" });
+  await me.apply({ type: "openSession", key });
+  const send = (text: string) =>
+    me.apply({ type: "sendMessage", key, text, mode: "queue", attachmentIds: [] });
+  await send("Water the beds");
+  await send("And west");
+  const waits = (at: Peer) => at.client.state.transcripts[key]!.outbox.map(({ text }) => text);
+  await until(me.client, () => waits(me).includes("And west"));
+  const app = await start(me);
+  const beds = await app.chat(ada, key);
+  const ends = new Map<string, [string, string][]>();
+  wrote = () => void ends.set(JSON.stringify([...kept]), [...kept]);
+  await beds.edit();
+  await waitUntil(() => beds.words() !== "" && sendings().length === 0, "it in the box");
+  wrote = () => {};
+  expect(beds.words()).toBe("And west");
+  await app.quit();
+  await beds.leave();
+
+  // Both sides of the write are among them: kept with an empty box, and kept with its words in it.
+  const box = [...ends.values()].flatMap((end) =>
+    end.some(([name]) => name.startsWith("clawtrate.draft-sending."))
+      ? [
+          new Map(end).get(
+            `clawtrate.draft-entry.engine:${me.client.state.connection.gatewayId}|${key}`,
+          ),
+        ]
+      : [],
+  );
+  expect(new Set(box)).toEqual(new Set([undefined, "null\nAnd west"]));
+  const words: string[][] = [];
+  for (const end of ends.values()) {
+    kept.clear();
+    for (const [name, value] of end) kept.set(name, value);
+    const found: string[] = [];
+    for (const which of ["first", "second"]) {
+      const later = await peer(home.address);
+      await until(later.client, (state) => state.tasksByBot[ada]?.length);
+      const again = await start(later);
+      const now = await again.chat(ada, key);
+      await waitUntil(() => sendings().length === 0, `the ${which} start's answer`);
+      found.push(now.words());
+      expect(asked(later, "And west")).toBe(false);
+      expect(waits(later)).toEqual([]);
+      if (which === "second" && end === [...ends.values()].at(-1)) {
+        await now.send("And west");
+        await until(later.client, () => waits(later).length > 0);
+        // Once in the chat, as the person sent it.
+        expect([now.words(), waits(later)]).toEqual(["", ["And west"]]);
+      }
+      await again.quit();
+      await now.leave();
+    }
+    words.push(found);
+  }
+  expect(words).toEqual(words.map(() => ["And west", "And west"]));
+}, 60_000);

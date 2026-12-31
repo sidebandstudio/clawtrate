@@ -851,17 +851,21 @@ describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
   }
 
   for (const name of ["claude", "codex"] as const) {
-    it.each(["cmd", "bat"])(
-      `#5684: ${name}: a %s someone else wrote is said to be there, and is neither read past its look nor started`,
-      async (end) => {
-        const files = madeUp({ [`${FOLDER}\\${name}.${end}`]: "@echo made up\r\n" });
-        expect(await looks(files)(name)).toEqual({ found: false, launcherRefused: true });
-        // A .bat is never opened; a .cmd only by the look for npm's and pnpm's own.
-        expect(files.heads.map(([path]) => path)).toEqual(
-          end === "cmd" ? [`${FOLDER}\\${name}.cmd`] : [],
-        );
-      },
-    );
+    it(`#5684: ${name}: a .cmd someone else wrote is said to be there, with nothing asked twice and nothing started`, async () => {
+      const files = madeUp({ [`${FOLDER}\\${name}.cmd`]: "@echo made up\r\n" });
+      const path = `${FOLDER};C:\\Other`;
+      expect(await looks(files, path)(name)).toEqual({ found: false, launcherRefused: true });
+      // What the search for the program asks anyway, and nothing for the launcher on top of it: the
+      // second time its .cmd is opened, to see whether npm or pnpm wrote it.
+      expect(files.asked).toEqual([
+        `${FOLDER}\\${name}.exe`,
+        `${FOLDER}\\${name}.cmd`,
+        `${FOLDER}\\${name}.cmd`,
+        `C:\\Other\\${name}.exe`,
+        `C:\\Other\\${name}.cmd`,
+      ]);
+      expect(files.heads.map(([path]) => path)).toEqual([`${FOLDER}\\${name}.cmd`]);
+    });
 
     it(`#5684: ${name}: npm's own launcher whose program is gone is said to be there`, async () => {
       const npm = name === "claude" ? npmGlobal("C:\\Users\\sam") : npmCodex("C:\\Users\\sam");
@@ -877,6 +881,7 @@ describe("#5684: a launcher on Windows that Clawtrate doesn't start", () => {
       const files = madeUp({
         [`${FOLDER}\\${other}.cmd`]: "made up",
         [`${FOLDER}\\${name}.ps1`]: "made up",
+        [`${FOLDER}\\${name}.bat`]: "made up",
         [`${FOLDER}\\${name}`]: "made up",
         [`C:\\Elsewhere\\${name}.cmd`]: "made up",
       });
@@ -1000,13 +1005,9 @@ describe("#3024: OpenCode installed with npm or pnpm on Windows", () => {
 
   it("#8992: its file is found through npm's launcher of its Node script, and never through another's", async () => {
     const script = `${NPM}\\node_modules\\opencode-ai\\bin\\opencode`;
-    const fileOf = (launcher: string, more: Record<string, string | Uint8Array> = {}) => {
+    const fileOf = async (launcher: string, more: Record<string, string | Uint8Array> = {}) => {
       const files = { [LAUNCHER]: launcher, [script]: "made up", ...more };
-      const host = {
-        platform: "win32" as const,
-        exists: (path: string) => path.toLowerCase() === LAUNCHER.toLowerCase(),
-      };
-      return acpFileOnWindows(OPENCODE, { Path: NPM }, host, madeUp(files));
+      return acpFileOnWindows((await found(files))!, madeUp(files));
     };
     const launcher = npmScriptLauncher("node_modules\\opencode-ai\\bin\\opencode");
     expect(await fileOf(launcher)).toBe(script);

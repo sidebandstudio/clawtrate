@@ -764,6 +764,7 @@ export const RUN: Bound = flagged<Run>()({
   stopErrorAt: NUMBER,
   stopUnconfirmed: FLAG,
   sentAgain: FLAG,
+  notGiven: FLAG,
   sendsAgain: NUMBER,
   failedOn: ID,
   lastSeq: NUMBER,
@@ -1591,6 +1592,7 @@ const item = flagged<TranscriptItem>()({
   unfinishedIn: BRIEF_ID,
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
+    rulesBotId: ID,
     setting: ENUM,
     installAgent: ENUM,
     undone: FLAG,

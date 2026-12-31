@@ -407,9 +407,9 @@ export interface ProgramSeen {
 
 export type AgentLook =
   /**
-   * `launcherRefused`: on Windows, a `.cmd` or `.bat` of the program's name is on the PATH, and it
-   * is none Clawtrate starts (`hasRefusedLauncher`); or, with `brokenCopy`, the program is there and
-   * Windows doesn't start its file.
+   * `launcherRefused`: on Windows, a `.cmd` of the program's name is on the PATH, and it is none
+   * Clawtrate starts (`notingLauncher`); or, with `brokenCopy`, the program is there and Windows doesn't
+   * start its file.
    */
   | { readonly found: false; readonly launcherRefused?: true; readonly brokenCopy?: string }
   /**
@@ -428,12 +428,14 @@ export type AgentLook =
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
    * asks before changes (`asks`), and `tooOld` is then the version it said; `version` when it
    * should have said one and didn't. `untried` is the first number of a version too new to have been
-   * tried here: no bot runs on it, and nothing else of the program was looked at.
+   * tried here: no bot runs on it, and nothing else of the program was looked at. `program` is the
+   * file that was started, with `needs` on Windows, where an adapter gives it: for the engine alone.
    */
   | {
       readonly found: true;
       readonly needs?: ProgramNeeds;
       readonly tooOld?: string;
+      readonly program?: string;
       readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
@@ -841,6 +843,8 @@ export interface RequestEvent {
   readonly secret?: true;
   /** A question the program says takes one of its options alone, never words of the person's own. */
   readonly optionsOnly?: true;
+  /** A question the program says takes several of its options: answered with their labels as one text. */
+  readonly several?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

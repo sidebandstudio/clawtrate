@@ -83,6 +83,7 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "new-messages" ||
   kind === "bot-kept" ||
   kind === "undo-blocked" ||
+  kind === "undo-rules-full" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
   kind === "group-unavailable" ||
@@ -436,6 +437,8 @@ export function createRequests(
       if (!frame.ok) {
         const unknown = frame.reason === `unknown ${entry.frame.t}`;
         if (unknown) return entry.reject(new NotAvailable());
+        if (frame.t === "result" && frame.kind === "unconfirmed")
+          return entry.reject(new OutcomeUnknownError());
         const taskId = frame.t === "result" ? frame.taskId : undefined;
         const kind =
           frame.t === "result"

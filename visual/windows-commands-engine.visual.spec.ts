@@ -1,4 +1,4 @@
-// Claude Code and Codex on a Windows PC, missing (#8988) or too old (#8992), against approved
+// Claude Code and Codex missing on a Windows PC (#8988), and programs too old there (#8992), against approved
 // baselines, dark, at 1440 and at phone width: the one command that helps stands open in the row.
 import { test } from "@playwright/test";
 import type { EngineAgent } from "../packages/core/src/index.ts";
@@ -18,9 +18,10 @@ const PC = "this PC";
 const LINES = {
   claude: "irm https://claude.ai/install.ps1 | iex",
   codex: "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
+  opencode: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
 };
 const onPc = (
-  agent: "claude" | "codex",
+  agent: keyof typeof LINES,
   state: EngineAgent["state"],
   more: Partial<EngineAgent> = {},
 ): EngineAgent =>
@@ -38,7 +39,7 @@ const FROM_WINGET = {
 const UNTOLD = { programNeeds: "runs" } as const;
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
-  test.describe(`Claude Code and Codex on Windows, at ${size.name}`, () => {
+  test.describe(`Agents on Windows, at ${size.name}`, () => {
     test.use(contextFor(size));
 
     test("#8988: missing, each row leads with its command and says which program it is, with no Get", async ({
@@ -66,24 +67,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const old = (more: Partial<EngineAgent> = {}) => [
         onPc("claude", "ready", { ...FROM_WINGET, ...more }),
-        onPc("codex", "ready", { ...UNTOLD, ...more }),
+        onPc("opencode", "ready", { ...UNTOLD, ...more }),
       ];
       await firstRun(page, old(), PC);
       const claude = agentRow(page, "claude");
-      const codex = agentRow(page, "codex");
+      const openCode = agentRow(page, "opencode");
       await expect(claude).toContainText(
         "Run this in PowerShell to update it, then press Check again.",
       );
       await expect(claude.locator("code")).toBeVisible();
       await expect(claude.locator("code")).toHaveText(FROM_WINGET.updateCommand);
       await expect(claude.getByRole("button")).toHaveText(["Copy", "Check again"]);
-      await expect(codex.locator("code")).toHaveCount(0);
-      await expect(codex.getByRole("button")).toHaveText(["Get Codex", "Check again"]);
+      await expect(openCode.locator("code")).toHaveCount(0);
+      await expect(openCode.getByRole("button")).toHaveText(["Get OpenCode", "Check again"]);
       await picture(page, "too-old-on-windows", size.name);
 
       // As the engine does it: each row says it looks until the look is over.
       await answers(page, { refreshAccounts: "hold" });
-      for (const [index, shown] of [claude, codex].entries()) {
+      for (const [index, shown] of [claude, openCode].entries()) {
         await expect(shown.getByText(STILL)).toHaveCount(0);
         await shown.getByRole("button", { name: "Check again" }).click();
         await agents(page, old({ state: "looking" }), PC);

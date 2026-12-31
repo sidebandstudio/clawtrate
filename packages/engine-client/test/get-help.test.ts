@@ -156,7 +156,7 @@ describe("Get help on the engine", () => {
     expect(program).not.toHaveProperty("fix");
   });
 
-  it("#8989: Get help says that a program doesn't start, or that Clawtrate can't start this copy, and offers to install it again", () => {
+  it("#8989: Get help says that a program doesn't start, and offers to install it again", () => {
     const program = (more: object, viewer = OWNER) =>
       engineHelpChecks(
         { agents: [{ agent: "claude", signInCommand: null, ...more }] } as never,
@@ -167,11 +167,6 @@ describe("Get help on the engine", () => {
       outcome: "problem",
       line: "Claude Code is installed on this Mac, but it doesn't start.",
       reason: "Bots on it can't answer until it's installed again.",
-      fix: "install",
-    });
-    expect(program({ state: "not-found", launcherRefused: true })).toMatchObject({
-      outcome: "problem",
-      line: "Clawtrate found Claude Code on this Mac but can't start this copy.",
       fix: "install",
     });
     expect(program(broken, { ...OWNER, cantRunComputer: true })).toMatchObject({
@@ -519,6 +514,27 @@ describe("Get help on the engine", () => {
     expect(folder(missing).instead).toBe("Put it back at /Volumes/Work/otto, or remove Otto.");
     expect(folder({ name: "Otto" })).not.toHaveProperty("instead");
     expect(folder()).not.toHaveProperty("instead");
+  });
+
+  it("#5684: a program Clawtrate can't start says so in the card's words, with the same repair, and one that isn't there reads as before", () => {
+    const row = (more: object) => {
+      const program = {
+        ...{ agent: "codex" as const, state: "not-found" as const, signInCommand: null },
+        ...more,
+      };
+      const checks = engineHelpChecks({ agents: [program], lowOnSpace: false }, OWNER);
+      return checks.find(({ id }) => id === "program")!;
+    };
+    expect(row({ launcherRefused: true })).toMatchObject({
+      line: "Clawtrate can't start Codex on this Mac.",
+      reason: "Bots on it can't answer until there's a copy Clawtrate can start.",
+      fix: "install",
+    });
+    expect(row({})).toMatchObject({
+      line: "Codex isn't installed on this Mac.",
+      reason: "Bots on it can't answer until it is.",
+      fix: "install",
+    });
   });
 
   it("#3617: signing in and installing on the engine's computer is offered to who may change it, and the rest read where", () => {

@@ -15,6 +15,7 @@ import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { ask, heldToRun, runAsks } from "./change-setting.ts";
 import {
   agentRow,
+  brokenCopy,
   called,
   opensSignIn,
   signInPlace,
@@ -37,15 +38,13 @@ export const INSTALL_TOOL_WORDS = {
     "the task says how it ended.",
   lookFailed: (program: string) =>
     `Clawtrate couldn't look for ${program} on the bot's computer just now. Nothing was installed.`,
-  doesntStart: (program: string) =>
-    `${program} is installed on the bot's computer, but it doesn't start. Only the person can ` +
-    "install it again.",
+  doesntStart: (agent: BotAgent) => `${brokenCopy(agent)}. Only the person can install it again.`,
 } as const;
 
 /** How `agent` stands signed in, and who signs it in when it isn't; nothing where it is or isn't known. */
 function signInNext(context: ToolContext, programs: ToolPrograms, agent: BotAgent): string {
   const row = agentRow(programs, agent);
-  if (row?.doesntStart) return ` ${INSTALL_TOOL_WORDS.doesntStart(AGENT_NAMES[agent])}`;
+  if (row?.doesntStart) return ` ${INSTALL_TOOL_WORDS.doesntStart(agent)}`;
   if (row?.state !== "not-signed-in") return "";
   if (opensSignIn(context, programs, { agent, id: agent }))
     return ` Open its sign-in page now with sign_in_agent, agent ${agent}.`;
@@ -90,7 +89,7 @@ export const installAgent = defineTool({
     if (programs.isInstalling(agent)) return stopped(failed.busy(program));
     const row = agentRow(programs, agent);
     if (row === undefined) return stopped(failed["not-supported"](program));
-    if (row.doesntStart) return stopped(INSTALL_TOOL_WORDS.doesntStart(program));
+    if (row.doesntStart) return stopped(INSTALL_TOOL_WORDS.doesntStart(agent));
     if (row.checkFailed !== undefined || row.state === "looking" || row.state === "unchecked")
       return stopped(INSTALL_TOOL_WORDS.lookFailed(program));
     if (row.state !== "not-found") return already();

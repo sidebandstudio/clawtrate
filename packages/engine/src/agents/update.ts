@@ -28,13 +28,7 @@ import {
   type InstallerSpec,
   type InstallLock,
 } from "./install.ts";
-import {
-  installLine,
-  OPENCODE_LINES,
-  OPENCODE_VERSION,
-  variable,
-  WINGET_CLAUDE,
-} from "./installers.ts";
+import { installLine, OPENCODE_VERSION, variable, WINGET_CLAUDE } from "./installers.ts";
 import type { WindowsPrograms } from "./windows-sign-in.ts";
 
 /** How one agent's program can be updated here. */
@@ -246,11 +240,19 @@ export async function copyOf(
 const CLAUDE_UPDATE_ON_WINDOWS = '& "$env:USERPROFILE\\.local\\bin\\claude.exe" update';
 
 /**
+ * Its maker's script for Codex, free to ask: over a copy as it used to lay one out, it asks whether
+ * to replace it, and told not to ask (`installLine`) it stops there and leaves the old one.
+ */
+const CODEX_UPDATE_ON_WINDOWS = "irm https://chatgpt.com/codex/install.ps1 | iex";
+
+/**
  * The copy of `agent` whose file is `program`, which said `version`, on Windows, where the engine
  * updates none: with the line for PowerShell that updates this very copy, where its place says how
  * it came. Those places are the maker's installer's, npm's own folder, and for Claude Code the one
- * WinGet keeps it in. There is no line for one anywhere else, nor for a Claude Code whose updates
- * the engine's environment turns off. Nothing is started, and nothing of the program is opened.
+ * WinGet keeps it in. npm is told its folder: one from a version manager would put a copy elsewhere.
+ * There is no line for one anywhere else, nor where the engine's environment turns Claude Code's
+ * updates off or gives Codex's script another folder. Nothing is started, and nothing of the
+ * program is opened.
  */
 export async function copyOnWindows(
   agent: BotAgent,
@@ -274,11 +276,10 @@ export async function copyOnWindows(
   const modules = await at(win32.join(roaming, "npm", "node_modules"));
   const own = win32.join(modules ?? "", ...spec.package.split("/")).toLowerCase();
   if (modules !== undefined && file.startsWith(`${own}\\`)) {
-    const named = { package: `${spec.package}@${spec.version}`, scripts: spec.scripts };
-    const line =
-      agent === "opencode"
-        ? OPENCODE_LINES.windows
-        : ["npm.cmd install -g", ...namedForNpm(named)].join(" ");
+    const [major] = spec.version.split(".");
+    const named = namedForNpm({ package: `${spec.package}@${major}`, scripts: spec.scripts });
+    const install = 'npm.cmd install -g --prefix "$env:APPDATA\\npm"';
+    const line = [install, ...named].join(" ");
     return { ...copy, line, again: line };
   }
   const folder = await at(win32.dirname(program));
@@ -296,10 +297,12 @@ export async function copyOnWindows(
         again: "winget install Anthropic.ClaudeCode --force",
       };
   }
-  if (agent === "codex" && (await isIn(local, "Programs", "OpenAI", "Codex", "bin"))) {
-    const line = installLine("codex", "win32")!;
-    return { ...copy, line, again: line };
-  }
+  if (
+    agent === "codex" &&
+    variable(env, "CODEX_INSTALL_DIR", true) === undefined &&
+    (await isIn(local, "Programs", "OpenAI", "Codex", "bin"))
+  )
+    return { ...copy, line: CODEX_UPDATE_ON_WINDOWS, again: CODEX_UPDATE_ON_WINDOWS };
   return copy;
 }
 

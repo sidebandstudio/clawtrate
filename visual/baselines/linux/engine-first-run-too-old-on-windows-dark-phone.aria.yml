@@ -17,9 +17,9 @@
       - button "Copy"
       - button "Check again"
     - listitem:
-      - paragraph: Codex
-      - paragraph: Codex on this PC needs an update.
-      - button "Get Codex"
+      - paragraph: OpenCode
+      - paragraph: OpenCode on this PC needs an update.
+      - button "Get OpenCode"
       - button "Check again"
   - button "Skip for now"
   - button "Set up your first bot" [disabled]

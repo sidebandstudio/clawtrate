@@ -2578,7 +2578,8 @@ export interface AgentRequest {
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
-   * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
+   * `{ optionId }` or `{ text }`. Several options chosen together are `{ text, optionIds }`, the text
+   * being their labels. An approval's carries `always: true` when the person answered
    * "Always allow", with `on`, the machine's id, for one given in a turn on a machine bots work on,
    * and `standing: true` when the engine answered it from such an answer before,
    * without asking: no card shows for that one.
@@ -2628,6 +2629,11 @@ export interface AgentRequest {
    * from an older engine or computer.
    */
   optionsOnly?: true;
+  /**
+   * A question that takes several of `options`: answered with `{ optionIds }`, or like any other. An
+   * older engine or computer never says so, and an app from before it takes one answer.
+   */
+  several?: true;
   /**
    * What became of the answer to a `secret` question, whose words the record never has: `sending`
    * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
@@ -3883,8 +3889,9 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
-   * With `not-found` only: on Windows, a launcher of the program's name (`.cmd` or `.bat`) is on
-   * the PATH and is none the engine starts. Never where it is: that is a path of the person's.
+   * With `not-found`, and while a look after it runs: on Windows, a launcher of the program's name
+   * (`.cmd`) is on the PATH and is none the engine starts. Never where it is: that is a path of the
+   * person's.
    */
   launcherRefused?: true;
   /**
@@ -4606,8 +4613,9 @@ export interface HelpProgram {
   agent: BotAgent;
   /** For a bot, its subscription's own sign-in; `unknown` where the engine looks at no programs. */
   state: AgentState;
-  /** As its row has them, whatever `state` a bot's own subscription is in. */
+  /** With `not-found` (`ShellAgent.launcherRefused`); absent from an engine before it. */
   launcherRefused?: true;
+  /** The program is there and doesn't start (`ShellAgent.doesntStart`), whatever `state` a bot's own is in. */
   doesntStart?: true;
   version?: string;
   /** The command a person runs to sign in, where it is the program's own; null otherwise. */
@@ -5463,6 +5471,8 @@ export type RefusalKind =
   // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
   | "bot-kept"
   | "undo-blocked"
+  // Restoring an action removed by ask_again would exceed this bot's Always allow limit.
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.
@@ -5471,6 +5481,8 @@ export type RefusalKind =
   | "app-record-changed"
   // A bot's weekly limit is reached: the result carries `weekLimit` (`WeekLimitRefused`).
   | "week-limit"
+  // A Stop that reached its bot and isn't in the record yet, so a restart can lose it.
+  | "unconfirmed"
   | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (

@@ -2,7 +2,7 @@
 // not be looked at for another reason. Every program is a stand-in.
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   ClaudeAdapter,
   CodexAdapter,
@@ -33,6 +33,7 @@ async function claudeLook(
   platform: NodeJS.Platform,
   version: Partial<ProgramResult> | Error,
   status: Partial<ProgramResult> = { stdout: '{"loggedIn":true}' },
+  given: { platform?: NodeJS.Platform } = { platform },
 ): Promise<{ look: AgentLook; calls: string[] }> {
   const calls: string[] = [];
   const startProgram: StartProgram = (call: ProgramCall) => {
@@ -53,7 +54,7 @@ async function claudeLook(
     chmodSync(join(folder, "claude"), 0o755);
   }
   const files = platform === "win32" ? { files: pc("claude") } : {};
-  const adapter = new ClaudeAdapter({ platform, startProgram, ...files });
+  const adapter = new ClaudeAdapter({ ...given, startProgram, ...files });
   const env = { PATH: folder };
   const look = await adapter.look({ env, cwd: "/tmp", signal, readModels: () => false });
   return { look, calls };
@@ -72,6 +73,13 @@ describe("a Claude Code that is there and doesn't start", () => {
       expect(JSON.stringify(look)).not.toContain("made-up");
     },
   );
+
+  it("#8989: so it is where nobody names the system, as the engine starts it", async () => {
+    const own = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...own, value: "win32" });
+    onTestFinished(() => void Object.defineProperty(process, "platform", own));
+    expect((await claudeLook("win32", failure("UNKNOWN"), {}, {})).look).toEqual(REFUSED);
+  });
 
   it.each([
     ["darwin", "EACCES"],

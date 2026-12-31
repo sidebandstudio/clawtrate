@@ -146,6 +146,11 @@ it("#5684: a launcher Clawtrate can't start is told as that, never as not instal
     "Codex is on the bot's computer, but Clawtrate can't start that copy. Only the person can install one it can start.",
   );
   expect(said).not.toContain("isn't installed");
+  // Its failed run is told the same way, never as a Codex that isn't there.
+  e.fails(e.runs("kit"), { failureKind: "not-found" });
+  const after = await e.look(e.runs("ada"));
+  expect(after).toContain(": Clawtrate found no Codex it could start.");
+  expect(after).not.toContain("wasn't on the computer");
 });
 
 it("#1649: a run that failed last week is told by its date and time, and not as today", async () => {
@@ -255,6 +260,18 @@ it.each(CHECKED_FIRST)(
     await says("The repair worked.");
   },
 );
+
+it("#6290: when its computer disconnected during the run, it passes on to check first what the bot did", async () => {
+  const e = bench();
+  const kit = e.runs("kit");
+  e.commit("turn.hand", { turnId: kit, told: [] });
+  e.fails(kit, { failureKind: "machine-away" });
+  const said = (await e.look(e.runs("ada"))).replace(/\n/gu, " ");
+  expect(said).toContain(`: the computer it ran on disconnected. ${CHECK_FIRST}`);
+  // It may have worked for a while, so whether it had the message isn't what is in doubt.
+  expect(said).not.toContain(MAYBE_GIVEN);
+  expect(said).not.toMatch(/Try again/u);
+});
 
 it("#6186: any other failure still leaves Try again to the person", async () => {
   const line = "This conversation is too long. Start a new task.";

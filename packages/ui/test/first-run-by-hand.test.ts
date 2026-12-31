@@ -394,21 +394,32 @@ describe("#8657: an install by npm's command, on a Windows computer", () => {
   const NODE = "If you don't have Node.js, install it from nodejs.org first.";
 
   it("#8657: OpenCode's row leads with the command under Install OpenCode, with no Get, also from another computer", () => {
-    for (const command of [
-      "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
-      // As an engine from before gives it.
-      "npm install -g opencode-ai@1",
-    ])
-      for (const computer of ["this PC", "studio"]) {
-        const { row: own, says, folded } = shown("opencode", command, computer);
-        expect(own).toContain('<p class="fr-name">Install OpenCode</p>');
-        expect(says).toContain(
-          `Clawtrate can't install it on ${computer}.${NODE} Then run OpenCode's command in PowerShell and press Check again.${command}CopyCheck again`,
-        );
-        expect(own).toContain('href="https://nodejs.org"');
-        expect(says).not.toContain("Get OpenCode");
-        expect(folded).toBe("");
-      }
+    const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+    for (const computer of ["this PC", "studio"]) {
+      const { row: own, says, folded } = shown("opencode", command, computer);
+      expect(own).toContain('<p class="fr-name">Install OpenCode</p>');
+      expect(says).toContain(
+        `Clawtrate can't install it on ${computer}.${NODE} Then run OpenCode's command in PowerShell and press Check again.${command}CopyCheck again`,
+      );
+      expect(own).toContain('href="https://nodejs.org"');
+      expect(says).not.toContain("Get OpenCode");
+      expect(folded).toBe("");
+    }
+  });
+
+  it("#8657: npm's line from an older engine, which gave it on a Mac too, leaves OpenCode's row as it was, and names Terminal there", () => {
+    const command = "npm install -g opencode-ai@1";
+    for (const [computer, shell] of [
+      ["studio", "Terminal"],
+      ["this PC", "PowerShell"],
+    ] as const) {
+      const { row: own, says, folded } = shown("opencode", command, computer);
+      expect(says).toContain("Get OpenCode");
+      expect(own).not.toMatch(/nodejs|Install OpenCode/u);
+      expect(folded).toContain(
+        `Run OpenCode's command in ${shell}, then press Check again.${command}`,
+      );
+    }
   });
 
   it("#8988: Claude Code's and Codex's rows lead with the command and say which program it is, with no Get", () => {

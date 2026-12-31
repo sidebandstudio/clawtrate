@@ -363,7 +363,7 @@
   padding-bottom: 13px;
 }
 
-.fr-by-hand > .fr-acts + .fr-line {
+:is(.fr-by-hand, .fr-update) > .fr-acts + .fr-line {
   margin-top: 8px;
 }
 

@@ -77,18 +77,15 @@ export const AGENT_FACTS: Readonly<
   },
 };
 
-/** Whether an install's command is npm's, which comes with Node.js. Only a Windows engine gives one. */
-export const usesNpm = (command: string): boolean => /^npm(?:\.cmd)? /u.test(command);
-
-const inPowerShell = (command: string): boolean => /^(?:npm\.cmd|winget) |\| iex$/u.test(command);
+/**
+ * Whether an install's command is npm's on a Windows PC, which comes with Node.js. Only `npm.cmd`
+ * says so: up to v0.2.243 an engine on a Mac or Linux gave a line that starts with `npm` too.
+ */
+export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command);
 
 /** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
 export const onWindows = (command: string | null): boolean =>
-  command !== null && (usesNpm(command) || inPowerShell(command));
-
-/** The same of a row: a copy from npm that doesn't start has npm's own command on a Mac too. */
-export const isOnWindows = ({ installCommand, doesntStart }: EngineAgent): boolean =>
-  doesntStart ? inPowerShell(installCommand ?? "") : onWindows(installCommand);
+  command !== null && /^(?:npm\.cmd|winget) |\| iex$/u.test(command);
 
 /** An agent's program that is there and doesn't start, while nothing installs it. */
 export const isBroken = (row: EngineAgent): boolean =>
@@ -244,7 +241,7 @@ export const FIRST_RUN_WORDS = {
   /** One that is there, starts and fails; above the command that installs that copy again. */
   doesntStart: (name: string) => `${name} is installed, but it doesn't start.`,
   installAgain: (row: EngineAgent) =>
-    `Run this in ${isOnWindows(row) ? "PowerShell" : "Terminal"} to install it again, then press Check again.`,
+    `Run this in ${onWindows(row.installCommand) ? "PowerShell" : "Terminal"} to install it again, then press Check again.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,

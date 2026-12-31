@@ -156,14 +156,12 @@ function programCheck(
   const repairs = manage && viewer.cantRunComputer !== true;
   const instead = manage ? fixOn(computer) : NOT_YOURS;
   const found = version === undefined ? "" : ` The engine found version ${version}.`;
-  if (doesntStart || launcherRefused)
+  if (doesntStart)
     return {
       ...check(
         "program",
         "problem",
-        doesntStart
-          ? `${name} is installed on ${computer}, but it doesn't start.`
-          : `Clawtrate found ${name} on ${computer} but can't start this copy.`,
+        `${name} is installed on ${computer}, but it doesn't start.`,
         "Bots on it can't answer until it's installed again.",
         LOOK_SOURCE,
       ),
@@ -202,8 +200,12 @@ function programCheck(
         ...check(
           "program",
           "problem",
-          `${name} isn't installed on ${computer}.`,
-          "Bots on it can't answer until it is.",
+          launcherRefused
+            ? `Clawtrate can't start ${name} on ${computer}.`
+            : `${name} isn't installed on ${computer}.`,
+          launcherRefused
+            ? "Bots on it can't answer until there's a copy Clawtrate can start."
+            : "Bots on it can't answer until it is.",
           LOOK_SOURCE,
         ),
         ...repair("install", repairs, instead, account),

@@ -6,6 +6,7 @@
 // page's title, Add account opens a page that adds a named one of Claude Code or Codex, in a new
 // folder the engine makes, offered only where the engine can start that agent's sign-in.
 
+import { helloStamp } from "@clawtrate/core";
 import type {
   AccountsState,
   Bot,
@@ -33,7 +34,7 @@ import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
-import { ENGINE_AGENT_NAMES } from "./words.ts";
+import { cantStart, ENGINE_AGENT_NAMES } from "./words.ts";
 import { useUsedUpClock } from "./used-up-clock.ts";
 import { FreeModelChoice, PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
@@ -273,7 +274,11 @@ export function useProvidersSection({
     setConfirming((was) => new Set(was).add(id));
     setRefused(({ [id]: _, ...rest }) => rest);
     try {
-      await bridge.invoke({ type: "confirmAccountHome", profileId: id });
+      await bridge.invoke({
+        type: "confirmAccountHome",
+        profileId: id,
+        stamp: helloStamp(connection),
+      });
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure);
       setRefused((was) => ({ ...was, [id]: message }));
@@ -347,9 +352,9 @@ export function useProvidersSection({
   if (adding !== null && admin && connection.engine === true) return addPage(adding);
 
   const computer = connection.computer ?? "this computer";
-  const rowOf = (agent: AddAgent) => engineAgents?.find((each) => each.agent === agent);
-  const missing = (agent: AddAgent) => rowOf(agent)?.state === "not-found";
-  const cantStart = (agent: AddAgent) => rowOf(agent)?.launcherRefused;
+  const stuck = (agent: AddAgent) => cantStart(accounts.accounts, agent);
+  const missing = (agent: AddAgent) =>
+    stuck(agent) || engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
   // An agent with its Set up, which opens first run's page at that agent.
   const setUpButton = (agent: EngineAgentKind) => (
     <button
@@ -424,7 +429,7 @@ export function useProvidersSection({
                 (each) =>
                   each.provider === agent && isAgentsOwn(each) && each.status === "not-found",
               ),
-            ).map((agent) => setUpRow(agent, toSetUp(agent, computer, cantStart(agent))))
+            ).map((agent) => setUpRow(agent, toSetUp(agent, computer, stuck(agent))))
           }
         />
       ) : // None at all: each agent with its Set up.
@@ -435,7 +440,7 @@ export function useProvidersSection({
               {SET_UP_AGENTS.map((agent) =>
                 setUpRow(
                   agent,
-                  toSetUp(agent, missing(agent) ? computer : undefined, cantStart(agent)),
+                  toSetUp(agent, missing(agent) ? computer : undefined, stuck(agent)),
                 ),
               )}
             </SettingsCard>
@@ -732,7 +737,11 @@ export function useProvidersSection({
       setBusy(true);
       setError(null);
       try {
-        await bridge.invoke({ type: "setNewBotsStart", profileId: account.id });
+        await bridge.invoke({
+          type: "setNewBotsStart",
+          profileId: account.id,
+          stamp: helloStamp(connection),
+        });
       } catch (failure) {
         failed(failure);
       } finally {
