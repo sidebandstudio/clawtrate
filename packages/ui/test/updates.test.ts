@@ -732,6 +732,8 @@ it("#8696: the reason and the installer to run by hand stay beside a later offer
     shown(offered("1.2.0"), didNotFit).html,
     downloaded("1.2.0"),
     shown(unreachable, didNotFit).html,
+    // Nor any at all, where the first download fails.
+    shown(unreachable, {}).html,
   ]) {
     expect(html).toContain("To update, download the new installer");
     expect(html).not.toContain("didn't fit");
