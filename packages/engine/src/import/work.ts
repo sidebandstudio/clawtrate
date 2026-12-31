@@ -67,7 +67,7 @@ import {
   type Product,
 } from "./record.ts";
 import { sourcesOf, type Sources } from "./known-homes.ts";
-import { stepNamer } from "./steps.ts";
+import { stepNamer, UNNAMED } from "./steps.ts";
 import { isSkillsOwn, readSource, skillFiles, type Read } from "./source.ts";
 
 /** Where the engine looks for other products' homes: the home folder and environment it started with. */
@@ -603,7 +603,7 @@ function entriesOf(
       {
         type: "result",
         id: result?.toolCallId || source,
-        title: cut(result?.toolName || "Tool", TITLE_MAX_CHARS),
+        title: cut(result?.toolName || UNNAMED, TITLE_MAX_CHARS),
         text: cut(message.text, RESULT_MAX_CHARS),
         failed: result?.isError === true,
         at,
@@ -622,7 +622,7 @@ function entriesOf(
     entries.push({ type: "message", source: key, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
-    const title = cut(call.name || "Tool", TITLE_MAX_CHARS);
+    const title = cut(call.name || UNNAMED, TITLE_MAX_CHARS);
     entries.push({ type: "call", id: call.id || `${source}#${index}`, title, at });
   });
   return entries;

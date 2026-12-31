@@ -337,6 +337,7 @@ export type ChatEntry =
     };
 
 type StepEntry = Exclude<ChatEntry, { type: "message" }>;
+type ResultEntry = Extract<ChatEntry, { type: "result" }>;
 
 /** A step in the record: its place in its turn, and whether it has its result. */
 export interface KeptStep {
@@ -345,8 +346,17 @@ export interface KeptStep {
   ordinal: number;
   done: boolean;
   title: string;
-  /** In a turn no message began: its result, as JSON. Released versions added such turns again. */
-  detail?: string;
+}
+
+/** A turn of a task. */
+export interface KeptTurn {
+  id: string;
+  /** Whether it is the first of a message the person wrote and an import brought over. */
+  asked: boolean;
+  /** Whether a message sent here began it, rather than one brought over. */
+  own: boolean;
+  /** Whether no message there began it: released versions added such turns, also for copies. */
+  unbegun: boolean;
 }
 
 export interface ImportView {
@@ -403,13 +413,14 @@ export interface ImportView {
   /** The ordinal of the last message an import wrote in the task. */
   lastImported(taskId: string): number;
   firstTurn(taskId: string): string | undefined;
-  /**
-   * The steps an import wrote after the person's message that began the turn `from`, up to their
-   * next one, in order, and those of the turn `also`. None of a turn a message sent here began.
-   */
-  stepsSince(taskId: string, from: string, also: string): KeptStep[];
-  /** The work item `id` of the turn, and whether it has its result. */
-  itemOf(turnId: string, id: string): { done: boolean } | undefined;
+  /** The message the turn belongs to, or with none there, the first that belongs to the turn. */
+  messageOf(turnId: string): string | undefined;
+  /** The task's turns, in order. */
+  turnsOf(taskId: string): KeptTurn[];
+  /** The steps of the turns, in the order the turns are given. */
+  stepsIn(turnIds: readonly string[]): KeptStep[];
+  /** The work item `id` of the turn, whether it has its result, and that as JSON. */
+  itemOf(turnId: string, id: string): { done: boolean; detail: string } | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -708,13 +719,21 @@ export function importView(db: DatabaseSync): ImportView {
     },
     knownMessages(taskId, sources) {
       const known = new Map<string, string | undefined>();
-      const find = db.prepare(
-        `SELECT COALESCE(m.turn_id, (SELECT t.id FROM turns t WHERE t.message_id = m.id)) AS turn
-           FROM messages m WHERE m.task_id = ? AND m.source = ?`,
-      );
+      const find = db.prepare("SELECT id, turn_id FROM messages WHERE task_id = ? AND source = ?");
+      let first: Map<string, string> | undefined;
       for (const source of sources) {
         const row = find.get(taskId, source);
-        if (row !== undefined) known.set(source, row.turn === null ? undefined : String(row.turn));
+        if (row === undefined) continue;
+        // The turns of the task are read once, not for each message.
+        first ??= new Map(
+          db
+            .prepare(
+              "SELECT message_id, id, MIN(rowid) FROM turns WHERE task_id = ? GROUP BY message_id",
+            )
+            .all(taskId)
+            .map((turn) => [String(turn.message_id), String(turn.id)]),
+        );
+        known.set(source, row.turn_id === null ? first.get(String(row.id)) : String(row.turn_id));
       }
       return known;
     },
@@ -729,37 +748,52 @@ export function importView(db: DatabaseSync): ImportView {
       ),
     firstTurn: (taskId) =>
       one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid LIMIT 1", taskId)?.id as string,
-    stepsSince(taskId, from, also) {
+    messageOf(turnId) {
+      const row =
+        one(
+          "SELECT id FROM messages WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
+          turnId,
+        ) ?? one("SELECT id FROM messages WHERE turn_id = ? ORDER BY ordinal LIMIT 1", turnId);
+      return row?.id as string | undefined;
+    },
+    turnsOf(taskId) {
       const rows = db
         .prepare(
-          `WITH here AS (SELECT rowid AS at FROM turns WHERE id = ?2),
-             next AS (SELECT MIN(turns.rowid) AS at FROM turns JOIN messages ON messages.id = turns.message_id
-               WHERE turns.task_id = ?1 AND turns.rowid > (SELECT at FROM here)
-                 AND messages.role = 'person' AND messages.source IS NOT NULL)
-           SELECT turns.id AS turn, items.id, items.ordinal, items.title,
-             items.detail_json <> 'null' AS done,
-             iif(EXISTS (SELECT 1 FROM messages WHERE messages.id = turns.message_id), NULL,
-               items.detail_json) AS detail
-           FROM turns CROSS JOIN items ON items.turn_id = turns.id
-           WHERE turns.task_id = ?1 AND (turns.id = ?3 OR (turns.rowid >= (SELECT at FROM here)
-               AND turns.rowid < COALESCE((SELECT at FROM next), turns.rowid + 1)))
-             AND NOT EXISTS (SELECT 1 FROM messages
-               WHERE messages.id = turns.message_id AND messages.source IS NULL)
-           ORDER BY turns.rowid, items.ordinal`,
+          `SELECT turns.id, turns.message_id, messages.role, messages.source, messages.id AS there
+             FROM turns LEFT JOIN messages ON messages.id = turns.message_id
+             WHERE turns.task_id = ? ORDER BY turns.rowid`,
         )
-        .all(taskId, from, also);
+        .all(taskId);
+      const begun = new Set<unknown>();
+      return rows.map((row) => {
+        const brought = row.there !== null && row.source !== null;
+        const asked = brought && row.role === "person" && !begun.has(row.message_id);
+        begun.add(row.message_id);
+        const own = row.there !== null && !brought;
+        return { id: String(row.id), asked, own, unbegun: row.there === null };
+      });
+    },
+    stepsIn(turnIds) {
+      const rows = db
+        .prepare(
+          `SELECT items.turn_id, items.id, items.ordinal, items.title,
+             items.detail_json <> 'null' AS done
+           FROM json_each(?) AS wanted CROSS JOIN items ON items.turn_id = wanted.value
+           ORDER BY wanted.key, items.ordinal`,
+        )
+        .all(JSON.stringify(turnIds));
       return rows.map((row) => ({
-        turn: String(row.turn),
+        turn: String(row.turn_id),
         id: String(row.id),
         ordinal: Number(row.ordinal),
         done: row.done === 1,
         title: String(row.title),
-        ...(row.detail !== null && { detail: String(row.detail) }),
       }));
     },
     itemOf(turnId, id) {
       const row = one("SELECT detail_json FROM items WHERE turn_id = ? AND id = ?", turnId, id);
-      return row === undefined ? undefined : { done: row.detail_json !== "null" };
+      const detail = String(row?.detail_json);
+      return row === undefined ? undefined : { done: detail !== "null", detail };
     },
   };
   return view;
@@ -811,27 +845,32 @@ const textOf = (payload: Payload, key: string): string => {
 /** A turn a page starts, by the index of the entry that starts it; never a turn id in the record. */
 const NEW_TURN = "+";
 
-/** An entry not in the task yet, with its turn: one in the record, or `+<index>` for one the page starts. */
+/**
+ * An entry not in the task yet, with its turn: one in the record, or `+<index>` for one the page
+ * starts. `after`, for a step: the turn, there already, whose message a turn it starts belongs to.
+ */
 export interface PlacedEntry {
   entry: ChatEntry;
   turn: string;
+  after?: string;
 }
 
 /**
  * Where one page of a chat leaves off, for the next page of the same run: `open`, the turn this
  * run made that new entries still go in; `known`, the turn of the last entry already in the task.
  * The rest is for the run alone, never in the record: `asked`, the turn of the person's last
- * message when it was there already; `at`, the place in `known` of its last step read; `as`, the
- * step in the record each named one is, where that has the plain id; `due`, the steps there whose
- * results weren't read yet; and `out`, the steps left out since that message.
+ * message when it was there already, or of the first message there after it; `at`, the place in
+ * `known` of its last step read; `as`, the step in the record each one read since then is, by
+ * their ids; `due`, those of them whose results weren't read yet; and `out`, the steps left out
+ * since that message.
  */
 export interface Carry {
   open?: string;
   known?: string;
   asked?: string;
   at?: number;
-  as?: Record<string, KeptStep>;
-  due?: string[];
+  as?: Record<string, string>;
+  due?: Record<string, KeptStep>;
   out?: string[];
 }
 
@@ -857,9 +896,9 @@ export interface Placed {
  * person's own message started, is given nothing but the result of a step it has without one.
  *
  * A step is looked for by its id in all that came over between the person's message before it and
- * their next one, so an id used again after that is another step. One that isn't there goes where
- * the chat goes on, unless something after it is there already: there it would stand in the wrong
- * place, so it stays out.
+ * their next one, so an id used again after that is another step. Each one there is only one of the
+ * chat's. One that isn't there goes where the chat goes on, unless something after it is there
+ * already: there it would stand in the wrong place, so it stays out.
  */
 export function newEntries(
   view: ImportView,
@@ -873,8 +912,10 @@ export function newEntries(
   const left = new Set<number>();
   let { open: turn, known, asked, at = 0 } = carry;
   const as = new Map(Object.entries(carry.as ?? {}));
-  const due = new Set(carry.due);
+  const due = new Map(Object.entries(carry.due ?? {}));
   const out = new Set(carry.out);
+  /** The steps there that one of the chat's is. */
+  const taken = new Set(as.values());
   /** The turn of each step this page adds, and which of them have a result, since the person wrote. */
   const started = new Map<string, string>();
   const answered = new Set<string>();
@@ -882,16 +923,31 @@ export function newEntries(
   let waiting: { entry: StepEntry; index: number }[] = [];
   const waits = new Set<string>();
 
-  let looked = "";
+  /** The task's turns by their ids, each with its place. Read once, when a step is looked for. */
+  let turns: Map<string, KeptTurn & { place: number }> | undefined;
+  let from: string | undefined;
+  const read = new Set<string>();
   const steps = new Map<string, KeptStep[]>();
   /** The steps there under `id` since the person wrote. */
   const stepsOf = (id: string): KeptStep[] => {
     if (known === undefined) return [];
-    const from = asked ?? known;
-    if (looked !== `${from}\n${known}`) {
-      looked = `${from}\n${known}`;
+    const start = asked ?? known;
+    if (from !== start || !read.has(known)) {
+      from = start;
+      turns ??= new Map(
+        view.turnsOf(taskId).map((each, place) => [each.id, { ...each, place }] as const),
+      );
+      const all = [...turns.values()];
+      const first = turns.get(start)?.place ?? all.length;
+      const next = all.findIndex((each) => each.place > first && each.asked);
+      const those = all.slice(first, next === -1 ? undefined : next);
+      const last = turns.get(known);
+      if (last !== undefined && !those.includes(last)) those.push(last);
+      read.clear();
+      read.add(known);
+      for (const each of those) read.add(each.id);
       steps.clear();
-      for (const step of view.stepsSince(taskId, from, known)) {
+      for (const step of view.stepsIn(those.filter(({ own }) => !own).map((each) => each.id))) {
         const same = steps.get(step.id);
         if (same === undefined) steps.set(step.id, [step]);
         else same.push(step);
@@ -899,31 +955,41 @@ export function newEntries(
     }
     return steps.get(id) ?? [];
   };
+  const keyOf = (step: KeptStep): string => `${step.turn}\n${step.id}`;
+  const says = (step: KeptStep, { text }: ResultEntry): boolean =>
+    step.done && view.itemOf(step.turn, step.id)?.detail === JSON.stringify(text);
+  /** The step there that this one is. */
   const kept = (entry: StepEntry, index: number): KeptStep | undefined => {
     // A turn no message began may hold a step from before the person wrote, brought once more by a
     // released version: it is this one only with the same name and result.
-    const isIt = ({ title, done, detail }: KeptStep): boolean => {
-      if (detail === undefined) return true;
-      if (title !== entry.title && !due.has(entry.id)) return false;
+    const isIt = (step: KeptStep): boolean => {
+      if (taken.has(keyOf(step))) return false;
+      if (turns?.get(step.turn)?.unbegun !== true) return true;
+      if (step.title !== entry.title) return false;
       const result =
         entry.type === "result"
           ? entry
           : entries.find(
-              (each, at) => at > index && each.type === "result" && each.id === entry.id,
+              (each, at): each is ResultEntry =>
+                at > index && each.type === "result" && each.id === entry.id,
             );
-      return !done || result?.type !== "result" || JSON.stringify(result.text) === detail;
+      return !step.done || result === undefined || says(step, result);
     };
     const same = stepsOf(entry.id).filter(isIt);
-    // They also brought a result that came later as a step of its own.
     const found = (entry.type === "result" ? same.find((step) => step.done) : undefined) ?? same[0];
     if (found !== undefined || entry.given === undefined) return found;
-    // And they kept the plain id for the first step of it in each turn: that is this one when it
-    // comes after the last step read there.
-    const plain =
-      as.get(entry.id) ??
-      stepsOf(entry.given).find((step) => step.turn === known && step.ordinal > at && isIt(step));
-    if (plain !== undefined) as.set(entry.id, plain);
-    return plain;
+    // Released versions kept the plain id for the first step of it in each turn: that is this one
+    // when it comes after the last step read there.
+    return stepsOf(entry.given).find(
+      (step) => step.turn === known && step.ordinal > at && isIt(step),
+    );
+  };
+  /** Whether a released version gave this result to a step there that it doesn't answer. */
+  const isMisplaced = (entry: ResultEntry): boolean => {
+    for (const [id, step] of due) {
+      if (step.id === (entry.given ?? entry.id) && says(step, entry)) return due.delete(id);
+    }
+    return false;
   };
   const put = (entry: StepEntry, place: string) => {
     if (entry.type === "call" ? started.has(entry.id) : answered.has(entry.id)) return;
@@ -932,7 +998,7 @@ export function newEntries(
     if (entry.type === "call" ? item !== undefined : item?.done === true) return;
     if (entry.type === "result") answered.add(entry.id);
     started.set(entry.id, to);
-    placed.push({ entry, turn: to });
+    placed.push({ entry, turn: to, ...(asked !== undefined && { after: asked }) });
   };
   const putWaiting = () => {
     for (const { entry, index } of waiting) put(entry, (turn ??= `${NEW_TURN}${index}`));
@@ -954,12 +1020,12 @@ export function newEntries(
       if (isThere) leaveWaiting();
       else putWaiting();
       const person = entry.role === "person";
-      if (person) for (const each of [started, answered, as, due, out]) each.clear();
+      if (person) for (const each of [started, answered, as, due, out, taken]) each.clear();
       if (isThere) {
         const was = known;
         known = there.get(entry.source) ?? known;
         if (known !== was) at = 0;
-        if (person) asked = known;
+        asked = person ? known : (asked ?? known);
         turn = undefined;
         return;
       }
@@ -974,8 +1040,20 @@ export function newEntries(
       left.add(index);
       return;
     }
+    // Its result, or the step once more, as a moved chat can have it.
+    const mine = entry.type === "result" ? due.get(entry.id) : undefined;
+    if (mine === undefined && as.has(entry.id)) return;
     const isNew = started.has(entry.id) || waits.has(entry.id);
-    const step = isNew ? undefined : kept(entry, index);
+    const step = mine ?? (isNew ? undefined : kept(entry, index));
+    if (
+      step === undefined &&
+      entry.type === "result" &&
+      !started.has(entry.id) &&
+      isMisplaced(entry)
+    ) {
+      leaveWaiting();
+      return;
+    }
     // One this run added on an earlier page is in the turn it goes on with.
     if (step === undefined || step.turn === turn) {
       if (turn === undefined && known !== undefined) {
@@ -985,15 +1063,21 @@ export function newEntries(
       return;
     }
     if (entry.type === "result" && !step.done) {
-      // Its step came over before it had one.
-      if (!answered.has(entry.id))
-        placed.push({ entry: { ...entry, id: step.id }, turn: step.turn });
-      answered.add(entry.id);
+      // Its step came over before it had one. Released versions brought it as a step of its own.
+      const copy = stepsOf(entry.given ?? entry.id).find(
+        (each) => !taken.has(keyOf(each)) && each.title === entry.title && says(each, entry),
+      );
+      if (copy !== undefined) taken.add(keyOf(copy));
+      else placed.push({ entry: { ...entry, id: step.id }, turn: step.turn });
+      as.set(entry.id, keyOf(copy ?? step));
+      due.delete(entry.id);
       return;
     }
     // The result of a step already read says nothing of what comes after what.
-    if (entry.type === "result" && due.delete(entry.id)) return;
-    if (entry.type === "call") due.add(entry.id);
+    if (due.delete(entry.id)) return;
+    if (entry.type === "call") due.set(entry.id, step);
+    as.set(entry.id, keyOf(step));
+    taken.add(keyOf(step));
     leaveWaiting();
     turn = undefined;
     at = step.turn === known ? Math.max(at, step.ordinal) : step.ordinal;
@@ -1011,7 +1095,7 @@ export function newEntries(
       ...(asked === undefined ? {} : { asked }),
       ...(at === 0 ? {} : { at }),
       ...(as.size === 0 ? {} : { as: Object.fromEntries(as) }),
-      ...(due.size === 0 ? {} : { due: [...due] }),
+      ...(due.size === 0 ? {} : { due: Object.fromEntries(due) }),
       ...(out.size === 0 ? {} : { out: [...out] }),
     },
   };
@@ -1286,7 +1370,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       }
       return id;
     };
-    for (const { entry, turn: place } of placed) {
+    for (const { entry, turn: place, after } of placed) {
       if (entry.type === "message") {
         const id = newId();
         const person = entry.role === "person";
@@ -1309,7 +1393,8 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
         });
         continue;
       }
-      const turnId = turnOf(place, entry.at);
+      // A page of the chat holds the turns of its messages, so one a step starts needs one of them.
+      const turnId = turnOf(place, entry.at, after && state.messageOf(after));
       const key = `${turnId}\n${entry.id}`;
       const item = { turnId, id: entry.id, title: entry.title, at: entry.at };
       if (entry.type === "call") {

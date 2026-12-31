@@ -15,6 +15,8 @@ import {
   writeChat,
   writeEvents,
 } from "../../import/test/make-home.ts";
+import type { ChatEntry } from "../src/import/record.ts";
+import { stepNamer } from "../src/import/steps.ts";
 import {
   botEffectHandlers,
   CHAT_BATCH_MESSAGES,
@@ -105,12 +107,16 @@ function engine(from: ImportFrom) {
   };
   const taskNamed = (title: string) =>
     record.shell().tasks.find((task) => task.title === title)!.id;
-  /** The chat by its turns, each its words then its steps, `…` for one with no result. */
-  const chat = (title: string): string[][] => {
-    const { messages, items, turns } = record.snapshot(taskNamed(title));
+  /**
+   * The chat as the app opens it, by its turns: each its words, a question's in its first, then
+   * its steps, `…` for one with no result.
+   */
+  const chat = (title: string, limit = 100): string[][] => {
+    const { messages, items, turns } = record.snapshot(taskNamed(title), limit);
+    const first = (id: string) => turns.find((turn) => turn.messageId === id);
     return turns.map((turn) => [
       ...messages
-        .filter((each) => each.id === turn.messageId || each.turnId === turn.id)
+        .filter((each) => each.turnId === turn.id || first(each.id) === turn)
         .map((each) => each.text),
       ...items
         .filter((each) => each.turnId === turn.id)
@@ -246,6 +252,92 @@ describe("the steps of a chat brought over", () => {
     // Still a page at a time.
     expect(Math.max(...pages)).toBeLessThanOrEqual(CHAT_BATCH_MESSAGES);
     expect((await e.bring()).bots[0]!.came).toEqual({});
+  });
+
+  it("#6391: steps that come over later belong to the question they answer, so opening the chat shows them", async () => {
+    const { from, add } = hermesHome({
+      Garden: [asks("Look around."), ...step("Roses")],
+      // No question: they belong to the first words.
+      Shed: [says("Hello."), ...step("Rake")],
+    });
+    const e = engine(from);
+    await e.bring();
+    for (const [title, result] of [
+      ["Garden", "Tulips"],
+      ["Garden", "Ivy"],
+      ["Shed", "Spade"],
+    ] as const) {
+      add(title, step(result));
+      await e.bring();
+    }
+    expect(e.chat("Garden")).toEqual([
+      ["Look around.", ...looks("Roses")],
+      looks("Tulips"),
+      looks("Ivy"),
+    ]);
+    expect(e.chat("Shed")).toEqual([["Hello.", ...looks("Rake")], looks("Spade")]);
+    for (const title of ["Garden", "Shed"]) {
+      const { messages, turns } = e.record.snapshot(e.taskNamed(title), 100);
+      expect(new Set(turns.map((turn) => turn.messageId))).toEqual(new Set([messages[0]!.id]));
+    }
+
+    // The next question's steps stay its own.
+    add("Garden", [asks("And there?"), ...step("Moss")]);
+    await e.bring();
+    add("Garden", step("Fern"));
+    for (const _ of [1, 2]) {
+      await e.bring();
+      expect(e.chat("Garden").slice(3)).toEqual([["And there?", ...looks("Moss")], looks("Fern")]);
+    }
+  });
+
+  it("#6391: a result goes to its own step under a shared id, and to none it may not belong to", async () => {
+    const { from } = hermesHome({
+      // Started together, answered the other way round.
+      Garden: [
+        asks("Look around."),
+        calls("call_0 look", "call_0 smell"),
+        gives("Sweet", "call_0", "smell"),
+        gives("Roses"),
+      ],
+      // Started one after the other, then answered.
+      Shed: [
+        asks("And there?"),
+        calls("call_0 look"),
+        calls("call_0 smell"),
+        gives("Rake"),
+        gives("Dust", "call_0", "smell"),
+      ],
+      // Either could have it: the record says so by keeping it apart.
+      Cellar: [asks("Below?"), calls("call_0 look"), calls("call_0 look"), gives("Wine")],
+      // A second result, and results that don't name their tool.
+      Attic: [
+        asks("Above?"),
+        ...step("Trunk"),
+        gives("Lamp"),
+        calls("call_0 look"),
+        gives("Hats", "call_0", ""),
+        gives("Owl", "call_0", ""),
+      ],
+    });
+    const e = engine(from);
+    for (const _ of [1, 2]) {
+      await e.bring();
+      expect(e.chat("Garden")).toEqual([["Look around.", "look: Roses", "smell: Sweet"]]);
+      expect(e.chat("Shed")).toEqual([["And there?", "look: Rake", "smell: Dust"]]);
+      expect(e.chat("Cellar")).toEqual([["Below?", "look: …", "look: …", "look: Wine"]]);
+      expect(e.chat("Attic")).toEqual([["Above?", ...looks("Trunk", "Lamp", "Hats"), "Tool: Owl"]]);
+    }
+  });
+
+  it("#6391: no step is given an id that another has, also one that looks like a given one", () => {
+    const at = 1;
+    const call = (id: string): ChatEntry => ({ type: "call", id, title: "look", at });
+    const ids = ["x", "x (step 2)", "x", "x (step 2)", "x (step 2) (step 1)", "x~2", "x"];
+    const named = stepNamer()(ids.map(call));
+    expect(new Set(named.map((entry) => entry.type === "call" && entry.id)).size).toBe(ids.length);
+    expect(named[0]).toEqual(call("x"));
+    expect(named[5]).toEqual(call("x~2"));
   });
 
   it("#6391: a step that came over after a turn's first part isn't brought again by each later import", async () => {
@@ -409,9 +501,56 @@ describe("the steps of a chat the released version brought over", () => {
     await e.bring();
     e.before(onlyFirst);
     const garden = [["Look around.", ...words, ...looks("Roses"), "smell: Sweet"]];
+    const whole = () => e.chat("Garden", 2 * CHAT_BATCH_MESSAGES);
+    expect(whole()).toEqual(garden);
+    expect((await e.bring()).bots[0]!.came).toEqual({});
+    expect(whole()).toEqual(garden);
+  });
+
+  it("#6391: a step whose own id ends in a number comes over once, beside others of the id before it", async () => {
+    const { from, add } = hermesHome({
+      Garden: [
+        asks("Look around."),
+        ...step("Roses"),
+        ...step("Tulips"),
+        calls("call_0~2 look"),
+        gives("Ivy", "call_0~2"),
+      ],
+    });
+    const e = engine(from);
+    await e.bring();
+    e.before("DELETE FROM items WHERE detail_json = ?", JSON.stringify("Tulips"));
+    const garden = [["Look around.", ...looks("Roses", "Ivy")]];
     expect(e.chat("Garden")).toEqual(garden);
     expect((await e.bring()).bots[0]!.came).toEqual({});
     expect(e.chat("Garden")).toEqual(garden);
+    add("Garden", step("Moss"));
+    for (const _ of [1, 2]) {
+      await e.bring();
+      expect(e.chat("Garden")).toEqual([...garden, looks("Moss")]);
+    }
+  });
+
+  it("#6391: a result it gave to another step isn't brought a second time", async () => {
+    const { from, add } = hermesHome({
+      Garden: [asks("Look around."), calls("call_0 wait"), calls("call_0 look"), gives("Roses")],
+    });
+    const e = engine(from);
+    await e.bring();
+    expect(e.chat("Garden")).toEqual([["Look around.", "wait: …", "look: Roses"]]);
+    // It kept the first step alone, with the first result under its id.
+    e.before(onlyFirst);
+    e.before("UPDATE items SET detail_json = ?", JSON.stringify("Roses"));
+    const garden = [["Look around.", "wait: Roses"]];
+    expect(e.chat("Garden")).toEqual(garden);
+    expect((await e.bring()).bots[0]!.came).toEqual({});
+    expect(e.chat("Garden")).toEqual(garden);
+    // The same words again are another step's.
+    add("Garden", step("Roses"));
+    for (const _ of [1, 2]) {
+      await e.bring();
+      expect(e.chat("Garden")).toEqual([...garden, looks("Roses")]);
+    }
   });
 
   it("#6391: a copy it made of an earlier step isn't taken for a new one with the same id", async () => {
@@ -438,7 +577,6 @@ describe("the steps of a chat the released version brought over", () => {
       expect(e.chat("Garden")).toEqual([
         ["Look around.", ...looks("Roses")],
         ["And there?"],
-        looks("Roses"),
         looks("Tulips"),
       ]);
     }
