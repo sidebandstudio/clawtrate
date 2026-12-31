@@ -1950,4 +1950,23 @@ describe("#8693: Stop of a bot team's chat while a run waits again after its pro
     expect(e.turns(otto.taskId)).toEqual([]);
     expect(e.turns(chat)[0]?.handoffs?.map(({ stop }) => stop)).toEqual(["stopped", "cancelled"]);
   });
+
+  it("#8693: a helper's retry whose run waits again is taken off as any retry that waits, by either Stop", () => {
+    for (const kind of ["botTeam.stop", "turn.stop"]) {
+      const e = homes();
+      const chat = e.chat();
+      const lead = e.says(chat, "Find a flat");
+      const june = e.asks(lead, "june", "Read these");
+      e.begin("june", june.taskId);
+      e.ends(june, "failed", LIMIT);
+      e.commit("turn.retry.schedule", { turnId: june.turnId });
+      e.commit("turn.retry", { turnId: june.turnId });
+      e.commit("turn.requeue", { turnId: e.begin("june", june.taskId).turnId });
+      e.commit(kind, { taskId: chat, turnId: lead.turnId });
+      expect(e.turns(june.taskId)).toMatchObject([
+        { id: june.turnId, status: "failed", retry: { state: "cancelled", why: "stop" } },
+      ]);
+      expect(e.messages(june.taskId)[0]).toMatchObject({ role: "person", text: "Read these" });
+    }
+  });
 });
