@@ -153,7 +153,7 @@ export const MACHINE_WORDS = {
   onlyKeys: (name: string, here: string) =>
     `It only takes SSH keys, and ${here}'s isn't there. Add it on ${name}, in your provider's console, or from a computer that still connects to it.`,
   noKeyYet: (here: string, name: string) => `${sentence(here)} has no SSH key for ${name} yet.`,
-  cantCopyKey: (here: string) => `Clawtrate couldn't verify ${here}'s public SSH key.`,
+  cantCopyKey: (here: string) => `Clawtrate couldn't check ${here}'s SSH key.`,
   codeInstead: (name: string) =>
     `${name} only takes SSH keys. You can connect with a setup code instead.`,
   copyKey: (here: string) => `Copy ${here}'s key`,
