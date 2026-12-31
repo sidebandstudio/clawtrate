@@ -3745,7 +3745,28 @@ describe("moving this computer's bots to the engine it joined", () => {
         const page = { part: "messages", task, entries: [entry], first: true };
         expect(await part(page)).toBe("taken");
       };
-      return { allow, brings, says, part, close };
+      return { allow, bot, brings, says, part, close };
+    };
+    const commit = (kind: string, payload: Payload) =>
+      record.commit({ id: randomUUID(), kind, payload, at: 2 }).receipt;
+    const source = "machine:machine-1:pip:1";
+    /** Pip as it is here now. */
+    const pip = () => record.view((state) => state.bot(state.botOfSource(source) ?? ""));
+    /** Removes the copy of Pip here, as a person does. */
+    const removePip = async () => {
+      const botId = pip()!.id;
+      expect(commit("bot.remove", { botId }).error ?? null).toBeNull();
+      await settle(() => expect(pip()).toBeUndefined());
+    };
+    /** Each chat of Pip's by its title, with what is said in it, and Pip's routines. */
+    const holds = () => {
+      const { id } = pip()!;
+      const tasks = record.shell(3).tasks.filter((task) => task.botId === id);
+      const said = (taskId: string) =>
+        record
+          .snapshot(taskId)
+          .messages.flatMap(({ role, text }) => (role === "person" ? [text] : []));
+      return Object.fromEntries(tasks.map((task) => [task.title, said(task.id)]));
     };
     /** Why the chat isn't deleted, or undefined once it is. */
     const remove = (chat: string) => {
@@ -3758,8 +3779,170 @@ describe("moving this computer's bots to the engine it joined", () => {
     /** The name of every file a bot here has. */
     const files = () =>
       readdirSync(botsRoot, { recursive: true }).map((path) => basename(String(path)));
-    return { link, remove, files };
+    /** What a file of Pip's says, or undefined when there is none. */
+    const file = (name: string) => {
+      const path = join(botsRoot, pip()!.id, name);
+      return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+    };
+    const routines = () =>
+      record.view((state) => state.checkInOfSource(`${source}:routine:morning`)) !== undefined;
+    return { link, remove, files, file, pip, removePip, holds, routines };
   }
+
+  const LATE = {
+    notes: { part: "file", name: "memory/tasks/one.md", bytes: "SGku" },
+    "a file": { part: "file", name: "MEMORY.md", bytes: "SGku" },
+    "a given file": { part: "reference", name: "plan.md", text: "Hi.", addedAt: 1 },
+    messages: {
+      ...{ part: "messages", task: "one", first: true },
+      entries: [{ type: "message", source: "one-1", role: "person", text: "Hi.", at: 1 }],
+    },
+    "a routine": {
+      part: "routine",
+      routine: {
+        ...{ from: "morning", name: "Morning", text: "Hi.", target: "new-task" },
+        schedule: { kind: "cron", expression: "0 9 * * *", timeZone: "UTC" },
+      },
+    },
+    "its end": { part: "arrived", on: [] },
+  };
+
+  it.each(Object.keys(LATE) as (keyof typeof LATE)[])(
+    "#8772: once a copy was removed and another connection started the next one, %s for the removed one is refused and changes nothing",
+    async (late) => {
+      const { link, files, holds, pip, removePip, routines } = homeWithLinks();
+      const [first, second] = [link(), link()];
+      await first.brings("one", "two");
+      const removed = pip()!.id;
+      await removePip();
+      await second.brings("one", "two");
+      const before = { bot: pip(), holds: holds(), files: files() };
+      expect(before.bot!.id).not.toBe(removed);
+      expect(await first.part(LATE[late])).toBe(MOVE_NOT_TAKEN);
+      expect({ bot: pip(), holds: holds(), files: files() }).toEqual(before);
+      expect(routines()).toBe(false);
+      // The connection that started this copy goes on with it.
+      await second.says("one");
+      await second.says("two");
+      expect(await second.part({ part: "arrived", on: [] })).toBe("taken");
+      expect(holds()).toMatchObject({ one: ["Hi."], two: ["Hi."] });
+      // The first is never told that what it sent has arrived.
+      expect(await first.part({ part: "arrived", on: [] })).toBe(MOVE_NOT_TAKEN);
+    },
+  );
+
+  it("#8772: a connection that fills a copy started before it takes it over, so nothing late from the first overwrites it", async () => {
+    const { link, file, holds, pip } = homeWithLinks();
+    const [first, second] = [link(), link()];
+    const notes = (text: string) => {
+      const bytes = Buffer.from(text).toString("base64");
+      return { part: "file", name: "MEMORY.md", bytes };
+    };
+    // An engine from before #7626 fills the unfinished copy.
+    await first.brings("one");
+    const { id } = pip()!;
+    await second.brings("one");
+    expect(pip()!.id).toBe(id);
+    expect(await second.part(notes("New."))).toBe("taken");
+    expect(await first.part(notes("Old."))).toBe(MOVE_NOT_TAKEN);
+    expect(await first.part({ part: "arrived", on: [] })).toBe(MOVE_NOT_TAKEN);
+    await second.says("one");
+    expect(await second.part({ part: "arrived", on: [] })).toBe("taken");
+    expect(file("MEMORY.md")).toBe("New.");
+    expect(holds()).toMatchObject({ one: ["Hi."] });
+  });
+
+  it("#8772: a move with only its end left is finished over another connection while the first stays open", async () => {
+    const { link, holds, pip } = homeWithLinks();
+    const [first, second] = [link(), link()];
+    await first.brings("one");
+    await first.says("one");
+    const { bot } = first;
+    expect(await second.part({ part: "bot", bot, tasks: [], dropped: true })).toBe("taken");
+    expect(await second.part({ part: "arrived", on: [], dropped: true })).toBe("taken");
+    expect(pip()).toMatchObject({ arrived: true });
+    expect(holds()).toMatchObject({ one: ["Hi."] });
+    // Told so too: it is the copy it filled.
+    expect(await first.part({ part: "arrived", on: [] })).toBe("taken");
+  });
+
+  /** Another connection of this computer starts Wren's move again at home, and then closes. */
+  async function startedAgain(at: At, started: Payload) {
+    const part = await machineParts(at);
+    await at.allowed();
+    expect(await part(started as Frame)).toMatchObject({ ok: true });
+    part.close();
+  }
+
+  it("#8772: a bot whose unfinished copy is removed and started again over another connection stays here whole, and all of it comes once it is moved again", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { launch, move } = await wrenAtParts(at);
+    await command(at.mac.me, "bot.update", { botId: at.wren, runsADay: 12 });
+    let started: Payload = {};
+    const moving = move(async (body) => {
+      if (body.part === "bot") started = { ...body };
+      // The main chat is there, and Launch comes next.
+      if (body.task !== launch.id) return;
+      await removeLanding(at);
+      await startedAgain(at, started);
+    });
+    await expect(moving).rejects.toThrow(MOVE_NOT_TAKEN);
+    await settle(async () =>
+      expect((await shellNow(at.mac.me)).bots).toContainEqual(
+        expect.objectContaining({ id: at.wren, status: "ready" }),
+      ),
+    );
+    expect(await messagesOf(at.mac.me, at.mainId)).toHaveLength(2);
+    expect(await messagesOf(at.mac.me, launch.id)).toHaveLength(2);
+    // The copy the other connection left has the chats' names alone.
+    const copy = (await wrenAtHome(at)).find(({ status }) => status === "ready")!;
+    expect(copy).toMatchObject({ arriving: true });
+    for (const task of await tasksAtHome(at, String(copy.id)))
+      expect(await messagesOf(at.home.me, task.id)).toEqual([]);
+
+    await removeLanding(at);
+    const [moved] = await move(async () => {});
+    const botId = moved!.botId;
+    // Each chat with its messages and notes, the bot's own files, its settings and its routines.
+    const main = await mainOf(at, botId);
+    const there = (await tasksAtHome(at, botId)).find(({ title }) => title === "Launch")!;
+    expect((await messagesOf(at.home.me, main.id)).slice(0, 2)).toEqual([
+      { role: "person", text: "Remember the plan." },
+      { role: "bot", text: "Noted." },
+    ]);
+    expect(await messagesOf(at.home.me, there.id)).toEqual([
+      { role: "person", text: "Lift off." },
+      { role: "bot", text: "Noted." },
+    ]);
+    const file = (name: string) => readFileSync(join(at.homeHome, "bots", botId, name), "utf8");
+    expect(file(`memory/tasks/${main.id}.md`)).toBe("The plan is on paper.");
+    expect(file(`memory/tasks/${there.id}.md`)).toBe("The launch is a secret.");
+    expect(file("memory/tasks/ideas.md")).toBe("Paint the boat.");
+    expect(file("MEMORY.md")).toContain("The launch is on Friday.");
+    expect((await shellNow(at.home.me)).bots).toContainEqual(
+      expect.objectContaining({ id: botId, runsADay: 12 }),
+    );
+    const routines = (await routinesOf(at.home.me, botId)).map(({ name }) => name);
+    expect(routines.toSorted()).toEqual(["Countdown", "Morning"]);
+  });
+
+  it("#8772: a bot that left for a copy since removed never ends its move in the copy another connection started", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { move } = await wrenAtParts(at);
+    let started: Payload = {};
+    const moving = move(async (body) => {
+      if (body.part === "bot") started = { ...body };
+      if (body.part !== "arrived") return;
+      await removeLanding(at);
+      await startedAgain(at, started);
+    });
+    await expect(moving).rejects.toThrow(MOVE_NOT_TAKEN);
+    const copy = async () => (await wrenAtHome(at)).find(({ status }) => status === "ready");
+    expect(await copy()).toMatchObject({ arriving: true });
+    // Moving it again doesn't end there either.
+    await expect(move(async () => {})).rejects.toThrow(FOLDER_GONE);
+    expect(await copy()).toMatchObject({ arriving: true });
+  });
 
   it("#6377: with nothing sent after it, a bot's last chat can be deleted once the bot has arrived, also after its move was allowed again", async () => {
     const { link, remove } = homeWithLinks();
@@ -3836,7 +4019,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     },
   );
 
-  it("#6377: another link that brings the same bot without a chat doesn't let that chat go while the first still brings it", async () => {
+  it("#6377: another link that brings the same bot without a chat doesn't let that chat go until the first is told that nothing more of it is taken", async () => {
     const { link, remove } = homeWithLinks();
     const first = link();
     await first.brings("one", "two");
@@ -3845,8 +4028,8 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(remove("two")).toBe(CHAT_ARRIVING);
     second.close();
     expect(remove("two")).toBe(CHAT_ARRIVING);
-    await first.says("two");
-    expect(await first.part({ part: "arrived", on: [] })).toBe("taken");
+    // The copy is the second one's to fill since (#8772).
+    expect(await first.part({ part: "arrived", on: [] })).toBe(MOVE_NOT_TAKEN);
     expect(remove("two")).toBeUndefined();
   });
 

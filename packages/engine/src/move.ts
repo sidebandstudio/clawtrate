@@ -1311,7 +1311,7 @@ export function moveLander(options: {
   agents: readonly string[],
   mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
-  /** The link's own, so it ends with the link. */
+  /** The link's own, so it ends with the link, and which link it is. A test's parts share one. */
   arriving?: ArrivingChats,
 ) => Promise<Payload> {
   const { record, botsRoot, machineName, now = Date.now, carries = new Map() } = options;
@@ -1323,8 +1323,15 @@ export function moveLander(options: {
     if (receipt.status === "refused") throw new MoveRefused(receipt.error ?? MOVE_NOT_TAKEN);
     return written;
   };
+  /**
+   * By source, the links that brought the copy here now, the latest last. Only that one goes on with
+   * it (#8772): a part an earlier link still sends may be for a copy removed since, or be older than
+   * what came after it. Refused, its machine keeps its bot.
+   */
+  const broughtBy = new Map<string, ArrivingChats[]>();
+  const noLink: ArrivingChats = new Map();
 
-  return async (machineId, body, agents, mayBring, once, arriving = new Map()) => {
+  return async (machineId, body, agents, mayBring, once, arriving = noLink) => {
     const { from, born } = body;
     if (typeof from !== "string" || !BOT_FOLDER.test(from) || from.length > 64 || !isTime(born)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -1346,13 +1353,15 @@ export function moveLander(options: {
       if (row) checked = checkFolder(record, botsRoot, row.id);
       if (row?.status !== "ready" || checked.refused !== undefined)
         throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (!broughtBy.get(source)?.includes(arriving)) throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
     const back = (row: BotRow) => row.arrived && row.worksOn === machineId;
     /** The bot still landing: one that has arrived takes nothing more from the machine. */
     const landing = (row = held()) => {
-      if (!row.arriving) throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (!row.arriving || broughtBy.get(source)?.at(-1) !== arriving)
+        throw new MoveRefused(MOVE_NOT_TAKEN);
       if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
       return row.id;
     };
@@ -1413,6 +1422,8 @@ export function moveLander(options: {
         }
         // Before anything of it is made or changed here.
         if (lands && !mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
+        const links = found === undefined ? [] : (broughtBy.get(source) ?? []);
+        broughtBy.set(source, [...links, arriving]);
         // Dropped there, it has its settings already: those set here since stay.
         const limits = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, bot[limit]]));
         const made = {
