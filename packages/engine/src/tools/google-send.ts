@@ -115,8 +115,8 @@ export const modelRefused = (context: ToolContext): string =>
 
 /** Whether the task's running turn, or the call's own when that is another, began without accounts. */
 export const ranWithout = ({ record, taskId, turnId }: ToolContext): boolean =>
-  [record.view((state) => state.runningTurn(taskId)?.id), turnId].some(
-    (id) => id !== undefined && record.turnsWithoutAccounts.has(id),
+  record.view((state) =>
+    [state.runningTurn(taskId)?.id, turnId].some((id) => id !== undefined && state.beganHeld(id)),
   );
 
 /** Whether the bot has access to the account for this, whatever became of that access since. */

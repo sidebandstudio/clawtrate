@@ -2298,8 +2298,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * At start, the bots root as found (`found`, the valid bots; `present`, every folder) against
-   * the rows; `held`, those whose settings file can't be opened now. A row whose work is still
-   * queued is left to it. A folder with the id of a removed
+   * the rows; `held`, those whose settings file can't be opened now, which is kept of any that is
+   * ready. A row whose work is still queued is left to it otherwise. A folder with the id of a removed
    * bot is moved to a new id and adopted, so both can be had. Nothing is deleted.
    */
   "bot.check"(state, command, newId) {
@@ -2317,6 +2317,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (deferred.has(row.id) || (checked !== undefined && row.id !== checked)) continue;
       const bot = unknown.get(row.id);
       unknown.delete(row.id);
+      const own = bot !== undefined && bot.createdAt === row.createdAt;
+      const marked = state.folderHeld(row.id) !== undefined;
+      const closed = row.status === "ready" && !own && heldNow.has(row.id);
+      if (closed ? !marked : own && marked) events.push(...heldChanged(row.id, closed).events);
       if (state.botWorkWaiting(row.id)) {
         // As for a read during queued work, keep the row for the write and the loss for turns.
         if (row.status === "ready" && row.failure !== "missing" && !present.has(row.id)) {
@@ -2338,10 +2342,6 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         continue;
       }
       let patch: Payload = {};
-      const own = bot !== undefined && bot.createdAt === row.createdAt;
-      const marked = state.folderHeld(row.id) !== undefined;
-      const closed = row.status === "ready" && !own && heldNow.has(row.id);
-      if (closed ? !marked : own && marked) events.push(...heldChanged(row.id, closed).events);
       if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
       } else if (row.status === "ready" && row.failure === "missing" && own) {

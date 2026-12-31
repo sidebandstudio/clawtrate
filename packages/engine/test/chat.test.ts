@@ -133,10 +133,12 @@ async function open({
     /** The model its sessions say they run on. */
     model: undefined as string | undefined,
     posts: [] as ChatReply[],
-    posting: async (): Promise<boolean> => true,
+    posting: async (): Promise<boolean | "ended"> => true,
     /** Whether the last reply handed over may still go on. */
     holds: (): boolean => true,
     there: (): "unsure" | undefined => undefined,
+    /** The bots whose settings file was looked at again. */
+    looks: [] as string[],
     notices: [] as ChatNotice[],
     telling,
     /** What the runner asked the rest of the engine for, for the runs so far. */
@@ -185,6 +187,7 @@ async function open({
       return f.posting();
     },
     there: () => f.there(),
+    look: (botId) => void f.looks.push(botId),
     notify(notice) {
       f.notices.push(notice);
       f.telling();
@@ -2450,9 +2453,13 @@ it("#8612: while a bot's settings file can't be opened no answer is put up for P
   const waits = await f.take(f.message(link));
   expect(f.chat.asking()).toMatchObject([{ seq: waits }]);
   const { digest } = f.chat.asking()[0]!;
-  let finish = (_: boolean): void => {};
-  f.posting = () => new Promise<boolean>((resolve) => (finish = resolve));
+  let finish = (_: "ended"): void => {};
+  f.posting = () => new Promise((resolve) => (finish = resolve));
+  // Only its own person's Post looks at the file.
+  expect(await f.chat.approve(KIM, waits, digest)).toBeUndefined();
+  expect(f.looks).toEqual([]);
   const posting = f.chat.approve(SAM, waits, digest);
+  expect(f.looks).toEqual(["maple"]);
   expect(f.holds()).toBe(true);
   const later = await f.take(f.message(link));
   f.commit("bot.folder", { botId: "maple", held: true });
@@ -2460,7 +2467,10 @@ it("#8612: while a bot's settings file can't be opened no answer is put up for P
   expect(f.holds()).toBe(false);
   expect(f.chat.asking()).toEqual([]);
   expect(f.chat.waiting(SAM).map(({ seq }) => seq)).toContain(later);
-  finish(false);
+  // Nor is anyone else told that the file can't be opened.
+  expect([f.chat.heldFor(SAM, waits), f.chat.heldFor(KIM, waits)]).toEqual([true, false]);
+  // As the service's own sender says of what it kept back.
+  finish("ended");
   expect(await posting).toBe("failed");
   f.posting = async () => true;
   expect(await f.chat.again(SAM, waits)).toBeUndefined();

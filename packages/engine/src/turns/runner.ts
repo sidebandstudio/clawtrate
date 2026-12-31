@@ -4237,6 +4237,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       subscriptionId: subscription,
       ...(choice.model === undefined ? {} : { model: choice.model }),
       folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
+      ...(withoutAccounts && { folderHeld: true }),
     };
     // Hold the turn to these settings again after waiting for skills or resuming on a restart.
     const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId, turn.id));
@@ -4260,7 +4261,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       (each) => record.view((state) => state.task(each.taskId)?.botId) === task.botId,
     );
     active.set(turn.taskId, turn);
-    if (withoutAccounts) record.turnsWithoutAccounts.add(turn.id);
     // Once a chat while it lasts, and only when these words could have used an account.
     const heldSince = record.view((state) =>
       withoutAccounts && missesAccounts(state, task.botId, turn.id)
@@ -4268,7 +4268,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         : undefined,
     );
     if (heldSince !== undefined)
-      commitAs(task.id, `accounts-off:${task.id}:${heldSince}`, "turn.notice", {
+      commitAs(task.id, `folder-held:${task.id}:${heldSince}`, "turn.notice", {
         taskId: task.id,
         accountsOff: true,
       });

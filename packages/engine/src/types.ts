@@ -527,6 +527,8 @@ export interface StateView
    * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
+  /** Whether the turn began while its bot's settings file couldn't be opened: it gets no accounts. */
+  beganHeld(turnId: string): boolean;
   /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */
   sentFor(turnId: string): SentFor | undefined;
   /** What a message a person sends to the task now is sent for; `botId`: to a new task of that bot. */

@@ -2258,8 +2258,11 @@ it("#8612: a run that began while the settings file couldn't be opened gets no a
   const s = await setup();
   s.grant("calendar-read");
   s.grant("send", "ask");
-  const chat = await s.chat();
-  s.record.turnsWithoutAccounts.add(chat.turnId);
+  const taskId = taskIdOf(s.commit("task.create", { botId: BOT, title: "" }, OWNERS));
+  s.commit("message.send", { taskId, text: "Hello" }, OWNERS);
+  const { id: turnId } = s.record.snapshot(taskId).turns[0]!;
+  s.commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true, folderHeld: true });
+  const chat = await s.session(taskId);
   for (const account of [DESK, NOBODY])
     expect(await chat.call("read_calendar", {}, account)).toEqual({ refused: true, text: HELD });
   const asked = chat.card();
@@ -2361,6 +2364,6 @@ it("#8612: a bot that reads the chat isn't given the line that a run went withou
   const s = await setup();
   const { taskId } = await s.chat();
   s.commit("turn.notice", { taskId, accountsOff: true });
-  expect(JSON.stringify(s.record.snapshot(taskId))).toContain("without its connected accounts");
-  expect(JSON.stringify(s.record.givenMessages(taskId, 10))).not.toContain("connected accounts");
+  expect(JSON.stringify(s.record.snapshot(taskId))).toContain("settings file");
+  expect(JSON.stringify(s.record.givenMessages(taskId, 10))).not.toContain("settings file");
 });

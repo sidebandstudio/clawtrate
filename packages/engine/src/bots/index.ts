@@ -976,7 +976,8 @@ function ownBotJson(
 ): boolean {
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
   confirmFolders(folders);
-  const found = read && parseBotSettings(read.text, KNOWN_AGENTS);
+  // Of one too large only a part was read, and that says nothing of the rest.
+  const found = read && !read.cut ? parseBotSettings(read.text, KNOWN_AGENTS) : undefined;
   if (found ? found.id !== bot.id || found.createdAt !== bot.createdAt : ownOnly) {
     throw new BotError("not-found", "no such bot");
   }

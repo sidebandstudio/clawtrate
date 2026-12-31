@@ -855,6 +855,17 @@ it("#8612: a start of the engine that can't open bot.json keeps what the bot was
   expect((await f.resolve(BOT_ID))!.withoutAccounts).toBeUndefined();
 });
 
+it("#8612: a start that can't open bot.json keeps the bot from its accounts also while a change of it waits", async () => {
+  const f = granted();
+  commit(f.record, "bot.update", { botId: BOT_ID, model: "newer" }, "update");
+  unavailable.file = f.file;
+  await checkBots(f);
+  expect([f.grants(), f.use()]).toEqual([MAY_READ, "held"]);
+  unavailable.file = "";
+  await checkBots(f);
+  expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
+});
+
 it("#8612: bot.json closed between two looks of one start is held, not taken as another bot's", async () => {
   const f = granted();
   afterRead.file = f.file;
@@ -898,7 +909,7 @@ it("#8612: a look at the bot that starts no run changes nothing", async () => {
   expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
 });
 
-it.each(["damaged", "gone", "another bot's", "folder gone"])(
+it.each(["damaged", "too large", "gone", "another bot's", "folder gone"])(
   "#8612: a bot whose settings are %s after they couldn't be opened loses its access for good, as before",
   async (settings) => {
     const f = granted();
@@ -907,6 +918,9 @@ it.each(["damaged", "gone", "another bot's", "folder gone"])(
     expect(f.use()).toBe("held");
     unavailable.file = "";
     if (settings === "damaged") writeFileSync(f.file, "not json");
+    // All that is read of it is its own settings and spaces. What follows isn't JSON.
+    else if (settings === "too large")
+      writeFileSync(f.file, `${readFileSync(f.file, "utf8").padEnd(65_536)}x`);
     else if (settings === "gone") unlinkSync(f.file);
     else if (settings === "folder gone")
       renameSync(join(f.botsRoot, BOT_ID), join(tempDir("away-"), BOT_ID));

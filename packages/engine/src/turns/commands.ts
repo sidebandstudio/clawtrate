@@ -60,7 +60,7 @@ import {
   UNTITLED,
 } from "../tasks/commands.ts";
 import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
-import { ACCOUNTS_OFF_LINE } from "../tasks/shown.ts";
+import { FOLDER_HELD_LINE } from "../tasks/shown.ts";
 import { stillHere, writesIn } from "../devices/writes.ts";
 import type { Said } from "../earlier-answers.ts";
 import { senderOf } from "./sender.ts";
@@ -290,9 +290,11 @@ export function asksWithoutText(parts: string): string {
   return `While this is on, ${groups.join(" and ")} stay off.`;
 }
 
-/** What a chat says of a run that began while the bot's settings file couldn't be opened. */
-const accountsOffText = (bot: string): string =>
-  `Clawtrate couldn't open ${bot}'s settings file, so this run went without its connected accounts. They come back once the file can be opened.`;
+/**
+ * What is kept of a run that began while the bot's settings file couldn't be opened. That it went
+ * without accounts is added only as it is sent (`sentLineFor`): an older engine sends this to anyone.
+ */
+const folderHeldText = (bot: string): string => `Clawtrate couldn't open ${bot}'s settings file.`;
 
 /** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
 const fileUnsaidText = (bot: string, agent: string): string =>
@@ -2548,6 +2550,7 @@ const RUNNER: Record<string, Decider> = {
       ...(subscriptionId === undefined ? {} : { subscriptionId }),
       ...(model === undefined ? {} : { model }),
       ...(folder === undefined ? {} : { folder }),
+      ...(command.payload.folderHeld === true && { folderHeld: true }),
       handed: turn.handed,
       // What a turn that only answers was told is in no conversation a later turn could go on with.
       ...(state.message(turn.messageId)?.via !== undefined &&
@@ -2590,6 +2593,7 @@ const RUNNER: Record<string, Decider> = {
       subscriptionId: on.subscriptionId,
       ...(on.model === null ? {} : { model: on.model }),
       folder: on.folder,
+      ...(command.payload.folderHeld === true && { folderHeld: true }),
     };
     return { events: [{ kind: "turn.resumed", taskId: turn.taskId, payload }], effects: [] };
   },
@@ -3170,12 +3174,12 @@ const RUNNER: Record<string, Decider> = {
       text: line
         ? noticeLineText(line, bot)
         : accountsOff === true
-          ? accountsOffText(bot)
+          ? folderHeldText(bot)
           : fileUnsaidText(bot, AGENT_NAMES[agent as BotAgent]),
       status: "whole",
       ordinal: nextOrdinal(state, taskId),
       ...(line && { line }),
-      ...(accountsOff === true && { line: { kind: ACCOUNTS_OFF_LINE } }),
+      ...(accountsOff === true && { line: { kind: FOLDER_HELD_LINE } }),
     };
     return { events: [{ kind: "message.sent", taskId, payload }], effects: [] };
   },

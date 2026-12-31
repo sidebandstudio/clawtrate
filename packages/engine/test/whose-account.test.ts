@@ -1339,7 +1339,9 @@ it("#8612: that a run went without its bot's accounts is said to the owner, and 
     const told = async (who: Who) => {
       const peer = await s.enter(who);
       await chatOf(peer, s.taskId);
-      s.ok("turn.notice", { taskId: s.taskId, accountsOff: true });
+      const { events } = s.ok("turn.notice", { taskId: s.taskId, accountsOff: true });
+      // What is kept says nothing of accounts, as an older engine sends it to anyone.
+      expect(JSON.stringify(events)).not.toMatch(/account/i);
       await caughtUp(peer);
       // As it happened, and as the chat is sent anew.
       const live = peer.texts.join("\n").includes("connected accounts");

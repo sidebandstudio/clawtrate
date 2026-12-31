@@ -1816,7 +1816,7 @@ export class ChatServices {
       this.#settle();
       const outcome = await posting;
       if (outcome !== undefined) return { value: { outcome } };
-      if (this.chat.heldFor(seq)) return { refused: NOT_OPENED };
+      if (this.chat.heldFor(from, seq)) return { refused: NOT_OPENED };
       const waits = this.chat.waiting(from).some((one) => one.seq === seq && one.reply);
       return { refused: waits ? REWORDED : SETTLED };
     }),
@@ -1825,7 +1825,7 @@ export class ChatServices {
       this.#settle();
       const outcome = await posting;
       if (outcome !== undefined) return { value: { outcome } };
-      return { refused: this.chat.heldFor(seq) ? NOT_OPENED : SETTLED };
+      return { refused: this.chat.heldFor(from, seq) ? NOT_OPENED : SETTLED };
     }),
   };
 

@@ -60,6 +60,7 @@ import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
   heldRun,
+  beganHeld,
   heldTo,
   beganOn,
   sendsFor,
@@ -1108,6 +1109,7 @@ export function stateView(
         .map((row) => String(row.task_id)),
     ...retryView(db),
     heldTo: (turnId) => heldTo(db, turnId),
+    beganHeld: (turnId) => beganHeld(db, turnId),
     sentFor: (turnId) => sentFor(db, turnId),
     sendsFor: (taskId, botId) => sendsFor(db, taskId, botId),
     steerSentFor: (messageId) => steerSentFor(db, messageId),

@@ -2,7 +2,7 @@
 // without its connected accounts and its Slack and Discord links, and all of them are back once the
 // file can be read (#8612). A whole engine before stand-ins of Google and of the channel service.
 import { publicEncrypt, randomUUID } from "node:crypto";
-import { chmodSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished } from "vitest";
@@ -55,7 +55,16 @@ async function setup() {
   const service = await chatService();
   /** What each run does, in the order they start. One it has to wait for holds its run until then. */
   const turns: (ScriptStep[] | Promise<ScriptStep[]>)[] = [];
-  const options = { google: remote.google, answer: () => turns.shift() ?? [say("Done.")] };
+  /** Whether sessions stay unopened until the engine closes. */
+  let stuck = false;
+  const options = {
+    google: remote.google,
+    answer: () => turns.shift() ?? [say("Done.")],
+    opening: ({ signal }: { signal?: AbortSignal }) =>
+      stuck
+        ? new Promise<void>((resolve) => signal!.addEventListener("abort", () => resolve()))
+        : undefined,
+  };
   let engine = await chatEngine(service, options);
   const file = join(engine.home, "bots", "maple", "bot.json");
   onTestFinished(() => chmodSync(file, 0o600));
@@ -124,8 +133,19 @@ async function setup() {
       const { made } = await command("task.create", { botId: "maple", text: "Go" });
       return ended((made as string[])[0]!);
     },
+    /** A run left as its session opens, before it is given anything. The next engine goes on with it. */
+    async leftOpening(...steps: ScriptStep[]) {
+      stuck = true;
+      const before = engine.opened.length;
+      const { made } = await command("task.create", { botId: "maple", text: "Go" });
+      await soon(() => expect(engine.opened.length).toBe(before + 1));
+      turns.push([...steps, say("Done.")]);
+      const taskId = (made as string[])[0]!;
+      return { taskId, turnId: (await engine.snapshot(taskId)).turns[0]!.id };
+    },
     async restart() {
       await engine.close();
+      stuck = false;
       engine = await chatEngine(service, { ...options, home: engine.home, clock: engine.clock });
     },
   };
@@ -137,7 +157,7 @@ const kept = (linkId: string) => ({
 });
 type Ended = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["ended"]>>;
 const WITHOUT =
-  "Clawtrate couldn't open Maple's settings file, so this run went without its connected accounts. They come back once the file can be opened.";
+  "Clawtrate couldn't open Maple's settings file. This run went without its connected accounts. They come back once the file can be opened.";
 const NOT_ANSWERED =
   "Clawtrate couldn't open Maple's settings file, so it didn't answer this. Close any program using the file, then send it again.";
 /** The lines of Clawtrate's own in a chat. */
@@ -228,6 +248,39 @@ it("#8612: a run without accounts stays without when another run can open bot.js
   f.release();
   await f.run(calendar);
   expect(f.remote.fake.api).toHaveLength(1);
+  first.open();
+  await f.ended(taskId);
+  expect(f.remote.fake.api).toHaveLength(1);
+});
+
+it("#8612: a run without accounts stays without when a restart goes on with it and can open bot.json", async () => {
+  const f = await setup();
+  f.hold();
+  const { taskId, turnId } = await f.leftOpening(calendar);
+  expect(lines((await f.engine.snapshot(taskId)) as Ended)).toEqual([WITHOUT]);
+  f.release();
+  await f.restart();
+  // The same run, which now read what it could.
+  expect((await f.ended(taskId)).turns).toMatchObject([{ id: turnId, status: "finished" }]);
+  expect([f.engine.opened.length, f.turns.length]).toEqual([1, 0]);
+  expect(f.remote.fake.api).toHaveLength(0);
+  await f.run(calendar);
+  expect(f.remote.fake.api).toHaveLength(1);
+});
+
+it("#8612: a run a restart goes on with while bot.json can't be opened gets no account later either", async () => {
+  const f = await setup();
+  const { taskId } = await f.leftOpening();
+  const first = gate();
+  f.turns.splice(0, 1, first.then([calendar, say("Done.")]));
+  f.hold();
+  await f.restart();
+  await soon(async () => {
+    expect(f.turns).toHaveLength(0);
+    expect(lines((await f.engine.snapshot(taskId)) as Ended)).toEqual([WITHOUT]);
+  });
+  f.release();
+  await f.run(calendar);
   first.open();
   await f.ended(taskId);
   expect(f.remote.fake.api).toHaveLength(1);
@@ -344,8 +397,8 @@ it("#8612: the files of a Slack message aren't fetched while bot.json can't be o
       threadId: "100.1",
       files: [{ id: "F1", name: "plan.txt", type: "text/plain", size: 11 }],
     });
+  // Nothing found the file closed before this message.
   f.hold();
-  await f.run();
   send();
   await soon(() =>
     expect(f.service.posted.at(-1)?.what).toEqual({ as: "status", status: "failed", why: "again" }),
@@ -358,6 +411,79 @@ it("#8612: the files of a Slack message aren't fetched while bot.json can't be o
   expect(fetched).toEqual(["GET"]);
 });
 
+it("#8612: once another run can't open bot.json, no other file of a Slack message is fetched", async () => {
+  const f = await setup();
+  const fetched: string[] = [];
+  f.service.filing = async (method) => {
+    fetched.push(method);
+    f.hold();
+    await f.run();
+    return undefined;
+  };
+  const file = { type: "text/plain", size: 11 };
+  for (const id of ["F1", "F2"]) f.service.files.set(id, "Nine boats.");
+  f.service.deliver(f.linkId, {
+    threadId: "100.1",
+    files: [
+      { id: "F1", name: "plan.txt", ...file },
+      { id: "F2", name: "list.txt", ...file },
+    ],
+  });
+  await soon(() =>
+    expect(f.service.posted.at(-1)?.what).toEqual({ as: "status", status: "failed", why: "again" }),
+  );
+  expect(fetched).toEqual(["GET"]);
+});
+
+it("#8612: a Slack message's files aren't fetched when the look finds another bot's bot.json", async () => {
+  const f = await setup();
+  f.service.files.set("F1", "Nine boats.");
+  const fetched: string[] = [];
+  f.service.filing = (method) => void fetched.push(method);
+  f.hold();
+  await f.run();
+  f.release();
+  writeFileSync(
+    f.file,
+    JSON.stringify({ ...JSON.parse(readFileSync(f.file, "utf8")), createdAt: 7 }),
+  );
+  f.service.deliver(f.linkId, {
+    files: [{ id: "F1", name: "plan.txt", type: "text/plain", size: 11 }],
+  });
+  await soon(() => expect(f.service.links.has(f.linkId)).toBe(false));
+  expect(f.given()).toEqual({ grants: [], links: [] });
+  expect(fetched).toEqual([]);
+});
+
+it("#8612: a long answer stopped part way, as bot.json closed, can be sent again, and each part is there once", async () => {
+  const f = await setup();
+  const channel = await f.engine.link(CHANNEL.placeId);
+  const long = ["First part. ".repeat(800).trim(), "Second part. ".repeat(800).trim()].join("\n\n");
+  f.turns.push([say(long)]);
+  f.service.deliver(channel, { threadId: "100.1" });
+  const { seq, taskId } = await soon(() => {
+    expect(f.engine.links()!.waiting).toHaveLength(1);
+    return f.engine.links()!.waiting![0]!;
+  });
+  const reply = async () =>
+    (await f.engine.call<ServiceWaiting[]>("waiting", { taskId }))[0]!.reply!;
+  // Another run finds the file closed while the first part is on its way.
+  f.service.calling = async (call) => {
+    if (call.kind !== "send" || call.what.as !== "post") return undefined;
+    f.service.calling = () => undefined;
+    f.hold();
+    await f.run();
+    return undefined;
+  };
+  const { digest } = await reply();
+  expect(await f.engine.call("post", { seq, digest })).toEqual({ outcome: "failed" });
+  expect(f.service.texts()).toHaveLength(1);
+  f.release();
+  expect(await reply()).toMatchObject({ part: true, again: true });
+  expect(await f.engine.call("again", { seq })).toEqual({ outcome: "posted" });
+  expect(f.service.texts().join(" ").replace(/\s+/g, " ")).toBe(long.replace(/\s+/g, " "));
+});
+
 it("#8612: an answer that waits for Post goes out only once bot.json can be opened", async () => {
   const f = await setup();
   const channel = await f.engine.link(CHANNEL.placeId);
@@ -366,8 +492,8 @@ it("#8612: an answer that waits for Post goes out only once bot.json can be open
   const { seq, taskId } = f.engine.links()!.waiting![0]!;
   const [waits] = await f.engine.call<ServiceWaiting[]>("waiting", { taskId });
   const { digest } = waits!.reply!;
+  // Nothing found the file closed before this Post.
   f.hold();
-  await f.run();
   await expect(f.engine.call("post", { seq, digest })).rejects.toThrow(
     "Clawtrate couldn't open this bot's settings file, so nothing was posted. Close any program using it, then try again.",
   );
@@ -386,6 +512,27 @@ it("#8612: an answer that waits for Post goes out only once bot.json can be open
   expect(f.service.texts()).toEqual(["Done."]);
 });
 
+it("#8612: Post pressed in Slack looks at bot.json itself", async () => {
+  const f = await setup();
+  const channel = await f.engine.link(CHANNEL.placeId);
+  f.service.deliver(channel, { threadId: "100.1" });
+  const [card] = await soon(() => {
+    expect(f.service.cards()).toHaveLength(1);
+    return f.service.cards();
+  });
+  const press = (eventId: string) => {
+    const pressed = { kind: "press", card: card!.card, press: "post", threadId: "", eventId };
+    f.service.deliver(channel, pressed as never);
+    return f.service.got(eventId);
+  };
+  f.hold();
+  expect(await press("press-1")).toBe("waiting");
+  expect(f.service.texts()).toEqual([]);
+  f.release();
+  expect(await press("press-2")).toBe("running");
+  await soon(() => expect(f.service.texts()).toEqual(["Done."]));
+});
+
 it("#8612: an answer that failed to post isn't sent again until bot.json can be opened", async () => {
   const f = await setup();
   f.service.sending = ({ what }) =>
@@ -396,7 +543,6 @@ it("#8612: an answer that failed to post isn't sent again until bot.json can be 
   );
   f.service.sending = () => ({ outcome: "posted" });
   f.hold();
-  await f.run();
   await expect(f.engine.call("again", { seq: 1 })).rejects.toThrow("so nothing was posted");
   expect(f.service.texts()).toEqual([]);
   f.release();

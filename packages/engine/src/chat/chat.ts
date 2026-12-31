@@ -1225,7 +1225,11 @@ export class Chat {
     const { taskId } = this.#state.message(messageId)!;
     const { files } = this.#options;
     const room = this.#room(link, seq);
-    const from = { linkId: link.id, service: link.service, taskId, room };
+    const holds = (): boolean => {
+      const live = this.#live(seq);
+      return live?.state === "waiting" && !live.held;
+    };
+    const from = { linkId: link.id, service: link.service, taskId, room, holds };
     // One whose bot can't be told to be itself brings none. Its turn looks for itself, and says so.
     const { ids, missing } =
       files === undefined || held.files.length === 0 || this.#isHeld(waiting)
@@ -1828,14 +1832,17 @@ export class Chat {
     };
   }
 
-  /** Whether nothing of an event goes now, as its bot's settings file can't be opened. */
-  heldFor(seq: number): boolean {
-    return this.#live(seq, "1")?.held === true;
+  /**
+   * Whether nothing of an event of this person's goes now, as its bot's settings file can't be opened.
+   * Anyone else is told no more than of one that isn't there.
+   */
+  heldFor(from: From, seq: number): boolean {
+    const live = this.#live(seq, "1");
+    return live?.held === true && live.link.personId === this.personOf(from);
   }
 
-  /** Whether its bot's settings file still can't be opened, looking again if it couldn't be. */
-  #isHeld({ held, link }: Live): boolean {
-    if (!held) return false;
+  /** Whether its bot's settings file can't be opened, looking now. The look can end its link. */
+  #isHeld({ link }: Live): boolean {
     this.#options.look?.(link.botId);
     return this.#state.folderHeld(link.botId) !== undefined;
   }
@@ -1919,20 +1926,23 @@ export class Chat {
     const press = approval && "pressed" in approval ? approval.eventId : undefined;
     const retried = approval !== undefined && "from" in approval && approval.digest === undefined;
     const where = retried ? "e.state = 'settled' AND e.outcome = 'failed'" : undefined;
+    const mayAsk = ({ link }: Live): boolean =>
+      approval === undefined ||
+      "pressed" in approval ||
+      (approval.from.allowed !== "operate" && this.personOf(approval.from) === link.personId);
+    // What a person sends looks at the file first, and what goes by itself does once it was closed.
+    // The claim then reads all of it again, as the look can end the link.
     const due = this.#live(seq, where);
-    if (due !== undefined && this.#isHeld(due)) return undefined;
+    if (due !== undefined && !mayAsk(due)) return undefined;
+    if (due !== undefined && (approval !== undefined || due.held) && this.#isHeld(due))
+      return undefined;
     const claimed = transaction(db, () => {
       const live = this.#live(seq, where);
       const answer = live && this.#answerOf(live.turnId);
       if (live === undefined || answer === undefined || this.#expired(live)) return undefined;
       const { digest, link, place } = live;
       if (retried && this.#became(digest, seq, "failed") !== "failed") return undefined;
-      if (
-        approval !== undefined &&
-        "from" in approval &&
-        (approval.from.allowed === "operate" || this.personOf(approval.from) !== link.personId)
-      )
-        return undefined;
+      if (!mayAsk(live)) return undefined;
       const named =
         approval && ("pressed" in approval ? approval.pressed : (approval.digest ?? digest));
       const current = digestOf(live, answer);
@@ -1988,7 +1998,10 @@ export class Chat {
     return result;
   }
 
-  /** What the service answered to the post; undefined when it may have gone, or for no answer. */
+  /**
+   * What the service answered to the post; undefined when it may have gone, or for no answer. What
+   * was held back only because the bot's settings file couldn't be opened failed: it can go again.
+   */
   async #posted(reply: ChatReply, seq: number): Promise<boolean | "ended" | undefined> {
     let stop = (): void => {};
     const late = new Promise<undefined>((resolve) => {
@@ -1996,11 +2009,15 @@ export class Chat {
     });
     this.#waits.add(stop);
     try {
+      let held = false;
       const holds = (): boolean => {
         const live = this.#live(seq, "e.state = 'claimed'");
-        return live !== undefined && !live.held && !this.#expired(live);
+        const stands = live !== undefined && !this.#expired(live);
+        held = stands && live.held;
+        return stands && !live.held;
       };
-      return await Promise.race([this.#options.post(reply, { seq, holds }), late]);
+      const sent = await Promise.race([this.#options.post(reply, { seq, holds }), late]);
+      return sent === "ended" && held ? false : sent;
     } catch {
       return undefined;
     } finally {
