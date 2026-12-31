@@ -764,6 +764,7 @@ export const RUN: Bound = flagged<Run>()({
   stopErrorAt: NUMBER,
   stopUnconfirmed: FLAG,
   sentAgain: FLAG,
+  notGiven: FLAG,
   sendsAgain: NUMBER,
   failedOn: ID,
   lastSeq: NUMBER,
@@ -1591,6 +1592,7 @@ const item = flagged<TranscriptItem>()({
   unfinishedIn: BRIEF_ID,
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
+    rulesBotId: ID,
     setting: ENUM,
     installAgent: ENUM,
     undone: FLAG,
@@ -2844,6 +2846,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updateCommand: text(512),
       homebrewAhead: FLAG,
       updateTo: text(100),
+      updateFrom: text(100),
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
@@ -2886,6 +2889,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   runsHeld: FLAG,
   reviewsStarts: FLAG,
   connections: object<ConnectionsState>()({
+    readsAsk: FLAG,
     reviewed: NUMBER,
     accounts: list(
       MAX_GOOGLE_ACCOUNTS,

@@ -34,6 +34,7 @@ import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { calendarRowBot } from "./connections/task-words.ts";
 import { t3CodeListed, useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
@@ -270,7 +271,10 @@ export function Settings({
   initialService?: AskedService | null;
   /** Told the service whose page in Connections is on screen, and null for none. */
   onServiceShown?: (service: ChatServiceName | null) => void;
-  /** The row to focus by test id, or the team id when opening Bot teams. */
+  /**
+   * The row to focus by test id, the team id when opening Bot teams, or in Connections the bot to
+   * give the calendar (`calendarRow`).
+   */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
@@ -629,6 +633,8 @@ export function Settings({
     announce,
     shown: sectionShown && section === "access",
     asked: initialService,
+    calendarFor: initialSection === "access" ? calendarRowBot(initialRow) : null,
+    onCalendarDone: onClose,
     onServiceShown,
     engine: updateReading.engine,
     openUpdates: () => setSection("updates"),

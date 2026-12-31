@@ -1,4 +1,6 @@
 import {
+  PAGE_ENGINE_UPDATE,
+  PAGE_UPDATE,
   PAGE_REFRESH,
   PAGE_REFRESH_DROPS,
   type AppCollection,
@@ -8,6 +10,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import {
@@ -321,10 +324,19 @@ function Running({
     () => session.state,
   );
   const { status, connected, pending, unsaved } = state;
-  const why =
+  const refusal =
     state.needsRestore && canUndo
       ? "An entry was deleted. In Apps, check What changed for Undo."
       : state.why;
+  const computer = useClawtrateSelector(({ connection }) => connection.computer);
+  const update =
+    refusal === PAGE_ENGINE_UPDATE
+      ? featureUpdate("page", connected ? computer : undefined)
+      : refusal === PAGE_UPDATE
+        ? featureUpdate("app")
+        : null;
+  const why = update?.line ?? refusal;
+  const updates = connected && update?.button;
   const [valuesVersion, setValuesVersion] = useState(0);
   const [refresh, setRefresh] = useState<(() => void) | null>(null);
   const [unstored, setUnstored] = useState<readonly TypedField[] | null>([]);
@@ -415,6 +427,7 @@ function Running({
                 <span>Discard this change, then check the entry before deleting it.</span>
               )}
           </p>
+          {updates}
           {unsaved > 0 && (
             <button
               type="button"
@@ -465,6 +478,7 @@ function Running({
               {drops ? `Refreshing replaces what you entered in ${drops}.` : changed.more}
             </span>
           </p>
+          {updates}
           <button type="button" className="button" onClick={refresh}>
             {PAGE_REFRESH.button}
           </button>
@@ -472,6 +486,7 @@ function Running({
       ) : why ? (
         <div className="app-surface-bar">
           <p role="status">{why}</p>
+          {updates}
         </div>
       ) : !connected ? (
         <div className="app-surface-bar" data-quiet="">

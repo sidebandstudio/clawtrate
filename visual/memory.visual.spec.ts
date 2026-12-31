@@ -3,7 +3,7 @@ import { test, type Page } from "@playwright/test";
 // each item with who saved it and when, edited, forgotten and added from the page, the bot's
 // "Uses your profile" switch, and Forget on a "Remembered" row in the chat. The fixture's memory
 // is made up (apps/desktop/src/fixture/memory.ts).
-import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
+import type { ClawtrateState, MemoryItems, Transcript } from "../packages/core/src/index.ts";
 import type { Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
@@ -295,6 +295,44 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(memory.getByRole("button", { name: /^Add/ })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-read-${size.name}.png`);
+    });
+
+    test("#8666: an editor without computer access sees why a note cannot open and no update control", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate(() => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: Fixture & {
+              invoke(command: { type: string }): Promise<unknown>;
+            };
+          }
+        ).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const result = await invoke(command);
+          if (command.type !== "listMemoryItems") return result;
+          const notes = result as MemoryItems;
+          return { ...notes, items: notes.items.map(({ revision: _revision, ...item }) => item) };
+        };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, cantRunComputer: true, serverVersion: "9.0.0" },
+          engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
+        }));
+      });
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      const note = memory.getByRole("listitem").filter({ hasText: OLD_ITEM });
+      await note.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(note.getByRole("alert")).toHaveText(
+        "The engine on this Mac needs an update to edit this note.",
+      );
+      await expect(memory.getByLabel("Memory text")).toHaveCount(0);
+      await expect(note.getByRole("button", { name: /updates/i })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-engine-needed-${size.name}.png`);
     });
 
     test("F-212: an item is edited in place, and then saved as yours", async ({ page }) => {

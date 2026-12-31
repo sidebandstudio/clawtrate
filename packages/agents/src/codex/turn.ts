@@ -41,6 +41,8 @@ export interface Turn {
   helped: boolean;
   /** Codex reported an item the turn's events don't show and that may have done something. */
   acted: boolean;
+  /** The session said Codex asks its model again, and not yet that it answered. */
+  tryingAgain: boolean;
   /** The last error Codex said it will not retry. */
   lastError: TurnError | null;
   /** Codex's id for the turn, once known; fails when the turn ends first. */
@@ -75,6 +77,7 @@ export function newTurn(id: string): Turn {
     usedBefore: undefined,
     helped: false,
     acted: false,
+    tryingAgain: false,
     lastError: null,
     known,
     learn(codexId) {

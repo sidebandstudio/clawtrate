@@ -1,26 +1,28 @@
 // What the device matches itself (search.md §5): names anywhere in them,
 // ignoring case and accents, and the links in the conversations it holds.
 
-import { typedMarks, type Transcript, type TranscriptItem } from "@clawtrate/core";
+import type { Transcript, TranscriptItem } from "@clawtrate/core";
+import { fold } from "@clawtrate/engine/fold";
 import { withoutSaidErrors } from "../live.ts";
 
-/** Without case and accents. */
-export const foldChar = (char: string) =>
-  typedMarks(char).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-
-/** A name folded for matching, with each folded character's place in the name. */
-function folded(text: string): { text: string; from: number[] } {
+/** A name folded for matching, with where in the name each folded character starts and ends. */
+function folded(text: string): { text: string; from: number[]; to: number[] } {
   let out = "";
   const from: number[] = [];
+  const to: number[] = [];
   let at = 0;
-  for (const char of text) {
-    const piece = foldChar(char);
+  // A letter with the marks after it is one, as its accent can be written apart.
+  for (const letter of text.match(/\P{M}\p{M}*|\p{M}+/gu) ?? []) {
+    const piece = fold(letter);
     out += piece;
     // One place per UTF-16 unit, as indexOf and length count them.
-    for (let unit = 0; unit < piece.length; unit += 1) from.push(at);
-    at += char.length;
+    for (let unit = 0; unit < piece.length; unit += 1) {
+      from.push(at);
+      to.push(at + letter.length);
+    }
+    at += letter.length;
   }
-  return { text: out, from };
+  return { text: out, from, to };
 }
 
 /** Where the query appears in a name, as [start, end) in the name, or null. */
@@ -30,10 +32,7 @@ export function findIn(text: string, query: string): [number, number] | null {
   const name = folded(text);
   const index = name.text.indexOf(q);
   if (index < 0) return null;
-  const start = name.from[index]!;
-  const lastFrom = name.from[index + q.length - 1]!;
-  const last = text.codePointAt(lastFrom)!;
-  return [start, lastFrom + (last > 0xffff ? 2 : 1)];
+  return [name.from[index]!, name.to[index + q.length - 1]!];
 }
 
 /** A letter or digit: what a whole word doesn't run on into. */

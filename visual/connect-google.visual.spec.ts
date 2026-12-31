@@ -379,6 +379,31 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(shown.getByRole("switch")).toHaveCount(3);
       });
 
+      test("#7379: with Calendar alone a Gmail grant can go off but cannot go back on", async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme, "", "calendar");
+        await page.getByRole("radio", { name: "By bot" }).click();
+        const bots = page
+          .getByTestId("connections-by-bot")
+          .getByRole("group", { name: "Bots", exact: true });
+        await expect(bots.getByRole("button", { name: "Juniper" })).toContainText(
+          "Gmail is unavailable here.",
+        );
+        await picture(bots, name("gmail-unavailable"));
+        await page.getByRole("radio", { name: "By app" }).click();
+        const shown = await account(page);
+        const read = shown.getByTestId("access-read");
+        await expect(read).toBeChecked();
+        await expect(read).toBeEnabled();
+        await expect(shown.getByTestId("access-draft")).toBeDisabled();
+        await expect(shown.getByTestId("access-calendar-read")).toBeEnabled();
+        await expect(shown).toContainText("Gmail is unavailable here.");
+        await read.click();
+        await expect(read).not.toBeChecked();
+        await expect(read).toBeDisabled();
+      });
+
       test("#4249: where Google is off, the account says no bot can use it, and access still goes off", async ({
         page,
       }) => {
