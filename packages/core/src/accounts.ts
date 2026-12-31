@@ -112,6 +112,8 @@ export type GatewayAccount = {
   asksNotYet?: true;
   /** On the engine, its program's version when no bot runs on it yet (`EngineAgent.programUntried`). */
   programUntried?: number;
+  /** On the engine, with its program not found (`EngineAgent.launcherRefused`). */
+  launcherRefused?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: {
     until: number | null;

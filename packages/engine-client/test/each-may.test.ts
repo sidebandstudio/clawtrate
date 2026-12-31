@@ -141,7 +141,7 @@ it.each([
       await sam.client.read("messages.search", { text: "Said" });
       return said();
     };
-    const [plain, asks] = ["Choose another agent, or give Ada", "Ask a Manager or the owner"];
+    const [plain, asks] = ["Choose another agent, or give Ada", "A Manager or the owner"];
     const manager = moves ? { others: undefined, from: "PC" } : expect.stringContaining(plain);
     const member = moves
       ? { others: true, from: "another computer" }

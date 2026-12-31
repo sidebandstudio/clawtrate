@@ -33,10 +33,12 @@ import {
   PROVIDER_ROW_WORDS as R,
   stateWord,
   uncheckedLine,
+  notThere,
 } from "./words.ts";
 
 export const RUNS_ON_WORDS = {
   row: "Runs on",
+  needsPaidPlan: "Needs a paid plan",
   sheetTitle: (bot: string) => `${bot} runs on`,
   /**
    * `kept`: what waits runs as it was sent (`waitsAsSent`). Unless it does, nothing is said of it.
@@ -129,6 +131,7 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  modelLimit: (model: string) => `The weekly limit for ${model} was reached.`,
   /** The same for an agent's own free models: "OpenCode's free models are used up until 7:00 PM." */
   freeUsedUp: (agent: string, until: string) =>
     `${agent}'s free models are used up until ${until}.`,
@@ -473,16 +476,34 @@ export function usedUpOf(
       resetsAt?: number;
       free?: true;
       subscription?: string;
+      choice?: string;
       worksOn?: string;
     } | null;
   },
   accounts: readonly GatewayAccount[],
   now: number,
-): { account: GatewayAccount; until: number | null; free?: true } | null {
+  options?: { modelLimits: true },
+): {
+  account: GatewayAccount;
+  until: number | null;
+  free?: true;
+  model?: "Opus" | "Sonnet";
+} | null {
   if (run.error?.kind !== "usage-limit") return null;
   const account = ranOn(run, accounts);
   const free = run.error.free === true;
   if (account === undefined) return null;
+  const { choice, resetsAt } = run.error;
+  const model =
+    choice === "seven_day_opus" ? "Opus" : choice === "seven_day_sonnet" ? "Sonnet" : undefined;
+  if (
+    options?.modelLimits &&
+    account.provider === "claude" &&
+    model &&
+    resetsAt !== undefined &&
+    resetsAt > now
+  )
+    return { account, until: resetsAt, model };
   if (account.out === undefined && !(free && run.error.resetsAt !== undefined)) return null;
   // Its mark's own reset passed, though the record held here hasn't been read since: not used up.
   if (account.out && account.out.until !== null && account.out.until <= now) return null;
@@ -697,6 +718,7 @@ export function providerRowState(
     ),
     usual: true,
   });
+  const available = () => (account.namesNoPaidPlan ? warn(RUNS_ON_WORDS.needsPaidPlan) : normal());
   if (isAgentsOwn(account)) {
     const signIn = account.status ?? undefined;
     // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
@@ -713,7 +735,7 @@ export function providerRowState(
                 ? warn(usedUp)
                 : account.freeModels === "offered" && bots === 0
                   ? plain(NOT_SET_UP)
-                  : normal();
+                  : available();
     return { ...said, signIn };
   }
   const own = account.ownSignIn;
@@ -730,14 +752,14 @@ export function providerRowState(
         : own === "not-signed-in"
           ? warn(bots > 0 ? `${R.signedOut} · ${botsWord(bots)}` : R.signedOut)
           : own === "not-found" || (own === undefined && account.status === "not-found")
-            ? warn(`Not on ${computer}`)
+            ? warn(notThere(account, computer))
             : usedUp !== null
               ? warn(usedUp)
               : own === "unknown"
                 ? plain(R.unknown)
                 : own === "unchecked"
                   ? plain(R.notCheckedYet)
-                  : normal();
+                  : available();
   return { ...said, signIn };
 }
 

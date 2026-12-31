@@ -4,7 +4,8 @@
 // `<home>/uploads` until it ends, and nothing of an unfinished one outlives its connection, its
 // time, its task or the engine. Once its end is said, that may be said again, by any caller who
 // may operate its task and from any connection, and answers the same file while that file is put
-// and not sent: an answer lost on the way leaves no file the client cannot name.
+// and not sent: an answer lost on the way leaves no file the client cannot name. A client whose
+// connection was lost says so with its next end (`lost`), and what had not all come is removed.
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { open as openFile } from "node:fs/promises";
@@ -90,6 +91,8 @@ interface Upload {
   readonly forRoutine: boolean;
   /** Its connection's: it aborts when that connection closes. */
   readonly owner: AbortSignal;
+  /** The device that began it: only that one can say that it is lost. */
+  readonly device: string | undefined;
   readonly path: string;
   readonly hash: Hash;
   received: number;
@@ -112,6 +115,8 @@ interface Ended {
 }
 
 const NOT_OPEN = "That upload is not open.";
+/** An upload's id as a client may give it: it also names the file its bytes wait in. */
+const UPLOAD_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** `nameRefusal` for a person, whose message may have several files: which one, and what to do. */
 function uploadNameRefusal(name: unknown): string | undefined {
@@ -227,7 +232,10 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (open.size >= places) {
       return { refused: "Too many files are going up right now. Try again in a moment." };
     }
-    const id = randomUUID();
+    // The client's own, so that it can name an upload whose answer it never got.
+    const given = String(payload.uploadId);
+    const free = UPLOAD_ID.test(given) && !open.has(given) && !ended.has(given);
+    const id = free ? given : randomUUID();
     const path = join(folder, id);
     try {
       mkdirSync(folder, { recursive: true });
@@ -259,6 +267,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       size,
       forRoutine: payload.routine === true,
       owner,
+      device: caller?.deviceId,
       path,
       hash: createHash("sha256"),
       received: 0,
@@ -329,6 +338,12 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (ending !== undefined) {
       const first = await ending;
       return "refused" in first ? first : end(payload, owner, caller);
+    }
+    if (payload.lost === true) {
+      // Its client is on another connection by now, and sends no more of it: it takes no room.
+      const left = open.get(String(payload.uploadId));
+      if (left !== undefined && left.device === caller?.deviceId) remove(left);
+      return { refused: NOT_OPEN };
     }
     const upload = uploadOf(payload, owner);
     if (upload === undefined) return { refused: NOT_OPEN };

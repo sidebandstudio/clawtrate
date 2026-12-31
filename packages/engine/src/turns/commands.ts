@@ -100,6 +100,7 @@ import {
   REPLY_PREVIEW_CHARS,
   ALLOW_RUN,
   FREE_MODELS_CHOICE,
+  isModelLimitChoice,
   RULES_CHOICE,
   type RequestAction,
   isReaction,
@@ -205,6 +206,7 @@ type NoticeLine = Extract<
       | "agent-warning"
       | "agent-warnings"
       | "tool-server-failed"
+      | "google-access"
       | "tools-shadowed"
       | "folder-tools-off"
       | "folder-asks-each"
@@ -266,6 +268,8 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
         : `${AGENT_NAMES[line.agent]} gave ${line.count} more warnings.`;
     case "tool-server-failed":
       return `The tool server "${line.name}" didn't start.`;
+    case "google-access":
+      return `${bot} can't use a Google account yet.`;
     case "tools-shadowed":
       return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
     case "folder-tools-off":
@@ -306,7 +310,8 @@ const fileUnsaidText = (bot: string, agent: string): string =>
 // Defined there, so a module that needs it while this one still loads has it.
 export { DECLINE };
 
-type Answer = { optionId: string } | { text: string };
+/** With `optionIds`, several options chosen together: the text is their labels. */
+type Answer = { optionId: string } | { text: string; optionIds?: string[] };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 
 const NOTHING: Decided = { events: [], effects: [] };
@@ -681,10 +686,24 @@ const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
   request.action?.computer === undefined &&
   ALLOW_LASTING.has(optionId as string);
 
+/**
+ * Several of a question's options, chosen together and kept in its order. Their labels go as one text
+ * with commas between them, the form Claude Code reads several answers in.
+ */
+function severalOf(request: AgentRequest, ids: unknown): Answer | undefined {
+  if (request.several !== true || !Array.isArray(ids)) return undefined;
+  const chosen = request.options.filter(({ id }) => id !== DECLINE && ids.includes(id));
+  if (chosen.length === 0 || chosen.length !== ids.length) return undefined;
+  return {
+    text: chosen.map(({ label }) => label).join(", "),
+    optionIds: chosen.map(({ id }) => id),
+  };
+}
+
 function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   const given = payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
-  const { optionId, text: said } = given as Record<string, unknown>;
+  const { optionId, optionIds, text: said } = given as Record<string, unknown>;
   // An email goes only as approved: Send names the exact email by its digest. Never in words.
   const mail = request.action?.mail;
   if (mail !== undefined) {
@@ -714,6 +733,9 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
     const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
     return once && { optionId: once.id };
   }
+  // Several options chosen together, or one: never both.
+  if (optionIds !== undefined)
+    return optionId === undefined ? severalOf(request, optionIds) : undefined;
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
@@ -2695,10 +2717,13 @@ const RUNNER: Record<string, Decider> = {
     if (turn?.status !== "running") return NOTHING;
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
     const asked = Array.isArray(command.payload.replies) ? command.payload.replies : [];
+    const waits = Array.isArray(command.payload.leftOut) ? command.payload.leftOut : [];
     // Only the replies that came back late to this turn's task and are this turn's to give.
-    const given = asked.length === 0 ? [] : state.lateReplies(turn.id);
+    const given = asked.length + waits.length === 0 ? [] : state.lateReplies(turn.id);
     const late = new Set(given.map((message) => message.id));
     const replies = asked.filter((id) => late.has(String(id))).map(String);
+    // Those it had no room for, which wait for a later turn.
+    const leftOut = waits.filter((id) => late.has(String(id))).map(String);
     // The lines its bot now knows of: told of what came over, or given it with the conversation.
     const lines = command.payload.lines === true ? state.untoldLines(turn.taskId) : [];
     const payload = {
@@ -2707,6 +2732,7 @@ const RUNNER: Record<string, Decider> = {
       handed: true,
       ...(lines.length === 0 ? {} : { lines }),
       ...(replies.length === 0 ? {} : { replies }),
+      ...(leftOut.length === 0 ? {} : { leftOut }),
     };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
   },
@@ -2793,7 +2819,8 @@ const RUNNER: Record<string, Decider> = {
         typeof failureChoice === "string" &&
         failureChoice !== "") ||
       (failureKind === "other" && failureChoice === RULES_CHOICE) ||
-      (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
+      (failureKind === "usage-limit" &&
+        (failureChoice === FREE_MODELS_CHOICE || isModelLimitChoice(failureChoice)))
         ? { failureChoice }
         : {};
     const failure =
@@ -3119,6 +3146,7 @@ const RUNNER: Record<string, Decider> = {
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
       ...(kind === "question" && command.payload.optionsOnly === true && { optionsOnly: true }),
+      ...(kind === "question" && command.payload.several === true && { several: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
@@ -3257,7 +3285,21 @@ const RUNNER: Record<string, Decider> = {
     if (taskId === undefined || !state.task(taskId)) return NOTHING;
     const { accountsOff, fileUnsaid, agent } = command.payload;
     const words = accountsOff === true || fileUnsaid === true;
-    const line = words ? undefined : noticeLine(command.payload);
+    let line = words ? undefined : noticeLine(command.payload);
+    if (command.payload.googleAccess === true) {
+      const turn = state.turn(text(command, "turnId") ?? "");
+      const who = state.bot(state.task(taskId)!.botId);
+      if (
+        !who ||
+        turn?.taskId !== taskId ||
+        turn.status !== "running" ||
+        turn.stopRequested ||
+        !state.sentByClient(turn.messageId) ||
+        !state.begunByPerson(taskId)
+      )
+        return NOTHING;
+      line = { kind: "google-access", botId: who.id, botSequence: who.botSequence };
+    }
     if (line === undefined && !words) return NOTHING;
     const bot = state.bot(state.task(taskId)!.botId)?.name ?? "The bot";
     const payload = {

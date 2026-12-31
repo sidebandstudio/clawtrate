@@ -555,6 +555,19 @@ it("#5362: a chat left out of several parts of a search counts once", () => {
   expect(whole.archivedExcluded).toBe(2);
 });
 
+it("#8909: a link is found by either kind of apostrophe in its address", async () => {
+  const at = await open();
+  await news(at, [
+    {
+      ...person,
+      blocks: [{ kind: "text", text: "See https://notes.example/ada's-day" }],
+    },
+  ]);
+  await at.type("ada’s");
+  await at.answer(part([]));
+  expect(at.shown()).toContain("https://notes.example/ada's-day");
+});
+
 it("#5364: a settled chat found by its name says so, and is reopened before it opens; a refusal shows on it", async () => {
   const opened: unknown[] = [];
   const at = await open((target) => opened.push(target));

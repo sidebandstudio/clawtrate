@@ -3,12 +3,15 @@
 
 import {
   engineRowTitle,
+  type ClawtrateState,
   type ImportProduct,
   type MemoryEntry,
   type MemoryFile,
+  type PersonShown,
 } from "@clawtrate/core";
 import { PRODUCT_NAMES } from "../engine-lines.ts";
 import { daysAgo, listDay, rowTime } from "../format.ts";
+import { botListStamp } from "../stamp.ts";
 
 export const ABOUT_YOU = "About you";
 export const ABOUT_YOU_LINE = "Shared with every bot that uses your profile.";
@@ -62,7 +65,9 @@ export function memoryGroups(items: readonly MemoryEntry[], usesProfile: boolean
   const tasks = new Map<string, MemoryEntry[]>();
   for (const item of items) {
     if (item.scope !== "task" || item.taskId === undefined) continue;
-    tasks.set(item.taskId, [...(tasks.get(item.taskId) ?? []), item]);
+    const group = tasks.get(item.taskId);
+    if (group) group.push(item);
+    else tasks.set(item.taskId, [item]);
   }
   return {
     personal: usesProfile ? items.filter((item) => item.scope === "personal") : null,
@@ -93,22 +98,42 @@ export function readingTurns({
 
 const fromApp = (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`;
 
-/** A bot's name and a conversation's name, by id; null for one the app no longer has. */
+type Writer = Extract<MemoryEntry["source"], { by: "person" }> & PersonShown;
+
+/** A recorded writer takes precedence over what we know about the engine now. */
+export function memoryWriter(source: Writer, alone = false): string {
+  if (source.unknown) return "A person";
+  if (source.you) return "You";
+  return source.name?.trim() || (source.owner ? "The owner" : alone ? "You" : "A person");
+}
+
+const soleWriter = (source: Writer) => memoryWriter(source, true);
+
+/** Only the shell on this connection can tell us the reader is the only person here. */
+export function memoryWriterFor(state: ClawtrateState) {
+  return state.hasTeam === false && botListStamp(state.connection, state.discovery)
+    ? soleWriter
+    : memoryWriter;
+}
+
+/** The writer, and a bot and conversation by id. A missing bot or conversation gives null. */
 export type MemoryNames = {
+  person?: (source: Writer) => string;
   bot: (botId: string) => string | null;
   task: (taskId: string) => string | null;
 };
 
 /**
- * "You", "Pip in Plan the week" or "Earlier", then when it last changed: "You · 5:36 PM". One brought
- * over says from where and that the time is when it came: "From OpenClaw · Brought over 5:36 PM".
+ * Who saved a note and when it last changed, as in "A person · 5:36 PM", "Pip in Plan the week" or
+ * "Earlier". One brought over says from where and that the time is when it came: "From OpenClaw ·
+ * Brought over 5:36 PM".
  */
 export function memorySourceLine(entry: MemoryEntry, names: MemoryNames, now = Date.now()): string {
   const { source, broughtFrom } = entry;
   if (broughtFrom !== undefined)
     return `${fromApp(broughtFrom)} · Brought over ${rowTime(entry.updatedAt, now)}`;
   let who: string;
-  if (source.by === "person") who = "You";
+  if (source.by === "person") who = names.person?.(source) ?? "You";
   else if (source.by === "earlier") who = "Earlier";
   else {
     const bot = names.bot(source.botId) ?? "A removed bot";

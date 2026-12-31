@@ -8,6 +8,7 @@ import { macPipe, screenPreview } from "./preview.ts";
 
 function availability(reply: string) {
   switch (reply) {
+    case "check-timeout":
     case "ready":
     case "accessibility":
     case "recording":
@@ -110,7 +111,9 @@ export function installedComputer(
       signal.addEventListener("abort", setup.close, { once: true });
       try {
         const status = availability(await setup.read("s"));
-        return { status: status === "failed" ? "capture-failed" : status };
+        return {
+          status: status === "failed" || status === "check-timeout" ? "capture-failed" : status,
+        };
       } finally {
         signal.removeEventListener("abort", setup.close);
         setup.close();

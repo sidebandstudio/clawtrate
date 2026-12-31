@@ -12,9 +12,9 @@ import { useSpeechServices } from "./speech-services.ts";
 
 export const VOICE_KEY_WORDS = {
   label: "Speech key",
-  paste: (name: string) => `In Voice settings, paste your ${name} API key and press Use ${name}.`,
+  paste: (name: string) => `Dictate needs a key for ${name} on this device.`,
   /** One is there, and Dictate doesn't use it. */
-  saved: (name: string) => `Your ${name} key is saved. In Voice settings, press Use ${name}.`,
+  saved: (name: string) => `Your ${name} key is saved, but Dictate isn't using it.`,
   open: "Open Voice settings",
 } as const;
 const W = VOICE_KEY_WORDS;

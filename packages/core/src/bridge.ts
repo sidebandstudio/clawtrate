@@ -1307,11 +1307,12 @@ export type BridgeCommand =
   | { type: "findAccounts" }
   /**
    * On the engine, an agent's program on its computer: install it with its maker's own installer,
-   * or start or stop the program's own sign-in there. Nothing the person types goes with them.
+   * or start or stop the program's own sign-in there. Only the phone's direct session installs or updates
+   * without a stamp. The window parser always requires one.
    */
-  | { type: "installAgent"; agent: EngineAgentKind }
+  | { type: "installAgent"; agent: EngineAgentKind; stamp?: HelloStamp }
   /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
-  | { type: "updateAgent"; agent: EngineAgentKind }
+  | { type: "updateAgent"; agent: EngineAgentKind; stamp?: HelloStamp }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
   | { type: "useFreeModels"; stamp?: GatewayStamp }
   /** Ask again for new bots on the computer this page showed. Existing bots stay as they were. */
@@ -1524,14 +1525,15 @@ export type BridgeCommand =
    */
   | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp; moveBotsTo?: string }
   /** On the engine: new bots of the account's agent start on it. */
-  | { type: "setNewBotsStart"; profileId: string }
+  | { type: "setNewBotsStart"; profileId: string; stamp: HelloStamp }
   /** On the engine, the owner's own app: the account's moved or changed folder is still theirs. */
-  | { type: "confirmAccountHome"; profileId: string }
+  | { type: "confirmAccountHome"; profileId: string; stamp: HelloStamp }
   /**
    * On the engine, from Settings › Providers: a named subscription of `agent`, in a new, empty
    * folder the engine makes for it. `stamp` is where the page was read.
    */
   | { type: "addSubscription"; agent: "claude" | "codex"; name: string; stamp: GatewayStamp }
+  | { type: "previewBotFolder"; path: string; stamp: HelloStamp }
   /** New bot: its name and picture, and the account it runs on (null: the gateway chooses). */
   | {
       type: "createBot";
@@ -1544,6 +1546,7 @@ export type BridgeCommand =
       verifyAccountModel?: boolean;
       /** What the person said the bot is for: kept in its instructions (`bot-job.ts`). */
       job?: string;
+      instructions?: string;
       /** Whether it asks before changes; none is the engine's default, which asks. */
       permissions?: "full" | "ask";
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
@@ -2802,6 +2805,7 @@ export type BridgeResultByType = {
   confirmAccountHome: void;
   /** The account the new subscription is. */
   addSubscription: { profileId: string };
+  previewBotFolder: ProjectFolder;
   createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string; sent?: false };
@@ -3218,15 +3222,15 @@ const THERMAL_STATES: readonly ThermalState[] = [
 export const lowPowerOf = (raw: unknown): boolean => raw === true;
 
 export type MacPermission = "recording" | "accessibility";
-/** Whether macOS has given each. One the app can't tell now, or may not use, is left out. */
-export type MacPermissions = { [permission in MacPermission]?: boolean };
+/** A timed-out check is null. Older hosts omit an answer they couldn't get. */
+export type MacPermissions = { [permission in MacPermission]?: boolean | null };
 
-/** The permissions from the host, checked: anything but true or false is left out. */
+/** Only a boolean is a decision. An empty reply is also used where the Mac host is unavailable. */
 export function macPermissionsOf(raw: unknown): MacPermissions {
   const { recording, accessibility } = (raw ?? {}) as Record<string, unknown>;
   return {
-    ...(typeof recording === "boolean" && { recording }),
-    ...(typeof accessibility === "boolean" && { accessibility }),
+    ...((typeof recording === "boolean" || recording === null) && { recording }),
+    ...((typeof accessibility === "boolean" || accessibility === null) && { accessibility }),
   };
 }
 
@@ -3390,6 +3394,15 @@ export function refusedUndoBlocked(error: unknown): boolean {
   );
 }
 
+/** Undo of Ask again was refused because the bot's Always allow list is full. */
+export function refusedRulesFull(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-rules-full"
+  );
+}
+
 /**
  * An Undo of a bot's own setting or skill that failed in a way that may pass, or that may have gone
  * through (`refusedUndoUnknown`): pressing it again may work, so the line keeps its Undo. Said by
@@ -3474,6 +3487,7 @@ export type RefusedKind =
   | "active-run"
   | "new-messages"
   | "undo-blocked"
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   | "own-skill"
@@ -3562,17 +3576,19 @@ export function refusalFields(error: unknown): {
       ? "new-messages"
       : refusedUndoBlocked(error)
         ? "undo-blocked"
-        : refusedUndoUnknown(error)
-          ? "undo-unknown"
-          : refusedUndoUnfinished(error)
-            ? "undo-unfinished"
-            : refusedOwnSkill(error)
-              ? "own-skill"
-              : unsureSend(error)
-                ? "send-unsure"
-                : takenBackSend(error)
-                  ? "send-taken-back"
-                  : null;
+        : refusedRulesFull(error)
+          ? "undo-rules-full"
+          : refusedUndoUnknown(error)
+            ? "undo-unknown"
+            : refusedUndoUnfinished(error)
+              ? "undo-unfinished"
+              : refusedOwnSkill(error)
+                ? "own-skill"
+                : unsureSend(error)
+                  ? "send-unsure"
+                  : takenBackSend(error)
+                    ? "send-taken-back"
+                    : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -3738,11 +3754,16 @@ const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
+export const SKILL_NEEDS_CHECK =
+  "Update Clawtrate on your bots' machine to check this skill before removing it.";
+
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
 export const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 /** Bots one share may name at once. */
 const MAX_BOTS_SHARED_WITH = 200;
+
+export const REFERENCE_NEEDS_CHECK = "Update Clawtrate on your bots' machine before adding a file.";
 
 /** The longest file a person gives a bot to use (#3857), as the engine takes it. */
 export const MAX_REFERENCE_BYTES = 1024 * 1024;
@@ -4138,6 +4159,16 @@ function importPath(value: unknown): { path?: string } {
 /** The most bots one import may name, as the engine takes them. */
 export const MAX_IMPORT_BOTS = 500;
 
+/** Editable suggestions from one project. Only the words accepted at Create become the bot's. */
+export interface ProjectFolder {
+  path: string;
+  name: string;
+  job: string;
+  instructions: string;
+  sources: string[];
+  left: string[];
+}
+
 /** An agent kind the engine knows. Whether a bot can start on it is the engine's to say. */
 const isEngineAgent = (value: unknown): value is EngineAgentKind =>
   value === "claude" ||
@@ -4437,8 +4468,12 @@ function replyQuotes(value: unknown): ReplyQuote[] {
 }
 
 function messageText(value: unknown): string {
-  if (typeof value !== "string" || value.length > MAX_MESSAGE_CHARS)
-    throw new Error("invalid text");
+  if (typeof value !== "string") throw new Error("invalid text");
+  // The box shows this under the words it puts back.
+  if (value.length > MAX_MESSAGE_CHARS)
+    throw new Error(
+      `A message can have up to ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Shorten it, or add the text as a file.`,
+    );
   return value;
 }
 
@@ -4446,7 +4481,13 @@ function messageText(value: unknown): string {
 const MAX_PROTOCOL_OPTIONS = 64;
 
 function answer(item: unknown): QuestionAnswer {
-  if (typeof item === "string" && item.length <= MAX_ANSWER_CHARS) return item;
+  if (typeof item === "string") {
+    if (item.length > MAX_ANSWER_CHARS)
+      throw new Error(
+        `An answer can have up to ${MAX_ANSWER_CHARS.toLocaleString("en-US")} characters. Shorten it.`,
+      );
+    return item;
+  }
   if (item !== null && typeof item === "object" && !Array.isArray(item)) {
     const entries = Object.entries(item as Record<string, unknown>);
     const option = (item as { option?: unknown }).option;
@@ -4773,6 +4814,7 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
     ...(value.files === undefined ? {} : { files: routineFiles(value.files) }),
+    ...(value.fileIds === undefined ? {} : { fileIds: routineFileIds(value.fileIds) }),
   };
 }
 
@@ -5265,7 +5307,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         agent !== "copilot"
       )
         throw new Error("invalid agent");
-      return { type: command.type, agent };
+      return { type: command.type, agent, stamp: phoneStampOf(command.stamp) };
     }
     case "signInAgent":
     case "stopAgentSignIn":
@@ -5934,9 +5976,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.moveBotsTo === undefined ? {} : { moveBotsTo: profileId(command.moveBotsTo) }),
       };
     case "setNewBotsStart":
-      return { type: "setNewBotsStart", profileId: profileId(command.profileId) };
     case "confirmAccountHome":
-      return { type: "confirmAccountHome", profileId: profileId(command.profileId) };
+      return {
+        type: command.type,
+        profileId: profileId(command.profileId),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "addSubscription":
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       return {
@@ -5944,6 +5989,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         agent: command.agent,
         name: shortText(command.name, 128, "name"),
         stamp: gatewayStampOf(command.stamp),
+      };
+    case "previewBotFolder":
+      return {
+        type: "previewBotFolder",
+        path: shortText(command.path, 4096, "folder"),
+        stamp: phoneStampOf(command.stamp),
       };
     case "createBot":
       return {
@@ -5967,6 +6018,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.job === undefined
           ? {}
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        ...(command.instructions === undefined
+          ? {}
+          : { instructions: shortText(command.instructions, 1024 * 1024, "instructions") }),
         ...(command.permissions === undefined
           ? {}
           : { permissions: oneOf(command.permissions, ["full", "ask"], "permissions") }),

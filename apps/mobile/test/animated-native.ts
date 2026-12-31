@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+
 /** The parts of the native animation API used by chat's creature and a swiped row. */
 export function animatedNative() {
   const animation = () => ({ start: () => {}, stop: () => {} });
@@ -27,6 +29,7 @@ export function animatedNative() {
     AccessibilityInfo: {
       addEventListener: () => ({ remove: () => {} }),
       isReduceMotionEnabled: async () => true,
+      announceForAccessibilityWithOptions: vi.fn(),
     },
     Easing: {
       linear: (value: number) => value,

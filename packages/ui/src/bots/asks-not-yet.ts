@@ -48,7 +48,7 @@ const saidOf = (machines: Read["workMachines"], id: string) =>
 
 /**
  * What a bot's Ask before changes says where its agent can't yet; null where it can. Someone who can't
- * change the bot is told whom to ask.
+ * change the bot sees who can.
  */
 export function botNotYet(
   state: Read,

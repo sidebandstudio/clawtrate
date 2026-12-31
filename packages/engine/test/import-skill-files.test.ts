@@ -1,8 +1,10 @@
 import {
+  chmodSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -251,6 +253,21 @@ describe("a skill's files when bots come over", () => {
     const inBrew = opened.filter((path) => path.startsWith(brew + sep));
     expect(inBrew.sort()).toEqual([join(brew, "SKILL.md"), join(brew, "scripts", "run.sh")]);
   });
+
+  // Windows has no mark that says a file may be run.
+  it.skipIf(process.platform === "win32")(
+    "#8905: a skill's script that could be run can be run by the bot that got it, and no other file",
+    async () => {
+      const { bringOver, brew, skills } = await withBrew({
+        "scripts/run.sh": "#!/bin/sh\n",
+        "notes.md": "Grind.\n",
+      });
+      chmodSync(join(brew, "scripts/run.sh"), 0o755);
+      const at = join(skills(await bringOver()), "brew");
+      const runs = (name: string) => (statSync(join(at, name)).mode & 0o111) !== 0;
+      expect(["scripts/run.sh", "notes.md", "SKILL.md"].map(runs)).toEqual([true, false, false]);
+    },
+  );
 
   it("#2112: a program's own folder for sign-ins is named once as one, and not looked into", async () => {
     const { bringOver, brew, copied } = await withBrew({

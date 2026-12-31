@@ -108,6 +108,7 @@ export * from "./chat-link.ts";
 export * from "./chat-service.ts";
 export { utf8Length } from "./encoding.ts";
 export * from "./thread-link.ts";
+export * from "./typed-marks.ts";
 export * from "./composer-menus.ts";
 export {
   fromBase64,
@@ -141,6 +142,7 @@ export {
   forgottenItem,
   replacedItem,
   ROOT_MEMORY,
+  MEMORY_FORMAT_UPDATE,
   type MemoryChange,
   type RememberedEntry,
   type MemoryDocument,

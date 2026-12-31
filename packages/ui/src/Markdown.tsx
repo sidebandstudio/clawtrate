@@ -15,6 +15,7 @@ import {
   MAX_COPY_HTML_CHARS,
   MAX_MARKDOWN_NESTING,
 } from "@clawtrate/core";
+import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
 import { questionTree } from "@clawtrate/engine/question-words";
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
@@ -32,14 +33,10 @@ import { parsePlaceAddress, parseSettingAddress } from "@clawtrate/engine/wire";
 import { SettingLinkButton } from "./bots/SettingLink.tsx";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
-import {
-  fileLinkPath,
-  isFileLink,
-  labelHasPath,
-  ReplyFileLink,
-  unhandedFileLink,
-} from "./ReplyFiles.tsx";
-import { drawLines, LINES, replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
+import { addressBeside, isFileLink } from "./link-paths.ts";
+import { ReplyFileLink, unhandedFileLink } from "./ReplyFiles.tsx";
+import { drawLines, LINES } from "./message-lines.ts";
+import { replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -127,7 +124,7 @@ export function keepCodeWhole() {
             kid.tagName === "a" &&
             typeof kid.properties?.href === "string" &&
             isFileLink(kid.properties.href) &&
-            !labelHasPath(textOf(kid), fileLinkPath(kid.properties.href))
+            addressBeside(kid.properties.href, textOf(kid)) !== null
           ) {
             const after = kids[at + 1];
             const close = after?.type === "text" ? CLOSING.exec(after.value ?? "")?.[0] : undefined;
@@ -234,9 +231,8 @@ const componentsFor = (reply: boolean): Components => ({
     // The desktop host opens only http and https (`openExternally`), so any other address is
     // words to copy: a scheme's address follows the link's words when they don't already say it.
     if (!/^https?:\/\//i.test(href)) {
-      const address = !/^[a-z][\w+.-]*:/i.test(href) ? "" : href.replace(/^mailto:/i, "");
-      const shownLabel = label.replace(/^mailto:/i, "");
-      return address && address !== shownLabel ? (
+      const address = addressBeside(href, label);
+      return address ? (
         <>
           {children}
           <span data-counted=""> ({address})</span>
@@ -469,7 +465,11 @@ function useCleanCopy() {
 /** Only the custom anchor sees a local path. It never becomes an href or an image source. */
 const keepLinks = (url: string, key: string) =>
   key === "href" &&
-  (parseThreadLink(url) || parseSettingAddress(url) || parsePlaceAddress(url) || isFileLink(url))
+  (parseThreadLink(url) ||
+    parseSettingAddress(url) ||
+    parsePlaceAddress(url) ||
+    isFileLink(url) ||
+    /^tel:/i.test(url))
     ? url
     : defaultUrlTransform(url);
 
@@ -478,13 +478,16 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
   this.parser = () => tree;
 }
 
-const PLAIN_REMARK_PLUGINS = [remarkGfm];
+const bareAddresses = () => endBareAddresses;
+
+const PLAIN_REMARK_PLUGINS = [remarkGfm, bareAddresses];
 const TYPED_REMARK_PLUGINS: Options["remarkPlugins"] = [
   remarkGfm,
+  bareAddresses,
   typedMarkup,
   [drawLines, { typed: true }],
 ];
-const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup, drawLines];
+const REPLY_REMARK_PLUGINS = [remarkGfm, bareAddresses, replyMarkup, drawLines];
 const REHYPE_PLUGINS = [numberDiagrams, breakOnce, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered

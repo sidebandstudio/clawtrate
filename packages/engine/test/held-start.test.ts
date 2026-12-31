@@ -61,6 +61,7 @@ import {
   readSwitch,
   restoreOwn,
   retireAtCommit,
+  RETURN_LOCK,
   takeHomeLock,
   writeAttempt,
   writeBack,
@@ -69,7 +70,12 @@ import {
   type Opened,
   type StartOpen,
 } from "../src/record-switch.ts";
-import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
+import {
+  EARLIER_ANSWERS_MIGRATION,
+  openDatabase,
+  RecordTooNewError,
+  SCHEMA_VERSION,
+} from "../src/schema.ts";
 import { closedLine, runStatus } from "../src/serve.ts";
 import {
   EngineHeldError,
@@ -127,15 +133,19 @@ const markAt = (path: string): number => {
 };
 
 /** A home whose record is from the release before the last migration, opened to apps there. */
-function oldHome(): { home: string; record: string; before: Record<string, string[]> } {
+function oldHome(from = BEFORE): {
+  home: string;
+  record: string;
+  before: Record<string, string[]>;
+} {
   const home = join(tempDir("held-"), "h");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const record = join(home, "record.sqlite");
   writeFileSync(record, "", { mode: 0o600 });
   openDatabase(record).close();
   const db = new DatabaseSync(record);
-  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
-    INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');`);
+  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${from}' WHERE key = 'schema_version';
+    INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${from}');`);
   db.close();
   return { home, record, before: rowsAt(record) };
 }
@@ -1069,7 +1079,7 @@ describe("a disk that is full while a start changes the record", () => {
   }
 
   it("#5907: says there is not enough space, leaves the record as it was, and opens once there is", async () => {
-    const { home, record, before } = oldHome();
+    const { home, record, before } = oldHome(EARLIER_ANSWERS_MIGRATION - 1);
     const free = noRoomToMigrate();
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
       await expect(startEngine(options(home, { clock: manualClock() }))).rejects.toMatchObject(
@@ -1387,20 +1397,29 @@ function holdFile(...helds: Held[]): () => void {
 
 /**
  * Has the system refuse one single look at a file: the `nth` at one named `name`, of its content or of
- * what it is. Gives whether it came to that.
+ * what it is; whether it is there is then answered with no, as the system does. Gives whether it
+ * came to that.
  */
 function failOnce(name: RegExp, nth: number): () => boolean {
-  const { readFileSync, lstatSync } = fs;
+  const { existsSync, readFileSync, lstatSync } = fs;
   let looks = 0;
   const look = (path: unknown) => {
     if (!name.test(basename(String(path))) || (looks += 1) !== nth) return;
     throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY", syscall: "open", path });
   };
   const free = () => {
-    Object.assign(fs, { readFileSync, lstatSync });
+    Object.assign(fs, { existsSync, readFileSync, lstatSync });
     syncBuiltinESMExports();
   };
   Object.assign(fs, {
+    existsSync: (path: string) => {
+      try {
+        look(path);
+      } catch {
+        return false;
+      }
+      return existsSync(path);
+    },
     readFileSync: (...args: Parameters<typeof readFileSync>) => {
       look(args[0]);
       return readFileSync(...args);
@@ -2076,6 +2095,159 @@ describe("a start while another program has the record", () => {
     expect(() => heldAt(home, { version: "2.0.1", now: 9 })).toThrow("unable to open");
     expect(existsSync(`${record}.away`)).toBe(true);
     expect(existsSync(record)).toBe(false);
+  });
+});
+
+describe("a start that can't read a file it decides by", () => {
+  /** The version before put its copy back over a failed update's record, and was killed right after. */
+  function killedAsItWasPutBack() {
+    const { home, record } = oldHome();
+    const made = endedStarts(home, 1);
+    restoreSeam.afterReplace = () => {
+      throw new Error("Killed.");
+    };
+    onTestFinished(() => (restoreSeam.afterReplace = undefined));
+    expect(() => backAt(home, OLDER)).toThrow("Killed.");
+    restoreSeam.afterReplace = undefined;
+    // Both are left, as nothing came after the record was replaced.
+    expect(readAttempt(home)).toEqual(made);
+    expect(isOwnCopy(home, made.copy)).toBe(true);
+    expect([schemaAt(record), markAt(record)]).toEqual([BEFORE, BEFORE]);
+    return { home, record, made };
+  }
+
+  it.each([
+    ["the schema the copy has", BEFORE],
+    ["a later one", BEFORE - 1],
+  ])(
+    "#8670: what was written since a copy was put back is in the next update's own copy, at %s",
+    (_where, from) => {
+      const { home, record, made } = killedAsItWasPutBack();
+      writeAttempt(home, { ...made, from });
+      // The version before opens it, unable to read that note, and the person writes on.
+      const db = new DatabaseSync(record);
+      db.exec("INSERT INTO meta (key, value) VALUES ('written-since', 'A new message')");
+      db.close();
+      const since = rowsAt(record);
+      const again = heldAt(home, { version: "2.0.0", now: 30 });
+      expect(again.mode).toBe("closed");
+      const { copy } = readAttempt(home)!;
+      expect(copy).not.toBe(made.copy);
+      // That start is interrupted too, and the version before puts the copy back.
+      expect(backAt(home, { ...OLDER, now: 40 })).toBe("restored");
+      expect(rowsAt(record)).toEqual(since);
+    },
+  );
+
+  it("#8670: a start with no room keeps to one copy, until the record is used again", () => {
+    const { home, record } = oldHome();
+    const free = noRoomToMigrate();
+    const start = (now: number) => () => heldAt(home, { version: "2.0.0", now });
+    const copies = () => readdirSync(home).filter((name) => COPY.test(name));
+    expect(start(5)).toThrow(NO_SPACE_LINE);
+    const first = readAttempt(home)!.copy;
+    expect(start(6)).toThrow(NO_SPACE_LINE);
+    expect(readAttempt(home)!.copy).toBe(first);
+    expect(copies()).toEqual([first]);
+    // The version before runs in between, and the person writes on.
+    const db = new DatabaseSync(record);
+    db.exec("INSERT INTO meta (key, value) VALUES ('written-since', 'A new message')");
+    db.close();
+    const since = rowsAt(record);
+    free();
+    expect(start(8)().mode).toBe("closed");
+    expect(readAttempt(home)!.copy).not.toBe(first);
+    expect(backAt(home, OLDER)).toBe("restored");
+    expect(rowsAt(record)).toEqual(since);
+  });
+
+  it("#8670: a message only in the write-ahead file, after a start with no room, is in the next update's own copy", async () => {
+    const { home, record } = oldHome();
+    const free = noRoomToMigrate();
+    expect(() => heldAt(home, { version: "2.0.0", now: 5 })).toThrow(NO_SPACE_LINE);
+    free();
+    const first = readAttempt(home)!.copy;
+    const as = () => lstatSync(record, { bigint: true });
+    const { ino, mtimeNs, size } = as();
+    // The version before takes a message, and is killed before the record's own file has it.
+    const child = spawn(
+      process.execPath,
+      [
+        ...["--input-type=module", "--eval"],
+        `import { DatabaseSync } from "node:sqlite";
+const db = new DatabaseSync(process.argv[1]);
+db.exec("PRAGMA wal_autocheckpoint = 0; INSERT INTO meta (key, value) VALUES ('written-since', 'A new message')");
+process.kill(process.pid, "SIGKILL");`,
+        record,
+      ],
+      { stdio: ["ignore", "ignore", "inherit"] },
+    );
+    await new Promise((resolve) => child.once("close", resolve));
+    expect(as()).toMatchObject({ ino, mtimeNs, size });
+    expect(lstatSync(`${record}-wal`).size).toBeGreaterThan(0);
+    expect(heldAt(home, { version: "2.0.0", now: 8 }).mode).toBe("closed");
+    expect(readAttempt(home)!.copy).not.toBe(first);
+    expect(backAt(home, OLDER)).toBe("restored");
+    expect(rowsAt(record).meta).toContain('{"key":"written-since","value":"A new message"}');
+  });
+
+  it("#8670: a start that can't tell whether an updater holds new starts off changes nothing", () => {
+    const { home, record, before } = oldHome();
+    const updater = takeHomeLock(home, RETURN_LOCK);
+    onTestFinished(() => updater.release());
+    const free = failOnce(/^engine-return\.lock$/, 1);
+    expect(() => heldAt(home, { version: "2.0.0", now: 9 })).toThrow("engine-return.lock");
+    expect(free()).toBe(true);
+    expect(schemaAt(record)).toBe(BEFORE);
+    expect(rowsAt(record)).toEqual(before);
+    expect(readAttempt(home)).toBeUndefined();
+  });
+
+  it("#8670: a record that can't be looked at for a moment is never taken for none", () => {
+    let stopped = 0;
+    for (let nth = 1; ; nth += 1) {
+      const { home, record, before } = oldHome();
+      endedStarts(home, 1);
+      const free = failOnce(/^record\.sqlite$/, nth);
+      let said: unknown;
+      try {
+        said = heldAt(home, { version: "2.0.1", now: 9 }).mode;
+      } catch (error) {
+        said = (error as NodeJS.ErrnoException).code;
+      }
+      if (!free()) break;
+      // It stops, or goes on with the unfinished update for what it is.
+      expect(["EBUSY", "held", "closed"], `look ${nth}`).toContain(said);
+      if (said !== "closed") stopped += 1;
+      expect([schemaAt(record), markAt(record)], `look ${nth}`).toEqual([SCHEMA_VERSION, BEFORE]);
+      expect(backAt(home, OLDER), `look ${nth}`).toBe("restored");
+      expect(rowsAt(record), `look ${nth}`).toEqual(before);
+    }
+    expect(stopped).toBeGreaterThanOrEqual(2);
+  });
+
+  it("#8670: opens a record whose permissions keep it from being written, as before", () => {
+    const { home, record } = oldHome();
+    chmodSync(record, 0o400);
+    expect(heldAt(home, { version: "2.0.0", now: 9 }).mode).toBe("closed");
+  });
+
+  it("#8670: names the engine's lock when another program has its file, and an engine when one runs", async () => {
+    const { home, record } = oldHome();
+    const lock = join(home, "engine.lock");
+    takeHomeLock(home).release();
+    const { free } = refuseRecord(lock, {});
+    const { control: _, ...own } = options(home, { clock: manualClock() });
+    for (let press = 1; press <= 2; press += 1)
+      await expect(startEngine(own)).rejects.toMatchObject({
+        ...{ why: "blocked", record: true, detail: `Another program is using ${lock}.` },
+      });
+    free();
+    const running = takeHomeLock(home);
+    await expect(startEngine(own)).rejects.toThrow(HomeInUseError);
+    running.release();
+    expect([schemaAt(record), markAt(record)]).toEqual([BEFORE, BEFORE]);
+    expect(heldAt(home, { version: "2.0.0", now: 9 }).mode).toBe("closed");
   });
 });
 

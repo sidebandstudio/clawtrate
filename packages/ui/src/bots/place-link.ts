@@ -8,6 +8,7 @@ import {
 import { placeAddress, type PlaceLink } from "@clawtrate/engine/wire";
 import { letsPhonesIn, OWNER_DOES, runsComputer } from "../access.ts";
 import { notYetOf } from "../background-engine.ts";
+import { engineCard } from "../engine-update.ts";
 import type { SettingsSection } from "../settings-meta.ts";
 import { MARKED_DEVICES } from "../setup/own-mark-words.ts";
 import { phoneOffered } from "../ThisMacPhone.tsx";
@@ -22,13 +23,14 @@ type Destination =
 
 const owner = { instead: OWNER_DOES };
 const gone = { instead: "This is no longer available here." };
-export const elsewhere = { instead: "Open Clawtrate on the computer where you asked." };
+export const elsewhere = { instead: "This link is unavailable in this app." };
 
 /** Resolve only against this app's current lists, never against a name in the reply. */
 export function placeDestination(
   link: PlaceLink,
   state: ClawtrateState,
   bridge: Pick<ClawtrateBridge, "speech" | "info">,
+  appUpdate = false,
 ): Destination {
   const { connection, botHomes, botHomeId, engineAgents, accounts } = state;
   if (
@@ -42,17 +44,38 @@ export function placeDestination(
   if (
     botHomes?.length &&
     (!current?.connected ||
+      current.ended ||
+      current.replaced ||
       current.id !== botHomeId ||
       (current.gatewayId !== undefined && current.gatewayId !== link.engine))
   )
     return gone;
-  const app = connection.pairingId ?? (connection.scopes.includes("owner") ? "local" : undefined);
-  if ("app" in link && link.app !== undefined && link.app !== app) return elsewhere;
+  // Owner is a permission. Only a desktop running its own engine can stand for "local".
+  const local =
+    connection.bundledEngine &&
+    connection.scopes.includes("owner") &&
+    !connection.otherComputer?.current &&
+    (!current || current.kind === "here");
+  const app = connection.pairingId ?? (local ? "local" : undefined);
+  if (
+    "app" in link &&
+    link.app !== undefined &&
+    (bridge.info.kind !== "desktop" || link.app !== app || (link.app === "local" && !local))
+  )
+    return elsewhere;
 
   switch (link.place) {
     case "appearance":
-    case "updates":
-      return { section: link.place };
+      return link.app ? { section: link.place } : elsewhere;
+    case "updates": {
+      // An unscoped Updates link refers to the engine. Its page also lists this app.
+      if (link.app) return appUpdate ? { section: "updates" } : elsewhere;
+      if (!connection.canManage || !runsComputer(connection)) return owner;
+      const card = engineCard(null, state);
+      return card?.actions.some((action) => action.send !== "dismiss")
+        ? { section: "updates" }
+        : gone;
+    }
     case "usage":
       return runsBots(state) ? { section: "usage" } : owner;
     case "speech-key":
@@ -62,12 +85,16 @@ export function placeDestination(
         ? { section: "voice", row: "speech-service-" + link.id }
         : elsewhere;
     case "add-computer":
-      return { section: "gateway", row: "add-computer-button" };
+      return link.app ? { section: "gateway", row: "add-computer-button" } : elsewhere;
     case "current-computer":
       return { section: "gateway", row: "machine-page" };
     case "computer": {
       const home = botHomes?.find((each) => each.id === link.id);
-      return home && !home.ended && !home.replaced && botHomes?.every((each) => each.kind)
+      return home &&
+        home.kind !== "here" &&
+        !home.ended &&
+        !home.replaced &&
+        botHomes?.every((each) => each.kind)
         ? { section: "gateway", row: "saved-computer-" + home.id }
         : gone;
     }
@@ -136,6 +163,7 @@ export function openPlace(
     agent(agent: EngineAgentKind): void;
     account(id: string): void;
   },
+  appUpdate = false,
 ) {
   const now = bridge.getState();
   if (
@@ -145,7 +173,7 @@ export function openPlace(
     shown.connection.pairingId !== now.connection.pairingId
   )
     return;
-  const next = placeDestination(link, now, bridge);
+  const next = placeDestination(link, now, bridge, appUpdate);
   if ("instead" in next) return;
   if ("agent" in next) open.agent(next.agent);
   else if ("account" in next) open.account(next.account);

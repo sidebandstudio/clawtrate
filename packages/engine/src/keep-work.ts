@@ -27,12 +27,15 @@ import {
   MOVE_NOT_TAKEN,
   MOVE_NO_ASK_FIRST,
   MOVE_NO_LIMITS,
+  MOVE_NO_ROUTINE_FILES,
+  MOVE_NO_SKIP,
   MOVE_NO_WEEK_LIMIT,
   MOVE_OTHER_JOIN,
   MOVE_TOO_LARGE,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MOVE_UNKNOWN_JOIN,
+  MOVE_UPDATE_THERE,
   MoveRefused,
   NOT_OURS,
   OTHER_DISK,
@@ -92,22 +95,25 @@ export function moveWords(here = "the engine's computer", there = `the computer 
     [MOVE_NOT_LINKED, `${at(here)} isn't connected to ${there}.`],
     [MOVE_LOST, `${at(there)} stopped answering part way. Move the bots again to finish.`],
     [MOVE_NOT_ALLOWED, `${at(there)} hasn't allowed ${here} to bring bots.`],
-    [
-      MOVE_TOO_OLD,
-      `Clawtrate on ${there} is too old to take bots. Update it, then move them again.`,
-    ],
+    [MOVE_TOO_OLD, `The Clawtrate engine on ${there} can't take bots.`],
     [
       MOVE_NO_WEEK_LIMIT,
-      `Clawtrate on ${there} is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.`,
+      `The Clawtrate engine on ${there} can't keep that bot's weekly limit, so the bot stays on ${here}.`,
     ],
     [
       MOVE_NO_ASK_FIRST,
-      `Clawtrate on ${there} is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.`,
+      `The Clawtrate engine on ${there} can't ask before each use of a tool, so the bot stays on ${here}.`,
     ],
     [
       MOVE_NO_LIMITS,
-      `Clawtrate on ${there} can't take that bot's permissions and rules, so the bot stays on ${here}. Update Clawtrate there, then move the bot again.`,
+      `The Clawtrate engine on ${there} can't keep that bot's permissions and rules, so the bot stays on ${here}.`,
     ],
+    [
+      MOVE_NO_ROUTINE_FILES,
+      `The Clawtrate engine on ${there} can't take a file this bot's routine needs.`,
+    ],
+    [MOVE_NO_SKIP, `The Clawtrate engine on ${there} can't keep the skipped run.`],
+    [MOVE_UPDATE_THERE, `The Clawtrate engine on ${there} can't confirm the earlier move.`],
     [updateFirst(), updateFirst(here)],
     [
       MOVE_TOO_MANY,
@@ -135,14 +141,8 @@ export function moveWords(here = "the engine's computer", there = `the computer 
       OTHER_SIGN_IN,
       `That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in on ${here}.`,
     ],
-    [
-      MOVE_OTHER_JOIN,
-      `That bot is already on the computer it moved to, but ${here} has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.`,
-    ],
-    [
-      MOVE_UNKNOWN_JOIN,
-      `${at(here)} can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.`,
-    ],
+    [MOVE_OTHER_JOIN, `${at(here)} left the computer that bot moved to.`],
+    [MOVE_UNKNOWN_JOIN, `${at(here)} can't confirm where that bot went.`],
   ]);
   return (said: string): string => {
     const name = alreadyThere(said);

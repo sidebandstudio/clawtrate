@@ -1155,6 +1155,18 @@ describe("text cut short", () => {
     expect(found(`${"a".repeat(43)} Try _pear_ today.`, "Try pear today")).toBeDefined();
   });
 
+  it("#8909: Search finds words by either kind of apostrophe, quote and hyphen", () => {
+    const message = "Don’t forget Ada’s “blue” **check\u2011up**, 2024–2025.";
+    for (const term of ["don't forget ada's", "DON’T", '"blue" check-up', "2024-2025"])
+      expect(found(message, term), term).toMatchObject({
+        excerpt: "Don’t forget Ada’s “blue” check\u2011up, 2024–2025.",
+      });
+    expect(found("Don't forget the check-up", "don’t forget the check\u2011up")?.excerpt).toBe(
+      "Don't forget the check-up",
+    );
+    expect(found("Dont forget", "don’t")).toBeUndefined();
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");

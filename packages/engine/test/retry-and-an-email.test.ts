@@ -48,7 +48,7 @@ const DECLINED = {
   error: false,
 };
 const UNKNOWN = {
-  text: `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+  text: `Gmail did not confirm whether the email from ${DESK} was sent. It may have gone. Don't send it again.`,
   error: true,
 };
 const CARD_CLOSED = "That question is no longer open.";
@@ -622,7 +622,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: "No Google account lets you send Gmail. Only the owner can set it to ask first, in Settings › Connections.",
+      text: "No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.",
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);
@@ -640,7 +640,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: "No Google account lets you send Gmail. Only the owner can set it to ask first, in Settings › Connections.",
+      text: "No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.",
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);

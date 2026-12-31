@@ -44,7 +44,7 @@ export function prepareHome(home: string): EngineHome {
 
 /**
  * Whether there is a record at `recordPath`, given the permissions that open it if so. Throws when
- * that can't be told now, and for a link.
+ * that can't be told now, which is never "none", and for a link.
  */
 export function readyRecord(recordPath: string): boolean {
   const found = statOf(recordPath);

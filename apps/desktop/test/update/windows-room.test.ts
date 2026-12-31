@@ -1,4 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  ftruncateSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +22,7 @@ import {
 } from "../../src/main/update/windows-room.ts";
 
 vi.mock("../../src/main/update-tree-fs.ts", { spy: true });
+vi.mock("node:fs/promises", { spy: true });
 
 const MB = 1024 * 1024;
 let dir: string;
@@ -80,11 +92,15 @@ afterEach(() => {
 const OLD = 12 * MB;
 /** Kept for the installer's own files. */
 const BESIDE = 10 * MB;
-/** What each file takes on the drive, as a share of its size, whatever this computer's disk does. */
-function sized(share: number) {
+/**
+ * What each file of the old app takes on the drive, as a share of its size, whatever this computer's
+ * disk does, and whether Windows compresses the temporary folder.
+ */
+function sized(share: number, compressed = false, whole = OLD) {
   const { lstat } = tree;
   vi.mocked(tree.lstat).mockImplementation((async (path: string) => {
-    const size = path.endsWith("app.asar") ? 4 * MB : 8 * MB;
+    if (path.startsWith(temporary)) return { size: 65_536, blocks: compressed ? 0 : 128 };
+    const size = path.endsWith("app.asar") ? whole / 3 : (whole * 2) / 3;
     return { size, blocks: (size * share) / 512 };
   }) as unknown as typeof lstat);
 }
@@ -137,21 +153,129 @@ it("#8655: with two drives, each is held to what the update takes there", async 
   expect(await look(drives(more, unpacked))).toBeNull();
   expect((await look(drives(more, unpacked - 1)))!.bytes).toBe(1);
   expect((await look(drives(more - 5, unpacked)))!.bytes).toBe(5);
+  // Plenty on the other drive doesn't make up for it.
+  expect((await look(drives(unpacked, unpacked - 1)))!.bytes).toBe(1);
 });
 
-it("#8655: with room to spare the old app isn't measured", async () => {
-  expect(await look(drives(ARCHIVE + APP + BESIDE))).toBeNull();
+it("#8655: with room to spare for any drive, nothing is measured or written", async () => {
+  const plenty = 2 * (ARCHIVE + APP + 2 * BESIDE);
+  expect(await look(drives(plenty))).toBeNull();
   expect(tree.readdir).not.toHaveBeenCalled();
+  expect(writeFile).not.toHaveBeenCalled();
+  expect(await look(drives(plenty, plenty - 1))).toBeNull();
+  expect(tree.readdir).toHaveBeenCalled();
 });
 
-it("#8655: an update goes on when the free space or the old app can't be read, or Windows compresses it", async () => {
+it("#8655: an update goes on when the free space or the old app can't be read", async () => {
   expect(await look(drives(0))).not.toBeNull();
   expect(await look(() => Promise.reject(new Error("no drive")))).toBeNull();
-  sized(0.6);
-  expect(await look(drives(0))).toBeNull();
-  sized(1);
   vi.mocked(tree.readdir).mockRejectedValueOnce(new Error("no folder"));
   expect(await look(drives(0))).toBeNull();
+});
+
+describe("a folder that Windows compresses", () => {
+  /** An installer of the real one's sizes, as the try on Windows had: 108 MB that unpack to 372 MB. */
+  function real() {
+    const count = 2976;
+    const packed = Math.floor((108 * MB - 77) / count) - 6;
+    const length = (6 + packed) * count + 1;
+    const [start, end] = [archive(Buffer.alloc(0)).subarray(0, 32), Buffer.alloc(44)];
+    start.writeBigUInt64LE(BigInt(length + 20), 12);
+    end.set([0x17, 0x06, 0xe0, ...[0, 8, 16].map((bits) => (length >> bits) & 0xff), 1, 9, 20], 20);
+    end[22] = 0xe0 | (length >> 24);
+    const before = Buffer.alloc(4);
+    before.writeUInt32LE(32 + length + end.length);
+    const file = openSync(installer, "w");
+    try {
+      writeSync(file, Buffer.concat([Buffer.alloc(500), before, start]), 0, 536, 0);
+      const head = chunk(MB / 8, packed, true).subarray(0, 6);
+      for (let i = 0; i < count; i++) writeSync(file, head, 0, 6, 536 + i * (6 + packed));
+      ftruncateSync(file, 536 + length);
+      writeSync(file, end, 0, end.length, 536 + length);
+    } finally {
+      closeSync(file);
+    }
+  }
+
+  // In MB, on Windows: with `no` free the installer left no whole app, with `yes` it did.
+  it.each([
+    { name: "every folder", takes: 238.2, no: 722.5, yes: 745.8 },
+    { name: "every folder but the app's", takes: 372, no: 583.8, yes: 607.1 },
+    { name: "the temporary folder, on its own drive", takes: 0, no: 955, yes: 978.3 },
+  ])("#8655: asks for the room it took on Windows: $name", async ({ takes, no, yes }) => {
+    real();
+    sized((takes || 372) / 372, true, 372 * MB);
+    const free = (mb: number) => (takes ? drives(mb * MB) : drives(9e12, mb * MB));
+    const short = await look(free(no));
+    const shown = Number(/about (\d+) MB/.exec(noRoomWords(short!).detail)![1]);
+    expect(no + shown).toBeGreaterThanOrEqual(yes);
+    // Not much more than it took, and enough the second time.
+    expect(no + shown).toBeLessThan(yes + 75);
+    expect(await look(free(no + shown))).toBeNull();
+  });
+
+  it("#8655: an ordinary drive is still let through at the least that fitted on Windows", async () => {
+    real();
+    sized(1, false, 372 * MB);
+    expect(await look(drives(118.8 * MB))).toBeNull();
+    expect(await look(drives(117 * MB))).not.toBeNull();
+  });
+
+  it("#8655: is known by the temporary folder alone, by the old app alone, or by neither", async () => {
+    const twice = 2 * (ARCHIVE + APP + 2 * BESIDE);
+    sized(1, true);
+    expect((await look(drives(0)))!.bytes).toBe(twice - OLD);
+    sized(0.5);
+    expect((await look(drives(0)))!.bytes).toBe(twice - OLD / 2);
+    sized(1);
+    expect((await look(drives(0)))!.bytes).toBe(ARCHIVE + 2 * APP + BESIDE - OLD);
+  });
+
+  it("#8655: with two drives, each asks for more only when it is the compressed one", async () => {
+    const [unpacked, installed] = [ARCHIVE + APP, APP];
+    sized(0.5);
+    expect((await look(drives(9e12, 0)))!.bytes).toBe(unpacked + BESIDE);
+    expect((await look(drives(0, 9e12)))!.bytes).toBe(2 * (installed + 2 * BESIDE) - OLD / 2);
+    sized(1, true);
+    expect((await look(drives(9e12, 0)))!.bytes).toBe(2 * (unpacked + 2 * BESIDE));
+    expect((await look(drives(0, 9e12)))!.bytes).toBe(installed + BESIDE - OLD);
+  });
+
+  it("#8655: is tried with one small file, which never stays", async () => {
+    await look(drives(0));
+    const [file, bytes, options] = vi.mocked(writeFile).mock.calls[0]!;
+    expect(String(file).startsWith(join(temporary, "clawtrate-room-"))).toBe(true);
+    expect((bytes as Buffer).length).toBe(65_536);
+    // Windows compresses a file as it lands on the drive.
+    expect(options).toEqual({ flag: "wx", flush: true });
+    expect(readdirSync(temporary)).toEqual([]);
+    vi.mocked(tree.lstat).mockRejectedValue(new Error("no answer"));
+    await look(drives(0));
+    expect(readdirSync(temporary)).toEqual([]);
+  });
+
+  it("#8655: no answer stops nobody on an ordinary drive, and is taken for a yes beside a compressed old app", async () => {
+    const unanswered = () => vi.mocked(writeFile).mockRejectedValueOnce(new Error("no answer"));
+    unanswered();
+    expect((await look(drives(0)))!.bytes).toBe(ARCHIVE + 2 * APP + BESIDE - OLD);
+    unanswered();
+    expect(await look(drives(ARCHIVE + APP + BESIDE - OLD))).toBeNull();
+    // On another drive the old app says nothing sure about the temporary folder.
+    sized(0.5);
+    unanswered();
+    const twice = 2 * (ARCHIVE + APP + 2 * BESIDE);
+    expect((await look(drives(9e12, 0)))!.bytes).toBe(twice);
+    expect((await look(drives(9e12, 0)))!.bytes).toBe(ARCHIVE + APP + BESIDE);
+  });
+
+  it("#8655: an old app that can't be read counts as giving nothing back", async () => {
+    sized(1, true);
+    vi.mocked(tree.readdir).mockRejectedValueOnce(new Error("no folder"));
+    expect((await look(drives(0)))!.bytes).toBe(2 * (ARCHIVE + APP + 2 * BESIDE));
+    // Its own drive isn't judged then.
+    vi.mocked(tree.readdir).mockRejectedValueOnce(new Error("no folder"));
+    expect(await look(drives(0, 9e12))).toBeNull();
+  });
 });
 
 it("#8655: this computer's drives can be read", async () => {
@@ -181,6 +305,20 @@ describe("the drive that is named", () => {
   it("#8655: is the one a linked folder leads to", async () => {
     const roots = { "C:\\": 1, "D:\\": 2 };
     expect(await named(async () => "D:\\Temp", roots)).toEqual({ drive: "D:", bytes });
+  });
+
+  it("#8655: follows the links of this computer's own folders, for either full drive", async () => {
+    vi.mocked(realpath).mockImplementation(async (path) =>
+      path === temporary ? "D:\\Temp" : "E:\\Clawtrate",
+    );
+    const ids: Record<string, number> = { [app]: 5, "E:\\": 5, [temporary]: 4, "D:\\": 4 };
+    const full = (id: number) =>
+      updateShortfall(installer, app, temporary, async (folder) => ({
+        id: ids[folder],
+        free: ids[folder] === id ? 0 : Number.MAX_SAFE_INTEGER,
+      }));
+    expect((await full(4))!.drive).toBe("D:");
+    expect((await full(5))!.drive).toBe("E:");
   });
 
   it.each([

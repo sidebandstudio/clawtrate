@@ -52,7 +52,15 @@ export function leaveSkills(skipped: Skipped[], where: string, found: Found): bo
 }
 
 /** The person's skills in `places`, in order; a later skill with a name already taken is skipped. */
-export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSkill[] {
+export function readSkills(
+  places: SkillPlace[],
+  skipped: Skipped[],
+  project?: {
+    limit: number;
+    allowed: (path: string) => boolean;
+    read: (path: string, folders: readonly SeenFolder[]) => string | undefined;
+  },
+): OpenClawSkill[] {
   const skills: OpenClawSkill[] = [];
   // Skills that changed as they were read: one of a later place doesn't come over instead.
   const changed = new Set<string>();
@@ -62,6 +70,10 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
     const folder = findInside(root.path, rel);
     if (!isDir(folder)) {
       lost = leaveSkills(skipped, join(root.path, rel), folder) || lost;
+      continue;
+    }
+    if (project && !project.allowed(folder.path)) {
+      skipped.push({ what: "skills", where: folder.path, why: WHY.neverRead });
       continue;
     }
     // Each folder on the way to the skills, the place's own root first.
@@ -75,7 +87,9 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
       lost = true;
       continue;
     }
-    for (const entry of found) {
+    if (project && found.length > project.limit)
+      skipped.push({ what: "skills", where: folder.path, why: WHY.tooMany });
+    for (const entry of project ? found.slice(0, project.limit) : found) {
       const dir = join(folder.path, entry.name);
       if (!entry.isDirectory()) {
         skipped.push(
@@ -85,12 +99,20 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
         );
         continue;
       }
+      if (project && !project.allowed(dir)) {
+        skipped.push({ what: "skill", where: dir, why: WHY.neverRead });
+        continue;
+      }
       const own = andFolder(folders, dir);
-      const main = findInside(dir, "SKILL.md");
-      const body = own && readText(dir, "SKILL.md", MAX_SKILL_BYTES, own);
-      const wasThere = isFile(main)
-        ? main.stat.size <= MAX_SKILL_BYTES
-        : "why" in main && main.why === WHY.unreadable;
+      const main = project ? undefined : findInside(dir, "SKILL.md");
+      const body =
+        own && (project ? project.read(dir, own) : readText(dir, "SKILL.md", MAX_SKILL_BYTES, own));
+      if (project && own && body === undefined) continue;
+      const wasThere =
+        main !== undefined &&
+        (isFile(main)
+          ? main.stat.size <= MAX_SKILL_BYTES
+          : "why" in main && main.why === WHY.unreadable);
       if (own === undefined || !unchanged(own) || (body === undefined && wasThere)) {
         skipped.push(changedSkill("skill", dir));
         changed.add(entry.name);

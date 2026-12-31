@@ -206,6 +206,11 @@ function mount(
       ).findAll((node) => typeof node.props.command === "string");
       return code === undefined ? null : String(code.props.command);
     },
+    pasteField() {
+      return tree!.root
+        .findAllByType("input")
+        .find((each) => each.props["aria-label"] === W.pasteCode)?.props;
+    },
     async reconnect() {
       hello += 1;
       await act(() => tree!.update(view()));
@@ -299,6 +304,44 @@ it("#8412: Welcome reopens a local sign-in at its waiting step with Cancel", asy
   expect(page.has(W.signIn)).toBe(false);
   await page.press(W.cancel);
   expect(page.calls).toEqual(["stopAgentSignIn"]);
+});
+
+it("#8025: cancelling a named plan’s device code or paste step lets you sign in again in place", async () => {
+  for (const agent of ["codex", "claude"] as const) {
+    const page = mount(true, row({ agent }), false, {
+      ...ACCOUNTS[1]!,
+      id: agent + ":w",
+      provider: agent,
+      ownSignIn: "not-signed-in",
+    });
+    pages.push(page);
+    await page.open();
+    const begin = agent === "codex" ? W.signIn : W.openSignInPage;
+    await page.press(begin);
+    await page.answer(0, agent === "codex" ? started(true, "one") : pasted("one"));
+    if (agent === "claude") {
+      await act(() =>
+        (page.pasteField()!.onChange as (event: unknown) => void)({
+          target: { value: "old-code" },
+        }),
+      );
+      expect(page.pasteField()?.value).toBe("old-code");
+    } else expect(page.codeShown()).toBe("SYNTHETIC-CODE");
+    page.holdStops();
+    await page.press(W.cancel);
+    expect(page.codeShown()).toBeNull();
+    expect(page.pasteField()).toBeUndefined();
+    expect(page.disabled(begin)).toBe(true);
+    await page.releaseStop(0);
+    await page.reconnect();
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn"]);
+    expect(page.disabled(begin)).toBe(false);
+    await page.press(begin);
+    await page.answer(1, agent === "codex" ? started(true, "two", "NEW-CODE") : pasted("two"));
+    if (agent === "claude") expect(page.pasteField()?.value).toBe("");
+    else expect(page.codeShown()).toBe("NEW-CODE");
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "signInAgent"]);
+  }
 });
 
 it("#5929: Cancel stays cancelled when a look remounts the step, until the next press", async () => {

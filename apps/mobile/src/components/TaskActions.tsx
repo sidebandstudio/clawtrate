@@ -119,7 +119,7 @@ import { ChevronIcon, SettleIcon } from "./icons.tsx";
 import { TaskTitleRow } from "./PriorityRow.tsx";
 import { StateMark } from "./StateMark.tsx";
 import { SwipeRow, type SwipeAction } from "./SwipeRow.tsx";
-import { Button, Name, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, Name, SHEET_TURNS, Txt, foldState } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -1618,7 +1618,7 @@ function ArchivedGroup({
           counted ? `${SETTLED_WORDS.group}, ${SETTLED_WORDS.count(count)}` : SETTLED_WORDS.group
         }
         accessibilityHint={W.archivedOpen(redact(bot.name))}
-        accessibilityState={{ expanded: open }}
+        {...foldState(open)}
         onPress={() => setOpen((was) => !was)}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,

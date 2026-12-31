@@ -5,10 +5,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { fromHome, leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
+import { agentCommands, fromHome, leftToAsk, ownSettingsOnly } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import { isFull } from "../record-copy.ts";
 import type { Caller } from "../devices/devices.ts";
+import type { From } from "../turns/speaker.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
 import { memoryPart } from "../turns/made-on.ts";
@@ -22,6 +23,8 @@ import {
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
   BOT_REPLACED,
+  FILE_GONE,
+  FILE_UNREADABLE,
   SETTING_UNDO_UNFINISHED,
   type BotCommand,
   type BotCommands,
@@ -59,6 +62,7 @@ import {
   ownSkillFiles,
   skillMade,
   ownSkills,
+  ownSkillsSince,
   purgeRemovedBot,
   readBot,
   readBotFile,
@@ -79,7 +83,7 @@ import {
 } from "./index.ts";
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
-import { afterFolderRequests } from "./hold-windows.ts";
+import { afterFolderRequests, onceHelperAnswers } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
 import { KEPT_ALWAYS_FILE, isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
@@ -316,6 +320,12 @@ export function botEffectHandlers(
           throw new BotError("not-found", asMessage(BOT_REPLACED));
       };
       if (before === undefined) checkSource();
+      // Read in the same step as the source's skills are, so each row is of the files copied.
+      const library = record.libraryRows();
+      const owns = library.owns(copyOf);
+      const shared = library
+        .copyIds(copyOf)
+        .map((skillId) => ({ ...library.copy(skillId, copyOf), own: owns[skillId] }));
       // A copy gets the files the person gave the source, as the record has them, that the source
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
@@ -346,6 +356,7 @@ export function botEffectHandlers(
               return whole(made);
             })
           : await whole(before);
+      library.duplicated(bot.id, shared, payload.from as From | undefined, bot.createdAt);
       const given = references.map((file) => ({ ...file, addedAt: bot.createdAt }));
       return { bot, filesFrom: copyOf, ...(given.length > 0 && { references: given }) };
     }),
@@ -617,12 +628,12 @@ export function recheckFolder(
       if (current?.failure !== "missing" || current.createdAt !== row.createdAt) return;
       if (folderIdentity(botsRoot, current, botId, seen) !== "own") return;
       if (result === "unchecked") return "unchecked" as const;
-      folderChanged(record, botId, "own");
+      folderChanged(record, botId, "own", true);
     });
   }
   const identity = folderIdentity(botsRoot, row, botId, seen);
   if (identity === (row.failure === "missing" ? "own" : "missing"))
-    folderChanged(record, botId, identity);
+    folderChanged(record, botId, identity, true);
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
@@ -1066,14 +1077,33 @@ export function botReaders(options: {
   const { record, botsRoot } = options;
   /** The looks for unused skills under way, by bot. */
   const looks = new Map<string, Promise<readonly string[]>>();
+  /** Only Claude Code takes a skill by "/", and a bot on another computer has its folder there. */
+  const unlistedSkills = (botId: string, at: number | null) => {
+    const bot = record.view((state) => state.bot(botId));
+    if (bot?.status !== "ready" || bot.agent !== "claude" || bot.worksOn !== null) return [];
+    const library = record.libraryRows();
+    // Off, a shared skill's copy stays in the folder until the bot's next run removes it.
+    const leaving = library
+      .copyIds(botId)
+      .map((skillId) => library.copy(skillId, botId))
+      .flatMap(({ on, has }) => (on || has === null ? [] : [has.name]));
+    try {
+      return ownSkillsSince(botsRoot, botId, at).filter(({ name }) => !leaving.includes(name));
+    } catch {
+      return [];
+    }
+  };
   /**
    * The list the record keeps, each entry with where it lives, worked out from the bot's folder
    * as it is now: `bot` for a skill of the folder's own `skills/`, `agent` for anything else.
    */
-  const commands = (payload: Payload) => {
+  const commands = (payload: Payload, unlisted = false) => {
     const kept = record.readers()["bot.commands"]?.(payload) ?? { refused: BAD_READ };
     if (!("value" in kept)) return kept;
-    const { commands: listed, at } = kept.value as { commands: BotCommand[]; at: number | null };
+    const { commands: reported, at } = kept.value as { commands: BotCommand[]; at: number | null };
+    const listed = unlisted
+      ? agentCommands([...reported, ...unlistedSkills(String(payload.botId), at)])
+      : reported;
     const skills = listed.map((entry) => (entry.kind === "skill" ? entry.name : ""));
     const own = ownSkills(botsRoot, String(payload.botId), skills);
     const sourced = listed.map((entry, index): BotCommand => ({
@@ -1166,7 +1196,7 @@ export function botReaders(options: {
         )
           return { refused: BOT_REPLACED };
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own, seen);
-        if (row.failure === "missing") folderChanged(record, botId, "own");
+        if (row.failure === "missing") folderChanged(record, botId, "own", true);
         return { value };
       } catch (error) {
         if (error instanceof BotError && error.code === "not-found") {
@@ -1288,7 +1318,8 @@ export function botReaders(options: {
       };
       return { value };
     },
-    "bot.commands": commands,
+    // With the skills it got since its agent last listed any: the menu has them at once.
+    "bot.commands": (payload: Payload) => commands(payload, true),
     // Only a skill of the bot's own folder: the engine reads nothing inside the agent's home.
     "bot.skill": aboutReadyBot(record, (botId, payload) => {
       const name = payloadText(payload, "name");
@@ -1906,10 +1937,84 @@ const valueOf = <T>(
 ): T | { refused: string } =>
   answer === undefined ? { refused: BAD_READ } : "refused" in answer ? answer : (answer.value as T);
 
+const NOT_CHANGED = "That file is not one the task changed.";
+
+/**
+ * What is at the path of each row of a task's changes; undefined for one that can't be told to be
+ * the file reported. A row whose file is found to be that one is settled.
+ */
+function factsAt(
+  record: EngineRecord,
+  botsRoot: string,
+  botId: string,
+  rows: readonly Payload[],
+): (PathFacts | undefined)[] {
+  const paths = rows.map((row) => String(row.path));
+  const facts: PathFacts[] = isReady(record, botId)
+    ? botPathFacts(botsRoot, botId, paths)
+    : paths.map(() => ({ size: null, linked: false }));
+  const found: number[] = [];
+  const told = rows.map(({ id, unchecked }, at) => {
+    const fact = facts[at] as PathFacts;
+    if (unchecked === null || fact.unsure) return fact;
+    // Nothing there can't be taken for the file reported, so it is gone. Another may still come.
+    if (!fact.linked && fact.id === undefined) return fact;
+    if (fact.id !== unchecked) return undefined;
+    found.push(Number(id));
+    return fact;
+  });
+  try {
+    if (found.length > 0) record.changesChecked(found);
+  } catch {
+    // As on a full disk: settled at a later look.
+  }
+  return told;
+}
+
+/** How many files `checkReportedFiles` checks before other work of the engine goes on. */
+const CHECKED_AT_ONCE = 20;
+
+/**
+ * As a run ends, checks its task's files whose check had no answer, by the rule of `task.files`, so
+ * one saved anew later stays the bot's. Each run's end looks once: what gets no answer then waits
+ * for the next, or for a list or a read.
+ */
+export function checkReportedFiles(record: EngineRecord, botsRoot: string): void {
+  const ended = new Set<string>();
+  let looking = false;
+  const look = async (taskId: string): Promise<void> => {
+    let before = Number.MAX_SAFE_INTEGER;
+    let rows: Payload[];
+    while ((rows = record.uncheckedChanges(taskId, before, CHECKED_AT_ONCE)).length > 0) {
+      const { id, bot_id } = rows.at(-1)!;
+      const answered = await onceHelperAnswers(
+        () => !factsAt(record, botsRoot, String(bot_id), rows).some((fact) => fact?.unchecked),
+      );
+      if (!answered) return;
+      before = Number(id);
+    }
+  };
+  record.subscribe(async ({ kind, taskId }) => {
+    if (kind !== "turn.ended" || taskId === null) return;
+    ended.add(taskId);
+    if (looking) return;
+    looking = true;
+    for (const each of ended) {
+      ended.delete(each);
+      // The record may have closed meanwhile: then a later look finds the same rows.
+      await look(each).catch(() => {});
+    }
+    looking = false;
+  });
+}
+
 /**
  * `task.files`: a page of what the task's agent made, changed or removed, newest change first,
  * each with whether a plain file is at its path in its ready bot's folder now and its size.
  * `task.files.file`: a piece of one of them inside the bot's folder, read as `bot.workspace.file`.
+ * One whose report's check had no answer is neither listed nor read until a check finds the very
+ * file the report saw at its path; from then on it is as any other, whatever takes its place. With
+ * nothing at its path it is listed as gone, and one put there later is still another.
  */
 export function taskFileReaders(options: {
   record: EngineRecord;
@@ -1936,19 +2041,17 @@ export function taskFileReaders(options: {
       );
       if ("refused" in page) return page;
       // Each row inside is walked as a file read walks it: one reached through a link is outside.
-      const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
-      const facts: PathFacts[] = isReady(record, page.botId)
-        ? botPathFacts(botsRoot, page.botId, inside)
-        : inside.map(() => ({ size: null, linked: false }));
+      const inside = page.rows.filter((row) => row.outside === 0);
+      const facts = factsAt(record, botsRoot, page.botId, inside);
       // Keep the original cursor even on a page with no checked files. The app says a
       // missing file isn't there, so never turn a failed check into a missing file or give its name
       // to the caller.
       let unchecked = 0;
-      const factsOf = new Map(inside.map((path, index) => [path, facts[index]]));
+      const factsOf = new Map(inside.map((row, index) => [row, facts[index]]));
       const files: TaskChangedFile[] = [];
       for (const row of page.rows) {
-        const fact = row.outside === 1 ? undefined : factsOf.get(String(row.path));
-        if (fact?.unsure) {
+        const fact = factsOf.get(row);
+        if (fact ? fact.unsure : row.outside === 0) {
           unchecked++;
           continue;
         }
@@ -1979,12 +2082,19 @@ export function taskFileReaders(options: {
     "task.files.file": fileReader((payload, caller) => {
       const { taskId, path } = payload;
       if (typeof taskId !== "string" || typeof path !== "string") return { refused: BAD_READ };
-      const found = valueOf<{ botId: string; listed: boolean }>(
+      const found = valueOf<{ botId: string; row: Payload | null }>(
         record.readers()["task.change"]?.({ taskId, path }),
       );
       if ("refused" in found) return found;
-      if (!found.listed) return { refused: "That file is not one the task changed." };
-      return folderFile(record, botsRoot, found.botId, payload, caller);
+      const { botId, row } = found;
+      if (row === null) return { refused: NOT_CHANGED };
+      if (row.unchecked !== null && isReady(record, botId)) {
+        const [fact] = factsAt(record, botsRoot, botId, [row]);
+        if (fact === undefined) return { refused: NOT_CHANGED };
+        if (fact.unsure) return { refused: FILE_UNREADABLE };
+        if (fact.id === undefined) return { refused: FILE_GONE };
+      }
+      return folderFile(record, botsRoot, botId, payload, caller);
     }),
   };
 }

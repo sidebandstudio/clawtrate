@@ -1037,6 +1037,23 @@ it("#3617: in a chat a Manager began, the steps and cards of a program that titl
   }
 });
 
+it("#6256: several options chosen leave a chat its owner's, as one does, and typed words don't", async () => {
+  const s = await setup();
+  const options = ["North", "South", "East"].map((label, at) => ({ id: `${at + 1}`, label }));
+  const after = (answer: Frame) => {
+    const { taskId, turnId } = chatBy(s, ["me"]);
+    const card = { turnId, requestId: "beds", kind: "question", status: "open" };
+    s.ok("turn.request", { ...card, prompt: "Which beds?", options, several: true });
+    s.ok("request.answer", { turnId, requestId: "beds", answer }, FROM.kit);
+    s.ok("turn.end", { turnId, status: "finished" });
+    s.ok("message.send", { taskId, text: "And now?" }, FROM.me);
+    return mayUse(s, s.record.snapshot(taskId).turns.at(-1)!.id);
+  };
+  expect(after({ optionId: "1" })).toBe(true);
+  expect(after({ optionIds: ["1", "3"] })).toBe(true);
+  expect(after({ text: "North, East" })).toBe(false);
+});
+
 it.each([
   ["is a Manager's", undefined],
   ["is of someone who was removed since", undefined],
@@ -1339,12 +1356,13 @@ it("#8612: that a run went without its bot's accounts is said to the owner, and 
     const told = async (who: Who) => {
       const peer = await s.enter(who);
       await chatOf(peer, s.taskId);
+      const before = peer.texts.length;
       const { events } = s.ok("turn.notice", { taskId: s.taskId, accountsOff: true });
       // What is kept says nothing of accounts, as an older engine sends it to anyone.
       expect(JSON.stringify(events)).not.toMatch(/account/i);
       await caughtUp(peer);
       // As it happened, and as the chat is sent anew.
-      const live = peer.texts.join("\n").includes("connected accounts");
+      const live = peer.texts.slice(before).join("\n").includes("connected accounts");
       const { messages } = await chatOf(peer, s.taskId);
       const lines = messages.filter(({ text }) => String(text).includes("connected accounts"));
       expect(lines.every(({ line }) => line === null)).toBe(true);

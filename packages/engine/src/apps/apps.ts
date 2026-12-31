@@ -531,6 +531,8 @@ export function writeRecords(
       if (!Object.keys(set).every((each) => Object.hasOwn(was, each)))
         return { refused: APP_UPDATE_BAD };
       if (before === null || collection === undefined) return conflict(APP_ENTRY_REMOVED);
+      if (op.collection !== undefined && op.collection !== before.collection)
+        return { refused: "That entry belongs to another list." };
       const fits = fitting(collection, set, "update");
       if ("refused" in fits) return fits;
       const { values } = fits;
@@ -551,12 +553,25 @@ export function writeRecords(
       });
     } else if (op.op === "remove") {
       if (before === null) return conflict(APP_ENTRY_REMOVED);
-      if (op.revision !== before.revision) return conflict(APP_ENTRY_CHANGED);
+      if (
+        op.revision !== before.revision ||
+        (op.collection !== undefined && op.collection !== before.collection)
+      )
+        return conflict(APP_ENTRY_CHANGED);
       count -= 1;
       put("remove", null);
     } else return { refused: APP_WRITE_BAD };
   }
-  return written(app, by, writes, count, from);
+  const decision = written(app, by, writes, count, from);
+  // A successful no-op has no revision to pass on to a queued Delete.
+  if (
+    from === undefined &&
+    ops.length === 1 &&
+    writes[0]?.op === "update" &&
+    !("refused" in decision)
+  )
+    decision.made = [String(writes[0].after!.revision)];
+  return decision;
 }
 
 /** The app's new version by `payload`, on `before`'s shape, or why it is refused. */
