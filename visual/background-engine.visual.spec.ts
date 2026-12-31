@@ -282,6 +282,20 @@ const STATES: {
     buttons: ["Go back to 1.4.0", "Open without them"],
   },
   {
+    name: "held-copy-gone",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Restart this Mac, then press Try again.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "held-blocked",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "A file the update needs is in use by another program, or can't be changed. Your data is safe. Restart this Mac, then press Try again.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
     name: "going-back",
     foot: "Going back…",
     title: "Your bots on this Mac couldn't finish updating",

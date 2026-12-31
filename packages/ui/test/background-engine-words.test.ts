@@ -286,6 +286,13 @@ describe("what shows of this Mac's background engine", () => {
     expect(row(held)).toEqual({ line: restart, main: look });
   });
 
+  it("#5672: a held engine says a file is in the way, and that the data is safe, with no way back", () => {
+    expect(at({ state: "held", version: "1.5.0", why: "blocked", app: "on" })).toMatchObject({
+      line: "A file the update needs is in use by another program, or can't be changed. Your data is safe. Restart this Mac, then press Try again.",
+      main: { send: "look", label: "Try again" },
+    });
+  });
+
   it("#4124: going back says that it runs, and why it didn't go through, with no command", () => {
     const held = {
       state: "held",

@@ -30,6 +30,7 @@ import { manualClock, SECRET } from "./socket.ts";
 
 const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
 const BEFORE = SCHEMA_VERSION - 1;
+const UNREAD = (home: string) => `Clawtrate couldn't read or write a file in ${home}.`;
 
 type Call =
   | { kind: "flush"; path: string; writable: boolean; ok: boolean }
@@ -211,7 +212,12 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     );
     const first = openForStart(home, { version: "2.0.0", now: 1 });
     try {
-      expect(first).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+      expect(first).toMatchObject({
+        mode: "held",
+        why: "no-copy",
+        detail: UNREAD(home),
+        schema: BEFORE,
+      });
     } finally {
       first.db.close();
       first.lock.release();
@@ -237,7 +243,12 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     for (const now of [1, 2]) {
       const held = openForStart(home, { version: "2.0.0", now });
       try {
-        expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+        expect(held).toMatchObject({
+          mode: "held",
+          why: "no-copy",
+          detail: UNREAD(home),
+          schema: BEFORE,
+        });
       } finally {
         held.db.close();
         held.lock.release();
@@ -267,7 +278,10 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     const left = readAttempt(home);
     let failing = true;
     recordCalls((name) => (failing && name.startsWith(`${ATTEMPT_FILE}.`) ? "EIO" : undefined));
-    expect(() => openForStart(home, { version: "2.0.0", now: 2 })).toThrow("EIO");
+    const held = openForStart(home, { version: "2.0.0", now: 2 });
+    held.db.close();
+    held.lock.release();
+    expect(held).toMatchObject({ mode: "held", why: "blocked", detail: UNREAD(home) });
     // As it was: migrated and not committed, its note and its copy kept.
     expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: BEFORE });
     expect(readAttempt(home)).toEqual(left);
@@ -278,7 +292,7 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
   });
 
-  it("#312: whose record is open to apps already, and whose old note can't be removed, lets go of the record, and the next start in this process opens", () => {
+  it("#312: whose record is open to apps already, and whose old note can't be removed, opens all the same, and the next start in this process removes it", () => {
     const { home, record } = oldHome();
     const first = openForStart(home, { version: "2.0.0", now: 1 });
     // Committed, and ended before it cleared its note.
@@ -297,7 +311,11 @@ describe("a start that migrates its record, as the app's engine starts", () => {
       rmSync(path, options);
     };
     syncBuiltinESMExports();
-    expect(() => openForStart(home, { version: "2.0.0", now: 2 })).toThrow("EBUSY");
+    const open = openForStart(home, { version: "2.0.0", now: 2 });
+    open.db.close();
+    open.lock.release();
+    expect(open.mode).toBe("open");
+    expect(readAttempt(home)).toBeDefined();
     fs.rmSync = rmSync;
     syncBuiltinESMExports();
     const next = openForStart(home, { version: "2.0.0", now: 3 });
@@ -323,7 +341,12 @@ describe("a start that migrates its record, as the app's engine starts", () => {
       const held = openForStart(home, { version: "2.0.0", now });
       held.db.close();
       held.lock.release();
-      expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+      expect(held).toMatchObject({
+        mode: "held",
+        why: "blocked",
+        detail: UNREAD(home),
+        schema: BEFORE,
+      });
       expect(readRecord(record)).toEqual({ schema: BEFORE, mark: BEFORE });
       expect(readAttempt(home)).toEqual(left);
     }

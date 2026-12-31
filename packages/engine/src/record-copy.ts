@@ -35,6 +35,7 @@ import { ASKS_NOT_YET, TWO_CONNECTED } from "./devices/rows.ts";
 import { clearEarlierAnswers, isUnfinished, planned, removalSeam } from "./earlier-answers.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
+import { fileBlocked } from "./update-words.ts";
 
 /** The record in a home. */
 export const RECORD = "record.sqlite";
@@ -113,6 +114,19 @@ function ofForm(name: string, kind: Kind): boolean {
   if (kind === "link") return LINK_NAME.test(name);
   const said = (kind === "copy" ? COPY_NAME : ASIDE_NAME).exec(name)?.[1];
   return said !== undefined && timeOf(said) !== undefined;
+}
+
+/**
+ * Reads the file `name` in `home`, or throws what keeps it from being read: one that is there and
+ * can't be read is no file that is gone.
+ */
+export function checkReadable(home: string, name: string): void {
+  try {
+    readFileSync(join(home, name));
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "ENOENT" && code !== "EISDIR") throw error;
+  }
 }
 
 /** The list of files written; undefined when it is missing or can't be read whole. */
@@ -354,15 +368,18 @@ export function isCopyOf(home: string, name: string, link: string): boolean {
 /**
  * Gives the copy `name` its own name again when only that is gone, as when somebody removed it: the
  * file made is still there by its private second name `link`, untouched. Never over another file.
+ * Throws when the name can't be given now: the copy is not gone.
  */
-function nameAgain(home: string, name: string, link: string): void {
+export function nameAgain(home: string, name: string, link: string): void {
   const list = readWritten(home);
-  if (!paired(list, name, link) || !ofForm(name, "copy")) return;
+  if (!paired(list, name, link) || !ofForm(name, "copy") || exists(join(home, name))) return;
   if (!listedMade(home, link, "link", list)) return;
   try {
     linkSync(join(home, link), join(home, name));
-  } catch {
-    // A file there already, or a name that can't be given: the copy is as it was found.
+  } catch (error) {
+    // A file there already, or the private name gone meanwhile: the copy is as it was found.
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "EEXIST" && code !== "ENOENT") throw error;
   }
 }
 
@@ -421,6 +438,21 @@ export class NoSpaceError extends Error {
 /** `error` as such a start fails with it: a full disk in the person's words, any other as it is. */
 export const noSpaceOr = (error: unknown): unknown =>
   isFull(error) ? new NoSpaceError(error) : error;
+
+/** What blocks a start on a file in `home`, as a person reads it, from the error it met. */
+export function blockedBy(error: unknown, home: string): string {
+  if (isFull(error)) return "The disk is full.";
+  const { code, errcode, syscall, path, dest } = (error ?? {}) as Record<string, unknown>;
+  // Of a file renamed over another, the other is the one held.
+  const file = syscall === "rename" ? dest : path;
+  // SQLite's: busy, locked, or a file this user can't write.
+  const sql = typeof errcode === "number" ? errcode & 255 : 0;
+  return fileBlocked(
+    sql === 5 || sql === 6 ? "EBUSY" : sql === 8 || sql === 14 ? "EACCES" : code,
+    typeof file === "string" ? file : `a file in ${home}`,
+    process.platform,
+  );
+}
 
 const sizeOf = (path: string): number => {
   try {
@@ -784,7 +816,7 @@ const NOT_FOLDED = "The record's newest changes are not in its one file yet.";
  */
 function foldIn(db: DatabaseSync): void {
   const said = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
-  if (Number(said?.busy) !== 0) throw new Error(NOT_FOLDED);
+  if (Number(said?.busy) !== 0) throw Object.assign(new Error(NOT_FOLDED), { code: "EBUSY" });
 }
 
 /**

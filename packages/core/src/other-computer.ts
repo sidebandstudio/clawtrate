@@ -39,8 +39,11 @@ export type BackgroundEngine = {
   state: "open" | "starting" | "held" | "stopped" | "gone" | "too-old" | "too-new" | "no-answer";
   /** The version it said it runs, when it said one. */
   version?: string;
-  /** Held: `failing`, its update failed; `no-copy`, it couldn't copy its record first. */
-  why?: "failing" | "no-copy";
+  /**
+   * Held: `failing`, its update failed; `no-copy`, it couldn't copy its record first; `blocked`, it
+   * can't read or change a file it needs.
+   */
+  why?: "failing" | "no-copy" | "blocked";
   /** Open: whether it lets devices in. */
   sharing?: boolean;
   /**

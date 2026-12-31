@@ -65,6 +65,8 @@ export const BACKGROUND_WORDS = {
   heldWhy: {
     failing: "The new version didn't start. Your data was put back.",
     "no-copy": "Your data couldn't be backed up first, so the update wasn't installed.",
+    blocked:
+      "A file the update needs is in use by another program, or can't be changed. Your data is safe.",
   },
   heldBack: (to: string) => `You can go back to version ${to}.`,
   /** Its next start tries the update again. */

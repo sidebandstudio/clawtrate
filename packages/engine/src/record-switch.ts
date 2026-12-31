@@ -43,10 +43,13 @@ import {
 } from "./earlier-answers.ts";
 import { openHomeRecord } from "./home.ts";
 import {
+  blockedBy,
+  checkReadable,
   CopyGoneError,
   copyWith,
   isCopyOf,
   isOwnCopy,
+  nameAgain,
   RECORD,
   isFull,
   type Needed,
@@ -57,6 +60,7 @@ import {
   roomFor,
   schemaOf,
   SWITCH_FILE,
+  WRITTEN_FILE,
 } from "./record-copy.ts";
 import { HomeInUseError } from "./home.ts";
 import {
@@ -295,12 +299,19 @@ export function sentBackFrom(
   return pending?.from === version && linksAgree(root, version) ? pending.to : undefined;
 }
 
-/** A start that does not migrate, and holds the record closed: its reason is said by `status`. */
+/**
+ * Why a start holds the record closed: its starts kept `failing`; it had `no-copy` it could put
+ * back; or a note of the update, or the copy, was `blocked`, as by another program that holds it.
+ * Blocked, nothing was decided: the next start goes on from there.
+ */
+export type HeldWhy = "failing" | "no-copy" | "blocked";
+
+/** A start that holds the record closed: its reason is said by `status`. */
 export class HeldStart extends Error {
-  readonly why: "failing" | "no-copy";
+  readonly why: HeldWhy;
   /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
   readonly room: { needed: number; free: number } | undefined;
-  constructor(why: "failing" | "no-copy", detail: string, room?: { needed: number; free: number }) {
+  constructor(why: HeldWhy, detail: string, room?: { needed: number; free: number }) {
     super(detail);
     this.name = "HeldStart";
     this.why = why;
@@ -309,7 +320,40 @@ export class HeldStart extends Error {
 }
 
 /**
- * A start that holds the record as it was, for want of a copy it could put back: `error`'s code, or
+ * `error`, met on a note or a copy while a start decided, as that start ends with it: held as
+ * `blocked`, a full disk as everywhere, and one no file explains as it is.
+ */
+function blocked(error: unknown, home: string): unknown {
+  const { code } = (error ?? {}) as { code?: unknown };
+  if (isFull(error)) return new NoSpaceError(error);
+  return typeof code === "string" ? new HeldStart("blocked", blockedBy(error, home)) : error;
+}
+
+/** Does `work` on a note or a copy in `home`, or fails the start with what blocks it. */
+function unlessBlocked<T>(home: string, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    throw blocked(error, home);
+  }
+}
+
+/**
+ * Ends what is left of an update that is over, its record opened for good: one that can't be removed
+ * now has no say any more, and goes at a later start.
+ */
+export function endIfCan(...ends: (() => void)[]): void {
+  for (const end of ends) {
+    try {
+      end();
+    } catch {
+      // Tried again at the next start.
+    }
+  }
+}
+
+/**
+ * A start that holds the record as it was, for want of a copy it could put back: what `error` says, or
  * `otherwise`, and for a disk that was full, how much the copy needed and how much there was,
  * measured now.
  */
@@ -323,7 +367,11 @@ function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
       // Said without the figures.
     }
   }
-  return new HeldStart("no-copy", typeof code === "string" ? code : otherwise, room);
+  return new HeldStart(
+    "no-copy",
+    typeof code === "string" || isFull(error) ? blockedBy(error, home) : otherwise,
+    room,
+  );
 }
 
 /** The version this record was opened by is a newer one: `current` names it again, and this start ends. */
@@ -350,12 +398,13 @@ type Decided =
   | { mode: "closed"; db: DatabaseSync; attempt: Attempt }
   /**
    * Holds the record and stays closed: `status` says why. Not migrated, but where the copy it would
-   * put back is gone (`copyGone`): then as the migration left it, whole and never opened to apps.
+   * put back is gone (`copyGone`) or can't be put back now (`blocked`): then as the migration left it,
+   * whole and never opened to apps.
    */
   | {
       mode: "held";
       db: DatabaseSync;
-      why: "failing" | "no-copy";
+      why: HeldWhy;
       failures: number;
       detail: string;
       schema: number;
@@ -429,6 +478,8 @@ export function linksAgree(root: string | undefined, version: string): boolean {
  * apps, both looked at again under the record's own lock as it moves.
  */
 export function restoreOwn(home: string, attempt: Attempt, schema: number, now: number): void {
+  // A list that can't be read names no copy, which is not a copy that is gone.
+  checkReadable(home, WRITTEN_FILE);
   restoreRecord(
     home,
     attempt.copy,
@@ -536,30 +587,63 @@ function pointLink(root: string, name: string, target: string): void {
  * is put back from the copy its newer version made when that is allowed (`backFromNewer`), or
  * answered by pointing `current` at the newer version that opened it; otherwise refused as it
  * always was (`RecordTooNewError`). A full disk while it changes the record or puts it back fails the
- * start with `NoSpaceError`, the record whole.
+ * start with `NoSpaceError`, the record whole. A note or a copy something else blocks holds it as it is.
  */
 export function openForStart(home: string, options: StartOpen): Opened {
   const lock = takeHomeLock(home);
   try {
     // After taking the home, before reading the links. A stopped updater holds nothing.
     if (existsSync(join(home, RETURN_LOCK))) takeHomeLock(home, RETURN_LOCK).release();
-    return { ...openLocked(home, options, lock), lock };
+    return { ...openOrBlocked(home, options, lock), lock };
   } catch (error) {
     lock.release();
     throw error;
   }
 }
 
-/** Whether the copy `attempt` names is still the very file it made. */
-const ownCopy = (home: string, attempt: Attempt): boolean =>
-  isOwnCopy(home, attempt.copy) &&
-  attempt.copyLink !== undefined &&
-  isCopyOf(home, attempt.copy, attempt.copyLink);
+/** `openLocked`, with a start that something blocked holding the record as that start left it. */
+function openOrBlocked(home: string, options: StartOpen, lock: HomeLock): Decided {
+  try {
+    return openLocked(home, options, lock);
+  } catch (error) {
+    if (!(error instanceof HeldStart) || !existsSync(join(home, RECORD))) throw error;
+    let db: DatabaseSync;
+    try {
+      db = holdRaw(join(home, RECORD));
+    } catch {
+      // The record is what is blocked: said without it.
+      throw error;
+    }
+    return {
+      mode: "held",
+      db,
+      why: error.why,
+      failures: 0,
+      detail: error.message,
+      schema: schemaOf(db),
+    };
+  }
+}
+
+/**
+ * Whether the copy `attempt` names is still the very file it made, given its own name again when only
+ * that is gone. Throws when that can't be told now.
+ */
+function ownCopy(home: string, { copy, copyLink }: Attempt): boolean {
+  if (copyLink === undefined) return false;
+  checkReadable(home, WRITTEN_FILE);
+  nameAgain(home, copy, copyLink);
+  return isOwnCopy(home, copy) && isCopyOf(home, copy, copyLink);
+}
 
 function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
+  // A note that is there and can't be read could name this very record and its copy.
+  unlessBlocked(home, () => {
+    for (const note of [ATTEMPT_FILE, SWITCH_FILE, BACK_FILE]) checkReadable(home, note);
+  });
   // A service start launched through the previous current link can arrive just after the
   // updater lets go of the home. It must not migrate the record we just put back.
   const back = options.root === undefined ? undefined : readBack(home);
@@ -575,7 +659,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     try {
       backFromNewer(home, options, lock);
     } catch (error) {
-      throw noSpaceOr(error);
+      throw blocked(error, home);
     }
     return openLocked(home, options, lock);
   }
@@ -590,23 +674,20 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     peek.opened < peek.schema &&
     found.from < found.to &&
     found.to <= reads &&
-    ownCopy(home, found)
+    unlessBlocked(home, () => ownCopy(home, found))
   ) {
     const { from, copy, copyLink } = found;
     mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
   }
   const held = (
-    why: "failing" | "no-copy",
+    why: HeldWhy,
     detail: string,
     room?: { needed: number; free: number },
     copyGone = false,
   ): Decided => {
     if (why === "failing" && mine !== undefined) {
-      try {
-        writeAttempt(home, { ...mine, held: true });
-      } catch (error) {
-        throw noSpaceOr(error);
-      }
+      const note = { ...mine, held: true };
+      unlessBlocked(home, () => writeAttempt(home, note));
     }
     const db = holdRaw(recordPath);
     return {
@@ -651,7 +732,8 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
         throw noCopy(error, home, "the record could not be made ready to copy");
       }
       // A start that repeats reuses the copy from before the first migration, never a newer one.
-      let copy = mine !== undefined && ownCopy(home, mine) ? mine.copy : undefined;
+      const own = mine !== undefined && unlessBlocked(home, () => ownCopy(home, mine!));
+      let copy = own ? mine!.copy : undefined;
       let copyLink = copy === undefined ? undefined : mine!.copyLink;
       if (copy === undefined) {
         try {
@@ -675,11 +757,15 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       };
       // Nothing migrates without its note: a start that failed after it could neither count the
       // failure nor put this copy back. One whose note can't be written holds the record as it is,
-      // as one whose copy can't be, and a restart tries again.
+      // as one whose copy can't be, and a restart tries again. A note there already that can't be
+      // replaced blocks the version before too, so then it is not said to have no copy.
       try {
         writeAttempt(home, attempt);
       } catch (error) {
-        throw noCopy(error, home, "the note of the start could not be written");
+        const problem = blocked(error, home);
+        throw found !== undefined && problem instanceof HeldStart
+          ? problem
+          : noCopy(error, home, "the note of the start could not be written");
       }
       // Persist the result before migration. An interrupted attempt may already have blanked the
       // rows, so count its durable change mark too, even when this pass found nothing more to do.
@@ -720,17 +806,20 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
         } catch (error) {
           // Nothing to put back: held as the migration left it, for a restart to try again on, or a
           // later version to open. A file in the copy's place is left as it is.
-          if (!(error instanceof CopyGoneError)) throw error;
+          if (!(error instanceof CopyGoneError)) throw blocked(error, home);
           copyGone = true;
         }
         return held("failing", mine.reason ?? "", undefined, copyGone);
       }
-      attempt = { ...mine, failures: mine.failures + 1 };
-      writeAttempt(home, attempt);
-      return { mode: "closed", db, attempt };
+      const next = { ...mine, failures: mine.failures + 1 };
+      unlessBlocked(home, () => writeAttempt(home, next));
+      return { mode: "closed", db, attempt: next };
     }
-    if (found !== undefined && (mine === undefined || openedFor(db) >= schema)) clearAttempt(home);
+    // The note of an update that was put back has to go first: kept, it would hold the next one closed
+    // at once. One of an update this record is past goes once the mark is there, now or later.
+    if (found !== undefined && schema < found.to) unlessBlocked(home, () => clearAttempt(home));
     if (openedFor(db) < schema) markOpened(db, schema);
+    if (found !== undefined) endIfCan(() => clearAttempt(home));
     // A switch that named this version and is over, its links agreeing: it came back to it with the
     // record its own, or it opened it already.
     const pending = readSwitch(home);
@@ -739,7 +828,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       (pending.from === version || (pending.to === version && pending.migrates !== false)) &&
       linksAgree(options.root, version)
     ) {
-      retireSwitch(home, pending);
+      endIfCan(() => retireSwitch(home, pending));
     }
     return { mode: "open", db };
   } catch (error) {

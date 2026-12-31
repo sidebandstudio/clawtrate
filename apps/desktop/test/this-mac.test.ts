@@ -2401,6 +2401,11 @@ describe("each state the background engine can be in", () => {
       { state: "held", version: "2.0.0", why: "no-copy" },
     ],
     [
+      "held closed by a file it can't use",
+      { ok: false, reason: "held", why: "blocked", version: "2.0.0" },
+      { state: "held", version: "2.0.0", why: "blocked", stays: true },
+    ],
+    [
       "too old to say which it is",
       { ok: true, port: 1, version: "0.1.0" },
       { state: "too-old", version: "0.1.0" },
@@ -3185,6 +3190,23 @@ describe("starting and updating this Mac's background engine", () => {
     expect(await here.press.back(shown, "1.9.0")).toEqual(changed);
     expect(ran()).toEqual([]);
   });
+
+  it.each([
+    ["#5673", "its copy is gone", { why: "failing", copyGone: true }, {}],
+    ["#5672", "a file is in the way", { why: "blocked" }, { why: "blocked" }],
+  ] as const)(
+    "%s: Go back isn't offered while %s, and one from a page already open runs nothing",
+    async (_issue, _when, said, why) => {
+      const { here, now, ran } = await heldClosed(mac());
+      const shown = drawn(here);
+      expect(here.shown()).toHaveProperty("back", "1.9.0");
+      Object.assign(now.said, said);
+      expect(await here.press.back(shown, "1.9.0")).toEqual({ kind: "changed" });
+      expect(here.shown()).toEqual({ state: "held", version: "2.0.0", app: "on", ...why });
+      expect(await here.press.back(drawn(here), null)).toMatchObject({ kind: "refused" });
+      expect(ran()).toEqual([]);
+    },
+  );
 
   it("#4124: with no version kept that can be named, the page names none, and Go back still asks", async () => {
     const at = mac();
