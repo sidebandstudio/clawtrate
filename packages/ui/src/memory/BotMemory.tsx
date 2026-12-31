@@ -136,10 +136,19 @@ export function MemoryText({
 }
 
 /** A list whose rows past the first few wait behind Show all; the button stays where it was.
- * `facts`: rows that open something (`dl.facts`), not items. */
-export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?: boolean }) {
+ * `facts`: rows that open something (`dl.facts`), not items. `held`: the row being edited, which
+ * never waits there. */
+export function MemoryList({
+  rows,
+  facts = false,
+  held,
+}: {
+  rows: ReactNode[];
+  facts?: boolean;
+  held?: number;
+}) {
   const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, MEMORY_SHOWN);
+  const shown = all ? rows : rows.filter((_, at) => at < MEMORY_SHOWN || at === held);
   return (
     <>
       {facts ? <dl className="facts">{shown}</dl> : <ul className="memory-items">{shown}</ul>}
