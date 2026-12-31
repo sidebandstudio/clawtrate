@@ -749,6 +749,16 @@ describe("Undo of a delete that kept the bot's folder", () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it("#7389: with its name taken meanwhile in another window the bot is back with a number, and says so", async () => {
+    const { address, me, botId, tasks, undo } = await deleted();
+    const other = await peer(address);
+    await connected(other.client);
+    await bot(other, "Ada");
+    expect(await undo()).toEqual({ kind: "restored", name: "Ada 2" });
+    expect(me.client.state.bots.map((each) => each.name).toSorted()).toEqual(["Ada", "Ada 2"]);
+    expect(me.client.state.tasksByBot[botId]).toEqual(tasks);
+  });
+
   it("#4726: with another folder in its place the bot stays deleted, and Undo works once that is gone", async () => {
     const { home, me, botId, undo, sent } = await deleted();
     const place = join(home, "bots", botId);

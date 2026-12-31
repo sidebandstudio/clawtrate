@@ -20,6 +20,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { limitNear } from "../src/turns/limit-near.ts";
 import { MAX_SESSIONS } from "../src/work.ts";
 import { BEFORE_KEPT_COMMANDS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, serve } from "./socket.ts";
@@ -99,7 +100,9 @@ function engine(
   const paused: (() => void)[] = [];
   const sleep = () => new Promise<void>((resolve) => paused.push(resolve));
   const agent = new ScriptedAgent({ turns, clock: { sleep }, capabilities: { canSteer } });
+  const near = limitNear();
   const runner = createTurnRunner({
+    near,
     record,
     agents: new Map([["scripted", other ?? agent]]),
     resolveBot: async () => BOT,
@@ -128,7 +131,7 @@ function engine(
       db.close();
     }
   };
-  return { record, clock, worker, runner, command, taskId, paused, effects, agent };
+  return { record, clock, worker, runner, near, command, taskId, paused, effects, agent };
 }
 
 /**
@@ -425,6 +428,7 @@ describe("the turn limit", () => {
         e.clock.sleep(asleep);
         e.clock.advance(TURN_LIMIT_CHECK_MS);
         await flushed();
+        expect(e.near.minutes(e.taskId)).toBe(1);
         expect(turns(e.record, e.taskId)[0]).toMatchObject({
           status: "running",
           stopRequested: false,
@@ -517,6 +521,7 @@ describe("the turn limit", () => {
     e.command("message.send", { taskId: e.taskId, text: "Hello" });
     await vi.waitFor(() => expect(e.record.snapshot(e.taskId).requests).toHaveLength(1));
     await flushed();
+    expect(e.near.minutes(e.taskId)).toBeUndefined();
     e.clock.sleep(8 * 60 * MINUTE);
     // Before any check has run since it woke.
     const [request] = e.record.snapshot(e.taskId).requests;
@@ -524,6 +529,7 @@ describe("the turn limit", () => {
     e.command("request.answer", { turnId: request?.turnId, requestId: request?.id, answer });
     await atWork(e);
     await flushed();
+    expect(e.near.minutes(e.taskId)).toBe(5);
     e.clock.advance(5 * MINUTE - TURN_LIMIT_CHECK_MS);
     await flushed();
     expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });

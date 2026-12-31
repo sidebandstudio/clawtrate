@@ -49,6 +49,7 @@ export function storeRoutine(on: string, key: string, left: Left): string | unde
     draft: strip(draft),
     mine: mine && { base: mine.base, draft: strip(mine.draft, mine.base) },
     missingFiles,
+    ...(left.uncheckedFiles && { uncheckedFiles: true }),
   };
   const body = JSON.stringify(row);
   if (body.length > LIMIT) return undefined;

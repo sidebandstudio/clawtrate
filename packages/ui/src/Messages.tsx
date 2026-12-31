@@ -65,11 +65,18 @@ import {
   useWhyBack,
   whyCameBack,
 } from "./Composer.tsx";
-import { endWhy, sayWhy, type Why } from "./draft-why.ts";
-import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { endWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
+import { readDraft, unkeptDrafts, writeDraft } from "./kept-drafts.ts";
 import { savedViewer } from "./saved-answers.ts";
 import { withoutSent } from "./secret-draft.ts";
-import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
+import {
+  alreadyBack,
+  keepSend,
+  recoverSends,
+  type Became,
+  type KeptSend,
+  type MarkReturn,
+} from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { SentLinkActionsContext } from "./ThreadLink.tsx";
@@ -1601,8 +1608,10 @@ export function ThreadView({
   const why = useWhyBack(draftKey);
   /** A reply that didn't go is ahead of anything typed since, as it was pressed `at`, with why. */
   const putBack = useCallback(
-    (at: number, words: string, said: Omit<Why, "id"> | null) => {
-      writeDraft(draftKey, cameBack(draftKey, { at, text: words }, readDraft(draftKey)).text);
+    (at: number, words: string, said: Omit<Why, "id"> | null, mark: (draft: string) => void) => {
+      const back = cameBack(draftKey, { at, text: words }, readDraft(draftKey)).text;
+      mark(back);
+      writeDraft(draftKey, back);
       threadListeners.forEach((listener) => listener());
       if (said) sayWhy(draftKey, said);
     },
@@ -1612,12 +1621,20 @@ export function ThreadView({
   useEffect(() => {
     if (!engine || taskKey === undefined) return;
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
-    const settle = (send: KeptSend, became: Became) => {
+    const settle = (send: KeptSend, became: Became, _behind: boolean, mark: MarkReturn) => {
       // Ended before the box was emptied: its words are there still.
       const there = !send.emptied && readDraft(draftKey).startsWith(send.text);
       if (became.found !== "sent") {
-        if (there) sayWhy(draftKey, whyCameBack(became));
-        else putBack(send.at, send.text, whyCameBack(became));
+        const why = send.said ?? whyCameBack(became);
+        if (alreadyBack(send, readDraft(draftKey))) {
+          if (
+            !whyBack(draftKey).some(
+              (line) => line.title === why.title && line.reason === why.reason,
+            )
+          )
+            sayWhy(draftKey, why);
+        } else if (there) sayWhy(draftKey, why);
+        else putBack(send.at, send.text, why, (draft) => mark(draft, why));
       } else if (there) {
         writeDraft(draftKey, withoutSent(draftKey, send.text));
         threadListeners.forEach((listener) => listener());
@@ -1760,7 +1777,12 @@ export function ThreadView({
           ? TAKEN_BACK
           : "Couldn't send this reply:";
       const said = cut ? CAME_BACK.unsure : { title, reason: reason || null };
-      putBack(pressed, body, refused ? null : said);
+      putBack(pressed, text, refused ? null : said, (draft) => kept?.returning(draft, said));
+      // As on recovery, try again once the copy beside the draft has freed its space.
+      if (kept && unkeptDrafts().get(draftKey) === Infinity) {
+        kept.settled();
+        writeDraft(draftKey, readDraft(draftKey));
+      }
       if (refused) setAtLimit({ refused, reason });
     } finally {
       kept?.settled();

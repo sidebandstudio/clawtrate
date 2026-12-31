@@ -2596,13 +2596,17 @@ if (process.argv[2] === "serve") {
     },
   );
 
-  it("#4626: what a bot planned from a picture newer than the person's last key goes in after the wait", async () => {
+  it("#7341: what a bot planned from a picture taken before the person's 15 quiet seconds isn't sent after them", async () => {
     const { later, use, landed, call, quiets } = await atTheMac();
     use("key");
     later(1);
     expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    expect(await call("computer", KEY)).toEqual(MEANWHILE);
+    expect(quiets()).toBe(15);
+    expect(landed).toEqual([]);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await call("computer", KEY)).error).toBe(false);
-    expect(quiets()).toBe(3);
+    expect(quiets()).toBe(15);
     expect(landed).toEqual([["TextEdit", "enter"]]);
   });
 
@@ -2622,7 +2626,7 @@ if (process.argv[2] === "serve") {
     expect(landed).toHaveLength(2);
   });
 
-  it("#4626: after 2 minutes without 3 quiet seconds the bot says so and leaves the Mac for this run", async () => {
+  it("#4626: after 2 minutes without 15 quiet seconds the bot says so and leaves the Mac for this run", async () => {
     const { clockMac, use, landed, call, told, activity, quiets } = await atTheMac();
     use("scroll");
     clockMac.second = () => use();
@@ -2784,7 +2788,7 @@ if (process.argv[2] === "serve") {
     await end(first.task);
     expect(landed).toEqual([]);
     delete clockMac.second;
-    later(1);
+    later(HOUR);
     const second = await next();
     expect((await second.call("computer", KEY)).error).toBe(false);
     expect(landed).toEqual([["TextEdit", "enter"]]);
