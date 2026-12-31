@@ -59,14 +59,14 @@ afterEach(async () => {
 });
 
 /** The page with one agent row; each install is answered when the test says. */
-async function mount(first = row()) {
+async function mount(first = row(), computer = "Fixture", look = () => Promise.resolve()) {
   const answers: ((end: AgentInstallEnd) => void)[] = [];
   const calls: string[] = [];
   bridge = {
     getState: () => ({ connection: { hello: 1 } }),
     invoke: ({ type }: { type: string }) => {
       calls.push(type);
-      if (type === "refreshAccounts") return Promise.resolve();
+      if (type === "refreshAccounts") return look();
       return new Promise((resolve) => answers.push(resolve as never));
     },
   } as unknown as ClawtrateBridge;
@@ -74,7 +74,7 @@ async function mount(first = row()) {
     createElement(FirstRun, {
       agents: [agent],
       accounts: [],
-      computer: "Fixture",
+      computer,
       onClose: () => {},
       onStart: () => {},
     });
@@ -88,6 +88,8 @@ async function mount(first = row()) {
     answer: (index: number, end: AgentInstallEnd) => act(async () => answers[index]!(end)),
     press: (words: string) =>
       act(() => (buttons().find((each) => text(each) === words)!.props.onClick as () => void)()),
+    /** The words of the whole page. */
+    words: () => text(tree!.root),
     offers: (words: string) => buttons().some((each) => text(each) === words),
     /** The install step's title and its line. */
     says: () => {
@@ -96,6 +98,61 @@ async function mount(first = row()) {
     },
   };
 }
+
+describe("#8657: Check again on a Windows computer", () => {
+  const NPM = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+  const openCode = { agent: "opencode", canInstall: false, installCommand: NPM } as const;
+  const AGAIN = "If you just installed it, quit Clawtrate and open it again.";
+
+  it.each([
+    ["this PC", AGAIN],
+    ["STUDIO-PC", "If you just installed it, quit Clawtrate on STUDIO-PC and open it again."],
+    // One whose name isn't known.
+    [
+      "your computer",
+      "If you just installed it, quit Clawtrate on your computer and open it again.",
+    ],
+  ])(
+    "#8657: that finds nothing on %s says which Clawtrate to open again",
+    async (computer, said) => {
+      const page = await mount(row(openCode), computer);
+      await page.press(W.moreAgents);
+      expect(page.words()).not.toContain("If you just installed it");
+      await page.press(W.checkAgain);
+      expect(page.words()).toContain(said);
+      await page.give({ ...openCode, state: "looking" });
+      expect(page.words()).not.toContain("If you just installed it");
+      // Found, then gone again: only another press says it.
+      await page.give({ ...openCode, state: "ready" });
+      await page.give(openCode);
+      expect(page.words()).not.toContain("If you just installed it");
+    },
+  );
+
+  it("#8657: that couldn't be answered says nothing of it, and neither does one on a Mac", async () => {
+    const page = await mount(row(openCode), "this PC", () => Promise.reject(new Error("away")));
+    await page.press(W.moreAgents);
+    await page.press(W.checkAgain);
+    expect(page.words()).not.toContain("If you just installed it");
+    await act(() => tree!.unmount());
+    const curl = { ...openCode, installCommand: "curl -fsSL https://opencode.ai/install | bash" };
+    const mac = await mount(row(curl), "this Mac");
+    await mac.press(W.moreAgents);
+    await mac.press(W.checkAgain);
+    expect(mac.words()).not.toContain("If you just installed it");
+  });
+
+  it("#8657: says so for one that Clawtrate installs there too", async () => {
+    const installCommand = "irm https://claude.ai/install.ps1 | iex";
+    const claude = row({ agent: "claude", installCommand, installUnfinished: true });
+    const page = await mount(claude, "this PC");
+    await page.press(W.setUp);
+    await page.answer(0, { result: "failed", reason: "installer-failed" });
+    expect(page.words()).not.toContain(AGAIN);
+    await page.press(W.checkAgain);
+    expect(page.words()).toContain(AGAIN);
+  });
+});
 
 const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page.";
 const LONG = "This can take a few minutes. It keeps going if you leave this page.";

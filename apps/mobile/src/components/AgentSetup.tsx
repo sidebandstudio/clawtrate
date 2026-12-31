@@ -1,6 +1,6 @@
 import type { ClawtrateState, EngineAgent } from "@clawtrate/core";
-import { useState } from "react";
-import { Linking, TextInput, View } from "react-native";
+import { useEffect, useState } from "react";
+import { AccessibilityInfo, Linking, TextInput, View } from "react-native";
 import { OWNER_DOES } from "../../../../packages/ui/src/access.ts";
 import { mayUpdateAgent } from "../../../../packages/ui/src/setup/agent-update.ts";
 import {
@@ -10,8 +10,10 @@ import {
   FIRST_RUN_WORDS as W,
   installs,
   isOff,
+  onWindows,
   startsSignIn,
   toSetUp,
+  usesNpm,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import type { Doing, useAgentSignIn } from "../agent-sign-in.ts";
 import { offersFreeModels, type botAccounts } from "../presentation/new-bot.ts";
@@ -95,6 +97,15 @@ export function Code({
 
 export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Setup }) {
   const { computer, doing, busy } = setup;
+  const openAgain =
+    setup.missedNow &&
+    setup.rows.some((row) => row.state === "not-found" && onWindows(row.installCommand))
+      ? W.openAgain(computer)
+      : null;
+  useEffect(() => {
+    if (openAgain)
+      AccessibilityInfo.announceForAccessibilityWithOptions(openAgain, { queue: true });
+  }, [openAgain]);
   if (!mayUpdateAgent(state.connection)) return <Txt color="text-muted">{OWNER_DOES}</Txt>;
   const step = (row: EngineAgent) => {
     const { agent } = row;
@@ -152,7 +163,9 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
     const failure = held?.step === "said" ? held.words : null;
     const label = missing ? W.install(name) : W.signIn;
     const byHand = command
-      ? W.runCommand(maker, "Terminal")
+      ? usesNpm(command)
+        ? `${W.needsNode} ${W.nodeSite} ${W.afterNode(maker)}`
+        : W.runCommand(maker, "Terminal")
       : missing
         ? `Install ${name} on ${computer}, then press Check again.`
         : W.signInThere(name);
@@ -209,7 +222,8 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
           )
         );
       })}
-      <Button testID="setup-check" label={W.checkAgain} onPress={setup.check} />
+      <Button testID="setup-check" label={W.checkAgain} onPress={() => setup.check(true)} />
+      {openAgain && <Txt color="text-muted">{openAgain}</Txt>}
     </View>
   );
 }

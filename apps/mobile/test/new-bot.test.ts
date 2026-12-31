@@ -2231,6 +2231,42 @@ describe("Setting up an agent in New bot", () => {
     }
   });
 
+  it("#8657: npm's command for a Windows computer names Node.js and PowerShell, and copies exactly", async () => {
+    const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+    const ui = await open([
+      { agent: "opencode", state: "not-found", canInstall: false, installCommand: command },
+      { agent: "claude", state: "not-found", canInstall: false, installCommand: "install claude" },
+    ] as EngineAgent[]);
+    await ui.press("setup-other-ways-opencode");
+    expect(ui.text()).toContain(
+      "If you don't have Node.js, install it from nodejs.org first. Then run OpenCode's command in PowerShell and press Check again.",
+    );
+    expect(ui.host("setup-copy-opencode").props.accessibilityLabel).toBe(`Copy ${command}`);
+    await ui.press("setup-other-ways-claude");
+    expect(ui.text().match(/Node\.js/gu)).toHaveLength(1);
+  });
+
+  it("#8657: Check again that finds nothing on a Windows computer names the Clawtrate to open again, and only then", async () => {
+    const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+    const openCode = {
+      agent: "opencode",
+      state: "not-found",
+      canInstall: false,
+      installCommand: command,
+    } as EngineAgent;
+    const ui = await open([openCode, missing]);
+    const line = "If you just installed it, quit Clawtrate on Garden Mac and open it again.";
+    expect(ui.text()).not.toContain(line);
+    await ui.press("setup-check");
+    expect(ui.text()).toContain(line);
+    // One of them is there now: it isn't said of the other.
+    await ui.setAccounts([codex], [openCode, { ...missing, state: "not-signed-in" }]);
+    expect(ui.text()).not.toContain(line);
+    const mac = await open([missing]);
+    await mac.press("setup-check");
+    expect(mac.text()).not.toContain("If you just installed it");
+  });
+
   it("#8262: setup follows an install elsewhere, offers Update before sign-in and leaves a late press on its original computer", async () => {
     const ui = await open([{ ...missing, installStep: "download" }]);
     expect(ui.text()).toContain("Downloading Codex");

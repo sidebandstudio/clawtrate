@@ -75,6 +75,7 @@ export {
   RULES_NOT_TAKEN,
   RulesNotTakenError,
   isProgram,
+  isQualified,
   pathOf,
   PROGRAM_NEEDS,
   ProgramNeedsError,

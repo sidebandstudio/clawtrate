@@ -4,6 +4,7 @@
 // itself, with the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed
 // environment and a lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
+import { isQualified } from "@clawtrate/agents";
 import { AGENT_NAMES, SIGN_IN_COMMANDS, type KnownAgent } from "../wire/frames.ts";
 
 /** The systems an installer line is given for. */
@@ -25,6 +26,10 @@ type InstallSystem = "posix" | "windows";
  * (docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli), so nothing needs npm where the
  * bot runs. On Windows it is the npm package, pinned to the major version its adapter is for.
  *
+ * The npm lines name `npm.cmd`: for `npm`, PowerShell takes npm's own `npm.ps1`, which Windows'
+ * default policy for scripts blocks. OpenCode's lets its package's install script run, which puts
+ * its program in place: npm 12 runs none it isn't told to (`namedForNpm` in `update.ts`).
+ *
  * The engine installs one fixed version of these three, `OPENCODE_VERSION`, `KIRO_VERSION` and
  * `COPILOT_VERSION`: the newest that was seen to install and start with no terminal. Kiro's newest can come as a Mac app
  * that its script puts in Applications and opens, and Copilot's as a major its adapter isn't for.
@@ -36,7 +41,7 @@ export const COPILOT_VERSION = "v1.0.129";
 /** OpenCode's lines. */
 export const OPENCODE_LINES: Readonly<Record<InstallSystem, string>> = {
   posix: `curl -fsSL https://opencode.ai/install | bash -s -- --version ${OPENCODE_VERSION}`,
-  windows: "npm install -g opencode-ai@1",
+  windows: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
 };
 
 /** Kiro's lines. */
@@ -48,7 +53,7 @@ export const KIRO_LINES: Readonly<Record<InstallSystem, string>> = {
 /** GitHub Copilot's lines. */
 export const COPILOT_LINES: Readonly<Record<InstallSystem, string>> = {
   posix: `curl -fsSL https://gh.io/copilot-install | VERSION=${COPILOT_VERSION} bash`,
-  windows: "npm install -g @github/copilot@1",
+  windows: "npm.cmd install -g @github/copilot@1",
 };
 
 const LINES: Readonly<Record<KnownAgent, Readonly<Record<InstallSystem, string>>>> = {
@@ -111,8 +116,24 @@ export function installLine(agent: KnownAgent, platform: NodeJS.Platform): strin
   return system === undefined ? undefined : LINES[agent][system];
 }
 
-/** The command a person runs to sign in to `agent`'s program on its own computer, as text. */
-export const signInCommand = (agent: KnownAgent): string => SIGN_IN_COMMANDS[agent];
+/**
+ * The command a person runs to sign in to `agent`'s program on its own computer, as text. On
+ * Windows, npm puts a `.ps1` and a `.cmd` beside each other for a program it installs. PowerShell
+ * takes the first, which Windows' default policy for scripts blocks. `cmd` takes the other, or the
+ * `.exe` of a copy that came another way. Kiro has no npm package, and a `program` the look found
+ * outside `node_modules` didn't come from npm.
+ */
+export const signInCommand = (
+  agent: KnownAgent,
+  platform: NodeJS.Platform,
+  program?: string,
+): string => {
+  const command = SIGN_IN_COMMANDS[agent];
+  if (platform !== "win32" || agent === "kiro") return command;
+  return program === undefined || /[\\/]node_modules[\\/]/iu.test(program)
+    ? `cmd /c ${command}`
+    : command;
+};
 
 /** A variable's value, read the way the system reads its names; blank is none. */
 function variable(
@@ -126,7 +147,12 @@ function variable(
   return value?.trim() || undefined;
 }
 
-/** The folders the installers put their programs in, in the table's order, each once. */
+/**
+ * The folders the installers put their programs in, in the table's order, each once. On Windows
+ * also npm's own folder for programs and Node.js's, which its launchers start: Node.js can come
+ * while the engine runs, whose PATH stays as it was. Those two are taken only from the variable that
+ * names them, and only when it names a drive or a share.
+ */
 export function installerFolders(
   env: Readonly<Record<string, string>>,
   platform: NodeJS.Platform,
@@ -138,9 +164,15 @@ export function installerFolders(
   }
   const profile = variable(env, "USERPROFILE", true) ?? home;
   const local = variable(env, "LOCALAPPDATA", true) ?? win32.join(profile, "AppData", "Local");
+  const within = (name: string, folder: string): string[] => {
+    const root = variable(env, name, true);
+    return root !== undefined && isQualified(root) ? [win32.join(root, folder)] : [];
+  };
   return [
     win32.join(profile, ".local", "bin"),
     win32.join(local, "Programs", "OpenAI", "Codex", "bin"),
+    ...within("APPDATA", "npm"),
+    ...within("PROGRAMFILES", "nodejs"),
   ];
 }
 

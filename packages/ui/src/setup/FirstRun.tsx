@@ -44,6 +44,7 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { firstLimits } from "./first-limits.ts";
 import { GetHelpButton } from "../help-context.tsx";
 import { CommandText } from "../CommandText.tsx";
+import { machineName } from "../format.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import {
   AGENT_FACTS,
@@ -56,8 +57,10 @@ import {
   openCodePrice,
   SIGN_IN_ACCOUNTS,
   UPDATE_WITH_GET,
+  usesNpm,
   installs,
   isOff,
+  onWindows,
   startsSignIn,
   stepLine,
   toSetUp,
@@ -102,6 +105,8 @@ interface Done {
   freeModels?: "pending" | { line: string | undefined } | undefined;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
+  /** Check again was answered, and the agent hasn't been found since. */
+  missed?: boolean | undefined;
 }
 
 function Button({
@@ -180,7 +185,7 @@ function Step({
 }
 
 /** What the page doesn't lead with: closed until it is asked for. */
-function OtherWays({ line, children }: { line?: string; children: ReactNode }) {
+function OtherWays({ line, children }: { line?: ReactNode; children: ReactNode }) {
   return (
     <details className="b-disclosure fr-other">
       <summary>
@@ -1523,6 +1528,8 @@ export function FirstRun({
   // A sign-in the page started shows as waiting until the engine says it runs, then until it ends:
   // by its own mark where the engine gives one, seen running or not; else once it was seen running.
   for (const each of agents) {
+    if (done[each.agent]?.missed && each.state !== "not-found" && each.state !== "looking")
+      mark(each.agent, { missed: undefined });
     const was = done[each.agent]?.signIn;
     const waiting = was === "pending" || was === "started" || was === "running";
     if (waiting && endedOf(each, done[each.agent]?.attempt) !== undefined)
@@ -1683,12 +1690,23 @@ export function FirstRun({
     const on = bridge.getState().connection.hello;
     void bridge
       .invoke({ type: "refreshAccounts", fresh: true })
-      .catch(() => {})
-      .then(() => {
+      .then(
+        () => true,
+        () => false,
+      )
+      .then((missed) => {
         if (sameSignIn(before, signIns.current[agent], on, bridge.getState().connection.hello))
-          mark(agent, { install: undefined, signIn: undefined });
+          mark(agent, { install: undefined, signIn: undefined, missed });
       });
   };
+  const openAgain = ({ agent, state, installCommand }: EngineAgent) =>
+    state === "not-found" &&
+    done[agent]?.missed &&
+    onWindows(installCommand) && (
+      <p className="fr-line" role="status">
+        {W.openAgain(machineName({ computer }))}
+      </p>
+    );
   // The rows listed, and those folded under More agents.
   const listed = agents.filter((each) => !folded.includes(each.agent));
   const tucked = agents.filter((each) => folded.includes(each.agent));
@@ -2158,8 +2176,29 @@ export function FirstRun({
               </Button>
               {signedOut && <GetHelpButton quiet={false} />}
             </div>
+            {openAgain(row)}
             {command && (
-              <OtherWays key={state} line={W.runCommand(facts.maker, shell)}>
+              <OtherWays
+                key={state}
+                line={
+                  usesNpm(command) ? (
+                    <>
+                      {W.needsNode}{" "}
+                      <a
+                        className="fr-link"
+                        href="https://nodejs.org"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                      >
+                        {W.nodeSite}
+                      </a>{" "}
+                      {W.afterNode(facts.maker)}
+                    </>
+                  ) : (
+                    W.runCommand(facts.maker, shell)
+                  )
+                }
+              >
                 <Code line={command} />
               </OtherWays>
             )}
@@ -2260,6 +2299,7 @@ export function FirstRun({
           </div>
           {end}
         </div>
+        {openAgain(row)}
         {isOpen && <ol className="fr-steps">{openSteps(row)}</ol>}
       </li>
     );

@@ -24,7 +24,8 @@ const row = (agent: EngineAgent["agent"], state: EngineAgent["state"]): EngineAg
   state,
   canInstall: agent !== "opencode",
   canSignIn: agent !== "opencode",
-  installCommand: agent === "opencode" ? "npm install -g opencode-ai@1" : null,
+  installCommand:
+    agent === "opencode" ? "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1" : null,
   ...(agent === "opencode" ? { signInCommand: "opencode auth login" } : {}),
   installing: false,
   installUnfinished: false,
@@ -355,6 +356,55 @@ describe("OpenCode too old for any bot", () => {
   it("#5467: too old only for one that asks, it is ready", () => {
     const html = page("ready", false, {}, { programNeeds: "asks" });
     expect(openCodeRow(html)).toContain(`>${W.ready}<`);
+  });
+});
+
+describe("#8657: an install by npm's command, on a Windows computer", () => {
+  const shown = (
+    agent: "opencode" | "copilot" | "kiro",
+    installCommand: string,
+    computer: string,
+  ) => {
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [{ ...row(agent, "not-found"), canInstall: false, installCommand }],
+          accounts: [],
+          computer,
+          machine: null,
+          first: false,
+          opened: agent,
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+    const own = html.slice(html.indexOf(`data-agent="${agent}"`));
+    const ways = own.slice(own.indexOf("<details"), own.indexOf("</details>"));
+    return { ways, words: ways.replace(/<[^>]+>/gu, "") };
+  };
+
+  it("#8657: says to install Node.js first, with its site as a link, then where to run the very command, also from another computer", () => {
+    for (const [agent, maker, command] of [
+      ["opencode", "OpenCode", "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1"],
+      ["copilot", "GitHub", "npm.cmd install -g @github/copilot@1"],
+      // As an engine from before gives it.
+      ["opencode", "OpenCode", "npm install -g opencode-ai@1"],
+    ] as const)
+      for (const computer of ["this PC", "studio"]) {
+        const { ways, words } = shown(agent, command, computer);
+        expect(words).toContain(
+          `If you don't have Node.js, install it from nodejs.org first. Then run ${maker}'s command in PowerShell and press Check again.${command}`,
+        );
+        expect(ways).toContain('href="https://nodejs.org"');
+      }
+  });
+
+  it("#8657: a command that isn't npm's says nothing of Node.js", () => {
+    const kiro = shown("kiro", "irm 'https://cli.kiro.dev/install.ps1' | iex", "this PC").words;
+    expect(kiro).toContain("Run Kiro's command in PowerShell, then press Check again.");
+    expect(kiro).not.toContain("Node");
   });
 });
 
