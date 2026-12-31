@@ -3917,7 +3917,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect((await at.turns()).at(-1)).toMatchObject({
         status: "failed",
         failureKind: "machine-away",
-        failureMessage: cutOffLine(),
+        failureMessage: cutOffLine("Pip"),
       }),
     );
     expect(agent.started).toHaveLength(1);
@@ -3983,7 +3983,9 @@ function sessionsOf(...sessions: ScriptStep[][][]): AgentAdapter {
 const CUT_OFF = {
   status: "failed",
   failureKind: "machine-away",
-  failureMessage: "Spare laptop disconnected. We couldn't confirm how this run ended.",
+  failureMessage:
+    "Spare laptop disconnected. We couldn't confirm how this run ended. " +
+    "Check what Pip did before you send it again.",
 };
 
 describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
