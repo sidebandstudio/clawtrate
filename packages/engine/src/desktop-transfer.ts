@@ -5,7 +5,7 @@
 
 import { get as httpGet, request as httpRequest, type IncomingMessage } from "node:http";
 import { get as httpsGet, request as httpsRequest } from "node:https";
-import type { Socket } from "node:net";
+import { isIP, type Socket } from "node:net";
 import { getCACertificates, rootCertificates, TLSSocket } from "node:tls";
 
 export const MAX_FEED_BYTES = 64 * 1024;
@@ -22,14 +22,17 @@ export type FetchCause =
   | "http-status"
   | "redirect-refused"
   | "too-large"
-  /** Only through a proxy. It asked for a sign-in; it answered with anything but a tunnel. */
+  /** Only through a proxy. It asked for a sign-in; it answered with anything else but a tunnel. */
   | "proxy-sign-in"
   | "proxy-refused"
   /** Nothing answered at the proxy's address, or not in time. */
   | "proxy-unreachable"
   /** A kind of proxy other than HTTP and HTTPS, as SOCKS. */
   | "proxy-unsupported"
-  /** Through a proxy, the certificate of the server or of the proxy itself didn't pass. */
+  /**
+   * The certificate of the server, or of the proxy itself, didn't pass, where the system names a
+   * proxy. Also on the direct way it names after one.
+   */
   | "certificate-refused";
 
 export class FetchRefused extends Error {
@@ -125,8 +128,9 @@ function tunnel(
     const to = `${target.hostname}:${target.port || 443}`;
     const { signal } = transfer;
     const secure = proxy.protocol === "https:";
+    const host = proxy.hostname.replace(/^\[|\]$/g, "");
     const request = (secure ? httpsRequest : httpRequest)({
-      host: proxy.hostname.replace(/^\[|\]$/g, ""),
+      host,
       port: proxy.port || (secure ? 443 : 80),
       method: "CONNECT",
       path: to,
@@ -134,7 +138,9 @@ function tunnel(
       agent: false,
       signal:
         limitMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(limitMs)]),
-      ...(secure && { rejectUnauthorized: true, ca }),
+      // Its certificate is for its own name, where Node would go by the Host header. An address isn't
+      // sent as a name, and is then what the certificate is held to.
+      ...(secure && { servername: isIP(host) ? "" : host, rejectUnauthorized: true, ca }),
     });
     request.on("connect", ({ statusCode }, socket, early) => {
       // A server says nothing before the client does, so early bytes are the proxy's own page.
@@ -142,15 +148,16 @@ function tunnel(
       socket.destroy();
       reject(new FetchRefused(statusCode === 407 ? "proxy-sign-in" : "proxy-refused"));
     });
-    request.on("error", () => {
-      // Our own limit ran out while the proxy said nothing: the proxy is what didn't answer.
+    request.on("error", (error: NodeJS.ErrnoException) => {
+      const { socket } = request;
+      if (certificateRefused(socket)) return reject(new FetchRefused("certificate-refused"));
       const cause = transfer.cause("proxy-unreachable");
-      const refused = certificateRefused(request.socket);
-      reject(
-        new FetchRefused(
-          refused ? "certificate-refused" : cause === "timed-out" ? "proxy-unreachable" : cause,
-        ),
-      );
+      if (cause !== "proxy-unreachable" && cause !== "timed-out")
+        return reject(new FetchRefused(cause));
+      // An answer that breaks off or can't be read is an answer, also one that isn't TLS. Without
+      // any, our own limit ran out or there was no connection: the proxy is what didn't answer.
+      const answered = (socket?.bytesRead ?? 0) > 0 || /^(EPROTO|ERR_SSL_)/.test(error.code ?? "");
+      reject(new FetchRefused(answered ? "proxy-refused" : "proxy-unreachable"));
     });
     request.end();
   });
@@ -161,15 +168,17 @@ const certificateRefused = (socket: Socket | null | undefined): boolean =>
   socket instanceof TLSSocket && Boolean(socket.authorizationError);
 
 /**
- * The tunnel to `target` by the first way that answers, or undefined for a direct connection. A
- * proxy that answers with a refusal ends it: another way is only for one that doesn't answer.
+ * The tunnel to `target` by the first way that answers, or none for a direct connection. A proxy
+ * that answers with a refusal ends it: another way is only for one that doesn't answer, or that the
+ * app can't use or read. `proxied`: the system named a proxy, also when the direct way after it is
+ * the one taken.
  */
 async function throughProxy(
   target: URL,
   transfer: Transfer,
   findProxy: FindProxy,
   ca: string[],
-): Promise<Socket | undefined> {
+): Promise<{ socket?: Socket; proxied: boolean }> {
   const { signal } = transfer;
   const stopped = new Promise<never>((_, reject) => {
     const stop = () => reject(new FetchRefused(transfer.cause()));
@@ -182,7 +191,7 @@ async function throughProxy(
   let refused: FetchRefused | undefined;
   for (const [at, way] of ways.entries()) {
     const [kind = "", address = ""] = way.split(/\s+/);
-    if (kind === "DIRECT") return undefined;
+    if (kind === "DIRECT") return { proxied: at > 0 };
     const proxy = URL.parse(`${kind === "HTTPS" ? "https" : "http"}://${address}`);
     if ((kind !== "PROXY" && kind !== "HTTPS") || !proxy) {
       refused = new FetchRefused("proxy-unsupported");
@@ -190,14 +199,14 @@ async function throughProxy(
     }
     const limit = at < ways.length - 1 ? NEXT_PROXY_MS : undefined;
     try {
-      return await tunnel(target, proxy, transfer, limit, ca);
+      return { socket: await tunnel(target, proxy, transfer, limit, ca), proxied: true };
     } catch (error) {
       refused = error as FetchRefused;
       if (signal.aborted || refused.reason !== "proxy-unreachable") break;
     }
   }
   if (refused) throw refused;
-  return undefined;
+  return { proxied: false };
 }
 
 /** Statuses that carry a `Location` to follow. 304 and 300 are not redirects to a file. */
@@ -256,7 +265,7 @@ export function open(
       // and NODE_EXTRA_CA_CERTS adds nothing. The system's store counts only
       // when `trust` is `system`.
       const ca = target.protocol === "https:" ? authorities(trust) : [];
-      const send = (socket?: Socket) => {
+      const send = ({ socket, proxied }: { socket?: Socket; proxied: boolean }) => {
         const request =
           target.protocol === "https:"
             ? httpsGet(
@@ -267,11 +276,11 @@ export function open(
             : httpGet(target, options, onResponse);
         request.on("error", () => {
           if (attempt !== current) return;
-          const refused = socket && certificateRefused(request.socket);
+          const refused = proxied && certificateRefused(request.socket);
           reject(new FetchRefused(transfer.cause(refused ? "certificate-refused" : undefined)));
         });
       };
-      if (!findProxy || target.protocol !== "https:") return send();
+      if (!findProxy || target.protocol !== "https:") return send({ proxied: false });
       throughProxy(target, transfer, findProxy, ca).then(send, reject);
     };
     get(url, follow);

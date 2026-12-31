@@ -1,6 +1,7 @@
 // The check, the download and the builds' list through a proxy the system names (#8656). The proxy
 // and the servers are the test's own on 127.0.0.1. Their names end in .test, which no DNS answers,
-// so what reaches them came through the proxy. A throwaway authority signs their certificate.
+// so what reaches them came through the proxy. A throwaway authority signs the certificates, and the
+// proxy has its own.
 
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
@@ -45,10 +46,11 @@ const RELEASES = {
 };
 
 let dir: ReturnType<typeof tempDir>;
-let servers: Record<"good" | "stranger", Server>;
+let servers: Record<"good" | "stranger" | "direct", Server>;
 let authority: string;
-/** What the servers were asked for, as `host/path`. */
+/** What the servers were asked for, as `host/path`, and the name each connection asked for. */
 const asked: string[] = [];
+const named: unknown[] = [];
 const routes = new Map<string, Buffer | { location: string } | "half">();
 const cleanups: (() => void)[] = [];
 
@@ -58,32 +60,40 @@ const listen = (server: { listen: Server["listen"]; address: Server["address"] }
   );
 const portOf = (server: Server) => (server.address() as AddressInfo).port;
 
-/** An authority, and the servers' certificate signed by it. */
-function certificate(name: string) {
-  const at = (end: string) => join(dir.path, `${name}.${end}`);
-  const openssl = (...args: string[]) => execFileSync("openssl", args, { stdio: "ignore" });
-  const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
+const openssl = (...args: string[]) => execFileSync("openssl", args, { stdio: "ignore" });
+const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
+const at = (name: string) => join(dir.path, name);
+
+function makeAuthority(name: string) {
   openssl(
-    ...["req", "-x509", ...curve, "-days", "1", "-subj", `/CN=${name} authority`],
+    ...["req", "-x509", ...curve, "-days", "1", "-subj", `/CN=${name}`],
     ...["-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"],
-    ...["-keyout", at("ca.key"), "-out", at("ca.pem")],
+    ...["-keyout", at(`${name}.key`), "-out", at(`${name}.pem`)],
   );
+  return readFileSync(at(`${name}.pem`), "utf8");
+}
+
+/** A certificate for `names` alone, signed by the authority `by`. */
+function makePair(name: string, by: string, names: string) {
   openssl(
-    ...["req", "-new", ...curve, "-subj", "/CN=feed.test"],
-    ...["-keyout", at("key"), "-out", at("csr")],
+    ...["req", "-new", ...curve, "-subj", `/CN=${name}`],
+    ...["-keyout", at(`${name}.key`), "-out", at(`${name}.csr`)],
   );
-  writeFileSync(
-    at("ext"),
-    "subjectAltName=DNS:feed.test,DNS:github.test,DNS:assets.test,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n",
-  );
+  writeFileSync(at(`${name}.ext`), `subjectAltName=${names}\nbasicConstraints=CA:FALSE\n`);
   openssl(
-    ...["x509", "-req", "-in", at("csr"), "-CA", at("ca.pem"), "-CAkey", at("ca.key")],
-    ...["-set_serial", "1", "-days", "1", "-extfile", at("ext"), "-out", at("pem")],
+    ...[
+      "x509",
+      "-req",
+      "-in",
+      at(`${name}.csr`),
+      "-CA",
+      at(`${by}.pem`),
+      "-CAkey",
+      at(`${by}.key`),
+    ],
+    ...["-set_serial", "1", "-days", "1", "-extfile", at(`${name}.ext`), "-out", at(`${name}.pem`)],
   );
-  return {
-    authority: readFileSync(at("ca.pem"), "utf8"),
-    pair: { key: readFileSync(at("key")), cert: readFileSync(at("pem")) },
-  };
+  return { key: readFileSync(at(`${name}.key`)), cert: readFileSync(at(`${name}.pem`)) };
 }
 
 type Answer = "tunnel" | "silent" | "tunnel, then silent" | (string & {});
@@ -92,20 +102,28 @@ interface Proxy {
   way: string;
   /** Each tunnel asked for: its address and every header. */
   asked: { to: string; headers: IncomingHttpHeaders }[];
+  /** The name each TLS connection to it asked for, false for none. */
+  named: unknown[];
   /** Its connections that are still open. */
   open(): number;
 }
 
-/** A proxy that answers each request for a tunnel with `answer`: one of the words, or raw bytes. */
+/**
+ * A proxy that answers each request for a tunnel with `answer`: one of the words, or raw bytes.
+ * `secure`: over TLS, with that certificate. `ends`: it closes the connection after the answer.
+ */
 async function proxyThat(
   answer: Answer,
   {
     to = "good" as keyof typeof servers,
-    secure = undefined as keyof typeof servers | undefined,
+    secure = undefined as keyof typeof pairs | undefined,
+    host = "127.0.0.1",
+    ends = false,
   } = {},
 ): Promise<Proxy> {
   const open = new Set<Socket>();
   const tunnels: Proxy["asked"] = [];
+  const names: unknown[] = [];
   const server = secure
     ? createServer({ ...pairs[secure] })
     : (createHttpServer() as unknown as Server);
@@ -113,6 +131,7 @@ async function proxyThat(
     open.add(socket);
     socket.on("close", () => open.delete(socket));
   });
+  server.on("secureConnection", (socket) => names.push(socket.servername));
   server.on("connect", (request, client: Socket) => {
     tunnels.push({ to: request.url!, headers: request.headers });
     client.on("error", () => {});
@@ -120,7 +139,11 @@ async function proxyThat(
     client.resume();
     if (answer === "silent") return;
     // It leaves a connection it refused open, so that only the app can close it.
-    if (answer !== "tunnel" && answer !== "tunnel, then silent") return client.write(answer);
+    if (answer !== "tunnel" && answer !== "tunnel, then silent") {
+      if (ends) client.end(answer);
+      else client.write(answer);
+      return;
+    }
     client.write("HTTP/1.1 200 Connection established\r\n\r\n");
     if (answer !== "tunnel") return;
     const far = connect(portOf(servers[to]), "127.0.0.1");
@@ -136,8 +159,9 @@ async function proxyThat(
     server.close();
   });
   return {
-    way: `${secure ? "HTTPS" : "PROXY"} 127.0.0.1:${port}`,
+    way: `${secure ? "HTTPS" : "PROXY"} ${host}:${port}`,
     asked: tunnels,
+    named: names,
     open: () => open.size,
   };
 }
@@ -150,19 +174,25 @@ async function goneWay() {
   return `PROXY 127.0.0.1:${port}`;
 }
 
-const pairs = {} as Record<keyof typeof servers, { key: Buffer; cert: Buffer }>;
+const pairs = {} as Record<
+  /** Two servers', and one for each way to name a proxy or a server on this computer. */
+  "good" | "stranger" | "localhost" | "address",
+  { key: Buffer; cert: Buffer }
+>;
 beforeAll(async () => {
   dir = tempDir();
-  for (const name of ["good", "stranger"] as const) {
-    const made = certificate(name);
-    pairs[name] = made.pair;
-    if (name === "good") authority = made.authority;
-  }
+  authority = makeAuthority("public");
+  makeAuthority("unknown");
+  const web = "DNS:feed.test,DNS:github.test,DNS:assets.test";
+  pairs.good = makePair("good", "public", web);
+  pairs.stranger = makePair("stranger", "unknown", `${web},IP:127.0.0.1`);
+  pairs.localhost = makePair("localhost", "public", "DNS:localhost");
+  pairs.address = makePair("address", "public", "IP:127.0.0.1");
   const serve = (pair: { key: Buffer; cert: Buffer }) =>
     createServer(pair, (request, response) => {
-      const at = `${request.headers.host}${request.url}`;
-      asked.push(at);
-      const body = routes.get(at.replace(/^127\.0\.0\.1:\d+/, "feed.test"));
+      const address = `${request.headers.host}${request.url}`;
+      asked.push(address);
+      const body = routes.get(address.replace(/^127\.0\.0\.1:\d+/, "feed.test"));
       if (!body) return response.writeHead(404).end();
       if (body === "half") {
         response.writeHead(200, { "content-length": file.body.length });
@@ -172,8 +202,13 @@ beforeAll(async () => {
       response.writeHead(200, { "content-length": body.length });
       return response.end(body);
     });
-  servers = { good: serve(pairs.good), stranger: serve(pairs.stranger) };
-  await Promise.all([listen(servers.good), listen(servers.stranger)]);
+  servers = {
+    good: serve(pairs.good),
+    stranger: serve(pairs.stranger),
+    direct: serve(pairs.address),
+  };
+  servers.good.on("secureConnection", (socket) => named.push(socket.servername));
+  await Promise.all(Object.values(servers).map(listen));
 });
 afterAll(() => {
   for (const server of Object.values(servers)) {
@@ -186,6 +221,7 @@ beforeEach(() => {
   trusted.bundled = [authority];
   trusted.system = [];
   asked.length = 0;
+  named.length = 0;
   routes.clear();
   const url = `${RELEASES.downloadPrefix}v0.3.0/app.zip`;
   const feed = feedFor("https://github.test", "0.3.0", { ...sized, path: "/r/v0.3.0/app.zip" });
@@ -217,6 +253,16 @@ const by = (way: string) => vi.fn(async (_url: URL) => way);
 /** What `work` comes to, or that it goes on well past the limit a test set. */
 const soon = <T>(work: Promise<T>) =>
   Promise.race([work, new Promise<"still going">((r) => setTimeout(r, 3000, "still going"))]);
+/** The address of `server` on this computer, for the direct way. */
+const directly = (server: keyof typeof servers, path = "/feed.json") =>
+  `https://127.0.0.1:${portOf(servers[server])}${path}`;
+/** The app's wait for a proxy that has another way after it, cut short. */
+const shortWait = () =>
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const late = new AbortController();
+    setTimeout(() => late.abort(), 100);
+    return late.signal;
+  });
 const failed = (cause: string, stage = "check"): UpdateState =>
   ({ kind: "failed", stage, cause }) as UpdateState;
 
@@ -249,10 +295,37 @@ describe("updates through the system's proxy", () => {
     await vi.waitFor(() => expect(proxy.open()).toBe(0));
   });
 
-  it("#8656: a proxy reached over TLS works too", async () => {
-    const proxy = await proxyThat("tunnel", { secure: "good" });
-    expect((await engineWith(by(proxy.way)).check()).kind).toBe("available");
-    expect(proxy.asked).toHaveLength(1);
+  it.each([
+    ["name", "localhost", "localhost"],
+    ["address", "127.0.0.1", false],
+  ] as const)(
+    "#8656: a proxy reached over TLS by its %s is checked for that, and the server inside for its own",
+    async (_by, host, sent) => {
+      const secure = host === "localhost" ? "localhost" : "address";
+      const proxy = await proxyThat("tunnel", { secure, host });
+      expect((await engineWith(by(proxy.way)).check()).kind).toBe("available");
+      expect(proxy.named).toEqual([sent]);
+      expect(proxy.asked).toEqual([
+        { to: "feed.test:443", headers: { host: "feed.test:443", connection: "close" } },
+      ]);
+      expect(named).toEqual(["feed.test"]);
+    },
+  );
+
+  it("#8656: a proxy reached over TLS that shows the server's certificate, or another one, is refused before it is asked", async () => {
+    for (const [host, secure] of [
+      ["localhost", "good"],
+      ["127.0.0.1", "good"],
+      ["localhost", "address"],
+      ["127.0.0.1", "localhost"],
+    ] as const) {
+      const proxy = await proxyThat("tunnel", { secure, host });
+      expect(await engineWith(by(`${proxy.way};DIRECT`)).check()).toEqual(
+        failed("certificate-refused"),
+      );
+      expect(proxy.asked).toEqual([]);
+    }
+    expect(asked).toEqual([]);
   });
 
   it("#8656: a setting changed while the app runs counts at the next check", async () => {
@@ -265,7 +338,7 @@ describe("updates through the system's proxy", () => {
   });
 
   it("#8656: with no proxy, or no answer about one, the connection is direct", async () => {
-    const feedAddress = `https://127.0.0.1:${portOf(servers.good)}/feed.json`;
+    const feedAddress = directly("direct");
     const ways = [
       by("DIRECT"),
       by(""),
@@ -293,14 +366,41 @@ describe("updates through the system's proxy", () => {
       "proxy-refused",
     ],
     ["says yes and shows a page", "HTTP/1.1 200 OK\r\n\r\n<html>", "proxy-refused"],
-  ])("#8656: a proxy that %s ends the check, asked once", async (_what, answer, cause) => {
-    const [proxy, other] = [await proxyThat(answer), await proxyThat("tunnel")];
-    const engine = engineWith(by(`${proxy.way};${other.way};DIRECT`));
-    expect(await soon(engine.check())).toEqual(failed(cause));
-    expect(proxy.asked).toHaveLength(1);
-    expect(proxy.asked[0]!.headers).not.toHaveProperty("proxy-authorization");
-    expect([other.asked, asked]).toEqual([[], []]);
-    await vi.waitFor(() => expect(proxy.open()).toBe(0));
+    ["refuses with a broken header", "HTTP/1.1 403 No\r\nbroken header\r\n\r\n", "proxy-refused"],
+    ["says something unreadable", "nonsense\r\n\r\n", "proxy-refused"],
+    ["breaks off in its answer", "HTTP/1.1 403 Forb", "proxy-refused", true],
+    ["stops in the middle of its answer", "HTTP/1.1 403 Forb", "proxy-refused"],
+  ])(
+    "#8656: a proxy that %s ends the check, asked once",
+    async (_what, answer, cause, ends = false) => {
+      shortWait();
+      for (const secure of [undefined, "address"] as const) {
+        const [proxy, other] = [
+          await proxyThat(answer, { secure, ends }),
+          await proxyThat("tunnel", { to: "direct" }),
+        ];
+        // Each way after it leads to the server.
+        for (const next of [`${other.way};DIRECT`, "DIRECT"]) {
+          const engine = engineWith(by(`${proxy.way};${next}`), {
+            feedAddress: directly("direct"),
+          });
+          expect(await soon(engine.check())).toEqual(failed(cause));
+        }
+        expect(proxy.asked).toHaveLength(2);
+        expect(proxy.asked[0]!.headers).not.toHaveProperty("proxy-authorization");
+        expect([other.asked, asked]).toEqual([[], []]);
+        await vi.waitFor(() => expect(proxy.open()).toBe(0));
+      }
+    },
+  );
+
+  it("#8656: so does one that answers without TLS where the system says it has it", async () => {
+    const { way } = await proxyThat("tunnel");
+    const engine = engineWith(by(`${way.replace("PROXY", "HTTPS")};DIRECT`), {
+      feedAddress: directly("direct"),
+    });
+    expect(await engine.check()).toEqual(failed("proxy-refused"));
+    expect(asked).toEqual([]);
   });
 
   it("#8656: a SOCKS proxy, or one with no address, can't be used", async () => {
@@ -310,16 +410,20 @@ describe("updates through the system's proxy", () => {
 
   it("#8656: the next way is taken only when a proxy doesn't answer, after four seconds of silence", async () => {
     const silent = await proxyThat("silent");
+    const closes = await proxyThat("", { ends: true });
     const proxy = await proxyThat("tunnel");
-    const ways = [await goneWay(), silent.way, "SOCKS5 127.0.0.1:1", proxy.way].join("; ");
-    const limit = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
-      const late = new AbortController();
-      setTimeout(() => late.abort(), 100);
-      return late.signal;
-    });
+    const ways = [
+      await goneWay(),
+      silent.way,
+      closes.way,
+      "SOCKS5 127.0.0.1:1",
+      "NONSENSE",
+      proxy.way,
+    ].join("; ");
+    const limit = shortWait();
     expect(await soon(engineWith(by(ways)).check())).toMatchObject({ kind: "available" });
     // The last one has the whole of the request's own time.
-    expect(limit.mock.calls).toEqual([[NEXT_PROXY_MS], [NEXT_PROXY_MS]]);
+    expect(limit.mock.calls).toEqual([[NEXT_PROXY_MS], [NEXT_PROXY_MS], [NEXT_PROXY_MS]]);
     expect(NEXT_PROXY_MS).toBe(4000);
     expect(proxy.asked).toHaveLength(1);
     await vi.waitFor(() => expect(silent.open()).toBe(0));
@@ -382,6 +486,76 @@ describe("updates through the system's proxy", () => {
     expect(await engineWith(by(proxy.way)).check()).toEqual(failed("certificate-refused"));
     expect(proxy.asked).toEqual([]);
   });
+
+  it("#8656: a certificate that doesn't pass on the direct way after a proxy is named, and a direct request's isn't", async () => {
+    const feedAddress = directly("stranger");
+    for (const [way, cause] of [
+      [`${await goneWay()};DIRECT`, "certificate-refused"],
+      ["SOCKS5 127.0.0.1:1;DIRECT", "certificate-refused"],
+      ["DIRECT", "unreachable"],
+      ["", "unreachable"],
+    ] as const)
+      expect(await engineWith(by(way), { feedAddress }).check()).toEqual(failed(cause));
+    expect(asked).toEqual([]);
+  });
+
+  it.each([
+    ["after a proxy that didn't answer", "certificate-refused", true],
+    ["with no proxy", "unreachable", false],
+  ] as const)(
+    "#8656: on Windows a download whose server isn't verified, direct %s, fails with %s",
+    async (_way, reason, proxied) => {
+      // The proxy leads to a server that passes, the direct way to one that doesn't.
+      const { way } = await proxyThat("tunnel", { to: "direct" });
+      const findProxy = by(way);
+      const feed = feedFor(new URL(directly("stranger")).origin, "0.3.0", sized);
+      const body = Buffer.from(
+        JSON.stringify({
+          format: 1,
+          product: "dev.clawtrate.desktop",
+          platform: "win-x64",
+          track: "stable",
+          version: "0.3.0",
+          releaseDate: feed["releaseDate"],
+          files: { "win-x64": { url: directly("stranger", "/app.exe"), ...sized } },
+        }),
+      );
+      routes.set("feed.test/feed.json", body);
+      routes.set(
+        "feed.test/feed.json.sig",
+        Buffer.from(sign(null, body, privateKey).toString("base64") + "\n"),
+      );
+      routes.set("feed.test/app.exe", file.body);
+      const service = await DesktopUpdateService.start({
+        version: "0.1.0",
+        packaged: true,
+        platform: "win32",
+        arch: "x64",
+        downloadDir: join(dir.path, `windows-${proxied}`),
+        feeds: { stable: directly("stranger"), nightly: null },
+        signedFeedKeys: [releaseKey],
+        releaseDate: null,
+        store: { get: async () => null, set: async () => {} },
+        changed() {},
+        findProxy,
+      });
+      try {
+        await service.check("stable", service.get().revision);
+        const { state } = service.get();
+        expect(state).toMatchObject({ kind: "offered", version: "0.3.0" });
+        findProxy.mockResolvedValue(proxied ? `${await goneWay()};DIRECT` : "DIRECT");
+        await service.download((state as { offerId: string }).offerId);
+        expect(asked.filter((each) => each.endsWith("/app.exe"))).toEqual([]);
+        expect(service.get().state).toMatchObject({
+          kind: "failed",
+          stage: "download",
+          reason,
+        });
+      } finally {
+        service.shutdown();
+      }
+    },
+  );
 
   it("#8656: a proxy that opens the traffic with a company's certificate passes only for a signed feed on Windows", async () => {
     // The company's authority is in the system's store and not among the public ones.

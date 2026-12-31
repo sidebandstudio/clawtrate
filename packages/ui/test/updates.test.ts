@@ -221,7 +221,7 @@ it.each(PROXY_LINES)(
       const again = stage === "check" ? "Try again" : "Check for updates";
       const windows = render(state, {}, null, null, "Windows");
       expect(windows.html).toContain(
-        `${failed} ${why("this PC")}${reason === "proxy-sign-in" ? BY_BROWSER : ""}<`,
+        `${failed} ${why("this PC")}${reason === "proxy-sign-in" && stage === "download" ? BY_BROWSER : ""}<`,
       );
       expect(windows.html).toContain("Install the update yourself");
       expect(windows.html).toContain('href="https://clawtrate.dev/download/windows/"');
@@ -247,6 +247,13 @@ it("#8656: other failed checks on Windows have no installer beside them", () => 
     expect(
       render({ kind: "failed", stage: "check", reason }, {}, null, null, "Windows").html,
     ).not.toMatch(NO_WAY_BY_HAND);
+});
+it("#8656: a download that fails with unreachable on Windows has the installer beside it", () => {
+  const state = { kind: "failed", stage: "download", reason: "unreachable" } as const;
+  const { html } = render(state, {}, null, null, "Windows");
+  expect(html).toContain("Couldn't download the update.<");
+  expect(html).toContain("Install the update yourself");
+  expect(html).toContain("Open download page");
 });
 it("#8656: a connection that couldn't be verified sends nobody to fetch an installer", () => {
   const why = " The connection to the update source couldn't be verified.";

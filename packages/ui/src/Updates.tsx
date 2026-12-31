@@ -71,7 +71,7 @@ const capabilities = {
 };
 /**
  * Why the update source wasn't reached through the proxy this computer uses, after the line that
- * says what failed. `installer`: the page has the installer to run by hand beside it.
+ * says what failed. `installer`: beside it the page has that of the version that didn't download.
  */
 function proxyLine(reason: string, device: string | undefined, installer: boolean) {
   const here = device === "Windows" ? "this PC" : device === "Mac" ? "this Mac" : "this computer";
@@ -829,7 +829,9 @@ export function Updates({
     );
 
   const installer = windowsInstaller(s, pending, device === "Windows");
-  const { line, action, checkFailed } = updateRow(s, pending, device, !!installer);
+  // A failed check doesn't know of a new version.
+  const newer = !!installer && s.state.kind === "failed" && s.state.stage === "download";
+  const { line, action, checkFailed } = updateRow(s, pending, device, newer);
   const running = s.runningVersion ?? version;
   const source = sourceFor(s);
   const state = s.state;
