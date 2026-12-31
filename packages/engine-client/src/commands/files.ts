@@ -149,8 +149,7 @@ function watch(client: EngineClient, freeing: Freeing) {
 
 /**
  * Whether the engine failed at a request, or was closing, rather than refused it: what was to go may
- * still be there. Any other refusal of these calls stays the same: the file is gone, was sent, or isn't
- * this device's to remove.
+ * still be there. Asked again, any other refusal would be the same.
  */
 const isFault = (error: unknown) =>
   error instanceof EngineRefusal &&
