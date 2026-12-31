@@ -28,8 +28,10 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
-import { appScripts, appsProblem, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
+import { appScripts, appsProblem } from "../apps/desktop/packaging/app-scripts.ts";
+import { PUSH_SENDER_URL } from "../apps/desktop/packaging/beta-files.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
+import { holdsLiteral } from "../apps/desktop/packaging/literal.ts";
 import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
@@ -977,6 +979,13 @@ test("#6292: the Mac app's own engine carries the sender its build was given, an
   const scripts = appScripts(join(realpathSync(APP), "Contents/Resources/app.asar"));
   expect(scripts.some((text) => holdsLiteral(text, sender!))).toBe(true);
   expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
+});
+
+test("#8605: a package made outside a release doesn't hold the address a release notifies through", () => {
+  const resources = WINDOWS ? "resources" : "Contents/Resources";
+  const scripts = appScripts(join(realpathSync(APP), resources, "app.asar"));
+  expect(scripts).not.toEqual([]);
+  expect(scripts.filter((text) => text.includes(PUSH_SENDER_URL))).toEqual([]);
 });
 
 test("a package made with CLAWTRATE_APPS=off has an engine without apps, and its window shows none", async () => {

@@ -6,6 +6,7 @@
 //   node apps/desktop/packaging/windows-beta.ts commit <tag> <ref.json> [<tag object.json>...]
 //   node apps/desktop/packaging/windows-beta.ts select <tag> <commit> <release.json> <folder>
 //   node apps/desktop/packaging/windows-beta.ts apps <version> <engine-feed.json> <linux-x64 package>
+//   node apps/desktop/packaging/windows-beta.ts sender <version> <app.asar>
 //   node apps/desktop/packaging/windows-beta.ts installer <candidate folder> <version> <commit>
 //   node apps/desktop/packaging/windows-beta.ts record <out.json>
 //
@@ -18,6 +19,8 @@
 // is the one GitHub's digest names. It prints the build's inputs as `name=value` lines.
 // `apps` takes the beta's Linux engine package, which must be the one the engine feed names, and
 // prints whether that engine has apps, as text it reads from it: nothing in the package is run.
+// `sender` refuses a packaged app whose engine isn't built with the address its notifications go
+// through, as text it reads from the app's own archive. It runs in a checkout with nothing installed.
 // `installer` checks the candidate build's installer and its receipt against the version, the
 // commit and the one Beta feed the build may read, and prints the installer's name, size and
 // digests. `record` writes the result record from the run's environment, naming each result by the
@@ -30,10 +33,11 @@ import { APPS_OFF_TEXT } from "../../../packages/engine/src/apps/on.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { parseReleaseDate } from "../src/main/update/feed.ts";
 import { parseVersion } from "../src/main/update/version.ts";
-import { BETA_FEED_URL, checkBetaFiles, REPOSITORY } from "./beta-files.ts";
+import { BETA_FEED_URL, checkBetaFiles, PUSH_SENDER_URL, REPOSITORY } from "./beta-files.ts";
 import { feedFingerprint } from "./candidate-addresses.ts";
 import { readTarGz } from "./engine-tar.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
+import { holdsLiteral } from "./literal.ts";
 import { WINDOWS_BETA_FEED_URL } from "./windows-feed.ts";
 
 export const WORKFLOW = ".github/workflows/windows-beta.yml";
@@ -79,6 +83,8 @@ export interface Selected {
   /** The Mac beta's release date, in whole seconds, for the build's SOURCE_DATE_EPOCH. */
   epoch: string;
   team: string;
+  /** Where the app's own engine sends its notifications: this checkout's, whatever the beta's is. */
+  push: string;
 }
 
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -164,7 +170,13 @@ export function selectRelease(options: {
   if ((JSON.parse(text("engine-feed.json")) as { version?: unknown }).version !== version)
     refuse("has an engine feed for another version");
   const team = (JSON.parse(checked.latest) as { teamIdentifier: string }).teamIdentifier;
-  return { version, commit, epoch: String(Math.floor(Date.parse(date!) / 1000)), team };
+  return {
+    version,
+    commit,
+    epoch: String(Math.floor(Date.parse(date!) / 1000)),
+    team,
+    push: PUSH_SENDER_URL,
+  };
 }
 
 /**
@@ -183,6 +195,40 @@ export function engineApps(version: string, feed: Buffer, archive: Buffer): "on"
   const engine = readTarGz(archive).find((entry) => entry.path === path);
   if (!engine) throw new Error(`The Linux engine package has no ${path}.`);
   return engine.data.includes(APPS_OFF_TEXT) ? "off" : "on";
+}
+
+interface AsarEntry {
+  files?: Record<string, AsarEntry>;
+  size?: number;
+  offset?: string;
+}
+
+/**
+ * The scripts of the app's main process and of its engine, from the bytes of its app.asar, as
+ * `appScripts` (app-scripts.ts) gives them. That one needs a package the workflow's own checkout,
+ * where nothing is installed, doesn't have. The archive is a header, JSON after four lengths, and
+ * then each file's bytes at its offset.
+ */
+export function mainScripts(archive: Buffer): string[] {
+  const start = 8 + archive.readUInt32LE(4);
+  const header = archive.toString("utf8", 16, 16 + archive.readUInt32LE(12));
+  const scripts = (folder: AsarEntry | undefined): string[] =>
+    Object.entries(folder?.files ?? {}).flatMap(([name, entry]) => {
+      if (entry.files) return scripts(entry);
+      if (!name.endsWith(".js") || entry.offset === undefined) return [];
+      const at = start + Number(entry.offset);
+      return [archive.toString("utf8", at, at + entry.size!)];
+    });
+  return scripts((JSON.parse(header) as AsarEntry).files?.out?.files?.main);
+}
+
+/** The app's own engine must send its notifications to the same sender as the Mac beta's. */
+export function requireSender(version: string, archive: Buffer): void {
+  if (!mainScripts(archive).some((text) => holdsLiteral(text, PUSH_SENDER_URL)))
+    throw new Error(
+      `The engine in ${version}'s Windows app is not built with ${PUSH_SENDER_URL}, so it can't notify an iPhone. ` +
+        "A beta before 0.2.254 can't be: its build doesn't take the address. Build a newer one.",
+    );
 }
 
 export interface InstallerFacts {
@@ -446,6 +492,11 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
     output(lines({ apps: engineApps(version, readFileSync(feed), readFileSync(archive)) }));
     return 0;
   }
+  if (command === "sender" && args.length === 2) {
+    requireSender(args[0]!, readFileSync(args[1]!));
+    console.log(`The app's own engine sends its notifications to ${PUSH_SENDER_URL}.`);
+    return 0;
+  }
   if (command === "installer" && args.length === 3) {
     const [dir, version, commit] = args as [string, string, string];
     output(lines({ ...installerFacts(dir, version, commit) }));
@@ -505,6 +556,7 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
       "       windows-beta.ts commit <tag> <ref.json> [<tag object.json>...]\n" +
       "       windows-beta.ts select <tag> <commit> <release.json> <folder>\n" +
       "       windows-beta.ts apps <version> <engine-feed.json> <linux-x64 package>\n" +
+      "       windows-beta.ts sender <version> <app.asar>\n" +
       "       windows-beta.ts installer <candidate folder> <version> <commit>\n" +
       "       windows-beta.ts record <out.json>",
   );

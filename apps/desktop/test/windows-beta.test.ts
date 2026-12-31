@@ -2,20 +2,31 @@
 // the result record it leaves, and the workflow's own guards. GitHub's answers are stand-ins and
 // the keys are made here.
 
+import { createPackage } from "@electron/asar";
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BETA_FEED_URL, makeLatestMac, releaseFolder } from "../packaging/beta-files.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { appScripts } from "../packaging/app-scripts.ts";
+import {
+  BETA_FEED_URL,
+  makeLatestMac,
+  PUSH_SENDER_URL,
+  releaseFolder,
+} from "../packaging/beta-files.ts";
 import { feedFingerprint } from "../packaging/candidate-addresses.ts";
 import { sha512Base64 } from "../packaging/feed.ts";
+import { engineDefines } from "../packaging/update-defines.ts";
 import {
   checkArtifacts,
   installerFacts,
   JOBS,
   main,
+  mainScripts,
   OUTCOMES,
   engineApps,
   producingJobs,
@@ -97,6 +108,7 @@ describe("which beta the Windows build takes", () => {
       commit: COMMIT,
       epoch: String(Date.parse("2026-12-21T06:20:20.000Z") / 1000),
       team: "TEAMID1234",
+      push: PUSH_SENDER_URL,
     });
     expect(SELECT_FILES).toEqual(Object.keys(files));
   });
@@ -513,6 +525,73 @@ describe("whether the Windows build has apps", () => {
   });
 });
 
+describe("where the Windows app's engine sends its notifications", () => {
+  const index = "out/main/index.js";
+  const engine = "out/main/chunks/engine.js";
+  /** An app.asar as the packager writes it, with `files`. */
+  async function packed(files: Record<string, string>): Promise<string> {
+    const dir = tempDir("clawtrate-windows-sender-");
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(join(dir, "app", path, ".."), { recursive: true });
+      writeFileSync(join(dir, "app", path), text);
+    }
+    await createPackage(join(dir, "app"), join(dir, "app.asar"));
+    return join(dir, "app.asar");
+  }
+  const sender = (archive: string) => () => main(["sender", VERSION, archive], {});
+
+  it("#8605: a packaged app passes when its engine is built with the release's address", async () => {
+    // As the minified bundle has it, after text that takes more bytes than characters.
+    const files = { [index]: "/* “é” */ export {};", [engine]: `let a=\`${PUSH_SENDER_URL}\`;` };
+    const archive = await packed({ "out/renderer/index.html": "<p>“page”</p>", ...files });
+    expect(sender(archive)()).toBe(0);
+    // Its scripts are read as @electron/asar reads them.
+    expect(mainScripts(readFileSync(archive)).sort()).toEqual(Object.values(files).sort());
+    expect(appScripts(archive).sort()).toEqual(Object.values(files).sort());
+  });
+
+  it.each([
+    ["no address", { [engine]: 'let a="";' }],
+    ["another address", { [engine]: 'let a="https://push.example/notify";' }],
+    ["a longer address", { [engine]: `let a="${PUSH_SENDER_URL}.example";` }],
+    ["the address in a page alone", { "out/renderer/page.js": `let a="${PUSH_SENDER_URL}";` }],
+  ])("#8605: a packaged app is refused with %s", async (_name, files) => {
+    const archive = await packed({ [index]: "export {};", ...files });
+    expect(sender(archive)).toThrow(
+      `The engine in ${VERSION}'s Windows app is not built with ${PUSH_SENDER_URL}`,
+    );
+    expect(sender(archive)).toThrow("A beta before 0.2.254 can't be");
+  });
+
+  it("#8605: only the two betas' builds are given the address, and it is written once", () => {
+    const root = join(import.meta.dirname, "../../..");
+    /** The tracked files in `paths` that name `text`, without the documents and the tests. */
+    const naming = (text: string, ...paths: string[]) =>
+      execFileSync(
+        "git",
+        ["grep", "-lF", text, "--", ...paths, ":!*.md", ":!*.test.ts", ":!*.spec.ts"],
+        { cwd: root, encoding: "utf8" },
+      )
+        .trim()
+        .split("\n");
+    // The iPhone app registers with the same service, by a setting of its own.
+    expect(naming(new URL(PUSH_SENDER_URL).host)).toEqual([
+      ".github/workflows/testflight.yml",
+      "apps/desktop/packaging/beta-files.ts",
+    ]);
+    expect(naming("PUSH_SENDER_URL")).toEqual([
+      "apps/desktop/packaging/beta-files.ts",
+      "apps/desktop/packaging/release-beta.ts",
+      "apps/desktop/packaging/windows-beta.ts",
+    ]);
+    // No pull request, development or preview build sets it, and a build given none has none.
+    expect(naming("CLAWTRATE_ENGINE_PUSH_URL", ".github", "*package.json")).toEqual([
+      ".github/workflows/windows-beta.yml",
+    ]);
+    expect(engineDefines({}).__CLAWTRATE_ENGINE_PUSH__).toBe('""');
+  });
+});
+
 describe("the workflow", () => {
   const raw = readFileSync(
     new URL("../../../.github/workflows/windows-beta.yml", import.meta.url),
@@ -570,6 +649,22 @@ describe("the workflow", () => {
     const order = (id: string) =>
       build.steps.findIndex((step: Step) => step.id === id || step.name === id);
     expect(order("Build the installer")).toBeLessThan(build.steps.indexOf(checkouts[1]!));
+  });
+
+  it("#8605: gives the build the address and checks the packaged engine before anything is uploaded", () => {
+    const { select, build } = flow.jobs as Record<string, Job & { outputs: object }>;
+    expect(select!.outputs).toMatchObject({ push: "${{ steps.select.outputs.push }}" });
+    expect(build!.env.CLAWTRATE_ENGINE_PUSH_URL).toBe("${{ needs.select.outputs.push }}");
+    const at = (what: string) => build!.steps.findIndex((step) => step.run?.includes(what));
+    const check = at("windows-beta.ts sender");
+    // From the workflow's own commit: an older beta's has no such check.
+    expect(build!.steps[check]).toEqual({
+      name: "Check the packaged engine can send notifications",
+      shell: "bash",
+      run: 'node .workflow/apps/desktop/packaging/windows-beta.ts sender "$VERSION" apps/desktop/dist/win-unpacked/resources/app.asar',
+    });
+    expect(check).toBeGreaterThan(at("candidate-build.ts"));
+    expect(check).toBeLessThan(build!.steps.findIndex((step) => step.id === "upload"));
   });
 
   it("#4005: checks the tag before any request names it, and reads its commit from the tag ref alone", () => {

@@ -36,7 +36,7 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
-import { appScripts, appsProblem, holdsLiteral } from "./app-scripts.ts";
+import { appScripts, appsProblem } from "./app-scripts.ts";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -73,6 +73,7 @@ import {
   LATEST_MAC_NAME,
   MAC_ARCHITECTURES,
   makeLatestMac,
+  PUSH_SENDER_URL,
   releaseFolder,
   REPOSITORY,
   TEAM_ID,
@@ -103,6 +104,7 @@ import { Stopping } from "./engine-stop.ts";
 import { ENGINE_TARGETS, isLinuxTarget } from "./engine-pins.ts";
 import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
+import { holdsLiteral } from "./literal.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
 import type { EnginePackage } from "../src/main/engine-package.ts";
@@ -843,12 +845,6 @@ export type PackEngine = (
   session: EngineSession,
   given: NodeJS.ProcessEnv,
 ) => Promise<{ team: string }>;
-
-/**
- * The push sender a released engine sends its notifications to, the Mac app's own engine too
- * (docs/development/push-sender.md).
- */
-export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
 
 export const packEngine: PackEngine = async (runner, version, out, session, given) => {
   const base = ENGINE_DEPS(given);
