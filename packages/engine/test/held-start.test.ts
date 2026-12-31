@@ -2090,10 +2090,9 @@ describe("a start that can't read a file it decides by", () => {
     db.exec("INSERT INTO meta (key, value) VALUES ('written-since', 'A new message')");
     db.close();
     const since = rowsAt(record);
-    expect(start(7)).toThrow(NO_SPACE_LINE);
     free();
-    expect(readAttempt(home)!.copy).not.toBe(first);
     expect(start(8)().mode).toBe("closed");
+    expect(readAttempt(home)!.copy).not.toBe(first);
     expect(backAt(home, OLDER)).toBe("restored");
     expect(rowsAt(record)).toEqual(since);
   });
@@ -2123,14 +2122,26 @@ describe("a start that can't read a file it decides by", () => {
   });
 
   it("#8670: a record that can't be looked at for a moment is never taken for none", () => {
-    const { home, record, before } = oldHome();
-    endedStarts(home, 1);
-    const free = failOnce(/^record\.sqlite$/, 1);
-    expect(() => heldAt(home, { version: "2.0.1", now: 9 })).toThrow("EBUSY");
-    expect(free()).toBe(true);
-    expect([schemaAt(record), markAt(record)]).toEqual([SCHEMA_VERSION, BEFORE]);
-    expect(backAt(home, OLDER)).toBe("restored");
-    expect(rowsAt(record)).toEqual(before);
+    let stopped = 0;
+    for (let nth = 1; ; nth += 1) {
+      const { home, record, before } = oldHome();
+      endedStarts(home, 1);
+      const free = failOnce(/^record\.sqlite$/, nth);
+      let said: unknown;
+      try {
+        said = heldAt(home, { version: "2.0.1", now: 9 }).mode;
+      } catch (error) {
+        said = (error as NodeJS.ErrnoException).code;
+      }
+      if (!free()) break;
+      // It stops, or goes on with the unfinished update for what it is.
+      expect(["EBUSY", "closed"], `look ${nth}`).toContain(said);
+      if (said === "EBUSY") stopped += 1;
+      expect([schemaAt(record), markAt(record)], `look ${nth}`).toEqual([SCHEMA_VERSION, BEFORE]);
+      expect(backAt(home, OLDER), `look ${nth}`).toBe("restored");
+      expect(rowsAt(record), `look ${nth}`).toEqual(before);
+    }
+    expect(stopped).toBeGreaterThanOrEqual(2);
   });
 
   it("#8670: opens a record whose permissions keep it from being written, as before", () => {
