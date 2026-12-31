@@ -22,6 +22,7 @@ import {
   type EngineAgent,
 } from "@clawtrate/core";
 import { defaultModelName, OutcomeUnknownError } from "@clawtrate/engine-client";
+import * as Clipboard from "expo-clipboard";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -325,6 +326,10 @@ async function sheet(
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
+    labelled: (label: string) =>
+      renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.accessibilityLabel === label,
+      ),
     radio: (label: string) =>
       renderer.root.find(
         (node) =>
@@ -2359,9 +2364,94 @@ describe("Setting up an agent in New bot", () => {
     // One of them is there now: it isn't said of the other.
     await ui.setAccounts([codex], [openCode, { ...missing, state: "not-signed-in" }]);
     expect(ui.text()).not.toContain(line);
-    const mac = await open([missing]);
-    await mac.press("setup-check");
-    expect(mac.text()).not.toContain("If you just installed it");
+    // An engine from before gave npm's line on a Mac too.
+    const older = { ...openCode, installCommand: "npm install -g opencode-ai@1" };
+    for (const rows of [[missing], [older, missing]]) {
+      const mac = await open(rows);
+      await mac.press("setup-check");
+      expect(mac.text()).not.toContain("If you just installed it");
+    }
+  });
+
+  it("#8657: npm's line from an older engine on a Mac leaves OpenCode's row on the iPhone as it was, and names Terminal", async () => {
+    const command = "npm install -g opencode-ai@1";
+    const ui = await open([
+      { agent: "opencode", state: "not-found", canInstall: false, installCommand: command },
+    ] as EngineAgent[]);
+    expect(ui.text()).not.toMatch(/Install OpenCode|Node\.js/u);
+    await ui.press("setup-other-ways-opencode");
+    expect(ui.text()).toContain("Run OpenCode's command in Terminal, then press Check again.");
+    expect(ui.host("setup-copy-opencode").props.accessibilityLabel).toBe(`Copy ${command}`);
+  });
+
+  describe("after Check again on a Windows computer", () => {
+    const LINE = "If you just installed it, quit Clawtrate on Garden Mac and open it again.";
+    const openCode = {
+      agent: "opencode",
+      state: "not-found",
+      canInstall: false,
+      installCommand: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
+    } as EngineAgent;
+    const claude = { agent: "claude", state: "not-signed-in", canSignIn: true } as EngineAgent;
+    const looking = (row: EngineAgent): EngineAgent => ({ ...row, state: "looking" });
+
+    it("#8657: pressed while the agents were already being looked at, the first press says it, also with Claude Code there all along", async () => {
+      const ui = await open([claude, openCode]);
+      await ui.setAccounts([codex], [looking(claude), looking(openCode)]);
+      await ui.press("setup-check");
+      expect(ui.text()).not.toContain(LINE);
+      await ui.setAccounts([codex], [claude, openCode]);
+      expect(ui.text()).toContain(LINE);
+    });
+
+    it("#8657: a Check again that got no answer says nothing", async () => {
+      const ui = await open([openCode]);
+      ui.send.mockRejectedValueOnce(new Error("Connection lost"));
+      await ui.press("setup-check");
+      expect(ui.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", fresh: true });
+      expect(ui.text()).not.toContain(LINE);
+      await ui.press("setup-check");
+      expect(ui.text()).toContain(LINE);
+    });
+
+    it("#8657: VoiceOver reads it once, as it comes", async () => {
+      const read = () =>
+        vi
+          .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
+          .mock.calls.filter(([words]) => words === LINE);
+      const before = read().length;
+      const ui = await open([openCode]);
+      expect(read()).toHaveLength(before);
+      await ui.press("setup-check");
+      await ui.setAccounts([codex], [{ ...openCode }]);
+      expect(read()).toHaveLength(before + 1);
+      expect(read().at(-1)).toEqual([LINE, { queue: true }]);
+    });
+  });
+
+  it("#8657: the long sign-in line wraps in full above Copy at the iPhone's largest text, and Copy takes it as one line", async () => {
+    dimensions.fontScale = 3.1;
+    for (const [agent, command] of [
+      ["opencode", 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"'],
+      ["copilot", 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& copilot login"'],
+    ] as const) {
+      const ui = await open([
+        {
+          ...{ agent, state: "not-signed-in", canSignIn: false, signInCommand: command },
+          installCommand: "npm.cmd install -g made-up@1",
+        } as EngineAgent,
+      ]);
+      await ui.press(`setup-other-ways-${agent}`);
+      const drawn = ui.labelled(command);
+      expect(Object.assign({}, ...[drawn.props.style].flat(9))).toMatchObject({
+        alignSelf: "stretch",
+      });
+      for (const cut of ["numberOfLines", "ellipsizeMode", "maxFontSizeMultiplier"])
+        expect(drawn.props[cut], cut).toBeUndefined();
+      expect([drawn.props.children].flat().join("").replaceAll("\u2060", "")).toBe(command);
+      await ui.press(`setup-copy-${agent}`);
+      expect(vi.mocked(Clipboard.setStringAsync)).toHaveBeenLastCalledWith(command);
+    }
   });
 
   it("#8262: setup follows an install elsewhere, offers Update before sign-in and leaves a late press on its original computer", async () => {

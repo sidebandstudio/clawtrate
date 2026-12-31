@@ -90,12 +90,9 @@ const signInRecord = (state: SignInState, account: string) => {
       };
 };
 
-/** The agents that aren't on the computer, as one text. */
+/** The agents that aren't on the computer. */
 const missing = ({ engineAgents }: Pick<SignInState, "engineAgents">) =>
-  (engineAgents ?? [])
-    .filter((each) => each.state === "not-found")
-    .map((each) => each.agent)
-    .join();
+  (engineAgents ?? []).filter((each) => each.state === "not-found").map((each) => each.agent);
 
 /** `onFinished`: the engine recorded a sign-in as finished, and the screen looks again. */
 export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
@@ -110,8 +107,11 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const left = useRef(false);
   const sheet = useRef({});
   const { connection } = state;
-  /** What wasn't there as Check again was answered: `missedNow` until one of them is found. */
-  const [missed, setMissed] = useState<string | null>(null);
+  /**
+   * What wasn't there as Check again was pressed, once it was answered: `missedNow` until one of
+   * them is found. One still being looked at then isn't counted: a look shows every agent so.
+   */
+  const [missed, setMissed] = useState<EngineAgentKind[] | null>(null);
   const [opened, setOpened] = useState(() => gatewayStamp(connection));
   if (opened.gatewayId !== connection.gatewayId || opened.target !== connection.target) {
     setOpened(gatewayStamp(connection));
@@ -341,6 +341,6 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
     return true;
   };
   const busy = doing !== null && doing.step !== "said";
-  const missedNow = missed !== null && missed === missing(state);
+  const missedNow = missed !== null && missed.every((agent) => missing(state).includes(agent));
   return { doing, busy, install, start, cancel, sendCode, leave, current, check, missedNow };
 }

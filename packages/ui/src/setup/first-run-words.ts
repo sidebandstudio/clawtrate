@@ -77,8 +77,11 @@ export const AGENT_FACTS: Readonly<
   },
 };
 
-/** Whether an install's command is npm's, which comes with Node.js. Only a Windows engine gives one. */
-export const usesNpm = (command: string): boolean => /^npm(?:\.cmd)? /u.test(command);
+/**
+ * Whether an install's command is npm's on a Windows PC, which comes with Node.js. Only `npm.cmd`
+ * says so: up to v0.2.243 an engine on a Mac or Linux gave a line that starts with `npm` too.
+ */
+export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command);
 
 /** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
 export const onWindows = (command: string | null): boolean =>
