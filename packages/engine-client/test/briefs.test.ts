@@ -6,7 +6,7 @@
 // An engine whose welcome doesn't say it keeps briefs is sent nothing of one.
 import type { ScriptStep } from "@clawtrate/agents";
 import type { ClawtrateState, NewBriefRoutine, RoutineSchedule } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { freePort } from "../../engine/test/ports.ts";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -465,6 +465,26 @@ describe("#3558: a brief routine that names its chat", () => {
       error: "That chat already has a brief routine.",
     });
     expect(me.client.state.routines.routines).toHaveLength(1);
+  });
+
+  it("#8662: a duplicate stays refused when the connection cannot send the brief lookup", async () => {
+    const { me, wren } = await setUp();
+    const taskId = await wrensChat(me, wren);
+    const create = () =>
+      me.apply({
+        type: "createBriefRoutine",
+        input: { ...briefRoutine(wren), taskId },
+        stamp: stamp(me.client),
+      });
+    const first = await create();
+    if (first.status !== "saved") throw new Error("No first brief");
+    const read = vi.spyOn(me.client, "readNow").mockReturnValue(null);
+    expect(await create()).toEqual({
+      status: "refused",
+      error: "That chat already has a brief routine.",
+    });
+    expect(read).toHaveBeenCalledWith("checkin.get", { checkInId: first.routine.id });
+    expect(routineWrites(me)).toHaveLength(2);
   });
 
   it("#3558: sends its taskId on checkin.create to an engine whose welcome says briefRoutines", async () => {

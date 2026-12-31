@@ -1203,9 +1203,9 @@ export const ROUTINE_COMMANDS = {
       const { botId, taskId } = command.input;
       const stale = () => notSent(client, command.stamp, "canManage", hello);
       if (id && taskId && !stale() && error instanceof EngineRefusal) {
-        const one = (await client
-          .readNow("checkin.get", { checkInId: id })
-          .catch(() => null)) as CheckIn | null;
+        const read = client.readNow("checkin.get", { checkInId: id });
+        if (read === null) return failed(error);
+        const one = (await read.catch(() => null)) as CheckIn | null;
         if (
           !stale() &&
           one?.id === id &&

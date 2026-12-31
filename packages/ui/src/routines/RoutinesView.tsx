@@ -969,13 +969,9 @@ export function RoutinesView({
   const calendar = isCalendar(nav.mode) && nav.routine === null;
   const scope = `${JSON.stringify([state.botHomeId, gateway, shownStamp(state.connection)])}:${nav.bot ?? ""}`;
   const visible = reading.shown && state.connection.status === "connected";
+  const needsBotList = store.omitted > 0 && nav.bot !== null;
   const [botList, retryBot] = useKeyedRead(
-    store.omitted > 0 &&
-      nav.bot !== null &&
-      (!calendar || visible) &&
-      !(nav.routine && state.connection.engine && !nav.run)
-      ? `${scope}:${store.revision}:${store.omitted}`
-      : null,
+    needsBotList && (!calendar || visible) ? `${scope}:${store.revision}:${store.omitted}` : null,
     () => bridge.invoke({ type: "readBotRoutines", botId: nav.bot! }),
   );
   // Refreshing a bot's list mustn't unmount its calendar and lose the day in view.
@@ -999,8 +995,12 @@ export function RoutinesView({
     owner !== null &&
     owner === state.connection.gatewayId &&
     store.removed?.id !== nav.routine;
-  const [detail, retryDetail] = useKeyedRead(
-    direct ? JSON.stringify([scope, state.connection.hello, nav.routine, store.revision]) : null,
+  // A pending or failed refresh retires the old Skip or Undo until the bot answers.
+  const pendingBot = needsBotList && botRead.status !== "ready" ? botRead : null;
+  const [byId, retryId] = useKeyedRead(
+    direct && !pendingBot
+      ? JSON.stringify([scope, state.connection.hello, nav.routine, store.revision])
+      : null,
     () =>
       bridge.invoke({
         type: "readRoutine",
@@ -1009,6 +1009,8 @@ export function RoutinesView({
       }),
     bridge,
   );
+  const detail = pendingBot ?? byId;
+  const retryDetail = pendingBot ? retryBot : retryId;
   const exact = detail.status === "ready" ? detail.value : null;
   const routine =
     listedRoutine ??
