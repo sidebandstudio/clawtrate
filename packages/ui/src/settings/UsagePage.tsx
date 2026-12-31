@@ -37,9 +37,11 @@ import {
   REMOVED,
   subscriptionGroups,
 } from "../bots/runs-on-words.ts";
+import { homeInside, namesHomes } from "../computer-title.ts";
 import { fullDate, machineName } from "../format.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { ChevronIcon, ClockIcon, InfoIcon, RowsIcon } from "../icons.tsx";
+import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import { InfoSheet } from "./InfoSheet.tsx";
 import {
   BackTo,
@@ -1419,6 +1421,12 @@ export function useUsagePage({
   const [named, setNamed] = useState<ReadonlyMap<string, Account>>(new Map());
   const [bot, setBot] = useState<string | null>(null);
   if (!active && !away && bot !== null) setBot(null);
+  // Another computer has its own subscriptions and bots: a choice made on the last one names none.
+  useMachineChange(useLastVerified(state.connection), () => {
+    setAccounts(null);
+    setNamed(new Map());
+    setBot(null);
+  });
   const [answered, setAnswered] = useState<typeof asked>(null);
   if (asked !== answered) {
     setAnswered(asked);
@@ -1490,6 +1498,10 @@ export function useUsagePage({
       )
     : [];
 
+  // The sidebar lists bots of every computer; these numbers are of the one connected.
+  const homes = namesHomes(state.botHomes) ? state.botHomes! : [];
+  const here = homes.length > 1 && homes.find((each) => each.current);
+
   const choices = !read.unavailable && !read.refused;
   const top = (
     <PageAction>
@@ -1556,7 +1568,14 @@ export function useUsagePage({
         {children}
         {report && (
           <p className="u-hint" data-testid="usage-hint">
-            Only activity recorded by Clawtrate is included. The API equivalent isn't a bill.
+            Only activity recorded by Clawtrate
+            {here && (
+              <>
+                {" "}
+                on <bdi>{homeInside(here)}</bdi>
+              </>
+            )}{" "}
+            is included. The API equivalent isn't a bill.
           </p>
         )}
         {weekLimit.notice}
