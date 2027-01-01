@@ -583,6 +583,55 @@ it("#9164: a Slack chat archived or deleted in Clawtrate starts a new one, and s
   expect((await typed()).lost).toBeUndefined();
 });
 
+it("#9164: a message that ended alone is not told as a deleted chat", async () => {
+  const f = await open();
+  const link = f.link();
+  const slack = { direct: true, follows: true };
+  const typed = (threadId: string) => f.chat.receive(f.message(link, { threadId, ...slack }));
+  // One that waited for Start, and was dismissed.
+  f.chat.dismiss(SAM, await f.take(f.undated(link, { threadId: "1.1", ...slack })));
+  f.clock.advance(1);
+  expect(typed("2.2")).toEqual({ result: "running", seq: expect.any(Number) });
+  await f.idle();
+  // One that waited behind another as the link got its next bot.
+  f.steps = [HOLD];
+  f.clock.advance(1);
+  typed("3.3");
+  typed("4.4");
+  await vi.waitFor(() => expect(f.given.length).toBe(2));
+  f.clock.advance(1);
+  expect(f.chat.move(SAM, link.id, "cedar")).toBe(true);
+  f.steps = undefined;
+  await f.idle();
+  f.clock.advance(1);
+  expect(typed("5.5")).toEqual({ result: "running", seq: expect.any(Number) });
+  await f.idle();
+});
+
+it("#9164: eight hours count from now once a clock that was ahead is set right, and to the moment", async () => {
+  const f = await open();
+  const link = f.link();
+  let n = 0;
+  const typed = async () => {
+    n += 1;
+    await f.take(f.message(link, { threadId: `${n}.1`, direct: true, follows: true }));
+    return f.taskOf(link);
+  };
+  const first = await typed();
+  f.clock.advance(-20 * 60 * 60_000);
+  f.chat.setRight();
+  f.clock.advance(PRIVATE_CHAT_MS - 1);
+  expect(await typed()).toBe(first);
+  f.clock.advance(PRIVATE_CHAT_MS);
+  const second = await typed();
+  expect(second).not.toBe(first);
+
+  f.clock.advance(-20 * 60 * 60_000);
+  f.chat.setRight();
+  f.clock.advance(PRIVATE_CHAT_MS);
+  expect(await typed()).not.toBe(second);
+});
+
 it("#9164: a chat from before it could have several threads goes on after the update", () => {
   const db = new DatabaseSync(":memory:");
   onTestFinished(() => db.close());

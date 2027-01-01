@@ -836,8 +836,9 @@ export class Chat {
   }
 
   /**
-   * No link was made or changed later than now. Such a time is from a clock that was ahead and has
-   * been set right, and would turn questions away until then.
+   * No link was made or changed later than now, and no chat was written in. Such a time is from a
+   * clock that was ahead and has been set right, and would turn questions away until then, or keep a
+   * chat going for longer.
    */
   setRight(): void {
     const now = this.#options.clock.now();
@@ -846,6 +847,7 @@ export class Chat {
         this.#db.prepare("UPDATE chat_links SET linked_at = ? WHERE id = ?").run(now, id);
       if (Number(readMeta(this.#db, usedAt(id)) ?? 0) > now) writeMeta(this.#db, usedAt(id), now);
     }
+    this.#db.prepare("UPDATE chat_threads SET last_at = ?1 WHERE last_at > ?1").run(now);
   }
 
   /** The service says the link is over there. */
@@ -1035,11 +1037,15 @@ export class Chat {
         .get(String(taskId));
       return task?.archived_at === null ? undefined : ("archived" as const);
     }
-    // Its messages went with it. After "New chat" they are still there.
+    // Its messages went with it. After "New chat" they are still there. One that never ran, or that
+    // ended because its link changed, went alone and tells nothing of the chat.
     const last = this.#db
       .prepare(
         `SELECT received_at, EXISTS (SELECT 1 FROM messages WHERE id = message_id) AS there
-         FROM chat_events WHERE link_id = ? AND thread_id = ? ORDER BY seq DESC LIMIT 1`,
+         FROM chat_events WHERE link_id = ? AND thread_id = ? AND turn_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM receipts
+             WHERE command_id IN ('${CHANGED}' || seq, '${HELD}' || seq))
+         ORDER BY seq DESC LIMIT 1`,
       )
       .get(linkId, threadId ?? null);
     const late = this.#options.clock.now() - PRIVATE_CHAT_MS;

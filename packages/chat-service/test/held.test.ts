@@ -692,6 +692,20 @@ describe("a question whose computer can't be reached", () => {
     },
   );
 
+  it("#9164: new chat in Slack's direct messages ends each earlier question there, in any thread", async () => {
+    const { connects, passes, room, told } = createRoom();
+    const sentAt = Date.now();
+    await room.deliver(question("earlier", { direct: true, threadId: "2", sentAt: sentAt - 2 }));
+    await room.deliver(question("elsewhere", { threadId: "3", sentAt: sentAt - 1 }));
+    await room.deliver(question("later", { direct: true, threadId: "4", sentAt: sentAt + 1 }));
+    const reset = { direct: true, threadId: "5", sentAt, text: "new chat", files: [] };
+    await room.deliver(question("reset", reset));
+    await passes(0);
+    expect(told).toContainEqual(["earlier", "ended"]);
+    const { events } = await connects();
+    expect(events.toSorted()).toEqual(["elsewhere", "later", "reset"]);
+  });
+
   it("#5721: is over with a Stop or a new chat in its own chat, and in no other", async () => {
     for (const [what, more] of [
       ["stop", { kind: "stop", text: undefined, files: undefined }],
