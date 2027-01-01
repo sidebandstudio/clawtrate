@@ -844,7 +844,8 @@ function RoutineDetail({
     setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
   const gone = deleted || ranOnce !== null;
   const waits = gone ? null : words.waits;
-  const off = gone ? null : offWords(routine, now);
+  // The run at work has its own line.
+  const off = gone || routine.runningAt !== null ? null : offWords(routine, now);
   // A wait changes the first page, but only a new run moves the older pages.
   const pageKey = JSON.stringify([drawn, id, routine.lastRunAt, routine.runningAt]);
   const readKey =

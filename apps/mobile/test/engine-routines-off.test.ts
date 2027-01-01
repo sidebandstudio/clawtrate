@@ -2,7 +2,7 @@
 import "./row-gestures.ts";
 import type { BridgeCommand, RoutineSchedule } from "@clawtrate/core";
 import { createElement } from "react";
-import { act, type ReactTestRenderer } from "react-test-renderer";
+import type { ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 import { stamp, until } from "../../../packages/engine-client/test/engine.ts";
 import { Routines } from "../src/screens/Routines.tsx";
