@@ -14,12 +14,21 @@ export interface ThisMacNote {
   engineLeft?: true;
 }
 
+/** The restarts in a row that didn't bring `version` in. `time`: the last one counted. */
+export interface ThisMacMisses {
+  version: string;
+  count: number;
+  time: string;
+}
+
 export interface ThisMacNotes {
   read(): Promise<ThisMacNote | null>;
   write(note: ThisMacNote): Promise<void>;
   clear(): Promise<void>;
   /** As the app ends, when nothing is waited for. */
   clearNow(): void;
+  misses(): Promise<ThisMacMisses | null>;
+  keepMisses(misses: ThisMacMisses | null): Promise<void>;
 }
 
 const LIMIT = 1024;
@@ -40,9 +49,17 @@ function noteOf(value: unknown): ThisMacNote | null {
   };
 }
 
+function missesOf(value: unknown): ThisMacMisses | null {
+  const { version, count, time } = (value ?? {}) as Partial<Record<keyof ThisMacMisses, unknown>>;
+  if (parseVersion(version) === null || typeof time !== "string") return null;
+  if (!Number.isSafeInteger(count) || (count as number) < 1) return null;
+  return { version, count, time } as ThisMacMisses;
+}
+
 /** A note that can't be read or written never stops an update: the restart has its own record. */
 export function thisMacNotes(directory: string): ThisMacNotes {
   const file = join(directory, "this-mac-update.json");
+  const missed = join(directory, "this-mac-restarts.json");
   // One at a time, in the order they were asked for.
   let tail: Promise<unknown> = Promise.resolve();
   let ended = false;
@@ -51,28 +68,30 @@ export function thisMacNotes(directory: string): ThisMacNotes {
     tail = done;
     return done;
   };
+  const readFrom = <T>(path: string, of: (value: unknown) => T | null) =>
+    queue(async () => {
+      const handle = await open(path, "r");
+      try {
+        const bytes = Buffer.alloc(LIMIT + 1);
+        const { bytesRead } = await handle.read(bytes);
+        return bytesRead > LIMIT ? null : of(JSON.parse(bytes.toString("utf8", 0, bytesRead)));
+      } finally {
+        await handle.close();
+      }
+    }, null);
+  async function save(path: string, value: unknown, still = () => true) {
+    const next = path + ".next";
+    await rm(next, { force: true });
+    await writeFile(next, JSON.stringify(value), { mode: 0o600, flag: "wx", flush: true });
+    if (still()) await rename(next, path);
+  }
   return {
-    read: () =>
-      queue(async () => {
-        const handle = await open(file, "r");
-        try {
-          const bytes = Buffer.alloc(LIMIT + 1);
-          const { bytesRead } = await handle.read(bytes);
-          return bytesRead > LIMIT
-            ? null
-            : noteOf(JSON.parse(bytes.toString("utf8", 0, bytesRead)));
-        } finally {
-          await handle.close();
-        }
-      }, null),
-    write: (note) =>
-      queue(async () => {
-        const next = file + ".next";
-        await rm(next, { force: true });
-        await writeFile(next, JSON.stringify(note), { mode: 0o600, flag: "wx", flush: true });
-        if (!ended) await rename(next, file);
-      }, undefined),
+    read: () => readFrom(file, noteOf),
+    write: (note) => queue(() => save(file, note, () => !ended), undefined),
     clear: () => queue(() => rm(file, { force: true }), undefined),
+    misses: () => readFrom(missed, missesOf),
+    keepMisses: (misses) =>
+      queue(() => (misses ? save(missed, misses) : rm(missed, { force: true })), undefined),
     clearNow() {
       ended = true;
       try {

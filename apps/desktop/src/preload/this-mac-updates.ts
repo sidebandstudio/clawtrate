@@ -25,4 +25,5 @@ export const thisMac: ThisMacUpdates = {
   update: (id, how) => ask("update", String(id), { now: how?.now === true }),
   stop: () => ask("stop"),
   seen: () => ask("seen"),
+  openDownloadPage: async () => void (await ask("download-page")),
 };

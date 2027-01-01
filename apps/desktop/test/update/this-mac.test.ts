@@ -12,7 +12,7 @@ import {
 } from "@clawtrate/core";
 import { afterEach, expect, it, vi } from "vitest";
 import type { RestartAnswer, RestartQuestion } from "../../src/main/update/service.ts";
-import { thisMacUpdate } from "../../src/main/update/this-mac.ts";
+import { DOWNLOAD_PAGE, thisMacUpdate } from "../../src/main/update/this-mac.ts";
 import { thisMacNotes, type ThisMacNote } from "../../src/main/update/this-mac-note.ts";
 import { tempDir } from "./harness.ts";
 
@@ -99,6 +99,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     dismiss: vi.fn(),
   };
   const notes = thisMacNotes(dir.path);
+  const open = vi.fn();
   const mac = thisMacUpdate({
     updates: {
       get: () => snapshot,
@@ -120,6 +121,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
       return answers.shift();
     },
     notes,
+    open,
     changed: (now) => seen.push(now),
     answerMs: 30,
   });
@@ -145,6 +147,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
       mac,
       dir,
       notes,
+      open,
       seen,
       set,
       download,
@@ -424,6 +427,79 @@ it("#9097: a restart that came back with the old app says so", async () => {
   expect(s.mac.get().last).toMatchObject({ at: "restart", reason: "old-version", again: true });
 });
 
+/** A start of the old version after the restart handed over at `time`. `quit: null`: no record of it. */
+async function missed(
+  time: string,
+  dir?: ReturnType<typeof tempDir>,
+  {
+    target = "0.2.258",
+    quit = "finished",
+  }: { target?: string; quit?: "finished" | "not-finished" | "not-read" | null } = {},
+) {
+  const s = stand(dir && { dir });
+  s.attempt({
+    ...{ kind: "old-version-running", target, from: "0.2.257", running: "0.2.257" },
+    ...{ track: "stable", time, ...(quit && { quit }) },
+  });
+  await s.mac.open();
+  return s;
+}
+
+it("#9097: the second restart in a row without the version leads to the download page", async () => {
+  const first = await missed("one");
+  expect(first.mac.get().last).toMatchObject({ reason: "old-version", again: true });
+  expect(first.mac.get().last).not.toHaveProperty("byHand");
+  // Opened again with no restart in between: still the first.
+  const reopened = await missed("one", first.dir);
+  expect(reopened.mac.get().last).toMatchObject({ again: true });
+  const second = await missed("two", first.dir);
+  const byHand = { at: "restart", reason: "old-version", again: false, byHand: true };
+  expect(second.mac.get().last).toMatchObject(byHand);
+  // Looking at it, or finding the same version again, doesn't lead back into the restart.
+  second.mac.seen();
+  second.set(OFFERED);
+  expect(second.mac.get().last).toMatchObject(byHand);
+  expect((await missed("two", first.dir)).mac.get().last).toMatchObject(byHand);
+  second.mac.openDownloadPage();
+  expect(second.open.mock.calls).toEqual([[DOWNLOAD_PAGE]]);
+  expect(DOWNLOAD_PAGE).toBe("https://clawtrate.dev/download/");
+});
+
+it("#9097: only a restart that happened counts towards the download page", async () => {
+  const first = await missed("one");
+  // Nothing was handed over, or the app was stopped before it had quit.
+  for (const [time, quit] of [
+    ["two", null],
+    ["three", "not-finished"],
+    ["four", "not-read"],
+  ] as const) {
+    const s = await missed(time, first.dir, { quit });
+    expect(s.mac.get().last).toMatchObject({ reason: "old-version", again: true });
+  }
+  const s = stand({ dir: first.dir });
+  await s.mac.open();
+  s.download.mockImplementation(async () => {
+    s.set({ kind: "failed", stage: "download", reason: "unreachable" });
+    return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
+  });
+  s.mac.update(id);
+  await vi.waitFor(() => expect(s.mac.get().last).toMatchObject({ at: "download", again: true }));
+  expect(await s.notes.misses()).toMatchObject({ count: 1, time: "one" });
+});
+
+it("#9097: a newer version, or one that is in, starts again from no restarts", async () => {
+  const { dir } = await missed("one");
+  const second = await missed("two", dir);
+  second.set({ ...OFFERED, version: "0.2.259" } as DesktopUpdateState);
+  expect(second.mac.get()).toMatchObject({ ready: { version: "0.2.259" }, last: null });
+  expect(await second.notes.misses()).toBeNull();
+  const newer = await missed("three", dir, { target: "0.2.259" });
+  expect(newer.mac.get().last).toMatchObject({ version: "0.2.259", again: true });
+  const inPlace = stand({ dir, running: "0.2.259" });
+  await inPlace.mac.open();
+  expect(await inPlace.notes.misses()).toBeNull();
+});
+
 it("#9097: the app killed halfway says so at its next start, and a person's own quit leaves nothing", async () => {
   const s = stand();
   await s.mac.open();
@@ -467,6 +543,7 @@ it("#9097: a note that is broken or from elsewhere says nothing", async () => {
   for (const text of ["", "{", '{"from":"x"}', JSON.stringify({ from: "0.2.1", app: null })]) {
     const s = stand();
     await writeFile(join(s.dir.path, "this-mac-update.json"), text);
+    await writeFile(join(s.dir.path, "this-mac-restarts.json"), text);
     await s.mac.open();
     expect(s.mac.get()).toMatchObject({ step: { kind: "idle" }, last: null });
   }

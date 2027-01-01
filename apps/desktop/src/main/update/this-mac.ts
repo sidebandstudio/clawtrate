@@ -19,11 +19,15 @@ import {
 } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { RestartAnswer, RestartQuestion } from "./service.ts";
-import type { ThisMacNote, ThisMacNotes } from "./this-mac-note.ts";
+import type { ThisMacMisses, ThisMacNote, ThisMacNotes } from "./this-mac-note.ts";
 import { isNewer, parseVersion } from "./version.ts";
 
 /** How long the new app's engine, or a separate one after its update, may take to answer. */
 export const ANSWER_MS = 60_000;
+/** The same page for every version. Nothing a feed says ever reaches the browser. */
+export const DOWNLOAD_PAGE = "https://clawtrate.dev/download/";
+/** From this many restarts in a row without the version, another one is no way on. */
+const MISSES = 2;
 /** A wait also ends by what tells nobody, such as a call or a message on its way. */
 const LOOK_MS = 1_000;
 
@@ -53,6 +57,8 @@ export interface ThisMacOptions {
    */
   question(): (asking: () => void) => RestartAnswer | Promise<RestartAnswer>;
   notes: ThisMacNotes;
+  /** Opens a page in the browser. */
+  open(url: string): void;
   changed(now: ThisMacUpdate): void;
   answerMs?: number;
 }
@@ -86,6 +92,7 @@ export function thisMacUpdate(options: ThisMacOptions) {
   let last: ThisMacLast | null = null;
   /** A start after an update, until the engine it waits for says its version. */
   let confirming: { note: ThisMacNote; late: boolean } | null = null;
+  let misses: ThisMacMisses | null = null;
   let closed = false;
   let published = "";
   /** The newest version seen for the app, kept while a check looks again or failed. */
@@ -268,6 +275,14 @@ export function thisMacUpdate(options: ThisMacOptions) {
     options.changed({ revision, ...shown });
   }
 
+  /** A newer version than the one that didn't go in starts from nothing. */
+  function forget() {
+    if (!misses || !newer(appVersion(updates.get()), misses.version)) return;
+    misses = null;
+    if (last?.kind === "failed" && last.byHand) last = null;
+    void notes.keepMisses(null);
+  }
+
   const reply = (outcome: ThisMacUpdateReply["outcome"]): ThisMacUpdateReply => ({
     outcome,
     now: view(),
@@ -277,6 +292,7 @@ export function thisMacUpdate(options: ThisMacOptions) {
   function changed() {
     if (closed) return;
     confirm();
+    forget();
     const woken = wake;
     wake = Promise.withResolvers();
     woken.resolve();
@@ -505,8 +521,11 @@ export function thisMacUpdate(options: ThisMacOptions) {
   }
 
   /** After a start: the note and the service's record of the restart against what runs now. */
-  function begin(saved: ThisMacNote | null) {
+  function begin(saved: ThisMacNote | null, before: ThisMacMisses | null) {
     const { lastAttempt } = updates.get();
+    misses = before;
+    if (misses && (misses.version === runningVersion || newer(runningVersion, misses.version)))
+      misses = null;
     if (lastAttempt && !lastAttempt.triedAgain) {
       const { kind, target, from } = lastAttempt;
       const same = saved?.app === target ? saved : null;
@@ -515,7 +534,17 @@ export function thisMacUpdate(options: ThisMacOptions) {
           note: { engine: null, ...same, from, app: target, at: "restart" },
           late: false,
         };
-      else if (kind === "old-version-running") interrupted(same, target, "restart", "old-version");
+      else if (kind === "old-version-running") {
+        const { quit, time } = lastAttempt;
+        // Only an app that quit for it restarted. The same restart is found at every later start.
+        if (quit === "finished" && time && time !== misses?.time) {
+          misses = { version: target, count: 1, time };
+          if (before?.version === target) misses.count += before.count;
+        }
+        interrupted(same, target, "restart", "old-version");
+        if (misses?.version === target && misses.count >= MISSES)
+          last = { ...(last as Failed), again: false, byHand: true };
+      }
     } else if (saved) {
       const { app: to, engine: its, at } = saved;
       if (to !== null && to === runningVersion) confirming = { note: saved, late: false };
@@ -571,7 +600,11 @@ export function thisMacUpdate(options: ThisMacOptions) {
     changed,
     /** What the last start left is read once, before the page can press. */
     async open() {
-      begin(await notes.read());
+      const [saved, before] = [await notes.read(), await notes.misses()];
+      begin(saved, before);
+      // On the disk before the page can press again.
+      if (misses !== before) await notes.keepMisses(misses);
+      forget();
       publish();
     },
     /** While it runs, nothing else may install the update by itself. */
@@ -620,10 +653,12 @@ export function thisMacUpdate(options: ThisMacOptions) {
       return reply("stopped");
     },
     seen(): ThisMacUpdateReply {
-      last = null;
+      // Without it "Update available" would lead into the same restart again.
+      if (last?.kind !== "failed" || !last.byHand) last = null;
       publish();
       return reply("seen");
     },
+    openDownloadPage: () => options.open(DOWNLOAD_PAGE),
     /** The app ends. A quit by the person before anything was installed leaves nothing to report. */
     close() {
       if (closed) return;

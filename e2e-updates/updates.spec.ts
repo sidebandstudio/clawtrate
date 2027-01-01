@@ -1434,6 +1434,26 @@ const thisMacFlow = () => {
     await expect.poll(async () => (await thisMac(next))?.ready?.downloaded).toBe(true);
   });
 
+  test("#9097: two restarts in a row without the new version lead to the download page", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    desktopApp.resume();
+    let { page } = desktopApp;
+    for (const last of [{ again: true }, { again: false, byHand: true }]) {
+      await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
+      await pressUpdate(page);
+      // "Restarting" begins before the hand-over, and only a restart that was handed over counts.
+      await expect
+        .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+        .toBe("handed-to-system");
+      page = await desktopApp.relaunch("0.1.0");
+      await expect
+        .poll(async () => (await thisMac(page))?.last)
+        .toMatchObject({ kind: "failed", at: "restart", reason: "old-version", ...last });
+    }
+  });
+
   test("#9097: a bot at work finishes first, and the same chat, draft and selection come back", async ({
     desktopApp,
   }) => {

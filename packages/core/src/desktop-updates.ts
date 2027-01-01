@@ -136,6 +136,8 @@ export interface UpdateAttemptOutcome {
   track: UpdateTrack;
   from: string;
   running: string | null;
+  /** When it was handed over. Every later start that still finds this record says the same time. */
+  time?: string;
   /**
    * When the update did not take, and the build that handed it off records its quit: whether
    * that app finished quitting (`quitMs` after it asked to) or was stopped first, or that its

@@ -59,6 +59,11 @@ export type ThisMacLast =
       engineUpdated: string | null;
       /** Whether another press can help. */
       again: boolean;
+      /**
+       * Two restarts in a row didn't bring this version in: the download page is the way on
+       * (`openDownloadPage`). It stays, `seen` or not, until a version is in or a newer one is found.
+       */
+      byHand?: true;
     };
 
 /** This Mac's update as the host recorded it. The page adds nothing to it. */
@@ -90,4 +95,6 @@ export interface ThisMacUpdates {
   stop(): Promise<ThisMacUpdateReply | null>;
   /** The person saw how the last one ended. */
   seen(): Promise<ThisMacUpdateReply | null>;
+  /** Clawtrate's own download page in the browser. The host knows its address. */
+  openDownloadPage(): Promise<void>;
 }

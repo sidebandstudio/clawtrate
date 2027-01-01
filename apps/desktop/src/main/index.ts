@@ -1951,6 +1951,7 @@ async function startInterface(): Promise<void> {
         );
       },
       notes: thisMacNotes(userDir),
+      open: (url) => openExternally(url, (page) => shell.openExternal(page)),
       changed(now) {
         if (!window || window.isDestroyed()) return;
         const sender = window.webContents;
@@ -1964,6 +1965,7 @@ async function startInterface(): Promise<void> {
       ["update", mac.update],
       ["stop", mac.stop],
       ["seen", mac.seen],
+      ["download-page", mac.openDownloadPage],
     ] as const)
       ipcMain.handle(`clawtrate:update:this-mac:${name}`, (event, id: unknown, how: unknown) =>
         fromAppPage(event) ? answer(id, how) : null,

@@ -120,6 +120,8 @@ it("#9097: this Mac's update is offered only with chat updates on, and sends onl
     });
     await mac.stop();
     expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:this-mac:stop");
+    await (mac.openDownloadPage as (...args: unknown[]) => unknown)("https://elsewhere.example/");
+    expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:this-mac:download-page");
     invoke.mockRejectedValueOnce(new Error("no handler"));
     expect(await mac.get()).toBeNull();
     const listener = vi.fn();
