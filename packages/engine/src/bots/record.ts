@@ -1050,6 +1050,14 @@ function runsOnOf(
   };
 }
 
+/** The chat of the bot `botId` its own `set_bot_model` changes along with it (`here`), if it does. */
+function askedIn(state: StateView, command: Command, botId: string) {
+  const { by, here, taskId } = command.payload;
+  if (!command.id.startsWith(REPORT_ID_PREFIX) || by !== "bot" || here !== true) return undefined;
+  const task = typeof taskId === "string" ? state.task(taskId) : undefined;
+  return task?.botId === botId ? task : undefined;
+}
+
 /**
  * A bot's own change of what the bot `row` runs on, by its `set_bot_model` tool (`by` "bot", from
  * the engine's tools alone), as a line in the task it names: the events with that line, or as
@@ -2125,6 +2133,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (agent !== row.agent)
         for (const taskId of state.tasksOnTheirOwn(row.id))
           events.push({ kind: "task.model.set", taskId, payload: { model: null, effort: null } });
+      // The chat the person asked its bot in goes by the bot's model with it, keeping an effort of its
+      // own that the model takes.
+      const chat = askedIn(state, command, row.id);
+      if (agent === row.agent && chat !== undefined && chat.model !== null) {
+        const payload = {
+          model: null,
+          ...(chat.effort !== null && effortRefused(state, on, chat.effort) && { effort: null }),
+        };
+        events.push(
+          { kind: "task.model.set", taskId: chat.id, payload },
+          ...settingWritten(state, settingKey("chat-model", chat.id), command.id),
+        );
+      }
       // A card asking to turn it off stands for the setting as it was.
       if ("permissions" in change && change.permissions !== row.permissions)
         events.push(...closedByChange(state, row.id));
@@ -2235,7 +2256,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const was = { ...row, ...from, subscription: from.subscriptionId, model: from.modelId };
       const chats = (shown.chats ?? []).flatMap(({ taskId, model, effort }) => {
         const chat = state.task(taskId);
-        if (chat?.botId !== row.id || chat.model !== null || chat.effort !== null) return [];
+        if (chat?.botId !== row.id || chat.model !== null) return [];
+        // One that kept its own effort through the change has that one still.
+        if (chat.effort !== null && chat.effort !== effort) return [];
         const own = { ...was, model: model ?? was.model };
         if (googleChoiceRefused(state, command, row, own, was) !== undefined) return [];
         return [{ kind: "task.model.set", taskId, payload: { model, effort } }];

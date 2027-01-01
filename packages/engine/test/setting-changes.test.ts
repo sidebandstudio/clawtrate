@@ -36,7 +36,7 @@ import {
   settingNotTheOwner,
   SETTINGS,
 } from "../src/setting-changes.ts";
-import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { MODEL_COST, NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
 import {
   askAgain,
@@ -51,6 +51,7 @@ import {
   setRunTimeLimit,
 } from "../src/tools/change-setting.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
+import { setBotModel } from "../src/tools/subscriptions.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { setFastMode } from "../src/tools/run-settings.ts";
 import { notGivenTo } from "../src/tools/server.ts";
@@ -216,6 +217,8 @@ function setting({
   const meanwhile: (() => void)[] = [];
   /** The subscriptions a look found signed out. */
   const signedOut = new Set<string>();
+  /** The models Codex's own list has. */
+  const models: unknown[] = [];
   const context = (): ToolContext =>
     ({
       botId: "ada",
@@ -226,6 +229,7 @@ function setting({
       signal: new AbortController().signal,
       canAsk: canAskOf,
       programs: {
+        list: () => [{ agent: "codex", modelsListed: true, models }],
         // It reads the record, as the engine's own does.
         signInOf: ({ id }: { id: string }) =>
           record.view((state) => state.subscription(id)) && {
@@ -278,6 +282,7 @@ function setting({
       answers,
       meanwhile,
       signedOut,
+      models,
       call,
       run,
       startsOn,
@@ -2197,5 +2202,92 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     for (const by of [e.kit, e.noor])
       expect(await undo(by)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
     expect(await undo(e.own)).toMatchObject({ ok: true });
+  });
+});
+
+describe("#9109: a model for one chat", () => {
+  /** Ada on Codex with two models to choose from, and the model of the chat the tool is called in. */
+  const chats = () => {
+    const s = setting();
+    const listed = ["gpt-a", "gpt-b"].map((id, index) => ({
+      ...{ id, name: id.toUpperCase().replace("-", " "), isDefault: index === 0 },
+      ...{ efforts: ["low", "medium"], defaultEffort: "medium", fast: false },
+    }));
+    s.write(
+      `INSERT OR REPLACE INTO subscription_state (subscription_id, models_json, models_at)
+       VALUES ('codex', '${JSON.stringify(listed)}', 1)`,
+    );
+    s.models.push(...listed);
+    const own = () => s.record.view((state) => state.task(s.taskId()))!.model;
+    const use = (model: string, only = true) =>
+      s.call(setBotModel, { subscription: "codex", model, ...(only && { only_this_chat: true }) });
+    return { ...s, own, use, bots: () => s.record.view((state) => state.bot("ada"))!.model };
+  };
+
+  it("#9109: only in this chat changes this chat alone, with a line and Undo", async () => {
+    const s = chats();
+    s.asked();
+    expect(await s.use("gpt-b")).toBe(`Ada now uses GPT B, in this chat only.${TOLD}`);
+    expect([s.own(), s.bots()]).toEqual(["gpt-b", null]);
+    expect(s.cards).toEqual([]);
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect([s.own(), s.bots()]).toEqual([null, null]);
+  });
+
+  it("#9109: a model the person picks in the chat's menu takes the line's Undo", async () => {
+    const s = chats();
+    s.asked();
+    await s.use("gpt-b");
+    s.ok("task.model.set", { taskId: s.taskId(), model: "gpt-a" });
+    expect(s.undo(s.changeOf(0)).receipt.error).toBe(SETTING_CHANGE_CHANGED_SINCE);
+    expect(s.own()).toBe("gpt-a");
+  });
+
+  it("#9109: the bot's own model chosen again for the chat it is asked in gives the chat that one", async () => {
+    const s = chats();
+    s.ok("bot.update", { botId: "ada", model: "gpt-b" });
+    s.ok("task.model.set", { taskId: s.taskId(), model: "gpt-a" });
+    s.asked();
+    expect(await s.use("gpt-b", false)).toBe(
+      `This chat now uses GPT B, as Ada does everywhere.${TOLD}`,
+    );
+    expect([s.own(), s.bots()]).toEqual([null, "gpt-b"]);
+  });
+
+  it("#9109: one chat takes only a model of the bot's own subscription, and only the bot's own chat", async () => {
+    const s = chats();
+    s.asked();
+    const elsewhere = { subscription: s.work, model: "gpt-b", only_this_chat: true };
+    expect(await s.call(setBotModel, elsewhere)).toMatchObject({
+      refused: expect.stringContaining("only the models of the subscription"),
+    });
+    const kits = { bot: "Kit", subscription: "codex", model: "gpt-b", only_this_chat: true };
+    expect(await s.call(setBotModel, kits)).toMatchObject({
+      refused: expect.stringContaining("Only your own chat"),
+    });
+    expect([s.own(), s.bots()]).toEqual([null, null]);
+  });
+
+  it("#9109: where replies can be billed by use, another model for the chat asks on a card that says so first", async () => {
+    const s = chats();
+    s.write(`UPDATE subscription_state SET limits_json = '{"windows":[],"none":true}'
+      WHERE subscription_id = 'codex'`);
+    s.asked();
+    s.answers.push(DECLINE, ALLOW);
+    expect(await s.use("gpt-b")).toMatchObject({ refused: DECLINED });
+    expect(s.cards[0]!.prompt).toBe(`Use GPT B in this chat?\n${MODEL_COST}`);
+    expect(s.own()).toBeNull();
+    expect(await s.use("gpt-b")).toBe(`Ada now uses GPT B, in this chat only.${TOLD}`);
+    expect(s.own()).toBe("gpt-b");
+  });
+
+  it("#9109: a run a routine or another bot began changes no chat's model", async () => {
+    for (const began of ["routine", "messaged"] as const) {
+      const s = chats();
+      await s[began]();
+      expect(await s.use("gpt-b"), began).toMatchObject({ refused: expect.any(String) });
+      expect(s.own(), began).toBeNull();
+      expect(s.cards, began).toEqual([]);
+    }
   });
 });

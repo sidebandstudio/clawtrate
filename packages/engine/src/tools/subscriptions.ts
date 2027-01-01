@@ -28,10 +28,18 @@ import {
   type ShellModel,
   type ShellSubscription,
 } from "../wire/frames.ts";
-import { botAddRefusal, subscriptionName, type Subscription } from "../subscriptions/record.ts";
+import {
+  billedByUse,
+  botAddRefusal,
+  subscriptionName,
+  type Subscription,
+} from "../subscriptions/record.ts";
 import { clockTime } from "../checkins/commands.ts";
 import { usableTimeZone } from "../situation.ts";
 import { effortOn, shownList } from "../agents/models.ts";
+import type { ChatModel } from "../tasks/own-model.ts";
+import { personBegan } from "../turns/run-limit.ts";
+import { changeSetting } from "./change-setting.ts";
 
 /** What a model id names for the agent's own choice, as the app's model menus name it. */
 export const OWN_CHOICE = "default";
@@ -291,15 +299,21 @@ function keptHere(context: ToolContext, programs: ToolPrograms, bot: BotRow): st
 }
 
 /**
- * The write `set_bot_model` makes and the bot it moves; that it would change nothing; or why it is
- * refused. It only reads.
+ * The write `set_bot_model` makes and the bot it moves, or what it sets for this chat alone; that it
+ * would change nothing; or why it is refused. It only reads.
  */
 function moveOf(
-  input: { bot?: string | undefined; subscription: string; model: string },
+  input: {
+    bot?: string | undefined;
+    subscription: string;
+    model: string;
+    only_this_chat?: boolean | undefined;
+  },
   context: ToolContext,
 ):
   | { refused: string; refusedDetail?: Payload }
   | { unchanged: string }
+  | { chat: ChatModel }
   | { row: BotRow; payload: Record<string, unknown> } {
   if (context.programs === undefined) return { refused: SUBSCRIPTION_REFUSALS.noPrograms };
   const programs = context.programs;
@@ -333,12 +347,29 @@ function moveOf(
   if (chosen === undefined) return { refused: refusals.noModel };
   const model = chosen === null ? null : chosen.id;
   const effort = effortOn(chosen ?? own, row.effort);
+  const chat = chatOf(context, row.id);
+  /** What the chat has on `model`: an effort of its own only where that model takes it. */
+  const inChat = (to: string | null): ChatModel => {
+    const kept = chat?.effort ?? null;
+    return {
+      model: to,
+      effort: kept !== null && effortOn(chosen ?? own, kept) === kept ? kept : null,
+    };
+  };
   const moving = to.id !== row.subscription || to.agent !== row.agent;
+  if (input.only_this_chat) {
+    if (chat === undefined) return { refused: ONLY_ITS_CHAT };
+    if (moving) return { refused: ONLY_ITS_MODELS(row.name) };
+    return { chat: inChat(model === row.model ? null : model) };
+  }
   // One chosen on another subscription doesn't count as chosen here (`whyNotRunnable`) until it is
   // chosen again.
   const counts = model === null || row.modelSubscription === row.subscription;
   // It takes no effort: one that would change alone is no change asked for.
   if (!moving && model === row.model && counts) {
+    // The bot has it already, and the chat it was asked in has another.
+    if (chat !== undefined && chat.model !== null && ofPerson(context))
+      return { chat: inChat(null) };
     return {
       unchanged: `${row.name} already runs on that: nothing changed.${keptHere(context, programs, row)}`,
     };
@@ -352,22 +383,52 @@ function moveOf(
       effort,
       by: "bot",
       taskId: context.taskId,
+      ...(chat !== undefined && chat.model !== null && ofPerson(context) && { here: true }),
     },
   };
 }
 
+const ONLY_ITS_CHAT =
+  "Only your own chat can have a model of its own here. Nothing was changed. Leave out bot, or only_this_chat.";
+const ONLY_ITS_MODELS = (name: string) =>
+  `One chat can use only the models of the subscription ${name} is on. Nothing was changed. To move ${name} there in every chat, leave out only_this_chat.`;
+
+/** The calling chat, when it is one of the bot `botId`. */
+const chatOf = ({ record, taskId }: ToolContext, botId: string) =>
+  record.view((state) => {
+    const task = state.task(taskId);
+    return task?.botId === botId ? task : undefined;
+  });
+
+/** Whether a person's own message began the run: only then does a chat's own model change with it. */
+const ofPerson = ({ record, turnId }: ToolContext): boolean =>
+  turnId !== undefined && record.view((state) => personBegan(state, state.turn(turnId)));
+
+/** Sets the calling chat's own model, said in a line with Undo. */
+const setChatModel = (context: ToolContext, chat: ChatModel): Promise<string> =>
+  changeSetting(
+    context,
+    "chat-model",
+    context.taskId,
+    chat,
+    "This chat already uses that: nothing changed.",
+  );
+
 export const setBotModel = defineTool({
   name: "set_bot_model",
   description:
-    "Moves a bot to another agent, subscription or model, as a bot's settings do: one change of " +
-    "what it runs on, and nothing else. Both are fixed choices from list_subscriptions: the " +
+    'Changes the model you or another bot run on, for "use opus", "switch to a cheaper model", ' +
+    '"use something smarter" or "move to my work account": another model, subscription or agent, as ' +
+    "a bot's settings do. Asked about yourself, it changes you in every chat, this one too; with " +
+    'only_this_chat, for "only in this chat" or "just here", it changes this chat alone. ' +
+    "The choices are fixed, from list_subscriptions: the " +
     "subscription's id (an agent's own is that agent's id, such as claude or codex) and one of " +
     `its model ids, or ${OWN_CHOICE} for the agent's own choice where list_subscriptions offers ` +
     "it. Its effort stays when the new model takes it. A bot that asks before changes isn't moved " +
     "to an agent that can't be held to it: only the person can do that. The task shows a line " +
     "saying what changed, and the person can undo it. Choosing again what the bot is set to " +
     "already, where that choice no longer counted, adds no line. " +
-    "A task that has its own model or effort keeps it, unless the agent changes. " +
+    "Another task that has its own model or effort keeps it, unless the agent changes. " +
     "Then it reads the bot back and returns what it runs on now, and whether that subscription " +
     "is signed in, or why it was refused.",
   input: {
@@ -379,17 +440,28 @@ export const setBotModel = defineTool({
     model: z
       .string()
       .describe(`A model id from that subscription's list, or ${OWN_CHOICE} where it is offered.`),
+    only_this_chat: z
+      .boolean()
+      .optional()
+      .describe("true only when the person wants it in this chat alone. Leave it out otherwise."),
   },
   refusal(input, context) {
     const move = moveOf(input, context);
     if ("refused" in move) return move.refusedDetail ? refuse(move) : move.refused;
+    if ("chat" in move) {
+      const { botId, taskId, turnId } = context;
+      const change = { botId, taskId, turnId, setting: "chat-model", of: taskId, to: move.chat };
+      return context.refusal("setting.change.bot", change);
+    }
     return "payload" in move ? context.refusal("bot.update", move.payload) : undefined;
   },
-  // Another model on the same subscription goes at once, with Undo.
+  // Another model on the same subscription goes at once, with Undo, unless it can cost money.
   mustAsk(input, context) {
-    if (context.checks?.asks(context) !== true) return false;
     const move = moveOf(input, context);
-    return "payload" in move && "subscription" in move.payload;
+    if (!("payload" in move)) return false;
+    if (!context.elsewhere && context.record.view((s) => billedByUse(s, input.subscription)))
+      return true;
+    return context.checks?.asks(context) === true && "subscription" in move.payload;
   },
   async run(input, context) {
     const programs = need(context);
@@ -397,6 +469,7 @@ export const setBotModel = defineTool({
     const move = moveOf(input, context);
     if ("refused" in move) return refuse(move);
     if ("unchanged" in move) return move.unchanged;
+    if ("chat" in move) return setChatModel(context, move.chat);
     // The one write the bot's settings send: a move names the agent and subscription with it.
     const { row } = move;
     const own = context.record.view((state) => state.tasksOnTheirOwn(row.id).length);
@@ -423,7 +496,9 @@ export const setBotModel = defineTool({
         ? ""
         : ` ${own === 1 ? "1 chat" : `${own} chats`} had a model or effort of ${own === 1 ? "its" : "their"} own and now ${own === 1 ? "uses" : "use"} ${bot.name}'s.`;
     const kept = keptHere(context, programs, bot);
-    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${back}${kept}`;
+    const here =
+      move.payload.here === true ? " This chat had its own model and uses it too now." : "";
+    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.${here}${back}${kept}`;
     // There the machine's own sign-in runs the bot, never this engine's.
     if (context.elsewhere) return runsOn;
     const program = agentRow(programs, subscription.agent);
@@ -456,8 +531,10 @@ export const setBotModel = defineTool({
 export const setOwnModel: Tool = {
   ...setBotModel,
   description:
-    "Moves you to another agent or model, as your settings do: one change of what you run on, " +
-    "and nothing else. On another computer it changes only you. The subscription is an agent's " +
+    'Changes the model you run on, for "use opus" or "switch to a cheaper model": another model or ' +
+    "agent, as your settings do, in every chat, this one too; with only_this_chat, for " +
+    '"only in this chat", in this chat alone. ' +
+    "On another computer it changes only you. The subscription is an agent's " +
     "own, named by that agent's id, such as claude or codex, and the model one of its model ids, " +
     `or ${OWN_CHOICE} for the agent's own choice where it has one. Your effort stays when the new ` +
     "model takes it. A bot that asks before changes isn't moved to an agent that can't be held to " +
@@ -472,6 +549,7 @@ export const setOwnModel: Tool = {
     model: z
       .string()
       .describe(`A model id of that agent, or ${OWN_CHOICE} for the agent's own choice.`),
+    only_this_chat: setBotModel.input.only_this_chat!,
   },
 };
 

@@ -611,6 +611,46 @@ describe("a bot's tools for Settings › Providers", () => {
     );
   });
 
+  it("#9109: asked by the person in a chat with a model of its own, it moves the bot and that chat, with one Undo for both", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    const other = String(s.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    for (const taskId of [s.taskId, other])
+      s.commit("task.model.set", { taskId, model: "sonnet", effort: "low" });
+    const chat = (taskId: string) => {
+      const { model, effort } = s.record.view((state) => state.task(taskId))!;
+      return { model, effort };
+    };
+    s.asked();
+    const said = await s.run(setBotModel, { subscription: "claude", model: "opus" });
+    expect(said).toContain("This chat had its own model and uses it too now.");
+    expect(s.bot("ada").model).toBe("opus");
+    // The effort chosen for the chat is none of the model's, and the other chat keeps its own.
+    expect(chat(s.taskId)).toEqual({ model: null, effort: "low" });
+    expect(chat(other)).toEqual({ model: "sonnet", effort: "low" });
+    const [line] = s.lines();
+    if (line?.kind !== "runs-on-changed") throw new Error("no line");
+    const undo = { botId: "ada", changeId: line.changeId };
+    expect(s.commit("bot.runs-on.undo", undo).receipt.error).toBeNull();
+    expect(s.bot("ada").model).toBeNull();
+    expect(chat(s.taskId)).toEqual({ model: "sonnet", effort: "low" });
+  });
+
+  it("#9109: Undo leaves the chat as the person chose it since", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: "low" });
+    s.asked();
+    await s.run(setBotModel, { subscription: "claude", model: "opus" });
+    s.commit("task.model.set", { taskId: s.taskId, model: null, effort: "high" });
+    const [line] = s.lines();
+    if (line?.kind !== "runs-on-changed") throw new Error("no line");
+    const undo = { botId: "ada", changeId: line.changeId };
+    expect(s.commit("bot.runs-on.undo", undo).receipt.error).toBeNull();
+    const task = s.record.view((state) => state.task(s.taskId));
+    expect(task).toMatchObject({ model: null, effort: "high" });
+  });
+
   it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {
     const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
     const listed = await s.run(listSubscriptions, {});
