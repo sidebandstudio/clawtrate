@@ -876,12 +876,11 @@ const anotherAccount = (
 
 /**
  * After these ends on Windows a row has no command to run by hand: what was fetched may not be its
- * maker's, a program couldn't be found from there, or an install may still run.
+ * maker's, a program couldn't be found from there, or somebody else's install may still run.
  */
 const NO_COMMAND_AFTER: readonly string[] = [
   "not-genuine",
   "path-unreadable",
-  "timed-out",
   "busy",
 ] satisfies Extract<InstallAnswer, { result: "failed" }>["reason"][];
 
@@ -1250,6 +1249,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   }
   /** Those whose last install had one of `NO_COMMAND_AFTER`: until the next, or this engine's end. */
   const noCommand = new Set<BotAgent>();
+  /** Those whose installer didn't end when it was told to, until it has: none starts beside it. */
+  const runsOn = new Set<BotAgent>();
   /** An installer of `agent` was let run, or its program starts. */
   const allowed = (agent: BotAgent): void => {
     noCommand.delete(agent);
@@ -1258,7 +1259,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** Whether `agent`'s row has the command for an install by hand: on Windows not while one runs. */
   const showsCommand = (agent: BotAgent): boolean =>
     windows === undefined ||
-    !(progress.has(agent) || notAllowed.has(agent) || noCommand.has(agent));
+    !(progress.has(agent) || runsOn.has(agent) || notAllowed.has(agent) || noCommand.has(agent));
   /** The scripts left there by `agent`'s installs. */
   const scriptsOf = (agent: BotAgent): string[] =>
     existsSync(installRoot) ? attemptsOf(installRoot, agent) : [];
@@ -2240,6 +2241,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     stopped: () => boolean,
     began: () => void,
   ): Promise<InstallAnswer> => {
+    if (runsOn.has(agent)) return failed("busy");
     const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
     let ran = false;
     const end = await installOnWindows({
@@ -2262,13 +2264,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         began();
         changed();
       },
-      ended: () => {
+      ended: (runs) => {
+        if (runs) runsOn.add(agent);
         installersRunning.delete(agent);
         atStep(agent, "check");
         changed();
       },
       endedLate: () => {
-        noCommand.delete(agent);
+        runsOn.delete(agent);
         if (!closed) void lookAfterInstaller(agent, false).then(changed);
       },
     });

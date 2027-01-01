@@ -4,7 +4,12 @@ import { existsSync, writeFileSync } from "node:fs";
 import type * as fsModule from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { END_MS, type WindowsInstall, type WindowsReady } from "../src/agents/install-windows.ts";
+import {
+  END_MS,
+  LOOK_LIMIT_MS,
+  type WindowsInstall,
+  type WindowsReady,
+} from "../src/agents/install-windows.ts";
 import {
   INSTALL_LIMIT_MS,
   INSTALL_SETTLE_MS,
@@ -282,8 +287,18 @@ describe("the command on a row on Windows", () => {
     await vi.waitFor(() => expect(setup.ended).toBe(1));
     pc.clock.advance(END_MS);
     expect(await answer).toEqual(failed("timed-out"));
-    expect(await pc.install("claude")).toEqual(failed("busy"));
+    // Also when a look would take too long: none is begun.
+    const { looks } = pc.computer;
+    pc.computer.look = new Promise(() => {});
+    const again = pc.install("claude");
+    await vi.waitFor(async () => {
+      pc.clock.advance(LOOK_LIMIT_MS);
+      expect(await Promise.race([again, undefined])).toBeDefined();
+    });
+    expect(await again).toEqual(failed("busy"));
+    expect(pc.computer.looks).toBe(looks);
     expect(said(pc).command).toBe(false);
+    pc.computer.look = undefined;
     setup.exit(1);
     await vi.waitFor(() => expect(said(pc)).toEqual(OPEN));
   });

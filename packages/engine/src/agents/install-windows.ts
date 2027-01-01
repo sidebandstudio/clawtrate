@@ -332,9 +332,12 @@ export interface WindowsInstalling extends Pick<
    * whether it is there, or undefined when that can't be told.
    */
   isThere(over: AbortSignal): Promise<boolean | undefined>;
-  /** Called as the installer starts, and as it has ended or the engine waits for it no more. */
+  /**
+   * Called as the installer starts, and as it has ended or the engine waits for it no more: `runs`
+   * says that it hasn't ended.
+   */
   began(): void;
-  ended(): void;
+  ended(runs: boolean): void;
   /** Called when an installer that didn't end when it was told to has ended after all. */
   endedLate(): void;
   /** How long the installer may run. */
@@ -471,7 +474,7 @@ export async function installOnWindows(
     const all = endAll();
     letGo();
     await all;
-    if (installer !== undefined) engine.ended();
+    if (installer !== undefined) engine.ended(running.has(installer));
     // The program can be there from then on, whatever else still runs.
     if (installer !== undefined && running.has(installer))
       void installer.exited.then(() => engine.endedLate());
