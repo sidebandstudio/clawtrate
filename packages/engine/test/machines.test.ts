@@ -1209,7 +1209,8 @@ describe("what the machine keeps for itself", () => {
     expect(agent.opened).toHaveLength(2);
   });
 
-  it("a computer tells its home when its limit stops allowing full access, and when it allows it again", async () => {
+  /** A computer linked to its home, and each time it said there whether full access isn't allowed. */
+  async function saysItsLimit() {
     const said: unknown[] = [];
     const at = await fakeHome((frame, socket) => {
       if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE));
@@ -1217,20 +1218,38 @@ describe("what the machine keeps for itself", () => {
       if (body?.kind === "agents") said.push(body.fullNotAllowed);
     });
     const work = keptJoined(at);
-    const running = working(work, {
+    const { refresh } = working(work, {
       agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
     });
     await vi.waitFor(() => expect(said).toContain(undefined));
-    setWork(work, { limit: "auto-edit" });
+    return { said, work, refresh };
+  }
+
+  it("a computer tells its home when its limit stops allowing full access, and when it allows it again", async () => {
+    const { said, work, refresh } = await saysItsLimit();
+    const limit = (to: PermissionMode) => {
+      setWork(work, { limit: to });
+      refresh();
+    };
+    limit("auto-edit");
     await vi.waitFor(() => expect(said.at(-1)).toBe(true), 5_000);
     const count = said.length;
     // Lower still says nothing new.
-    setWork(work, { limit: "ask" });
-    running.refresh();
-    setWork(work, { limit: "full-access" });
+    limit("ask");
+    limit("full-access");
     await vi.waitFor(() => expect(said.at(-1)).toBeUndefined(), 5_000);
     expect(said).toHaveLength(count + 1);
   });
+
+  it("#9327: a computer notices by itself that its limit changed, and tells its home", async () => {
+    const { said, work } = await saysItsLimit();
+    // A Mac can miss a change made just as the watch begins, so it is saved again until it is noticed.
+    const saved = () => {
+      setWork(work, { limit: "auto-edit" });
+      expect(said.at(-1)).toBe(true);
+    };
+    await vi.waitFor(saved, { timeout: 50_000, interval: 1_000 });
+  }, 60_000);
 
   it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {
     const at = await home();
