@@ -80,7 +80,7 @@ import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { overWords } from "./over-words.ts";
-import { RECOVERY } from "./recovery-words.ts";
+import { RECOVERY, timePassed } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
 import {
@@ -1670,7 +1670,7 @@ export function RoutinesView({
             actions={actions}
             narrow={narrow}
             held={team.owns}
-            over={isOver(live, now)}
+            over={!live.enabled && timePassed(live.schedule, now)}
             onEdit={() => edit({ mode: "edit", routine: live })}
             onDelete={() => remove(live)}
             removesNow={deletesAtOnce(state.connection)}
@@ -2166,7 +2166,7 @@ function PageActions({
   narrow: boolean;
   /** Its page has Resume and Run once now itself, once they work (`TeamRecovery`). */
   held: boolean;
-  /** One-time, and its time has passed: there is nothing to resume (`isOver`). */
+  /** One-time, and its time has passed: there is nothing to resume, held for its team or not. */
   over: boolean;
   onEdit: () => void;
   onDelete: () => void;

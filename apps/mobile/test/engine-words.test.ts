@@ -111,6 +111,22 @@ describe("the phone's lines on the engine", () => {
     ]);
   });
 
+  it("#9018: before the bots were ever read, Home doesn't say there are none", () => {
+    const idle = { status: "idle", error: null };
+    expect([listNote(0, idle, on), listNote(0, idle)]).toEqual([
+      {
+        title: "Bots not loaded yet",
+        body: "The bots on Garden Mac show here once it connects.",
+        state: "loading",
+      },
+      {
+        title: "Bots not loaded yet",
+        body: "Your bots show here once this iPhone connects.",
+        state: "loading",
+      },
+    ]);
+  });
+
   it("keep a gateway's words", () => {
     expect([
       waitWords("waiting", {}),

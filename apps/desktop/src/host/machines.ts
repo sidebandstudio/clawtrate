@@ -3505,7 +3505,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return used ? workFileForSave(used.client!, stamp, file) : computers.workFile(stamp, file);
     },
     reattach: (engine) => computers.reattach(engine),
-    detach: () => computers.detach(),
+    detach: (diskFull) => computers.detach(diskFull),
     async stop() {
       await runtime.close();
       for (const machine of machines) machine.unfollow();

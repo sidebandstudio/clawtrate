@@ -22,7 +22,7 @@ import {
   type findHistory,
 } from "./find-history.ts";
 import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
-import { LIVE_FOLD, openLiveFold } from "./folds.ts";
+import { LIVE_FOLD, openLiveFold, openTeamAnswer } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { cutBlocks } from "./work/code-lines.ts";
 import { foldCase } from "./work/reader-find.ts";
@@ -287,7 +287,9 @@ export function FindBar({
     const unfolded = unfolding.current;
     unfolding.current = false;
     if (!match) return;
-    const opened = reveal(match.startContainer) || unfolded;
+    // Only for the person's move: an answer they fold again stays folded while the chat changes.
+    const whole = moved && openTeamAnswer(match.startContainer);
+    const opened = reveal(match.startContainer) || unfolded || whole;
     // A match behind Show all starts at its block, any other in a text.
     const from = match.startContainer;
     const cut = from instanceof Element ? cutBlocks.get(from) : undefined;

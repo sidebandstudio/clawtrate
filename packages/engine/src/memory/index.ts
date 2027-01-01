@@ -23,6 +23,13 @@ import {
   type MemoryItem,
   notOneItem,
 } from "./items.ts";
+import {
+  appendSelection,
+  selectedNotes,
+  importLine,
+  withoutSelection,
+  type NoteImport,
+} from "./import.ts";
 import { MAX_TEAM_NOTES } from "./team-notes.ts";
 import type { KeptItem, NotesRemoval, RememberCall } from "./rows.ts";
 import { BOT_FOLDER } from "../bots/bot.ts";
@@ -457,6 +464,7 @@ function change(
   at: number,
   exact: boolean | "archive" = false,
   entryId?: () => string | undefined,
+  sources?: ReadonlyMap<string, MemorySource>,
 ): void {
   const before = look(place, botId, file);
   const next = edit(before.text, before.hash);
@@ -480,7 +488,7 @@ function change(
   }
   endUndos(place, botId, file, next);
   const identity = savedNotes(place, botId, file);
-  const by = { source, at, entryId: entryId?.() };
+  const by = { source, at, entryId: entryId?.(), sources };
   place.record.memoryRows().seen(keyOf(botId, file), next, at, by, identity);
 }
 
@@ -555,9 +563,15 @@ export function remember(
       const after = memoryItems(next);
       // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
       const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
-      const there = items.find((item) =>
-        reference ? item.text === added : oneLine(item.text) === oneLine(added ?? line),
+      const words = oneLine(added ?? line);
+      const alike = items.filter((item) =>
+        reference ? item.text === added : oneLine(item.text) === words,
       );
+      // A bot can repeat a link from any of several notes with the same label.
+      const links = source.by === "bot" ? linksOf(line) : "";
+      const there = links
+        ? alike.find((item) => linksOf(sourceText(content, item)) === links)
+        : alike[0];
       if (there !== undefined) {
         // Knowledge gives the existing note a new source below. Its visible words alone can
         // match a different link, and one source label would apply to every copy of those words.
@@ -577,7 +591,6 @@ export function remember(
         // A bot saves to MEMORY.md, but the person may have corrected its own USER.md.
         // Both share an archive. Follow each correction only in the file where it was made.
         const past = archivedReplacements(place, botId, file);
-        const words = oneLine(added ?? line);
         for (const each of scope === "bot" ? BOT_FILES : [file]) {
           const changes = past.filter((entry) => entry.file === each.path);
           const matches = changes.filter(
@@ -608,6 +621,7 @@ export function remember(
           throw new BotError("invalid", reason);
         }
       }
+      if (alike.length > 0) throw new BotError("invalid", asMessage(SAME_WORDS));
       // Appended inside an open comment or fence, it would be no item at all.
       if (added === undefined) {
         throw new BotError("invalid", "the end of that file would hide a new item");
@@ -2163,6 +2177,74 @@ export function addItem(
   fileToAddTo(place, botId, scope, taskId);
   const source: MemorySource = from === undefined ? PERSON : { by: "person", from };
   remember(place, botId, taskId ?? "", scope, text, source, at);
+}
+
+// Like Forget, an import has a short-lived Undo. Keep hashes, never copies of the notes.
+const noteImports = new WeakMap<EngineRecord, Map<string, NoteImport>>();
+
+export function importNotes(place: MemoryPlace, botId: string, value: unknown, at: number) {
+  const notes = selectedNotes(value);
+  const file = fileToAddTo(place, botId, "bot", undefined);
+  const sources = new Map<string, MemorySource>();
+  const existing = new Set(
+    memoryItems(read(place, botId, BOT_FILES[0]!).text).map((item) => oneLine(item.text)),
+  );
+  let start = 0;
+  let after = "";
+  change(
+    place,
+    botId,
+    file,
+    (content) => {
+      for (const item of memoryItems(content)) existing.add(oneLine(item.text));
+      start = content.length;
+      after = appendSelection(content, notes, existing, sources);
+      return after;
+    },
+    PERSON,
+    at,
+    true,
+    undefined,
+    sources,
+  );
+  const kept = place.record.memoryRows().kept(keyOf(botId, file));
+  const lines = new Map<string, string>();
+  for (const item of memoryItems(after)) {
+    if (item.start < start) continue;
+    const saved = kept.get(item.text)!;
+    lines.set(saved.entryId!, importLine(after.slice(item.start, item.end), saved));
+  }
+  const batches = noteImports.get(place.record) ?? new Map<string, NoteImport>();
+  noteImports.set(place.record, batches);
+  const undo = randomBytes(18).toString("base64url");
+  batches.set(undo, { botId, start, after: hashText(after), lines });
+  if (batches.size > REMOVALS_MAX) batches.delete(batches.keys().next().value!);
+  return { undo, count: lines.size };
+}
+
+export function undoNoteImport(place: MemoryPlace, botId: string, undo: string, at: number) {
+  const batches = noteImports.get(place.record);
+  const batch = batches?.get(undo);
+  if (!batch || batch.botId !== botId)
+    throw new BotError("not-found", "this import can no longer be undone");
+  const file = fileToAddTo(place, botId, "bot", undefined);
+  let removed = 0;
+  change(
+    place,
+    botId,
+    file,
+    (content) => {
+      const kept = place.record.memoryRows().kept(keyOf(botId, file));
+      const result = withoutSelection(content, batch, kept);
+      removed = result.removed;
+      return result.next;
+    },
+    PERSON,
+    at,
+    true,
+  );
+  batches?.delete(undo);
+  return { removed };
 }
 
 /** Why no item has the id a request names, or its file reads otherwise than when it was listed. */

@@ -41,6 +41,7 @@ import {
   goesTo,
   goesWithout,
   GROUP_NAME,
+  GROUP_OF,
   groupLine,
   heldGroups,
   leftOut,
@@ -59,7 +60,7 @@ import { SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
 import type { ServiceApp } from "./ServiceLinks.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import { GetT3Code } from "./T3Code.tsx";
-import { ACCESS_WORDS, T3_WORDS } from "./words.ts";
+import { ABILITY_ORDER, ABILITY_WORDS, ACCESS_WORDS, T3_WORDS } from "./words.ts";
 
 /** How long a finished sign-in waits for its account to be listed as the engine now has it. */
 const LISTED_MS = 5000;
@@ -640,10 +641,16 @@ function saidOf(
   if (kind === "already-connected") return alreadyConnected(account.address);
   if (ask.kind !== "add") return connectedLine(account, ask.groups);
   const name = was ? addingName(was, ask.group) : GROUP_NAME[ask.group];
-  // Only what the list gained was added: the answer alone doesn't say.
-  return account.offered.some((ability) => !was?.offered.includes(ability))
-    ? CONNECT_WORDS.added(name)
-    : CONNECT_WORDS.notAdded(name);
+  // Google can give just one of the two Gmail permissions.
+  const requested = ABILITY_ORDER.filter(
+    (ability) => GROUP_OF[ability] === ask.group && !was?.offered.includes(ability),
+  );
+  const added = requested.find((ability) => account.offered.includes(ability));
+  if (!added) return CONNECT_WORDS.notAdded(name);
+  const missing = requested.find((ability) => !account.offered.includes(ability));
+  return missing
+    ? `Only ${ABILITY_WORDS[added].name} was added. ${ABILITY_WORDS[missing].name} still needs permission.`
+    : CONNECT_WORDS.added(name);
 }
 
 /** One group: its own mark, its name and what Google is asked for; chosen, or the only one. */

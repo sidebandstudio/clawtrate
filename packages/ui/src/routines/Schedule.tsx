@@ -17,6 +17,7 @@ import {
   TimeZoneLine,
   type RoutineActions,
 } from "./Actions.tsx";
+import { timePassed } from "./recovery-words.ts";
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import {
@@ -147,11 +148,22 @@ function doneToday(routine: Routine, now: number): string | null {
   return routine.lastEndedAt == null ? "Done today" : `Done ${day}`;
 }
 
+function limitSkip(routine: Routine): string | null {
+  if (!routine.enabled || routine.lastStatus !== "skipped") return null;
+  if (routine.lastSkip === "run-limit") return "Skipped at its daily run limit";
+  return routine.lastSkip === "week-limit" ? WEEK_LIMIT_WORDS.skipped : null;
+}
+
 /** Its last run, for a screen reader, on the viewer's day: "Last today, done", "No runs yet". */
 function lastWords(routine: Routine, now: number, wait?: string): string {
   if (routine.lastRunAt === null) return "No runs yet";
   const day = when(routine.lastRunAt, now, viewerZone()).replace(/ \d+:\d+\s[AP]M$/u, "");
   if (routine.waitingSessionKey && routine.lastStatus === "ok") return `Last ${day}`;
+  const limit = limitSkip(routine);
+  if (limit) {
+    const earlier = wait && routine.lastTurn === "running" ? `, ${wait}` : "";
+    return `Last ${day}, ${limit}${earlier}`;
+  }
   const outcome =
     routine.lastStatus === "error"
       ? lastCutOff(routine)
@@ -211,6 +223,7 @@ function RowLine({
     routine.lastSkip === "plan-out" && (routine.enabled || skippedOnce(routine))
       ? routine.lastError?.replace(/\.$/u, "")
       : undefined;
+  const limit = limitSkip(routine);
   const done = doneToday(routine, now);
   const told = !isPaused(routine, now);
   return (
@@ -220,7 +233,7 @@ function RowLine({
       {/* One that didn't run at its bot's weekly or daily run limit says so under its row. */}
       {skippedOnce(routine) && !routine.notRun && !planOut && "\u00a0· Skipped"}
       {planOut && ` · Skipped: ${planOut}`}
-      {routine.enabled && routine.lastSkip === "week-limit" && ` · ${WEEK_LIMIT_WORDS.skipped}`}
+      {limit && ` · ${limit}`}
       {runningNow(routine) && ` · ${wait ?? "Running now"}`}
       {told && lastCutOff(routine) && " · Last run disconnected"}
       {told && routine.lastTurn === "no-brief" && " · Last run posted no brief"}
@@ -508,7 +521,7 @@ export function ScheduleList({
                     </button>
                     {admin && (
                       <div className="r-row-actions">
-                        {(routine.enabled || isPaused(routine, now)) && (
+                        {(routine.enabled || !timePassed(routine.schedule, now)) && (
                           <RoutineSwitch routine={routine} bot={owner.name} actions={actions} />
                         )}
                         <button

@@ -61,7 +61,7 @@ export function withEntries(
 export function entriesMayDiffer(before: TeamAsked | undefined, now: TeamAsked): boolean {
   const told = (each: TeamAsked | undefined) =>
     each?.state === "waiting" || each?.state === "answered" || each?.state === "stopped";
-  return told(now) || told(before);
+  return told(now) || told(before) || (now.state === "gone" && before?.state !== "gone");
 }
 
 /** The tasks a bot was asked in from the chat, as the chat's own messages and calls say. */
@@ -180,6 +180,12 @@ export function useTeamRead(
             entriesMayDiffer(before.get(each.taskKey), each),
         );
         let { entries, earlier } = held.current;
+        // Deleting a helper task can leave a shorter copy of its answer in the chat,
+        // or nothing at all. Drop the old task’s rows before adding back what remains.
+        const gone = new Set(
+          differ.filter((each) => each.state === "gone").map((each) => each.taskKey),
+        );
+        if (gone.size) entries = entries.filter((entry) => !gone.has(entry.taskKey));
         if (changed === null || differ.length > 1) {
           const newest = await page({});
           if (newest) {
@@ -191,7 +197,7 @@ export function useTeamRead(
         const missing = differ.filter(
           (each) =>
             differ.length === 1 ||
-            (each.state === "answered" &&
+            ((each.state === "answered" || each.state === "gone") &&
               !entries.some((entry) => entry.kind === "answer" && entry.taskKey === each.taskKey)),
         );
         if (changed !== null)

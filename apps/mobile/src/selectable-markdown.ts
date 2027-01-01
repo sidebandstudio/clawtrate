@@ -461,6 +461,18 @@ export function buildSelectableDoc(
           },
           para,
         );
+        // To iOS each line is a paragraph: one after a break stands under the first one's words,
+        // and only the last has the space below.
+        const lines = currentRuns
+          .splice(lastParagraphIndex)
+          .flatMap((run) => run.text.split(/(?<=\n)/).map((text) => ({ ...run, text })));
+        const lastBreak = lines.findLastIndex((run) => run.text.endsWith("\n"));
+        let firstLineHeadIndent = indent;
+        lines.forEach((run, at) => {
+          const paragraphSpacing = at <= lastBreak ? 0 : spacing;
+          currentRuns.push({ ...run, paragraphSpacing, firstLineHeadIndent });
+          if (run.text.endsWith("\n")) firstLineHeadIndent = para.headIndent;
+        });
         break;
       }
       case "list":

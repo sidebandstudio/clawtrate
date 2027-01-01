@@ -92,10 +92,18 @@ describe("connecting a Google account", () => {
       "group-unavailable",
       "account-mismatch",
     ]);
-    // Another row has the new account's address: pressing again can't change that, the list can.
+    // Google can be the one that said no.
+    expect(signInEnded("cancelled", ask).text).not.toMatch(/you/i);
+    expect(
+      signInEnded("unknown", { kind: "add", connectionId: "desk", group: "mail" }).text,
+    ).toContain("this account");
+  });
+
+  it("#8061: an address collision leaves the new account unconnected and a wrong reconnect can be retried", () => {
+    const ask: GoogleSignInAsk = { kind: "connect", groups: ["mail"] };
     const elsewhere = signInEnded("account-mismatch", ask);
     expect(elsewhere).toEqual({
-      text: "This account is already in your list.",
+      text: "This address is already in your list. The new account wasn't connected.",
       again: false,
       listed: true,
     });
@@ -106,11 +114,6 @@ describe("connecting a Google account", () => {
         groups: ["mail"],
       }),
     ).toEqual({ text: "That isn't the account you chose. Try again.", again: true });
-    // Google can be the one that said no.
-    expect(signInEnded("cancelled", ask).text).not.toMatch(/you/i);
-    expect(
-      signInEnded("unknown", { kind: "add", connectionId: "desk", group: "mail" }).text,
-    ).toContain("this account");
   });
 
   it("#4249: a new account says what it was connected without, and that bots have no access", () => {

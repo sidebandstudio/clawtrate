@@ -522,7 +522,12 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
    * The app as it starts on what the storage has. `engine.took`: the message is out of its chat.
    * While `engine.away`, it says nothing of it.
    */
-  async function startApp(engine: { took: boolean; away?: boolean; text?: string }) {
+  async function startApp(engine: {
+    took: boolean;
+    went?: boolean;
+    away?: boolean;
+    text?: string;
+  }) {
     const window = await openWindow();
     const { BridgeProvider } = await import("../src/bridge.tsx");
     const { ThreadLinksContext } = await import("../src/ThreadLink.tsx");
@@ -553,8 +558,10 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
           };
         case "findSent":
           if (engine.away) throw new Error("Not connected to the engine.");
+          if (command.edit === undefined) return { found: engine.went ? "sent" : "not-sent" };
           return engine.took ? { found: "taken-back", reason: "" } : { found: "sent" };
         case "sendMessage":
+          engine.went = true;
           sent.push(command);
           return { messageId: "m3" };
         default:
@@ -618,7 +625,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
         await settled();
       },
       /** Edit on the message that waits, or what Stop and settle does with the chat closed. */
-      async takeBack(how: "Edit" | "Edit with no message box" | "Stop and settle") {
+      async takeBack(how: "Edit with no message box" | "Stop and settle") {
         if (how === "Stop and settle")
           return takeBackBeforeSettling(
             bridge,
@@ -626,8 +633,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
             { gatewayId: ENGINE, target: 1 },
             { count: 1, last: "m2" },
           );
-        if (how === "Edit") await this.open(WAITS);
-        else await this.openWithNoBox(WAITS.outbox);
+        await this.openWithNoBox(WAITS.outbox);
         const [edit] = tree!.root.findAll(
           (each) => each.type === "button" && textOf(each) === "Edit",
         );
@@ -643,6 +649,17 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
         const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
         const at = { preventDefault: none, stopPropagation: none, currentTarget };
         await act(async () => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+        await settled();
+      },
+      /** Whether the line above the box says that a waiting message is edited there. */
+      edits: () => tree!.root.findAllByProps({ "data-testid": "editing-waiting" }).length > 0,
+      /** Edit on the message that waits, or Cancel on that line. */
+      async click(name: "Edit" | "Cancel") {
+        const [line] = tree!.root.findAllByProps({ "data-testid": "editing-waiting" });
+        const [button] = (name === "Edit" ? tree!.root : line!).findAll(
+          (each) => each.type === "button" && textOf(each) === name,
+        );
+        await act(async () => (button!.props as unknown as { onClick(): void }).onClick());
         await settled();
       },
       words: () => window.readDraft(`${SCOPE}|t1`),
@@ -666,12 +683,16 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     };
   }
 
-  type End = { storage: [string, string][]; took: boolean };
+  type End = { storage: [string, string][]; took: boolean; went?: boolean };
   /** What the storage held after each write of `work`, and whether the engine had let go of the message. */
-  async function endsOf(engine: { took: boolean }, work: () => Promise<unknown>): Promise<End[]> {
+  async function endsOf(
+    engine: { took: boolean; went?: boolean },
+    work: () => Promise<unknown>,
+  ): Promise<End[]> {
     const ends = new Map<string, End>();
     wrote = () => {
-      const end: End = { storage: [...kept], took: engine.took };
+      const { took, went } = engine;
+      const end: End = { storage: [...kept], took, ...(went && { went }) };
       ends.set(JSON.stringify(end), end);
     };
     await work();
@@ -684,11 +705,9 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     for (const [name, value] of end.storage) kept.set(name, value);
   };
 
+  // Edit beside a message box keeps the message apart from the draft (#6500, below).
   it.each([
-    ["Edit", ""],
-    ["Edit", "Check the gate"],
     ["Edit with no message box", ""],
-    ["Edit with no message box", "Check the gate"],
     ["Stop and settle", ""],
     ["Stop and settle", "Check the gate"],
   ] as const)(
@@ -744,6 +763,60 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
   );
 
   it.each([
+    ["Cancel", ""],
+    ["Cancel", "Check the gate"],
+    ["Cancel with nothing before it", ""],
+    ["Cancel with nothing before it", "Check the gate"],
+    ["Send", ""],
+    ["Send", "Check the gate"],
+  ] as const)(
+    "#6500: wherever the app ends in Edit and %s beside the draft %j, that and “And west” are each there once, and never together",
+    async (how, draft) => {
+      if (draft) kept.set(HOME, entryValue(draft, null));
+      // With nothing before it Cancel sends nothing: the message is beside the draft, or in the box.
+      const quiet = how === "Cancel with nothing before it";
+      const [count, over] = [quiet ? 0 : 1, quiet && !draft ? "And west" : draft];
+      const another = { ...WAITS.outbox[0]!, id: "m9", text: "Rake them" };
+      const OUT = quiet ? QUIET : { ...QUIET, outbox: [another] };
+      const engine: { took: boolean; went?: boolean } = { took: false };
+      const app = await startApp(engine);
+      await app.open(WAITS);
+      const ends = await endsOf(engine, async () => {
+        await app.click("Edit");
+        expect([app.words(), app.edits()]).toEqual(["And west", true]);
+        if (quiet) await app.online();
+        if (how === "Send") await app.press();
+        else await app.click("Cancel");
+      });
+      expect([app.words(), app.edits(), app.sent.length]).toEqual([over, false, count]);
+      await app.close();
+      expect(ends.some(({ took, went }) => took && !went)).toBe(true);
+
+      const wrong: string[] = [];
+      for (const [n, end] of ends.entries()) {
+        restore(end);
+        const { took, went } = end;
+        const next = await startApp({ took, ...(went && { went }) });
+        await next.open(took ? OUT : WAITS);
+        const [words, copies, edits] = [next.words(), next.copies(), next.edits()];
+        const state = `end ${n + 1} (${took}, ${went}): ${JSON.stringify([words, copies, edits])}`;
+        if (words !== draft && words !== "And west") wrong.push(`${state}: both in the box`);
+        // Out of its chat and not sent, this device alone has it.
+        if (copies !== (took && !went ? 1 : 0)) wrong.push(`${state}: ${copies} there`);
+        // Nothing goes by itself.
+        if (next.sent.length > 0) wrong.push(`${state}: sent`);
+        if (edits) await (how === "Send" ? next.press() : next.click("Cancel"));
+        if (edits && next.words() !== over) wrong.push(`${state}: then ${next.words()}`);
+        if (next.sent.length !== (edits ? count : 0)) wrong.push(`${state}: not sent ${count}`);
+        if (quiet && took && next.copies() !== 1) wrong.push(`${state}: then ${next.copies()}`);
+        await next.close();
+      }
+      expect(wrong).toEqual([]);
+    },
+    60_000,
+  );
+
+  it.each([
     ["And west gate", false],
     ["And west", false],
     ["And west", true],
@@ -781,7 +854,8 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     if (draft) kept.set(HOME, entryValue(draft, null));
     const engine = { took: false };
     const app = await startApp(engine);
-    const ends = await endsOf(engine, () => app.takeBack("Edit"));
+    const how = draft ? "Stop and settle" : "Edit with no message box";
+    const ends = await endsOf(engine, () => app.takeBack(how));
     await app.close();
     const cut = ends.find(({ storage, took }) => {
       const words = boxWords(new Map(storage));
@@ -798,30 +872,24 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     return engine;
   }
 
-  it.each([true, false])(
-    "#6623: after Edit wrote the words, another window chose a recipient: %s",
-    async (later) => {
-      if (!later) kept.set(recipient, JSON.stringify(bot));
-      const engine = await interruptEdit("", true);
-      if (later) {
-        await openWindow();
-        const other = await import("../src/hand-to.ts");
-        other.writeDraftHandTo(box, bot);
-      }
-      for (let start = 0; start < 2; start++) {
-        const next = await startApp(engine);
-        await next.open();
-        expect(kept.get(recipient)).toBe(later ? JSON.stringify(bot) : undefined);
-        expect(next.holds()).toEqual({
-          words: ["And west"],
-          files: ["north", "south"],
-          quotes: ["Beds first."],
-        });
-        expect(next.sent).toEqual([]);
-        await next.close();
-      }
-    },
-  );
+  it("#6623: after Edit wrote the words, another window chose a recipient", async () => {
+    const engine = await interruptEdit("", true);
+    await openWindow();
+    const other = await import("../src/hand-to.ts");
+    other.writeDraftHandTo(box, bot);
+    for (let start = 0; start < 2; start++) {
+      const next = await startApp(engine);
+      await next.open();
+      expect(kept.get(recipient)).toBe(JSON.stringify(bot));
+      expect(next.holds()).toEqual({
+        words: ["And west"],
+        files: ["north", "south"],
+        quotes: ["Beds first."],
+      });
+      expect(next.sent).toEqual([]);
+      await next.close();
+    }
+  });
 
   it.each([
     ["And west gate", false, "And west gate!"],
@@ -928,7 +996,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
     kept.set(HOME, entryValue(" ", null));
     const engine = { took: false, text: "y" };
     const app = await startApp(engine);
-    const ends = await endsOf(engine, () => app.takeBack("Edit"));
+    const ends = await endsOf(engine, () => app.takeBack("Edit with no message box"));
     await app.close();
     const cuts = ends.filter(({ storage }) =>
       storage.some(
@@ -998,7 +1066,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
   it("#6623: the same words typed before the engine answers are the person's own, and stay beside those that came back", async () => {
     const engine = { took: false };
     const app = await startApp(engine);
-    const ends = await endsOf(engine, () => app.takeBack("Edit"));
+    const ends = await endsOf(engine, () => app.takeBack("Edit with no message box"));
     await app.close();
     const wrong: string[] = [];
     for (const [n, end] of ends.entries()) {

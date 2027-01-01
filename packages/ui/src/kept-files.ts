@@ -18,7 +18,7 @@ import {
   type AttachmentInfo,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { carry, onCarried, onDropped, storage } from "./kept-drafts.ts";
 import {
   ENGINE_FILES,
   filesIn,
@@ -96,6 +96,15 @@ export const holdFilesOf = (key: string, files: readonly Attached[]) => {
     here.filter(isOnlyHere).map((file) => file.key),
   );
 };
+onCarried((from, to) => {
+  carry(kept, from, to);
+  // What is known of them goes along: one taken off stays off, and one asked of is asked of there.
+  for (const known of [stuck, unsure, refused, gaveWay, seen, looked, unchecked])
+    carry<unknown>(known, from, to);
+  // Once what called this is through: a box may be being drawn.
+  void Promise.resolve().then(tellStuck);
+  for (const key of [from, to]) holdFilesOf(key, kept.get(key) ?? []);
+});
 /** The ids of those the host holds for this window. */
 export const heldIds = (files: readonly Attached[]): string[] =>
   files.flatMap((file) => (file.info && isHere(file) ? [file.info.id] : []));
@@ -468,6 +477,10 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   askSoon();
   return files;
 }
+
+/** Whether a draft of this window still has the file added under `key`. */
+export const holdsFile = (key: string): boolean =>
+  [...kept.values()].some((files) => files.some((file) => file.key === key));
 
 /** Keeps `files` for the draft of `taskKey` in `scope`, or lets them go when none are left. */
 export function keepFiles(

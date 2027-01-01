@@ -340,6 +340,11 @@ export type ConnectionState = {
   /** The host started this engine from its own build. A separately installed service has no mark. */
   bundledEngine?: true;
   /**
+   * That engine ended and a full disk keeps it closed. Its host looks again every few minutes, and
+   * at once for a Try again.
+   */
+  diskFull?: true;
+  /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner there, the computer's name to a paired app or to an owner's on another
    * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background
@@ -1320,7 +1325,13 @@ export type LimitLowered = {
   from?: number;
   to: number;
   undone: boolean;
-};
+} & MadeInRun;
+
+/**
+ * On the line of what a bot changed of itself: the run it did that in, and `setup` when that run was
+ * asked to set the bot up. Neither when the engine didn't say.
+ */
+export type MadeInRun = { turnId?: string; setup?: true };
 
 /** On the engine, someone of a team, as this connection is told of them. */
 export type PersonShown = {
@@ -2315,7 +2326,7 @@ export type EngineLine =
    * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
    * `noUndo` when there is none: Undo could not bring all of it back.
    */
-  | {
+  | ({
       kind: "skill-learned";
       botId: string;
       changeId: string;
@@ -2323,7 +2334,7 @@ export type EngineLine =
       change: "made" | "changed";
       noUndo?: true;
       undone: boolean;
-    }
+    } & MadeInRun)
   /**
    * `brief-proposed`: the task's bot proposed a brief on a schedule: its `days` (0 Sunday to 6
    * Saturday, in order), `time` (HH:MM) in `timeZone`, and `phone` when the bot chose. It schedules
@@ -2417,7 +2428,7 @@ export type EngineLine =
    * it, cut when `jobCut`) or its instructions, or turned Ask before changes on (`asking`);
    * `undoBotSetting` naming `changeId` puts back what was there. `undone` once the record says so.
    */
-  | {
+  | ({
       kind: "bot-setting-changed";
       botId: string;
       changeId: string;
@@ -2425,12 +2436,12 @@ export type EngineLine =
       job?: string;
       jobCut?: boolean;
       undone: boolean;
-    }
+    } & MadeInRun)
   /**
    * `mac-view-only`: the task's bot changed itself to View only in Computer use (`Bot.macLevel`);
    * `undoMacLevel` naming `changeId` puts back what was there. `undone` once the record says so.
    */
-  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
+  | ({ kind: "mac-view-only"; botId: string; changeId: string; undone: boolean } & MadeInRun)
   /**
    * `asking-turned-off`: a person turned the task's bot's Ask before changes off on the card it
    * asked with: the engine's owner, or a device not marked as theirs, by its name `device`.
@@ -2464,7 +2475,7 @@ export type EngineLine =
    * offers none. `back` is the level Undo sets, left out where none was set: the engine refuses one
    * the bot's model doesn't offer (`BotBinding`'s `levels`).
    */
-  | {
+  | ({
       kind: "run-setting-changed";
       botId: string;
       changeId: string;
@@ -2473,7 +2484,7 @@ export type EngineLine =
       to?: string;
       back?: string;
       undone: boolean;
-    }
+    } & MadeInRun)
   /**
    * `accounts-ended`: with a team, words that aren't known to be the owner's came into their chat,
    * so its bot can't use their connected accounts there any more: a message, or with `answered` an

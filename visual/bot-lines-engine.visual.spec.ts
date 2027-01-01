@@ -4,6 +4,7 @@
 // src/fold/transcript.ts); Undo's answer is the fixture's.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
+import { QUIET_SETUP_ASK } from "../packages/ui/src/bots/setup-ask.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, runsUsedLine, type Fixture } from "./link-chips-helpers.ts";
 
@@ -159,7 +160,7 @@ test.describe("Open on the made line", () => {
     await ask.click();
     await expect
       .poll(async () => (await sends()).map((each) => "text" in each && each.text))
-      .toEqual(["Set yourself up for the job you were made for."]);
+      .toEqual([QUIET_SETUP_ASK]);
   });
 });
 

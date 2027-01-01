@@ -5,10 +5,11 @@ import type { ClawtrateBridge } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
-import { onDraftWritten } from "./Composer.tsx";
+import { joinEdit, onDraftWritten } from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { GONE_WORDS as W, goneLine, type GoneChat } from "./gone-chat.ts";
 import { BackIcon } from "./icons.tsx";
+import { editing } from "./editing.ts";
 import { onFilesChanged } from "./kept-files.ts";
 import { onQuotes } from "./quotes.ts";
 import {
@@ -43,6 +44,8 @@ export function useUnsent(
   }, [gatewayId, task, bridge]);
   useLayoutEffect(() => {
     if (key === null) return;
+    // Nothing waits in it any more: what was edited there and the draft set aside are one to read.
+    while (editing(key) !== null && joinEdit(key));
     if (openChat) letGoSecret(key);
     read();
     window.addEventListener("storage", read);

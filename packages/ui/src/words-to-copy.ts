@@ -31,6 +31,16 @@ function aroundWords(text: string): { start: number; end: number }[] {
   return spans.sort((one, other) => one.start - other.start);
 }
 
+/** Where in `text` the character at `at` of its `wordsToCopy` is. */
+export function placeOfWord(text: string, at: number): number {
+  let place = at;
+  for (const { start, end } of aroundWords(text)) {
+    if (start > place) break;
+    place += end - start;
+  }
+  return place;
+}
+
 /**
  * A message's text, or its part from `from` to `to`, as Copy gives it to other programs: a link that
  * opens only in Clawtrate is its words alone, also where the part begins or ends inside it.
