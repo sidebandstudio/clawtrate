@@ -800,7 +800,6 @@ describe("a bot copied, exported and imported on the engine", () => {
       (await me.apply({ type: "listBotReferences", botId })).files.map((file) => file.imported);
     expect(await imported(botId)).toEqual([true, true]);
     expect(await imported(source)).toEqual([undefined, undefined]);
-    // Export says so too.
     const again = await me.apply({ type: "readBotExport", botId });
     expect(again.references?.map((file) => file.imported)).toEqual([true, true]);
     expect(references?.map((file) => file.imported)).toEqual([undefined, undefined]);

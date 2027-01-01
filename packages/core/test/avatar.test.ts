@@ -247,7 +247,7 @@ describe("every family, part and state", () => {
         const drawn = bodyOf(scene).children[0];
         if (drawn?.kind !== "group" || drawn.children.length <= 3)
           problems.push(`${where}: no creature`);
-        for (const each of shapes(choice, state)) {
+        walk(scene.root, (each) => {
           if (each.motion && !AVATAR_MOTIONS[each.motion])
             problems.push(`${where}: motion ${each.motion}`);
           if (each.kind === "path" && !/^M[-\d.]+ [-\d.]+[MLQCSHVZA\d .-]*$/.test(each.d))
@@ -257,7 +257,7 @@ describe("every family, part and state", () => {
           for (const value of Object.values(each))
             if (typeof value === "number" && !Number.isFinite(value))
               problems.push(`${where}: ${value}`);
-        }
+        });
       }
     expect(problems).toEqual([]);
   });

@@ -32,6 +32,7 @@
       - listitem:
         - button "Codex, Couldn't check Codex. Open.": Codex Couldn't check Codex.
         - button "Check again for Codex": Check again
+        - button "Get help"
   - group "Bots":
     - heading "Bots" [level=4]
     - button "main Codex"

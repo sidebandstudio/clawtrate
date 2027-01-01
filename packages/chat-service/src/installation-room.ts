@@ -180,8 +180,6 @@ export abstract class InstallationRoom implements InstallationPort {
     return { messages: null, why: "off" };
   }
 
-  // --- Links ---------------------------------------------------------------------------------
-
   protected place(
     workspaceId: string,
     placeId: string,
@@ -422,8 +420,6 @@ export abstract class InstallationRoom implements InstallationPort {
     return !later;
   }
 
-  // --- In --------------------------------------------------------------------------------------
-
   /** True the first time. Written down before anything is done with it, for a day. */
   protected first(id: string): boolean {
     const { kept } = this.host;
@@ -487,8 +483,6 @@ export abstract class InstallationRoom implements InstallationPort {
         })
     );
   }
-
-  // --- Out -------------------------------------------------------------------------------------
 
   /** Later calls of this lane wait for `work`, which waits for none of them. */
   protected join<T>(lane: string, work: Promise<T>): Promise<T> {
@@ -567,8 +561,6 @@ export abstract class InstallationRoom implements InstallationPort {
     await wait(first.retryAfterMs);
     return link && this.over(link) ? { ok: false, why: "not-linked" } : call();
   }
-
-  // --- What goes in time -------------------------------------------------------------------------
 
   /** How long each kind of kept id stays. */
   protected readonly keeps: Record<string, number> = { "seen:": KEEP_MS, "day:": DAY };

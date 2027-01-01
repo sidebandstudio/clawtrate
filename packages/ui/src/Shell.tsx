@@ -249,7 +249,14 @@ import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
-import { CoveredBot, openedOver, OpenNewBot, type Behind } from "./settings-close.ts";
+import {
+  CoveredBot,
+  openedOver,
+  OpenNewBot,
+  OpenUnfinished,
+  type Behind,
+  type OpenCopy,
+} from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { ComputerNotice } from "./joining/ComputerQuestion.tsx";
@@ -553,6 +560,7 @@ export function Shell({
   const drawerAfter = drawerBeside(railWidth);
   // Routines and Apps take the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
+  const openCopy = useRef<OpenCopy | null>(null);
   const settingsShown = settings !== null;
   // Nor is there Work of a bot that went with the open chat: it never changes to another bot's.
   const workless = paged || deletedChat?.botToo === true;
@@ -992,9 +1000,12 @@ export function Shell({
       }),
     [],
   );
+  // The open chat's bot, once the person allowed it there to delete itself.
+  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp; until: number } | null>(null);
   const mayReturn = useCallback(
     (id: string) =>
       (deleting?.on === gatewayId && deleting.id === id) ||
+      (leaving.current?.gone.on === gatewayId && leaving.current.gone.id === id) ||
       undos.some(({ bot }) => bot.on === gatewayId && bot.id === id),
     [deleting, undos, gatewayId],
   );
@@ -1256,7 +1267,6 @@ export function Shell({
   };
   // Duplicate <Bot>: the bot as it was when chosen.
   const [duplicating, setDuplicating] = useState<CopySelection | null>(null);
-  // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
   // Keep the review in place when a dialog opens Settings.
@@ -1567,6 +1577,38 @@ export function Shell({
               ? "list"
               : "covered",
   );
+  // A bot the person allowed to delete itself (`leaving`): gone, it has Undo here,
+  // as a delete of the person's own has. `asked` is the card seen waiting there: only its own yes
+  // counts, once, and never one from before. The yes stands for no other delete: it ends with a run
+  // that goes on and ends, as one whose delete was refused does, and after a minute.
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    const { bots, connection, transcripts } = state;
+    const left = leaving.current;
+    if (left !== null && !bots.some((each) => each.id === left.gone.id)) {
+      leaving.current = null;
+      const { stamp, until } = left;
+      if (connection.gatewayId === stamp.gatewayId && Date.now() < until && deleting === null)
+        offerRestore(left.gone, left.gone.name, stamp);
+      return;
+    }
+    const { bot, task } = selection;
+    if (!bot || !task) return;
+    const card = transcripts[task.key]?.approvals.findLast(
+      ({ id, setting }) => setting === "bot-deleted" && id.includes(`:bot-deleted:${bot.id}:`),
+    );
+    if (card?.status === "pending") asked.current = card.id;
+    else if (card?.decision === "allow-once" && card.id === asked.current) {
+      asked.current = null;
+      const { id, name, isDefault } = bot;
+      leaving.current = {
+        gone: { id, name, isDefault, open: task.key, on: connection.gatewayId },
+        stamp: gatewayStamp(connection),
+        until: Date.now() + 60_000,
+      };
+    } else if (left?.gone.open === task.key && ["done", "failed", "idle"].includes(task.status))
+      leaving.current = null;
+  });
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.
@@ -3462,6 +3504,7 @@ export function Shell({
       >
         <Rail
           id="bots-rail"
+          openCopy={openCopy}
           pictures={railWidth === RAIL_PICTURES && !settingsWide}
           botHomes={botHomes}
           botHomeId={botHomeId}
@@ -4168,7 +4211,9 @@ export function Shell({
           <SettingsSlotsContext.Provider value={settingsSlots}>
             <CoveredBot.Provider value={bot?.id ?? null}>
               <OpenNewBot.Provider value={interactive && makesHere ? openNewBot : null}>
-                <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+                <OpenUnfinished.Provider value={openCopy}>
+                  <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+                </OpenUnfinished.Provider>
               </OpenNewBot.Provider>
             </CoveredBot.Provider>
           </SettingsSlotsContext.Provider>

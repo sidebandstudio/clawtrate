@@ -2257,6 +2257,8 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   sendsApart: FLAG,
+  // As many as a task's outbox holds. The engine's ids are UUIDs, 38 characters with their quotes.
+  waitingApart: list(MAX_OUTBOX, id(38)),
   runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,
@@ -2454,6 +2456,7 @@ const account = object<GatewayAccount>()({
   asksNotYet: FLAG,
   programUntried: NUMBER,
   launcherRefused: FLAG,
+  doesntStart: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2850,6 +2853,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
       launcherRefused: FLAG,
+      doesntStart: FLAG,
       version: text(100),
       programNeeds: ENUM,
       programUntried: NUMBER,
@@ -3121,6 +3125,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
       cantGo: ID,
+      unfinished: object<NonNullable<EngineMove["unfinished"]>>()({
+        engineId: ID,
+        botId: ID,
+        createdAt: NUMBER,
+      }),
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({

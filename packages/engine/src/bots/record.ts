@@ -1286,8 +1286,11 @@ function deletionLines(
     const by = state.bot(deletedBy.botId);
     // Its chat went meanwhile; or the bot was removed another way first, which this didn't do.
     if (by === undefined || state.task(taskId) === undefined || row.status === "removed") return [];
-    if (!ok) return [line(state, taskId, `${by.name} couldn't delete ${name}.`, newId)];
-    const said = line(state, taskId, `${by.name} deleted ${name}.`, newId);
+    const itself = by.id === botId;
+    const failed = itself ? `${name} couldn't be deleted.` : `${by.name} couldn't delete ${name}.`;
+    if (!ok) return [line(state, taskId, failed, newId)];
+    const gone = itself ? `${name} was deleted.` : `${by.name} deleted ${name}.`;
+    const said = line(state, taskId, gone, newId);
     const change: SettingChange = {
       ...{ changeId: String(requestId), setting, botId: by.id },
       ...{ from: "here", to: "removed", undone: false },
@@ -2136,6 +2139,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         events.push(...written("messages-from"));
       if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
         events.push(...written("reads-about-you"));
+      if ("fast" in change && change.fast !== row.fast) events.push(...written("fast-mode"));
       events.push(...recordOnly);
       const effort = "effort" in change ? (change.effort as string | null) : row.effort;
       const to = { agent, subscription: on.subscription, model, effort };

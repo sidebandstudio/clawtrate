@@ -4,6 +4,7 @@
 // against made-up programs, in npm-lines.windows.test.ts.
 import { win32 } from "node:path";
 import { describe, expect, it } from "vitest";
+import { installLine } from "../src/agents/installers.ts";
 import { copyOnWindows } from "../src/agents/update.ts";
 
 const HOME = "D:\\People\\sam";
@@ -71,6 +72,35 @@ describe("the line that updates a copy on Windows", () => {
     // In any letter case, as Windows compares names.
     expect((await copy(agent, program.toUpperCase()))?.line).toBe(line);
   });
+
+  it.each([
+    ["Claude Code from its installer", "claude", CLAUDE, installLine("claude", "win32")],
+    [
+      "Claude Code in WinGet's folder",
+      "claude",
+      `${WINGET}\\claude.exe`,
+      "winget install Anthropic.ClaudeCode --force",
+    ],
+    [
+      "Claude Code from npm",
+      "claude",
+      CLAUDE_BY_NPM,
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2',
+    ],
+    ["Codex from its installer", "codex", CODEX, CODEX_LINE],
+    [
+      "Codex from npm",
+      "codex",
+      CODEX_BY_NPM,
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" @openai/codex@0',
+    ],
+    ["one put there by hand", "claude", "E:\\Tools\\claude.exe", undefined],
+  ] as const)(
+    "#8989: %s that doesn't start is installed again as it came, never by itself",
+    async (_name, agent, program, again) => {
+      expect((await copy(agent, program))?.again).toBe(again);
+    },
+  );
 
   it("#8992: a link is followed: WinGet's to Claude Code, and the folder of Codex's installer", async () => {
     const winget = `${LOCAL}\\Microsoft\\WinGet\\Links\\claude.exe`;
