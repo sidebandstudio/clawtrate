@@ -549,13 +549,35 @@ describe("a finger in a chat", () => {
     expect(chat.scrollTop).toBe(end());
   });
 
-  it("#9220: with no click it is let go a moment later", async () => {
+  it("#9220: with no click it is let go a moment later, by one timer that asks for no frame", async () => {
     const { TAP_MS } = (await load()).hold;
     pointer("pointerdown", allow, FINGER);
     pointer("pointerup", allow, FINGER);
-    vi.advanceTimersByTime(TAP_MS);
-    nextFrame();
+    vi.advanceTimersByTime(TAP_MS - 1);
+    // Another word that it is up starts no second wait.
+    pointer("pointerup", allow, FINGER);
+    expect(holds()).toBe(true);
+    vi.advanceTimersByTime(1);
     expect(holds()).toBe(false);
+    expect([frames.length, vi.getTimerCount()]).toEqual([0, 0]);
+  });
+
+  it("#9220: a press right after it has a hold of its own, which the first one's wait doesn't end", async () => {
+    const { TAP_MS } = (await load()).hold;
+    pointer("pointerdown", allow, FINGER);
+    pointer("pointerup", allow, FINGER);
+    vi.advanceTimersByTime(TAP_MS - 1);
+    pointer("pointerdown", card, FINGER);
+    vi.advanceTimersByTime(TAP_MS);
+    expect(holds()).toBe(true);
+  });
+
+  it("#9220: a chat that is closed meanwhile leaves no timer", async () => {
+    pointer("pointerdown", allow, FINGER);
+    pointer("pointerup", allow, FINGER);
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => tree.unmount());
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("#9220: one that starts to scroll is let go at once, and the scroll before the next frame stays", () => {

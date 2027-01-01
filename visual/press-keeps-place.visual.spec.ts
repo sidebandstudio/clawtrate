@@ -46,18 +46,19 @@ const measured = (page: Page) =>
 const followsEnd = (page: Page) =>
   expect.poll(async () => (await measured(page)).room).toBeLessThanOrEqual(1);
 
-/** The later run is at work in the chat `key`, under what the chat has and `earlier` before that. */
-async function startRun(page: Page, key: string, earlier: TranscriptItem[]) {
+/** The later run is at work in the chat `key`, under `earlier` and, unless `alone`, what the chat has. */
+async function startRun(page: Page, key: string, earlier: TranscriptItem[], alone = false) {
   await page.evaluate(
-    ({ key, run, earlier }) => {
+    ({ key, run, earlier, alone }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
         const chat = state.transcripts[key]!;
-        const next = { ...chat, items: [...earlier, ...chat.items], runs: [...chat.runs, run] };
+        const has = alone ? { items: [], runs: [] } : chat;
+        const next = { ...chat, items: [...earlier, ...has.items], runs: [...has.runs, run] };
         return { ...state, transcripts: { ...state.transcripts, [key]: next } };
       });
     },
-    { key, run: RUN, earlier },
+    { key, run: RUN, earlier, alone },
   );
   await expect(workingLine(page)).toHaveCount(1);
   await settle(page);
@@ -235,8 +236,13 @@ test.describe("a press as the working line goes", () => {
       await page.getByTestId("editing-waiting").getByRole("button", { name: "Cancel" }).click();
       const row = page.getByTestId("waiting-send");
       await expect(row).toContainText(WORDS);
-      await startRun(page, KEY, []);
-      expect(await transcript(page).evaluate((element) => element.scrollTop)).toBe(0);
+      await startRun(page, KEY, EARLIER.slice(0, 1), true);
+      const scrolls = () =>
+        transcript(page).evaluate(({ scrollTop, scrollHeight, clientHeight }) => [
+          scrollTop,
+          scrollHeight - clientHeight,
+        ]);
+      await expect.poll(scrolls).toEqual([0, 0]);
       return { row, send: row.getByRole("button", { name: "Send" }) };
     };
     /** Nothing is left of the room that the press had, and the draft is as it was. */
