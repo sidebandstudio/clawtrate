@@ -2291,10 +2291,11 @@ describe("#9113: a bot's limits raised or taken off", () => {
     }
   });
 
-  it("#9113: a bot names no other bot whose limit it changes, and a copy it makes keeps the limits", async () => {
+  it("#9113: a bot names no other bot whose limit it changes, and a copy of it keeps the limits", async () => {
     expect(Object.keys(setRunLimit.input)).toEqual(["runs_a_day"]);
     expect(Object.keys(setWeekLimit.input)).toEqual(["tokens"]);
-    const s = limited();
+    const s = setting();
+    s.ok("bot.update", { botId: "ada", runsADay: 10, weekLimit: WEEK });
     const { made } = s.ok("bot.duplicate", { botId: "ada", name: "Ada two" }).receipt;
     const copy = s.record.view((state) => state.bot(made[0]!))!;
     expect([copy.runsADay, copy.weekLimit?.tokens]).toEqual([10, WEEK.tokens]);
