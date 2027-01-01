@@ -1,7 +1,7 @@
 // Discord through the channel service (#4187): what Discord signed is what counts, whatever the
 // service says beside it. Its key and signatures are made for the test; nothing is Discord's.
 import type { ChatServiceFile } from "@clawtrate/core/chat-service";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import type { ServiceWaiting } from "../src/wire/frames.ts";
 import {
   chatEngine,
@@ -738,3 +738,61 @@ it("#4187: the working line is ended once at most, and by the card itself where 
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(sent("status")).toEqual([]);
 });
+
+it("#5897: a server command begins a new chat with one private confirmation for its event", async () => {
+  const { at, linkId, service, seen } = await linked(DISCORD_CHANNEL.placeId);
+  const asked = at.interaction({
+    data: { name: "ask", options: [{ name: "question", value: "new chat" }] },
+  });
+  service.deliver(linkId, asked);
+  expect(await service.got(asked.eventId)).toBe("duplicate");
+  await soon(() =>
+    expect(service.sends).toMatchObject([
+      {
+        eventId: asked.eventId,
+        reply: asked.reply.token,
+        what: { as: "offer", card: asked.eventId, text: "New chat. What should Maple do?" },
+      },
+    ]),
+  );
+  expect(seen).toEqual([]);
+});
+
+it.each([14, 16])(
+  "#5897: a command's last frame carries its address only while live (%i minutes)",
+  async (minutes) => {
+    const at = discord();
+    const service = await chatService();
+    const held = Promise.withResolvers<string>();
+    onTestFinished(() => held.resolve("Ready."));
+    const engine = await chatEngine(service, {
+      config: { origin: service.origin, discordKey: at.key },
+      answer: () => held.promise,
+    });
+    const linkId = await engine.link(DISCORD_DIRECT.placeId);
+    const asked = at.interaction();
+    service.deliver(linkId, asked);
+    expect(await service.got(asked.eventId)).toBe("running");
+    await soon(() => expect(engine.opened).toHaveLength(1));
+    service.ahead += minutes * 60_000;
+    engine.clock.advance(minutes * 60_000);
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    held.resolve("Ready.");
+    await soon(() =>
+      expect(service.sends.at(-1)).toMatchObject({
+        eventId: asked.eventId,
+        what: { as: "status", status: "done" },
+      }),
+    );
+    if (minutes === 14) {
+      expect(service.texts()).toEqual(["Ready."]);
+      expect(service.sends.at(-1)?.reply).toBe(asked.reply.token);
+    } else {
+      expect(service.sends).toHaveLength(1);
+      expect(service.sends[0]?.what).toMatchObject({ alone: asked.eventId });
+      expect(service.sends[0]).not.toHaveProperty("reply");
+      expect(JSON.stringify(service.sends)).not.toContain(asked.reply.token);
+    }
+  },
+);

@@ -158,6 +158,9 @@ export function startListener(parts: ListenerParts): Listener {
   });
   const sweep = setInterval(() => {
     const at = now();
+    thisMinute.expire(at);
+    today.expire(at);
+    posts.expire(at);
     for (const [id, message] of recent) if (!isRecent(message, at)) recent.delete(id);
   }, MINUTE);
   const linked = link.run();

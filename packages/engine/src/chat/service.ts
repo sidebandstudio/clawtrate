@@ -147,7 +147,7 @@ interface Sign {
   /** What it is about: the service has that as running until it hears what came of it. */
   eventId?: string;
   reply?: string;
-  /** Only the address that came with it may be used, and this engine lost it. */
+  /** Only the address that came with it may be used. */
   alone?: true;
   /** What stands there says that its run waits in Clawtrate. */
   paused?: true;
@@ -156,6 +156,9 @@ interface Sign {
   /** When its card first went, while nobody knows whether that arrived. */
   unsure?: number;
 }
+
+/** Only the timed address book keeps a running command's reply token. */
+type WorkingSign = Omit<Sign, "reply"> & { reply?: never };
 
 export interface ChatServicesOptions {
   config: ChatServiceConfig;
@@ -235,7 +238,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 
 /** The id of what is said of a message once: the same each time, also after a restart. */
 const fixedId = (
-  what: "card" | "last" | "lost chat" | "new chat" | "result",
+  what: "card" | "last" | "new chat" | "result",
   { eventId, linkId }: Sign,
 ): string => createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
 const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
@@ -310,7 +313,7 @@ export class ChatServices {
   /** The links being made: the service may have one before the record does. */
   readonly #making = new Set<string>();
   /** Each event whose thread says that its bot works, or that it waits, as `chat_signs` has them. */
-  readonly #signs = new Map<number, Sign>();
+  readonly #signs = new Map<number, WorkingSign>();
   #key: ChatKey | undefined;
   /** How far the service's clock is ahead of this one, as the last connection began. */
   #ahead = 0;
@@ -643,6 +646,7 @@ export class ChatServices {
       this.#cards();
       this.#pauses();
       this.#unsign();
+      this.#retireAddresses();
       this.#dress();
     }
     this.#socket.update();
@@ -818,18 +822,19 @@ export class ChatServices {
         this.#addresses();
       }
       const { threadId } = place;
-      const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
+      const sign: WorkingSign = { linkId, threadId, eventId, ...(reply && { alone: true }) };
       this.#signs.set(received.seq, sign);
       if (received.lost) {
         const line = `Your last chat was ${received.lost} in Clawtrate, so this is a new one.`;
-        queueMicrotask(() => this.#tell(sign, true, eventId, line, fixedId("lost chat", sign)));
+        const to = this.#address(received.seq, sign);
+        queueMicrotask(() => this.#tell(to, true, eventId, line));
       }
       this.#db.prepare("INSERT INTO chat_signs (seq) VALUES (?)").run(received.seq);
       // Its sign took the place of one there that waits for its person in Clawtrate.
       if (!reply)
         queueMicrotask(() =>
           this.#standsAgain(
-            (one) => one.linkId === linkId && one.threadId === threadId && !one.reply,
+            (one) => one.linkId === linkId && one.threadId === threadId && !one.alone,
           ),
         );
     }
@@ -847,9 +852,20 @@ export class ChatServices {
     this.#pauses();
   }
 
-  /** One line to the person alone. In a place others read, only an offer can be that. */
-  #tell(to: Sign, alone: boolean, card: string, text: string, sendId?: string): void {
-    void this.#send(to, alone ? { as: "post", text } : { as: "offer", card, text }, sendId);
+  /**
+   * One line to the person alone. In a place others read, only an offer can be that. Cut off on the
+   * way it may not have arrived, so it goes once more as the same one, while its address holds.
+   */
+  #tell(to: Sign, alone: boolean, card: string, text: string, until?: number): void {
+    const what: ChatSend["what"] = alone ? { as: "post", text } : { as: "offer", card, text };
+    const at = this.#served();
+    const now = this.#options.clock.now();
+    const send = () => this.#send(to, what, fixedId("new chat", to), at);
+    void send().then(async () => {
+      if (this.#closed || this.#socket.reachable) return;
+      const over = until ?? now + CHAT_HOLD_MS;
+      if (await this.#socket.within(over - this.#options.clock.now())) void send();
+    });
   }
 
   #offer(card: string, to: Sign, line: string, seq: number | null): boolean {
@@ -876,10 +892,10 @@ export class ChatServices {
     if (had === undefined && this.chat.hourFull(linkId)) return "full";
     // Kept by the event, so one handed over twice counts once.
     if (this.#offer(eventId, to, line, null)) this.chat.newChat(linkId, place.threadId);
-    const alone = link.audience === "private" || reply !== undefined;
+    const alone = link.audience === "private" || (place.service === "slack" && reply !== undefined);
     // After this engine's word of it: before that it would count as one that runs. Each time, as it
     // may not have arrived.
-    queueMicrotask(() => this.#tell(to, alone, eventId, line, fixedId("new chat", to)));
+    queueMicrotask(() => this.#tell(to, alone, eventId, line, reply?.until));
     // Nothing runs, so its place shows no sign of work.
     return "duplicate";
   }
@@ -967,6 +983,10 @@ export class ChatServices {
       this.#showCards();
       this.#takeCards();
     }
+  }
+
+  /** Lets go of each address that has nothing more to take. */
+  #retireAddresses(): void {
     for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
       const outcome = this.chat.outcome(seq);
       if (outcome === undefined) continue;
@@ -992,8 +1012,9 @@ export class ChatServices {
       kept.length === 0 ? () => {} : clock.after(next - now, () => this.#addresses());
   }
 
-  /** Nothing more goes to an answer's addresses. */
+  /** Nothing more goes to an answer's addresses, once its last line is there. */
   #forget(seq: number): void {
+    if (this.#db.prepare("SELECT 1 FROM chat_signs WHERE seq = ?").get(seq) !== undefined) return;
     this.#tokens.delete(seq);
     this.#copies.delete(seq);
   }
@@ -1236,6 +1257,14 @@ export class ChatServices {
     return true;
   }
 
+  /** Resolve the address only for this send. A sign waiting for a reconnect keeps none. */
+  #address(seq: number, sign: WorkingSign): Sign {
+    const reply = this.#tokens.get(seq);
+    if (!reply || reply.until <= this.#options.clock.now()) return sign;
+    const { alone: _, ...to } = sign;
+    return { ...to, reply: reply.token };
+  }
+
   /**
    * Says in the thread that a run waits for its person in Clawtrate, and that it goes on once they
    * answered. It still runs there, so neither names its event.
@@ -1247,8 +1276,8 @@ export class ChatServices {
       const now = this.chat.paused(seq);
       if (now === undefined || now === paused) continue;
       this.#signs.set(seq, { ...sign, ...(now && { paused: true }) });
-      const { eventId: _, ...to } = sign;
-      this.#say(to, now ? "waiting" : "working");
+      const { eventId: _, ...to } = this.#address(seq, sign);
+      if (!to.alone) this.#say(to, now ? "waiting" : "working");
     }
   }
 
@@ -1262,13 +1291,15 @@ export class ChatServices {
     for (const [seq, sign] of this.#signs) {
       if (this.chat.outcome(seq) === undefined) continue;
       this.#signs.delete(seq);
-      const what = this.#lastWord(seq, sign);
-      void this.#send(sign, what, fixedId("last", sign)).then(() => {
+      const to = this.#address(seq, sign);
+      const what = this.#lastWord(seq, to);
+      void this.#send(to, what, fixedId("last", sign)).then(() => {
         if (this.#closed) return;
         // Cut off on the way, it may not have arrived.
         if (!this.#socket.reachable) return void this.#signs.set(seq, sign);
         this.#signOver(seq);
         this.#signNext(sign);
+        this.#retireAddresses();
       });
     }
   }
@@ -1276,7 +1307,7 @@ export class ChatServices {
   /** A thread has one sign, and what is over took it from the message that runs there next. */
   #signNext({ linkId, threadId }: Sign): void {
     for (const [seq, sign] of this.#signs) {
-      if (sign.linkId !== linkId || sign.threadId !== threadId || sign.reply || sign.late) continue;
+      if (sign.linkId !== linkId || sign.threadId !== threadId || sign.alone || sign.late) continue;
       const paused = this.chat.paused(seq);
       if (paused === undefined) continue;
       return this.#say({ linkId, threadId }, paused ? "waiting" : "working");

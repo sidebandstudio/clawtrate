@@ -631,7 +631,8 @@ export interface ChatSend {
     | { as: "card"; card: string; text: string; note?: string }
     /**
      * One line with one button, "Start a new chat", for the linked person alone. In a private
-     * conversation it is an ordinary post that stays.
+     * conversation it is an ordinary post that stays. One whose card is its own `eventId` says that
+     * the new chat has begun: a shared Discord place shows it with no button.
      */
     | { as: "offer"; card: string; text: string }
     /**

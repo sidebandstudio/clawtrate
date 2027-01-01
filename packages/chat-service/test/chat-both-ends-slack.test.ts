@@ -1066,3 +1066,38 @@ it("#6381: a question that waited doesn't begin once the app was removed, though
   expect(ends.given).toEqual([]);
   expect(await ends.chats()).toEqual([]);
 });
+
+it("#5897: an Ask that fails while the line is cut says so once at its own address", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  const release = ends.holds([
+    { type: "end", outcome: "failed", failure: { kind: "not_signed_in", message: "signed out" } },
+  ]);
+  await world.post(
+    world.slackAction({
+      type: "message_action",
+      callback_id: "ask",
+      trigger_id: "trigger-1",
+      response_url: "https://hooks.slack.com/actions/T0/1/abc",
+      channel: { id: "C0GENERAL" },
+      message: { user: "U0OTHER", text: "Is the light on?", ts: world.stamp() },
+    }),
+  );
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await world.host.settled();
+  await ends.offline();
+  release();
+  await soon(async () => {
+    const [task] = ends.engine.tasks();
+    expect((await ends.engine.snapshot(task!.id)).turns).toMatchObject([{ status: "failed" }]);
+  });
+  await world.restart();
+  await ends.online();
+  const said = () =>
+    world.slack.of("respond").filter(({ body }) => body.text === SLACK.failed.own[0]);
+  await soon(() => expect(said()).toHaveLength(1));
+  await ends.quiet();
+  expect(said()).toHaveLength(1);
+});

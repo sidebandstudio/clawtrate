@@ -22,6 +22,7 @@ import {
   type ToListener,
   type Heard,
 } from "../../src/listener/protocol.ts";
+import * as room from "../../src/room.ts";
 import { MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
 import { engineKey } from "../stand-ins.ts";
@@ -1061,3 +1062,65 @@ describe("The listener's settings", () => {
     }
   });
 });
+
+it.each(["stop", "gateway"])(
+  "#5897: a quiet listener releases both counts, authors and hourly notices, then stops its timer (%s)",
+  async (how) => {
+    const { world, gateway } = server;
+    world.still();
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const cleared = vi.spyOn(globalThis, "clearInterval");
+    const limits = vi.spyOn(room, "minuteLimit");
+    const deleted = vi.spyOn(ServiceLink.prototype, "takeBack");
+    try {
+      const listener = server.listen();
+      const counts = limits.mock.results.map(
+        ({ value }) => value as ReturnType<typeof room.minuteLimit>,
+      );
+      expect(counts).toHaveLength(2);
+      for (const [index, count] of counts.entries()) {
+        const [max] = limits.mock.calls[index]!;
+        for (let i = 0; i < max; i++) count("one");
+        expect(count("one")).toBe(false);
+      }
+      const minute = intervals.mock.calls.findIndex(([, ms]) => ms === MINUTE);
+      const tick = intervals.mock.calls[minute]![0] as () => void;
+      const timer = intervals.mock.results[minute]!.value;
+      await server.ready(listener);
+      const first = server.direct("hello");
+      gateway.happen("MESSAGE_CREATE", first);
+      const line = LINES.notLinked();
+      await soon(() => expect(gateway.texts(DIRECT)).toEqual([line]));
+      // Only the timer sees the later time. Reading a count or receiving a message can't expire it.
+      const idle = (ms: number) => {
+        world.pass(ms);
+        tick();
+        world.pass(-ms);
+      };
+      idle(MINUTE);
+      expect(counts.map((count) => count("one"))).toEqual([true, false]);
+      idle(3 * MINUTE);
+      gateway.happen("MESSAGE_DELETE", { id: first.id });
+      say("again");
+      await soon(() => expect(listener.health()).toMatch(/heard=2 asked=2 /));
+      await world.host.settled();
+      expect(deleted).not.toHaveBeenCalled();
+      expect(gateway.texts(DIRECT)).toEqual([line]);
+      idle(60 * MINUTE);
+      say("again");
+      await soon(() => expect(gateway.texts(DIRECT)).toEqual([line, line]));
+      idle(room.DAY);
+      expect(counts[1]!("one")).toBe(true);
+      expect(cleared).not.toHaveBeenCalledWith(timer);
+      if (how === "stop") listener.stop();
+      else gateway.cut(4004);
+      await listener.done;
+      expect(cleared).toHaveBeenCalledWith(timer);
+    } finally {
+      deleted.mockRestore();
+      limits.mockRestore();
+      intervals.mockRestore();
+      cleared.mockRestore();
+    }
+  },
+);
