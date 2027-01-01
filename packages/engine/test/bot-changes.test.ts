@@ -320,16 +320,25 @@ it("#9152: whoever may delete a bot reads which can be put back, and only the ow
   expect((await e.removed(e.me)).bots).toContainEqual(line(e.otto, "Otto", 0));
 });
 
-it("#9152: a bot deleted for good, one whose folder is gone and one that never had one are not among those that can be put back", async () => {
+it("#9152: a bot deleted for good, one whose folder is gone or half gone and one that never had one are not among those that can be put back", async () => {
   const e = await engine();
-  const [ada, bea, cy] = ["Ada", "Bea", "Cy"].map(e.bot) as [string, string, string];
-  for (const botId of [ada, bea, e.otto]) await e.deletes(botId, OWNERS);
+  const [ada, bea, cy, dee] = ["Ada", "Bea", "Cy", "Dee"].map(e.bot) as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  for (const botId of [ada, bea, dee, e.otto]) await e.deletes(botId, OWNERS);
   rmSync(join(e.botsRoot, cy), { recursive: true });
   e.db.prepare("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = ?").run(cy);
   await e.deletes(cy, OWNERS);
   await e.deletes(ada, OWNERS, "bot.purge");
-  const { entry } = e.db.prepare("SELECT removed_entry AS entry FROM bots WHERE id = ?").get(bea)!;
-  rmSync(join(e.botsRoot, ".removed", String(entry)), { recursive: true });
+  const removed = (botId: string) => {
+    const row = e.db.prepare("SELECT removed_entry AS entry FROM bots WHERE id = ?").get(botId)!;
+    return join(e.botsRoot, ".removed", String(row.entry));
+  };
+  rmSync(removed(bea), { recursive: true });
+  rmSync(join(removed(dee), "bot.json"));
   expect((await e.removed(e.me)).bots).toMatchObject([{ botId: e.otto }]);
 });
 
