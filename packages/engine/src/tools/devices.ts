@@ -47,6 +47,12 @@ export const DEVICE_WORDS = {
   gone: (name: string) => `${name} isn't paired any more. ${UNCHANGED}`,
   offAlready: `Sharing is off already. ${UNCHANGED}`,
   sharing: (on: boolean) => `Sharing is ${on ? "on" : "off"}.`,
+  /** Who can read a chat here, as far as Clawtrate knows. `others` are the team's, without the owner. */
+  seenBy: (computer: string, paired: boolean, others: readonly string[]) =>
+    others.length > 0
+      ? `In Clawtrate, everyone in the team can read this chat: the owner, ${others.join(", ")}.`
+      : `In Clawtrate, this chat can be read only on ${computer}` +
+        (paired ? " and the devices paired with it." : "."),
   renameCard: (which: string, to: string) => `Rename ${which} to ${to}?`,
   writingFrom: (name: string) => `You're writing from ${name}.`,
   noDevices: "No phone or other app is paired now.",
@@ -155,7 +161,8 @@ export const listDevices = defineTool({
     "Lists the phones and computers paired with the computer you run on, as Paired devices in " +
     "Settings › Computers does: each one's name, whether it is connected or when it was last seen, " +
     "when it joined, whether the person is writing from it, and whether sharing is on. Call it only " +
-    "when the person asks about their devices. It changes nothing. list_computers is another " +
+    "when the person asks about their devices, or who can see this chat: then its last line is the whole " +
+    "answer, in a sentence or two, with no look at folders or accounts. It changes nothing. list_computers is another " +
     "list: the computers that have bots of their own. Only the person connects a new phone or computer, " +
     "on that computer's page in Settings › Computers under Connect a phone or computer: Make a code, On the same Wi-Fi, " +
     "Turn on or Have a secure address?",
@@ -177,6 +184,11 @@ export const listDevices = defineTool({
       ...(all.length === 0 ? [PAIRED_LINES.empty(devices.computer())] : lines),
       ...(open.length < all.length ? [DEVICE_WORDS.moreInSettings] : []),
       DEVICE_WORDS.sharing(devices.sharing()),
+      DEVICE_WORDS.seenBy(
+        devices.computer(),
+        all.length > 0,
+        context.record.view((state) => state.people().map(({ name }) => name)),
+      ),
     ].join("\n");
   },
 });

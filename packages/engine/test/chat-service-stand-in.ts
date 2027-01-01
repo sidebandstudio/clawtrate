@@ -686,6 +686,7 @@ export async function chatEngine(
     can = () => ({}),
     program,
     opening,
+    serial,
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
@@ -704,6 +705,8 @@ export async function chatEngine(
     program?: Pick<AgentAdapter, "openSession">;
     /** What a session waits for before it opens. */
     opening?: (input: OpenSessionInput) => Promise<void> | undefined;
+    /** The serial number of the Mac it is on, by which a copied home is found. */
+    serial?: string;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -746,6 +749,7 @@ export async function chatEngine(
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
+    ...(serial !== undefined && { serial: async () => serial }),
     ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),
   });
   let closed = false;
