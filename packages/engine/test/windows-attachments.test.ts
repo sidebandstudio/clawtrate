@@ -726,32 +726,6 @@ describe.runIf(process.platform === "win32")("a person's files on Windows", () =
   }, 60_000);
 });
 
-it("#9104: the engine starts if it can't list half-made bots and removes them next start", async () => {
-  const home = join(tempDir("engine-files-"), "home");
-  const root = join(home, "bots");
-  const half = join(root, ".creating-left");
-  mkdirSync(half, { recursive: true });
-  const list = fs.readdirSync;
-  fs.readdirSync = new Proxy(list, {
-    apply(target, receiver, args) {
-      if (args[0] === root && args.length === 1)
-        throw Object.assign(new Error("Busy"), { code: "EBUSY" });
-      return Reflect.apply(target, receiver, args);
-    },
-  });
-  syncBuiltinESMExports();
-  try {
-    const first = await engine(home);
-    await first.engine.close();
-    expect(existsSync(half)).toBe(true);
-  } finally {
-    fs.readdirSync = list;
-    syncBuiltinESMExports();
-  }
-  await engine(home);
-  expect(existsSync(half)).toBe(false);
-});
-
 it("#9104: a held upload lets the engine start and other uploads finish, then goes once free", async () => {
   const home =
     process.platform === "win32" ? privateHome() : join(tempDir("engine-files-"), "home");

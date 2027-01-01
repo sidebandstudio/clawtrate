@@ -559,13 +559,7 @@ export function diskNames(root: string): DiskNames {
  * One that can't be removed stays until the next start.
  */
 export function removeHalfMade(root: string): void {
-  let names: string[];
-  try {
-    names = readdirSync(root);
-  } catch {
-    return; // Try again at the next start, before any bot is made.
-  }
-  for (const name of names) {
+  for (const name of readdirSync(root)) {
     if (!name.startsWith(CREATING)) continue;
     try {
       if (entryAt(join(root, name))?.isDirectory() !== true) continue;
