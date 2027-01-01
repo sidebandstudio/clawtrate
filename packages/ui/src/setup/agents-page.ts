@@ -2,15 +2,15 @@
 // its agent couldn't run, which opens it with that agent's row open. The shell takes it. Opened
 // from Providers' Sign in, it goes back to Providers when it closes, and closes by itself once the
 // record shows that agent turn signed in while it is open. Opened from New bot's Set up, it goes
-// back to New bot when it closes. Another engine, or none, forgets the way back.
+// back to New bot when it closes. Switching computers closes the page.
 import type { EngineAgent, EngineAgentKind } from "@clawtrate/core";
 
 /** Where it was opened from, when closing it leads back there. */
 export type AgentsPageFrom = "providers" | "new-bot";
 
 /**
- * The page as the shell holds it: its agent's row open, `first` from the welcome. Opened from
- * Providers: the engine it was opened on (`on`), and `seenOut` once the record has shown its agent
+ * The page as the shell holds it: its agent's row open, `first` from the welcome. `on` is the
+ * engine it was opened on, and `seenOut` says, from Providers, that the record has shown its agent
  * not signed in while it is open.
  */
 export type AgentsPage = {
@@ -47,8 +47,11 @@ export function requestAgentsPage(
 }
 
 /** The page a request opens: `from` kept only when it says where to go back to. */
-export const pageOf = (agent: EngineAgentKind | null, from: AgentsPageFrom | null): AgentsPage =>
-  from === null ? { open: agent } : { open: agent, from };
+export const pageOf = (
+  agent: EngineAgentKind | null,
+  from: AgentsPageFrom | null,
+  on: string | null,
+): AgentsPage => (from === null ? { open: agent, on } : { open: agent, from, on });
 
 /** Closed, it goes back to Settings › Providers only when it was opened from there. */
 export const backToProviders = (page: AgentsPage | false | null): boolean =>
@@ -57,24 +60,24 @@ export const backToProviders = (page: AgentsPage | false | null): boolean =>
 type Rows = readonly Pick<EngineAgent, "agent" | "state">[];
 
 /**
- * The page as the record now leaves it, the same page when nothing changes. Opened from Providers,
- * it keeps the engine it was opened on, `on`, and notes when its agent shows not signed in; on
- * another engine, or with no agents' rows, the way back is forgotten.
+ * Keep the original computer through an empty list so a later switch still closes setup. Opened
+ * before any computer answered, it takes the first one that does as its own.
  */
 export function settledPage(
   page: AgentsPage | false | null,
   on: string | null,
   agents: Rows,
 ): AgentsPage | false | null {
-  if (page === false || page === null || page.from === undefined) return page;
-  if (agents.length === 0 || (page.on !== undefined && page.on !== on)) {
-    const { from: _from, on: _on, seenOut: _seenOut, ...rest } = page;
+  if (!page || page.first) return page;
+  if (on !== null && page.on !== on) return page.on === null ? { ...page, on } : false;
+  if (agents.length === 0) {
+    if (page.from === undefined) return page;
+    const { from: _from, seenOut: _seenOut, ...rest } = page;
     return rest;
   }
+  if (page.from === undefined || page.seenOut) return page;
   const state = agents.find((each) => each.agent === page.open)?.state;
-  const out = page.seenOut === true || (state !== undefined && state !== "ready");
-  if (page.on !== undefined && out === (page.seenOut === true)) return page;
-  return { ...page, on: page.on === undefined ? on : page.on, ...(out ? { seenOut: true } : {}) };
+  return state !== undefined && state !== "ready" ? { ...page, seenOut: true } : page;
 }
 
 /**

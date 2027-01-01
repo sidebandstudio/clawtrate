@@ -1975,6 +1975,35 @@ describe("a bot's profile on the engine", () => {
     expect(phone.record(key)?.turns[0]?.subscriptionId).toBe(made[0]);
   });
 
+  it("#9020: the Model row names the new plan's own pick once the bot moved to it", async () => {
+    const chosen = await pip({ claude: true });
+    const { client, session, botId, stamp } = chosen;
+    const model = { model: "default", effort: null };
+    await session.apply({
+      type: "setBotModel",
+      botId,
+      ...model,
+      shownEffort: null,
+      shownModel: "garden-small",
+      stamp,
+    });
+    const view = await profile(chosen);
+    await waitFor(() => tree(view).includes("Claude Code picks"));
+    const codex = client.state.accounts.accounts.find((each) => each.provider === "codex")!;
+    await act(() =>
+      session.apply({
+        type: "changeBotAccount",
+        botId,
+        account: codex.id,
+        provider: "codex",
+        ...model,
+        stamp,
+      }),
+    );
+    await waitFor(() => tree(view).includes("Codex picks"));
+    expect(tree(view)).not.toContain("Claude Code picks");
+  });
+
   it("#5230: the Model row is a plain fact for someone who may not change bots", async () => {
     const chosen = await pip();
     const view = await profile(chosen);

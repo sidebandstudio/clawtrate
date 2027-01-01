@@ -28,6 +28,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
+import { constants as system } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -462,11 +463,42 @@ export const freeBytes: FreeBytes = (folder) => {
   return bavail * bsize;
 };
 
-/** A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. */
+/**
+ * A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. Node has no name
+ * for a full quota, so its error has only the number.
+ */
 export const isFull = (error: unknown): boolean => {
-  const { code, errcode } = (error ?? {}) as { code?: unknown; errcode?: unknown };
-  return code === "ENOSPC" || code === "EDQUOT" || errcode === 13;
+  const { code, errno, errcode } = (error ?? {}) as Record<string, unknown>;
+  return code === "ENOSPC" || code === "EDQUOT" || errno === -system.errno.EDQUOT || errcode === 13;
 };
+
+/** What a person reads of a full disk that keeps a start closed. */
+export const DISK_FULL_LINE = "The disk is full.";
+
+/**
+ * Whether `error`, which ended a start in `home`, comes from a full disk. SQLite says of a file it
+ * couldn't make only that it can't be opened (`SQLITE_CANTOPEN`), and of a full quota only that it
+ * couldn't write (`SQLITE_IOERR_WRITE`), as for any other reason. So a small file is tried there:
+ * only one that is refused for want of room counts.
+ */
+export function endedByFullDisk(error: unknown, home: string): boolean {
+  const { errcode } = (error ?? {}) as { errcode?: unknown };
+  if (typeof errcode !== "number" || ((errcode & 255) !== 14 && errcode !== 778))
+    return isFull(error);
+  const tried = join(home, `.room-${randomBytes(6).toString("hex")}`);
+  try {
+    writeFileSync(tried, "room", { flag: "wx", mode: 0o600 });
+    return false;
+  } catch (refused) {
+    return isFull(refused);
+  } finally {
+    try {
+      rmSync(tried, { force: true });
+    } catch {
+      // What the start failed on is said all the same.
+    }
+  }
+}
 
 /** What a person reads when an update has no room to change the record, or to put it back. */
 export const NO_SPACE_LINE =
@@ -487,7 +519,7 @@ export const noSpaceOr = (error: unknown): unknown =>
 
 /** What blocks a start on a file in `home`, as a person reads it, from the error it met. */
 export function blockedBy(error: unknown, home: string): string {
-  if (isFull(error)) return "The disk is full.";
+  if (isFull(error)) return DISK_FULL_LINE;
   const { code, errcode, syscall, path, dest } = (error ?? {}) as Record<string, unknown>;
   // Of a file renamed over another, the other is the one held.
   const file = syscall === "rename" ? dest : path;
