@@ -37,6 +37,7 @@ async function linked(placeId = DIRECT.placeId, first: Said | Promise<Said> = LO
   const said: (Said | Promise<Said>)[] = [first];
   const options = { answer: () => said.shift() ?? "It is on now." };
   let engine = await chatEngine(service, options);
+  let taskId: string | undefined;
   // A run may last for a day, so only the time away ends one.
   await engine.ask("command", "settings.set", { turnLimitMinutes: 24 * 60 });
   const linkId = await engine.link(placeId);
@@ -81,7 +82,8 @@ async function linked(placeId = DIRECT.placeId, first: Said | Promise<Said> = LO
       engine = await chatEngine(service, { ...options, clock, home });
       await reachable(true);
     },
-    turn: async () => (await engine.snapshot(engine.tasks()[0]!.id)).turns[0],
+    /** The first question's turn, also once another question has a task of its own. */
+    turn: async () => (await engine.snapshot((taskId ??= engine.tasks()[0]!.id))).turns[0],
     /** What was sent about the first question, but for the line that says the bot works. */
     sent: () =>
       service.sends.flatMap(({ threadId, what }) =>
