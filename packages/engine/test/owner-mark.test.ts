@@ -260,6 +260,79 @@ describe("#4146: a device and its own mark", () => {
   /** What the device of `peer` is told of its own mark. */
   const own = (peer: Peer, payload: Frame = {}) => ask(peer, "call", "device.owner.get", payload);
 
+  const shell = async (peer: Peer) => {
+    peer.send({ t: "follow", stream: "shell" });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.t === "shell") return frame;
+    }
+  };
+
+  it.each([
+    ["Windows with the app closed", "win32", "no"],
+    ["a Mac with the app closed", "darwin", "no"],
+    ["a Mac that can confirm the owner", "darwin", "yes"],
+    ["a Mac that asks for no password", "darwin", "unconfirmable"],
+    ["a Mac without an administrator", "darwin", "not-administrator"],
+    ["Linux with a Terminal that could confirm the owner", "linux", "yes"],
+  ] as const)("#9081: %s keeps its own answer", async (_, platform, terminal) => {
+    const s = await serve(testRecord(), {
+      platform,
+      ...(terminal !== "no" && {
+        markTerminal: async () => (terminal === "not-administrator" ? "yes" : terminal),
+        markAdministrator: async () => terminal !== "not-administrator",
+      }),
+    });
+    const app = await owner(s.port);
+    const { peer } = await device(s.port, app);
+    app.socket.close();
+    await app.closed;
+    await vi.waitFor(async () => {
+      expect(await own(peer)).toEqual({ value: { mine: false, terminal, app: false } });
+    });
+    expect((await shell(peer)).noDeviceMark).toBeUndefined();
+  });
+
+  it("#9081: Linux tells only an unmarked device, never a Member or an already marked device", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const token = addDevice(record, db, "sam", ["read", "operate"]);
+    const earlier = addDevice(record, db, null, ["read", "operate", "manage"]);
+    const s = await serve(record, { platform: "linux" });
+    const app = await owner(s.port);
+    const marked = await device(s.port, app);
+    await markOwn(app, marked.peer, marked.id);
+    const unmarked = await device(s.port, app, "Laptop");
+    addPerson(db, "sam");
+    const member = await connect(s.port);
+    member.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await member.next()).toMatchObject({ t: "welcome" });
+    app.socket.close();
+    await app.closed;
+    await vi.waitFor(async () => {
+      expect(await own(unmarked.peer)).toEqual({
+        value: { mine: false, terminal: "no", app: false },
+      });
+    });
+    expect(await shell(unmarked.peer)).toMatchObject({ noDeviceMark: true, bots: [], tasks: [] });
+    const shared = await connect(s.port);
+    shared.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: earlier });
+    expect(await shared.next()).toMatchObject({ t: "welcome" });
+    expect(await shell(shared)).toMatchObject({ noDeviceMark: true, onlyReads: true });
+    expect(await ask(shared, "read", "subscription.removal")).toEqual({
+      refused:
+        "This device isn't marked as yours, so it can't change this. No device can be marked as yours on this computer yet.",
+    });
+    expect((await shell(member)).noDeviceMark).toBeUndefined();
+    expect((await shell(marked.peer)).noDeviceMark).toBeUndefined();
+    expect(await own(marked.peer)).toEqual({ value: { mine: true } });
+    expect(await ask(member, "call", "device.owner.ask")).toEqual({
+      refused: MARK_WORDS.notMarkable,
+    });
+  });
+
   it("#4146: a device is told its own mark, and no other device's", async () => {
     const s = await server();
     const mac = await device(s.port, s.me);

@@ -1,5 +1,6 @@
 // The people of a team by name: the name the original owner gives themselves, and what a card says
 // of who answered it and who can. Names are worked out as each is sent, never kept with a card.
+import { noDeviceMarkWords } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
 import { handOverMarks } from "../tasks/marks.ts";
 import type { AgentRequest, Decider, Projector, StateView } from "../types.ts";
@@ -119,6 +120,7 @@ export interface Viewer {
   person: string | null;
   /** Its device, while nobody marked it and it is nobody's: it is told no other's name. */
   nobodys?: string;
+  noDeviceMark?: true;
   /** Its app said it shows emails (`connection.understands`), so it is sent them whole. */
   mail: boolean;
   /** Its app said it shows an email's files too (`mailFiles`), so it is sent such an email whole. */
@@ -199,7 +201,7 @@ export function mailRefused(
   const why = state.team()
     ? isAsked(state, "send_gmail", true)
     : `Only the person who connected ${address} can send this email.`;
-  return `${why} ${yours}`;
+  return `${why} ${viewer.noDeviceMark ? noDeviceMarkWords(machine) : yours}`;
 }
 
 /**

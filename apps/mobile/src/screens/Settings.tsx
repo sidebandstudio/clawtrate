@@ -942,7 +942,10 @@ function GatewayDetails({
     : undefined;
   const label = sharedMachineLabel(runtime);
   const mark = useOwnMark(runtime.ownMark);
-  const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
+  const marking =
+    mark && machine !== undefined
+      ? ownMarkView(mark.state, machine, connection.noDeviceMark)
+      : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
   // It needs no connection and no permission, so this row is there without them too.

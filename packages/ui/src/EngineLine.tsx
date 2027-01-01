@@ -161,7 +161,13 @@ function AccountsEndedLine({
   const machine = machineName(connection);
   return (
     <p className="event-line engine-line" data-side="center" data-testid="engine-line">
-      {accountsEndedWords(line, bot, machine, connection.otherComputer?.here ?? machine)}
+      {accountsEndedWords(
+        line,
+        bot,
+        machine,
+        connection.otherComputer?.here ?? machine,
+        connection.noDeviceMark,
+      )}
     </p>
   );
 }

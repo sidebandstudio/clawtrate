@@ -1952,6 +1952,7 @@ export function Chat({
                   writes: sends,
                   bots: state.bots,
                   on: machine,
+                  noDeviceMark: state.connection.noDeviceMark,
                   machines: state.workMachines,
                   mac: allowedOn(state.connection),
                   modelChanges: visibleChanges,

@@ -692,6 +692,7 @@ export function foldShell(
   const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const noDeviceMark = shell.noDeviceMark === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const { profileRev } = shell;
   const makesNone = shell.cantMakeBots === true;
@@ -713,6 +714,7 @@ export function foldShell(
     (didOnlyRead ? state.connection.scopes.includes("manage") : state.connection.canManage);
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
+    noDeviceMark === (state.connection.noDeviceMark === true) &&
     savedAnswers === state.connection.savedAnswers &&
     profileRev === state.connection.profileRev &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
@@ -794,6 +796,7 @@ export function foldShell(
     lan: _gone,
     tunnel: _tunnel,
     ownersDevice: _was,
+    noDeviceMark: _noDeviceMark,
     savedAnswers: _saved,
     profileRev: _profile,
     cantSetTurnLimit: _limit,
@@ -841,6 +844,7 @@ export function foldShell(
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(noDeviceMark && { noDeviceMark }),
             ...(savedAnswers !== undefined && { savedAnswers }),
             ...(profileRev !== undefined && { profileRev }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),

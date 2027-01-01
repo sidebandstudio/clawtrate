@@ -1,16 +1,19 @@
 // What an app says where a chat or a routine is another person's on an engine several share, or
 // where this device is nobody's yet: in the engine's own words (`packages/engine/src/devices/writes.ts`).
-import type { ConnectionState, Routine, Task } from "@clawtrate/core";
+import { noDeviceMarkWords, type ConnectionState, type Routine, type Task } from "@clawtrate/core";
 import { machineName } from "./format.ts";
 
 type Whose = Task["whose"];
-type On = Pick<ConnectionState, "computer">;
+type On = Pick<ConnectionState, "computer" | "noDeviceMark">;
 
 export const nameOf = (whose: NonNullable<Whose>): string =>
   whose.name ?? (whose.owner ? "the owner" : "someone else");
 
 const unmarked = (what: string) => `This device isn't marked as yours, so it can't ${what}.`;
-const markIt = (connection: On) => `Mark it in Settings › Computers on ${machineName(connection)}.`;
+const markIt = (connection: On) =>
+  connection.noDeviceMark
+    ? noDeviceMarkWords(connection.computer)
+    : `Mark it in Settings › Computers on ${machineName(connection)}.`;
 
 /**
  * Whose chat it is and that only they write in it, or that this device is nobody's yet: and where to

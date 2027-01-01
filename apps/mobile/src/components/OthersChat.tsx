@@ -19,18 +19,22 @@ import { Button, RoundButton, Txt } from "./ui.tsx";
 /** Whether this device, nobody's yet, can show the code it is marked with: asked while `nobodys`. */
 export function useMarkOffered(nobodys: boolean, connection: ConnectionState): boolean {
   const { ownMark } = useRuntime();
-  const { gatewayId, target, hello, marksTold } = connection;
+  const { gatewayId, target, hello, marksTold, noDeviceMark } = connection;
   const asks = nobodys && connection.status === "connected";
   const [offered, setOffered] = useState(false);
   useEffect(() => {
+    if (noDeviceMark) {
+      setOffered(false);
+      return;
+    }
     if (!asks || !ownMark) return;
     let current = true;
     void markOffered(ownMark).then((yes) => current && setOffered(yes));
     return () => {
       current = false;
     };
-  }, [ownMark, asks, gatewayId, target, hello, marksTold]);
-  return asks && offered;
+  }, [ownMark, asks, gatewayId, target, hello, marksTold, noDeviceMark]);
+  return asks && !noDeviceMark && offered;
 }
 
 export function OthersChat({

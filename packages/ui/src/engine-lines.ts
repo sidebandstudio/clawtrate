@@ -1,6 +1,12 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";
+import {
+  nameInWords,
+  noDeviceMarkWords,
+  type EngineLine,
+  type LimitLowered,
+  type RunsOnSide,
+} from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
 import { botMovedLine } from "@clawtrate/engine/ask-words";
 import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";
@@ -333,6 +339,7 @@ export function accountsEndedWords(
   bot: string,
   machine: string,
   here = machine,
+  noDeviceMark = false,
 ): string {
   const { device, mark, works } = line;
   if (device !== undefined && mark === "done")
@@ -342,13 +349,15 @@ export function accountsEndedWords(
     );
   if (device !== undefined) {
     const next =
-      mark === "can"
-        ? `Mark it on ${machine}, then start a new chat.`
-        : works === "here"
-          ? `Start a new chat ${/^this (Mac|PC)$/.test(here) ? `on ${here}` : "here"}.`
-          : works === "marked"
-            ? "Start a new chat on a device that's marked as yours."
-            : `Mark another of your devices on ${machine}, then start a new chat on it.`;
+      noDeviceMark && !works
+        ? noDeviceMarkWords(machine)
+        : mark === "can"
+          ? `Mark it on ${machine}, then start a new chat.`
+          : works === "here"
+            ? `Start a new chat ${/^this (Mac|PC)$/.test(here) ? `on ${here}` : "here"}.`
+            : works === "marked"
+              ? "Start a new chat on a device that's marked as yours."
+              : `Mark another of your devices on ${machine}, then start a new chat on it.`;
     return `${device} isn't marked as yours, so ${bot} can't use your connected accounts in this chat. ${next}`;
   }
   return (
@@ -371,6 +380,7 @@ export function engineLineWords(
   working = false,
   botId?: string,
   machine = "your computer",
+  noDeviceMark = false,
 ): EngineLineWords | null {
   switch (line.kind) {
     case "fresh-start":
@@ -464,7 +474,7 @@ export function engineLineWords(
     case "routine-changed":
       return plain(routineLineWords(line, bot, working));
     case "accounts-ended":
-      return plain(accountsEndedWords(line, bot, machine));
+      return plain(accountsEndedWords(line, bot, machine, machine, noDeviceMark));
     case "run-stopped":
       return plain(
         `${line.you ? "You" : (line.name ?? (line.owner ? "The owner" : "Someone else"))} stopped this.`,

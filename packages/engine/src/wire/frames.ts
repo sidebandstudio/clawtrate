@@ -5029,6 +5029,8 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /** This device could be marked, but the engine's computer has no way to do it. */
+  noDeviceMark?: true;
   /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
   savedAnswers?: number;
   /**

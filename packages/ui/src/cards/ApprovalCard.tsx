@@ -544,7 +544,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         )}
         {card.you?.answer === false ? (
           <>
-            <p className="request-ended">{whoAllows(card, machine)}</p>
+            <p className="request-ended">{whoAllows(card, machine, env.connection.noDeviceMark)}</p>
             {card.you.decline && installsAgain(card) && (
               <ComputerActions card={card} remote={remote} install={install} stopOnly />
             )}
@@ -1231,7 +1231,11 @@ function PendingApproval({
           )}
           {others && !elsewhere && !notHere && (
             <p className="request-ended">
-              {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
+              {whoAllows(
+                card,
+                allowedOn(env.connection) ?? machineName(env.connection),
+                env.connection.noDeviceMark,
+              )}
             </p>
           )}
           {view.ends && <p className="request-foot">{view.ends}</p>}

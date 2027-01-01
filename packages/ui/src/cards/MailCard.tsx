@@ -41,7 +41,15 @@ export function MailCardView({
   const mine = maySend(env.connection.scopes, card);
   const shown = mailShown(card, mail);
   const machine = engineMachine(env.connection);
-  const words = mailWords(shown, mail, env.bot?.name ?? "The bot", mine, machine, card);
+  const words = mailWords(
+    shown,
+    mail,
+    env.bot?.name ?? "The bot",
+    mine,
+    machine,
+    card,
+    env.connection.noDeviceMark,
+  );
   const declinable = shown === "waiting" && mayDecline(card, mine, env.connection.canApprove);
   const decide = async (decision: ApprovalDecision) => {
     if (busy) return;

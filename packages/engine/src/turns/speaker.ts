@@ -380,18 +380,15 @@ export function ownWords(state: StateView, turnId: string): OwnWords | undefined
 }
 
 /**
- * Whether a device the owner hasn't marked as theirs is why the running turn's words aren't theirs
- * (`ownersWords`): a person's own message began the run, and one that began or joined it came from
- * such a device, or from someone else. Never for a run that words the engine carries began.
+ * The id of the first message from an unmarked device or someone else, only when a person's
+ * own message began the run. Used to word a refusal after `ownersWords` has decided.
  */
-export function fromUnmarked(state: StateView, turnId: string): boolean {
+export function fromUnmarked(state: StateView, turnId: string): string | undefined {
   const owner = state.ownerPerson();
   const words = startedBy(state, turnId);
   const began = state.turn(turnId)?.messageId;
-  return (
-    words.some((each) => each.id === began && each.byClient) &&
-    words.some((each) => each.byClient && (owner === null || each.person !== owner))
-  );
+  if (!words.some((each) => each.id === began && each.byClient)) return undefined;
+  return words.find((each) => each.byClient && (owner === null || each.person !== owner))?.id;
 }
 
 /**

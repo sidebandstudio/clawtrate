@@ -2,6 +2,7 @@
 // their own. A chat is the person's whose words started it, and a routine is the person's its words
 // are from. What has nobody known, or somebody who is no longer in the team, is the original
 // owner's, and so is everything from before the team. With no team nothing here applies.
+import { noDeviceMarkWords } from "@clawtrate/core";
 import type { CheckIn } from "../checkins/state.ts";
 import type { StateView } from "../types.ts";
 import type { PersonShown } from "../wire/frames.ts";
@@ -54,9 +55,11 @@ export const notTheirRoutine = (whose: PersonShown | undefined): string =>
   `Only ${nameOf(whose) ?? "someone else"} can change what this routine says or run it now.`;
 const unmarked =
   (what: string) =>
-  (computer: string | undefined): string =>
-    `This device isn't marked as yours, so it can't ${what}. Mark it in Settings › Computers on ` +
-    `${computer?.trim() || "the bots' computer"}.`;
+  (computer: string | undefined, noDeviceMark = false): string =>
+    `This device isn't marked as yours, so it can't ${what}. ` +
+    (noDeviceMark
+      ? noDeviceMarkWords(computer)
+      : `Mark it in Settings › Computers on ${computer?.trim() || "the bots' computer"}.`);
 /** Why a device that is nobody's writes nowhere, with the name of the bots' computer. */
 export const unmarkedWrites = unmarked("write here");
 /** Why it changes nothing of the engine's computer, programs, subscriptions and own settings. */

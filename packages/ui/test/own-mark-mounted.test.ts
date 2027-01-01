@@ -105,12 +105,13 @@ afterEach(async () => {
   tree = null;
 });
 
-const view = (connectedOn: string | null = "engine 1 1", told?: number) =>
+const view = (connectedOn: string | null = "engine 1 1", told?: number, noDeviceMark = false) =>
   createElement(OwnMark, {
     here: "this Mac",
     there: "Studio",
     homeId: "home-1",
     connectedOn,
+    noDeviceMark,
     told,
     announce: (text: string) => said.push(text),
   });
@@ -140,6 +141,22 @@ const makeCode = async () => {
 };
 
 describe("#4146: marking this device as yours", () => {
+  it("#9081: an unmarked Mac sees why there is no button on a Linux computer", async () => {
+    mark = { kind: "none" };
+    await act(async () => {
+      tree = create(view("engine 1 1", 1, true));
+    });
+    expect(row()).toBeDefined();
+    expect(textOf(row()!)).toContain("No device can be marked as yours on Studio yet.");
+    expect(buttons(row()!)).toEqual([]);
+    mark = { kind: "none", unread: true };
+    await act(async () => tree!.update(view("engine 1 1", 2, true)));
+    expect(row()).toBeUndefined();
+    mark = { kind: "none" };
+    await rerender("engine 2 1");
+    expect(row()).toBeUndefined();
+  });
+
   it("#4146: nothing shows where it isn't offered or isn't connected, and no code is made unasked", async () => {
     mark = { kind: "none" };
     await mount();

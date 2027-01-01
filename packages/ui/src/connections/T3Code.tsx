@@ -2,7 +2,7 @@
 // says whether T3 Code is there (`t3code.look`) and keeps the switch (`settings.t3Code`); the row
 // shows both as the engine has them, and says why where this device may not turn it.
 
-import type { ClawtrateState, T3CodeLook } from "@clawtrate/core";
+import { noDeviceMarkWords, type ClawtrateState, type T3CodeLook } from "@clawtrate/core";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { AgentMark } from "../cards/parts.tsx";
@@ -143,7 +143,13 @@ export function useT3CodeRow(
           icon={<AgentMark />}
           tile
           title={title}
-          line={marks ? T3_WORDS.markFirst(why, here) : why}
+          line={
+            marks
+              ? T3_WORDS.markFirst(why, here)
+              : connection.noDeviceMark
+                ? `${why} ${noDeviceMarkWords(connection.computer)}`
+                : why
+          }
           testId="t3-code"
           beside={
             marks && (

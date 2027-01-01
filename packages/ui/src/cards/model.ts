@@ -4,6 +4,7 @@
 // Nothing here infers more than a record establishes (conversation.md
 // sections 10 to 13).
 
+import { noDeviceMarkWords } from "@clawtrate/core";
 import type {
   ApprovalCard,
   ApprovalDecision,
@@ -533,6 +534,7 @@ export function whoAllows(
     action,
   }: Pick<ApprovalCard, "canAnswer" | "byOwner" | "ownerOnly" | "action">,
   machine: string,
+  noDeviceMark = false,
 ): string {
   const owners = byOwner === true || ownerOnly === true;
   const [who] = owners || canAnswer.length === 1 ? canAnswer : [];
@@ -547,6 +549,7 @@ export function whoAllows(
         : "Only a Manager or the owner can allow this.";
   // A device the owner marked still can't allow this one: only their own app can.
   if (!byOwner) return `This can only be allowed in Clawtrate on ${machine}.`;
+  if (noDeviceMark) return `Only the owner can allow this. ${noDeviceMarkWords(machine)}`;
   return `Only the owner can allow this. If that's you, use Clawtrate on ${machine}, or mark this device as yours there.`;
 }
 
@@ -1422,10 +1425,10 @@ export function thereLine(card: ApprovalCard, bot: Bot, connection: ConnectionSt
   if (!mail)
     return takesAnswer(card)
       ? needsApproval(bot.name)
-      : whoAllows(card, allowedOn(connection) ?? machineName(connection));
+      : whoAllows(card, allowedOn(connection) ?? machineName(connection), connection.noDeviceMark);
   if (maySend(connection.scopes, card)) return needsApproval(bot.name);
   const shown = mailShown(card, mail);
-  const { line } = mailWords(shown, mail, bot.name, false, machine, card);
+  const { line } = mailWords(shown, mail, bot.name, false, machine, card, connection.noDeviceMark);
   return shown === "waiting" && mayDecline(card, false, connection.canApprove)
     ? `${line} You can still choose Don't send in ${bot.name}.`
     : line;

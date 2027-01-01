@@ -381,6 +381,7 @@ async function draw(
   client: PhoneClient,
   setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
   places?: ComponentProps<typeof Chat>["places"],
+  ownMark?: Runtime["ownMark"],
 ): Promise<Drawn> {
   const onRead = vi.fn();
   const store = new AttachmentStore({ newId: () => "file" });
@@ -407,6 +408,7 @@ async function draw(
     sweep: () => {},
   } as unknown as Pickers;
   const runtime = {
+    ownMark,
     client,
     send: client.send,
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
@@ -449,6 +451,7 @@ async function draw(
           },
           createElement(Chat, {
             setupAsk,
+            onOwnMark: ownMark && (() => {}),
             places,
             resume: !!places,
             key: task.key,
@@ -475,6 +478,34 @@ async function draw(
 
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+it("#9081: the open iPhone chat follows the last app closing and reopening", async () => {
+  const { client } = await phone();
+  const connection = { ...client.state.connection, onlyReads: true, computer: "Studio" } as const;
+  client.store.update((state) => ({ ...state, connection }));
+  const call = vi.fn(async () => ({ mine: false, app: true }));
+  const drawn = await draw(client, null, undefined, {
+    store: client.store,
+    call,
+    onMarkEnded: () => () => {},
+    onDeviceMarked: () => () => {},
+  });
+  const buttons = () => all(drawn, "others-chat-mark");
+  expect(buttons()).toHaveLength(1);
+  await act(async () =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...connection, noDeviceMark: true },
+    })),
+  );
+  expect(buttons()).toHaveLength(0);
+  expect(one(drawn, "others-chat-words").props.accessibilityLabel).toContain(
+    "No device can be marked as yours on Studio yet.",
+  );
+  await act(async () => client.store.update((state) => ({ ...state, connection })));
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(buttons()).toHaveLength(1);
+});
 
 it("#8289: a list of 500 tasks draws a window and no rows again when another bot changes", async () => {
   const { client } = await phone();

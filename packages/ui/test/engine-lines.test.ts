@@ -414,15 +414,28 @@ describe("the words of the engine's lines", () => {
     );
   });
 
+  it("#9081: connected accounts still point to a marked device when there is one", () => {
+    const line = { kind: "accounts-ended", device: "Laptop" } as const;
+    const said = (works?: "marked") =>
+      engineLineWords({ ...line, ...(works && { works }) }, "Ada", false, undefined, "Studio", true)
+        ?.before;
+    expect(said()).toBe(
+      "Laptop isn't marked as yours, so Ada can't use your connected accounts in this chat. No device can be marked as yours on Studio yet.",
+    );
+    expect(said("marked")).toMatch(/Start a new chat on a device that's marked as yours\.$/);
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });
 
   it("is plain enough for the phone: no React, no DOM, no declare fields", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
-    const imports = source.match(/^import .*$/gm) ?? [];
+    const imports = source
+      .match(/^import [^;]+;/gm)
+      ?.map((line) => line.replace(/\s+/g, " ").replace(", }", " }"));
     expect(imports).toEqual([
-      'import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";',
+      'import { nameInWords, noDeviceMarkWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";',
       'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
       'import { botMovedLine } from "@clawtrate/engine/ask-words";',
       'import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";',

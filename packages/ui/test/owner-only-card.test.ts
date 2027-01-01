@@ -165,6 +165,12 @@ const [NO_YES, NEITHER, BOTH] = [
 const ROBIN = [{ owner: true as const, name: "Robin" }];
 const ROLES = "Only a Manager or the owner can allow this.";
 
+it("#9081: an approval still says who can allow it when a device can't be marked", () => {
+  expect(whoAllows({ byOwner: true }, "Studio", true)).toBe(
+    "Only the owner can allow this. No device can be marked as yours on Studio yet.",
+  );
+});
+
 it.each([
   ["a Member", MEMBER, { you: NO_YES, canAnswer: ROBIN }, "Only Robin can allow this."],
   [

@@ -1716,6 +1716,14 @@ describe("the shell and the connection", () => {
   });
   const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
 
+  it("#9081: the next shell can add or clear the explanation without changing permissions", () => {
+    const frame = shell("Garden");
+    const before = foldShell(initialState, frame, read);
+    const now = foldShell(before, { ...frame, noDeviceMark: true }, read);
+    expect(now.connection).toEqual({ ...before.connection, noDeviceMark: true });
+    expect(foldShell(now, frame, read).connection).toStrictEqual(before.connection);
+  });
+
   it("#8669: the original owner's app knows when the engine gains or loses a team even with People hidden", () => {
     const alone = foldShell(initialState, shell("Garden"), read);
     const shared = foldShell(alone, { ...shell("Garden"), you: { owner: true, you: true } }, read);

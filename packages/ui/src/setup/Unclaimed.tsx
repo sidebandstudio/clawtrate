@@ -5,6 +5,7 @@
 // marked, and says at the next one what the device may do: the bots come by themselves.
 import {
   connectionEnded,
+  noDeviceMarkWords,
   waitsForMark,
   type ClawtrateState,
   type OwnMark as Mark,
@@ -69,10 +70,11 @@ type Code = Extract<Shown, { kind: "code" }>["code"];
 const inApp = ({ app, ...code }: Code): Code => (app ? { ...code, by: "app" } : code);
 
 /** Why there is no code, by what the engine says of this device's mark. */
-const noCode = (mark: Mark, there: string): string => {
+const noCode = (mark: Mark, there: string, noDeviceMark = false): string => {
   if (mark.kind === "unconfirmable") return W.unconfirmable(there);
   if (mark.kind === "not-administrator") return W.notAdministrator(there);
-  return mark.kind === "none" && !mark.unread ? W.nowhere(there) : W.codeFailed(there);
+  if (mark.kind !== "none" || mark.unread) return W.codeFailed(there);
+  return noDeviceMark ? noDeviceMarkWords(there) : W.nowhere(there);
 };
 
 /**
@@ -216,7 +218,7 @@ export function UnclaimedCover({
                   ? W.dropped(there)
                   : now.kind === "ended"
                     ? W.ended(now.end, here, there)
-                    : noCode(now.mark, there)}
+                    : noCode(now.mark, there, connection.noDeviceMark)}
               </p>
               {live && !gone && (
                 <div className="b-actions phone-sheet-foot">

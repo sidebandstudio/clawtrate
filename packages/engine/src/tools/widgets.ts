@@ -1,3 +1,4 @@
+import { noDeviceMarkWords } from "@clawtrate/core";
 import { z } from "zod";
 import { readIn, readService, wordsMayUseProfile } from "../turns/speaker.ts";
 import { reach } from "./apps.ts";
@@ -9,7 +10,7 @@ const object = z.looseObject({});
 const later = z.array(z.object({ at: z.union([z.string(), z.number()]), values: object }));
 
 // A widget carries words across chats, including into unattended routines.
-function allowed({ record, turnId, devices }: ToolContext) {
+function allowed({ record, turnId, devices, computerName }: ToolContext) {
   const own = record.view((state) => {
     const turn = turnId && state.turn(turnId);
     return (
@@ -19,8 +20,17 @@ function allowed({ record, turnId, devices }: ToolContext) {
     );
   });
   if (!own) refuse("Use widgets in a chat with only the owner's words.");
-  const phones = devices?.list().flatMap((each) => each.widgets ?? []);
-  if (!phones || phones.includes("shown")) return;
+  const phones = devices?.list().filter((each) => each.widgets !== undefined);
+  if (!phones || phones.some((each) => each.widgets === "shown")) return;
+  const noDeviceMark = devices?.noDeviceMark;
+  if (phones.length && noDeviceMark?.()) {
+    const why = "Only an iPhone marked as yours can show a widget.";
+    refuse(
+      phones.some((each) => noDeviceMark(each.id))
+        ? `${why} ${noDeviceMarkWords(computerName?.())}`
+        : why,
+    );
+  }
   refuse(
     phones.length > 0
       ? "Before you can make a widget, the person has to open Settings › Computers on their iPhone, choose this computer and tap Mark as yours."

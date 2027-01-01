@@ -112,7 +112,11 @@ export function SaveDraftCardView({
       ) : (
         !answer && (
           <p className="request-ended">
-            {whoAllows(card, allowedOn(connection) ?? machineName(connection))}
+            {whoAllows(
+              card,
+              allowedOn(connection) ?? machineName(connection),
+              connection.noDeviceMark,
+            )}
           </p>
         )
       )}

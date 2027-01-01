@@ -223,6 +223,7 @@ export function roleRefusal(
   standing: Standing | undefined,
   kind: string,
   computer?: string,
+  noDeviceMark = false,
 ): string | undefined {
   if (standing === undefined || standing === "original") return undefined;
   if (IMPORT_KINDS.has(kind) || OWNERS_KINDS.has(kind)) return OWNER_DOES;
@@ -231,7 +232,7 @@ export function roleRefusal(
   if (standing === "unassigned" && INVITE_KINDS.has(kind)) return OWNER_DOES;
   if (COMPUTER_KINDS.has(kind))
     return standing === "unassigned" && !BARE.has(kind)
-      ? unmarkedChanges(computer)
+      ? unmarkedChanges(computer, noDeviceMark)
       : ownerDoes(kind);
   if (standing !== "member") return undefined;
   if (kind === "checkin.run" || kind === "checkin.run.reviewed") return RUN_REFUSED;

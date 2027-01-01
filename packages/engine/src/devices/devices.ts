@@ -340,7 +340,7 @@ export interface Devices {
    * A live device pairing that may be marked as the owner's own, with its name and when it joined:
    * nobody's yet, not marked, able to act. Undefined for any other, and while sharing is off.
    */
-  markable(id: string): { name: string; createdAt: number } | undefined;
+  markable(id: string, readOnly?: boolean): { name: string; createdAt: number } | undefined;
   /** The mark of a live device pairing; undefined for one of a person of the team, and for none. */
   markOf(id: string): DeviceMark | undefined;
   /** Whether there is a device whose words count as the owner's by its mark. */
@@ -873,11 +873,13 @@ export function createDevices(options: DevicesOptions): Devices {
       options.marked?.(id, ownerDevice);
       return true;
     },
-    markable(id) {
-      const session = live().find((each) => each.id === id);
+    markable(id, readOnly) {
+      // Like markOf, a read for a shell or a card mustn't end any sessions.
+      const session = readOnly ? sessions.get(id) : live().find((each) => each.id === id);
       if (
         !sharing ||
         session === undefined ||
+        (readOnly && expired(session)) ||
         isMachine(session) ||
         session.ownerDevice ||
         session.personId !== null ||

@@ -1209,6 +1209,7 @@ export function MachinePage({
             live ? `${connection.gatewayId} ${connection.target} ${connection.hello}` : null
           }
           told={connection.marksTold}
+          noDeviceMark={connection.noDeviceMark === true}
           opened={ownMark}
           announce={announce}
         />

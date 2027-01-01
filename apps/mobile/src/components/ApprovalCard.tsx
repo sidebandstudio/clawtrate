@@ -123,6 +123,7 @@ export function ApprovalCard({
         opened={opened}
         enabled={enabled}
         canApprove={connection.canApprove}
+        noDeviceMark={connection.noDeviceMark === true}
       />
     );
   const asked = card.plugin?.title ?? "";
@@ -265,7 +266,8 @@ export function ApprovalCard({
   const cant =
     asks && !mayChange(connection)
       ? asks.notHere
-      : !mayAllow && whoAllows(card, allowedOn(connection) ?? machineName(connection));
+      : !mayAllow &&
+        whoAllows(card, allowedOn(connection) ?? machineName(connection), connection.noDeviceMark);
   const decide = async (decision: ApprovalDecision) => {
     const state = client.store.get();
     if (

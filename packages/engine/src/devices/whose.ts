@@ -112,7 +112,7 @@ export function cantWrite(
   computer: string | undefined,
 ): string | undefined {
   if (state.task(taskId) === undefined || writesIn(state, viewer, taskId)) return undefined;
-  if (isNobodys(viewer)) return unmarkedWrites(computer);
+  if (isNobodys(viewer)) return unmarkedWrites(computer, viewer.noDeviceMark);
   return notTheirChat(shownAs(state, chatPerson(state, taskId), viewer));
 }
 
@@ -132,7 +132,7 @@ export function notWritten(
 ): string | undefined {
   if (!state.team()) return undefined;
   if (STARTS.has(kind)) {
-    if (isNobodys(viewer)) return unmarkedWrites(computer);
+    if (isNobodys(viewer)) return unmarkedWrites(computer, viewer.noDeviceMark);
     if (typeof payload.taskId !== "string") return undefined;
     return cantWrite(state, viewer, payload.taskId, computer);
   }
@@ -147,7 +147,7 @@ export function notWritten(
   }
   const other =
     isNobodys(viewer) && nobodysChange(state, kind, payload)
-      ? unmarkedChanges(computer)
+      ? unmarkedChanges(computer, viewer.noDeviceMark)
       : undefined;
   const given = kind === "checkin.line.undo" ? wordsPutBack(state, payload.messageId) : payload;
   // Its unread runs are its person's alone, and so is keeping it on all the same.
@@ -165,7 +165,7 @@ export function notWritten(
   const whose = routinePerson(state, checkIn);
   if (isTheirs(viewer, whose)) return undefined;
   return isNobodys(viewer)
-    ? unmarkedWrites(computer)
+    ? unmarkedWrites(computer, viewer.noDeviceMark)
     : notTheirRoutine(shownAs(state, whose, viewer));
 }
 
@@ -336,6 +336,7 @@ export function lineFor(
   line: unknown,
   { owner, nobodys, person }: Viewer,
   devices: Pick<Devices, "markOf" | "hasOwners">,
+  noDeviceMark: (id: string) => boolean,
 ): { line?: AccountsEnded | Did } {
   if (isDid(line)) {
     const own = line.owner ? owner : person !== null && state.speakerOf(id).person === person;
@@ -347,7 +348,8 @@ export function lineFor(
   const { device: _, ...rest } = line;
   if (now === undefined) return { line: rest };
   const { name, mark } = now;
-  if (mark !== undefined) return { line: { ...rest, device: name, mark } };
+  if (mark === "done" || (mark === "can" && !noDeviceMark(from)))
+    return { line: { ...rest, device: name, mark } };
   const works = owner ? "here" : devices.hasOwners() ? "marked" : undefined;
   return { line: { ...rest, device: name, ...(works && { works }) } };
 }

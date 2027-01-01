@@ -2,6 +2,7 @@
 // the Mac app's, so each call is a request the owner's own open app carries out with the function
 // its button calls (`computer-requests.ts`). The app decides what it does: these tools only ask and
 // word its answer. Only the owner's own words in a running turn let a call ask at all.
+import { noDeviceMarkWords } from "@clawtrate/core";
 import { z } from "zod";
 import { settingRefusal } from "../setting-refusal.ts";
 import { notAdded } from "../computer-stop-words.ts";
@@ -37,10 +38,12 @@ export const COMPUTERS_WORDS = {
    * As for an email's card: `computer` is the engine's computer. With the owner's app open there,
    * that app marks a device; else the device asks for a code itself.
    */
-  notTheOwner: (computer: string | undefined, appHere: boolean) =>
-    appHere
-      ? `Only the owner can ask for this. If that's you, use Clawtrate on ${computer?.trim() || "this bot's computer"}, or mark this device as yours there.`
-      : `Only the owner can ask for this, from a device marked as theirs. If that's you, open Clawtrate on your own computer, go to Settings › Computers, choose ${computer?.trim() || "this bot's computer"} and press Mark as yours.`,
+  notTheOwner: (computer: string | undefined, appHere: boolean, noDeviceMark = false) =>
+    noDeviceMark
+      ? `Only the owner can ask for this, from a device marked as theirs. ${noDeviceMarkWords(computer)}`
+      : appHere
+        ? `Only the owner can ask for this. If that's you, use Clawtrate on ${computer?.trim() || "this bot's computer"}, or mark this device as yours there.`
+        : `Only the owner can ask for this, from a device marked as theirs. If that's you, open Clawtrate on your own computer, go to Settings › Computers, choose ${computer?.trim() || "this bot's computer"} and press Mark as yours.`,
   /** For a run that no message from an unmarked device keeps from it, as a routine's. */
   notAsked:
     "This run didn't begin with a message from the person, so it can't do this. " +
@@ -163,11 +166,17 @@ export function notOwnersLine({
   turnId,
   computerName,
   computers,
-}: Pick<ToolContext, "record" | "turnId" | "computerName" | "computers">): string {
-  const unmarked = turnId !== undefined && record.view((state) => fromUnmarked(state, turnId));
-  return unmarked
-    ? COMPUTERS_WORDS.notTheOwner(computerName?.(), computers?.appHere() === true)
-    : COMPUTERS_WORDS.notAsked;
+  devices,
+}: Pick<ToolContext, "record" | "turnId" | "computerName" | "computers" | "devices">): string {
+  const message =
+    turnId === undefined ? undefined : record.view((state) => fromUnmarked(state, turnId));
+  if (message === undefined) return COMPUTERS_WORDS.notAsked;
+  if (devices?.noDeviceMark?.()) {
+    const id = computers?.cameFrom([message]);
+    if (id === undefined || !devices.noDeviceMark(id)) return "Only the owner can ask for this.";
+    return COMPUTERS_WORDS.notTheOwner(computerName?.(), false, true);
+  }
+  return COMPUTERS_WORDS.notTheOwner(computerName?.(), computers?.appHere() === true);
 }
 
 /**

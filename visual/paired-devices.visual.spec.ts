@@ -752,6 +752,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, name("unconfirmable"));
     });
 
+    test("#9081: where no device can be marked its row explains why there is no button", async ({
+      page,
+    }) => {
+      const { row } = await openMark(page, { kind: "none" });
+      await page.evaluate(() => {
+        type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, noDeviceMark: true },
+        }));
+      });
+      await expect(row).toContainText("No device can be marked as yours on homelab yet.");
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(page, name("unavailable"));
+    });
+
     test("#4146: where the bots' account isn't an administrator the row says so, with nothing to press", async ({
       page,
     }) => {

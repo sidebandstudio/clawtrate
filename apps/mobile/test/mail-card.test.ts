@@ -139,8 +139,10 @@ async function drawn(
   state: MailSend["state"],
   computer?: string,
   refused?: string | Error,
+  noDeviceMark = false,
 ) {
   const held = stateWith(status, state, computer);
+  if (noDeviceMark) held.connection.noDeviceMark = true;
   const card = held.transcripts[KEY]!.approvals[0]!;
   const sent: BridgeCommand[] = [];
   runtime.mockReturnValue({
@@ -194,6 +196,14 @@ async function drawn(
 }
 
 describe("#4108: an email to approve on iPhone", () => {
+  it("#9081: a phone with no way to mark it still offers only Don't send", async () => {
+    const { text, labels } = await drawn("open", "waiting", "Studio", undefined, true);
+    expect(text("mail-line")).toBe(
+      `Only the person who connected ${FROM} can send this email. No device can be marked as yours on Studio yet.`,
+    );
+    expect(labels()).toEqual(["Don't send"]);
+  });
+
   it("#4108: while the email waits, the phone offers Don't send alone, which declines it and names no email", async () => {
     const { sent, press, text, labels } = await drawn("open", "waiting", "Studio");
     expect(text("mail-title")).toBe("Waiting for approval");

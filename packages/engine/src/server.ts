@@ -584,6 +584,8 @@ export interface EngineServerOptions {
   administratorCommand?: string;
   /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
   sharingOffCommand?: string;
+  /** The standalone engine's platform. On Linux there is no desktop app to open. */
+  platform?: NodeJS.Platform;
   /**
    * Whether the administrator's Terminal can confirm a device as the owner's own here, asked anew
    * each time (`pair --mine`); with none, it can't. `markProgram` is the program they run then, by
@@ -767,6 +769,8 @@ interface Connection {
   /** It came in by the listener on the local network (its `host` is then `LAN_HOST`). */
   lan: boolean;
   shell: boolean;
+  /** The answer sent in an unclaimed device's empty shell, if it asked for one. */
+  unclaimedMark?: boolean;
   /** Its shells carry the bot teams: it asked for them (`follow`). */
   botTeams: boolean;
   /** And the apps, which it asked for too. */
@@ -1108,6 +1112,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           isLocalOwner(each, each.scopes, each.deviceId),
       ),
   };
+  // device.owner.get uses the same default Terminal answer and local owner connection.
+  // A closed Mac or Windows app can be opened again.
+  const noDeviceMark = (id?: string): boolean =>
+    options.platform === "linux" &&
+    !options.markTerminal &&
+    !marks.ownerApp() &&
+    (id === undefined || devices.markable(id, true) !== undefined);
+  const markMissing = (id: string | undefined) => id !== undefined && noDeviceMark(id);
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
@@ -1435,6 +1447,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** Sends `frame` last: the socket holds no place from now, and is cut if it does not close. */
   const cut = (connection: Connection, frame: ServerFrame): void => {
     connection.refused = true;
+    checkOwnerApp(connection);
     // Revocation ends control immediately, even when the peer takes time to close its socket.
     connection.gone.abort();
     cancelSaves(connection);
@@ -1458,6 +1471,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return { shell, teamChats };
   };
+  const emptyShell = (missing: boolean, sequence = record.sequence): ShellFrame => ({
+    t: "shell",
+    sequence,
+    tasks: [],
+    bots: [],
+    subscriptions: [],
+    // Settings can be opened there too: it offers nothing of the engine's to change.
+    cantMakeBots: true,
+    cantRunComputer: true,
+    ownersAlone: true,
+    ...(missing && { noDeviceMark: true }),
+  });
   /**
    * Only the owner sees accounts. A device on the local network also sees the network's
    * port and addresses. Each of these choices belongs in the cache key below.
@@ -1468,11 +1493,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     { shell, teamChats } = readShell(connection.apps, needsWidgets(connection)),
   ): ShellFrame => {
     if (isUnclaimed(connection))
-      return {
-        ...{ t: "shell", sequence: shell.sequence, tasks: [], bots: [], subscriptions: [] },
-        // Settings can be opened there too: it offers nothing of the engine's to change.
-        ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
-      };
+      return emptyShell(markMissing(connection.deviceId), shell.sequence);
     const {
       connections: accounts,
       bots: all,
@@ -1678,6 +1699,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(options.copied!.phones() && { copiedPhones: true as const }),
         }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
+        ...(viewer.noDeviceMark && { noDeviceMark: true as const }),
         ...((viewer.owner || viewer.person !== null) &&
           viewer.scopes.includes("read") && {
             savedAnswers: lastDeletion,
@@ -2032,7 +2054,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     request.kind === "question"
       ? (cantWrite(state, viewer, request.taskId, names.own()) ?? RUN_TAKES_NO_ANSWER)
       : viewer.standing === "unassigned"
-        ? unmarkedChanges(names.own())
+        ? unmarkedChanges(names.own(), viewer.noDeviceMark)
         : ANSWER_REFUSED;
   /** The bot an answer in the turn would start a turn of: none while that turn runs. */
   const lateBot = (state: StateView, turnId: string): string | undefined => {
@@ -2087,6 +2109,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       owner,
       person,
       ...(deviceId !== undefined && !owner && person === null && { nobodys: deviceId }),
+      ...(markMissing(deviceId) && { noDeviceMark: true }),
       mail,
       mailFiles,
       t3Code,
@@ -2321,7 +2344,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const kept = state.reactionsOn(held.messages.map(({ id }) => id));
       return held.messages.map((message) => ({
         ...message,
-        ...lineFor(state, message.id, message.line, viewer, devices),
+        ...lineFor(state, message.id, message.line, viewer, devices, noDeviceMark),
         ...(kept.has(message.id) && reactionsFor(state, kept.get(message.id)!, viewer)),
       }));
     });
@@ -2516,7 +2539,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const id = String(event.payload.messageId);
       if (event.payload.role !== "person") {
         const line = record.view((state) =>
-          lineFor(state, id, event.payload.line, viewer, devices),
+          lineFor(state, id, event.payload.line, viewer, devices, noDeviceMark),
         );
         return { ...event, payload: { ...event.payload, ...line } };
       }
@@ -2701,6 +2724,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       answersJoins(connection),
       letsIn(connection),
       isOwnersDevice(connection),
+      markMissing(connection.deviceId),
       setsTurnLimit(connection),
       standing(connection.scopes ?? [], connection.deviceId),
       seesPeople(connection),
@@ -3085,7 +3109,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!(theirs ?? scopes.includes(needs)))
       return { t: "result", id, ok: false, reason: "not allowed" };
     const refused =
-      theirs === true ? undefined : roleRefusal(role, judgedAs(kind, payload), names.own());
+      theirs === true
+        ? undefined
+        : roleRefusal(role, judgedAs(kind, payload), names.own(), viewer.noDeviceMark);
     if (refused !== undefined) return { t: "result", id, ok: false, reason: refused };
     const copy = copyRefuses();
     if (copy !== undefined) return { t: "result", id, ok: false, reason: copy };
@@ -3259,7 +3285,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             return { t: "result", id, ok: false, reason };
           }
           if (role === "unassigned")
-            return { t: "result", id, ok: false, reason: unmarkedChanges(names.own()) };
+            return {
+              t: "result",
+              id,
+              ok: false,
+              reason: unmarkedChanges(names.own(), viewer.noDeviceMark),
+            };
           const why = declines
             ? ANSWER_REFUSED
             : record.view((state) => cardAsked(state, request)) !== undefined
@@ -3548,7 +3579,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         clock.now(),
         (kind, payload) =>
           scopes.includes(commandScope(kind)!)
-            ? (roleRefusal(role, kind, own) ??
+            ? (roleRefusal(role, kind, own, viewer.noDeviceMark) ??
               notWritten(state, viewer, kind, payload, own) ??
               (role === "member" ? notTheirs(state, viewer.person, kind, payload) : undefined))
             : "not allowed",
@@ -3615,7 +3646,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (needs !== undefined && !leaves && !asksOwn && !asksDevice && !scopes.includes(needs))
       return { t: "answer", id, ok: false, reason: "not allowed" };
     const refused =
-      needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
+      needs === undefined || leaves
+        ? undefined
+        : roleRefusal(role, kind, names.own(), markMissing(connection.deviceId));
     if (refused !== undefined) return { t: "answer", id, ok: false, reason: refused };
     const copy =
       frame.t === "call" && needs !== undefined && !COPIED_CALLS.has(kind)
@@ -4338,12 +4371,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     frame: Extract<ClientFrame, { t: "follow"; stream: "shell" }> | TaskFollow,
   ): void => {
     const { socket } = connection;
-    // Answered once and followed no more: it connects again when the owner says it is theirs. Its
-    // shell is an empty one, and as it follows none, no other is ever sent after it.
-    if (isUnclaimed(connection))
-      return frame.stream === "shell"
-        ? send(connection, shellFrame(connection))
-        : sendSnapshot(connection, frame.taskId, record.snapshot("", 1));
+    // It follows no tasks or regular shells. Only the answer about marking can change here.
+    if (isUnclaimed(connection)) {
+      if (frame.stream === "task")
+        return sendSnapshot(connection, frame.taskId, record.snapshot("", 1));
+      connection.unclaimedMark = markMissing(connection.deviceId);
+      return send(connection, emptyShell(connection.unclaimedMark));
+    }
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
@@ -4807,6 +4841,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return arrivingAwayLine(name, machine);
   };
   const pairedDevices: PairedDevices = {
+    noDeviceMark,
     list: () =>
       devices.list(deviceConnected).map((each) => ({
         ...{ id: each.id, name: each.name, connected: each.connected },
@@ -4895,6 +4930,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!machinesNow.includes(machineId)) machineGone(machineId);
   }
 
+  // Only the first local app and the last one to leave can change the answer.
+  let unavailable = noDeviceMark();
+  const checkOwnerApp = (connection: Connection): void => {
+    if (
+      closing !== undefined ||
+      options.platform !== "linux" ||
+      !isLocalOwner(connection, connection.scopes ?? [], connection.deviceId)
+    )
+      return;
+    const missing = noDeviceMark();
+    if (missing === unavailable) return;
+    unavailable = missing;
+    queueShell();
+    queueEnded();
+    for (const each of connections) {
+      if (each.unclaimedMark === undefined || each.refused || !isUnclaimed(each)) continue;
+      const answer = markMissing(each.deviceId);
+      if (answer === each.unclaimedMark) continue;
+      each.unclaimedMark = answer;
+      send(each, emptyShell(answer));
+    }
+  };
+
   const welcome = (
     connection: Connection,
     scopes: readonly Scope[],
@@ -4908,6 +4966,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // The session's own scopes, the most it may ever do: its role is read again at each request.
     connection.scopes = scopes;
     connection.deviceId = deviceId;
+    checkOwnerApp(connection);
     const role = standing(scopes, deviceId);
     const given = scopesFor(role, scopes);
     const usesMac = given.includes("manage") && roleRefusal(role, "computer.view") === undefined;
@@ -5393,6 +5452,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "unfollow":
         if (frame.stream === "shell") {
           connection.shell = false;
+          delete connection.unclaimedMark;
           connection.rows = undefined;
         } else unfollowTask(connection, frame.taskId);
         return;
@@ -5542,6 +5602,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.work?.close();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
+      checkOwnerApp(connection);
       const { deviceId } = connection;
       if (connection.scopes !== undefined) {
         try {

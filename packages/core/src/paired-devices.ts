@@ -3,6 +3,14 @@
 // only, on the engine it is connected to then; a window only says what was pressed and when it
 // read the list.
 
+/** On a computer with neither a desktop app nor a way to mark a device in Terminal. */
+export function noDeviceMarkWords(computer?: string): string {
+  const name = computer?.trim();
+  const where =
+    !name || name === "your computer" || name === "the bot's computer" ? "this computer" : name;
+  return `No device can be marked as yours on ${where} yet.`;
+}
+
 /** The most characters of a device's name, as the engine takes it. */
 export const MAX_DEVICE_NAME_CHARS = 60;
 

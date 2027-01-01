@@ -70,8 +70,9 @@ const settingsRules = (tools: string) =>
   "access. Each of these tools checks its change afterwards: tell the person what it found. You " +
   "can't see what a run costs: Settings › Usage shows the person tokens and cost.";
 
-export const SETTINGS_RULES = settingsRules(
-  "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
+function settingsTools(noDeviceMark: boolean): string {
+  return (
+    "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
     "it: repair once, then check again; " +
     "list_subscriptions shows each subscription, whether it is signed in or at its usage limit, its " +
     "models and the bots on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
@@ -92,10 +93,14 @@ export const SETTINGS_RULES = settingsRules(
     "one that still waits. " +
     "list_devices lists the phones and computers paired with the computer you run on, and " +
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
-    "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
-    "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
-    "under Connect a phone or computer, and This is mine or Not mine under Paired devices. Never show a code in " +
-    "the chat or ask for one there. " +
+    "each after a card. " +
+    (noDeviceMark
+      ? "Making a setup code and turning sharing on stay theirs, under Connect a phone or computer " +
+        "on that computer's page in Settings › Computers. No device can be marked as the owner's on this computer yet. "
+      : "Making a setup code, turning sharing on and saying which devices are the " +
+        "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
+        "under Connect a phone or computer, and This is mine or Not mine under Paired devices. ") +
+    "Never show a code in the chat or ask for one there. " +
     "list_computers lists the person's other computers as Clawtrate on the computer they use it on " +
     "shows them, and connect_computer_again connects one of them again, rename_computer gives one a " +
     "name, and add_computer adds one found on the computer they use Clawtrate on, and " +
@@ -108,15 +113,18 @@ export const SETTINGS_RULES = settingsRules(
     "quiet hours, and whether that app is offered Stable or Beta builds; check_app_update looks " +
     "for an update of that app, and downloads it when they ask, but never restarts it; " +
     "open_voice_settings has that app show the way to the page where the person adds their own " +
-    "OpenAI or ElevenLabs key for dictation, and tells you what came of it, never the key.",
-);
+    "OpenAI or ElevenLabs key for dictation, and tells you what came of it, never the key."
+  );
+}
+
+export const SETTINGS_RULES = settingsRules(settingsTools(false));
 
 /**
  * What an agent is told of the engine's tools, for the start to append to the engine's rules.
  * `elsewhere`: a session on another machine, told only of the tools it has there (#2531); `sends`:
  * whether `send_file` is one of them.
  */
-const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
+const toolsRules = (elsewhere: boolean, sends = !elsewhere, settings = SETTINGS_RULES) =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
@@ -199,7 +207,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
       "returned.\n") +
   (elsewhere
     ? settingsRules("set_bot_model moves you to another agent or model.")
-    : `${SETTINGS_RULES}\n${COMPUTER_RULES}`) +
+    : `${settings}\n${COMPUTER_RULES}`) +
   "\n" +
   "For flashcards, a working mockup, an interactive explanation, a chart to play with or anything the " +
   "person should see and use, build a complete page. Use preview_page privately at 728 and 360 px, look " +
@@ -220,6 +228,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "resources, navigation and submissions are off. For code examples use a plain language tag.";
 
 export const TOOLS_RULES = toolsRules(false);
+export const TOOLS_RULES_NO_MARK = toolsRules(false, true, settingsRules(settingsTools(true)));
 export const TOOLS_RULES_ELSEWHERE = toolsRules(true);
 /** For a session on a machine that offers the files its bot sends (`offer.ts`). */
 export const TOOLS_RULES_SENDING = toolsRules(true, true);

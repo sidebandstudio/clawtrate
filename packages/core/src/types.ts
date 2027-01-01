@@ -377,6 +377,8 @@ export type ConnectionState = {
   tunnel?: TunnelState;
   /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
   ownersDevice?: true;
+  /** This device could be marked, but the engine's computer has no way to do it. */
+  noDeviceMark?: true;
   /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
   savedAnswers?: number;
   /** `Bot.filesRev` for the person's profile, for whoever may see it. */
