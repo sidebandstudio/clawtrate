@@ -36,7 +36,7 @@ export interface WindowsInstall {
   readonly files: readonly string[];
   /**
    * Gets the install ready in `at.folder`, and says what to start; or why not, and nothing starts.
-   * What it checked has to be what runs: protected from the check until its start, or `release`.
+   * What it checked has to be what runs: protected from the check until its start, or the install's end.
    * A full disk's error it throws as it is, and the answer is `disk-full`.
    */
   prepare(at: WindowsAttempt): Promise<WindowsReady | InstallReason>;
@@ -60,11 +60,6 @@ export interface WindowsReady {
   isHeld?(): boolean;
   /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
   readonly notStarted?: InstallReason;
-  /**
-   * Lets go of what kept it as it was checked: called once, after its start or if none comes.
-   * Nothing waits for it, so it is no async function.
-   */
-  release?(): undefined;
 }
 
 /** What an agent's install has to work with. */
@@ -468,13 +463,6 @@ export async function installOnWindows(
       if (running.size > 0 || left) await inTime(allEnded(), after, END_MS, new AbortController());
     })());
   };
-  let release: WindowsReady["release"];
-  const letGo = (): void => {
-    const once = release;
-    release = undefined;
-    // An error in it changes nothing: what held it ends with the install in any case.
-    void (async () => once?.())().catch(() => {});
-  };
   let lock: HomeLock | undefined;
   let made: Made | undefined;
   try {
@@ -495,8 +483,8 @@ export async function installOnWindows(
     const fixed = (launch: WindowsLaunch, cwd: string): ProgramLaunch => ({
       ...{ command: launch.command, args: launch.args, env: { ...windows.env }, cwd },
     });
-    const preparing = async () => {
-      const got = await install.prepare({
+    const preparing = () =>
+      install.prepare({
         ...{
           folder,
           windows,
@@ -512,10 +500,6 @@ export async function installOnWindows(
         help: (launch) => started(() => engine.start(fixed(launch, folder))),
         talk: (launch, pick) => started(() => engine.startTalk(fixed(launch, folder), pick)),
       });
-      if (typeof got !== "string") release = () => got.release?.();
-      if (signal.aborted) letGo();
-      return got;
-    };
     const got = await soon(preparing, PREPARE_LIMIT_MS);
     if (got === undefined) return signal.reason === LATE ? "too-long" : "cannot-start";
     if (typeof got === "string") return got;
@@ -542,7 +526,6 @@ export async function installOnWindows(
       left = code !== JOB_EMPTY;
       return !left;
     });
-    letGo();
     engine.step("place");
     engine.began();
     const end = await inTime(child.exited, after, engine.limitMs, over);
@@ -555,9 +538,7 @@ export async function installOnWindows(
     if (isFull(error)) return "disk-full";
     return error instanceof HomeInUseError ? "busy" : "cannot-start";
   } finally {
-    const all = endAll();
-    letGo();
-    await all;
+    await endAll();
     if (installer !== undefined) engine.ended(left);
     // The program can be there from then on, whatever else still runs.
     if (left) void empty.then((all) => void (all && engine.endedLate()));

@@ -29,7 +29,6 @@ import {
   windowsPlaces,
   type WindowsAttempt,
   type WindowsInstall,
-  type WindowsReady,
 } from "../src/agents/install-windows.ts";
 import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
 import { INSTALL_LIMIT_MS, INSTALL_SETTLE_MS, spawnSetUpProgram } from "../src/agents/setup.ts";
@@ -80,7 +79,6 @@ const failed = (reason: string) => ({ result: "failed", reason });
 /** An installer that puts a file in its folder and is started from there, once `first` is done. */
 function madeUp(first: (at: WindowsAttempt) => Promise<void> | void = () => {}) {
   const attempts: WindowsAttempt[] = [];
-  const release = vi.fn<() => undefined>();
   const jobs: ReturnType<typeof madeUpJob>[] = [];
   const install: WindowsInstall = {
     files: [SETUP],
@@ -94,11 +92,10 @@ function madeUp(first: (at: WindowsAttempt) => Promise<void> | void = () => {}) 
         job,
         launch: { command: join(at.folder, SETUP), args: ["install"] },
         failed: ({ code }) => (code === 0 ? undefined : "installer-failed"),
-        release,
       };
     },
   };
-  return { attempts, release, jobs, install, installs: { claude: install } };
+  return { attempts, jobs, install, installs: { claude: install } };
 }
 
 const names = (pc: ReturnType<typeof windowsComputer>) =>
@@ -122,7 +119,7 @@ describe("an install on Windows", () => {
   });
 
   it("#2109: runs the agent's installer from a new folder closed to everyone but the person, and the folder goes", async () => {
-    const { installs, attempts, release } = madeUp((at) => {
+    const { installs, attempts } = madeUp((at) => {
       at.help({ command: POWERSHELL, args: ["help"] });
       at.talk({ command: POWERSHELL, args: ["talk"] }, () => undefined);
     });
@@ -144,13 +141,11 @@ describe("an install on Windows", () => {
     expect(pc.started.map(({ launch }) => launch.cwd)).toEqual([
       ...[pc.temp, pc.temp, folder, folder, pc.home],
     ]);
-    expect(release).toHaveBeenCalledTimes(1);
     expect(pc.row("claude")).toMatchObject({ installing: true, installStep: "place" });
     pc.there.add("claude");
     setup.exit(0);
     expect(await answer).toEqual({ result: "installed" });
     expect(pc.row("claude")).toMatchObject({ installing: false, state: "not-signed-in" });
-    expect(release).toHaveBeenCalledTimes(1);
     expect(pc.started.map(({ ended }) => ended)).toEqual([0, 0, 1, 1, 0]);
     expect(pc.left()).toEqual([]);
   });
@@ -653,7 +648,7 @@ describe("an install on Windows", () => {
     "#2109: when %s for too long, that ends it, and what comes late starts nothing",
     async (_, ms, reason) => {
       const late = Promise.withResolvers<void>();
-      const { installs, attempts, release } = madeUp(() => late.promise);
+      const { installs, attempts } = madeUp(() => late.promise);
       const pc = windowsComputer({ installs });
       if (ms === CLOSE_FOLDER_MS) pc.computer.closes = undefined;
       const answer = pc.install("claude");
@@ -670,7 +665,6 @@ describe("an install on Windows", () => {
       late.resolve();
       await aWhile();
       expect(names(pc)).toEqual(ms === CLOSE_FOLDER_MS ? ["icacls.exe"] : CLOSED);
-      expect(release).toHaveBeenCalledTimes(attempts.length);
       // Nor does a call it kept.
       if (attempts.length > 0)
         expect(() => attempts[0]!.help({ command: POWERSHELL, args: [] })).toThrow("over");
@@ -851,26 +845,6 @@ describe("an install on Windows", () => {
     await closed;
     // It may still run, so its folder stays.
     expect(pc.left()).toHaveLength(1);
-  });
-
-  it("#2109: letting go of what was checked happens once, and an error in it changes nothing", async () => {
-    const thrown = () => {
-      throw new Error("made up");
-    };
-    // By its type it can't be an async function. One that is may fail too.
-    const rejected = (async () => thrown()) as unknown as NonNullable<WindowsReady["release"]>;
-    for (const fails of [thrown, rejected]) {
-      const { installs, release } = madeUp();
-      release.mockImplementation(fails);
-      const pc = windowsComputer({ installs });
-      const answer = pc.install("claude");
-      const setup = await pc.begun(SETUP);
-      pc.there.add("claude");
-      setup.exit(0);
-      expect(await answer).toEqual({ result: "installed" });
-      expect(release).toHaveBeenCalledTimes(1);
-      expect(pc.left()).toEqual([]);
-    }
   });
 
   it("#2109: a bot's run stopped before the start starts nothing, and nothing more is made ready", async () => {
