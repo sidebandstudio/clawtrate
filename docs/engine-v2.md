@@ -3199,7 +3199,7 @@ Asked to connect an app or an account, such as Slack, a calendar or mail, a bot 
 
 - Slack or Discord, where the build offers it: the bot says that the person connects it, and ends its reply with the link Open Connections (`clawtrate-setting:place/connections/‹engine›`). The app shows that as a button only to someone who can link a bot.
 - A calendar or mail, where the build has Google sign-in for it: the bot is told to call `connect_google`. One that works on another computer says that only bots at home can use a Google account.
-- Anything else, and each of these in a build without it: "Clawtrate can't connect Slack yet. Nothing was added or opened." When the person said what they want it for, the bot adds one sentence on how it can help without it. Then it stops.
+- Anything else, and each of these in a build without it: "This version of Clawtrate can't connect Slack yet. Nothing was added or opened." When the person said what they want it for, the bot adds one sentence on how it can help without it. Then it stops.
 
 The bot's rules (`TOOLS_RULES`) say the same: it adds no tool server, plugin or connector to its agent program for an app, and opens no sign-in for one, unless the person asks for that way. A chat for work from Slack or Discord doesn't have the tool.
 

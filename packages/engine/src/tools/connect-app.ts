@@ -13,7 +13,8 @@ const NAME_CHARS = 80;
 
 /** Every sentence of this tool that a person or a bot reads. */
 export const CONNECT_WORDS = {
-  notYet: (app: string) => `Clawtrate can't connect ${app} yet. Nothing was added or opened.`,
+  notYet: (app: string) =>
+    `This version of Clawtrate can't connect ${app} yet. Nothing was added or opened.`,
   /** What the bot does after it. */
   stop:
     "Tell the person the first sentence. If they said what they want it for, add one sentence on " +

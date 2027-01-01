@@ -40,7 +40,9 @@ describe("#9120: a bot asked to connect an app says what Clawtrate connects, and
 
   it("#9120: an app that can't be connected is no dead end for someone who said what it is for", async () => {
     const answer = await asked(NONE, "Notion");
-    expect(answer).toMatch(/^Clawtrate can't connect Notion yet\. Nothing was added or opened\.\n/);
+    expect(answer).toMatch(
+      /^This version of Clawtrate can't connect Notion yet\. Nothing was added or opened\.\n/,
+    );
     expect(answer).toContain("If they said what they want it for, add one sentence on how you can");
     expect(answer).toContain("don't look for another way to connect it");
   });
