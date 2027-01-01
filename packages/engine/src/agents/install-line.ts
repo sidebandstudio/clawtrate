@@ -61,6 +61,8 @@ export const INSTALL_WORDS = {
     "could-not-check": () =>
       "Clawtrate couldn't check whether this PC allows the installer, so it didn't run it. " +
       "Whoever manages this PC can help.",
+    "check-too-long": () =>
+      "Clawtrate couldn't finish checking the installer, so it didn't run it.",
     "as-administrator": () =>
       "Clawtrate doesn't run an installer as administrator. Quit Clawtrate and open it normally.",
     "path-unreadable": (program) =>

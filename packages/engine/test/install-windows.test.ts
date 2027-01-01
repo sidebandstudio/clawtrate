@@ -212,6 +212,7 @@ describe("an install on Windows", () => {
       "could-not-check",
       "Clawtrate couldn't check whether this PC allows the installer, so it didn't run it. Whoever manages this PC can help.",
     ],
+    ["check-too-long", "Clawtrate couldn't finish checking the installer, so it didn't run it."],
   ] as const)(
     "#2109: the agent's own reason %s is the answer, and nothing starts",
     async (reason, words) => {

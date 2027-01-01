@@ -88,7 +88,7 @@ const refusedOne = async (...then: Reason[]) => {
 };
 
 describe("an install on Windows that wasn't allowed to run", () => {
-  it.each(["blocked-by-policy", "could-not-check"] as const)(
+  it.each(["blocked-by-policy", "could-not-check", "check-too-long"] as const)(
     "#2109: its row says %s, with no command, until the program is there, through restarts and looks that find none",
     async (reason) => {
       const before = windowsComputer({ installs: madeUp(reason) });

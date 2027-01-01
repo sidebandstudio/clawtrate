@@ -181,8 +181,8 @@ describe("Claude Code's install on Windows", () => {
     ["limited", "blocked-by-policy"],
     ["something else", "could-not-check"],
     [undefined, "could-not-check"],
-    ["nothing for two minutes", "could-not-check"],
-    ["can, after two minutes", "could-not-check"],
+    ["nothing for two minutes", "check-too-long"],
+    ["can, after two minutes", "check-too-long"],
   ] as const)(
     "#2109: PowerShell is asked first whether it can check a program: when it says %s, nothing is fetched or run: %s",
     async (word, reason) => {
@@ -297,7 +297,7 @@ describe("Claude Code's install on Windows", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       pc.clock.advance(END_MS);
       expect(await unlessStarted(answer, pc.begun("claude.exe"))).toEqual({
-        ...{ result: "failed", reason: "could-not-check" },
+        ...{ result: "failed", reason: "check-too-long" },
       });
       expect(pc.started).toHaveLength(4);
       check.exit(1);

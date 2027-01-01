@@ -9,7 +9,7 @@ export const POWERSHELL_ARGS = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Co
 
 /**
  * Starts PowerShell with `code`, in the install's folder: the first line it says within `ms`, and
- * none when Windows won't start it.
+ * none when it took longer (`late`) or Windows won't start it.
  */
 export async function ask(at: WindowsAttempt, code: string, ms: number) {
   const until = at.now() + ms;
@@ -22,14 +22,16 @@ export async function ask(at: WindowsAttempt, code: string, ms: number) {
     program = at.talk(launch, (line) => line.trim() || undefined);
   } catch (error) {
     if (isFull(error) || at.over.aborted) throw error;
-    return {};
+    return { said: undefined, late: false };
   }
+  let late = false;
   let cancel = (): void => {};
   // Settled before the program is told to end: what it says after that counts for nothing.
   const over = new Promise<undefined>((resolve) => {
     const end = (): void => resolve(undefined);
     at.over.addEventListener("abort", end, { once: true });
     cancel = at.after(ms, () => {
+      late = true;
       end();
       void program.end().catch(() => {});
     });
@@ -37,8 +39,12 @@ export async function ask(at: WindowsAttempt, code: string, ms: number) {
   const said = await Promise.race([over, program.address]);
   cancel();
   // Its time counts by the clock too, as the timer can come late.
-  return { said: at.now() < until ? said : undefined, program };
+  late ||= at.now() >= until;
+  return { said: late ? undefined : said, late, program };
 }
+
+/** Why an install stops where a question had no answer. */
+export const unanswered = (late: boolean) => (late ? "check-too-long" : "could-not-check");
 
 /** How long the first question may take: PowerShell's first start for a person can be half a minute. */
 export const MAY_INSTALL_MS = 2 * 60_000;
@@ -58,8 +64,8 @@ const MAY_INSTALL = [
 
 /** Why no agent can be installed here as it is; undefined when one can. */
 export async function whyNot(at: WindowsAttempt) {
-  const { said } = await ask(at, MAY_INSTALL, MAY_INSTALL_MS);
+  const { said, late } = await ask(at, MAY_INSTALL, MAY_INSTALL_MS);
   if (said === "can") return undefined;
   if (said === "administrator") return "as-administrator";
-  return said === "limited" ? "blocked-by-policy" : "could-not-check";
+  return said === "limited" ? "blocked-by-policy" : unanswered(late);
 }

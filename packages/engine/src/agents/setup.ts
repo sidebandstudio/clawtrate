@@ -447,7 +447,8 @@ export type InstallAnswer = (
        * `cannot-start`: nothing ran. `startState` says how the two are told apart. On Windows
        * only: `not-genuine`, what was fetched isn't known to be its maker's, so it didn't run;
        * `blocked-by-policy`, a setting of the PC doesn't let it run; `could-not-check`, whether it
-       * may run here can't be told, so it didn't; `as-administrator`, the engine has administrator
+       * may run here can't be told, so it didn't; `check-too-long`, that only took too long;
+       * `as-administrator`, the engine has administrator
        * rights, which it isn't given; `path-unreadable`, the person's stored `PATH` can't be read,
        * so nothing was installed; `disk-full`, no room to get it ready; `too-long`, the engine
        * ended it.
@@ -456,6 +457,7 @@ export type InstallAnswer = (
         | "not-genuine"
         | "blocked-by-policy"
         | "could-not-check"
+        | "check-too-long"
         | "disk-full"
         | "as-administrator"
         | "path-unreadable"

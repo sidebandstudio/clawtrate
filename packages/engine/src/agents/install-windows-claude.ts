@@ -14,7 +14,7 @@ import {
   INSTALLERS,
   type InstallerGet,
 } from "./install.ts";
-import { ask, whyNot } from "./install-windows-check.ts";
+import { ask, unanswered, whyNot } from "./install-windows-check.ts";
 import type { WindowsAttempt, WindowsInstall } from "./install-windows.ts";
 
 /** The host its maker's script downloads from, and the folder of its versions there. */
@@ -174,12 +174,12 @@ export const claudeInstall = (publisher: string): WindowsInstall => ({
       return "download-failed";
     }
     at.step("check");
-    const { said, program: check } = await ask(
-      at,
-      checkCode(publisher, program.checksum),
-      CHECK_MS,
-    );
-    if (said !== HELD) return REFUSED.get(said as "broken") ?? "could-not-check";
+    const {
+      said,
+      late,
+      program: check,
+    } = await ask(at, checkCode(publisher, program.checksum), CHECK_MS);
+    if (said !== HELD) return REFUSED.get(said as "broken") ?? unanswered(late);
     return {
       launch: { command: path, args: ["install", "latest"] },
       failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
