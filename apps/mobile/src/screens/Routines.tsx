@@ -102,7 +102,7 @@ import {
 } from "../presentation/routines.ts";
 import { notAvailable } from "../not-available.ts";
 import { useRunNow } from "../run-now.ts";
-import { sharedMachineLabel } from "../machine.ts";
+import { sharedMachineInside, sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -413,11 +413,15 @@ export function Routines({
       </Host>
     </ScreenFrame>
   );
+  const loading =
+    connection.status === "connected"
+      ? "Loading routines…"
+      : `Routines show here once ${sharedMachineInside(runtime) ?? "this iPhone"} connects.`;
   const rows = () => (
     <>
       {list.loading && (
         <Section>
-          <Words>Loading routines…</Words>
+          <Words>{loading}</Words>
         </Section>
       )}
       {list.empty && (
@@ -495,7 +499,7 @@ export function Routines({
         ) : (
           <Section>
             {list.loading ? (
-              <Words>Loading routines…</Words>
+              <Words>{loading}</Words>
             ) : (
               !list.error && <Words>This routine is no longer listed.</Words>
             )}

@@ -13,6 +13,7 @@ import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   defaultWorkHome,
+  DISK_FULL_LINE,
   FILE_NOT_REMOVED_LINE,
   NO_SPACE_LINE,
   ownEnvironment,
@@ -90,6 +91,8 @@ export interface EngineHeld {
   copyGone?: true;
   /** What blocks it is that another program has the record itself: no update need be under way. */
   record?: true;
+  /** What blocks it is a full disk or quota, which more room ends by itself. */
+  diskFull?: true;
 }
 
 /**
@@ -279,6 +282,7 @@ function heldOf(error: unknown): EngineHeld | undefined {
     ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
     ...(copyGone === true && { copyGone }),
     ...(record === true && { record }),
+    ...(why === "blocked" && detail === DISK_FULL_LINE && { diskFull: true }),
   };
 }
 

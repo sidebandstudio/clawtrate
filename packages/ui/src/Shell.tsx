@@ -1071,14 +1071,20 @@ export function Shell({
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
   const [setupRefused, setSetupRefused] = useState(false);
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
-  useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
-  // Opened from Providers: kept to the engine it was opened on, and closed by itself once the
-  // record shows its agent turn signed in while it is open.
   const engineOn = state.connection.engine
     ? `${state.connection.gatewayId}#${state.connection.target}`
     : null;
+  // Setup stays with the computer it was opened on, also when that is reached at a new address, and
+  // is null until a computer answers. From Providers, it closes by itself once the record shows its
+  // agent turn signed in while it is open.
+  const setupOn = state.connection.engine ? state.connection.gatewayId : null;
+  // A chat can ask for setup before this computer has listed any programs.
+  useLayoutEffect(
+    () => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from, setupOn))),
+    [setupOn],
+  );
   const [signedInBacks, setSignedInBacks] = useState(0);
-  const settled = settledPage(agentsPage, engineOn, engineAgents);
+  const settled = settledPage(agentsPage, setupOn, engineAgents);
   if (settled !== agentsPage) setAgentsPage(settled);
   else if (signedInBack(agentsPage, engineAgents)) {
     setAgentsPage(false);
@@ -3975,7 +3981,7 @@ export function Shell({
                   ? (agent, toggled) => {
                       setBringToggled({ ...toggled, on: engineOn });
                       setBringOpen(null);
-                      setAgentsPage({ open: agent });
+                      setAgentsPage(pageOf(agent, null, setupOn));
                     }
                   : undefined
               }

@@ -114,6 +114,8 @@ import {
 import {
   addItem,
   addProfileItem,
+  importNotes,
+  undoNoteImport,
   changeItem,
   changeProfileItem,
   type ChangeRef,
@@ -1211,9 +1213,15 @@ export function botReaders(options: {
         return refusalOf(error);
       }
     },
-    "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
-      memoryWithTeams(placeFor(options, caller), botId, caller?.canManage ?? caller === undefined),
-    ),
+    "bot.memory": aboutReadyBot(record, (botId, payload, caller) => ({
+      ...memoryWithTeams(
+        placeFor(options, caller),
+        botId,
+        caller?.canManage ?? caller === undefined,
+      ),
+      ...(payload.importNotes === true &&
+        isOffered(record.view((state) => state.bot(botId))?.agent) && { importNotes: true }),
+    })),
     // The person's profile alone, for the page about them in Settings (#4658).
     "profile.memory": aboutProfile(options, profileHidden, listProfile),
     // One item as its file holds it, for an edit to start from (#6382).
@@ -1753,6 +1761,20 @@ export function botCallers(options: {
         itemWritten(botId);
       }
       return {};
+    }),
+    "bot.memory.import": aboutReadyBot(record, (botId, payload, caller) => {
+      itemScope(botId, { scope: "bot" }, caller);
+      const place = placeFor(options, caller, checked.own);
+      const saved = importNotes(place, botId, payload.notes, Date.now());
+      itemWritten(botId);
+      return saved;
+    }),
+    "bot.memory.undo-import": aboutReadyBot(record, (botId, payload, caller) => {
+      itemScope(botId, { scope: "bot" }, caller);
+      const place = placeFor(options, caller, checked.own);
+      const result = undoNoteImport(place, botId, payloadText(payload, "undo"), Date.now());
+      if (result.removed) itemWritten(botId);
+      return result;
     }),
     "bot.memory.add": aboutReadyBot(record, (botId, payload, caller) => {
       const { scope, taskId } = itemScope(botId, payload, caller);

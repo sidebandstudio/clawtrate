@@ -340,6 +340,11 @@ export type ConnectionState = {
   /** The host started this engine from its own build. A separately installed service has no mark. */
   bundledEngine?: true;
   /**
+   * That engine ended and a full disk keeps it closed. Its host looks again every few minutes, and
+   * at once for a Try again.
+   */
+  diskFull?: true;
+  /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner there, the computer's name to a paired app or to an owner's on another
    * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background

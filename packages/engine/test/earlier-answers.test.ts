@@ -2139,7 +2139,16 @@ describe("an update of a home that has them", { timeout: 60_000 }, () => {
     removalSeam.after = (step) => {
       if (step === "changed") throw Object.assign(new Error("full"), { errcode: 13 });
     };
+    const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+    const { statfsSync } = fs;
+    const roomIs = (to: unknown) => {
+      Object.assign(fs, { statfsSync: to });
+      syncBuiltinESMExports();
+    };
+    onTestFinished(() => roomIs(statfsSync));
+    roomIs(() => ({ bavail: 1, bsize: 1 }));
     const held = await updated(home).catch((error: unknown) => error);
+    roomIs(statfsSync);
     expect(held).toBeInstanceOf(EngineHeldError);
     expect((held as EngineHeldError).why).toBe("no-copy");
     expect((held as EngineHeldError).room!.needed).toBe(roomFor(home, () => 1).needed);

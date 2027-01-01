@@ -24,6 +24,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
+import { EMPTY_IMPORT, ImportNotes } from "./ImportNotes.tsx";
 import { NoteSharing, type ShareFocus } from "./NoteSharing.tsx";
 import { PREVIEW_CONTEXT } from "./context-preview.ts";
 import { ContextPreview } from "./ContextPreview.tsx";
@@ -143,6 +144,10 @@ export function useMemoryItems({
   const [missingShares, setMissingShares] = useState<MemoryItems["missingShares"]>();
   const [shareTeams, setShareTeams] = useState<string[]>([]);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
+  const [canImport, setCanImport] = useState(false);
+  // Preview context replaces the list. Keep the selection and Undo here for this bot and machine.
+  const [noteImport, setNoteImport] = useState(EMPTY_IMPORT);
+  const importing = noteImport.notes.length > 0 || noteImport.receipt !== null;
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -285,6 +290,7 @@ export function useMemoryItems({
       (list) => {
         if (!active) return;
         setItems(list.items);
+        setCanImport(list.importNotes === true);
         setShareTeams(list.shareTeams ?? []);
         setMissingShares(list.missingShares);
         setUnread(list.unread);
@@ -506,6 +512,9 @@ export function useMemoryItems({
           chat
         )}
         {after}
+        {item.source.by === "person" &&
+          item.source.importedFile &&
+          ` · ${item.source.importedFile}`}
         {item.source.by === "bot" && chat === null && ` · ${SOURCE_CHAT_GONE}`}
         {opening && ` · ${OPENING_CHAT}`}
       </>
@@ -649,8 +658,26 @@ export function useMemoryItems({
         Add
       </button>
     );
+    const addFromFiles = key === "bot" &&
+      botId !== null &&
+      items &&
+      canImport &&
+      (canEdit || (!online && importing)) &&
+      !failed.length && (
+        <ImportNotes
+          add={addButton}
+          value={noteImport}
+          onChange={setNoteImport}
+          botId={botId}
+          stamp={gatewayStamp(connection)}
+          items={items}
+          locked={locked || !!draft || !canEdit || connection.gatewayId === null}
+          write={write}
+        />
+      );
+    const reviewing = !adding && addFromFiles && noteImport.notes.length > 0;
     return (
-      <section key={key} data-group={key}>
+      <section key={key} data-group={key} data-reviewing={reviewing ? "" : undefined}>
         {scope?.atTitle && canEdit && failed.length === 0 && (
           <PageAction>
             <button
@@ -715,12 +742,12 @@ export function useMemoryItems({
             <div className="facts m-empty">
               <div>
                 <span>{NOTHING_SAVED}</span>
-                {addButton}
+                {!addFromFiles && addButton}
               </div>
             </div>
           )
         )}
-        {adding ? form(draft) : list.length > 0 && addButton}
+        {adding ? form(draft) : addFromFiles || (list.length > 0 && addButton)}
       </section>
     );
   };

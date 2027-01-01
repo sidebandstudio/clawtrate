@@ -169,11 +169,14 @@ it("#6507: a moved bot, missing plan, different computer or lost rights cannot s
 
 it("#6507: ordinary Welcome and Providers keep their existing opening controls", () => {
   const pages: unknown[] = [];
-  const forget = setAgentsPageHandler((agent, from) => pages.push(pageOf(agent, from)));
+  const forget = setAgentsPageHandler((agent, from) => pages.push(pageOf(agent, from, "one")));
   try {
     requestAgentsPage();
     requestAgentsPage("claude", "providers");
-    assert.deepEqual(pages, [{ open: null }, { open: "claude", from: "providers" }]);
+    assert.deepEqual(pages, [
+      { open: null, on: "one" },
+      { open: "claude", from: "providers", on: "one" },
+    ]);
   } finally {
     forget();
   }

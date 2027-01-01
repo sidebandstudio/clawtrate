@@ -332,6 +332,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.restore": "manage",
   // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
   "bot.memory.revert": "manage",
+  // A selection of the person’s notes, saved together or taken back.
+  "bot.memory.import": "manage",
+  "bot.memory.undo-import": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
   // One added as the person typed it (#6451). An engine from before refuses it, and flattens nothing.
