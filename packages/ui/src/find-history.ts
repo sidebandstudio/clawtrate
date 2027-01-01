@@ -1,7 +1,7 @@
 import type { BridgeCommand, Transcript, TranscriptItem } from "@clawtrate/core";
 import { goesUp, seekOn, type SeekWay, type Way } from "./read-back.ts";
 import { codeExcerpt } from "./work/code-lines.ts";
-import { foldCase } from "./work/fold-case.ts";
+import { foldAccents } from "./work/fold-case.ts";
 
 export { findHistory } from "./history-page.ts";
 
@@ -65,10 +65,10 @@ export function searchEarlier(read: () => Promise<void>, failed: () => void) {
 
 /** How often `needle` is in the lines of a block of code that are still behind Show all. */
 export function foldedMatches(text: string, needle: string): number {
-  const query = foldCase(needle);
+  const query = foldAccents(needle);
   if (!query) return 0;
   // The cut is between two lines, and no match runs from one into the next.
-  const hidden = foldCase(text.slice(codeExcerpt(text, false).source.length));
+  const hidden = foldAccents(text.slice(codeExcerpt(text, false).source.length));
   let count = 0;
   for (let at = hidden.indexOf(query); at >= 0; at = hidden.indexOf(query, at + query.length))
     count++;

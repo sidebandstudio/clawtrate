@@ -25,7 +25,7 @@ import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./rea
 import { LIVE_FOLD, openLiveFold, openTeamAnswer } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { cutBlocks } from "./work/code-lines.ts";
-import { foldCase } from "./work/fold-case.ts";
+import { foldAccents, foldCase } from "./work/fold-case.ts";
 
 const ALL = "clawtrate-find";
 const CURRENT = "clawtrate-find-current";
@@ -149,7 +149,7 @@ export function findRanges(root: Element, needle: string, skip?: string, fold = 
  */
 function findInChat(root: Element | null, needle: string): Range[] {
   if (!root) return [];
-  const ranges = findRanges(root, needle, UNSEEN);
+  const ranges = findRanges(root, needle, UNSEEN, foldAccents);
   const folded = [...root.querySelectorAll(".reply-code > pre")].flatMap((pre) => {
     const count = foldedMatches(cutBlocks.get(pre)?.text ?? "", needle);
     if (count === 0) return [];
