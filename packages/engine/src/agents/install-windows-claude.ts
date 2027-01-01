@@ -7,8 +7,15 @@
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { isFull } from "../record-copy.ts";
-import { fetchInstaller, httpsGet, INSTALLER_FETCH_MS, INSTALLERS } from "./install.ts";
+import {
+  fetchInstaller,
+  httpsGet,
+  INSTALLER_FETCH_MS,
+  INSTALLERS,
+  type InstallerGet,
+} from "./install.ts";
 import type { WindowsAttempt, WindowsInstall } from "./install-windows.ts";
+import type { AwayChild } from "./setup.ts";
 
 /** The host its maker's script downloads from, and the folder of its versions there. */
 const HOST = "downloads.claude.ai";
@@ -36,11 +43,23 @@ interface Program {
   readonly size: number;
 }
 
+/** Throws once `limit` is there by the clock, also when the timer that says so comes late. */
+function inTime(at: WindowsAttempt, limit: number): void {
+  if (at.now() >= limit) throw new Error("it took too long");
+}
+
 /** The newest version's program for this PC, from its maker's two small files; a throw for any else. */
 async function newest(at: WindowsAttempt): Promise<Program> {
   const text = async (path: string): Promise<string> => {
     const spec = { ...INSTALLERS.claude!, url: `${VERSIONS}/${path}`, hosts: [HOST] };
-    const bytes = await fetchInstaller(spec, at.after, at.get, INSTALLER_FETCH_MS, at.over);
+    const limit = at.now() + INSTALLER_FETCH_MS;
+    // Asked for each address, those of a redirect too.
+    const get: InstallerGet = (url, signal) => {
+      inTime(at, limit);
+      return (at.get ?? httpsGet)(url, signal);
+    };
+    const bytes = await fetchInstaller(spec, at.after, get, INSTALLER_FETCH_MS, at.over);
+    inTime(at, limit);
     return new TextDecoder().decode(bytes);
   };
   const version = (await text("latest")).trim();
@@ -67,17 +86,13 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
   over.catch(() => {});
   const cancel = at.after(DOWNLOAD_LIMIT_MS, () => ended.abort());
   const until = at.now() + DOWNLOAD_LIMIT_MS;
-  /** Throws once the time is up, also when the timer that says so comes late. */
-  const inTime = (limit: number): void => {
-    if (at.now() >= limit) throw new Error("it took too long");
-  };
   /** What `next` brings, unless it takes too long. */
   const soon = async <Value>(next: Promise<Value>): Promise<Value> => {
     const limit = Math.min(until, at.now() + DOWNLOAD_STALL_MS);
     const stop = at.after(DOWNLOAD_STALL_MS, () => ended.abort());
     try {
       const brought = await Promise.race([next, over]);
-      inTime(limit);
+      inTime(at, limit);
       return brought;
     } finally {
       stop();
@@ -109,7 +124,7 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
     }
     // The file's own end can take long too.
     signal.throwIfAborted();
-    inTime(until);
+    inTime(at, until);
   } finally {
     cancel();
     ended.abort();
@@ -156,16 +171,23 @@ const CAN_CHECK = [
   "'can'",
 ].join("\n");
 
-/** Starts PowerShell with `code`, in the install's folder: the first line it says within `ms`. */
+/**
+ * Starts PowerShell with `code`, in the install's folder: the first line it says within `ms`, and
+ * none when Windows won't start it.
+ */
 async function ask(at: WindowsAttempt, code: string, ms: number) {
   const until = at.now() + ms;
-  const program = at.talk(
-    {
-      command: at.windows.powershell,
-      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
-    },
-    (line) => line.trim() || undefined,
-  );
+  const launch = {
+    command: at.windows.powershell,
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
+  };
+  let program: AwayChild;
+  try {
+    program = at.talk(launch, (line) => line.trim() || undefined);
+  } catch (error) {
+    if (isFull(error) || at.over.aborted) throw error;
+    return {};
+  }
   let cancel = (): void => {};
   // Settled before the program is told to end: what it says after that counts for nothing.
   const over = new Promise<undefined>((resolve) => {
@@ -208,10 +230,10 @@ export const claudeInstall = (publisher: string): WindowsInstall => ({
     return {
       launch: { command: path, args: ["install", "latest"] },
       failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
-      isHeld: () => check.isRunning?.() === true,
+      isHeld: () => check?.isRunning?.() === true,
       // Node doesn't say whether a policy keeps it from starting or something else does.
       notStarted: "could-not-check",
-      release: () => void check.write("\n"),
+      release: () => void check?.write("\n"),
     };
   },
 });

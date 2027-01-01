@@ -1,7 +1,7 @@
 // Claude Code's install on Windows (`agents/install-windows-claude.ts`), with a made-up maker and a
 // made-up program on a made-up computer: what is fetched, and what of the check's words starts it.
 // Whether Windows itself refuses and holds a file is in install-windows-claude.windows.test.ts.
-import type { ChildProcess } from "node:child_process";
+import type { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
@@ -16,6 +16,7 @@ import {
   DOWNLOAD_STALL_MS,
   installClaude,
 } from "../src/agents/install-windows-claude.ts";
+import { INSTALLER_FETCH_MS } from "../src/agents/install.ts";
 import { END_MS, windowsPlaces } from "../src/agents/install-windows.ts";
 import { awayStarter, INSTALL_LIMIT_MS } from "../src/agents/setup.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -28,7 +29,10 @@ const PLATFORM = process.arch === "arm64" ? "win32-arm64" : "win32-x64";
 const AT = `${RELEASES}/9.8.7/${PLATFORM}/claude.exe`;
 const manifest = (program: object) => JSON.stringify({ platforms: { [PLATFORM]: program } });
 
-type Answer = string | AsyncIterable<Uint8Array> | { status: number; location?: string };
+type Answer =
+  | string
+  | AsyncIterable<Uint8Array>
+  | { status: number; location?: string; wait?: Promise<void> };
 
 /** The maker's addresses, with `changed` in place of what they answer, and what was asked of them. */
 function maker(changed: Record<string, Answer> = {}) {
@@ -47,6 +51,7 @@ function maker(changed: Record<string, Answer> = {}) {
       asked.push(url.href);
       const answer = answers[url.href] ?? { status: 404 };
       const other = typeof answer === "object" && "status" in answer ? answer : undefined;
+      await other?.wait;
       return {
         status: other?.status ?? 200,
         location: other?.location ?? null,
@@ -69,6 +74,12 @@ async function* parts(wait?: Promise<void>, end = PROGRAM.length) {
   yield PROGRAM.subarray(0, 15);
   await wait;
   yield PROGRAM.subarray(15, end);
+}
+
+/** A small file that comes only after `wait`. */
+async function* late(text: string, wait: Promise<void>) {
+  await wait;
+  yield Buffer.from(text);
 }
 
 /** Where the made-up disk has no room, if anywhere, and what closing a file waits for. */
@@ -154,7 +165,7 @@ describe("Claude Code's install on Windows", () => {
     expect(code).not.toMatch(/"|installs/u);
     // Nothing starts before it says so.
     expect(pc.started.map(({ launch }) => launch.command)).toEqual([
-      ...[ICACLS, POWERSHELL, POWERSHELL],
+      ...[ICACLS, ICACLS, POWERSHELL, POWERSHELL],
     ]);
     check.print("held\r");
     const program = await pc.begun(path);
@@ -265,7 +276,7 @@ describe("Claude Code's install on Windows", () => {
       result: "failed",
       reason,
     });
-    expect(pc.started).toHaveLength(3);
+    expect(pc.started).toHaveLength(4);
     expect(pc.left()).toEqual([]);
   });
 
@@ -288,7 +299,7 @@ describe("Claude Code's install on Windows", () => {
       expect(await unlessStarted(answer, pc.begun("claude.exe"))).toEqual({
         ...{ result: "failed", reason: "could-not-check" },
       });
-      expect(pc.started).toHaveLength(3);
+      expect(pc.started).toHaveLength(4);
       check.exit(1);
     },
   );
@@ -311,7 +322,7 @@ describe("Claude Code's install on Windows", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       check.exit(1);
       expect(await end).toEqual({ result: "failed", reason: "cannot-start" });
-      expect(pc.started).toHaveLength(3);
+      expect(pc.started).toHaveLength(4);
       expect(pc.left()).toEqual([]);
     },
   );
@@ -321,7 +332,7 @@ describe("Claude Code's install on Windows", () => {
     const process = Object.assign(new EventEmitter(), {
       ...{ pid: 1, stdin: new PassThrough(), stdout: new PassThrough(), kill: () => alive },
     });
-    const program = awayStarter(() => process as unknown as ChildProcess)(
+    const program = awayStarter((() => process) as unknown as typeof spawn)(
       { command: "made-up", args: [], env: {}, cwd: "." },
       (line) => line,
     );
@@ -378,7 +389,7 @@ describe("Claude Code's install on Windows", () => {
     expect(await unlessStarted((await pc.begins()).answer, pc.checks())).toEqual({
       ...{ result: "failed", reason: "download-failed" },
     });
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, POWERSHELL]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS, POWERSHELL]);
     // It asked no further, and nobody else.
     expect(pc.made.asked).toHaveLength(asked);
     expect(pc.made.asked.filter((url) => !url.startsWith(RELEASES))).toEqual([]);
@@ -412,7 +423,60 @@ describe("Claude Code's install on Windows", () => {
         ...{ result: "failed", reason: "download-failed" },
       });
       expect(pc.made.asked).toEqual([`${RELEASES}/latest`, ...asked]);
-      expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, POWERSHELL]);
+      expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS, POWERSHELL]);
+      expect(pc.left()).toEqual([]);
+    },
+  );
+
+  const LATEST = `${RELEASES}/latest`;
+  it.each<[string, string, (wait: Promise<void>) => Answer, asked: string[]]>([
+    ["newest version comes", LATEST, (wait) => late("9.8.7\n", wait), [LATEST]],
+    [
+      ...(["list comes", LIST] as const),
+      (wait) => late(manifest({ checksum: SUM, size: PROGRAM.length }), wait),
+      [LATEST, LIST],
+    ],
+    [
+      ...(["newest version leads elsewhere", LATEST] as const),
+      (wait) => ({ status: 302, location: `${RELEASES}/moved`, wait }),
+      [LATEST],
+    ],
+  ])(
+    "#2109: when the %s after its time is up by the clock, nothing more is fetched, checked or run",
+    async (_, url, answers, asked) => {
+      const wait = Promise.withResolvers<void>();
+      const pc = computer(maker({ [url]: answers(wait.promise) }));
+      const { answer } = await pc.begins();
+      await vi.waitFor(() => expect(pc.made.asked).toEqual(asked));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      pc.clock.jump(INSTALLER_FETCH_MS);
+      wait.resolve();
+      expect(await unlessStarted(answer, pc.checks())).toEqual({
+        ...{ result: "failed", reason: "download-failed" },
+      });
+      expect(pc.made.asked).toEqual(asked);
+      expect(pc.left()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["first PowerShell", 1, "UNKNOWN", "could-not-check"],
+    ["check", 2, "UNKNOWN", "could-not-check"],
+    ["check", 2, "ENOSPC", "disk-full"],
+    ["program", 3, "UNKNOWN", "could-not-check"],
+  ] as const)(
+    "#2109: when the start of the %s throws at once (%i, %s), the answer is %s",
+    async (_, which, code, reason) => {
+      const pc = computer();
+      let starts = 0;
+      pc.computer.refuses = ({ command }) => {
+        if (command !== ICACLS) starts += 1;
+        return starts === which ? Object.assign(new Error("made up"), { code }) : undefined;
+      };
+      const answer = which === 1 ? pc.install("claude") : (await pc.begins()).answer;
+      if (which === 3) (await pc.checks()).print("held");
+      expect(await answer).toEqual({ result: "failed", reason });
+      expect(pc.made.asked).toHaveLength(which === 1 ? 0 : 3);
       expect(pc.left()).toEqual([]);
     },
   );
@@ -480,7 +544,7 @@ describe("Claude Code's install on Windows", () => {
       await pc.work.close();
       check?.print("held");
       expect(await answer).toEqual({ refused: "The engine is closing." });
-      expect(pc.started).toHaveLength(during === "check" ? 3 : 2);
+      expect(pc.started).toHaveLength(during === "check" ? 4 : 3);
       expect(check?.ended ?? 1).toBeGreaterThan(0);
       expect(pc.left()).toEqual([]);
     },
