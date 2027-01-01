@@ -56,7 +56,13 @@ import {
 import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
-import { earlierFrom, shownRecord } from "../fold/record.ts";
+import {
+  earlierFrom,
+  onlyNewest,
+  shownRecord,
+  withEarlier,
+  type EarlierPage,
+} from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -842,18 +848,11 @@ type TaskRecord = NonNullable<ReturnType<EngineClient["record"]>>;
  * A task's record, read while it is followed. The wait ends with this connection, with the viewer
  * or after `RECORD_WAIT_MS`, and the follow always goes with it.
  */
-function recordOf(
-  client: EngineClient,
-  taskId: string,
-  signal: AbortSignal,
-  matches: (message: TaskRecord["messages"][number]) => boolean,
-): Promise<TaskRecord> {
+function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Promise<TaskRecord> {
   const on = client.state.connection.hello;
   client.follow(taskId);
   return new Promise((resolve, reject) => {
     let done = false;
-    let reading = false;
-    let before: string | undefined;
     const end = (settle: () => void) => {
       if (done) return;
       done = true;
@@ -870,20 +869,7 @@ function recordOf(
       if (connection.status !== "connected" || connection.hello !== on)
         return end(() => reject(new Error(NOT_CONNECTED)));
       const found = client.record(taskId);
-      if (!found || reading) return;
-      // loadEarlier stops at the transcript limit. Never repeat a read that made no progress.
-      const cursor = earlierFrom(found);
-      if (!found.earlier || !cursor || cursor === before || found.messages.some(matches))
-        return end(() => resolve(found));
-      before = cursor;
-      reading = true;
-      void client.loadEarlier(taskId).then(
-        () => {
-          reading = false;
-          check();
-        },
-        (error: unknown) => end(() => reject(error)),
-      );
+      if (found) end(() => resolve(found));
     };
     const timer = setTimeout(() => end(() => reject(new Error(NO_ANSWER))), RECORD_WAIT_MS);
     const cancel = () => clearTimeout(timer);
@@ -1093,12 +1079,53 @@ export const ROUTINE_COMMANDS = {
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
     if (taskId === null) return { status: "none", reason: "no-session", error: null };
+    const { hello } = client.state.connection;
+    const held = await recordOf(client, taskId, signal);
+    // A prompt or its reply may be between the two visible parts. Read
+    // from the newest contiguous part, leaving the chat where it was.
+    let rows = onlyNewest(held);
     // The check-in and its message share the command's time. A later run in this task
     // must never stand in for one whose message has fallen out of the record.
-    const matches = (each: TaskRecord["messages"][number]) =>
-      each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt;
-    const record = shownRecord(await recordOf(client, taskId, signal, matches), client.hideOwn);
-    const asked = record.messages.find(matches);
+    const prompt = (row: TaskRecord["messages"][number]) =>
+      row.checkInId === command.id && row.role === "person";
+    const wanted = (row: TaskRecord["messages"][number]) =>
+      prompt(row) && row.createdAt === command.runAt;
+    // Read privately. Loading earlier into the chat would change every reader's place.
+    while (rows.earlier && !rows.messages.some(wanted)) {
+      const before = earlierFrom(rows);
+      if (signal.aborted) throw new Error(VIEWER_GONE);
+      if (client.state.connection.hello !== hello) throw new Error(NOT_CONNECTED);
+      if (!before || rows.skipped?.length) break;
+      // Waiting messages can precede the actual page in a small snapshot.
+      const edge = rows.messages.find(({ id }) => id === before);
+      if (!edge) break;
+      let page: EarlierPage | null;
+      try {
+        page = (await client.readNow("task.history", {
+          taskId,
+          before,
+          limit: 100,
+        })) as EarlierPage | null;
+      } catch (error) {
+        if (error instanceof EngineRefusal) break;
+        throw error;
+      }
+      if (signal.aborted) throw new Error(VIEWER_GONE);
+      if (client.state.connection.hello !== hello) throw new Error(NOT_CONNECTED);
+      if (
+        !page?.messages.length ||
+        page.skipped?.length ||
+        page.messages.at(-1)!.ordinal >= edge.ordinal
+      )
+        break;
+      // The same routine cannot start again while busy. Once a later prompt is
+      // on this page nothing after the page can belong to the run we want.
+      if (page.messages.some(prompt) && !page.messages.some(wanted)) {
+        rows = { sequence: held.sequence, task: held.task, live: {}, ...page };
+      } else rows = withEarlier(rows, page);
+    }
+    const record = shownRecord(rows, client.hideOwn);
+    const asked = record.messages.find(wanted);
     if (asked === undefined)
       return {
         status: "none",
@@ -1133,6 +1160,7 @@ export const ROUTINE_COMMANDS = {
     // nowhere here is, whenever it came.
     const here = new Set(items.map((item) => item.id));
     const readsChat =
+      rows === held &&
       turn !== undefined &&
       isTerminal(turn.state) &&
       items.length > 0 &&

@@ -21,7 +21,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { owner, serve, type Frame, type Peer } from "./socket.ts";
+import { owner, serve, until, type Frame, type Peer } from "./socket.ts";
 
 const T0 = 1_000_000;
 const MINUTE = 60_000;
@@ -624,14 +624,6 @@ describe("where it is kept", () => {
     expect(turnOf(record, taskId)).not.toHaveProperty("recovery");
   });
 });
-
-/** The next frame `match` takes; the others are skipped. */
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 describe("an app that doesn't read what a restart did", () => {
   it("is sent work whose outcome is unknown as an ordinary stop, in a snapshot and live; one that reads it, as kept", async () => {

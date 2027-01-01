@@ -5,8 +5,7 @@
 // as Readable does. With commands hidden, the reply has no run line and none of its actions. The transcript is the engine client's fold of a made-up record
 // (packages/engine-client/src/fold/transcript.ts), and Raw's answer is the engine client's own read
 // of it (packages/engine-client/src/commands/extras.ts). A Codex bot's failed tool call carries
-// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts); a failed
-// make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
+// the reason the Codex adapter keeps (packages/agents/test/codex/failed-tool.test.ts).
 import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import { commandDoes } from "../packages/core/src/command-title.ts";
@@ -161,7 +160,7 @@ async function turnIs(page: Page, held: TaskRecord) {
   );
 }
 
-const REFUSED = "Otto makes new bots only from its main chat.";
+const REFUSED = "You have already made a bot in this turn; one turn makes at most one.";
 
 /** A command Otto asks to run, exactly as it would run it. */
 const EXACT = {
@@ -1431,27 +1430,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ]);
       });
     }
-
-    test("F-726: a make_bot call refused outside Otto's main chat offers to open it, and opens it", async ({
-      page,
-    }) => {
-      // With commands hidden there is no run line (#3888): the failed call the run ended on stays
-      // in view on its own.
-      await onTurn(page, refused(REFUSED), "hide");
-      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
-      const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
-      await card.locator(":scope > summary").click();
-      const open = card.getByRole("button", { name: "Open chat with Otto" });
-      await expect(open).toBeVisible();
-      await page.mouse.move(0, 0);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`engine-action-card-main-chat-dark-${size.name}.png`);
-      const current = page.locator('[data-testid="task"][aria-current="true"]');
-      await expect(current).toHaveCount(1);
-      await open.click();
-      await expect(current).toHaveCount(0);
-      await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
-    });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {
       await onTurn(page, record(true));

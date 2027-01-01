@@ -21,7 +21,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { findAcpProgram } from "../../agents/src/acp/launch.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
 import { ownEnvironment } from "../src/real.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame } from "./socket.ts";
 
 const FAKE = fileURLToPath(new URL("../../agents/test/acp/fake-kiro.mjs", import.meta.url));
 /** A hosted runner can stand still for some seconds, and each case starts programs. */
@@ -98,13 +98,6 @@ function profile() {
           .map((line) => JSON.parse(line) as Start)
       : [];
   return { root, local, tools, env, starts, installed: join(local, "Kiro-Cli", "kiro-cli.exe") };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 /** An engine in that profile with the real adapter for Kiro, its first look done. */

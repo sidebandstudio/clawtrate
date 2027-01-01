@@ -19,7 +19,16 @@ import type { PeopleList, Scope } from "../src/wire/frames.ts";
 import { landedWriter } from "../src/moved-writer.ts";
 import { MADE_BY_MIGRATION, migrateTo } from "../src/schema.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, freePort, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  manualClock,
+  owner,
+  serve,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const DEVICES: Scope[] = ["read", "operate", "manage"];
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -34,12 +43,6 @@ const ROUTINE = {
 };
 
 let ids = 0;
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 async function ask(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;
   peer.send({ t, id, kind, payload });

@@ -10,7 +10,7 @@ import type { ComputerHost } from "../src/computer.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { withArchivedTasks } from "../src/tasks/state.ts";
 import { RULED_OUT } from "../src/tools/computer.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const PICTURE = { status: "picture", width: 160, height: 90, png: "AAAA" } as const;
 const SAW = "Screenshot, 160 by 90 pixels.";
@@ -21,13 +21,6 @@ const CHOICES = [
   { id: "always_allow", label: "Always allow" },
 ];
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function send(peer: Peer, t: "call" | "command", kind: string, payload: Frame) {
   const id = `sent-${++ids}`;

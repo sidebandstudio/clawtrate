@@ -78,8 +78,6 @@
       - group:
         - img "Clawtrate"
         - text: Couldn't create a bot
-        - paragraph:
-          - button "Open chat with Otto"
         - tablist "Detail view":
           - tab "Readable" [selected]
           - tab "Raw"

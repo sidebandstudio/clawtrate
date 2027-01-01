@@ -18,7 +18,7 @@ import {
 import type { From } from "../src/turns/speaker.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { connect, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const OPERATOR = "operator-secret-4144-7b2e-4a19-c6d0";
@@ -48,13 +48,6 @@ const CARD = {
     { id: "decline", label: "Don't allow" },
   ],
 };
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame = {}) {
