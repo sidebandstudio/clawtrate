@@ -2274,7 +2274,7 @@ describe("#9109: a model for one chat", () => {
     s.ok("task.model.set", { taskId: s.taskId(), effort: "medium" });
     s.asked();
     expect(await s.call(setFastMode, {})).toContain(
-      "This chat's effort went down from medium to low, from your next run.",
+      "This chat's effort went down from Medium to Low, from your next run.",
     );
     expect(effort()).toBe("low");
     expect(s.cards).toEqual([]);

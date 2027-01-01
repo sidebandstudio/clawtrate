@@ -45,7 +45,7 @@ function levelFrom(asked: string, offered: readonly string[], now: string | null
   if (level !== undefined) return { level };
   const end = asked === "higher" ? "highest" : "lowest";
   return {
-    unchanged: `Your effort is already ${now ?? "your model's own"}, the ${end} your model offers. Nothing was changed.`,
+    unchanged: `Your effort is already ${now === null ? "your model's own" : levelName(now)}, the ${end} your model offers. Nothing was changed.`,
   };
 }
 
@@ -66,7 +66,7 @@ function chatEffort(asked: string, context: ToolContext) {
     return refuse(
       offered.length === 0
         ? "This chat's model doesn't offer a choice of effort. Nothing was changed."
-        : `This chat's model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.`,
+        : `This chat's model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.`,
     );
   return { to: { model: task.model, effort: found.level } };
 }
@@ -177,7 +177,7 @@ export const setEffort = defineTool({
     const chat = chatEffort(asked, context);
     if (chat !== undefined) {
       if (chat.to === undefined) return chat.unchanged;
-      const already = `This chat's effort is already ${chat.to.effort}. Nothing was changed.`;
+      const already = `This chat's effort is already ${levelName(chat.to.effort)}. Nothing was changed.`;
       return changeSetting(context, "chat-model", context.taskId, chat.to, already);
     }
     const change = effortChange(asked, context);
@@ -209,7 +209,7 @@ async function oneLower(context: ToolContext): Promise<string | undefined> {
   if (chat !== undefined) {
     if (chat.to === undefined) return undefined;
     await changeSetting(context, "chat-model", context.taskId, chat.to, "");
-    return `This chat's effort went down from ${task.effort} to ${chat.to.effort}`;
+    return `This chat's effort went down from ${levelName(task.effort!)} to ${levelName(chat.to.effort)}`;
   }
   const offered = model?.efforts ?? [];
   const now = effortOn(model, bot.effort);
