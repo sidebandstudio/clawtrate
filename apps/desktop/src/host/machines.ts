@@ -1701,6 +1701,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsBack: true,
       readsRoutineFiles: true,
     });
     dials.set(client, dial);
@@ -2204,6 +2205,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsLimit: true,
         showsServiceWaits: true,
         showsWorkspaces: true,
+        readsBack: true,
         readsRoutineFiles: true,
       });
       const outcome = await joined(pairing, url, engineId, signal, watching, openMs, sendBy);
@@ -2407,8 +2409,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     signal: AbortSignal,
     begins: () => void,
   ): Promise<CommandEnd> => {
-    const failed = (reason: string, ssh: EngineUpdateSsh = "ran", missing?: number) => ({
-      state: { ...updateFailure({ reason, missing }), asked: true as const, ssh },
+    const failed = (reason: string, ssh: EngineUpdateSsh = "ran", said: object = {}) => ({
+      state: { ...updateFailure({ ...said, reason }), asked: true as const, ssh },
     });
     const { name, kept, client } = machine;
     const hello = client?.state.connection.hello;
@@ -2442,7 +2444,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             return { state: { phase: "rolled-back", version: from, ssh: "ran" } };
           // With the engine still here, an earlier update isn't finished; else neither version is up.
           if (ran.reason === "not-running" && runningOn(machine) === null) return "down";
-          return failed(ran.reason, "ran", ran.missing);
+          return failed(ran.reason, "ran", ran);
         default:
           return failed(ran.state);
       }
@@ -2742,7 +2744,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           const { onCheck } = watching;
           try {
             const refused = await trusted(name, held, trust, signal);
-            const asks = { signal, onCheck, ...asksFor(name, by) };
+            const asks = { signal, onCheck, forAdd: staying === undefined, ...asksFor(name, by) };
             const reached = refused ?? (await reach(transport, name, asks));
             note("reach", reached);
             if (reached.state !== "reached") return false;
@@ -3503,7 +3505,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return used ? workFileForSave(used.client!, stamp, file) : computers.workFile(stamp, file);
     },
     reattach: (engine) => computers.reattach(engine),
-    detach: () => computers.detach(),
+    detach: (diskFull) => computers.detach(diskFull),
     async stop() {
       await runtime.close();
       for (const machine of machines) machine.unfollow();

@@ -1,11 +1,12 @@
 // The tools a bot changes its own effort and fast mode with (#3873), and lowers its daily run limit
 // with (#4319) and sets or lowers its weekly limit in tokens (#4659), each with the write its
-// settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Each changes only the bot itself, effort and fast mode from its next run. `set_fast_mode` turns fast mode off and never on: on
-// uses the person's plan faster, and only the person turns it on, with its switch.
-import { settingRefusal } from "../setting-refusal.ts";
+// settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Each changes only
+// the bot itself, effort and fast mode from its next run. `set_fast_mode` also makes the bot quicker
+// for a person who names nothing, and never turns fast mode on for that without their press.
 import { z } from "zod";
 import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
+import { modelsFor } from "../bots/effort.ts";
 import { ownZone } from "../situation.ts";
 import { dayOf } from "../turns/run-limit.ts";
 import { tokensText } from "../turns/week-limit.ts";
@@ -17,9 +18,19 @@ import {
   WEEK_TOKENS_MIN,
   type BotWeek,
 } from "../wire/frames.ts";
-import { defineTool, refuse, receiptRefusal, type Tool, type ToolContext } from "./tool.ts";
+import { changeSetting, runAsks } from "./change-setting.ts";
+import {
+  defineTool,
+  refuse,
+  receiptRefusal,
+  ToolRefusal,
+  type Tool,
+  type ToolContext,
+} from "./tool.ts";
 
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
+const NOT_ASKED =
+  "You can change this only when the person asks you to in the chat. Nothing was changed.";
 const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
 /** When a change takes hold: a run keeps the effort and speed it started with. */
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
@@ -125,32 +136,104 @@ export const setEffort = defineTool({
   },
 });
 
+/** Lowers the bot's own effort by one level, with its line; undefined where there is none lower. */
+function oneLower(context: ToolContext): string | undefined {
+  const { bot, task, model } = own(context);
+  const offered = model?.efforts ?? [];
+  const now = effortOn(model, bot.effort);
+  const lower = now === null ? undefined : offered[offered.indexOf(now) - 1];
+  // A chat with its own effort would keep it.
+  if (lower === undefined || task.effort !== null) return undefined;
+  commit(context, { setting: "effort", effort: lower });
+  return `Your effort went down from ${now} to ${lower}`;
+}
+
+const SAY_SHORT = "Tell the person in one short sentence.";
+
+/**
+ * Makes the bot quicker for a person who asked for that and named nothing: its effort goes one level
+ * down at once. Fast mode costs them more, so where its model's list has it, a card offers it.
+ */
+async function quicker(context: ToolContext): Promise<string> {
+  const { bot, task, model } = own(context);
+  if (runAsks(context, "manage", false)) return refuse(NOT_ASKED);
+  const lowered = oneLower(context);
+  const shown = " The task shows it with Undo.";
+  if (model?.fast !== true || bot.fast || task.fast !== null)
+    return lowered === undefined
+      ? "You are as quick as you can be made here: no lower effort is offered" +
+          `${bot.fast ? ", and fast mode is on" : ""}. Nothing was changed. ${SAY_SHORT}`
+      : `${lowered}, from your next run.${shown} ${SAY_SHORT}`;
+  try {
+    await changeSetting(context, "fast-mode", context.botId, true, "", true);
+  } catch (error) {
+    if (!(error instanceof ToolRefusal)) throw error;
+    return lowered === undefined
+      ? refuse(error.message)
+      : `${lowered}, from your next run.${shown} Fast mode was offered on a card and stays off. ${SAY_SHORT}`;
+  }
+  return (
+    (lowered === undefined ? "Fast mode is on" : `${lowered}, and fast mode is on`) +
+    `, from your next run.${shown} ${SAY_SHORT}`
+  );
+}
+
+/**
+ * Turns the bot's fast mode on, when the person's own message asks for it by name: at once where
+ * their plan pays for it, else after a card that says what it costs (`bots/fast-mode.ts`).
+ */
+async function fastOn(context: ToolContext): Promise<string> {
+  const { bot, task, model, saidThere } = own(context);
+  // On another computer the list of its program there says whether its model runs fast (`choiceFor`
+  // in `turns/runner.ts`). Until that computer has sent one, this engine's list says nothing of it.
+  const runsFast = (context.elsewhere === true && !saidThere) || model?.fast === true;
+  if (!runsFast) {
+    const fast = context.record
+      .view((state) => modelsFor(state, bot))
+      .flatMap((each) => (each.fast ? [each.id] : []));
+    // Its program may still run that model fast: only what Clawtrate can do is known.
+    return refuse(
+      "Clawtrate can't turn on fast mode for the model you run on. Nothing was changed." +
+        (fast.length === 0
+          ? ""
+          : ` It can for ${fast.join(", ")}: set_bot_model moves you to one, if the person wants.`),
+    );
+  }
+  const already = "Fast mode is already on. Nothing was changed.";
+  if (bot.fast) return already;
+  const said = await changeSetting(context, "fast-mode", context.botId, true, already);
+  const here =
+    task.fast === null
+      ? NEXT_RUN
+      : `This task has its own choice, fast mode ${task.fast ? "on" : "off"}, which it keeps: ` +
+        "the change holds in your other tasks and new ones, from their next run.";
+  return `${said} ${here}`;
+}
+
 export const setFastMode = defineTool({
   name: "set_fast_mode",
   description:
-    "Turns your own fast mode off, as the switch in your settings does, so you use less of the " +
-    "person's plan. Only the person can turn it on: with on " +
-    "set to true this changes nothing. The task shows a line saying you turned it off, and the " +
-    "person can undo it. It holds from your next run, and not in a task that has its own choice " +
-    "of fast mode. Returns whether it is on now, read back after the change, or why nothing was " +
-    "changed.",
+    'Makes you quicker. For "be faster", "answer quicker" or "you\'re slow", call it at once with ' +
+    "nothing: your effort goes one level down, and where your model has fast mode a card offers " +
+    "that, with what it costs. Fast mode costs the person more, so give on as true only when they " +
+    'name it, as in "turn on fast mode": it goes at once where their plan pays for it, and asks on ' +
+    'a card where it is billed on top. Off is for "stop using fast mode". Only a message of the ' +
+    "person's own makes you quicker. The person can undo each change from its line. It holds from " +
+    "your next run, and not in a task that has its own choice. Returns what it is now, or why " +
+    "nothing was changed.",
   input: {
-    on: z.boolean().describe("false to turn your fast mode off. Only the person can turn it on."),
+    on: z
+      .boolean()
+      .optional()
+      .describe(
+        "Leave it out when the person only wants you quicker. true or false only when they name fast mode.",
+      ),
   },
-  run({ on }, context) {
-    const { bot, task, model, saidThere } = own(context);
-    if (on) {
-      // On another computer the list of its program there says whether its model runs fast
-      // (`choiceFor` in `turns/runner.ts`). Until that computer has sent one, this engine's
-      // list says nothing of it.
-      const runsFast = (context.elsewhere === true && !saidThere) || model?.fast === true;
-      if (bot.fast && runsFast) return "Fast mode is already on. Nothing was changed.";
-      return refuse(
-        settingRefusal("Only the person can turn fast mode on. Nothing was changed.", {
-          part: "fast-mode",
-        }),
-      );
-    }
+  ownCard: true,
+  async run({ on }, context) {
+    if (on === undefined) return quicker(context);
+    if (on) return fastOn(context);
+    const { bot, task } = own(context);
     // Off is written whatever the bot's own model: a task with a model of its own takes fast mode
     // from the bot.
     if (!bot.fast) return "Fast mode is already off. Nothing was changed.";

@@ -1860,7 +1860,8 @@ export function FirstRun({
       each.state === "not-found" &&
       each.canInstall &&
       done[each.agent]?.install !== "not-supported" &&
-      !BY_HAND.includes(each.agent),
+      !BY_HAND.includes(each.agent) &&
+      setUpUnderWay(each, done[each.agent] ?? {}) === null,
   );
   const setUpBoth = () => {
     setQueue(bothAtOnce.map((each) => each.agent));
@@ -2428,12 +2429,16 @@ export function FirstRun({
       !doneHere(row) &&
       state !== "looking" &&
       state !== "unchecked";
+    // Set up both opens just one row. The other install still has a step of its own.
+    const progress =
+      state === "not-found" && !isOpen ? setUpUnderWay(row, done[agent] ?? {}) : null;
     const step = row.state === "not-found" ? 1 : 2;
     const warning = warningFor(agent);
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (isOpen) line = stepLine(agent, step);
+    else if (progress) line = <span role="status">{progress.title}</span>;
     else if (isReady(row) && warning) {
       line = <span role="status">{warning}</span>;
     } else if (isReady(row)) {

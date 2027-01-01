@@ -284,7 +284,11 @@ export function signInEnded(
     case "account-mismatch":
       // A new account's address is another row's: signing in the same way can't change that.
       if (ask.kind === "connect")
-        return { text: "This account is already in your list.", again: false, listed: true };
+        return {
+          text: "This address is already in your list. The new account wasn't connected.",
+          again: false,
+          listed: true,
+        };
       return { text: "That isn't the account you chose. Try again.", again: true };
     case "identity-unavailable":
       return { text: "Couldn't confirm this Google account. Try again.", again: true };

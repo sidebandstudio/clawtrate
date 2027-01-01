@@ -5,12 +5,15 @@ import { asksAboutCommands, asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
+  CLOCK_HOURS,
   DEFAULT_MODEL,
   labelKey,
   normalizeLabel,
   providerName,
   retainedOrder,
   withModelsOf,
+  modelsThere,
+  type WorkMachine,
   type AccountsState,
   type Bot,
   type BotBinding,
@@ -626,7 +629,11 @@ export function bindingWord(binding: BotBinding, age: EvidenceAge): string {
 
 /** A time as the evidence line gives it: "5:41 PM". */
 export function clock(at: number): string {
-  return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    ...CLOCK_HOURS,
+  });
 }
 
 /** The provider and model a bot set to "Let the gateway choose" or on the default model uses. */
@@ -654,6 +661,40 @@ export const PICKS_ITS_MODEL: ReadonlySet<string | null> = new Set(["claude", "c
 /** The models the gateway lists for a provider. */
 export function modelsOf(accounts: AccountsState, provider: string) {
   return accounts.models.filter((model) => model.provider === provider);
+}
+
+export type RunModels = {
+  accounts: AccountsState;
+  botId: string;
+  workMachines: readonly WorkMachine[] | undefined;
+};
+
+/**
+ * The refused model from the turn, even if the bot has since changed models. `there`: the other
+ * computer it ran on, never named from this one's list. `remoteAgent`: the program it ran there.
+ */
+export function refusedModelReason(
+  choice: string | undefined,
+  fallback: string | null,
+  context?: RunModels,
+  there?: string,
+  account?: string,
+  remoteAgent?: string,
+): string | null {
+  if (!choice) return fallback;
+  let name = choice;
+  if (context) {
+    const { accounts, botId, workMachines } = context;
+    const binding = accounts.bindings.find((each) => each.botId === botId);
+    const provider = remoteAgent ?? binding?.provider;
+    const list = withModelsOf(
+      accounts,
+      there === undefined ? (account ?? binding?.account) : undefined,
+      modelsThere(workMachines, there, provider),
+    );
+    name = modelsOf(list, provider ?? "").find((m) => m.id === choice)?.name ?? choice;
+  }
+  return `The agent wouldn't run ${name} for this turn.`;
 }
 
 /**

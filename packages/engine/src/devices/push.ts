@@ -68,6 +68,8 @@ export interface PushMoment {
   engineId: string;
   botId: string;
   taskId: string;
+  /** The request it tells of, looked at again before a second try. Never part of what is sent. */
+  waiting?: { turnId: string; requestId: string };
   /** The bot's words for the moment (`briefOf`), never sent but sealed. */
   brief?: string;
   /** The approval a device may answer from the notification (`answerableApproval`), sent only with its brief. */

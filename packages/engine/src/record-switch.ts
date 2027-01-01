@@ -425,14 +425,15 @@ export function endIfCan(...ends: (() => void)[]): void {
 /**
  * A start that holds the record as it was, for want of a copy it could put back: what `error` says, or
  * `otherwise`, and for a disk that was full, how much the copy needed and how much there was,
- * measured now.
+ * measured now. A full quota can leave the disk itself with room: then it gives no figures.
  */
 function noCopy(error: unknown, home: string, otherwise: string): HeldStart {
   const code = (error as { code?: unknown } | undefined)?.code;
   let room: { needed: number; free: number } | undefined;
   if (isFull(error)) {
     try {
-      room = roomFor(home);
+      const now = roomFor(home);
+      if (now.free < now.needed) room = now;
     } catch {
       // Said without the figures.
     }

@@ -1202,7 +1202,10 @@ it("#3617: with a team, a run's end sends the chat anew only for a card it close
 
 it("#3617: every Google tool a bot has is one whose steps and cards are kept to the account's person", () => {
   const use = { groups: ["calendar", "mail"] } as unknown as GoogleUse;
-  const tools = googleTools(use).map(({ name }) => name);
+  const tools = googleTools(use)
+    .map(({ name }) => name)
+    // It reads no account and names none: the card it brings up is where access is chosen.
+    .filter((name) => name !== "connect_google");
   expect(tools.sort()).toEqual(Object.keys(ACCOUNT_TOOLS).sort());
   for (const [prompt, tool] of [
     [`Read gmail: ${DESK}`, "read_gmail"],

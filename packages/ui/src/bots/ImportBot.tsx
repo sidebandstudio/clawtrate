@@ -65,6 +65,7 @@ import {
   labelCut,
   DROP_LINE,
   fileRows,
+  FOLDER_REFUSAL,
   importAgentLine,
   HIDE,
   IMPORT_FROM,
@@ -89,7 +90,9 @@ import {
   shownBot,
   sizeRefusal,
   sizeWords,
+  UNREAD_REFUSAL,
 } from "./file-words.ts";
+import { droppedFiles, isFolder } from "../file-refusals.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { addNotYetLine, asksNotYetFact, notYetOn } from "./asks-not-yet.ts";
@@ -260,12 +263,13 @@ export function ImportBot({
         reason === NEEDS_NEWER ? featureUpdate("botFile").line : "Clawtrate can't read this file",
       );
     };
+    if (isFolder(picked)) return refuse(FOLDER_REFUSAL);
     if (picked.size > MAX_BOT_FILE_BYTES) return refuse(sizeRefusal(picked.size));
     let bytes: Uint8Array;
     try {
       bytes = new Uint8Array(await picked.arrayBuffer());
-    } catch (error) {
-      return refuse(message(error));
+    } catch {
+      return refuse(UNREAD_REFUSAL);
     }
     const read = readBotFile(bytes);
     if (!read.ok && read.without === undefined) return refuse(read.reason);
@@ -402,7 +406,8 @@ export function ImportBot({
   const attach = async ({ bytes }: Chosen): Promise<string> => {
     const data = new ArrayBuffer(bytes.length);
     new Uint8Array(data).set(bytes);
-    return (await bridge.attach({ name: "bot.json", type: "application/json", data })).id;
+    const file = { name: "bot.json", type: "application/json", data };
+    return (await bridge.attach(file, () => live.current)).id;
   };
 
   /** The host takes the file as it answers: one it never came to is let go. */
@@ -571,7 +576,7 @@ export function ImportBot({
           onDrop={(event) => {
             event.preventDefault();
             setDragged(false);
-            const picked = event.dataTransfer.files[0];
+            const picked = droppedFiles(event.dataTransfer)[0];
             if (picked && phase.at === "choose") void take(picked);
           }}
         >

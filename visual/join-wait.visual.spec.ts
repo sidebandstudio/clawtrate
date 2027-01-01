@@ -362,7 +362,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const { sheet, connect } = await codeSheet(page, `not-let-in-${ended}`);
         await connect();
         await expect(sheet.getByRole("alert")).toHaveText(
-          `${line}That code is used up. Make a new one on that computer.`,
+          `${line}That code is used up. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.`,
         );
         await picture(page, `join-wait-code-${ended}-dark-${size.name}.png`);
       });

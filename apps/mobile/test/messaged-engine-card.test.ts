@@ -183,6 +183,21 @@ describe("the engine's Messaged card, as the phone says it (#2473)", () => {
     expect(messagedView(card, step, run, ENV).spoken).toBe("Messaged Marlow. Sent.");
   });
 
+  it("#6331: a run of Marlow's that finished with nothing said reads Finished, and says it finished without a reply", () => {
+    for (const status of ["completed", "failed"]) {
+      const more = { asked: "Check these.", engineTool: "message_bot", messagedBotId: "marlow" };
+      const { card, step, run } = engineCard({ ...more, status, targetEnd: "no-reply" });
+      const view = messagedView(card, step, run, ENV);
+      expect(view).toMatchObject({
+        state: { word: "Finished" },
+        spoken: "Messaged Marlow: Check these. Finished.",
+        back: { kind: "note", text: "Marlow's run finished without a reply.", error: null },
+        open: { label: "Open in Marlow", botId: "marlow", key: "m2" },
+      });
+      expect(view.only).toBeUndefined();
+    }
+  });
+
   it("F-440: Raw names the engine's own tool and its started task as the recipient task; a gateway's record keeps the recipient session", () => {
     const { card, step, run } = engineCard();
     const view = messagedView(card, step, run, ENV);
@@ -264,6 +279,18 @@ describe("the engine's Messaged card, opened on iPhone (#2473)", () => {
     expect(byId("messaged-open")).toHaveLength(1);
     expect(all).not.toContain("This call's record has no message text.");
     expect(all).toContain("Open in Marlow");
+  });
+
+  it("#6331: draws that Marlow's run finished without a reply, with Open in Marlow", async () => {
+    const { card, step, run } = engineCard({
+      ...{ asked: "Check these.", engineTool: "message_bot", messagedBotId: "marlow" },
+      targetEnd: "no-reply",
+    });
+    const { byId, words, all } = await drawnOpen(messagedView(card, step, run, ENV), card.stepId);
+    expect(all).toContain("Finished");
+    expect(all).toContain("Marlow's run finished without a reply.");
+    expect(all).not.toContain("Sent");
+    expect(byId("messaged-open").map(words)).toEqual(["Open in Marlow"]);
   });
 
   it("#4325: lists the files that went with the message, each to open, and only names those that didn't go, with the one that stopped them and why", async () => {

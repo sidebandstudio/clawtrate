@@ -2,7 +2,15 @@
 // drawn (Routines, another computer) and across a restart, until its words are sent or changed or
 // the person dismisses it.
 import { DICTATION_WORDS } from "./dictation.ts";
-import { holdsKept, isSecretDraft, onDropped, readDraft, storage } from "./kept-drafts.ts";
+import {
+  carry,
+  holdsKept,
+  isSecretDraft,
+  onCarried,
+  onDropped,
+  readDraft,
+  storage,
+} from "./kept-drafts.ts";
 
 export type Why = {
   id: string;
@@ -161,6 +169,7 @@ export function moveWhy(from: string, to: string): void {
   if (lines.length > 0) put(to, { words, lines });
 }
 
+onCarried((from, to) => carry(said, from, to));
 onDropped((which) => {
   for (const key of [...said.keys()]) if (which(key)) said.delete(key);
 });

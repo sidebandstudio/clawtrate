@@ -510,7 +510,7 @@ test("#3890: a change proposed to a paused brief says it is paused and names no 
   ]);
 });
 
-test("#3890: on an engine from before receipts, a proposal offers no press, reads no routine and asks for the update", async ({
+test("#3890: on an engine from before receipts, a proposal offers no press, reads no routine and explains the limit", async ({
   page,
 }) => {
   const botId = await seedBot(url(), "Seablite");
@@ -541,10 +541,10 @@ test("#3890: on an engine from before receipts, a proposal offers no press, read
   await send(page, PROPOSE_ASK);
   const proposal = page.getByTestId("transcript").getByTestId("proposal");
   await expect(proposal.getByTestId("proposal-update")).toHaveText(
-    "Update the engine to turn this on from chat.",
+    "This version of the engine can't turn this on from chat.",
   );
   await expect(proposal).toHaveText(
-    "Seablite proposed weekdays at 8:00 AM New York.Update the engine to turn this on from chat.",
+    "Seablite proposed weekdays at 8:00 AM New York.This version of the engine can't turn this on from chat.",
   );
   await expect(proposal.getByRole("button")).toHaveCount(0);
   expect(reads).toEqual([]);

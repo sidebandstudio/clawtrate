@@ -137,6 +137,8 @@
     - text: Telling it now…
     - 'group "Otto, working: Reading files."': Reading files · 1 action
     - status
+  - status: Editing a waiting message.
+  - button "Cancel"
   - status: These files may include one you removed. Check them before you send.
   - button "Keep these files"
   - list:

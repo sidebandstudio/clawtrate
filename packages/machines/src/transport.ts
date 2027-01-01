@@ -299,6 +299,9 @@ export interface SettingsFile {
 /** The most bytes of Tailscale's status the transport hands over: 1 MiB. Past it, `peersText` is null. */
 export const PEERS_LIMIT_BYTES = 1024 * 1024;
 
+/** A single public key, without its comment or the path of the identity. */
+export type PublicIdentity = { line: string; file?: string };
+
 /**
  * What the app's main process does for the package. Every method resolves; only an abort rejects.
  * **The transport keeps and logs nothing of a `run`'s output**: one of them carries a pairing code.
@@ -315,11 +318,17 @@ export interface Transport {
    */
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
-   * On a Mac and on Windows: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was
-   * refused. Its `stderr` names the person's key files and account: the package reads one yes or no
-   * from it.
+   * On a Mac and on Windows: `run` with `SSH_KEYS_OPTIONS`. Add asks on the original call.
+   * Never forward its diagnostic output to a window.
    */
   triedKeys?(name: string, command: string, options: RunOptions): Promise<Answer>;
+  /** Match the first offer against local public keys only. Settings come from resolve. */
+  publicIdentity?(
+    settings: string,
+    fingerprint: string,
+    call: CallOptions,
+    agent?: boolean,
+  ): Promise<PublicIdentity | null>;
   /**
    * `ssh -G -- <name>`: what the person's SSH settings resolve `name` to, one `key value` a line
    * (`hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile`, `globalknownhostsfile` and
@@ -459,7 +468,7 @@ export interface Reached {
  *   `NoHostAuthenticationForLocalhost yes`. No command.
  * - `sign-in-failed`: the box refused the sign-in. `passphrase`, on a Mac and on Windows: it takes a
  *   key of the person's that `ssh` couldn't open, as the key has a passphrase and no agent holds it.
- *   Without it, that isn't ruled out.
+ *   Add distinguishes a refusal listing only keys from one offering another method as well.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`
@@ -490,7 +499,18 @@ export type ReachFailure =
       readonly via?: string;
     }
   | { readonly state: "key-not-kept" }
-  | { readonly state: "sign-in-failed"; readonly why?: "passphrase" }
+  | { readonly state: "sign-in-failed"; readonly why?: "passphrase" | "other-methods" }
+  | {
+      readonly state: "sign-in-failed";
+      readonly why: "keys-only";
+      readonly identity: "none" | "unavailable";
+    }
+  | {
+      readonly state: "sign-in-failed";
+      readonly why: "keys-only";
+      readonly user: string;
+      readonly identity: PublicIdentity;
+    }
   | { readonly state: "unreachable" }
   | {
       readonly state: "ssh-failed";
@@ -789,14 +809,20 @@ export type PhoneCodeResult =
 
 /**
  * `update`, as the engine's own `update --json` answered: `updated`; `current`, nothing newer is out;
- * or `refused`, for one of its words, `missing` how many bytes more have to be free. `cut-off`: it
- * ended before it answered. `no-answer`: it began, and the connection ended first, so it may go on
- * there. `not-reached`: `ssh` never got in, and nothing was started.
+ * or `refused`, for one of its words, `missing` how many bytes more have to be free, and `room` how
+ * many have to be and are. `cut-off`: it ended before it answered. `no-answer`: it began, and the
+ * connection ended first, so it may go on there. `not-reached`: `ssh` never got in, and nothing was
+ * started.
  */
 export type UpdateResult =
   | { readonly state: "updated"; readonly from: string; readonly to: string }
   | { readonly state: "current"; readonly version: string }
-  | { readonly state: "refused"; readonly reason: string; readonly missing?: number }
+  | {
+      readonly state: "refused";
+      readonly reason: string;
+      readonly missing?: number;
+      readonly room?: { readonly needed: number; readonly free: number };
+    }
   | { readonly state: "cut-off" | "no-answer" | "not-reached" | "not-installed" | "bad-name" };
 
 /** Where a removal stopped: at `reach`, `ssh` never got in, and nothing was removed. */

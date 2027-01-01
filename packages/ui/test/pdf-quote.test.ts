@@ -89,7 +89,7 @@ describe("a passage from a PDF", () => {
         words: (rest: string) => createElement("div", { className: "bubble" }, rest),
       }),
     );
-    expect(html).toContain(`<p class="sent-quote-from">${GUIDE} · pages 3–4</p>`);
+    expect(html).toContain(`<p class="sent-quote-from"><bdi>${GUIDE} · pages 3–4</bdi></p>`);
     // A page's text is prose, not code: the interface font.
     expect(html).toContain('<p class="sent-quote-text">Leave light to spare.');
   });

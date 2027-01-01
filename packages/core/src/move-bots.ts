@@ -33,6 +33,8 @@ export type EngineMove = {
   reason?: string;
   /** The bot of several that can't go, which kept the others here: they go without it. */
   cantGo?: string;
+  /** Where the unfinished copy is, for someone who can manage this move. */
+  unfinished?: { engineId: string; botId: string; createdAt: number };
 };
 
 /** The most bots one move takes, and one allowing lets a computer bring. */

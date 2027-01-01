@@ -9,8 +9,12 @@ import {
   earlierFrom,
   fromSnapshot,
   newestRun,
+  olderAgain,
   withEarlier,
+  withPageBelow,
   type EarlierPage,
+  type PageBelow,
+  type TaskRecord,
 } from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
@@ -292,3 +296,46 @@ it("#6412: a chat sent anew keeps the order of the older runs the app has", () =
   const again = fromSnapshot({ t: "task.snapshot", taskId: e.taskId, ...now }, held);
   expect(idsOf(again)).toEqual([ahead.turnId, waits]);
 });
+
+it.each([1, 2, 3, 100])(
+  "#5979: a chat's runs stay in the order they went in as it is read downwards and read again, %s at a time",
+  (limit) => {
+    const e = chat();
+    e.answers(e.send("One").turnId);
+    const waits = e.send("Two").turnId;
+    const ahead = e.send("Three");
+    e.commit("queued.send-now", { messageId: ahead.messageId });
+    e.answers(ahead.turnId);
+    e.commit("turn.begin", { turnId: waits, canSteer: false });
+    e.commit("turn.end", { turnId: waits, ...LIMIT, resetsAt: 50_000 });
+    e.answers(e.send("Four").turnId);
+    const { messages, turns } = e.record.snapshot(e.taskId);
+    const kept = turns.map(({ id }) => id);
+    expect(kept.slice(1, 3)).toEqual([ahead.turnId, waits]);
+    const below = (ordinal: number, most = limit) => {
+      const read = { taskId: e.taskId, below: ordinal, limit: most };
+      return (e.record.readers()["task.history"]!(read) as { value: PageBelow }).value;
+    };
+    const first = messages[0]!.ordinal;
+    const [newest] = loaded(e, 2);
+
+    // The reader is at "One", with all between it and "Four" let go.
+    const top = below(first - 1, 2);
+    const gap = { after: top.through, before: newest!.messages[0]!.ordinal };
+    let held: TaskRecord = { ...withEarlier(newest!, top), gap };
+    expect(idsOf(held)).toEqual([kept[0], kept[3]]);
+    while (held.gap) {
+      held = withPageBelow(held, below(held.gap.after));
+      const here = idsOf(held);
+      expect(here).toEqual(kept.filter((id) => here.includes(id)));
+    }
+    expect(idsOf(held)).toEqual(kept);
+
+    // A snapshot can't say what became of the older part, so it is read again.
+    const through = gap.before - 1;
+    const pages: PageBelow[] = [];
+    for (let from = first - 1; from < through; from = pages.at(-1)!.through)
+      pages.push(below(from));
+    expect(idsOf(olderAgain(held, { from: first, through }, pages))).toEqual(kept);
+  },
+);

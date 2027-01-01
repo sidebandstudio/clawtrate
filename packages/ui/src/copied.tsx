@@ -39,7 +39,7 @@ export function useCopied(): {
 
 /**
  * What a Copy shows: its own face, as it is; while `copied`, a check in its place. The face keeps
- * its room, so the control never changes size.
+ * its room, so the control never changes size, and its words, so the control never loses its name.
  */
 export function CopyFace({ copied, children }: { copied: boolean; children: ReactNode }) {
   if (!copied) return <>{children}</>;

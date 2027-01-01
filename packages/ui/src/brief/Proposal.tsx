@@ -76,7 +76,15 @@ function ProposalHere({
   const shell = useContext(BriefShellContext);
 
   const { routines, revision } = state.routines;
-  const card = useProposal(env, bridge, revision, line, name, messageId);
+  const card = useProposal(
+    env,
+    bridge,
+    revision,
+    line,
+    name,
+    messageId,
+    "This version of the engine can't turn this on from chat.",
+  );
   if (!card) return null;
   if ("id" in card) {
     const { open } = card;

@@ -176,6 +176,7 @@ describe("#1743: Ask sends the first message once", () => {
         key: "agent:pip:main",
         text: setupMessage(JOB),
         stamp: STAMP,
+        setup: true,
         id: going.id,
       },
     ]);

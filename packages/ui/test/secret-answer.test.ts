@@ -880,22 +880,21 @@ const onlyKept = (message: string) =>
   expect([...storage.values()].join("\n")).toBe(entryValue(message, null));
 
 it("#4124: a message that comes back while a secret is typed stays whole", async () => {
-  for (const engine of [true, false])
-    for (const [secret, message] of ALIKE) {
-      const record = applyEvents(asked(true), [queued(message)]);
-      const on = await box(record, {}, "", engine);
-      await on.type(secret);
-      await on.takeBack(message);
-      const text = engine ? `${message}\n\n${secret}` : `${secret}\n${message}`;
-      expect([on.value(), on.says()]).toEqual([text, OPEN]);
-      onlyKept(message);
-      for (const keys of KEYS) await on.send(keys);
-      expect(on.sent()).toEqual([]);
-      await on.clear();
-      expect([on.value(), on.says()]).toEqual([message, null]);
-      onlyKept(message);
-      await on.end();
-    }
+  // On the engine the two are never in the box together (#6500).
+  for (const [secret, message] of ALIKE) {
+    const record = applyEvents(asked(true), [queued(message)]);
+    const on = await box(record, {}, "", false);
+    await on.type(secret);
+    await on.takeBack(message);
+    expect([on.value(), on.says()]).toEqual([`${secret}\n${message}`, OPEN]);
+    onlyKept(message);
+    for (const keys of KEYS) await on.send(keys);
+    expect(on.sent()).toEqual([]);
+    await on.clear();
+    expect([on.value(), on.says()]).toEqual([message, null]);
+    onlyKept(message);
+    await on.end();
+  }
 });
 
 it("#4124: a message refused with no room to wait stays whole beside a secret, and is back with Clear", async () => {

@@ -1667,10 +1667,10 @@ it("#4187: once the card for an account closed with the accounts, the run's time
 it("#4187: an agent's program can't say on a card of its own that the accounts are closed", async () => {
   const { f, linked } = await atWork();
   const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
-  await f.card(turnId);
+  const first = (await f.card(turnId)).id;
   const other = beside(f, turnId, { ...COMMAND, accountsClosed: true });
   expect(says(f, taskId, other)).toEqual(CLOSES);
-  await f.press(turnId, "decline").catch(() => f.answer(turnId, "card-run", "decline"));
+  expect(f.answer(turnId, first, "decline")).toBeNull();
   await f.over(turnId);
 });
 
@@ -2115,7 +2115,7 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "send_to_t3_thread",
     "start_t3_thread",
   ]);
-  const accounts = ["read_calendar", "read_gmail", "send_gmail"];
+  const accounts = ["connect_google", "read_calendar", "read_gmail", "send_gmail"];
   expect(ENGINE_INSIDE.filter((name) => !offered.includes(name))).toEqual(accounts);
 });
 

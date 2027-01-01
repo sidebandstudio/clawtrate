@@ -54,16 +54,20 @@ export interface EngineProcessOptions<Port> {
   channel(): { port1: EngineChannelPort; port2: Port };
   /** Each time the engine listens: once it has started, and again after each restart. */
   listening(engine: ListeningEngine): void;
-  /** Each time its process ends unasked: until it listens again, nothing reaches for it. */
-  down(): void;
+  /**
+   * Each time its process ends unasked: until it listens again, nothing reaches for it. `diskFull`:
+   * a full disk kept its restart closed, and it is started again by itself (`FULL_LOOK_MS`).
+   */
+  down(diskFull: boolean): void;
   /**
    * A restart found the port it keeps held by another program: true starts it again at once, false
    * leaves it down for the app to leave. Without it, it stays down.
    */
   portTaken?(port: number): boolean;
   /**
-   * A restart found the engine holding its record closed (`EngineHeld`): true starts it again at
-   * once, which tries again; false leaves it down for the app to leave. Without it, it stays down.
+   * A restart found the engine holding its record closed (`EngineHeld`), not for a full disk: true
+   * starts it again at once, which tries again; false leaves it down for the app to leave. Without
+   * it, it stays down.
    */
   held?(held: Omit<EngineHeld, "type" | "code">): boolean | Promise<boolean>;
   clock?: EngineClock;
@@ -77,6 +81,8 @@ export interface ListeningEngine {
   copiedFrom?: string;
   /** Made for this start alone, and dropped once its process ends. */
   ownerSecret: string;
+  /** The schema it keeps its record in, when it says it. */
+  schema?: number;
 }
 
 export interface EngineProcess {
@@ -108,6 +114,8 @@ export const STOP_WAIT_MS = 5_000;
 export const KILL_WAIT_MS = 2_000;
 /** How long the engine stays up before an exit counts as a fresh one, its wait from the start. */
 export const STEADY_MS = 60_000;
+/** How long an engine a full disk keeps closed waits before it is started again. */
+export const FULL_LOOK_MS = 5 * 60_000;
 
 const SYSTEM_CLOCK: EngineClock = {
   now: () => Date.now(),
@@ -171,6 +179,7 @@ const isHeld = (data: unknown): data is EngineHeld => {
     whole(failed.free) &&
     (failed.copyGone === undefined || failed.copyGone === true) &&
     (failed.record === undefined || failed.record === true) &&
+    (failed.diskFull === undefined || failed.diskFull === true) &&
     (failed.reason === undefined ||
       (typeof failed.reason === "string" && failed.reason.length <= 500))
   );
@@ -193,7 +202,10 @@ const isPortTaken = (data: unknown): data is EnginePortTaken => {
 const isReady = (data: unknown): data is EngineReady => {
   const ready = data as Partial<EngineReady> | null;
   return (
-    ready?.type === "ready" && Number.isInteger(ready.port) && typeof ready.engineId === "string"
+    ready?.type === "ready" &&
+    Number.isInteger(ready.port) &&
+    typeof ready.engineId === "string" &&
+    (ready.schema === undefined || Number.isInteger(ready.schema))
   );
 };
 
@@ -267,6 +279,13 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
 
   const wait = (ms: number) => new Promise<void>((resolve) => clock.after(ms, resolve));
 
+  const startAfter = (ms: number) => {
+    cancelRestart = clock.after(ms, () => {
+      cancelRestart = null;
+      start();
+    });
+  };
+
   const start = () => {
     // A secret of this start's own: one caught from an earlier start opens nothing here.
     const secret = randomBytes(32).toString("base64url");
@@ -289,13 +308,17 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       port1.close();
       if (stopping !== null) return;
       if (!listened) return first.reject(new Error("The engine stopped before it listened."));
-      options.down();
+      const full = heldWhy?.diskFull === true;
+      options.down(full);
       // A restart that found its port taken waits for no timer: the person is asked.
       if (taken !== undefined) {
         if (options.portTaken?.(taken) === true) start();
         return;
       }
-      // Nor one that found it held: it would only hold again, so the person is asked.
+      // One a full disk held is tried again by itself: nobody may be there to ask. Its starts leave
+      // nothing behind, and Try again (`startNow`) needn't wait.
+      if (full) return startAfter(FULL_LOOK_MS);
+      // Any other held one would only hold again, so the person is asked.
       if (heldWhy !== undefined) {
         const again = await options.held?.({ why: heldWhy.why, ...heldFields(heldWhy) });
         if (again && stopping === null && child === null) start();
@@ -308,10 +331,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       upAt = null;
       const delay = Math.min(RETRY_FIRST_MS * 2 ** attempt, RETRY_MAX_MS);
       attempt += 1;
-      cancelRestart = clock.after(delay, () => {
-        cancelRestart = null;
-        start();
-      });
+      startAfter(delay);
     });
     port1.on("message", ({ data }) => {
       // A sweep left a stored file it can't remove: said in the app's log in these words alone,
@@ -352,10 +372,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       listened = true;
       upAt = clock.now();
       port = data.port;
-      const { copiedFrom } = data;
+      const { copiedFrom, schema } = data;
       up = {
         ...{ port: data.port, engineId: data.engineId, ownerSecret: secret },
         ...(typeof copiedFrom === "string" && { copiedFrom }),
+        ...(schema !== undefined && { schema }),
       };
       first.resolve(up);
       options.listening(up);
@@ -473,6 +494,11 @@ export interface DesktopEngine {
   started: Promise<EngineHostRuntime>;
   /** As the process's (`EngineProcess.pauseRuns`). */
   pauseRuns(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): Promise<boolean | void>;
+  /**
+   * The schema the engine keeps its record in, as it last said: known while it is down too, since the
+   * one started again is the same. Undefined until one says it.
+   */
+  schema?(): number | undefined;
   /** Closes the client once there is one, then stops the engine's process, from its very start. */
   stop(): Promise<void>;
 }
@@ -495,6 +521,7 @@ export function startDesktopEngine<Port>(
   const { clock = SYSTEM_CLOCK, version, ...processOptions } = options;
   let runtime: EngineHostRuntime | undefined;
   let stopping: Promise<void> | null = null;
+  let schema: number | undefined;
   const reattach = (engine: ListeningEngine) =>
     void runtime?.reattach(engine).catch((error: unknown) => {
       console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
@@ -502,8 +529,11 @@ export function startDesktopEngine<Port>(
   const engine = startEngineProcess({
     ...processOptions,
     clock,
-    listening: reattach,
-    down: () => runtime?.detach(),
+    listening: (engine) => {
+      schema = engine.schema ?? schema;
+      reattach(engine);
+    },
+    down: (diskFull) => runtime?.detach(diskFull),
   });
   // A socket lost while the process runs: back to the engine listening now, if one still is
   // (when the process has ended meanwhile, the next start's `listening` brings the client back).
@@ -543,6 +573,7 @@ export function startDesktopEngine<Port>(
     pauseRuns: engine.pauseRuns,
     joinWork: engine.joinWork,
     localWork: engine.localWork,
+    schema: () => schema,
     stop: () =>
       (stopping ??= (async () => {
         await runtime?.stop();
@@ -672,13 +703,14 @@ export async function tryAgainWhenHeld(
 /**
  * Starts the engine with `start`, and says so when it can't. When another program holds its port,
  * "Try again" starts it again (each start with a secret of its own); the other button, or any
- * other failure after its message, resolves null for the app to leave. Nothing is said once the
- * app is `leaving`.
+ * other failure after its message, resolves null for the app to leave. Reopen schedules a fresh
+ * launch after that exit. Nothing is said once the app is `leaving`.
  */
 export async function startSayingWhy<T>(
   start: () => Promise<T>,
   dialog: StartFailureDialog,
   leaving: () => boolean,
+  reopen: () => void,
   openExternal?: (url: string) => Promise<void>,
 ): Promise<T | null> {
   for (;;) {
@@ -693,7 +725,22 @@ export async function startSayingWhy<T>(
         continue;
       }
       if (!(error instanceof EnginePortTakenError)) {
-        dialog.showErrorBox(START_FAILED, "Open Clawtrate again.");
+        const choice = dialog.showMessageBoxSync({
+          type: "error",
+          title: START_FAILED,
+          message: START_FAILED,
+          detail: "The engine couldn't start on this computer.",
+          buttons: ["Reopen Clawtrate", quitWord(process.platform)],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (choice === 0 && !leaving()) {
+          try {
+            reopen();
+          } catch {
+            dialog.showErrorBox(START_FAILED, "Clawtrate couldn't reopen.");
+          }
+        }
         return null;
       }
       if (!tryAgainOnTakenPort(dialog, error.port) || leaving()) return null;

@@ -51,6 +51,24 @@ const LOG = [
 const head = LOG[0]!;
 const body = LOG.slice(1);
 
+it("#9013: a column with decimal commas is charted by its amounts, its cells said as written", () => {
+  const rows = [
+    ["Mai", "1.234,5"],
+    ["Juni", "950"],
+    ["Juli", "2.000"],
+    ["August", "n/a"],
+  ];
+  const kinds = columnKinds(rows, 2);
+  expect(kinds).toEqual(["text", "number"]);
+  const choice = firstChoice(kinds)!;
+  const data = chartData(["Monat", "Umsatz"], rows, kinds, choice);
+  expect(data.rows.map((row) => row.values[0])).toEqual([1234.5, 950, 2000, null]);
+  expect(data.rows[0]!.cells).toEqual(["1.234,5"]);
+  // Filtered to a row that alone would read as two.
+  const one = chartData(["Monat", "Umsatz"], rows.slice(2, 3), kinds, choice, rows);
+  expect(one.rows[0]!.values).toEqual([2000]);
+});
+
 describe("#1370 F-640: what a table's columns hold, and the first choices", () => {
   it("F-640: numbers, dates, text and empty columns are told apart; a gap word or an empty cell is a gap", () => {
     expect(columnKinds(body, 5)).toEqual(["text", "text", "number", "number", "text"]);

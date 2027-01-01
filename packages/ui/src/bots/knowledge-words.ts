@@ -32,6 +32,9 @@ export const STEPS_NAME = "Name";
 export const STEPS_WHEN = "When to use it";
 export const STEPS_WHEN_PLACEHOLDER = "What these steps are for";
 export const KEEP_IN = "Keep it in";
+/** Under a text for About you that can't go there now; `owner`: the profile is this person's. */
+export const waitsForAboutYou = (bot: string, owner: boolean) =>
+  `${owner ? `${bot} doesn't use your profile now.` : "Only the owner can save to About you."} Your text stays here until you choose where to keep it.`;
 export const CLEAR_CHANGES = {
   title: "Clear this file?",
   text: "You’ll lose your changes to this file.",

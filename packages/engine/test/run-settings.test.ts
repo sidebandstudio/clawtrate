@@ -128,7 +128,52 @@ function own(
   };
 }
 
+/** What a bot is told where its model's list doesn't say it has fast mode, and the models that have it. */
+const NO_FAST = "Clawtrate can't turn on fast mode for the model you run on. Nothing was changed.";
+const HAS_FAST = " It can for opus: set_bot_model moves you to one, if the person wants.";
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
+
+describe("the effort saved in a bot's settings", () => {
+  const refused = "The bot's model doesn't offer that effort.";
+
+  it("#7346: creating a bot or changing its model checks only an effort named in the command", () => {
+    const s = own();
+    const make = { name: "Wren", agent: "claude", job: "Keeps notes." };
+    expect(s.commit("bot.create", { ...make, effort: "max" }).receipt.error).toBe(refused);
+    expect(s.commit("bot.create", make).receipt.error).toBeNull();
+    const update = (change: object) =>
+      s.commit("bot.update", { botId: "pip", ...change }).receipt.error;
+    expect(update({ effort: "max" })).toBe(refused);
+    expect(update({ model: "sonnet", effort: "max" })).toBeNull();
+    expect(update({ model: "opus", effort: "max" })).toBe(refused);
+    expect(update({ model: "opus" })).toBeNull();
+    expect(s.pip()).toMatchObject({ model: "opus", effort: "max" });
+    expect(update({ model: "haiku", effort: "low" })).toBe(refused);
+    expect(update({ model: "haiku", effort: null })).toBeNull();
+    expect(update({ model: "typed", effort: "high" })).toBeNull();
+  });
+
+  it("#7346: an old effort allows unrelated edits and can be replaced by the level shown", () => {
+    const s = own({ effort: "max" });
+    const update = (change: object) =>
+      s.commit("bot.update", { botId: "pip", ...change }).receipt.error;
+    expect(update({ fast: true })).toBeNull();
+    expect(update({ effort: "medium", effortWas: "max" })).toBeNull();
+    expect(s.pip()).toMatchObject({ fast: true, effort: "medium" });
+    expect(update({ effort: "low", effortWas: "max" })).not.toBeNull();
+    expect(s.pip().effort).toBe("medium");
+  });
+
+  it("#7346: only the computer where the bot runs can rule out a new effort", () => {
+    const s = own({}, true);
+    const choose = (effort: string) =>
+      s.commit("bot.update", { botId: "pip", effort }).receipt.error;
+    expect(choose("max")).toBeNull();
+    s.record.modelsThere = () => [model("opus", { efforts: ["low", "max"] })];
+    expect(choose("high")).toBe(refused);
+    expect(choose("low")).toBeNull();
+  });
+});
 
 describe("a bot's own effort", () => {
   it("#3873: set_effort raises and lowers the bot's own effort with the write the effort menu makes, says it in a line, and reads it back", async () => {
@@ -326,12 +371,8 @@ describe("a bot's own fast mode", () => {
     ]);
   });
 
-  it("#3873: set_fast_mode never turns fast mode on, and says when it is off already", async () => {
-    const onlyPerson = {
-      refused: "Only the person can turn fast mode on. Nothing was changed.",
-    };
+  it("#3873: set_fast_mode says when fast mode is as asked already, and #9107 what has it when the model doesn't", async () => {
     const off = own();
-    expect(await off.run(setFastMode, { on: true })).toEqual(onlyPerson);
     expect(await off.run(setFastMode, { on: false })).toBe(
       "Fast mode is already off. Nothing was changed.",
     );
@@ -341,7 +382,7 @@ describe("a bot's own fast mode", () => {
     );
     // On a model with none, it doesn't run fast, whatever the bot's setting says.
     const slow = own({ model: "sonnet", fast: true });
-    expect(await slow.run(setFastMode, { on: true })).toEqual(onlyPerson);
+    expect(await slow.run(setFastMode, { on: true })).toEqual({ refused: `${NO_FAST}${HAS_FAST}` });
     for (const t of [off, on, slow]) {
       expect(t.committed).toEqual([]);
       expect(t.lines()).toEqual([]);
@@ -501,9 +542,6 @@ describe("Undo of a bot's own effort and fast mode", () => {
   it("#4240: on another computer, set_fast_mode says fast mode is on only when its model there runs fast, or that computer hasn't said", async () => {
     const runs = (fast: boolean) => [model("opus", { isDefault: true, fast })];
     const on = "Fast mode is already on. Nothing was changed.";
-    const refused = {
-      refused: "Only the person can turn fast mode on. Nothing was changed.",
-    };
     // This computer's list says the opposite of each: opus runs fast here, and sonnet doesn't.
     const can = away([model("sonnet", { isDefault: true, fast: true })], {
       model: "sonnet",
@@ -511,10 +549,12 @@ describe("Undo of a bot's own effort and fast mode", () => {
     });
     expect(await can.run(setFastMode, { on: true })).toBe(on);
     const cannot = away(runs(false), { fast: true });
-    expect(await cannot.run(setFastMode, { on: true })).toEqual(refused);
+    expect(await cannot.run(setFastMode, { on: true })).toEqual({ refused: NO_FAST });
     // Nor when the list there doesn't have the bot's model.
     const unlisted = away(runs(true), { model: "sonnet", fast: true });
-    expect(await unlisted.run(setFastMode, { on: true })).toEqual(refused);
+    expect(await unlisted.run(setFastMode, { on: true })).toEqual({
+      refused: `${NO_FAST}${HAS_FAST}`,
+    });
     const unsaid = away(undefined, { model: "sonnet", fast: true });
     expect(await unsaid.run(setFastMode, { on: true })).toBe(on);
     for (const s of [can, cannot, unlisted, unsaid]) expect(s.lines()).toEqual([]);

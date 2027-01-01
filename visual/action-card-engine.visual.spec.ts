@@ -161,9 +161,7 @@ async function turnIs(page: Page, held: TaskRecord) {
   );
 }
 
-const REFUSED =
-  "Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, " +
-  "above its tasks, or Otto's row on Home on the iPhone, then ask there.";
+const REFUSED = "Otto makes new bots only from its main chat.";
 
 /** A command Otto asks to run, exactly as it would run it. */
 const EXACT = {

@@ -600,8 +600,12 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
-  /** Read the page before what an open task shows: its reader reached the top (#1670). */
-  | { type: "loadEarlier"; key: string }
+  /**
+   * Read the page before what an open task shows: its reader reached the top (#1670). With `way`,
+   * also once no more fits, and what is farthest from there is let go (`Transcript.gapBefore`):
+   * `up`, above all that is shown; `down`, below the older part; `newest`, above the newest one.
+   */
+  | { type: "loadEarlier"; key: string; way?: "up" | "down" | "newest" }
   /**
    * Where the reader is in an open task, on another machine's engine: the message at the reading
    * line and how far its top is from it, or null at the end. The desktop app keeps it with the
@@ -940,6 +944,23 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  | {
+      type: "importMemoryNotes";
+      botId: string;
+      notes: { name: string; text: string }[];
+      stamp: GatewayStamp;
+    }
+  | { type: "undoMemoryImport"; botId: string; undo: string; stamp: GatewayStamp }
+  | {
+      type: "shareMemoryItem";
+      botId: string;
+      id: string;
+      revision: string;
+      entryId: string;
+      teamId: string;
+      stamp: GatewayStamp;
+    }
+  | { type: "unshareMemoryItem"; entryId: string; teamId: string; stamp: GatewayStamp }
   /** On the engine: what the bot gets when its next turn starts in its main task. */
   | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
@@ -1586,6 +1607,8 @@ export type BridgeCommand =
        * it once. How this press ends says nothing of the one before.
        */
       again?: true;
+      /** It asks the bot to set itself up, and is no first request: its run is told apart by it. */
+      setup?: true;
       retryOn?: RetryTarget;
       pastWeekLimit?: true;
     }
@@ -2688,6 +2711,10 @@ export type BridgeResultByType = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  importMemoryNotes: { undo: string; count: number };
+  undoMemoryImport: { removed: number };
+  shareMemoryItem: void;
+  unshareMemoryItem: void;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
   readMemoryItemSource: MemoryItemSource;
@@ -3079,9 +3106,14 @@ export type ClawtrateBridge = {
   invoke<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /**
    * Hand a file to the host for a later `sendMessage`. Checked against the
-   * gateway's per-image and per-file ceilings before it is kept.
+   * gateway's per-image and per-file ceilings before it is kept. A host that has a new connection
+   * before the window does may take it only when asked again: `wanted` is read right before that,
+   * and a file taken off its draft meanwhile isn't handed over.
    */
-  attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
+  attach(
+    file: { name: string; type: string; data: ArrayBuffer },
+    wanted?: () => boolean,
+  ): Promise<AttachmentInfo>;
   /**
    * Save bytes the viewer holds to a file the person chooses (the desktop app's
    * save dialog). Absent where the host has none: a browser downloads instead.
@@ -3161,6 +3193,8 @@ export type ClawtrateBridge = {
    * receives none: the web preview. The fixture mode's come from its `openLink`.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
+  /** The person chose Connect a device in this computer's native menu. */
+  onConnectDevice?(listener: () => void): () => void;
   /**
    * The host's system notifications (docs/design/notifications.md): each bot's switch, the
    * system's answer, and the task a chosen notification opens. Absent where the host shows none:
@@ -6053,6 +6087,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
         ...(command.kept === true && { kept: true as const }),
         ...(command.again === true && { again: true as const }),
+        ...(command.setup === true && { setup: true as const }),
         ...retryOnOf(command.retryOn),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
@@ -6908,7 +6943,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
     case "loadEarlier":
-      return { type: "loadEarlier", key: sessionKey(command.key) };
+      if (
+        command.way !== undefined &&
+        command.way !== "up" &&
+        command.way !== "down" &&
+        command.way !== "newest"
+      )
+        throw new Error("invalid way");
+      return {
+        type: "loadEarlier",
+        key: sessionKey(command.key),
+        ...(command.way && { way: command.way }),
+      };
     case "keepPlace": {
       const { item, offset } = command;
       if (typeof offset !== "number" || !Number.isFinite(offset) || Math.abs(offset) > 1e6)
@@ -6999,6 +7045,33 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ? { type: command.type, ...change }
         : { type: command.type, botId: botId(command.botId), ...change };
     }
+    case "importMemoryNotes": {
+      const value = command.notes;
+      if (!Array.isArray(value) || !value.length || value.length > 200)
+        throw new Error("Choose up to 200 notes.");
+      const notes = value.map((entry: unknown) => {
+        const note = record(entry, "note");
+        return {
+          name: shortText(note.name, 255, "file name"),
+          text: shortText(note.text, 2000, "note"),
+        };
+      });
+      if (utf8Length(JSON.stringify(notes)) > 48 * 1024)
+        throw new Error("Choose fewer notes. The selection is over 48 KB.");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        notes,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "undoMemoryImport":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        undo: id(command.undo, "import"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "putMemoryItemBack": {
       const { text } = command;
       if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
@@ -7010,6 +7083,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text,
         stamp: gatewayStampOf(command.stamp),
       };
+    }
+    case "shareMemoryItem":
+    case "unshareMemoryItem": {
+      const target = {
+        teamId: id(command.teamId, "team"),
+        entryId: id(command.entryId, "memory entry"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+      return command.type === "unshareMemoryItem"
+        ? { type: command.type, ...target }
+        : {
+            type: command.type,
+            ...target,
+            botId: botId(command.botId),
+            id: id(command.id, "memory id"),
+            revision: id(command.revision, "memory revision"),
+          };
     }
     case "removeMemoryItem":
     case "readMemoryItemSource":

@@ -315,6 +315,7 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   // With Send on Ask, saving a draft still sends nothing.
   expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
   expect(Object.keys(s.tools).sort()).toEqual([
+    "connect_google",
     "read_calendar",
     "read_gmail",
     "save_gmail_draft",
@@ -1494,7 +1495,9 @@ it("#3634: Google's refusal fails the attempt with plain words and none of its r
 
 it("#3634: the tools are offered only while sign-in is configured, for its groups", async () => {
   const s = await setup(["calendar"]);
-  expect(Object.keys(s.tools)).toEqual(["read_calendar"]);
+  expect(Object.keys(s.tools)).toEqual(["read_calendar", "connect_google"]);
+  // #9106: what it offers to connect is only what sign-in is set up for.
+  expect(s.tools.connect_google!.description).not.toContain("Gmail");
   // Each tool ends with its data warning: the readers on their results, the draft on its input.
   const mail = await setup(["mail"]);
   expect(mail.tools.read_gmail!.description).toMatch(

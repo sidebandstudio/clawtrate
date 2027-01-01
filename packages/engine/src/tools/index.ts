@@ -1,3 +1,4 @@
+import { MAIN_CHAT_MARKDOWN } from "../wire/frames.ts";
 import { APPS_OFF } from "../apps/on.ts";
 import { COMPUTER_RULES } from "./computer.ts";
 import { PAGE_WITHOUT_BROWSER } from "./page-preview.ts";
@@ -119,7 +120,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
-  "set_fast_mode turns your own fast mode off, never on; set_run_limit lowers your own daily run " +
+  "set_fast_mode makes you quicker, and turns fast mode on or off when they name it; set_run_limit lowers your own daily run " +
   "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
   "weekly limit in tokens; " +
   (elsewhere
@@ -158,8 +159,8 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
     : "make_bot makes a new bot, only when the person asks " +
       "you for one in your main conversation and has given or agreed its job. Asked for a new bot " +
       "anywhere else, do not call it: tell the person in a sentence or two that you can make one " +
-      "only from your main chat, which they open by choosing your name in the sidebar, above your " +
-      "tasks, or your row on Home on the iPhone, and to ask you there. " +
+      "only from your main chat. " +
+      `End that reply with this exact Markdown link: ${MAIN_CHAT_MARKDOWN}\n` +
       "When the person asks for a bot team, several of their bots working together, or for a change " +
       "to one, call list_bot_teams, then propose_bot_team: it shows them a card to review and save, " +
       "and changes nothing itself. ") +

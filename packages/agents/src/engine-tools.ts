@@ -137,6 +137,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "propose_brief",
   // Lists the person's bots and bot teams; it changes nothing.
   "list_bot_teams",
+  // Shows the person the card whose button opens the bot's Google access; only they connect and choose.
+  "connect_google",
   // Shows the person a card proposing a bot team; only their own save makes or changes one.
   "propose_bot_team",
   // Save to, remove from and correct in place the bot's own memory, its task's notes or the
@@ -192,8 +194,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // back on, and changing when it runs or what it is sent, ask as making one does.
   "pause_routine",
   "remove_routine",
-  // Turns the bot's own fast mode off, with a line in the task the person can undo: it only uses
-  // less of the person's plan. It never turns it on, and changing its effort asks.
+  // Makes the bot quicker, or turns its own fast mode on or off, with a line in the task the person
+  // can undo. Only the person's own message does, and what costs them money asks on a card of its own.
   "set_fast_mode",
   // Lowers the bot's own daily run limit when the person asks it to, with a line in the task the
   // person can undo. It never raises it or turns it off.
