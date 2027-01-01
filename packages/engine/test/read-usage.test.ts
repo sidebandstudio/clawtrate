@@ -1,11 +1,16 @@
 // A bot tells what the plans have left and what the bots used this week (#9110), from the record.
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { startEngine } from "../src/index.ts";
 import { readUsage } from "../src/tools/read-usage.ts";
 import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { weekOf } from "../src/turns/week-limit.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
+import { owner as connected, SECRET, until, type Frame } from "./socket.ts";
 
 const NOW = Date.parse("2026-12-30T12:00:00Z");
 
@@ -123,4 +128,54 @@ it("#9419: a limit for one week only is told that week, and not once it is over"
   const { text } = e.ask(undefined, next) as { text: string };
   expect(text).toContain("1,200,000 tokens");
   expect(text).not.toContain("weekly limit of");
+});
+
+it("#9468: a bot says which bots' tokens are not known or only partly, and leaves none of them out", async () => {
+  const say: ScriptStep = { type: "say", pieces: ["Done."] };
+  const count = { tokens: { read: 1200, reread: 0, written: 34 } };
+  const used: ScriptStep = { type: "usage", of: "turn", count };
+  const asks: ScriptStep = { type: "tool", id: "use", tool: "read_usage", tell: true };
+  const engine = await startEngine({
+    home: join(tempDir("read-usage-"), "home"),
+    ownerSecret: SECRET,
+    agents: new Map([
+      ["claude", new ScriptedAgent({ turns: [[say], [used, say], [asks]] })],
+      ["codex", new ScriptedAgent({ turns: [[say], [say]] })],
+    ]),
+    env: {},
+  });
+  onTestFinished(() => engine.close());
+  const peer = await connected(engine.port);
+  let ids = 0;
+  const command = async (kind: string, payload: Frame) => {
+    const id = `c-${++ids}`;
+    peer.send({ t: "command", id, kind, payload });
+    const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
+    expect(result, kind).toMatchObject({ ok: true });
+    return (result.made as string[])[0]!;
+  };
+  const chat = async (name: string, agent: string) => {
+    const botId = await command("bot.create", { name, job: "", agent, permissions: "full" });
+    return vi.waitFor(() => command("task.create", { botId }));
+  };
+  const reply = async (taskId: string, turns: number) => {
+    await command("message.send", { taskId, text: "How much have I used?" });
+    return vi.waitFor(async () => {
+      peer.send({ t: "follow", stream: "task", taskId });
+      const shown = await until(peer, (frame) => frame.t === "task.snapshot");
+      peer.send({ t: "unfollow", stream: "task", taskId });
+      const ended = (shown.turns as Frame[]).filter(({ status }) => status === "finished");
+      expect(ended).toHaveLength(turns);
+      return String((shown.messages as Frame[]).at(-1)!.text);
+    });
+  };
+  const ada = await chat("Ada", "claude");
+  const bo = await chat("Bo", "codex");
+  await reply(bo, 1);
+  await reply(bo, 2);
+  await reply(ada, 1);
+  await reply(ada, 2);
+  const said = await reply(ada, 3);
+  expect(said).toContain("- Ada: at least 1,234 tokens (1 run didn't say how many)");
+  expect(said).toContain("- Bo: not known, as 2 runs didn't say how many tokens.");
 });

@@ -103,10 +103,14 @@ export interface WeekUse {
   runs: number;
   counted: number;
   partly: number;
+  /** Runs that gave no tokens: they said nothing, or only a cost. */
+  untold: number;
 }
 
 const WEEK_USE = `SELECT COUNT(*) AS runs, COALESCE(SUM(reported), 0) AS counted,
-    COALESCE(SUM(part), 0) AS partly, COALESCE(SUM(COALESCE(tokens_read, 0)
+    COALESCE(SUM(part), 0) AS partly,
+    COALESCE(SUM(COALESCE(tokens_read, tokens_reread, tokens_written) IS NULL), 0) AS untold,
+    COALESCE(SUM(COALESCE(tokens_read, 0)
       + COALESCE(tokens_reread, 0) + COALESCE(tokens_written, 0)), 0) AS tokens
   FROM run_use WHERE bot_id = :bot AND ended_at >= :from AND ended_at < :to`;
 
@@ -122,6 +126,7 @@ const weekUse = (db: DatabaseSync, botId: string, { from, to }: { from: number; 
     runs: Number(row.runs),
     counted: Number(row.counted),
     partly: Number(row.partly),
+    untold: Number(row.untold),
   };
 };
 

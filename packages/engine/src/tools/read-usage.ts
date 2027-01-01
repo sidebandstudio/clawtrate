@@ -72,20 +72,26 @@ export const readUsage = defineTool({
           .filter(({ status }) => status !== "removed")
           .map((bot) => ({
             name: bot.name,
-            tokens: state.weekUse(bot.id, week).tokens,
+            ...state.weekUse(bot.id, week),
             limit: holding(bot, at)?.tokens,
           })),
       )
-      .filter(({ tokens }) => tokens > 0)
+      .filter(({ tokens, untold }) => tokens > 0 || untold > 0)
       .sort((a, b) => b.tokens - a.tokens);
-    const lines = bots
-      .slice(0, BOTS_SHOWN)
-      .map(
-        ({ name, tokens, limit }) =>
-          `- ${name}: ${tokensText(tokens)} tokens` +
-          (limit === undefined ? "" : ` of its weekly limit of ${tokensText(limit)}`),
+    const lines = bots.slice(0, BOTS_SHOWN).map(({ name, tokens, untold, partly, limit }) => {
+      const runs = `${untold} ${untold === 1 ? "run" : "runs"}`;
+      if (tokens === 0) return `- ${name}: not known, as ${runs} didn't say how many tokens.`;
+      return (
+        `- ${name}: ${untold + partly > 0 ? "at least " : ""}${tokensText(tokens)} tokens` +
+        (limit === undefined ? "" : ` of its weekly limit of ${tokensText(limit)}`) +
+        (untold === 0 ? "" : ` (${runs} didn't say how many)`)
       );
-    if (bots.length > BOTS_SHOWN) lines.push(`- ${bots.length - BOTS_SHOWN} more bots used less.`);
+    });
+    const more = bots.slice(BOTS_SHOWN);
+    if (more.length > 0) {
+      const unsure = more.some(({ untold }) => untold > 0) ? " or didn't say how much" : "";
+      lines.push(`- ${more.length} more bots used less${unsure}.`);
+    }
     return {
       text: [
         "The person's plans:",
