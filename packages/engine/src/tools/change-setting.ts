@@ -49,11 +49,19 @@ const READS_OTHERWISE = "The change was accepted, but the setting reads differen
  * Whether the change asks first: the bot asks before changes, or did when this run began, or the
  * run wasn't begun by a person's own message whose words may all change settings. A setting whose
  * own command needs another right than that always asks. So do one that can't be undone
- * (`SettingEntry.final`) and more access (`SettingEntry.access`); less access asks only for the sake
+ * (`SettingEntry.final`), more access (`SettingEntry.access`) and what costs the person money on top
+ * of their plan (`SettingEntry.billed`); less access asks only for the sake
  * of the run's words, whatever right its command needs.
  */
-function cardFirst(context: ToolContext, entry: SettingEntry, from: unknown, to: unknown) {
+function cardFirst(
+  context: ToolContext,
+  entry: SettingEntry,
+  of: string,
+  from: unknown,
+  to: unknown,
+) {
   const access = entry.access?.(from, to);
+  if (context.record.view((state) => entry.billed?.(state, of, to))) return true;
   if (entry.final || access === "more") return true;
   // Refused already where it would ask.
   if (entry.personsOnly) return false;
@@ -164,6 +172,7 @@ export async function ask(
 /**
  * Changes the setting `setting` of `of` to `to` for the bot, at once or after its card, and
  * answers what the setting reads afterwards. `already` is what to say when it is `to` already.
+ * `offered`: the person didn't ask for it by name, so it goes only by their press on its card.
  */
 export async function changeSetting(
   context: ToolContext,
@@ -171,6 +180,7 @@ export async function changeSetting(
   of: string,
   to: unknown,
   already: string,
+  offered = false,
 ): Promise<string> {
   heldToOwner(context, setting);
   const before = now(context, setting, of, to);
@@ -181,7 +191,7 @@ export async function changeSetting(
   const payload = { botId, taskId, turnId, setting, of, to };
   const refused = context.refusal("setting.change.bot", payload);
   if (refused !== undefined) return refuse(refused);
-  if (cardFirst(context, before.entry, before.from, to)) {
+  if (offered || cardFirst(context, before.entry, of, before.from, to)) {
     await ask(context, settingKey(setting, of), before.words);
     // Allow does what the card showed: a change made meanwhile, or other names, isn't covered.
     const after = now(context, setting, of, to);
