@@ -4,6 +4,7 @@
 import {
   BOT_PROPOSAL_ANSWERED,
   CHANGED_WHILE_CHOOSING,
+  CONNECTION_CHANGED,
   HostReplyLost,
   initialAccountsState,
   MADE_THEN_REMOVED,
@@ -350,6 +351,10 @@ describe("New bot's first request", () => {
       ),
     );
     expect(unsent).toEqual({ ...first, unconfirmed: true });
+    expect(keptAttempt(ON)).toEqual(unsent);
+    // Nor does one the app held back as the connection changed (#7253): the first may have made it.
+    expect(createOutcome(new Error(CONNECTION_CHANGED))).toBe("not-sent");
+    expect(attemptAfter(lost!, new Error(CONNECTION_CHANGED))).toEqual(unsent);
     expect(keptAttempt(ON)).toEqual(unsent);
     // The engine answered: refused, the next press is a new Create.
     expect(attemptAfter(unsent!, new Error("A bot is already called Ada."))).toBeNull();

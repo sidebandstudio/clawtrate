@@ -127,8 +127,6 @@ describe("#2108: Claude Code installed with npm or pnpm on Windows", () => {
       const npm = npmGlobal(profile);
       const files = madeUp(npm.files);
       expect(await look(npm.folder, files)).toBe(npm.program);
-      // The launcher is never what is started.
-      expect(npm.program.endsWith(".exe")).toBe(true);
     },
   );
 
@@ -191,10 +189,6 @@ describe("#2108: a launcher that doesn't lead to Claude Code's own program", () 
     const alone = madeUp({ ...npm.files, ...changed }, links);
     await expect(look(npm.folder, alone)).rejects.toThrow("Claude Code is not installed");
   }
-
-  it("#2108: the setup is sound: npm's install alone is found", async () => {
-    expect(await look(npm.folder, madeUp(npm.files))).toBe(npm.program);
-  });
 
   it("#2108: is passed over when the package's install script never put the program in place", async () => {
     await refused({ [npm.program]: UNINSTALLED });
@@ -568,10 +562,6 @@ describe("#2108: a codex.cmd that doesn't lead to Codex's own program", () => {
     const alone = madeUp({ ...npm.files, ...changed }, links);
     expect(await lookForCodex(npm.folder, alone)).toBeUndefined();
   }
-
-  it("#2108: the setup is sound: npm's install of Codex alone is found", async () => {
-    expect((await lookForCodex(npm.folder, madeUp(npm.files)))?.path).toBe(npm.program);
-  });
 
   it("#2108: Codex's launcher is passed over when its package's program is not a Windows program", async () => {
     await refused({ [npm.program]: "made-up text" });

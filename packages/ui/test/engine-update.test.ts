@@ -494,6 +494,22 @@ describe("F-790: the engine's update card", () => {
       });
   });
 
+  it("#8386: a computer with too little room says what the update needs and what there is", () => {
+    const failed = { phase: "failed", reason: "failed", asked: true, detail: "no-room" } as const;
+    for (const [needed, free, says] of [
+      [3_000_000_000, 1_800_000_000, "This update needs 3 GB free on Devbox. Only 1.8 GB is free."],
+      // Rounded apart, so the two never read as enough.
+      [1_000_000_000, 999_999_999, "This update needs 1 GB free on Devbox. Only 999 MB is free."],
+      [70_000_001, 0, "This update needs 71 MB free on Devbox. Only 0 MB is free."],
+    ] as const)
+      expect(
+        engineCard(behind, at({ ...failed, missing: needed - free, room: { needed, free } })),
+      ).toMatchObject({
+        line: `${says} Make some room, then try again.`,
+        still: "Devbox still runs the version it had.",
+      });
+  });
+
   it("#5505: a separate engine on the app's version offers its newer release and waits for busy bots", () => {
     const connection = { serverVersion: "0.1.0", canManage: true };
     const offer = { phase: "available", current: "0.1.0", newest: "0.2.0" } as const;

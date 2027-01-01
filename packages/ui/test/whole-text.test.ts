@@ -410,7 +410,7 @@ describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
       expect(html).not.toContain("<a ");
       expect(html).not.toContain("<strong>");
       expect(html).toContain(
-        '<p class="sent-quote-from">[notes](https://example.com/notes).md · line 2</p>',
+        '<p class="sent-quote-from"><bdi>[notes](https://example.com/notes).md · line 2</bdi></p>',
       );
       expect(html).toContain("See [the map](https://example.com/map) and **this**");
       // The words are still the person's Markdown, in their bubble, drawn in part or whole.

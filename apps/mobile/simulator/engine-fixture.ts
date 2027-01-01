@@ -21,7 +21,12 @@ import {
   type ScriptStep,
   type ToolServer,
 } from "../../../packages/agents/src/index.ts";
-import { isTerminal, type BridgeSession, type ClawtrateState } from "@clawtrate/core";
+import {
+  isTerminal,
+  type BridgeSession,
+  type ClawtrateState,
+  type MemoryItems,
+} from "@clawtrate/core";
 import {
   createEngineClient,
   createEngineSession,
@@ -2060,6 +2065,15 @@ export function engineFile(
       hash = file.hash;
     }
     return client.call("bot.file.write", { botId, name, text, hash });
+  });
+}
+
+// Removing Fern leaves her shared profile item behind if the check ends before Forget.
+export function engineForgetInternship(url: string, credential: string) {
+  return asOwner(url, credential, async (client) => {
+    const { items } = (await client.read("profile.memory", {})) as MemoryItems;
+    const saved = items.find((item) => item.text === ENGINE_REMEMBERED);
+    if (saved) await client.call("profile.memory.item", { id: saved.id, text: null });
   });
 }
 

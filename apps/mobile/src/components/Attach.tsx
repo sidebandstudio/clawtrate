@@ -58,7 +58,7 @@ import {
 } from "../presentation/attachments.ts";
 import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { CloseIcon, FileIcon } from "./icons.tsx";
@@ -192,6 +192,7 @@ export function AttachButton({ menu }: { menu: MenuActions }) {
 
 function Chip({ row, onRemove }: { row: ChipRow; onRemove: () => void }) {
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
   return (
     <View
       testID={row.refused ? "attached-refused" : "attached-file"}
@@ -222,7 +223,11 @@ function Chip({ row, onRemove }: { row: ChipRow; onRemove: () => void }) {
           <FileIcon color={c["text-muted"]} />
         )}
         <View style={{ flexShrink: 1, paddingVertical: 6 }}>
-          <Txt size={S["text-sm"]} weight="medium" numberOfLines={1}>
+          <Txt
+            size={S["text-sm"]}
+            weight="medium"
+            numberOfLines={stacked(fontScale) ? undefined : 1}
+          >
             {row.name}
           </Txt>
           <Txt size={S["text-sm"]} color={row.refused ? "danger" : "text-muted"}>

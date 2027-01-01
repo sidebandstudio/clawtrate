@@ -10,7 +10,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { plan } from "../.github/scripts/ci-plan.ts";
 import { DUO_JOBS, ENGINE_JOBS, PR_CHECKS } from "../apps/mobile/simulator/jobs.ts";
-import { reached, ROOT, tracked } from "./ci-gate.ts";
+import { reached, requiredFiles, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
   load(text: string): unknown;
@@ -239,8 +239,7 @@ describe("the iOS workflow's gate", () => {
   });
 
   it("lists no path that matches nothing", () => {
-    for (const path of included)
-      expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+    requiredFiles(included.map((path) => `:(glob)${path}`));
   });
 });
 

@@ -241,11 +241,13 @@ export type BotDeleteOutcome =
 
 /**
  * How Undo of a delete went. `refused`: the bot stays deleted as it was, or, when the answer was
- * lost, nothing says yet. `again`: it was never sent or never answered, so it may be tried again.
+ * lost, nothing says yet. `again`: it may be tried again. `answered`: it may, although the engine
+ * itself said that the bot isn't back; without it, it was never sent or never answered.
  */
 export type BotRestoreOutcome =
   /** `name`: what it is called now, where another bot took its name meanwhile. */
-  { kind: "restored"; name?: string } | { kind: "refused"; message: string; again: boolean };
+  | { kind: "restored"; name?: string }
+  | { kind: "refused"; message: string; again: boolean; answered?: true };
 
 /** Whether an answer leaves something to clean up: a path not moved or task records not cleared. */
 export const partialCleanup = (outcome: BotDeleteOutcome): boolean =>
