@@ -13,6 +13,7 @@ import {
 } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { senderOf } from "../turns/sender.ts";
+import { settingKey, settingWritten } from "../setting-written.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAX_TASKS_AT_ONCE } from "./at-rest.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
@@ -196,7 +197,16 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       });
       if (held !== undefined) return { refused: held };
     }
-    return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
+    return {
+      events: [
+        { kind: "task.model.set", taskId: task.id, payload: change },
+        // A newer choice of fast mode alone leaves the line of its model its Undo.
+        ...("model" in change || "effort" in change
+          ? settingWritten(state, settingKey("chat-model", task.id), command.id)
+          : []),
+      ],
+      effects: [],
+    };
   },
 
   "task.suggestions.dismiss"(state, command) {

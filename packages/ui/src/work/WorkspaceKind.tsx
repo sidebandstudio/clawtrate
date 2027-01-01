@@ -12,12 +12,11 @@ import { kindOf, type ArtifactBody } from "./artifact.ts";
 import {
   ArtifactBodyView,
   contentPhase,
-  hasViews,
   readOffice,
   type ArtifactPhase,
 } from "./ArtifactReader.tsx";
 import type { Shown, Unshown } from "./content.ts";
-import { findScope, workspaceScope, type FindScope } from "./reader-find.ts";
+import { findScope, hasViews, workspaceScope, type FindScope } from "./reader-find.ts";
 
 type Content = Extract<ArtifactPhase, { status: "content" }>;
 
