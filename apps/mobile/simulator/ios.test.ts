@@ -14852,7 +14852,7 @@ describe("the iOS app", () => {
           );
           await steps(name + "-switch", [
             waitFor({ ...usesProfile, checked: on, enabled: true }, 30_000),
-            see({ id: usesProfile.id + "-line", text: lit(usesProfileLine("Moss")) }),
+            see({ id: usesProfile.id + "-line", text: lit(usesProfileLine("Moss", on)) }),
           ]);
         } catch (error) {
           await recordSwitch(name);

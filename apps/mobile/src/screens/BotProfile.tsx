@@ -1184,7 +1184,7 @@ export function BotProfile({
                           key={bot.id}
                           id="bot-uses-profile"
                           label={USES_PROFILE}
-                          line={usesProfileLine(name)}
+                          line={(on) => usesProfileLine(name, on)}
                           on={usesProfile}
                           shown={identityStamp}
                           save={(on, stamp) =>

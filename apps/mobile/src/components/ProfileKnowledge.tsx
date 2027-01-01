@@ -174,7 +174,9 @@ function Knowledge({
     };
   }, [edit]);
   useLayoutEffect(() => {
-    if (!usesProfile && edit.get().draft.scope === "personal")
+    const { draft } = edit.get();
+    // What was typed for About you waits for a choice of where to keep it.
+    if (!usesProfile && draft.scope === "personal" && !typed(draft))
       edit.update((was) => ({ ...was, draft: { ...was.draft, scope: "bot" } }));
   }, [edit, usesProfile]);
   const current = (picking = false) => {
@@ -347,8 +349,8 @@ function Knowledge({
           active={active}
           check={check}
           close={() => setGiving(null)}
-          saved={(use) => {
-            setDone(W.givenLine(use, name));
+          saved={(use, personal) => {
+            setDone(W.givenLine(use, name, personal));
             changed(use);
           }}
         />
@@ -507,7 +509,7 @@ function GiveSheet({
   active: boolean;
   check: (picking?: boolean) => ReturnType<typeof editStamp>;
   close: () => void;
-  saved: (use: W.ReferenceUse) => void;
+  saved: (use: W.ReferenceUse, personal: boolean) => void;
 }) {
   const { c } = useTheme();
   const { client, pickers, send, redactExcerpt } = useRuntime();
@@ -534,6 +536,7 @@ function GiveSheet({
     if (error) body.current?.scrollTo({ y: 0, animated: false });
   }, [error]);
   const busy = saving || picking;
+  const waits = use === "memory" && scope === "personal" && !usesProfile;
   const change = (next: Partial<Draft>) => {
     if (!live.current) return;
     edit.update((was) => ({
@@ -642,7 +645,7 @@ function GiveSheet({
       answered: answered + 1,
     }));
     if (live.current && unchanged) close();
-    saved(use);
+    saved(use, scope === "personal");
   };
   const field = (
     key: "text" | "fileName" | "stepsName" | "stepsWhen",
@@ -711,7 +714,7 @@ function GiveSheet({
           action={{
             testID: "knowledge-save",
             label: W.giveButton(use, name),
-            disabled: busy,
+            disabled: busy || waits,
             busy: saving,
             onPress: () => void give(),
           }}
@@ -790,6 +793,11 @@ function GiveSheet({
                     onPress={() => change({ scope: each.scope })}
                   />
                 ))}
+              {waits && (
+                <Txt color="text-muted" accessibilityLiveRegion="polite" testID="knowledge-waits">
+                  {W.waitsForAboutYou(name, true)}
+                </Txt>
+              )}
             </>
           )}
         </KeyboardAwareScrollView>
