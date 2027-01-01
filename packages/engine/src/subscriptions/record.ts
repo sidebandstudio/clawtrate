@@ -69,6 +69,19 @@ function asNamed(state: SubscriptionView, { id, agent, name, isDefault }: Subscr
   return { id, agent, name: isDefault ? null : name, plan };
 }
 
+/**
+ * Whether what the subscription's bots use can be billed by use: its program gives it no plan limits,
+ * as with an API key. Not known while its program reported nothing of it yet, which reads as no.
+ */
+export function billedByUse(state: SubscriptionView, id: string): boolean {
+  const kept = state.subscriptionState(id)?.limits;
+  return kept != null && (JSON.parse(kept) as { none?: true }).none === true;
+}
+
+/** What a card says of another model where that is so. */
+export const MODEL_COST =
+  "Replies here can be billed by use, and another model can cost more for each one.";
+
 /** What the engine's sentences call `subscription` (`programNameOf`), one line. */
 export const subscriptionName = ({
   agent,

@@ -539,7 +539,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-details-dark-${size.name}.png`);
     });
 
-    test("Subscriptions: an agent that couldn't be checked, with Check again", async ({ page }) => {
+    test("Subscriptions: an agent that couldn't be checked, with Check again and Get help", async ({
+      page,
+    }) => {
       const settings = await openSettings(page, "Providers");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as {

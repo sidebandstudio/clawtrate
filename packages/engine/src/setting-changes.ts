@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
+import { FAST_MODE } from "./bots/fast-mode.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
 import {
@@ -31,6 +32,8 @@ import {
   subscriptionName,
   type Subscription,
 } from "./subscriptions/record.ts";
+import { TASK_DECIDERS } from "./tasks/commands.ts";
+import { CHAT_MODEL } from "./tasks/own-model.ts";
 import { personBegan } from "./turns/run-limit.ts";
 import { ownersTurn, wordsMayManage } from "./turns/speaker.ts";
 import { UPDATE_CALL, UPDATE_KEY } from "./update-calls.ts";
@@ -74,6 +77,7 @@ export function ownerChangeRefusal(setting: string) {
     return settingRefusal(refused, { place: "subscriptions" });
   if (setting === "messages-from") return settingRefusal(refused, { part: "messages" });
   if (setting === "asks-first") return settingRefusal(refused, { part: "rules" });
+  if (setting === "fast-mode") return settingRefusal(refused, { part: "fast-mode" });
   if (setting === "uses-mac") return settingRefusal(refused, { part: "mac-level" });
   return { refused };
 }
@@ -121,6 +125,13 @@ export interface SettingEntry {
    * no card in any other run, a routine's too.
    */
   readonly personsOnly?: true;
+  /**
+   * Whether the change is, or may be, billed on top of the person's plan, which always asks on a
+   * card that says so.
+   */
+  billed?(state: StateView, of: string, to: unknown): boolean;
+  /** Anyone who may change a bot's settings may ask for it, where else only the original owner may. */
+  readonly managers?: true;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */
   left?(state: StateView, value: unknown): unknown;
   /**
@@ -272,8 +283,12 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
   },
   ...ACCESS_SETTINGS,
+  /** Its fast mode, which a bot turns on here: `of` is the bot. */
+  "fast-mode": FAST_MODE,
   /** Whether it uses its engine's Mac without asking: `of` is the bot, the value every yes it has. */
   "uses-mac": MAC_ACCESS,
+  /** The model one chat has for itself: `of` is the chat, the value its own model and effort. */
+  "chat-model": CHAT_MODEL,
   /**
    * A bot deleted with `delete_bot`: `of` is its id. Only its line and Undo go through here: the
    * tool's own command deletes it (`bot.delete`), and `deletionLines` says what became of it.
@@ -360,6 +375,7 @@ const own = (
     ...SETTINGS_DECIDERS,
     ...BOT_DECIDERS,
     "computer.set": macPermission,
+    "task.model.set": TASK_DECIDERS["task.model.set"]!,
   };
   return OWN[entry.command]!(state, { ...command, payload }, newId);
 };
@@ -426,6 +442,10 @@ export const notBegun = (state: StateView, turn: Turn): { refused: string } | un
     ? undefined
     : NOT_ASKED;
 
+/** Whether the words of the run may ask for a change of `entry`. */
+export const mayAskFor = (state: StateView, entry: SettingEntry, turnId: string): boolean =>
+  entry.managers ? wordsMayManage(state, turnId) : ownersTurn(state, turnId);
+
 /** Why a change of `entry` is refused in the run for how it began; undefined when it isn't. */
 function unasked(state: StateView, entry: SettingEntry, turn: Turn) {
   if (entry.personsOnly)
@@ -454,7 +474,7 @@ export const settingChangeBot =
         ? SETTINGS[setting]
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
-    if (!ownersTurn(state, turn.id)) return ownerChangeRefusal(String(setting));
+    if (!mayAskFor(state, entry, turn.id)) return ownerChangeRefusal(String(setting));
     const refused = unasked(state, entry, turn);
     if (refused !== undefined) return refused;
     const from = entry.read(state, of);

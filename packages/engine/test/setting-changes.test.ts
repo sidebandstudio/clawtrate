@@ -36,7 +36,7 @@ import {
   settingNotTheOwner,
   SETTINGS,
 } from "../src/setting-changes.ts";
-import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { MODEL_COST, NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
 import {
   askAgain,
@@ -51,7 +51,9 @@ import {
   setRunTimeLimit,
 } from "../src/tools/change-setting.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
+import { setBotModel } from "../src/tools/subscriptions.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
+import { setFastMode } from "../src/tools/run-settings.ts";
 import { notGivenTo } from "../src/tools/server.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -215,6 +217,8 @@ function setting({
   const meanwhile: (() => void)[] = [];
   /** The subscriptions a look found signed out. */
   const signedOut = new Set<string>();
+  /** The models Codex's own list has. */
+  const models: unknown[] = [];
   const context = (): ToolContext =>
     ({
       botId: "ada",
@@ -225,6 +229,7 @@ function setting({
       signal: new AbortController().signal,
       canAsk: canAskOf,
       programs: {
+        list: () => [{ agent: "codex", modelsListed: true, models }],
         // It reads the record, as the engine's own does.
         signInOf: ({ id }: { id: string }) =>
           record.view((state) => state.subscription(id)) && {
@@ -277,6 +282,7 @@ function setting({
       answers,
       meanwhile,
       signedOut,
+      models,
       call,
       run,
       startsOn,
@@ -895,6 +901,169 @@ it("#5467: no setting a bot can change, in the engine or in the app, chooses Ope
   // The person's own choice, for contrast, is kept.
   s.ok("settings.set", { freeModels: true });
   expect(s.record.view((state) => state.settings().freeModels)).toBe(true);
+});
+
+describe("#9107: a bot turns on its fast mode", () => {
+  const SAID =
+    "Ada turned on fast mode. Quicker and costs more: it uses your limit faster, or you pay extra.";
+  const ada = (s: ReturnType<typeof setting>) => s.record.view((state) => state.bot("ada"))!;
+  /** What a program says of a plan's own limits, and of a sign-in that has none: an API key. */
+  const PLAN = { windows: [{ id: "primary", windowMinutes: 300, usedPercent: 20 }], seenAt: 1 };
+  const NO_PLAN = { windows: [], none: true, seenAt: 1 };
+  const LEVELS = { efforts: ["low", "medium", "high"], defaultEffort: "high" };
+  type Given = {
+    agent?: "codex" | "claude";
+    limits?: object | null;
+    fast?: boolean;
+    more?: object;
+  };
+  /** Ada on a model that runs fast, unless `fast` is false, paid for as `limits` says. */
+  const fast = (given: Given = {}, permissions: "full" | "ask" = "full") => {
+    const { agent = "codex", limits = PLAN, more = { efforts: [] } } = given;
+    const s = setting({ permissions, agent });
+    const model = {
+      id: "quick",
+      name: "Quick",
+      isDefault: true,
+      fast: given.fast !== false,
+      ...more,
+    };
+    s.write(
+      `INSERT INTO subscription_state (subscription_id, models_json, models_at, limits_json)
+       VALUES ('${agent}', '${JSON.stringify([model])}', 1,
+         ${limits === null ? "NULL" : `'${JSON.stringify(limits)}'`})`,
+    );
+    return s;
+  };
+  const on = (s: ReturnType<typeof setting>) => s.call(setFastMode, { on: true });
+  const faster = (s: ReturnType<typeof setting>) => s.call(setFastMode, {});
+  const efforts = (s: ReturnType<typeof setting>) =>
+    s.record.snapshot(s.taskId()).messages.flatMap(({ line }) => (line ? [line] : []));
+  const SHORT = "Tell the person in one short sentence.";
+  const NOT_ASKED = {
+    refused:
+      "You can change this only when the person asks you to in the chat. Nothing was changed.",
+  };
+
+  it("#9107: asked for fast mode by name, a bot whose plan pays for it turns it on at once with what it costs, and Undo turns it off", async () => {
+    // Its switch asks nothing either, so neither does a bot that asks before changes.
+    for (const permissions of ["full", "ask"] as const) {
+      const s = fast({}, permissions);
+      s.asked();
+      expect(await on(s)).toBe(
+        `${SAID}${TOLD} It holds from your next run; this one keeps what it started with.`,
+      );
+      expect(s.cards).toEqual([]);
+      expect(ada(s).fast).toBe(true);
+      const [line] = s.lines();
+      expect(line).toMatchObject({
+        text: SAID,
+        line: null,
+        change: { setting: "fast-mode:ada", from: false, to: true, undone: false },
+      });
+      expect(settingCommand(line!.change!.setting)).toBe("bot.update");
+      expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+      expect(ada(s).fast).toBe(false);
+      expect(s.lines()[0]!.change).toMatchObject({
+        undone: true,
+        undoneText: "Fast mode is off again.",
+      });
+    }
+  });
+
+  it("#9107: where fast mode is billed on top of the plan, or nobody can tell, a card says so first and only Allow turns it on", async () => {
+    const unknown = "It can be billed at a higher price for each reply.";
+    for (const [given, cost] of [
+      [{ agent: "claude" }, "It is billed on top of your plan, even while your plan has room."],
+      [{ agent: "claude", limits: NO_PLAN }, unknown],
+      [{ limits: NO_PLAN }, unknown],
+      [{ limits: null }, unknown],
+    ] as const) {
+      const s = fast(given);
+      s.asked();
+      s.answers.push(DECLINE, ALLOW);
+      expect(await on(s)).toMatchObject({ refused: expect.any(String) });
+      expect([ada(s).fast, s.lines()]).toEqual([false, []]);
+      expect(s.cards[0]!.prompt).toBe(`Turn on fast mode for Ada?\n${cost}`);
+      expect(await on(s)).toContain(SAID);
+      expect(ada(s).fast).toBe(true);
+      expect(s.lines().map(({ text }) => text)).toEqual([SAID]);
+    }
+  });
+
+  it("#9107: asked only to be faster, a bot goes one effort level down at once, and Undo puts it back", async () => {
+    const s = fast({ fast: false, more: LEVELS });
+    s.asked();
+    const lowered = (from: string, to: string) =>
+      `Your effort went down from ${from} to ${to}, from your next run. The task shows it with Undo. ${SHORT}`;
+    expect(await faster(s)).toBe(lowered("High", "Medium"));
+    expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
+    expect(await faster(s)).toBe(lowered("Medium", "Low"));
+    expect(efforts(s)[1]).toMatchObject({ setting: "effort", from: "medium", to: "low" });
+    // No level is lower, and there is no fast mode to offer: one sentence, and nothing changes.
+    expect(await faster(s)).toBe(
+      `You are as quick as you can be made here: no lower effort is offered. Nothing was changed. ${SHORT}`,
+    );
+    expect(s.cards).toEqual([]);
+    const { changeId } = efforts(s)[1] as { changeId: string };
+    s.ok("bot.run-setting.undo", { botId: "ada", changeId });
+    expect(ada(s).effort).toBe("medium");
+  });
+
+  it("#9107: asked only to be faster, fast mode is never turned on without a press, even where the plan pays", async () => {
+    for (const given of [{}, { agent: "claude" }] as const) {
+      const s = fast({ ...given, more: LEVELS });
+      s.asked();
+      s.answers.push(DECLINE, ALLOW);
+      // The effort is down before the card is answered.
+      s.meanwhile.push(() => expect(ada(s)).toMatchObject({ effort: "medium", fast: false }));
+      expect(await faster(s)).toBe(
+        "Your effort went down from High to Medium, from your next run. The task shows it with " +
+          `Undo. Fast mode was offered on a card and stays off. ${SHORT}`,
+      );
+      expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
+      expect(s.lines()).toEqual([]);
+      expect(await faster(s)).toBe(
+        "Your effort went down from Medium to Low, and fast mode is on, from your next run. The " +
+          `task shows it with Undo. ${SHORT}`,
+      );
+      expect(ada(s)).toMatchObject({ effort: "low", fast: true });
+      expect(s.cards.map(({ prompt }) => prompt)).toEqual(
+        Array(2).fill(
+          "Turn on fast mode for Ada?\n" +
+            ("agent" in given
+              ? "It is billed on top of your plan, even while your plan has room."
+              : "It uses your plan's limit faster."),
+        ),
+      );
+    }
+  });
+
+  it("#9107: a routine or another bot's message never makes a bot faster, and no card offers it", async () => {
+    for (const began of ["routine", "messaged"] as const) {
+      const s = fast({ more: LEVELS });
+      await s[began]();
+      expect(await on(s)).toMatchObject(NOT_ASKED);
+      expect(await faster(s)).toMatchObject(NOT_ASKED);
+      expect(ada(s)).toMatchObject({ fast: false, effort: null });
+      expect([s.cards, s.lines(), efforts(s)]).toEqual([[], [], []]);
+    }
+  });
+
+  it("#9107: the switch in the bot's settings, or the bot turning it off, takes the line's Undo away", async () => {
+    for (const off of ["person", "bot"] as const) {
+      const s = fast();
+      s.asked();
+      await on(s);
+      if (off === "person") s.ok("bot.update", { botId: "ada", fast: false });
+      else await s.call(setFastMode, { on: false });
+      expect(ada(s).fast).toBe(false);
+      expect(s.undo(s.changeOf(0)).receipt).toMatchObject({
+        status: "refused",
+        error: SETTING_CHANGE_CHANGED_SINCE,
+      });
+    }
+  });
 });
 
 describe("#3873: a bot changes its own access", () => {
@@ -2033,5 +2202,92 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     for (const by of [e.kit, e.noor])
       expect(await undo(by)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
     expect(await undo(e.own)).toMatchObject({ ok: true });
+  });
+});
+
+describe("#9109: a model for one chat", () => {
+  /** Ada on Codex with two models to choose from, and the model of the chat the tool is called in. */
+  const chats = () => {
+    const s = setting();
+    const listed = ["gpt-a", "gpt-b"].map((id, index) => ({
+      ...{ id, name: id.toUpperCase().replace("-", " "), isDefault: index === 0 },
+      ...{ efforts: ["low", "medium"], defaultEffort: "medium", fast: false },
+    }));
+    s.write(
+      `INSERT OR REPLACE INTO subscription_state (subscription_id, models_json, models_at)
+       VALUES ('codex', '${JSON.stringify(listed)}', 1)`,
+    );
+    s.models.push(...listed);
+    const own = () => s.record.view((state) => state.task(s.taskId()))!.model;
+    const use = (model: string, only = true) =>
+      s.call(setBotModel, { subscription: "codex", model, ...(only && { only_this_chat: true }) });
+    return { ...s, own, use, bots: () => s.record.view((state) => state.bot("ada"))!.model };
+  };
+
+  it("#9109: only in this chat changes this chat alone, with a line and Undo", async () => {
+    const s = chats();
+    s.asked();
+    expect(await s.use("gpt-b")).toBe(`Ada now uses GPT B, in this chat only.${TOLD}`);
+    expect([s.own(), s.bots()]).toEqual(["gpt-b", null]);
+    expect(s.cards).toEqual([]);
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect([s.own(), s.bots()]).toEqual([null, null]);
+  });
+
+  it("#9109: a model the person picks in the chat's menu takes the line's Undo", async () => {
+    const s = chats();
+    s.asked();
+    await s.use("gpt-b");
+    s.ok("task.model.set", { taskId: s.taskId(), model: "gpt-a" });
+    expect(s.undo(s.changeOf(0)).receipt.error).toBe(SETTING_CHANGE_CHANGED_SINCE);
+    expect(s.own()).toBe("gpt-a");
+  });
+
+  it("#9109: the bot's own model chosen again for the chat it is asked in gives the chat that one", async () => {
+    const s = chats();
+    s.ok("bot.update", { botId: "ada", model: "gpt-b" });
+    s.ok("task.model.set", { taskId: s.taskId(), model: "gpt-a" });
+    s.asked();
+    expect(await s.use("gpt-b", false)).toBe(
+      `This chat now uses GPT B, as Ada does everywhere.${TOLD}`,
+    );
+    expect([s.own(), s.bots()]).toEqual([null, "gpt-b"]);
+  });
+
+  it("#9109: one chat takes only a model of the bot's own subscription, and only the bot's own chat", async () => {
+    const s = chats();
+    s.asked();
+    const elsewhere = { subscription: s.work, model: "gpt-b", only_this_chat: true };
+    expect(await s.call(setBotModel, elsewhere)).toMatchObject({
+      refused: expect.stringContaining("only the models of the subscription"),
+    });
+    const kits = { bot: "Kit", subscription: "codex", model: "gpt-b", only_this_chat: true };
+    expect(await s.call(setBotModel, kits)).toMatchObject({
+      refused: expect.stringContaining("Only your own chat"),
+    });
+    expect([s.own(), s.bots()]).toEqual([null, null]);
+  });
+
+  it("#9109: where replies can be billed by use, another model for the chat asks on a card that says so first", async () => {
+    const s = chats();
+    s.write(`UPDATE subscription_state SET limits_json = '{"windows":[],"none":true}'
+      WHERE subscription_id = 'codex'`);
+    s.asked();
+    s.answers.push(DECLINE, ALLOW);
+    expect(await s.use("gpt-b")).toMatchObject({ refused: DECLINED });
+    expect(s.cards[0]!.prompt).toBe(`Use GPT B in this chat?\n${MODEL_COST}`);
+    expect(s.own()).toBeNull();
+    expect(await s.use("gpt-b")).toBe(`Ada now uses GPT B, in this chat only.${TOLD}`);
+    expect(s.own()).toBe("gpt-b");
+  });
+
+  it("#9109: a run a routine or another bot began changes no chat's model", async () => {
+    for (const began of ["routine", "messaged"] as const) {
+      const s = chats();
+      await s[began]();
+      expect(await s.use("gpt-b"), began).toMatchObject({ refused: expect.any(String) });
+      expect(s.own(), began).toBeNull();
+      expect(s.cards, began).toEqual([]);
+    }
   });
 });

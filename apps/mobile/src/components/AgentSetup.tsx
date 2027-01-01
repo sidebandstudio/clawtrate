@@ -10,6 +10,7 @@ import {
   FIRST_RUN_WORDS as W,
   installs,
   isOff,
+  isBroken,
   leadsWithCommand,
   NOT_THE_APP,
   onWindows,
@@ -137,7 +138,29 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
       ) : (
         <AgentUpdate state={state} row={row} busy={busy} />
       );
-    if (row.state === "unchecked") return <Txt color="text-muted">{W.unchecked(name)}</Txt>;
+    if (row.state === "unchecked" && !isBroken(row))
+      return <Txt color="text-muted">{W.unchecked(name)}</Txt>;
+    if (isBroken(row))
+      return (
+        <>
+          <Txt color="text-muted" size={S["text-sm"]}>
+            {W.doesntStart(name)}
+          </Txt>
+          {row.installCommand && (
+            <>
+              <Txt color="text-muted" size={S["text-sm"]}>
+                {W.installAgain(row)}
+              </Txt>
+              <AgentCommand command={row.installCommand} testID={`setup-copy-${agent}`} />
+            </>
+          )}
+          {setup.missedNow && row.sameCopy && (
+            <Txt color="text-muted" size={S["text-sm"]}>
+              {W.oldCopyFirst}
+            </Txt>
+          )}
+        </>
+      );
     if (row.freeModels === "offered") {
       const free = state.accounts.accounts.find(
         (each) => each.provider === agent && offersFreeModels(each),

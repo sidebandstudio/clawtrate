@@ -78,7 +78,7 @@ for (const width of [1440, 390]) {
       const effort = lines.nth(0);
       const changed = "Pip changed how hard it thinks from Medium to High.";
       await expect(effort.getByRole("status")).toHaveText(changed);
-      await expect(said(`Your effort is now high. ${NEXT_RUN}`)).toBeVisible();
+      await expect(said(`Your effort is now High. ${NEXT_RUN}`)).toBeVisible();
       await expect.poll(() => engine.owner.bot(botId)?.effort).toBe("high");
       await effort.getByRole("button", { name: `Undo: ${changed}` }).click();
       await expect(effort.getByRole("status")).toHaveText("Pip thinks at Medium again.");
@@ -100,6 +100,25 @@ for (const width of [1440, 390]) {
       await send('#call set_fast_mode {"on":true}');
       await expect(said("Fast mode is already on. Nothing was changed.")).toBeVisible();
       await expect(lines).toHaveCount(2);
+
+      // #9107: off, and asked for by name: a card says what it costs, as it isn't the plan that pays.
+      // Allow turns it on, and Undo turns it off.
+      await engine.owner.command("bot.update", { botId, fast: false });
+      await send('#call set_fast_mode {"on":true}');
+      const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
+      await expect(card.getByRole("heading")).toHaveText("Turn on fast mode for Pip?");
+      expect(engine.owner.bot(botId)?.fast).toBe(false);
+      await card.getByRole("button", { name: "Allow", exact: true }).click();
+      const on =
+        "Pip turned on fast mode. Quicker and costs more: it uses your limit faster, or you pay extra.";
+      await expect(lines.nth(2).getByRole("status")).toHaveText(on);
+      await expect.poll(() => engine.owner.bot(botId)?.fast).toBe(true);
+      await lines
+        .nth(2)
+        .getByRole("button", { name: `Undo: ${on}` })
+        .click();
+      await expect(lines.nth(2).getByRole("status")).toHaveText("Fast mode is off again.");
+      await expect.poll(() => engine.owner.bot(botId)?.fast).toBe(false);
     } finally {
       await engine.remove();
     }
