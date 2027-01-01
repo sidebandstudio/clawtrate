@@ -48,6 +48,8 @@ export interface ChatFilesOptions {
   origin: string;
   key: () => ChatKey;
   clock: ServerClock;
+  /** What the service's clock reads. */
+  at: () => number;
   uploads: Pick<Uploads, "callers">;
   /** The bytes of a file in a task. */
   bytes: (taskId: string, fileId: string) => Uint8Array | undefined;
@@ -72,8 +74,8 @@ export class ChatFiles {
     given: { name?: string; size?: string; send?: string } = {},
     body?: Uint8Array,
   ): Promise<Response> {
-    const { clock, key, origin } = this.#options;
-    const at = clock.now();
+    const { key, origin } = this.#options;
+    const at = this.#options.at();
     const { key: id, sign } = key();
     const headers: Record<string, string> = {
       "x-clawtrate-key": id,

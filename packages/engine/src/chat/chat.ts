@@ -76,6 +76,13 @@ const UNSETTLED = "state <> 'settled'";
 /** A message whose reply has not been handed over. Only these can still end. */
 const OPEN = `${UNSETTLED} AND state <> 'claimed'`;
 
+/**
+ * What would go on by itself: a message whose turn runs or whose files are on their way, an answer on
+ * its way, and one whose card its person hasn't seen.
+ */
+const GOES_ON = `(state IN ('running', 'claimed') OR (state = 'waiting' AND begun = 1)
+  OR (state = 'asking' AND seq NOT IN (SELECT seq FROM chat_cards)))`;
+
 /** The id of the command that writes a request's line, by its turn: written once. */
 const LINE = "chat:line:";
 /** The id of the command that ends a message because its link changed, by its number. */
@@ -449,6 +456,8 @@ export class Chat {
   readonly #waits = new Set<() => void>();
   /** The last message of each thread that is getting its files. */
   readonly #coming = new Map<string, Promise<void>>();
+  /** When its person last said here that a message is to start or its answer to go, while it is open. */
+  readonly #byHand = new Map<number, number>();
   readonly #stop = new AbortController();
 
   /**
@@ -1143,8 +1152,9 @@ export class Chat {
     const live = this.#theirs(from, seq);
     if (live?.state !== "waiting") return false;
     const files = this.#filesOf(seq);
+    if (files?.begun) return false;
+    this.#byHand.set(seq, this.#options.clock.now());
     if (files === undefined) return this.#start(live, seq);
-    if (files.begun) return false;
     this.#db.prepare("UPDATE chat_files SET begun = 1 WHERE seq = ?").run(seq);
     this.#bring(seq);
     return true;
@@ -1400,16 +1410,35 @@ export class Chat {
    * whose card they have already seen still waits for them.
    */
   stopped(linkId: string, threadId: string): void {
-    for (const row of this.#db
+    for (const { seq } of this.#db
       .prepare(
-        `SELECT seq, state FROM chat_events LEFT JOIN chat_files USING (seq)
-         WHERE link_id = ? AND thread_id IS ?
-           AND (state IN ('running', 'claimed') OR (state = 'waiting' AND begun = 1)
-             OR (state = 'asking' AND seq NOT IN (SELECT seq FROM chat_cards)))`,
+        `SELECT seq FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE link_id = ? AND thread_id IS ? AND ${GOES_ON}`,
       )
       .all(linkId, threadId))
-      if (row.state === "claimed") this.#posting(Number(row.seq), "ended");
-      else this.#end(Number(row.seq), { pressed: true });
+      this.#stopAway(Number(seq));
+  }
+
+  /**
+   * This engine was away for so long that the service may have forgotten a Stop. So nothing asked by
+   * then goes on by itself, but for what its person began or approved here since. `before` is by the
+   * service's clock, which is `ahead` of this one.
+   */
+  outlived(before: number, ahead: number): void {
+    for (const row of this.#db
+      .prepare(
+        `SELECT seq FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE provider_at <= ? AND ${GOES_ON}`,
+      )
+      .all(before)) {
+      const seq = Number(row.seq);
+      if ((this.#byHand.get(seq) ?? -Infinity) + ahead <= before) this.#stopAway(seq);
+    }
+  }
+
+  #stopAway(seq: number): void {
+    this.#posting(seq, "ended");
+    this.#end(seq, { pressed: true });
   }
 
   /** The link, when it is there, this is its place and its person's, and they may still have it. */
@@ -1857,6 +1886,7 @@ export class Chat {
   }
 
   #settle(seq: number, outcome: ChatOutcome): void {
+    this.#byHand.delete(seq);
     this.#db
       .prepare(`UPDATE chat_events SET state = 'settled', outcome = ? WHERE seq = ? AND ${OPEN}`)
       .run(outcome, seq);
@@ -1922,6 +1952,7 @@ export class Chat {
 
   /** What became of a reply that was claimed. */
   #posting(seq: number, outcome: ChatOutcome): void {
+    this.#byHand.delete(seq);
     this.#db
       .prepare(
         "UPDATE chat_events SET state = 'settled', outcome = ? WHERE seq = ? AND state = 'claimed'",
@@ -1969,6 +2000,7 @@ export class Chat {
       const asks = place.audience === "shared" || digest !== null;
       if (asks && (named !== current || (first && current !== digest))) return undefined;
       db.prepare("UPDATE chat_events SET state = 'claimed', outcome = NULL WHERE seq = ?").run(seq);
+      if (approval !== undefined) this.#byHand.set(seq, this.#options.clock.now());
       this.#press(seq, press);
       const { eventId, messageId } = live;
       const { taskId } = this.#state.message(messageId)!;

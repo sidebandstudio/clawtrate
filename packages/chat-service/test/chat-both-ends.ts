@@ -1656,8 +1656,8 @@ export function talks(way: Way): void {
         },
       );
 
-      it("#5427: is over with its engine starting again after its person read that, and Post works after it", async () => {
-        const { ends, givenUp, goes, lines, press, shown, stands, waits } = await shows();
+      it("#5427: is over with its engine starting again after its person read that, and Post works after it where it can", async () => {
+        const { ends, givenUp, goes, lines, only, press, shown, stands } = await shows();
         ends.world.pressMs = 2_000;
         ends.sticks("out");
         await press();
@@ -1666,7 +1666,9 @@ export function talks(way: Way): void {
         const home = await ends.cutOff();
         ends.unsticks();
         await ends.start(home);
-        await (outlives ? goes([...lines, ...strands(shown)]) : waits());
+        if (outlives) return goes([...lines, ...strands(shown)]);
+        await only([...lines, ...shown]);
+        await stands([]);
       });
 
       it.each([
@@ -1758,6 +1760,35 @@ export function talks(way: Way): void {
       await soon(() => expect(words().toSorted()).toEqual([...stopped, own("It is.")].toSorted()));
       await ends.world.host.settled();
       expect(words()).not.toContain(ANSWER);
+    },
+    40_000,
+  );
+
+  it.each(stops)(
+    "#6396: what its person stopped is over, though its computer was gone for longer than the service knows of that ($name)",
+    async ({ at, own }) => {
+      const ends = await bothEnds();
+      const person = at(ends);
+      ends.answer = () => LONG_RUN;
+      await ends.link(person, "own");
+      const thread = await person.types("Is the light on?");
+      await begun(ends);
+      await ends.world.host.settled();
+      await ends.offline();
+      await person.stops!(thread);
+      await soon(() => expect(person.sees()).toEqual([expect.stringContaining(WONT)]));
+      const after = person.sees();
+      await ends.alone(24 * 60 * MINUTE);
+      expect(ends.world.host.inRooms()).not.toContain('"stop:');
+      ends.engine.clock.advance(24 * 60 * MINUTE);
+      await ends.online();
+      await stopped(ends);
+      ends.answer = () => ANSWER;
+      await person.types("Is the light on now?");
+      const all = [...after, own(ANSWER)].toSorted();
+      await soon(() => expect(person.sees().toSorted()).toEqual(all));
+      await ends.quiet();
+      expect(person.sees().toSorted()).toEqual(all);
     },
     40_000,
   );

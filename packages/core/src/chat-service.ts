@@ -42,6 +42,11 @@ export const CHAT_FILES_MAX = 10;
  * after a day, so an older one could no longer be told from a new one.
  */
 export const CHAT_SEND_MAX_AGE_MS = 12 * 60 * 60_000;
+/**
+ * How long the service keeps the id of a send, and what an engine that is away has to hear: a Stop
+ * too. A day at most, with time for its alarm to come late.
+ */
+export const CHAT_KEPT_MS = 23 * 60 * 60_000;
 
 export type ChatServiceName = "slack" | "discord";
 /** Every service this build knows. A newer engine may name others. */

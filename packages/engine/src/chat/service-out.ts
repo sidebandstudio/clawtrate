@@ -67,6 +67,8 @@ const digestOf = (text: string): string => createHash("sha256").update(text).dig
 export interface ChatOutOptions {
   db: DatabaseSync;
   clock: ServerClock;
+  /** What the service's clock reads. */
+  at: () => number;
   socket: ChatSocket;
   files: Pick<ChatFiles, "give">;
   /** The event's token, while there is one. In memory alone. */
@@ -217,7 +219,7 @@ export class ChatOut {
     rows: readonly Record<string, unknown>[],
     holds: () => boolean,
   ): Promise<boolean | "ended"> {
-    const { alone, clock, db, files, socket, token } = this.#options;
+    const { alone, at, clock, db, files, socket, token } = this.#options;
     const put = (sendId: string, state: string, why: string | null = null): void => {
       db.prepare("UPDATE chat_posts SET state = ?, why = ? WHERE send_id = ?").run(
         state,
@@ -251,7 +253,7 @@ export class ChatOut {
           if (lost === undefined) sent = { outcome: "failed", why: "too-late" };
           break;
         }
-        const to = { sendId, at: clock.now(), threadId: threadId! };
+        const to = { sendId, at: at(), threadId: threadId! };
         if ("files" in piece && service === "discord") {
           put(sendId, "sending");
           const [file] = piece.files;

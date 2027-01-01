@@ -125,6 +125,7 @@ export class ChatSocket {
   #look: (() => void) | undefined;
   #heard = 0;
   #pinged = 0;
+  #proved: number | undefined;
   #since = 0;
   #calling = 0;
 
@@ -141,6 +142,14 @@ export class ChatSocket {
   /** Whether this engine has to be updated before the service takes it. */
   get outdated(): boolean {
     return this.#outdated;
+  }
+
+  /**
+   * When the service surely had this engine last, by this computer's clock: as it signed in, or as
+   * the last ping that was answered went out. The answer itself may be read only after a sleep.
+   */
+  get proved(): number | undefined {
+    return this.#proved;
   }
 
   /** Connects when there is something to connect for, and leaves when there no longer is. */
@@ -243,7 +252,7 @@ export class ChatSocket {
         }
         if (now - this.#pinged >= CHAT_PING_MS || networkThen !== network) {
           this.#pinged = now;
-          socket.ping();
+          socket.ping(String(now));
         }
       } else if (
         // Neither makes an engine that is too old a newer one.
@@ -285,7 +294,11 @@ export class ChatSocket {
       this.#gone(socket);
       if (told) this.#options.changed();
     });
-    socket.on("pong", () => (this.#heard = clock.now()));
+    socket.on("pong", (sent) => {
+      this.#heard = clock.now();
+      if (this.#socket === socket && this.#on)
+        this.#proved = Math.max(this.#proved!, Number(String(sent)) || 0);
+    });
     socket.on("message", (data, binary) => {
       if (this.#socket !== socket) return;
       this.#heard = clock.now();
@@ -339,6 +352,7 @@ export class ChatSocket {
         ...{ at, links, ended, stopped, late: Array.isArray(givenUp) ? givenUp : [] },
         ...(reads === true && { reads, reading: Array.isArray(reading) ? reading : [] }),
       } as ChatReadyHeard);
+      this.#proved = clock.now();
       for (const wait of this.#waiting) wait(true);
       this.#options.changed();
     });

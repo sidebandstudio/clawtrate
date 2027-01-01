@@ -255,6 +255,7 @@ it("#4187: the engine after it says that again too, as the same one and of its o
   // The service takes nothing said more than half a day before.
   const clock = steppedClock();
   clock.advance(13 * HOUR);
+  service.ahead += 13 * HOUR;
   await chatEngine(service, { home: engine.home, clock });
   await soon(() => expect(said()).toEqual([failed("signed-out"), failed("signed-out")]));
   const [first, again] = service.sends;

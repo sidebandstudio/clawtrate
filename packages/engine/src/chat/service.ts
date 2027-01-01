@@ -23,6 +23,7 @@ import type {
 } from "@clawtrate/core/chat-service";
 import {
   CHAT_CARD_MAX,
+  CHAT_KEPT_MS,
   CHAT_SEND_MAX_AGE_MS,
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
@@ -333,6 +334,7 @@ export class ChatServices {
       origin: config.origin,
       key,
       clock,
+      at: () => this.#served(),
       uploads,
       bytes,
       reach: (ms) => this.#socket.within(ms),
@@ -340,6 +342,7 @@ export class ChatServices {
     this.#out = new ChatOut({
       db,
       clock,
+      at: () => this.#served(),
       socket: this.#socket,
       files,
       token: (seq) => this.#tokens.get(seq),
@@ -359,11 +362,19 @@ export class ChatServices {
       },
       written: (seq) => this.#written(seq),
     });
+    // An address at Discord is in memory alone, so an answer that would need a yes to go there no
+    // longer can. Whoever looks at it reads that, in place of a Post that fails.
+    db.exec(
+      `UPDATE chat_events SET reply_until = 0
+       WHERE reply_until > 0 AND EXISTS (
+         SELECT 1 FROM chat_links l WHERE l.id = link_id AND l.service = 'discord'
+           AND (answer_digest IS NOT NULL OR ifnull(chat_events.audience, l.audience) = 'shared'))`,
+    );
     // What the engine before this one left there.
     const signs = db
       .prepare(
         `SELECT seq, link_id, thread_id, event_id, reply_until,
-           iif(c.seq IS NULL, NULL, received_at) AS unsure
+           iif(c.seq IS NULL, NULL, provider_at) AS unsure
          FROM chat_signs JOIN chat_events USING (seq) LEFT JOIN chat_cards c USING (seq)`,
       )
       .all();
@@ -421,6 +432,11 @@ export class ChatServices {
 
   // --- What the service still has ---------------------------------------------------------------
 
+  /** What the service's clock reads: it takes nothing that says it is from another time. */
+  #served(): number {
+    return this.#options.clock.now() + this.#ahead;
+  }
+
   /** The links the service may have. */
   #held(): string[] {
     return this.#db
@@ -431,6 +447,8 @@ export class ChatServices {
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
     this.#results.clear();
+    const { proved = -Infinity } = this.#socket;
+    const away = at - (proved + this.#ahead);
     this.#ahead = at - this.#options.clock.now();
     this.chat.setRight();
     this.#canRead = reads === true;
@@ -446,6 +464,8 @@ export class ChatServices {
         const { linkId, threadId } = (each ?? {}) as Payload;
         if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
       }
+      // So long that the service may have forgotten a Stop.
+      if (away >= CHAT_KEPT_MS) this.chat.outlived(at - CHAT_KEPT_MS, this.#ahead);
     } finally {
       this.#hushed = false;
     }
@@ -972,7 +992,7 @@ export class ChatServices {
             ? { as: "status", status: "waiting", why: "too-long" }
             : card;
       // The same id and time each time it goes, so it stands there once.
-      const at = unsure ?? this.#options.clock.now();
+      const at = unsure ?? this.#served();
       const sendId = fixedId("card", { ...to, eventId: digest });
       void this.#send(to, what, sendId, at).then((sent) => {
         const signed = this.#signs.get(seq);
@@ -1069,7 +1089,8 @@ export class ChatServices {
         let full = false;
         for (const target of targets) {
           const { sendId } = target;
-          this.#socket.call({ kind: "send", ...to, what, ...target, at }, (sent) => {
+          const then = at + this.#ahead;
+          this.#socket.call({ kind: "send", ...to, what, ...target, at: then }, (sent) => {
             if (typeof sent === "string") return;
             if (--left === 0) this.#results.delete(eventId);
             if (this.chat.pressed(seq) !== eventId) return;
@@ -1228,12 +1249,7 @@ export class ChatServices {
     return { as: "status", status: "failed", ...failed, ...event };
   }
 
-  #send(
-    to: Sign,
-    what: ChatSend["what"],
-    sendId: string = randomUUID(),
-    at = this.#options.clock.now(),
-  ) {
+  #send(to: Sign, what: ChatSend["what"], sendId: string = randomUUID(), at = this.#served()) {
     const send = { sendId, at, what };
     return this.#out.send({ ...addressOf(to), ...send });
   }
