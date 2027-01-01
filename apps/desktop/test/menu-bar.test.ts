@@ -1,11 +1,12 @@
 import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { lostWords, type LostWords } from "../src/main/lost-words.ts";
 import {
   caughtUp,
   computerMenuTemplate,
   menuBarOf,
+  pausedAndRead,
   quitAsk,
   quitAsker,
   restartQuestion,
@@ -912,6 +913,39 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(await held).toBe(false);
     expect(await caughtUp([engine("connected", () => new Promise(() => {}))], 1)).toBe(false);
   });
+
+  it("#9097: a restart waits for an engine that cut the connection during a long question, up to its limit", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const pause = vi.fn(async () => true);
+    const started = performance.now();
+    const back = (ms: number) => async () => performance.now() - started >= ms;
+    const after = async (answer: Promise<boolean>) => {
+      await vi.runAllTimersAsync();
+      return [await answer, performance.now() - started];
+    };
+    expect(await after(pausedAndRead(pause, back(12_000), 60_000))).toEqual([true, 12_000]);
+    expect(await after(pausedAndRead(pause, back(Infinity), 60_000))).toEqual([false, 72_000]);
+    // An engine started again meanwhile holds no pause of the last one's.
+    expect(pause.mock.calls.length).toBeGreaterThan(200);
+  });
+
+  it("#9097: an engine that is gone, or doesn't confirm the pause, isn't waited for", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { connection } = initialState;
+    const store = createStore({
+      ...initialState,
+      connection: { ...connection, status: "reconnecting" as const },
+    });
+    const read = vi.fn(() => caughtUp([{ store, readNow: () => null }], 60_000));
+    // No timer runs here: each answer comes at once, as an ordinary quit's does.
+    expect(await read()).toBe(false);
+    expect(await pausedAndRead(async () => undefined, read, 60_000)).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(await pausedAndRead(async () => false, read, 60_000)).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("the menu bar while bots also run in the background on this Mac", () => {
@@ -1025,6 +1059,15 @@ describe("the main process's own part of a quit", () => {
       'if (choice === "keep") window?.close();',
     );
     expect(part("const askQuit", "\n});")).toContain('if (choice === "keep") window?.close();');
+  });
+
+  it("#9097: every restart for an update, from the chat, the menu or Settings, waits for a lost connection, and an ordinary quit doesn't", () => {
+    const pause = part("pauseRuns: async (on, startsOnly", "\n    },").replace(/\s+/g, " ");
+    expect(pause).toContain(
+      'pausedAndRead( pause, () => caughtUp([local]), afterQuestion && process.platform === "darwin" ? LINK_BACK_MS : 0, )',
+    );
+    expect(main.match(/pausedAndRead\(/g)).toHaveLength(1);
+    expect(part("const askQuit", "\n});")).toContain("return caughtUp([");
   });
 
   it("#4760: after an update that installed with no window, an app that was in the Dock stays there, with or without bots here", () => {

@@ -176,6 +176,7 @@ import {
   backgroundBots,
   caughtUp,
   menuBarOf,
+  pausedAndRead,
   quitAsker,
   restartQuestion,
   type PageEdits,
@@ -965,6 +966,8 @@ let sessionAsked = false;
 let restarting = 0;
 /** What the updater holds in the engine now, if anything: the runs, or answers to bots as well. */
 let updateHolds: "runs" | "answers" | undefined;
+/** How long a restart for an update waits for a connection its question lost. */
+const LINK_BACK_MS = 30_000;
 // An engine starts no run while the Windows session ends: each would only be cut off. A question
 // that is up goes, answered with Cancel. A quit still asks, as the person may keep the session.
 const sessionMayEnd = () => {
@@ -1891,16 +1894,21 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it. The restart has asked.
     ...(process.platform === "win32" && { quitAfterLaunch: quitNow }),
-    pauseRuns: async (on, startsOnly, holdsAnswers) => {
+    pauseRuns: async (on, startsOnly, holdsAnswers, afterQuestion) => {
       const heldAnswers = updateHolds === "answers";
       updateHolds = on ? (holdsAnswers ? "answers" : "runs") : undefined;
       // The end of the Windows session paused them too, until the person keeps it. It holds no answers.
       if (!on && sessionAsked) return heldAnswers ? engineProcess?.pauseRuns(true) : undefined;
-      const confirmed = await engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
-      if (confirmed === false) return false;
+      const pause = async () => engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
+      if (!on || !thisMac || !engine || !(startsOnly || holdsAnswers)) return pause();
       // Include runs which began just before the pause, even while the dialog blocked main, and
-      // answers taken just before they were held.
-      if (on && thisMac && engine && (startsOnly || holdsAnswers)) return caughtUp([engine.local]);
+      // answers taken just before they were held. Only on a Mac does the question block main.
+      const { local } = engine;
+      return pausedAndRead(
+        pause,
+        () => caughtUp([local]),
+        afterQuestion && process.platform === "darwin" ? LINK_BACK_MS : 0,
+      );
     },
     ...(process.platform === "darwin" && {
       asksPassword,

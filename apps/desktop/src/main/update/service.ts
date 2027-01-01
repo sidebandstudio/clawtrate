@@ -64,11 +64,13 @@ export interface UpdateServiceOptions {
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
    * installer until the app quits for it. With `false`, what waited starts. `holdsAnswers`: nor is
    * an answer to a bot taken, and one that came just before counts in the look that follows.
+   * `afterQuestion`: the question may have stood so long that the connection was lost meanwhile.
    */
   pauseRuns?: (
     on: boolean,
     startsOnly?: boolean,
     holdsAnswers?: boolean,
+    afterQuestion?: boolean,
   ) => Promise<void | boolean>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
@@ -1268,11 +1270,14 @@ export class DesktopUpdateService {
       if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
     }
     const capability = withRoom(install);
+    let answered = false;
     const pause = async (startsOnly: boolean, holdsAnswers?: true) => {
       const { pauseRuns } = this.options;
       if (!pauseRuns) return true;
       runs.paused = true;
-      return (await pauseRuns(true, startsOnly, holdsAnswers).catch(() => false)) !== false;
+      return (
+        (await pauseRuns(true, startsOnly, holdsAnswers, answered).catch(() => false)) !== false
+      );
     };
     // For a manual restart, stop new runs before asking which ones may end. Keep the
     // verified offer intact for Cancel, and renew the pause after a long question.
@@ -1299,6 +1304,7 @@ export class DesktopUpdateService {
       if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
     } else choice = asked;
     if (choice === "cancel") return this.reply("accepted");
+    answered = true;
     const letGo = () => {
       if (!runs.paused) return;
       runs.paused = false;

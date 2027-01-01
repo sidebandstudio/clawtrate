@@ -14,6 +14,7 @@ import {
 } from "../../../../packages/engine-client/test/engine.ts";
 import { RUNS_PAUSED_MS } from "../../../../packages/engine/src/start.ts";
 import {
+  pausedAndRead,
   quitAsker,
   restartQuestion,
   stoppedBotIds,
@@ -806,6 +807,84 @@ describe("#4317: the update service", () => {
         }
       },
     );
+
+    it.each([
+      ["first", "stop"],
+      ["last", "stop"],
+      ["last", "cancel"],
+    ] as const)(
+      "#9097: the %s question stands so long that the engine cuts the connection, and a bot that began meanwhile is asked about: %s",
+      async (long, answer) => {
+        const { installer, handed } = macStandIn();
+        let ready = false;
+        const { launch } = installer;
+        installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+          ready = true;
+          return launch(...args);
+        });
+        const own = (bots: number) =>
+          engine([], {
+            tasksByBot: Object.fromEntries(
+              ["fern", "otto"].slice(0, bots).map((botId) => [botId, [task("running", { botId })]]),
+            ),
+          });
+        let seen = 1;
+        let connected = true;
+        const released = vi.fn();
+        const service = await waiting(installer, "darwin", {
+          pauseRuns: async (on, _startsOnly, _holdsAnswers, afterQuestion) => {
+            if (!on) return released();
+            return pausedAndRead(
+              async () => true,
+              async () => connected,
+              afterQuestion ? 5_000 : 0,
+            );
+          },
+        });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        const shown: number[] = [];
+        await service.askRestart(
+          state.offerId,
+          revision,
+          restartQuestion(
+            // The last question is about work the first look didn't see.
+            () => own(long === "last" && !ready ? 0 : seen),
+            () => {
+              if (long === "last" && !ready) return;
+              shown.push(seen);
+              if (shown.length > 1) return answer;
+              connected = false;
+              // Otto began behind the question. The app hears of it once it is connected again.
+              setTimeout(() => {
+                seen = 2;
+                connected = true;
+              }, 600);
+              return "stop";
+            },
+          ),
+        );
+        expect(shown).toEqual([1, 2]);
+        expect(ready).toBe(true);
+        expect(handed).toEqual([answer === "stop" ? undefined : "defer"]);
+        expect(released).toHaveBeenCalledTimes(answer === "stop" ? 0 : 1);
+      },
+    );
+
+    it("#9097: before the first question a connection that is lost isn't waited for", async () => {
+      const { installer } = macStandIn();
+      const pauseRuns = vi.fn<NonNullable<Parameters<typeof start>[2]>["pauseRuns"] & {}>(
+        async (_on, _startsOnly, _holdsAnswers, afterQuestion) => afterQuestion,
+      );
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      const { state, revision } = service.get();
+      if (state.kind !== "verified") throw new Error(state.kind);
+      const question = vi.fn(() => undefined);
+      await service.askRestart(state.offerId, revision, question);
+      expect(pauseRuns.mock.calls[0]).toEqual([true, true, undefined, false]);
+      expect(question).not.toHaveBeenCalled();
+      expect(service.get().install.kind).toBe("restart-available");
+    });
 
     it("#7165: ready checks the live engine even when the first look showed no work", async () => {
       const { installer, handed } = macStandIn();

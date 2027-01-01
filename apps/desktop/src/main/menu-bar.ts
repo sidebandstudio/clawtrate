@@ -296,6 +296,30 @@ export async function caughtUp(
   return current;
 }
 
+/** How often a lost connection is looked at again (`pausedAndRead`). */
+const AGAIN_MS = 250;
+
+/**
+ * Pauses the bots and reads what the engine said before that. An update's question holds this
+ * process, and the engine cuts a connection that is silent for so long (`PING_INTERVAL_MS`): then
+ * both are tried again for `ms`, until the app is connected again. `pause` answers `true` only
+ * while the engine runs, so one that is gone isn't waited for.
+ */
+export async function pausedAndRead(
+  pause: () => Promise<boolean | void>,
+  read: () => Promise<boolean>,
+  ms: number,
+): Promise<boolean> {
+  const until = performance.now() + ms;
+  for (;;) {
+    const paused = await pause();
+    if (paused === false) return false;
+    if (await read()) return true;
+    if (!paused || performance.now() >= until) return false;
+    await new Promise((done) => setTimeout(done, AGAIN_MS));
+  }
+}
+
 /**
  * The chat goes on behind a question on the window (#6308). With no window the question holds
  * this process, but the engine can still start work. After either kind, an ordinary Quit waits
