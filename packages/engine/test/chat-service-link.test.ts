@@ -827,6 +827,24 @@ it("#4187: a bot is changed only from the one the person saw there", async () =>
   expect(engine.links()?.links).toMatchObject([{ botId: "cedar" }]);
 });
 
+it("#9205: direct messages unlinked beside a channel can be linked again, and the channel stays as it was", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const shared = await engine.link(CHANNEL.placeId, "cedar");
+  const first = await engine.link();
+  await engine.call("unlink", { linkId: first });
+  const channel = { id: shared, placeId: CHANNEL.placeId, botId: "cedar", trouble: null };
+  await soon(() => expect(engine.links()?.links).toMatchObject([channel]));
+  expect(engine.links()?.links).toHaveLength(1);
+  const again = await engine.link();
+  expect(again).not.toBe(first);
+  const direct = { id: again, placeId: DIRECT.placeId, botId: "maple", trouble: null };
+  await soon(() => expect(engine.links()?.links).toMatchObject([channel, direct]));
+  await soon(() =>
+    expect([...service.links.keys()].toSorted()).toEqual([shared, again].toSorted()),
+  );
+});
+
 it("#4187: a service this build no longer offers stays while a link to it does, to be unlinked", async () => {
   const service = await chatService();
   const config = { origin: service.origin, discordKey: discord().key };

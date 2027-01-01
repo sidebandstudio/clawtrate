@@ -828,8 +828,9 @@ export function useServiceLinks({
       {asking ? SERVICE_WORDS.linkChannelAsking(service) : SERVICE_WORDS.linkChannel}
     </button>
   );
-  // Without it there is no way to link a channel either.
-  const linkDirect = !chat && yours.length > 0 && service === "slack" && (
+  // Without it there is no way to link a channel either. One that is listed has its own way back.
+  const direct = group.links.some((each) => each.direct && each.by === null);
+  const linkDirect = !direct && yours.length > 0 && service === "slack" && (
     <button
       type="button"
       className="button"

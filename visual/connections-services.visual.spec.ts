@@ -1304,6 +1304,23 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("service-linking")).toContainText(
           "Press Allow in your browser",
         );
+
+        // While they are listed and only lack a permission, that has its own button.
+        await connections(page, "channels", theme);
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+            ...state,
+            serviceLinks: {
+              ...state.serviceLinks!,
+              links: state.serviceLinks!.links.map((each) =>
+                each.id === "link-slack" ? { ...each, trouble: "permission-missing" } : each,
+              ),
+            },
+          })),
+        );
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(page.getByRole("button", { name: "Allow in Slack" })).toBeVisible();
+        await expect(again).toHaveCount(0);
       });
 
       test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({
