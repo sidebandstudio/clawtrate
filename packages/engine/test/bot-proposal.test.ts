@@ -150,8 +150,9 @@ describe("a new bot a bot suggests", () => {
     expect(s.refused("bot.make", s.make())).toMatch(/^You can make a bot only in a turn/);
     const other = String(s.ok("task.create", { botId: "ada" }).events[0]!.taskId);
     s.reads(other);
-    s.asked(other);
-    expect(s.refused("bot.make", s.make({ taskId: other }))).toMatch(/only from its main chat/);
+    expect(s.refused("bot.make", s.make({ taskId: other }))).toMatch(
+      /^You can make a bot only in a turn/,
+    );
     s.asked();
     for (const job of ["", " ", "\u200b", undefined])
       expect(s.refused("bot.make", s.make({ job }))).toBe(

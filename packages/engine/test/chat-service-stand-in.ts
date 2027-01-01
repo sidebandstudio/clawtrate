@@ -328,15 +328,18 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       key: { kty: "OKP", crv: "Ed25519", x: of("key") },
       format: "jwk",
     });
-    const said = chatFileText({
-      origin,
-      method: method as "GET" | "POST",
-      path: url,
-      at: Number(of("at")),
-      name: of("name"),
-      size: of("size"),
-      send: of("send"),
-    });
+    const said = chatFileText(
+      {
+        origin,
+        method: method as "GET" | "POST",
+        path: url,
+        at: Number(of("at")),
+        name: of("name"),
+        size: of("size"),
+        send: of("send"),
+      },
+      Number(of("protocol")),
+    );
     const known = verify(null, Buffer.from(said), key, Buffer.from(of("signature"), "base64url"));
     if (!known || !s.links.has(linkId)) return void response.writeHead(401).end();
     const refused = await s.filing(method);

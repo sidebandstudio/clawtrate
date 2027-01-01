@@ -301,7 +301,6 @@ describe("#3454: code's own colors in the editor", () => {
       const plain = editorColors(iris.dark, side);
       expect(plain.describe(row(code)).line).toBe(`From ${name}`);
       expect(plain.describe(row(code)).reset).toBeUndefined();
-      // Changed here.
       const changed = plain.edit(code, "#c0d0e0");
       const here = editorColors(changed, side, iris.dark).describe(row(code));
       expect(here.line).toBe(`Set here · was from ${name}`);

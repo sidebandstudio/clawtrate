@@ -19,7 +19,7 @@ import { asksForWords, READ_MEMBERS, READ_OTHERS, type From } from "../src/turns
 import type { Scope } from "../src/wire/frames.ts";
 import { CALL_SCOPES, COMMAND_SCOPES } from "../src/wire/scopes.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, serve, until, type Frame, type Peer } from "./socket.ts";
 
 const FROM = {
   me: { allowed: "owner", owner: true },
@@ -42,13 +42,6 @@ const routineOf = (name: string) => ({
 });
 const UNMARKED = { ok: false, reason: unmarkedWrites(undefined) };
 const CHANGES_NOTHING = { ok: false, reason: unmarkedChanges(undefined) };
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 /** A record with two bots, and the apps of the owner, an Owner, a Manager, a Member and nobody. */
 async function engine() {

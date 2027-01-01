@@ -30,7 +30,15 @@ import * as helper from "../src/bots/hold-windows.ts";
 import { FILE_GONE, FILE_UNREADABLE, startEngine } from "../src/index.ts";
 import { changeNamer } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
-import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  keepFolderHelper,
+  manualClock,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 keepFolderHelper();
 
@@ -112,13 +120,6 @@ async function engine(parent = tempDir("engine-task-files-"), start = startEngin
     peer,
     plan: (next: (folder: string) => ScriptStep[][]) => void (plan = next),
   };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 /**

@@ -162,8 +162,6 @@ export class SlackRoom extends InstallationRoom {
     for (const [key, card] of this.#cards) if (card.until <= now) this.#cards.delete(key);
   }
 
-  // --- The sign-in ---------------------------------------------------------------------------
-
   async install(
     given: Parameters<InstallationPort["install"]>[0],
   ): Promise<ChatServicePlace | null> {
@@ -183,7 +181,14 @@ export class SlackRoom extends InstallationRoom {
       ...(read && { read }),
     } satisfies SignIn);
     const reads = given.reads && { reads: given.reads };
-    this.keepHold(request, { engineId, senderId, workspaceId, until, ...reads });
+    this.keepHold(request, {
+      engineId,
+      senderId,
+      workspaceId,
+      until,
+      at: this.parts.now(),
+      ...reads,
+    });
     return this.place(workspaceId, senderId, senderId, "private");
   }
   protected override ready(): boolean {
@@ -344,6 +349,15 @@ export class SlackRoom extends InstallationRoom {
     this.endAll(why);
   }
 
+  /** Slack says that the app, or its sign-in, went at that time. It counts in seconds. */
+  #wentAt(why: ChatEnded, at: number, signIn: SignIn): void {
+    const by = at + 999;
+    if (signIn.at <= by) return this.#over(why);
+    // The app was added again since. What was linked before that is over all the same.
+    this.endAll(why, by);
+    this.host.background(this.leave());
+  }
+
   /** One call with this workspace's sign-in. One that ended there ends here. */
   async #call(
     method: SlackMethod,
@@ -370,8 +384,6 @@ export class SlackRoom extends InstallationRoom {
     return answer;
   }
 
-  // --- In ------------------------------------------------------------------------------------
-
   override async slackEvent(envelope: unknown, full: boolean): Promise<void> {
     const { event_id, event_time, event: raw } = record(envelope) ?? {};
     const event = record(raw);
@@ -379,13 +391,11 @@ export class SlackRoom extends InstallationRoom {
     const signIn = this.host.kept.get<SignIn>("sign-in");
     if (!event || !eventId || !signIn) return;
     const at = typeof event_time === "number" ? event_time * 1000 : 0;
-    // An older installation's end says nothing about this one. Slack counts in seconds.
-    const current = at + 1000 > signIn.at;
-    if (event.type === "app_uninstalled") return void (current && this.#over("app-removed"));
+    if (event.type === "app_uninstalled") return this.#wentAt("app-removed", at, signIn);
     if (event.type === "tokens_revoked") {
       const bots = record(event.tokens)?.bot;
-      if (current && Array.isArray(bots) && bots.includes(signIn.botUserId))
-        this.#over("sign-in-ended");
+      if (Array.isArray(bots) && bots.includes(signIn.botUserId))
+        this.#wentAt("sign-in-ended", at, signIn);
       return;
     }
     const channel = stableId(event.channel);
@@ -758,8 +768,6 @@ export class SlackRoom extends InstallationRoom {
     await this.#say(spot, line(bot), link);
   }
 
-  // --- Signs and lines -------------------------------------------------------------------------
-
   /** Slack's own working line with Stop, or the service's line where Slack doesn't take it. */
   async #showWorking(
     link: Link,
@@ -1037,8 +1045,6 @@ export class SlackRoom extends InstallationRoom {
     }
   }
 
-  // --- Out -------------------------------------------------------------------------------------
-
   protected async post(link: Link, send: ChatSend): Promise<ChatSendOutcome> {
     const { what, threadId } = send;
     const thread = stableId(threadId);
@@ -1229,8 +1235,6 @@ export class SlackRoom extends InstallationRoom {
     }
   }
 
-  // --- Reading a channel -------------------------------------------------------------------------
-
   override async readOn(
     engineId: string,
     linkId: string,
@@ -1344,8 +1348,6 @@ export class SlackRoom extends InstallationRoom {
       more: thread !== null && has_more === true,
     });
   }
-
-  // --- Files -------------------------------------------------------------------------------------
 
   async fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null> {
     if (!this.find(engineId, linkId)) return null;

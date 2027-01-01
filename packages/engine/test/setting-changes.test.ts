@@ -61,7 +61,7 @@ import { TURN_LIMIT_DEFAULT_MINUTES } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { commandScope } from "../src/wire/scopes.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const OPERATOR = "operator-secret-3873-5d1a-4e7c-b290";
@@ -1845,13 +1845,6 @@ describe("#3873: a bot changes its own access", () => {
     expect(ada(s)).toEqual(before);
   });
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame = {}) {

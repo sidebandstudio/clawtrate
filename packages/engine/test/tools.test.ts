@@ -3151,9 +3151,10 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    // Two of them are offered only where a bot can use the Mac (#4657, #3873).
+    // Two of them are offered only where a bot can use the Mac (#4657, #3873), and one only where
+    // Google sign-in is set up (#9106).
     for (const kept of OWN_TOOLS)
-      expect([...names, "set_mac_access", "set_mac_level"]).toContain(kept);
+      expect([...names, "set_mac_access", "set_mac_level", "connect_google"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -3296,16 +3297,19 @@ if (process.argv[2] === "serve") {
     const e = await engine({ asks: true });
     const { token, taskId } = await e.working();
     const { mcp } = await e.client(token);
-    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Ada" } });
+    const db = new DatabaseSync(e.path);
+    db.exec("UPDATE bots SET status = 'failed' WHERE id = 'bo'");
+    db.close();
+    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Bo" } });
     expect(end.isError).toBe(true);
     expect(end.content).toEqual([
       { type: "text", text: expect.any(String) },
       {
         type: "text",
-        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/ada)`,
+        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/bo)`,
       },
     ]);
-    expect(e.record.view((state) => state.bot("ada")?.status)).toBe("ready");
+    expect(e.record.view((state) => state.bot("bo")?.status)).toBe("failed");
     expect(e.record.snapshot(taskId).requests).toEqual([]);
   });
 

@@ -14,6 +14,8 @@ import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 const AT = NOW.getTime();
 const SAID = "New Codex bots now use Codex\u00a0·\u00a0Work.";
 const BACK = "New Codex bots use Codex again.";
+const T3_OFF = "Otto turned T3 Code off for your bots.";
+const T3_BACK = "T3 Code is on again for your bots.";
 const GOES_ON = "mini-2 is still being added. How it ends will show here.";
 /** A card in two lines: what is asked, then what a yes allows. */
 const FREE = [
@@ -192,6 +194,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             await expect(button).toHaveAccessibleName(`Undo: ${SAID}`);
           }
           await picture(line, `setting-change-${name}-${theme}-${size.name}.png`);
+        });
+
+      if (theme === "dark")
+        test("#9096: a bot that turned T3 Code off says so for every bot, with Undo, and that it is on again", async ({
+          page,
+        }) => {
+          const off = (more: Partial<NonNullable<Message["change"]>>) => {
+            const held = changed({ setting: "t3-code:every-bot", from: true, to: false, ...more });
+            const [asked, line] = held.messages;
+            return {
+              ...held,
+              messages: [
+                { ...asked!, text: "Turn T3 Code off." },
+                { ...line!, text: T3_OFF },
+              ],
+            };
+          };
+          const line = (await show(page, off({}), theme)).getByTestId("engine-line");
+          await expect(line.getByRole("status")).toHaveText(T3_OFF);
+          await expect(line.getByRole("button")).toHaveAccessibleName(`Undo: ${T3_OFF}`);
+          await picture(line, `setting-change-t3-code-off-dark-${size.name}.png`);
+          await show(page, off({ undone: true, undoneText: T3_BACK }), theme);
+          await expect(line.getByRole("status")).toHaveText(T3_BACK);
+          await expect(line.getByRole("button")).toHaveCount(0);
+          await picture(line, `setting-change-t3-code-undone-dark-${size.name}.png`);
         });
 
       if (theme === "dark")

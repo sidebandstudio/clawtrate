@@ -118,7 +118,6 @@ export async function appearance(page: Page) {
   return settings;
 }
 
-/** Import theme's dialog, open. */
 export async function importDialog(page: Page) {
   const settings = await appearance(page);
   await settings.getByRole("button", { name: "Import theme" }).click();

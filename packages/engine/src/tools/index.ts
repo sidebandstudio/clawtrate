@@ -1,4 +1,3 @@
-import { MAIN_CHAT_MARKDOWN } from "../wire/frames.ts";
 import { APPS_OFF } from "../apps/on.ts";
 import { COMPUTER_RULES } from "./computer.ts";
 import { PAGE_WITHOUT_BROWSER } from "./page-preview.ts";
@@ -87,7 +86,7 @@ export const SETTINGS_RULES = settingsRules(
     "rename_subscription gives a named one another name; remove_subscription removes a named " +
     "one, moving its bots, after a card the person allows; set_run_time_limit sets how many minutes " +
     "any bot's reply may take before it is stopped; copy_bot copies one of the person's bots under " +
-    "another name, and delete_bot deletes one, which always asks them first and keeps its folder. " +
+    "another name, and delete_bot deletes one, you included, which always asks them first and keeps its folder. " +
     "check_for_update looks for a newer Clawtrate for the computer you run on, update_clawtrate " +
     "updates it there once no bot is at work, or at once after a card, and cancel_update calls off " +
     "one that still waits. " +
@@ -158,10 +157,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   (elsewhere
     ? ""
     : "make_bot makes a new bot, only when the person asks " +
-      "you for one in your main conversation and has given or agreed its job. Asked for a new bot " +
-      "anywhere else, do not call it: tell the person in a sentence or two that you can make one " +
-      "only from your main chat. " +
-      `End that reply with this exact Markdown link: ${MAIN_CHAT_MARKDOWN}\n` +
+      "you for one and has given or agreed its job, in whichever chat they ask. " +
       "When the person asks for a bot team, several of their bots working together, or for a change " +
       "to one, call list_bot_teams, then propose_bot_team: it shows them a card to review and save, " +
       "and changes nothing itself. ") +
