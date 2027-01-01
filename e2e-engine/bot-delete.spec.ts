@@ -174,28 +174,28 @@ test("#4726: Undo brings a deleted bot back with its folder, open again, and it 
 test("#9152: once Undo is gone, a deleted bot is put back from Settings with its folder, and its row goes", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Medlar");
-  await openBot(page, "Medlar");
-  const dialog = await openDelete(page, "Medlar");
+  const botId = await seedBot(URL, "Loquat");
+  await openBot(page, "Loquat");
+  const dialog = await openDelete(page, "Loquat");
   await expect(dialog.getByTestId("delete-final")).toHaveText(
-    "After that, you can still put Medlar back in Settings.",
+    "After that, you can still put Loquat back in Settings.",
   );
-  await dialog.getByTestId("delete-type").fill("Medlar");
-  await dialog.getByRole("button", { name: "Delete Medlar" }).click();
-  await expect(page.getByTestId("rail-notice")).toContainText("Medlar was deleted");
-  await goneFromRail(page, "Medlar");
+  await dialog.getByTestId("delete-type").fill("Loquat");
+  await dialog.getByRole("button", { name: "Delete Loquat" }).click();
+  await expect(page.getByTestId("rail-notice")).toContainText("Loquat was deleted");
+  await goneFromRail(page, "Loquat");
   await expect(page.getByTestId("rail-notice")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page
     .getByRole("navigation", { name: "Settings" })
     .or(page.getByTestId("settings"));
   await settings.getByRole("button", { name: "General", exact: true }).click();
-  const back = page.getByRole("button", { name: "Put back Medlar", exact: true });
+  const back = page.getByRole("button", { name: "Put back Loquat", exact: true });
   await back.click();
   await expect(back).toHaveCount(0);
   await page.getByRole("button", { name: "Back to chats" }).click();
-  await expect(botRow(page, "Medlar")).toHaveCount(1);
-  expect(keptBot(botId)?.name).toBe("Medlar");
+  await expect(botRow(page, "Loquat")).toHaveCount(1);
+  expect(keptBot(botId)?.name).toBe("Loquat");
   expect(removedFolders(botId)).toEqual([]);
 });
 
