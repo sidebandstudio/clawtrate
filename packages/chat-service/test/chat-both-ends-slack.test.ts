@@ -203,6 +203,27 @@ it("#5896: a late new chat at Slack starts the chat before the later question ru
   expect(ends.given).toHaveLength(1);
 });
 
+it("#9164: in Slack the next message goes on with the chat, and says so when that was deleted", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  ends.answer = () => "The blue one.";
+  await person.types("Which one?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER, "The blue one."]));
+  await ends.quiet();
+  const first = ["person: Is the light on?", `bot: ${ANSWER}`];
+  const [chat] = await ends.chats();
+  expect(chat).toEqual([...first, "person: Which one?", "bot: The blue one."]);
+
+  await ends.engine.ask("command", "task.delete", { taskId: ends.engine.tasks()[0]!.id });
+  await person.types("And the red one?");
+  const line = "Your last chat was deleted in Clawtrate, so this is a new one.";
+  await soon(() => expect(person.sees()).toEqual([ANSWER, "The blue one.", line, "The blue one."]));
+  expect(await ends.chats()).toEqual([["person: And the red one?", "bot: The blue one."]]);
+});
+
 it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
   const ends = await bothEnds();
   const { engine, world } = ends;

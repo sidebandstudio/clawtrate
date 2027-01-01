@@ -298,6 +298,21 @@ describe("a message from Slack", () => {
     expect(engine.deliveries.map(({ audience }) => audience)).toEqual(["shared", "shared"]);
   });
 
+  it("#9164: the engine is told which direct messages were written in no thread", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    const first = world.direct("What is 17 times 3?");
+    await world.post(world.event(first));
+    await world.post(world.event(world.direct("Are you sure?", { thread_ts: first.ts })));
+    await world.post(world.event(world.direct("And that times two?")));
+    await world.host.settled();
+    expect(engine.deliveries.map((one) => ("follows" in one ? one.follows : null))).toEqual([
+      true,
+      null,
+      true,
+    ]);
+  });
+
   it("#4187: Stop goes to the engine from the linked person alone", async () => {
     const engine = await world.engine();
     await world.link(engine);

@@ -61,9 +61,8 @@ import {
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
 import { taskFileReaders } from "../src/bots/work.ts";
 import { EngineRecord } from "../src/record.ts";
-import { SCHEMA_VERSION } from "../src/schema.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
+import { BEFORE_UNCHECKED } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the tests that need one.
@@ -680,9 +679,7 @@ describe("a task's files", () => {
     await e.started.close();
     const path = join(e.home, "record.sqlite");
     const db = new DatabaseSync(path);
-    db.exec(
-      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
-    );
+    db.exec(`${BEFORE_UNCHECKED} UPDATE meta SET value = '135' WHERE key = 'schema_version';`);
     db.close();
     writeFileSync(join(folder, "new.tmp"), "saved again");
     renameSync(join(folder, "new.tmp"), join(folder, "plan.md"));

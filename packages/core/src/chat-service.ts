@@ -456,6 +456,11 @@ export type ChatDelivery = ChatServicePlace & {
    * privately. Not said: it was sent anywhere else. Discord says it itself, in what it signed.
    */
   direct?: true;
+  /**
+   * From Slack: a direct message written in the conversation itself, in no thread. Its answer starts
+   * a thread under it, and it goes on with what was said there last. Not said by an older service.
+   */
+  follows?: true;
 } & (
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */

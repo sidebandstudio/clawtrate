@@ -474,6 +474,7 @@ export class SlackRoom extends InstallationRoom {
           sentAt: Number(ts) * 1000 || at,
           threadId: thread,
           ...(direct && { direct }),
+          ...(direct && thread === ts && { follows: true as const }),
           kind: "message",
           text: event.text,
           files: slackFiles(event, user, signIn.botUserId),
