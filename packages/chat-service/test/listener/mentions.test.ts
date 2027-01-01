@@ -603,7 +603,7 @@ describe("A mention in a server", () => {
     expect(await server.press(`stop ${message.id}`, message.id)).toEqual({ type: 6 });
     await soon(() =>
       expect(server.world.discord.calls.slice(before).map(({ body }) => body)).toMatchObject([
-        { content: "Stop didn't get through. Press it again.", flags: 64 },
+        { content: "Stop didn't get through. Press it again.", flags: 68 },
       ]),
     );
     expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]);
