@@ -105,10 +105,10 @@ for (const width of [1440, 390]) {
       // Allow turns it on, and Undo turns it off.
       await engine.owner.command("bot.update", { botId, fast: false });
       await send('#call set_fast_mode {"on":true}');
-      const card = page.getByText("Turn on fast mode for Pip?");
-      await expect(card).toBeVisible();
+      const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
+      await expect(card.getByRole("heading")).toHaveText("Turn on fast mode for Pip?");
       expect(engine.owner.bot(botId)?.fast).toBe(false);
-      await page.getByRole("button", { name: "Allow", exact: true }).click();
+      await card.getByRole("button", { name: "Allow", exact: true }).click();
       const on =
         "Pip turned on fast mode. Quicker and costs more: it uses your limit faster, or you pay extra.";
       await expect(lines.nth(2).getByRole("status")).toHaveText(on);
