@@ -341,7 +341,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       Number(of("protocol")),
     );
     const known = verify(null, Buffer.from(said), key, Buffer.from(of("signature"), "base64url"));
-    if (!known || !s.links.has(linkId)) return void response.writeHead(401).end();
+    const late = Math.abs(Date.now() + s.ahead - Number(of("at"))) > 5 * 60_000;
+    if (!known || late || !s.links.has(linkId)) return void response.writeHead(401).end();
     const refused = await s.filing(method);
     if (refused !== undefined) return void response.writeHead(refused).end();
     if (method === "GET") {
@@ -354,6 +355,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       return void response.writeHead(413).end();
     const id = `F-out-${s.handed.length + 1}`;
     const send = of("send") === "" ? undefined : (JSON.parse(of("send")) as ChatFileSend);
+    if (send && Math.abs(Date.now() + s.ahead - send.at) > CHAT_SEND_MAX_AGE_MS)
+      return void response.end(JSON.stringify({ outcome: "failed", why: "too-late" }));
     s.handed.push({
       linkId,
       id,
