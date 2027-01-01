@@ -327,7 +327,6 @@ export function machineTransport(options: MachineTransportOptions): Transport {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
 // Programs.
 
 interface Outcome extends Answer {
@@ -584,7 +583,6 @@ async function callProgram(
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // A new computer's key.
 
 const KEY_FOLDER_PREFIX = "ctk-";
@@ -691,7 +689,6 @@ async function appendLine(path: string, line: string): Promise<boolean> {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // The forward.
 
 const POLL_MS = 100;
@@ -848,7 +845,6 @@ async function isOwnSocket(path: string): Promise<boolean> {
 /** Removes the forward's own folder, by its exact path. */
 const removeFolder = (dir: string) => rm(dir, { recursive: true, force: true }).catch(() => {});
 
-// ---------------------------------------------------------------------------------------------
 // The person's settings files.
 
 /**

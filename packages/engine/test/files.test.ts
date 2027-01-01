@@ -43,7 +43,7 @@ import {
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and not operate.
 const READER = "reader-secret-2b8e-4c1d-9f60-3a7e";
@@ -134,14 +134,6 @@ async function engine(
     for (const resolve of held.splice(0)) resolve();
   };
   return { home, clock, engine: started, given, steered, opened, release };
-}
-
-/** The next frame `match` takes; the others are skipped. */
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

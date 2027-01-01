@@ -30,7 +30,7 @@ import type * as Writes from "../src/devices/writes.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { RUNS_PAUSED_MS } from "../src/start.ts";
 import { addPerson } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** Whose each chat is now: a stand-in for the record, which an engine that runs keeps to itself. */
 const chatsOf = vi.hoisted(() => new Map<string, string | null>());
@@ -49,12 +49,6 @@ const OWNERS_CHAT = "This is the owner's chat. Only the owner can write here.";
 const WAITS = "The running turn can't take a message now. This one waits for it.";
 
 let ids = 0;
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 async function request(peer: Peer, t: "read" | "command" | "call", kind: string, payload: Frame) {
   const id = `ask-${++ids}`;
   peer.send({ t, id, kind, payload });

@@ -90,6 +90,7 @@ const INSTALLATION_CALLS = [
   "fileArrived",
   "fileSource",
   "fileTarget",
+  "gone",
   "heardFile",
   "heardFileSent",
   "held",

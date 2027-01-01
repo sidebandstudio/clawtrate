@@ -20,7 +20,7 @@ import {
 import { ONE_SUGGESTED } from "../src/bots/make.ts";
 import { MOVE_CHANGED, MOVE_NOT_TAKEN } from "../src/move.ts";
 import { viewEvent } from "../src/older-view.ts";
-import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
+import { T3_CODE_TOOLS, T3_WORDS } from "../src/tools/t3code.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import type { Payload } from "../src/types.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
@@ -28,6 +28,8 @@ import { connected, FREE, LIST, PAID } from "./google-models-setup.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { moveTo, otherComputer, removeUnfinished } from "./moved.ts";
 import { manualClock, serve } from "./socket.ts";
+
+const T3_STAND_IN = join(import.meta.dirname, "t3-stand-in.mjs");
 
 /** What was read, which no bot on a model that may not is ever given. */
 const SECRET = "Harbour lunch at noon";
@@ -961,6 +963,37 @@ describe("what every bot is given", () => {
     expect(await told("send_to_t3_thread", { thread: "a", message: SECRET })).toBe(NOT_T3);
     // Past the rule, and stopped only because there is no T3 Code here.
     expect(await told("list_t3_threads", {})).not.toBe(NOT_T3);
+  });
+
+  it("#9096: in such a chat the bot turns T3 Code on and says what it can't do there, and a send says to stop", async () => {
+    const s = await bots();
+    const taskId = await s.readChat();
+    s.ok("settings.set", { t3Code: true });
+    s.ok("message.send", { taskId, text: "enable t3code use" });
+    const { turnId } = s.begin(taskId);
+    const person = tempDir("t3-person-");
+    writeFileSync(
+      join(person, "t3-stand-in.json"),
+      JSON.stringify({ environment: "env-here", projects: [], threads: [] }),
+    );
+    const kept = new Map();
+    const context = {
+      ...{ botId: "maple", taskId, turnId, record: s.record, itemKnown: true },
+      ...{ signInsOf: () => kept, ownersWords: () => [], computerName: () => "Studio" },
+      signal: new AbortController().signal,
+      t3Code: {
+        find: async () => ({ kind: "app", executable: process.execPath, entry: T3_STAND_IN }),
+        env: { HOME: person, PATH: process.env.PATH },
+      },
+    } as unknown as ToolContext;
+    const tool = (name: string) => T3_CODE_TOOLS.find((each) => each.name === name)!;
+    expect(await tool("set_t3_code").run({ on: true } as never, context)).toMatchObject({
+      text: `${T3_WORDS.alreadyOn("Studio")} ${T3_WORDS.onlyReads.google}`,
+    });
+    const send = { thread: "a", message: SECRET } as never;
+    await expect(
+      (async () => tool("send_to_t3_thread").run(send, context))(),
+    ).rejects.toMatchObject({ message: NOT_T3, advice: T3_WORDS.sendNothing });
   });
 });
 

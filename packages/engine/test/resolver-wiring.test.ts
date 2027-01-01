@@ -9,7 +9,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type * as Work from "../src/bots/work.ts";
 import { startEngine } from "../src/index.ts";
 import { SETTINGS_CHANGED_LINE } from "../src/turns/runner.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const stale = vi.hoisted(() => ({ on: false }));
 
@@ -29,12 +29,6 @@ vi.mock("../src/bots/work.ts", async (actual) => {
 });
 
 let commands = 0;
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
   const id = `wiring-${++commands}`;
   peer.send({ t: "command", id, kind, payload });

@@ -27,7 +27,7 @@ const said = (page: Page, text: string) => transcript(page).getByText(text, { ex
 async function pressStill(choice: Locator) {
   await choice.scrollIntoViewIfNeeded();
   await choice.focus();
-  await choice.click();
+  await choice.click({ scroll: "none" });
 }
 
 /** The scripted replies: to a message that asks for nothing, to an approval, to a question. */

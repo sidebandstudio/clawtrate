@@ -11,7 +11,10 @@ dir="$1"
 here="$(cd "$(dirname "$0")" && pwd)"
 remote="${2:-$(git -C "$here" remote get-url origin)}"
 list="$(realpath "${3:-$here/older-releases.json}")"
-commits="$(node -e 'for (const { commit } of require(process.argv[1])) console.log(commit)' "$list")"
+commits="$(node -e '
+  const commits = require(process.argv[1]).map(({ commit }) => commit);
+  for (const commit of new Set(commits)) console.log(commit);
+' "$list")"
 for commit in $commits; do
   into="$dir/$commit"
   rm -rf "$into"

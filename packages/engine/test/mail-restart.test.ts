@@ -15,7 +15,16 @@ import { createFileStore } from "../src/tools/files.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { googleServer } from "./google-server.ts";
-import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const DESK = "desk@example.com";
 const ENV = { ENGINE_TEST: "yes" };
@@ -24,13 +33,6 @@ const CARD_CLOSED = "That question is no longer open.";
 const CLOSED = { id: "mail-waiting", status: "closed", mail: "waiting" };
 /** Both emails once a start settled them: the approved one not confirmed, the other closed. */
 const SETTLED = [{ id: "mail-sending", status: "answered", mail: "unconfirmed" }, CLOSED];
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 /** A command on `peer`, and its result. */

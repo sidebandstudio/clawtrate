@@ -22,48 +22,48 @@ type Measured = [alone: number[], everything: number[]];
 const COST = {
   slack: {
     plain: [
-      [1, 4.15, 41, 10],
-      [1, 4.25, 45.4, 13.7],
+      [1, 4.15, 43, 10],
+      [1, 4.25, 47.6, 13.7],
     ],
     reads: [
-      [2, 6.15, 48, 11],
-      [2, 7.25, 65.4, 20.5],
+      [2, 6.15, 51, 11],
+      [2, 7.25, 69.6, 20.5],
     ],
     gives: [
-      [2, 8.2, 65, 14],
-      [2, 8.3, 71.35, 19.7],
+      [2, 8.2, 68, 14],
+      [2, 8.3, 74.55, 19.7],
     ],
     posts: [
       [2, 8.3, 86, 20],
-      [2, 9.4, 108.7, 32.65],
+      [2, 9.4, 110.8, 32.65],
     ],
   },
   discord: {
     plain: [
-      [1, 4.15, 43, 12],
-      [1, 5.25, 67.7, 21.7],
+      [1, 4.15, 45, 12],
+      [1, 5.25, 70.85, 21.7],
     ],
     reads: [
-      [2, 6.15, 51, 14],
-      [2, 8.25, 89.7, 32.5],
+      [2, 6.15, 54, 14],
+      [2, 8.25, 94.85, 32.5],
     ],
     gives: [
-      [2, 8.15, 56, 16],
-      [2, 9.25, 81.7, 26.7],
+      [2, 8.15, 59, 16],
+      [2, 9.25, 85.85, 26.7],
     ],
     posts: [
-      [2, 7.25, 72, 18],
-      [2, 8.35, 98.9, 29.65],
+      [2, 7.25, 73, 18],
+      [2, 8.35, 100.95, 29.65],
     ],
   },
   listener: {
     mention: [
-      [2, 17.75, 140, 36],
-      [2, 18.85, 206.65, 52.65],
+      [2, 17.75, 142, 36],
+      [2, 18.85, 209.7, 52.65],
     ],
     direct: [
-      [0, 7.35, 48, 14],
-      [0, 8.45, 72.75, 22.7],
+      [0, 7.35, 50, 14],
+      [0, 8.45, 75.85, 22.7],
     ],
   },
 } satisfies Record<string, Record<string, Measured>>;
@@ -167,8 +167,9 @@ const read = async (id: string) => {
   await file.arrayBuffer();
 };
 
+const cost = ([worker, rooms, read, written]: number[]) => ({ worker, rooms, read, written });
+
 describe("nobody asking", () => {
-  const cost = ([worker, rooms, read, written]: number[]) => ({ worker, rooms, read, written });
   const nothing = cost([0, 0, 0, 0]);
 
   it("#4187: an engine that waits costs nothing, however long and however often it pings", async () => {
@@ -204,6 +205,34 @@ describe("nobody asking", () => {
     await world.post(world.event(world.direct("the answer", { bot_id: "B0APP" })));
     await world.host.settled();
     expect(since(before)).toEqual(cost([1, 1, 1, 0]));
+  });
+});
+
+describe("a link that ends at Slack", () => {
+  /** What its end costs until nothing of it is left, with the word to its engine lost so often. */
+  const ends = async (lost: number) => {
+    engine = await world.engine({}, own);
+    await world.link(engine, { linkId: `link-${(number += 1)}` });
+    await later(3 * DAY);
+    await later(3 * DAY);
+    const before = costs();
+    if (lost > 0) world.host.lost.add("ended");
+    await world.post(world.event({ type: "app_uninstalled" }));
+    await world.host.settled();
+    for (let i = 1; i <= lost; i += 1) {
+      if (i === lost) world.host.lost.clear();
+      await later(i * MINUTE);
+    }
+    await later(DAY);
+    return since(before);
+  };
+
+  it("#6381: costs what it takes to tell its engine once, and the same again each time that is lost", async () => {
+    expect([await ends(0), await ends(1), await ends(2)]).toEqual([
+      cost([1, 4, 40, 15]),
+      cost([1, 5, 60, 20]),
+      cost([1, 6, 78, 25]),
+    ]);
   });
 });
 

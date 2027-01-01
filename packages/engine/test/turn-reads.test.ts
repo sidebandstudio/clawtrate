@@ -480,6 +480,7 @@ const OWNERS_CALLS: Record<string, Frame> = {
   turn_sharing_off: {},
   send_to_t3_thread: { thread: "thread-1", message: "Go on." },
   start_t3_thread: { project: "/work/site", message: "Go on." },
+  set_t3_code: { on: true },
   make_widget: { design: {}, values: {} },
   update_widget: { widget: "one", values: {} },
 };
