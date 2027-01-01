@@ -43,7 +43,8 @@ export const madeNotes = (folder: string) => {
         writeFileSync(file(made), note, { mode: 0o600, flush: true });
       } catch {
         // The install goes on. Without its note, a folder that a crash or a close leaves is cleared by
-        // nobody; without its job there, the next start installs again and doesn't ask for that first.
+        // nobody; without its job there, the next start doesn't ask for that job, and offers an install
+        // at once.
       }
     },
     drop(made: Made): void {
