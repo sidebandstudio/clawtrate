@@ -9,6 +9,8 @@ import {
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { EngineRefusal } from "@clawtrate/engine-client";
+import { ChatInFrontContext } from "../src/file-links.ts";
 import { SentFiles } from "../src/components/SentFiles.tsx";
 import { BotFile, BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
@@ -129,7 +131,7 @@ function phone(
         connection.gatewayId = id;
         for (const listener of listeners) listener();
       }),
-    show: (onScreen: boolean, canLoad = true, fill = false, attachments = files) =>
+    show: (onScreen: boolean, canLoad = true, fill = false, attachments = files, inFront = true) =>
       act(async () => {
         const el = createElement(BotFiles, {
           taskKey: key,
@@ -139,8 +141,9 @@ function phone(
           canLoad,
           fill,
         });
-        if (tree) tree.update(el);
-        else tree = create(el, { createNodeMock });
+        const chat = createElement(ChatInFrontContext.Provider, { value: inFront }, el);
+        if (tree) tree.update(chat);
+        else tree = create(chat, { createNodeMock });
       }),
   };
 }
@@ -817,4 +820,56 @@ it("#8924: VoiceOver hears that a large file is read and shared, and never the l
   app.shareFile.mockResolvedValueOnce("dismissed");
   await app.press("bot-file-save");
   expect(announced).toEqual(["Reading…", "Shared.", "Reading…"]);
+});
+
+it("#9089: covering the chat cancels a pending Save and the row can save again", async () => {
+  const app = large();
+  const row = app.files(MAX_CHAT_FILE_BYTES + 3, "Tour.mp4");
+  await app.show(true, true, false, row);
+  await app.press("bot-file-save");
+  await app.show(true, true, false, row, false);
+  await app.show(true, true, false, row);
+  expect(host("bot-file-save").props.accessibilityState.busy).toBe(false);
+  await app.press("bot-file-save");
+  await act(async () => app.go.resolve());
+  expect(app.handedFile).toHaveBeenCalledTimes(2);
+  expect(app.shared()).toEqual(["Tour.mp4"]);
+});
+
+it("#9090: the picture viewer shares a bot's named file under its own name", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  runtime.mockReturnValue({ ...runtime(), engine: true });
+  await app.show(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("picture-viewer-share").props.onPress({ nativeEvent: {} }));
+  expect(app.shareFile).toHaveBeenCalledWith("trail.png", fromBase64(data), expect.anything());
+});
+
+it("#9091: Save offers no retry for a large file the engine says is gone", async () => {
+  const app = large();
+  await app.show(true, true, false, app.files(MAX_CHAT_FILE_BYTES + 3, "Tour.mp4"));
+  await app.press("bot-file-save");
+  await act(async () => app.go.reject(new EngineRefusal("This file is gone.")));
+  expect(host("bot-file-note").props.children).toBe("Couldn't save it. This file is gone.");
+  expect(() => host("bot-file-retry")).toThrow();
+});
+
+it("#9092: a file stays busy until its native reader opens or fails", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  const opening = Promise.withResolvers<string>();
+  const open = vi.fn(() => opening.promise);
+  runtime.mockReturnValue({ ...runtime(), previews: { open } });
+  await app.show(false, true, false, [
+    { artifactId, name: "map.pdf", mimeType: "application/pdf", sizeBytes: bytes },
+  ]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(open).toHaveBeenCalledOnce();
+  expect(host("bot-file-note").props.children).toBe("Reading…");
+  expect(host("bot-file-save").props.disabled).toBe(true);
+  await act(async () => opening.resolve("failed"));
+  expect(host("bot-file-save").props.disabled).toBe(false);
+  expect(host("bot-file-preview-retry")).toBeDefined();
 });

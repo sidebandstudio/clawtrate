@@ -324,6 +324,72 @@ it("#7993: copies survive another refusal, and a late success only clears its ow
 });
 
 const garden = JSON.stringify(["here", "e1", "p1", "", "", "garden"]);
+const inApps = (place: string) =>
+  store.attach(slot, place, "1", store.about(place), { ...props, fills: true }, true);
+
+it("#7947: a form opened in Apps is the one from the chat, and the chat has it back", () => {
+  const page = type(placeOf("t1"), "beans");
+  // Not before its chat lets go of it, and only once the person opened the app from there.
+  expect(store.hand(placeOf("t1"))).toBe(true);
+  expect(store.handed(garden)).toBeUndefined();
+  store.detach(page);
+  expect(store.handed(garden)).toBe(placeOf("t1"));
+  expect(inApps(placeOf("t1"))).toBe(page);
+  expect(store.handed(garden)).toBe(placeOf("t1"));
+  store.typed(page, [["Idea", "beans and peas", false]]);
+  store.detach(page);
+  expect(open(placeOf("t1"))).toBe(page);
+  expect(page.view.props.fills).toBeUndefined();
+  expect(page.typed).toEqual([["Idea", "beans and peas", false]]);
+  expect(store.handed(garden)).toBeUndefined();
+  expect(words(placeOf("t1"))).toBeUndefined();
+});
+
+it("#7947: a form Apps wasn't opened from stays with its chat", () => {
+  store.detach(type(placeOf("t1"), "beans"));
+  expect(store.handed(garden)).toBeUndefined();
+  // Nothing is unfinished in this one, so nothing goes along.
+  const page = open(placeOf("t2"));
+  expect(store.hand(placeOf("t2"))).toBe(true);
+  store.detach(page);
+  expect(store.handed(garden)).toBeUndefined();
+});
+
+it("#7947: other unfinished words in Apps keep the chat's form in the chat", () => {
+  const done = store.holdOwn(garden);
+  const page = type(placeOf("t1"), "beans");
+  expect(store.hand(placeOf("t1"))).toBe(false);
+  store.detach(page);
+  expect(store.handed(garden)).toBeUndefined();
+  expect(open(placeOf("t1"))).toBe(page);
+  done();
+  expect(store.hand(placeOf("t1"))).toBe(true);
+  store.detach(page);
+  // Another chat's form for the same app is as unfinished as one begun in Apps.
+  const other = type(placeOf("t2"), "peas");
+  expect(store.hand(placeOf("t2"))).toBe(false);
+  store.detach(other);
+  expect(store.handed(garden)).toBe(placeOf("t1"));
+});
+
+it("#7947: a form saved in Apps goes once it is out of view, and one started over there stays there", () => {
+  const page = type(placeOf("t1"), "beans");
+  store.hand(placeOf("t1"));
+  store.detach(page);
+  inApps(placeOf("t1"));
+  store.forget(placeOf("t1"));
+  store.detach(page);
+  expect(store.pages()).toEqual([]);
+  const again = inApps(placeOf("t1"));
+  expect(store.handed(garden)).toBe(placeOf("t1"));
+  store.typed(again, []);
+  store.edited(again, false);
+  expect(store.handed(garden)).toBe(placeOf("t1"));
+  store.detach(again);
+  expect(store.handed(garden)).toBeUndefined();
+  expect(words(placeOf("t1"))).toBeUndefined();
+});
+
 const note = (words: string): TypedField[] => [["Note", words, false]];
 
 it("#7993: editing one form replaces its copy and a late save leaves its next refusal alone", () => {

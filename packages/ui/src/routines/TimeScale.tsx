@@ -1,10 +1,15 @@
 import { useId } from "react";
+import { CLOCK_HOURS } from "@clawtrate/core";
 import { mix } from "../appearance/colour.ts";
 import { haptic } from "../haptics.ts";
 
 const DAY = 24 * 60;
 const STEP = 15;
 const ticks = Array.from({ length: DAY / STEP + 1 }, (_, index) => <i key={index} />);
+
+const HOURS = CLOCK_HOURS.hourCycle
+  ? ["00", "06", "12", "18", "24"]
+  : ["12 AM", "6 AM", "Noon", "6 PM", "12 AM"];
 
 export function TimeScale({ time, onChange }: { time: string; onChange: (time: string) => void }) {
   const hour = Number(time.slice(0, 2));
@@ -24,18 +29,18 @@ export function TimeScale({ time, onChange }: { time: string; onChange: (time: s
         {time && <span style={{ left: `${(minutes / DAY) * 100}%` }} />}
       </div>
       <div className="r-hours" aria-hidden="true">
-        <span>12 AM</span>
-        <span>6 AM</span>
-        <span>Noon</span>
-        <span>6 PM</span>
-        <span>12 AM</span>
+        {HOURS.map((hour, index) => (
+          <span key={index}>{hour}</span>
+        ))}
       </div>
       <input
         type="range"
         aria-label="Time of day"
         aria-valuetext={
           time
-            ? `${hour % 12 || 12}:${time.slice(3)} ${hour < 12 ? "AM" : "PM"}`
+            ? CLOCK_HOURS.hourCycle
+              ? time
+              : `${hour % 12 || 12}:${time.slice(3)} ${hour < 12 ? "AM" : "PM"}`
             : "No time selected"
         }
         min={0}

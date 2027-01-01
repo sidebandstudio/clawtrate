@@ -319,8 +319,9 @@ function newTimes(input: Record<string, unknown>): string | undefined {
   return words === null ? undefined : `${words} ${zoneCity(zone)}`;
 }
 
-/** An effort level as the effort menu names it: "high" is "High". */
-export const levelName = (level: string): string => level.charAt(0).toUpperCase() + level.slice(1);
+/** An effort level as the effort menu names it (`levelWord` in `@clawtrate/ui`): "high" is "High". */
+export const levelName = (level: string): string =>
+  level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1);
 
 /** "send_file" as a person would read it: "Send file". */
 const readable = (tool: string) => {

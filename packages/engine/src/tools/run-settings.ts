@@ -3,6 +3,7 @@
 // settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Each changes only
 // the bot itself, effort and fast mode from its next run. `set_fast_mode` also makes the bot quicker
 // for a person who names nothing, and never turns fast mode on for that without their press.
+import { levelName } from "@clawtrate/agents";
 import { z } from "zod";
 import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
@@ -85,6 +86,10 @@ function own(context: ToolContext) {
   return found;
 }
 
+/** A level by the name the person's menu has, and the id `set_effort` takes where that is another. */
+const levelWithId = (level: string): string =>
+  levelName(level).toLowerCase() === level ? levelName(level) : `${levelName(level)} (${level})`;
+
 /** Commits the bot's own change, or refuses in the engine's words. */
 function commit(context: ToolContext, payload: Record<string, unknown>) {
   const { botId, taskId } = context;
@@ -106,10 +111,12 @@ function effortChange(asked: string, context: ToolContext) {
   const shown = effortOn(model, null);
   // A task's own effort is its turns', over the bot's (`choiceFor`).
   const kept =
-    task.effort === null ? "" : `This task has its own effort, ${task.effort}, which it keeps`;
+    task.effort === null
+      ? ""
+      : `This task has its own effort, ${levelName(task.effort)}, which it keeps`;
   const still = dropped
-    ? ` Your effort is still ${bot.effort}, which your model doesn't offer: your runs are sent it` +
-      `${shown === null ? "" : `, though your settings show ${shown}`}.${kept && ` ${kept}.`}`
+    ? ` Your effort is still ${levelName(bot.effort!)}, which your model doesn't offer: your runs are sent it` +
+      `${shown === null ? "" : `, though your settings show ${levelName(shown)}`}.${kept && ` ${kept}.`}`
     : "";
   if (offered.length === 0) {
     return refuse(`Your model doesn't offer a choice of effort. Nothing was changed.${still}`);
@@ -119,17 +126,17 @@ function effortChange(asked: string, context: ToolContext) {
   const effort = found.level;
   if (!offered.includes(effort)) {
     return refuse(
-      `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.${still}`,
+      `Your model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.${still}`,
     );
   }
   if (bot.effort === effort) {
-    return { unchanged: `Your effort is already ${effort}. Nothing was changed.` };
+    return { unchanged: `Your effort is already ${levelName(effort)}. Nothing was changed.` };
   }
   if (bot.effort === null && shown === effort) {
     return {
       unchanged:
         "None of your model's levels is set for you, so it uses its own, which your settings show " +
-        `as ${effort}. Nothing was changed.`,
+        `as ${levelName(effort)}. Nothing was changed.`,
     };
   }
   return { bot, effort, dropped, shown, kept };
@@ -178,16 +185,17 @@ export const setEffort = defineTool({
     const { bot, effort, dropped, shown, kept } = change;
     commit(context, { setting: "effort", effort });
     const now = context.record.view((state) => state.bot(context.botId)?.effort ?? null);
-    if (now !== effort) return `Your effort is ${now ?? "not set"} now, not ${effort}.`;
+    if (now !== effort)
+      return `Your effort is ${now === null ? "not set" : levelName(now)} now, not ${levelName(effort)}.`;
     const here =
       kept === ""
         ? NEXT_RUN
         : `${kept}: the change holds in your other tasks and new ones, from their next run.`;
     const until = dropped
-      ? ` Until now your runs were sent ${bot.effort}, which your model doesn't offer` +
-        `, though your settings showed ${shown}.`
+      ? ` Until now your runs were sent ${levelName(bot.effort!)}, which your model doesn't offer` +
+        `, though your settings showed ${levelName(shown!)}.`
       : "";
-    return `Your effort is now ${now}.${until} ${here}`;
+    return `Your effort is now ${levelName(now)}.${until} ${here}`;
   },
 });
 
@@ -208,7 +216,7 @@ async function oneLower(context: ToolContext): Promise<string | undefined> {
   const lower = now === null ? undefined : offered[offered.indexOf(now) - 1];
   if (lower === undefined) return undefined;
   commit(context, { setting: "effort", effort: lower });
-  return `Your effort went down from ${now} to ${lower}`;
+  return `Your effort went down from ${levelName(now!)} to ${levelName(lower)}`;
 }
 
 const SAY_SHORT = "Tell the person in one short sentence.";
@@ -253,13 +261,14 @@ async function fastOn(context: ToolContext): Promise<string> {
   if (!runsFast) {
     const fast = context.record
       .view((state) => modelsFor(state, bot))
-      .flatMap((each) => (each.fast ? [each.id] : []));
+      .flatMap(({ fast: runs, id, name }) => (runs ? [name === id ? id : `${name} (${id})`] : []));
     // Its program may still run that model fast: only what Clawtrate can do is known.
     return refuse(
       "Clawtrate can't turn on fast mode for the model you run on. Nothing was changed." +
         (fast.length === 0
           ? ""
-          : ` It can for ${fast.join(", ")}: set_bot_model moves you to one, if the person wants.`),
+          : ` It can for ${fast.join(", ")}, where fast mode costs more for each reply. If you offer ` +
+            "that, say that it costs more: set_bot_model moves you to one, if the person wants."),
     );
   }
   const already = "Fast mode is already on. Nothing was changed.";

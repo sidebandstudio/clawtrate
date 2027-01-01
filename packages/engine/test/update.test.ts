@@ -2832,6 +2832,8 @@ describe("an update that migrates the record", () => {
     const { needed } = roomFor(s.home);
     expect(await told(s, { free: () => free })).toEqual({
       ...{ result: "failed", reason: "no-room", missing: needed - free },
+      // #8386: with both figures, as the disk gave them.
+      room: { needed, free },
     });
     expect(await told(s, { free: () => needed - 1 })).toMatchObject({ missing: 1 });
     s.bodies.delete(FEED);

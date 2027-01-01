@@ -11,6 +11,8 @@ import {
   type BridgeResultFor,
   type BridgeSession,
   type ClawtrateState,
+  type GatewayStamp,
+  type WorkFilePlace,
   type KeyValueStore,
   type Store,
   type TranscriptItem,
@@ -30,6 +32,7 @@ import {
   DEVICE_SESSION_ENDED,
   ENGINE_ATTACHMENTS,
   handedForSave,
+  workFileForSave,
   pairedDevicesHost,
   type PairedDevicesHost,
   type EngineClient,
@@ -110,6 +113,7 @@ export type Runtime = {
   shareFile: ShareFile;
   /** On an engine, a bot's file read a piece at a time, for Save alone: one of any size it sends. */
   handedFile?: HandedFileRead;
+  workFile?: (stamp: GatewayStamp, file: WorkFilePlace) => ReturnType<typeof workFileForSave>;
   /** iOS has adding to Photos off for the app. Asks nothing. */
   photosOff: () => boolean;
   previews: DocumentPreviews;
@@ -571,6 +575,7 @@ function createRuntime(
     ...(engine && {
       engine: true as const,
       work: engine,
+      workFile: (stamp, file) => workFileForSave(engine, stamp, file),
       handedFile: (stamp, taskId, fileId) => handedForSave(engine, stamp, taskId, fileId),
       away,
       answer: (notice: NoticeAnswer) => {

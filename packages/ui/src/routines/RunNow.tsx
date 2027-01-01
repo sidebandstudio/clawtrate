@@ -21,6 +21,7 @@ import type { Read } from "./read.ts";
 import { CHANGED_SINCE } from "./refusals.ts";
 import { running } from "./runnable.ts";
 import { RunReviewCard, useRunReview } from "./RunReview.tsx";
+import { runFailure } from "./run-reason.ts";
 import { runOutcome } from "./schedule.ts";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { isOver, newRunWords, RUN_CHATS } from "./words.ts";
@@ -55,10 +56,11 @@ const ended = (run: RoutineRun) =>
  */
 function useNewRun(
   runs: Read<RoutineRuns> | undefined,
-  runId: string | null,
+  started: Started | null,
   announce: (text: string) => void,
 ): { words: string; signIn: string | undefined; helper: string | undefined } | null {
-  const { workMachines } = useClawtrateState();
+  const { connection, workMachines, accounts } = useClawtrateState();
+  const runId = started?.runId ?? null;
   const [last, setLast] = useState<RoutineRun | null>(null);
   const found =
     runId !== null && runs?.status === "ready"
@@ -69,7 +71,20 @@ function useNewRun(
   const words =
     run &&
     newRunWords(
-      run.waiting ? "Waiting for you" : runOutcome(run, true, awayWait(workMachines, run)).text,
+      run.waiting
+        ? "Waiting for you"
+        : runOutcome(
+            run,
+            true,
+            awayWait(workMachines, run),
+            undefined,
+            runFailure(
+              run,
+              connection,
+              workMachines,
+              started ? { accounts, botId: started.last.botId, workMachines } : undefined,
+            )?.reason,
+          ).text,
     );
   const told = run && (run.waiting || ended(run)) ? words : null;
   useEffect(() => {
@@ -233,7 +248,7 @@ export function RunNow({
       return ran;
     },
   };
-  const recorded = useNewRun(runs, started?.runId ?? null, announce);
+  const recorded = useNewRun(runs, started, announce);
   const run = (ready?.routine ?? routine)?.enabled ? "Run now" : "Run once now";
   // The button goes as the routine runs: what is said under it takes the focus from the press.
   const under = useRef<HTMLDivElement>(null);

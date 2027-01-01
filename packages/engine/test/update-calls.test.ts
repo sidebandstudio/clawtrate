@@ -187,6 +187,24 @@ describe("engine.update", () => {
       expect(outcomeOf(`{"refused":"no-room","missing":${missing}}\n`), missing).toEqual(failed);
   });
 
+  it("#8386: passes on what is needed and what is free, and no pair that isn't too little room", () => {
+    const failed = { result: "failed", reason: "no-room", missing: 1_200_000_000 };
+    const outcome = (room: unknown) =>
+      outcomeOf(`${JSON.stringify({ refused: "no-room", missing: 1_200_000_000, room })}\n`);
+    const room = { needed: 3_000_000_000, free: 1_800_000_000 };
+    expect(outcome(room)).toEqual({ ...failed, room });
+    expect(outcome({ ...room, more: "words" })).toEqual({ ...failed, room });
+    for (const other of [
+      ...[undefined, null, 3, "3 GB", {}, { needed: 3 }, { needed: 3, free: "1" }],
+      ...[
+        { needed: 3, free: -1 },
+        { needed: 3, free: 3 },
+        { needed: 1.5, free: 1 },
+      ],
+    ])
+      expect(outcome(other), JSON.stringify(other)).toEqual(failed);
+  });
+
   it("passes on what the program printed last, and nothing it did not say as an answer", () => {
     expect(outcomeOf('{"updated":true,"from":"1.0.0","to":"2.0.0","teamChecked":true}\n')).toEqual({
       result: "updated",

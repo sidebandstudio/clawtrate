@@ -27,16 +27,17 @@ export function usePreview(
   // A row that has left the screen reads nothing more and opens no sheet. It is marked gone in
   // the commit that removes it (a layout effect's cleanup runs then, not after paint), and that
   // reaches a share waiting to be presented at once (`host/share.ts`).
+  const inFront = useContext(ChatInFrontContext);
   const viewer = useRef(createViewer());
   useLayoutEffect(() => {
+    if (!inFront) return;
     if (viewer.current.gone()) viewer.current = createViewer();
     const shown = viewer.current;
     return () => shown.leave();
-  }, []);
+  }, [inFront]);
   const active = useRef<ReturnType<typeof createViewer> | null>(null);
   const [reading, setReading] = useState(false);
   // Covered by another chat or Task details, a read under way opens nothing over it.
-  const inFront = useContext(ChatInFrontContext);
   useLayoutEffect(() => {
     if (inFront) return;
     active.current?.leave();
@@ -54,7 +55,7 @@ export function usePreview(
     },
   ) => {
     const { artifactId, name } = file;
-    if (artifactId === null || active.current) return;
+    if (!inFront || artifactId === null || active.current) return;
     if (onOpen)
       return onOpen({
         source: "attachment",
@@ -91,7 +92,6 @@ export function usePreview(
         }
         if (read.status === "failed")
           return fail(redact(`${readFailedTitle(name)} ${read.message}`), read.retryable);
-        setReading(false);
         const time = file.sentAt === undefined ? null : `Sent ${stampTime(file.sentAt)}`;
         const end = await previews.open(name, read.bytes, shown, time);
         if (end !== "closed") fail(PREVIEW_WORDS[end], end !== "unsupported");
@@ -109,5 +109,5 @@ export function usePreview(
         if (!row.gone()) setReading(false);
       });
   };
-  return { viewer, active, reading, opener, error, setError, open };
+  return { viewer, inFront, active, reading, opener, error, setError, open };
 }

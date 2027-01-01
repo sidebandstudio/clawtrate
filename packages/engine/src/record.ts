@@ -1116,7 +1116,10 @@ export class EngineRecord {
   }
 
   thin(now: number): boolean {
-    return transaction(this.#db, () => log.thin(this.#db, now, this.#thinned));
+    return transaction(
+      this.#db,
+      () => log.clearPurged(this.#db) || log.thin(this.#db, now, this.#thinned),
+    );
   }
 
   /**

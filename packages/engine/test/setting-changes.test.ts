@@ -996,9 +996,9 @@ describe("#9107: a bot turns on its fast mode", () => {
     s.asked();
     const lowered = (from: string, to: string) =>
       `Your effort went down from ${from} to ${to}, from your next run. The task shows it with Undo. ${SHORT}`;
-    expect(await faster(s)).toBe(lowered("high", "medium"));
+    expect(await faster(s)).toBe(lowered("High", "Medium"));
     expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
-    expect(await faster(s)).toBe(lowered("medium", "low"));
+    expect(await faster(s)).toBe(lowered("Medium", "Low"));
     expect(efforts(s)[1]).toMatchObject({ setting: "effort", from: "medium", to: "low" });
     // No level is lower, and there is no fast mode to offer: one sentence, and nothing changes.
     expect(await faster(s)).toBe(
@@ -1018,13 +1018,13 @@ describe("#9107: a bot turns on its fast mode", () => {
       // The effort is down before the card is answered.
       s.meanwhile.push(() => expect(ada(s)).toMatchObject({ effort: "medium", fast: false }));
       expect(await faster(s)).toBe(
-        "Your effort went down from high to medium, from your next run. The task shows it with " +
+        "Your effort went down from High to Medium, from your next run. The task shows it with " +
           `Undo. Fast mode was offered on a card and stays off. ${SHORT}`,
       );
       expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
       expect(s.lines()).toEqual([]);
       expect(await faster(s)).toBe(
-        "Your effort went down from medium to low, and fast mode is on, from your next run. The " +
+        "Your effort went down from Medium to Low, and fast mode is on, from your next run. The " +
           `task shows it with Undo. ${SHORT}`,
       );
       expect(ada(s)).toMatchObject({ effort: "low", fast: true });

@@ -4,6 +4,7 @@
 // keeps, and Undo to what was there, never past a newer change or to an effort the model dropped.
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { levelName } from "@clawtrate/agents";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers } from "../src/index.ts";
 import { RUNS_ON_CHANGED_SINCE } from "../src/bots/record.ts";
@@ -130,7 +131,9 @@ function own(
 
 /** What a bot is told where its model's list doesn't say it has fast mode, and the models that have it. */
 const NO_FAST = "Clawtrate can't turn on fast mode for the model you run on. Nothing was changed.";
-const HAS_FAST = " It can for opus: set_bot_model moves you to one, if the person wants.";
+const HAS_FAST =
+  " It can for opus, where fast mode costs more for each reply. If you offer that, say that " +
+  "it costs more: set_bot_model moves you to one, if the person wants.";
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
 
 describe("the effort saved in a bot's settings", () => {
@@ -178,9 +181,9 @@ describe("the effort saved in a bot's settings", () => {
 describe("a bot's own effort", () => {
   it("#3873: set_effort raises and lowers the bot's own effort with the write the effort menu makes, says it in a line, and reads it back", async () => {
     const s = own();
-    expect(await s.run(setEffort, { effort: "high" })).toBe(`Your effort is now high. ${NEXT_RUN}`);
+    expect(await s.run(setEffort, { effort: "high" })).toBe(`Your effort is now High. ${NEXT_RUN}`);
     expect(s.pip()).toMatchObject({ effort: "high", model: "opus" });
-    expect(await s.run(setEffort, { effort: "low" })).toBe(`Your effort is now low. ${NEXT_RUN}`);
+    expect(await s.run(setEffort, { effort: "low" })).toBe(`Your effort is now Low. ${NEXT_RUN}`);
     expect(s.pip().effort).toBe("low");
     expect(s.committed).toEqual([
       {
@@ -225,10 +228,10 @@ describe("a bot's own effort", () => {
     const s = own();
     expect(await s.run(setEffort, { effort: "max" })).toEqual({
       refused:
-        "Your model doesn't offer that effort. It offers: low, medium, high. Nothing was changed.",
+        "Your model doesn't offer that effort. It offers: Low, Medium, High. Nothing was changed.",
     });
     expect(await s.run(setEffort, { effort: "medium" })).toBe(
-      "Your effort is already medium. Nothing was changed.",
+      "Your effort is already Medium. Nothing was changed.",
     );
     const none = own({ model: "haiku", effort: null });
     const unlisted = own({ model: "unlisted", effort: null });
@@ -263,12 +266,12 @@ describe("a bot's own effort", () => {
     ] as const) {
       const s = own({ model: bot, effort: null });
       expect(await s.run(setEffort, { effort: shown })).toBe(
-        `None of your model's levels is set for you, so it uses its own, which your settings show as ${shown}. Nothing was changed.`,
+        `None of your model's levels is set for you, so it uses its own, which your settings show as ${levelName(shown)}. Nothing was changed.`,
       );
       expect(s.committed).toEqual([]);
       expect(s.lines()).toEqual([]);
       expect(await s.run(setEffort, { effort: "high" })).toBe(
-        `Your effort is now high. ${NEXT_RUN}`,
+        `Your effort is now High. ${NEXT_RUN}`,
       );
       expect(s.said().map((message) => message.text)).toEqual([
         "Pip changed how hard it thinks from Medium to High.",
@@ -280,17 +283,31 @@ describe("a bot's own effort", () => {
     }
   });
 
+  it("#9107: a bot names every level as the person's effort menu does, and keeps the id beside one it has to call", async () => {
+    const s = own();
+    const levels = ["low", "high", "xhigh"];
+    s.relist([model("opus", { isDefault: true, efforts: levels }), model("sonnet")]);
+    expect(await s.run(setEffort, { effort: "max" })).toMatchObject({
+      refused: expect.stringContaining("It offers: Low, High, Extra high (xhigh)."),
+    });
+    expect(await s.run(setEffort, { effort: "xhigh" })).toContain("Your effort is now Extra high.");
+    expect(s.said().map((message) => message.text)).toEqual([
+      "Pip changed how hard it thinks from Medium to Extra high.",
+    ]);
+    expect(await s.run(setFastMode, {})).toContain("went down from Extra high to High");
+  });
+
   it("#4240: with a level its model dropped still set, the bot is told its runs were sent that one, and asking for the level its settings show saves it", async () => {
     const s = own({ effort: "max" });
     const still =
-      "Your effort is still max, which your model doesn't offer: your runs are sent it, though your settings show medium.";
+      "Your effort is still Max, which your model doesn't offer: your runs are sent it, though your settings show Medium.";
     expect(await s.run(setEffort, { effort: "xhigh" })).toEqual({
-      refused: `Your model doesn't offer that effort. It offers: low, medium, high. Nothing was changed. ${still}`,
+      refused: `Your model doesn't offer that effort. It offers: Low, Medium, High. Nothing was changed. ${still}`,
     });
     expect(s.committed).toEqual([]);
     expect(await s.run(setEffort, { effort: "medium" })).toBe(
-      "Your effort is now medium. Until now your runs were sent max, which your model doesn't " +
-        `offer, though your settings showed medium. ${NEXT_RUN}`,
+      "Your effort is now Medium. Until now your runs were sent Max, which your model doesn't " +
+        `offer, though your settings showed Medium. ${NEXT_RUN}`,
     );
     expect(s.pip().effort).toBe("medium");
     // The line names what its runs were sent until then.
@@ -309,7 +326,7 @@ describe("a bot's own effort", () => {
     expect(await none.run(setEffort, { effort: "low" })).toEqual({
       refused:
         "Your model doesn't offer a choice of effort. Nothing was changed. Your effort is still " +
-        "high, which your model doesn't offer: your runs are sent it.",
+        "High, which your model doesn't offer: your runs are sent it.",
     });
     expect(none.pip().effort).toBe("high");
   });
@@ -319,16 +336,16 @@ describe("a bot's own effort", () => {
     s.commit("task.model.set", { taskId: s.taskId, effort: "low" });
     expect(await s.run(setEffort, { effort: "xhigh" })).toEqual({
       refused:
-        "Your model doesn't offer that effort. It offers: low, medium, high. Nothing was changed. " +
-        "Your effort is still max, which your model doesn't offer: your runs are sent it, though " +
-        "your settings show medium. This task has its own effort, low, which it keeps.",
+        "Your model doesn't offer that effort. It offers: Low, Medium, High. Nothing was changed. " +
+        "Your effort is still Max, which your model doesn't offer: your runs are sent it, though " +
+        "your settings show Medium. This task has its own effort, Low, which it keeps.",
     });
     // With no level dropped, there is nothing sent to tell of.
     const plain = own();
     plain.commit("task.model.set", { taskId: plain.taskId, effort: "low" });
     expect(await plain.run(setEffort, { effort: "max" })).toEqual({
       refused:
-        "Your model doesn't offer that effort. It offers: low, medium, high. Nothing was changed.",
+        "Your model doesn't offer that effort. It offers: Low, Medium, High. Nothing was changed.",
     });
   });
 
@@ -355,7 +372,7 @@ describe("a bot's own effort", () => {
     const s = own();
     s.commit("task.model.set", { taskId: s.taskId, effort: "low" });
     expect(await s.run(setEffort, { effort: "high" })).toBe(
-      "Your effort is now high. This task has its own effort, low, which it keeps: the change " +
+      "Your effort is now High. This task has its own effort, Low, which it keeps: the change " +
         "holds in your other tasks and new ones, from their next run.",
     );
     expect(s.pip().effort).toBe("high");
@@ -433,10 +450,10 @@ describe("a bot's own fast mode", () => {
       expect.objectContaining({ setting: "fast", from: true, to: false }),
     ]);
     // Its effort is held to the levels this engine lists, as Settings shows them.
-    expect(await s.run(setEffort, { effort: "max" })).toBe(`Your effort is now max. ${NEXT_RUN}`);
+    expect(await s.run(setEffort, { effort: "max" })).toBe(`Your effort is now Max. ${NEXT_RUN}`);
     expect(await s.run(setEffort, { effort: "xhigh" })).toEqual({
       refused:
-        "Your model doesn't offer that effort. It offers: low, medium, high, max. Nothing was changed.",
+        "Your model doesn't offer that effort. It offers: Low, Medium, High, Max. Nothing was changed.",
     });
   });
 
@@ -548,9 +565,9 @@ describe("Undo of a bot's own effort and fast mode", () => {
     ];
     const s = away(there, { effort: null });
     expect(await s.run(setEffort, { effort: "high" })).toEqual({
-      refused: "Your model doesn't offer that effort. It offers: low, max. Nothing was changed.",
+      refused: "Your model doesn't offer that effort. It offers: Low, Max. Nothing was changed.",
     });
-    expect(await s.run(setEffort, { effort: "max" })).toContain("Your effort is now max.");
+    expect(await s.run(setEffort, { effort: "max" })).toContain("Your effort is now Max.");
     // The line names the level that computer's model has of its own, and so does Undo.
     expect(s.lines()).toMatchObject([{ from: null, fromShown: "low", to: "max" }]);
     s.says.models = [model("opus", { isDefault: true, efforts: ["high"], defaultEffort: "high" })];
@@ -593,7 +610,7 @@ describe("Undo of a bot's own effort and fast mode", () => {
     ] as const) {
       // With nothing said, a change goes by this computer's list; its Undo names only what was set.
       const s = away(undefined, { effort });
-      expect(await s.run(setEffort, { effort: "high" })).toContain("Your effort is now high.");
+      expect(await s.run(setEffort, { effort: "high" })).toContain("Your effort is now High.");
       s.relist([model("opus", { isDefault: true, efforts: ["high"] })]);
       expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
       expect(s.pip().effort).toBe(effort);

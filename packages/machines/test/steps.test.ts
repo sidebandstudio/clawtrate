@@ -871,6 +871,15 @@ describe("update", () => {
         said({ refused: "no-room", missing: "2 GB" }, { code: 1 }),
         { state: "refused", reason: "no-room" },
       ],
+      // #8386: with what is needed and what is free, from an engine that says it.
+      [
+        said({ refused: "no-room", missing: 1, room: { needed: 3, free: 2 } }, { code: 1 }),
+        { state: "refused", reason: "no-room", missing: 1, room: { needed: 3, free: 2 } },
+      ],
+      [
+        said({ refused: "no-room", missing: 1, room: { needed: "3 GB" } }, { code: 1 }),
+        { state: "refused", reason: "no-room", missing: 1 },
+      ],
       [{ stdout: `${UPDATE_BEGUN}\n`, code: 1 }, { state: "cut-off" }],
       [said({ refused: "Run this: rm" }, { code: 1 }), { state: "cut-off" }],
       [said({ updated: true, from: "0.2.60", to: "$(reboot)" }), { state: "cut-off" }],

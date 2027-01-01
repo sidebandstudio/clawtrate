@@ -3596,6 +3596,18 @@ describe("a search of a bot's folder by file name", () => {
     ).toEqual({ hits: [{ path, name: path }], complete: true });
   });
 
+  it("#7942: finds a file with a Greek name by either form of sigma", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const names = ["1 ΔΡΟΜΟΣ.md", "2 δρομος.md", "3 δρομοσ.md"];
+    for (const name of names) writeFileSync(join(folder, name), "");
+    for (const query of ["ΔΡΟΜΟΣ", "δρομος", "δρομοσ"])
+      expect(await read(e.peer, "bot.workspace.search", { botId, query }), query).toEqual({
+        hits: names.map((name) => ({ path: name, name })),
+        complete: true,
+      });
+  });
+
   it("#8857: for a mention, finds only names, and goes into no hidden folder", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
