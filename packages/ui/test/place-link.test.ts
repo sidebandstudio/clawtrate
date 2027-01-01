@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { initialState, type ClawtrateState, type ClawtrateBridge } from "@clawtrate/core";
 import {
   placeAddress,
+  placeLink,
   parsePlaceAddress,
   PLACE_LABELS,
   type PlaceTarget,
@@ -14,6 +15,7 @@ import { Markdown } from "../src/Markdown.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { OpenSettings } from "../src/settings-close.ts";
 import { openPlace } from "../src/bots/place-link.ts";
+import { servicePageAsked } from "../src/connections/service-words.ts";
 
 const engine = "one";
 const app = "device";
@@ -107,6 +109,36 @@ it("#8570: every app link opens its page or control without starting the action"
     expect(parsed).toEqual(link);
     expect(pressed(parsed!, here())).toEqual([destination]);
   }
+});
+
+it("#9306: a link to Slack or Discord opens that one, and Connections where its title means nothing", () => {
+  const state = here();
+  for (const [service, name] of [
+    ["slack", "Slack"],
+    ["discord", "Discord"],
+  ] as const) {
+    const link = { engine, place: "connections", service } as const;
+    const markdown = placeLink(link)!;
+    const [, label, address, title] = /^\[(.+)\]\((\S+) "(.+)"\)$/.exec(markdown)!;
+    expect(label).toBe(`Open ${name} in Connections`);
+    expect(parsePlaceAddress(address!, title)).toEqual(link);
+    // An app from before reads the address alone, which is the page's own.
+    expect(parsePlaceAddress(address!)).toEqual({ engine, place: "connections" });
+    expect(address).toBe(placeAddress({ engine, place: "connections" }));
+    expect(pressed(link, state)).toEqual(
+      service === "slack" ? ["access/service-page-slack"] : ["access"],
+    );
+    expect(servicePageAsked(`service-page-${service}`)).toEqual({ service });
+  }
+  for (const title of ["", "teams", "constructor", "Slack"])
+    expect(parsePlaceAddress("clawtrate-setting:place/connections/one", title)).toEqual({
+      engine,
+      place: "connections",
+    });
+  expect(servicePageAsked("service-page-teams")).toBeNull();
+  const nobody = here();
+  nobody.serviceLinks = undefined as never;
+  expect(pressed({ engine, place: "connections", service: "slack" }, nobody)).toEqual([]);
 });
 
 it("#8570: a reply cannot supply a switch value, a code, an address or another kind of page", () => {

@@ -892,6 +892,45 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("rail-notice")).toHaveCount(0);
       });
 
+      test("#9306: the button under a bot's answer opens adding Slack, or Slack's links once it is linked", async ({
+        page,
+      }) => {
+        for (const [services, shown] of [
+          ["offered", page.getByRole("button", { name: "Add to Slack" })],
+          ["linked", page.getByTestId("service-workspace")],
+        ] as const) {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=on&services=${services}`,
+            theme,
+          );
+          await page.evaluate(() => {
+            (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+              ...state,
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => {
+                  const last = transcript.items.findLast((item) => item.role === "assistant");
+                  const link = `clawtrate-setting:place/connections/${state.connection.gatewayId}`;
+                  const text = `Clawtrate can connect Slack. [Open](${link} "slack")`;
+                  const items = transcript.items.map((item) =>
+                    item === last ? { ...item, blocks: [{ kind: "text" as const, text }] } : item,
+                  );
+                  return [key, { ...transcript, items }];
+                }),
+              ),
+            }));
+          });
+          await page
+            .getByTestId("transcript")
+            .getByRole("button", { name: "Open Slack in Connections" })
+            .click();
+          await expect(title(page)).toHaveText("Slack");
+          await expect(title(page)).toBeFocused();
+          await expect(shown).toBeVisible();
+          expect(await sentTypes(page)).toEqual([]);
+        }
+      });
+
       test("#4187: back from Slack in time, the question which bot is in front of the person, and what they were writing is kept", async ({
         page,
       }) => {

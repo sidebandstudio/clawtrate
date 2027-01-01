@@ -3,6 +3,7 @@
 // it ("your Slack messages"), and a person never sees how the link works inside.
 import {
   CHAT_FILE_MAX_BYTES,
+  CHAT_SERVICES,
   serviceChannel,
   type ChatServiceName,
   type ServiceLink,
@@ -16,6 +17,13 @@ import { clockTime, daysAgo, listDay, listed } from "../format.ts";
 export const SERVICE_NAMES: Record<ChatServiceName, string> = {
   slack: "Slack",
   discord: "Discord",
+};
+
+/** The row Settings › Connections is opened at for a service's own page. */
+export const servicePageRow = (service: ChatServiceName): string => `service-page-${service}`;
+export const servicePageAsked = (row: string | null): { service: ChatServiceName } | null => {
+  const service = CHAT_SERVICES.find((each) => servicePageRow(each) === row);
+  return service ? { service } : null;
 };
 
 const EXPIRED = { title: "The time ran out", line: "Nothing was linked." };

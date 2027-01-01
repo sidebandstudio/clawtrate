@@ -32,6 +32,7 @@ import { whyTaskNotRunnable } from "../turns/commands.ts";
 import { accountsClosedIn, type From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
 import type { BotAgent, ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
+import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import type { ChatFiles } from "./service-files.ts";
 import { withMissing, withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
@@ -557,6 +558,11 @@ export class Chat {
     const bot = this.#state.bot(botId);
     if (bot !== undefined && !this.#options.onlyAnswers(bot.agent)) return bot.agent;
     return this.linkable(botId) ? undefined : "other";
+  }
+
+  /** The agents whose bots can be linked. */
+  programs(): BotAgent[] {
+    return (Object.keys(AGENT_NAMES) as BotAgent[]).filter(this.#options.onlyAnswers);
   }
 
   /** Whether the person may have a link now: the original owner, or an Owner of the team. */

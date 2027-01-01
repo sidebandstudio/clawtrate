@@ -52,6 +52,7 @@ import {
 import { appsAskedOff } from "../../../packages/engine/src/apps/on.ts";
 import { SCHEMA_VERSION } from "../../../packages/engine/src/schema.ts";
 import { MAX_FEED_BYTES, MAX_SIGNATURE_BYTES } from "../../../packages/engine/src/update.ts";
+import { holdsLiteral } from "./literal.ts";
 import { enginePackage } from "./update-defines.ts";
 import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
 import {
@@ -707,6 +708,11 @@ async function buildEngine(
   if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
   if ((reported.apps === "off") !== appsAskedOff(deps.env.CLAWTRATE_APPS))
     stop("The built engine does not have apps on or off as CLAWTRATE_APPS asks.");
+  for (const name of ["CLAWTRATE_ENGINE_CHAT_URL", "CLAWTRATE_ENGINE_DISCORD_KEY"]) {
+    const given = deps.env[name]?.trim();
+    if (given && !holdsLiteral(engine.toString("utf8"), given))
+      stop(`The built engine is not built with ${name}.`);
+  }
   if (
     (proof && reported.feed !== proof.origin + "/engine/feed.json") ||
     reported.computerLink !== (team ? 1 : undefined)

@@ -1,3 +1,4 @@
+import type { ChatServiceName } from "@clawtrate/core/chat-service";
 import { AGENT_NAMES } from "./subscription-name.ts";
 
 /** A reply may point at a control. No URL can give the control a value. */
@@ -81,7 +82,21 @@ export const PLACE_LABELS = {
   connections: "Open Connections",
 } as const;
 
+/** What the button to one service under Connections says: adding it, or its links. */
+const SERVICE_LABELS: Readonly<Record<ChatServiceName, string>> = {
+  slack: "Open Slack in Connections",
+  discord: "Open Discord in Connections",
+};
+const isService = (value: unknown): value is ChatServiceName =>
+  typeof value === "string" && Object.hasOwn(SERVICE_LABELS, value);
+
+export const placeLabel = (target: PlaceTarget): string =>
+  target.place === "connections" && target.service
+    ? SERVICE_LABELS[target.service]
+    : PLACE_LABELS[target.place];
+
 export type PlaceTarget =
+  | { place: "connections"; service?: ChatServiceName }
   | { place: "computer" | "speech-key"; app: string; id: string }
   | { place: "subscription" | "confirm-folder" | "agent"; id: string }
   | { place: "add-computer" | "appearance" | "updates"; app?: string }
@@ -93,7 +108,6 @@ export type PlaceTarget =
         | "invite"
         | "subscriptions"
         | "add-subscription"
-        | "connections"
         | "usage";
     };
 export type PlaceLink = PlaceTarget & { engine: string };
@@ -104,7 +118,7 @@ const identifier = (value: unknown): value is string =>
 /** Validate receipts as well as Markdown. Never pass through extra fields from either. */
 export function isPlaceTarget(value: unknown): value is PlaceTarget {
   if (!value || typeof value !== "object" || !Object.hasOwn(value, "place")) return false;
-  const { place, app, id } = value as Record<string, unknown>;
+  const { place, app, id, service } = value as Record<string, unknown>;
   const fields = Object.keys(value).length;
   switch (place) {
     case "computer":
@@ -125,13 +139,14 @@ export function isPlaceTarget(value: unknown): value is PlaceTarget {
     case "appearance":
     case "updates":
       return fields === 1 || (fields === 2 && identifier(app));
+    case "connections":
+      return fields === 1 || (fields === 2 && isService(service));
     case "connect":
     case "current-computer":
     case "paired-devices":
     case "invite":
     case "subscriptions":
     case "add-subscription":
-    case "connections":
     case "usage":
       return fields === 1;
     default:
@@ -147,7 +162,17 @@ export function placeAddress({ engine, ...target }: PlaceLink): string | null {
   return prefix + target.place + "/" + engine + app + id;
 }
 
-export function parsePlaceAddress(value: string): PlaceLink | null {
+/**
+ * The Markdown link to a place. A service is its title, not part of its address: an app that
+ * doesn't know that title opens the page.
+ */
+export function placeLink(link: PlaceLink): string | null {
+  const address = placeAddress(link);
+  const title = link.place === "connections" && link.service ? ` "${link.service}"` : "";
+  return address && `[${placeLabel(link)}](${address}${title})`;
+}
+
+export function parsePlaceAddress(value: string, title?: string): PlaceLink | null {
   if (!value.startsWith(prefix) || value.length > 512) return null;
   const [place, engine, first, second] = value.slice(prefix.length).split("/");
   if (!identifier(engine)) return null;
@@ -155,7 +180,7 @@ export function parsePlaceAddress(value: string): PlaceLink | null {
     place === "computer" || place === "speech-key"
       ? { place, app: first, id: second }
       : first === undefined
-        ? { place }
+        ? { place, ...(place === "connections" && isService(title) && { service: title }) }
         : place === "agent" || place === "subscription" || place === "confirm-folder"
           ? { place, id: first }
           : { place, app: first };

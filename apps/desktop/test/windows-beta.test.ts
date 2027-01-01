@@ -15,6 +15,7 @@ import { appScripts } from "../packaging/app-scripts.ts";
 import {
   BETA_FEED_URL,
   makeLatestMac,
+  CHAT_SERVICE,
   PUSH_SENDER_URL,
   releaseFolder,
 } from "../packaging/beta-files.ts";
@@ -29,6 +30,7 @@ import {
   mainScripts,
   OUTCOMES,
   engineApps,
+  engineChat,
   producingJobs,
   resultRecord,
   SELECT_FILES,
@@ -525,6 +527,54 @@ describe("whether the Windows build has apps", () => {
   });
 });
 
+describe("whether the Windows build offers Slack and Discord", () => {
+  const [chat, discord] = Object.values(CHAT_SERVICE);
+  const given = (engine: string) => {
+    const path = `clawtrate-engine-${VERSION}-linux-x64/lib/engine.mjs`;
+    const archive = gzipFixed(writeTar([{ path, mode: 0o644, data: Buffer.from(engine) }], 0));
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    const feed = { format: 1, version: VERSION, files: { "linux-x64": { sha256 } } };
+    return engineChat(VERSION, Buffer.from(JSON.stringify(feed)), archive);
+  };
+
+  it("#9306: it is given what the same beta's engine has, so an older beta built again stays without", () => {
+    expect(given(`const A = "${chat}", B = "${discord}";`)).toEqual({ chat, discord });
+    expect(given(`throw new Error("${chat}/docs");`)).toEqual({ chat: "", discord: "" });
+    for (const one of [chat, discord])
+      expect(() => given(`const A = "${one}";`)).toThrow("has only one of the chat values");
+  });
+
+  it("#9306: a packaged app whose engine lacks the address or the key is refused", async () => {
+    const check = async (engine: string, ...values: string[]) => {
+      const dir = tempDir("clawtrate-windows-chat-");
+      mkdirSync(join(dir, "app/out/main"), { recursive: true });
+      writeFileSync(join(dir, "app/out/main/engine.js"), engine);
+      writeFileSync(join(dir, "app/out/main/index.js"), `var a="${chat}",b="${discord}";`);
+      await createPackage(join(dir, "app"), join(dir, "app.asar"));
+      return main(["chat", VERSION, join(dir, "app.asar"), ...values], {});
+    };
+    expect(await check(`var a=\`${chat}\`,b=\`${discord}\`;`, chat, discord)).toBe(0);
+    expect(await check("", "", "")).toBe(0);
+    await expect(check(`var a="${chat}";`, chat, discord)).rejects.toThrow(`without ${discord}`);
+    await expect(check(`var b="${discord}";`, chat, discord)).rejects.toThrow(`without ${chat}`);
+  });
+
+  it("#9306: only the two betas' builds are given the values, and there is one copy of each", () => {
+    const files = (text: string) =>
+      execFileSync("git", ["grep", "-lF", text, "--", ":!*.md", ":!*.test.ts", ":!site"], {
+        cwd: join(import.meta.dirname, "../../.."),
+        encoding: "utf8",
+      })
+        .trim()
+        .split("\n");
+    for (const value of [chat, discord])
+      expect(files(value)).toEqual(["apps/desktop/packaging/beta-files.ts"]);
+    expect(files("CLAWTRATE_ENGINE_DISCORD_KEY: ${{")).toEqual([
+      ".github/workflows/windows-beta.yml",
+    ]);
+  });
+});
+
 describe("where the Windows app's engine sends its notifications", () => {
   const index = "out/main/index.js";
   const engine = "out/main/engine.js";
@@ -721,6 +771,25 @@ describe("the workflow", () => {
     const order = (id: string) =>
       build.steps.findIndex((step: Step) => step.id === id || step.name === id);
     expect(order("Build the installer")).toBeLessThan(build.steps.indexOf(checkouts[1]!));
+  });
+
+  it("#9306: gives the build what the beta's engine has and checks the packaged one before the upload", () => {
+    const { select, build } = flow.jobs as Record<string, Job & { outputs: object }>;
+    expect(select!.outputs).toMatchObject({
+      chat: "${{ steps.apps.outputs.chat }}",
+      discord: "${{ steps.apps.outputs.discord }}",
+    });
+    expect(build!.env).toMatchObject({
+      CLAWTRATE_ENGINE_CHAT_URL: "${{ needs.select.outputs.chat }}",
+      CLAWTRATE_ENGINE_DISCORD_KEY: "${{ needs.select.outputs.discord }}",
+    });
+    const at = (what: string) => build!.steps.findIndex((step) => step.run?.includes(what));
+    const check = at("windows-beta.ts chat");
+    expect(build!.steps[check]!.run).toMatch(
+      / "\$CLAWTRATE_ENGINE_CHAT_URL" "\$CLAWTRATE_ENGINE_DISCORD_KEY"$/,
+    );
+    expect(check).toBeGreaterThan(at("candidate-build.ts"));
+    expect(check).toBeLessThan(build!.steps.findIndex((step) => step.id === "upload"));
   });
 
   it("#8605: gives the build the address and checks the packaged engine before the installer is uploaded", () => {

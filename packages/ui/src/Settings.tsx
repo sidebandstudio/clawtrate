@@ -34,6 +34,7 @@ import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
+import { servicePageAsked } from "./connections/service-words.ts";
 import { calendarRowBot } from "./connections/task-words.ts";
 import { t3CodeListed, useT3Code } from "./connections/T3Code.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
@@ -641,7 +642,7 @@ export function Settings({
     back: toNav,
     announce,
     shown: sectionShown && section === "access",
-    asked: initialService,
+    asked: initialService ?? servicePageAsked(initialSection === "access" ? initialRow : null),
     calendarFor: initialSection === "access" ? calendarRowBot(initialRow) : null,
     onCalendarDone: onClose,
     onServiceShown,

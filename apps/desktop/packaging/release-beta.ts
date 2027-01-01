@@ -65,6 +65,7 @@ import { isNewer, parseVersion } from "../src/main/update/version.ts";
 import {
   BETA_FEED_URL,
   betaTag,
+  CHAT_SERVICE,
   LEGACY_BETA_FEED_URL,
   LEGACY_BETA_PIN,
   checkBetaFiles,
@@ -553,6 +554,7 @@ export function buildEnvironment(
           CLAWTRATE_ENGINE_TEAM_ID: engine.team,
           CLAWTRATE_ENGINE_FEED: engine.feed,
           CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL,
+          ...CHAT_SERVICE,
         }
       : {}),
   };
@@ -667,6 +669,14 @@ export function requireCompiledSender(app: string): void {
     )
   )
     stop(`${app}: its own engine is not built with ${PUSH_SENDER_URL}.`);
+}
+
+/** The app's own engine must offer Slack and Discord through the same service as a packaged engine. */
+export function requireCompiledChat(app: string): void {
+  const scripts = appScripts(join(app, "Contents/Resources/app.asar"));
+  for (const [name, value] of Object.entries(CHAT_SERVICE))
+    if (!scripts.some((text) => holdsLiteral(text, value)))
+      stop(`${app}: its own engine is not built with ${name}.`);
 }
 
 /** The app's own engine must have apps on or off as `CLAWTRATE_APPS` asks. */
@@ -851,7 +861,7 @@ export const packEngine: PackEngine = async (runner, version, out, session, give
   const deps = {
     ...base,
     runner,
-    env: { ...base.env, CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL },
+    env: { ...base.env, CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL, ...CHAT_SERVICE },
   };
   await packageEngine(
     { version, targets: [...ENGINE_TARGETS], out, unsigned: false },
@@ -1493,6 +1503,7 @@ async function prepareLocked(
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
       requireCompiledSender(app);
+      requireCompiledChat(app);
       requireCompiledApps(app, given.CLAWTRATE_APPS);
       requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)

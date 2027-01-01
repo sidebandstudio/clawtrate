@@ -358,6 +358,8 @@ export interface ToolEndpointOptions {
   google?: GoogleUse;
   /** The channel service as the build names it: whether a bot can say that Slack is linked here. */
   chat?: ChatServiceConfig | undefined;
+  /** Which bots can be linked there, once the engine serves them. */
+  chats?: () => ToolContext["chats"];
   record: EngineRecord;
   /** The agents' programs, for the tools of Settings › Providers; absent where none are looked at. */
   programs?: ToolPrograms;
@@ -764,6 +766,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.devices === undefined ? {} : { devices: options.devices() }),
     ...(options.updates === undefined ? {} : { updates: options.updates }),
     ...(options.help === undefined ? {} : { help: options.help }),
+    ...(options.chats === undefined ? {} : { chats: options.chats() }),
     checks,
     now: () => clock.now(),
     ...(options.log === undefined ? {} : { log: options.log }),

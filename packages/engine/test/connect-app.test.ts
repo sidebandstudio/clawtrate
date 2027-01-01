@@ -48,14 +48,66 @@ describe("#9120: a bot asked to connect an app says what Clawtrate connects, and
   });
 
   it("#9120: each app is answered by what this build has, never by another one it has", async () => {
-    expect(await asked(ALL, "slack")).toBe(`${CONNECT_WORDS.theirs("Slack")} ${LINK}`);
-    expect(await asked(ALL, "Discord")).toBe(`${CONNECT_WORDS.theirs("Discord")} ${LINK}`);
     expect(await asked({ ...ALL, chat: ["slack"] }, "Discord")).toBe(notYet("Discord"));
     for (const app of ["calendar", "Google Calendar", "email", "Gmail", "Google"])
       expect(await asked(ALL, app), app).toBe(CONNECT_WORDS.google);
     expect(await asked({ ...ALL, google: ["mail"] }, "my calendar")).toBe(notYet("a calendar"));
     for (const app of ["Google Drive", "Outlook calendar", "constructor", "Notion"])
       expect(await asked(ALL, app), app).toBe(notYet(app));
+  });
+
+  it("#9306: Slack and Discord are never refused where the build offers them, whatever they are called", async () => {
+    for (const [app, service] of [
+      ...["my slack", "Slack workspace", "our team's Slack", "#general on Slack", "SLACK app"].map(
+        (name) => [name, "slack"],
+      ),
+      ...["our Discord server", "the Discord", "Discord bot", "a channel in our discord"].map(
+        (name) => [name, "discord"],
+      ),
+    ] as [string, "slack" | "discord"][]) {
+      const shown = service === "slack" ? "Slack" : "Discord";
+      expect(await asked(ALL, app), app).toBe(
+        `${CONNECT_WORDS.theirs(shown)} End your reply with [Open ${shown} in Connections]` +
+          `(clawtrate-setting:place/connections/engine-1 "${service}")`,
+      );
+    }
+    expect(await asked(ALL, "Slack and Discord")).toBe(
+      `${CONNECT_WORDS.theirs("Slack and Discord")} ${LINK}`,
+    );
+    expect(connectApp(ALL).description).toContain('"put yourself in our Discord"');
+    for (const rules of [TOOLS_RULES, TOOLS_RULES_ELSEWHERE])
+      expect(rules).toContain("or to come into their Slack or Discord, call connect_app");
+  });
+
+  it("#9306: a bot that can't be linked says why with its own program, and names one that can", async () => {
+    const bots = [
+      { id: "maple", name: "Maple" },
+      { id: "cedar", name: "Cedar" },
+    ];
+    const at = (why: "codex" | "other", linkable: string[], programs = ["claude"]) =>
+      asked(ALL, "Slack", {
+        record: {
+          engineId: "engine-1",
+          view: (read: (state: unknown) => unknown) => read({ bots: () => bots }),
+        },
+        chats: {
+          notLinkable: () => why,
+          linkable: (id: string) => linkable.includes(id),
+          programs: () => programs,
+        },
+      } as unknown as Partial<ToolContext>);
+    const button =
+      "End your reply with [Open Slack in Connections]" +
+      '(clawtrate-setting:place/connections/engine-1 "slack")';
+    const other = `Cedar can. The person links it under Connections. ${button}`;
+    const own = "I run on Codex. Only Claude Code bots can answer in Slack for now.";
+    expect(await at("codex", ["cedar"])).toBe(`${own} ${other}`);
+    expect(await at("codex", [])).toBe(own);
+    // The programs are the engine's, not a list here.
+    expect(await at("codex", [], ["claude", "kiro"])).toBe(
+      "I run on Codex. Only Claude Code and Kiro bots can answer in Slack for now.",
+    );
+    expect(await at("other", ["cedar"])).toBe(`I can't answer in Slack right now. ${other}`);
   });
 
   it("#9120: a bot is sent to the Google card only in a build that has it", async () => {
@@ -121,4 +173,21 @@ describe("#9120: a bot asked to connect an app says what Clawtrate connects, and
       expect((messages as { text: string }[]).at(-1)!.text.startsWith(answer)).toBe(true);
     },
   );
+
+  it("#9306: “connect slack” to a bot on a program that can't be linked says so in one answer", async () => {
+    const e = await chatEngine(await chatService(), {
+      can: () => ({ answersOnly: undefined }) as never,
+      answer: () => [
+        { type: "tool", id: "look", tool: "connect_app", input: { app: "our Slack" }, tell: true },
+      ],
+    });
+    const made = await e.ask("command", "task.create", { botId: "maple", title: "Plans" });
+    const taskId = (made.made as string[])[0]!;
+    await e.ask("command", "message.send", { taskId, text: "connect our slack" });
+    await soon(async () =>
+      expect((await e.snapshot(taskId)).turns).toMatchObject([{ status: "finished" }]),
+    );
+    const { messages } = await e.snapshot(taskId);
+    expect((messages as { text: string }[]).at(-1)!.text).toBe(CONNECT_WORDS.notNow("Slack"));
+  });
 });

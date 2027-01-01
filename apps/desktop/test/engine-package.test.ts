@@ -94,6 +94,7 @@ import {
   writeTar,
   type ReadEntry,
 } from "../packaging/engine-tar.ts";
+import { CHAT_SERVICE } from "../packaging/beta-files.ts";
 import { engineDefines, enginePackage } from "../packaging/update-defines.ts";
 import {
   engineFiles,
@@ -344,6 +345,8 @@ interface WorldOptions {
   reportTeam?: (built: string | undefined) => { team?: string | null };
   /** What the built engine says of its record schema: the source's own, by default. */
   reportSchema?: { schema?: unknown };
+  /** What the built engine holds of the channel service: what it was given, by default. */
+  chat?: readonly string[];
   /** Runs while notarytool "waits". */
   duringNotary?: () => void;
   /** Missing, or there but changing nothing. */
@@ -394,6 +397,10 @@ function world(options: WorldOptions = {}) {
         version: opts.env?.CLAWTRATE_ENGINE_VERSION,
         team: opts.env?.CLAWTRATE_ENGINE_TEAM_ID,
         computerLink: opts.env?.CLAWTRATE_ENGINE_TEAM_ID && 1,
+        chat: options.chat ?? [
+          opts.env?.CLAWTRATE_ENGINE_CHAT_URL,
+          opts.env?.CLAWTRATE_ENGINE_DISCORD_KEY,
+        ],
       };
       writeFileSync(file, `// engine ${JSON.stringify(built)}\n`);
       return ok();
@@ -1380,6 +1387,26 @@ describe("the private Mac package", () => {
 });
 
 describe("a signed package", () => {
+  it.each(Object.entries(CHAT_SERVICE))(
+    "#9306: an engine built without %s ends the release, and no package is made",
+    async (name, value) => {
+      const given = Object.values(CHAT_SERVICE);
+      const w = world({ chat: given.filter((each) => each !== value) });
+      using _ = vi.spyOn(enginePackaging, "DEPS").mockReturnValue(w.deps);
+      const session = {
+        signing: { keychain: "/held/k.keychain-db", identity: "B".repeat(40), teamId: TEAM },
+        folder: tempDir("engine-session-"),
+        submit: vi.fn(async (args: string[]) => w.deps.runner(XCRUN, args)),
+        stopping: new Stopping(w.deps.exit),
+      };
+      const out = outOf(w.root);
+      await expect(packEngine(w.deps.runner, VERSION, out, session, SETTINGS)).rejects.toThrow(
+        `The built engine is not built with ${name}.`,
+      );
+      expect(existsSync(out)).toBe(false);
+    },
+  );
+
   it("signs with a release's own lock and keychain when given them, taking neither again", async () => {
     const w = world();
     // The release holds the lock: a second take by this run would refuse.
