@@ -426,6 +426,21 @@ export function MemoryList({
   const close = () => set({ draft: null, failure: null });
   const changed =
     draft && "item" in draft && items && !items.some((item) => sameItem(item, draft.item));
+  // A Save whose answer was lost: the item says what was typed, so there is nothing left to save.
+  const settled =
+    !busy &&
+    changed &&
+    draft.text !== draft.source &&
+    items.some(
+      (item) =>
+        item.scope === draft.item.scope &&
+        item.taskId === draft.item.taskId &&
+        (draft.item.entryId === undefined || item.entryId === draft.item.entryId) &&
+        item.text.trim() === draft.text.trim(),
+    );
+  useLayoutEffect(() => {
+    if (settled) store.update((was) => ({ ...was, draft: null, failure: null }));
+  }, [settled, store]);
   // Stands at the top in a place of its own: a List only reveals the first line of a focused row,
   // not again for a taller keyboard, and a field that moves as the connection drops loses its cursor.
   const editor = draft && (
