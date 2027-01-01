@@ -17,7 +17,7 @@ import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View } fr
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import type Svg from "react-native-svg";
-import { editStamp, sameShown, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
 import { useRuntime, type ProfilePictureSave } from "../runtime.ts";
@@ -47,7 +47,6 @@ export function ProfileIdentity({
   shown: ShownStamp | null;
 }) {
   const [opened, setOpened] = useState<Opened | null>(null);
-  if (opened?.field === "name" && (!shown || !sameShown(opened.shown, shown))) setOpened(null);
   const { redact } = useRuntime();
   const canPicture = shown !== null;
   const safeBot =

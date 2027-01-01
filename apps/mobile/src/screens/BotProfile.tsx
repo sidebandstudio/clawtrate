@@ -798,7 +798,7 @@ export function BotProfile({
     (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
       ? JSON.stringify([instructionsKey, jobReads])
       : null;
-  // The unsent picture belongs to this profile visit. A new socket must still confirm
+  // The unsent name or picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
   const keepEditor =
     visible &&
@@ -806,6 +806,8 @@ export function BotProfile({
     sameRoutineGateway(stamp, connection) &&
     (connection.status === "reconnecting" ||
       connection.status === "connecting" ||
+      // Another app is open (`pause`).
+      connection.status === "disconnected" ||
       (connection.status === "connected" && connection.canManage));
   const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const offer = askOffer(bot, agent, state.connection.askFirst);
