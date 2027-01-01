@@ -4,6 +4,7 @@
 // none being made never contacts it.
 import type {
   ChatBegun,
+  ChatDeclined,
   ChatFailed,
   ChatFinished,
   ChatGot,
@@ -36,6 +37,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Caller } from "../devices/devices.ts";
 import type { EngineRecord } from "../record.ts";
+import { readMeta } from "../schema.ts";
 import type { DirectCall, ServerClock } from "../server.ts";
 import { stateView } from "../state.ts";
 import { SERVICE_NAMES, type From } from "../turns/speaker.ts";
@@ -51,6 +53,7 @@ import type {
   Turn,
 } from "../wire/frames.ts";
 import {
+  calledAt,
   Chat,
   EVENTS_KEPT_MS,
   isRead,
@@ -76,7 +79,7 @@ import {
   type Delivered,
 } from "./service-in.ts";
 import { chatKey, type ChatKey } from "./service-key.ts";
-import { CHAT_HOLD_MS, ChatOut, postedOf, type ReplyToken } from "./service-out.ts";
+import { CHAT_HOLD_MS, ChatOut, headOf, postedOf, type ReplyToken } from "./service-out.ts";
 import {
   ChatSocket,
   type ChatCallResult,
@@ -108,6 +111,8 @@ const NOT_OPENED =
 
 /** One person's linking, in memory: with the process it is over, at the service soon after. */
 interface Attempt {
+  /** What a Cancel names it by. */
+  id: string;
   service: ChatService;
   /** The device it began on: no other can finish it. */
   device: string | null;
@@ -362,6 +367,7 @@ export class ChatServices {
         if (changes > 0) this.#options.changed();
       },
       written: (seq) => this.#written(seq),
+      head: (seq) => this.#head(seq),
     });
     // An address at Discord is in memory alone, so an answer that would need a yes to go there no
     // longer can. Whoever looks at it reads that, in place of a Post that fails.
@@ -444,7 +450,8 @@ export class ChatServices {
       .map((row) => String(row.id));
   }
 
-  #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+  #ready(ready: ChatReadyHeard): void {
+    const { at, ended, late = [], links, reading = [], reads, requests = [], stopped } = ready;
     this.#results.clear();
     const { proved = -Infinity } = this.#socket;
     const away = at - (proved + this.#ahead);
@@ -468,6 +475,12 @@ export class ChatServices {
     } finally {
       this.#hushed = false;
     }
+    // Of a linking that went with an engine before this one: what its person writes in a place is
+    // for their bot again.
+    const live = new Set([...this.#attempts.values()].map(({ request }) => request));
+    for (const request of requests)
+      if (typeof request === "string" && !live.has(request))
+        this.#socket.call({ kind: "cancel", request }, () => {});
     // First, as once nothing is left here the engine leaves when each of these is answered.
     const known = new Set(this.#held());
     for (const id of links) if (!known.has(id)) this.#end(id);
@@ -669,8 +682,9 @@ export class ChatServices {
     }
   }
 
-  #nameOf(botId: string): string {
-    const name = this.#state.bot(botId)?.name ?? "";
+  /** `then`: what it was called, where that is kept. */
+  #nameOf(botId: string, then?: string): string {
+    const name = then ?? this.#state.bot(botId)?.name ?? "";
     return (
       name
         .replace(/[\p{Cc}\p{Cf}<>&]/gu, "")
@@ -686,6 +700,7 @@ export class ChatServices {
       this.chat.setReads(text(frame.linkId), false);
       return this.#options.changed();
     }
+    if (frame.t === "declined") return this.#declined(frame);
     const { eventId, linkId } = frame;
     if (!stable(linkId) || !stable(eventId)) return;
     if (frame.t === "late") {
@@ -987,7 +1002,8 @@ export class ChatServices {
       const reply = this.#tokens.get(seq)?.token;
       const to: Sign = { linkId: link.id, threadId, ...(reply !== undefined && { reply }) };
       if (sign.eventId !== undefined) to.eventId = sign.eventId;
-      const card = cardOf(link.service, { digest, files, text }, this.#written(seq));
+      const answer = { digest, files, text };
+      const card = cardOf(link.service, answer, this.#written(seq), this.#head(seq));
       // Never a part of the words, or of what goes with them: what is pressed is exactly what is
       // posted.
       const long =
@@ -1033,6 +1049,25 @@ export class ChatServices {
       )
       .get(seq);
     return of === undefined ? "" : writtenAfter(of, named(row?.place));
+  }
+
+  /** What stands over an answer that others in Discord read; empty for any other. */
+  #head(seq: number): string {
+    const row = this.#db
+      .prepare(
+        `SELECT e.message_id, e.others FROM chat_events e JOIN chat_links l ON l.id = e.link_id
+         WHERE e.seq = ? AND l.service = 'discord' AND l.audience = 'shared'`,
+      )
+      .get(seq);
+    const message = row && this.#state.message(String(row.message_id));
+    const task = message && this.#state.task(message.taskId);
+    if (task === undefined) return "";
+    // A mention stands there itself, and what someone else wrote is not what was asked.
+    const unseen = this.#alone(seq) && row!.others === 0;
+    return headOf(
+      this.#nameOf(task.botId, readMeta(this.#db, calledAt(seq))),
+      unseen ? message!.text : "",
+    );
   }
 
   /** Takes back each card that is settled, and each whose copy ran out with no answer. */
@@ -1163,7 +1198,8 @@ export class ChatServices {
     this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), { ...reply, sendId: randomUUID() }]);
     this.#db.prepare("UPDATE chat_cards SET until = ? WHERE seq = ?").run(reply.until, seq);
     const to = { linkId, threadId: asked.place.threadId ?? "", reply: reply.token };
-    void this.#send(to, cardOf(link.service, asked, this.#written(seq))).then((sent) => {
+    const shows = cardOf(link.service, asked, this.#written(seq), this.#head(seq));
+    void this.#send(to, shows).then((sent) => {
       if (this.#closed || this.chat.outcome(seq) !== undefined) return;
       // Something has to stand where they pressed.
       if (sent !== "unsent" && sent.outcome === "failed") this.#say(to, "waiting");
@@ -1387,7 +1423,7 @@ export class ChatServices {
     }
     const other = typeof result !== "string" && !result.ok && result.why === "not-yours";
     const why = whyOf(result);
-    this.#readEnded.set(id, other ? "other-account" : why);
+    this.#readEnded.set(id, other ? "other-account" : readWhy(why));
     this.#give(personId, attempt, why);
     if (why === "expired") return { refused: OVER };
     return { refused: typeof result === "string" ? UNREACHABLE : NOT_READING };
@@ -1455,6 +1491,7 @@ export class ChatServices {
     const device = caller?.deviceId ?? null;
     this.#ended.delete(endedAt(personId, device));
     const attempt: Attempt = {
+      id: randomUUID(),
       service,
       device,
       request: "",
@@ -1595,7 +1632,7 @@ export class ChatServices {
     if (done === undefined) {
       const why = whyOf(result);
       this.#give(personId, attempt, why);
-      if (why === "expired") return { refused: OVER };
+      if (why === "expired" || why === "cancelled") return { refused: OVER };
       return { refused: typeof result === "string" ? UNREACHABLE : REFUSED };
     }
     attempt.workspace = named(done.workspace);
@@ -1609,6 +1646,17 @@ export class ChatServices {
     this.#choose(personId, attempt);
     return { value: null };
   };
+
+  /** Nothing was allowed in the browser: it is over here too, before anyone presses a button there. */
+  #declined({ request, why: said }: ChatDeclined): void {
+    const why = said === "admin" ? said : said === "declined" ? "cancelled" : "refused";
+    for (const [personId, attempt] of this.#attempts) {
+      if (attempt.request !== request) continue;
+      if (attempt.reads) this.#readEnded.set(attempt.through!.id, readWhy(why));
+      else if (attempt.step?.step !== "browser") return;
+      return this.#give(personId, attempt, why);
+    }
+  }
 
   /** The first place the person used the app in. It stays that one while they decide. */
   #seen({ at, later, name, place, request }: ChatPlaceSeen): void {
@@ -1765,12 +1813,21 @@ export class ChatServices {
     return { value: { linkId } };
   };
 
-  #cancel: DirectCall = async (_payload, _signal, caller) => {
+  /**
+   * Ends the one linking it was pressed beside, on the device that shows it. One that is being made
+   * goes on: only what comes of it says whether there is a link.
+   */
+  #cancel: DirectCall = async ({ linkingId }, _signal, caller) => {
     const who = this.#who(caller);
     if (who === undefined) return { refused: NOT_YOURS };
-    const attempt = this.#attempts.get(who.personId);
-    if (attempt) this.#give(who.personId, attempt, "cancelled");
-    this.#ended.delete(endedAt(who.personId, caller?.deviceId ?? null));
+    const { personId } = who;
+    const device = caller?.deviceId ?? null;
+    const attempt = this.#attempts.get(personId);
+    if (attempt?.id !== linkingId || attempt?.device !== device || !attempt.step)
+      return { refused: OVER };
+    if (attempt.step.step === "linking") return { value: null };
+    this.#give(personId, attempt, "cancelled");
+    this.#ended.delete(endedAt(personId, device));
     this.#options.changed();
     return { value: null };
   };
@@ -1892,7 +1949,7 @@ export class ChatServices {
       ...(reply &&
         posted && {
           reply: {
-            text: posted.text,
+            text: this.#head(seq) + posted.text,
             files: reply.files,
             stay: posted.stay.map(({ id }) => id),
             digest: reply.digest,
@@ -1981,6 +2038,8 @@ export class ChatServices {
         ];
       });
     const device = from?.device ?? null;
+    // Only where it began: no other device can go on with it.
+    const here = attempt?.device === device && attempt.step ? attempt : undefined;
     const offered = offeredServices(this.#options.config);
     // One this build no longer offers stays while a link to it does, so it can be unlinked.
     const kept = links.map(({ service }) => service).filter((each) => !offered.includes(each));
@@ -1996,11 +2055,8 @@ export class ChatServices {
         const why = this.chat.notLinkable(botId);
         return why === undefined ? [] : [{ botId, why }];
       }),
-      // Only where it began: no other device can go on with it.
-      linking:
-        (attempt?.device === device ? attempt.step : undefined) ??
-        this.#ended.get(endedAt(personId, device)) ??
-        null,
+      linking: here?.step ?? this.#ended.get(endedAt(personId, device)) ?? null,
+      ...(here && { linkingId: here.id }),
       waiting: this.chat
         .waits()
         .filter((each) => each.personId === personId)
@@ -2049,10 +2105,14 @@ const lasting = (request: unknown, until: unknown): request is string =>
   typeof request === "string" && stable(request) && Number.isSafeInteger(until);
 
 /** How a linking ends that the service didn't go on with. */
-const whyOf = (result: ChatCallResult): "expired" | "admin" | "refused" =>
-  typeof result !== "string" && !result.ok && (result.why === "expired" || result.why === "admin")
-    ? result.why
-    : "refused";
+const whyOf = (result: ChatCallResult): "cancelled" | "expired" | "admin" | "refused" => {
+  const why = typeof result === "string" || result.ok ? undefined : result.why;
+  if (why === "declined") return "cancelled";
+  return why === "expired" || why === "admin" ? why : "refused";
+};
+/** Reading stays off, and the card says only that it couldn't be turned on. */
+const readWhy = <Why extends string>(why: Why) =>
+  why === "cancelled" ? "refused" : (why as Exclude<Why, "cancelled">);
 
 /** What an answer gave; undefined for a refusal, or for no answer. */
 function valueOf<T>(result: ChatCallResult): Partial<T> | undefined {
@@ -2079,14 +2139,20 @@ function notGiven(files: readonly ChatServiceFile[]): string {
   return `[${names} ${files.length === 1 ? "is" : "are"} someone else's, so the bot isn't given ${files.length === 1 ? "it" : "them"}.]`;
 }
 
-/** The card for a reply: its exact words, as they are posted, and what goes with them. */
+/** The card for a reply: its exact words and head, as they are posted, and what goes with them. */
 function cardOf(
   service: ChatService,
   { digest, files, text }: { digest: string; files: readonly TaskFile[]; text: string },
   written: string,
+  head: string,
 ) {
   const note = [written, noteOf(service, files)].filter(Boolean).join(" ");
-  return { as: "card", card: digest, text: withoutTables(text), ...(note && { note }) } as const;
+  return {
+    as: "card",
+    card: digest,
+    text: head + withoutTables(text),
+    ...(note && { note }),
+  } as const;
 }
 
 /** What a card says of the answer's files. */

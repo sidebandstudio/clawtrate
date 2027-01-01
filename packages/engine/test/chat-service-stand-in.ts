@@ -151,6 +151,10 @@ interface Request {
 /** How the event of a link's end is named. */
 const ENDED = "ended-";
 
+/** An answer as others in a Discord channel read it, to what `interaction` asks. */
+export const underQuestion = (answer: string, question = "Is the light on?") =>
+  `**Maple**\n${question && `> ${question}\n`}\n${answer}`;
+
 /** `atEnd` is told how to stop it: the running test, or an end-to-end test that stops it itself. */
 export async function chatService(atEnd: (stop: () => void) => unknown = onTestFinished) {
   const http = createServer((request, response) => {
@@ -794,6 +798,8 @@ export async function chatEngine(
     },
     links: () => shell().serviceLinks as ShellServiceLinks | undefined,
     waiting: () => call<ServiceWaiting[]>("waiting"),
+    /** Cancel, pressed beside the linking this app shows. */
+    cancel: () => call("cancel", { linkingId: f.links()?.linkingId }),
     /** Links the bot to `placeId`, step by step as a person does, and gives the link's id. */
     async link(placeId = DIRECT.placeId, botId = "maple", replaces: string | null = null) {
       const place = [CHANNEL, OTHER_CHANNEL, DISCORD_DIRECT, DISCORD_CHANNEL].find(

@@ -375,11 +375,19 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
   }
 }
 
+/** With the id of the linking under way, as an engine sends it: each has its own. */
+function identified(state: ServiceLinksState, begins = false): ServiceLinksState {
+  const { linkingId = `linking-${state.reviewed}`, ...rest } = state;
+  const { step } = rest.linking ?? {};
+  if (step === undefined || step === "linked" || step === "ended") return rest;
+  return { ...rest, linkingId: begins ? `linking-${state.reviewed}` : linkingId };
+}
+
 /** Whether the engine lets a link's person change more than its bot, as it says of each link. */
 let offersMore = true;
 export function servicesScene(scene: ServicesScene, state: ClawtrateState): ClawtrateState {
   offersMore = scene !== "answers" && scene !== "rooms";
-  return { ...state, serviceLinks: sceneState(scene, state.bots) };
+  return { ...state, serviceLinks: identified(sceneState(scene, state.bots)) };
 }
 
 const SAYS = ["refuse", "wait", "late", "not"] as const;
@@ -429,7 +437,8 @@ export function servicesStep(
                 why: step,
               },
             };
-  return { ...state, serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } };
+  const serviceLinks = identified({ ...links, ...next, reviewed: links.reviewed + 1 });
+  return { ...state, serviceLinks };
 }
 
 /**
@@ -446,32 +455,32 @@ export function servicesCommand(
   if (!links) return undefined;
   if (says === "refuse" && /ServiceLink|ServiceChannel|unlinkService/.test(command.type))
     return Promise.reject(new Error("The engine refused that. Nothing changed."));
-  const put = (next: Partial<ServiceLinksState>) =>
-    set({ ...get(), serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } });
+  const put = (next: Partial<ServiceLinksState>, begins = false) => {
+    const serviceLinks = identified({ ...links, ...next, reviewed: links.reviewed + 1 }, begins);
+    set({ ...get(), serviceLinks });
+  };
   switch (command.type) {
-    case "startServiceLink":
-      put({
-        linking:
-          command.service === "slack"
-            ? says === "wait"
-              ? { step: "browser", service: "slack" }
-              : BACK_FROM_SLACK
-            : BACK_FROM_DISCORD,
-      });
+    case "startServiceLink": {
+      const linking: ServiceLinking =
+        command.service === "slack"
+          ? says === "wait"
+            ? { step: "browser", service: "slack" }
+            : BACK_FROM_SLACK
+          : BACK_FROM_DISCORD;
+      put({ linking }, true);
       return Promise.resolve();
+    }
     case "linkServiceChannel": {
       const service = links.links.find((each) => each.id === command.linkId)?.service ?? "slack";
-      put({
-        linking:
-          says === "wait"
-            ? { step: "browser", service }
-            : { step: "command", service, person: null },
-      });
+      const linking: ServiceLinking =
+        says === "wait" ? { step: "browser", service } : { step: "command", service, person: null };
+      put({ linking }, true);
       return Promise.resolve();
     }
     case "cancelServiceLink":
-      if (links.linking)
-        put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
+      if (!links.linking || command.linkingId !== links.linkingId)
+        return Promise.reject(new Error("This can't be finished any more. Start again."));
+      put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
       return Promise.resolve();
     case "confirmServiceLink": {
       const { linking } = links;

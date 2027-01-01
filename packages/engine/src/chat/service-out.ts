@@ -81,13 +81,38 @@ export interface ChatOutOptions {
   went: (linkId: string) => void;
   /** What stands with an answer its bot wrote after a read there (`reading.ts`); else empty. */
   written: (seq: number) => string;
+  /** What stands over the answer (`headOf`); else empty. */
+  head: (seq: number) => string;
 }
 
-/** One post of a reply: some of its words, or files. */
-type Piece = { text: string } | { files: ChatReply["files"] };
+/** One post of a reply: some of its words, the first under its head, or files. */
+type Piece = { text: string; head: string } | { files: ChatReply["files"] };
 
 const digestOfPiece = (piece: Piece): string =>
   digestOf("text" in piece ? piece.text : JSON.stringify(piece.files.map(({ id }) => id)));
+
+const NAME_SHOWN = 80;
+const QUESTION_SHOWN = 200;
+/** Words on one line in which Discord and Clawtrate read no Markdown, no link and no mention. */
+function plain(words: string, max: number): string {
+  let shown = "";
+  for (const sign of words.replaceAll("`", "'").replace(/\s+/g, " ").trim()) {
+    // At the start any mark could begin a list or a heading.
+    const mark = shown === "" ? /[!-/:-@[-`{-~]/ : /[\\*_~|<>[\]():@]/;
+    const next = shown + sign.replace(mark, "\\$&");
+    if (next.length > max) return `${shown.trimEnd()}…`;
+    shown = next;
+  }
+  return shown;
+}
+/**
+ * What stands over an answer that others in Discord read: its bot's name, as Discord shows every
+ * post as Clawtrate's, and the question where nobody else there could see it.
+ */
+export const headOf = (bot: string, question: string): string =>
+  [`**${plain(bot, NAME_SHOWN)}**`, question.trim() && `> ${plain(question, QUESTION_SHOWN)}`]
+    .filter(Boolean)
+    .join("\n") + "\n\n";
 
 /** The words of a reply as they are posted, whole, and what goes with them and what stays. */
 export function postedOf(
@@ -103,12 +128,13 @@ export function postedOf(
 }
 
 /** A reply in the posts it takes. */
-function piecesOf(reply: ChatReply, alone: boolean, written: string): Piece[] {
+function piecesOf(reply: ChatReply, alone: boolean, written: string, head: string): Piece[] {
   const { go, text } = postedOf(reply, alone, written);
   const { service } = reply;
-  const parts = splitAnswer(text, CHAT_PART_MAX[service], (part) => chatLength(service, part));
+  const room = CHAT_PART_MAX[service] - head.length;
+  const parts = splitAnswer(text, room, (part) => chatLength(service, part));
   return [
-    ...parts.map((part) => ({ text: part })),
+    ...parts.map((part, at) => ({ text: part, head: at === 0 ? head : "" })),
     // Slack shows them in one post; Discord takes each with its own.
     ...(service === "discord"
       ? go.map((file) => ({ files: [file] }))
@@ -173,7 +199,8 @@ export class ChatOut {
   /** `ChatOptions.post`: every post that isn't there yet, after what its thread still has to say. */
   readonly post: ChatPost = (reply, { seq, holds }) => {
     const { db } = this.#options;
-    const pieces = piecesOf(reply, this.#options.alone(seq), this.#options.written(seq));
+    const { alone, head, written } = this.#options;
+    const pieces = piecesOf(reply, alone(seq), written(seq), head(seq));
     transaction(db, () => {
       const had = db.prepare("SELECT part, digest, state FROM chat_posts WHERE seq = ?").all(seq);
       if (had.length === 0) {
@@ -234,7 +261,7 @@ export class ChatOut {
       const piece = pieces[Number(row.part)]!;
       /** At Slack a file is there before the post that shows it: no part of any post yet. */
       let what: ChatSend["what"] | undefined =
-        "text" in piece ? { as: "post", ...piece } : undefined;
+        "text" in piece ? { as: "post", text: piece.head + piece.text } : undefined;
       let sent: ChatSendOutcome | "unsent" = "unsent";
       /** The call whose answer was lost. From then on only the same one may go. */
       let lost: Omit<ChatSend, "t" | "id" | "kind"> | undefined;

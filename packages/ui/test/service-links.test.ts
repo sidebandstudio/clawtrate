@@ -152,7 +152,7 @@ describe("#4187: Slack and Discord in Connections", () => {
       expect(endedNote(ended, "slack")).toBe(SERVICE_WORDS.endedOther);
     }
     expect(stepKey({ step: "resting", service: "slack" } as unknown as ServiceLinking)).toBeNull();
-    expect(stepKey({ step: "browser", service: "slack" })).toBe("browser:slack");
+    expect(stepKey({ step: "browser", service: "slack" }, "l1")).toBe("browser:slack:l1");
   });
 
   it("#7307: an end this app doesn't know never says that nothing was linked, and says where to look", () => {

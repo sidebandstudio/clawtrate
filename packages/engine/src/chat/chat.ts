@@ -401,6 +401,10 @@ const chatIn = ({ service, audience }: ChatPlace, threadId: string | null): stri
 /** Where the record keeps which thread the last chat in a private Slack conversation is in. */
 const lastIn = (linkId: string): string => `chat_last:${linkId}`;
 
+/** Where the record keeps what its bot was called as an answer others read began to wait for a yes. */
+const CALLED = "chat_name:";
+export const calledAt = (seq: number): string => CALLED + seq;
+
 /** Where the record keeps when a link's switch for real work last changed. */
 const usedAt = (linkId: string): string => `chat_use_at:${linkId}`;
 
@@ -1673,6 +1677,12 @@ export class Chat {
         "DELETE FROM chat_events WHERE state = 'settled' AND received_at <= ? AND provider_at <= ?",
       )
       .run(before, before);
+    this.#db
+      .prepare(
+        `DELETE FROM meta WHERE key GLOB '${CALLED}*' AND NOT EXISTS
+           (SELECT 1 FROM chat_events WHERE seq = CAST(substr(key, ${CALLED.length + 1}) AS INTEGER))`,
+      )
+      .run();
   }
 
   #open(): number[] {
@@ -1813,6 +1823,9 @@ export class Chat {
       void this.#deliver(seq).catch(() => {});
       return;
     }
+    // The card and every post say the same name, whatever the bot is called by then.
+    if (live.place.audience === "shared")
+      writeMeta(this.#db, calledAt(seq), this.#state.bot(live.link.botId)?.name ?? "");
     this.#db
       .prepare("UPDATE chat_events SET state = 'asking', answer_digest = ? WHERE seq = ?")
       .run(digestOf(live, answer), seq);

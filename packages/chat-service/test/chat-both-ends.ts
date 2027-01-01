@@ -226,7 +226,7 @@ export function talks(way: Way): void {
     };
 
     if (way !== WRITTEN) {
-      it("#5896: declining in the browser ends linking and the person can start again at once", async () => {
+      it("#9167: declining in the browser ends linking in Clawtrate with no press there, and the person can start again at once", async () => {
         const {
           ends: { engine, world },
           person,
@@ -240,11 +240,13 @@ export function talks(way: Way): void {
         const query = new URLSearchParams({ error: "access_denied", state });
         const finish = await declined(await world.get(`/${service}/return?${query}`, { cookie }));
         expect(finish.request).toBe(request);
-        await expect(engine.call("finish", finish)).rejects.toThrow("Nothing was linked.");
         await soon(() =>
-          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" }),
+          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" }),
         );
         expect(engine.links()?.links).toEqual([]);
+        // The button on that page brings Clawtrate forward and changes nothing.
+        await expect(engine.call("finish", finish)).rejects.toThrow("can't be finished");
+        expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" });
         await person.allows("own");
       });
     }

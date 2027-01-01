@@ -239,6 +239,11 @@ export const SERVICE_WORDS = {
   /** For a way back from the browser that nothing waits for, whether it ran out or was cancelled. */
   lateReturn:
     "That was too late, so nothing new was linked. To link a bot, start again here with Add app.",
+  /** For one that comes once the app started again: the engine still waits, and can't be answered. */
+  unfinished: {
+    slack: "Adding Slack didn't finish. Press Cancel, then add Slack again.",
+    discord: "Adding Discord didn't finish. Press Cancel, then add Discord again.",
+  },
   unlinked: "Unlinked. Linking again starts over.",
   adminTitle: ADMIN,
   adminLine: "No link was made. Once they approve it, press Add to Slack again.",

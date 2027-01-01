@@ -14,6 +14,7 @@ import {
   type ChatHere,
   type ChatLate,
   type ChatPlaceSeen,
+  type ChatDeclined,
   type ChatReadOver,
   type ChatReady,
   type ChatRevoked,
@@ -52,6 +53,7 @@ const HEARD: ReadonlySet<unknown> = new Set([
   "revoked",
   "unrevoked",
   "read-over",
+  "declined",
 ]);
 
 type Body<T> = T extends { t: "call"; id: string } ? Omit<T, "t" | "id"> : never;
@@ -63,11 +65,12 @@ export type ChatHeard =
   | ChatLate
   | ChatRevoked
   | ChatUnrevoked
-  | ChatReadOver;
+  | ChatReadOver
+  | ChatDeclined;
 /** What the service says at a sign-in that the engine goes by. */
 export type ChatReadyHeard = Pick<
   ChatReady,
-  "at" | "links" | "ended" | "stopped" | "late" | "reads" | "reading"
+  "at" | "links" | "ended" | "stopped" | "late" | "requests" | "reads" | "reading"
 >;
 /** `unsent`: nothing left this engine. `lost`: it may have arrived, and no answer to it came. */
 export type ChatCallResult = ChatAnswer | "unsent" | "lost";
@@ -345,7 +348,7 @@ export class ChatSocket {
         const answer = { t: "engine", protocol: CHAT_PROTOCOL, key: key.key, signature };
         return socket.send(JSON.stringify(answer));
       }
-      const { at, ended, late: givenUp, links, reading, reads, stopped } = frame;
+      const { at, ended, late: givenUp, links, reading, reads, requests, stopped } = frame;
       if (
         frame.t !== "ready" ||
         frame.engineId !== key.engineId ||
@@ -366,6 +369,7 @@ export class ChatSocket {
       this.#since = this.#pinged = clock.now();
       this.#options.ready({
         ...{ at, links, ended, stopped, late: Array.isArray(givenUp) ? givenUp : [] },
+        requests: Array.isArray(requests) ? requests : [],
         ...(reads === true && { reads, reading: Array.isArray(reading) ? reading : [] }),
       } as ChatReadyHeard);
       this.#proved = clock.now();

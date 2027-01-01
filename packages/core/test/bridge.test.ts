@@ -348,7 +348,7 @@ describe("parseBridgeCommand", () => {
       { type: "startServiceLink", service: "slack", stamp },
       { type: "startServiceLink", service: "discord", stamp },
       { type: "linkServiceChannel", linkId: "link-1", stamp },
-      { type: "cancelServiceLink", stamp },
+      { type: "cancelServiceLink", linkingId: "linking-1", stamp },
       {
         type: "confirmServiceLink",
         request: "request-1",

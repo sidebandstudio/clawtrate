@@ -88,7 +88,7 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     const commands: BridgeCommand[] = [
       { type: "startServiceLink", service: "slack", stamp },
       { type: "linkServiceChannel", linkId: "l", stamp },
-      { type: "cancelServiceLink", stamp },
+      { type: "cancelServiceLink", linkingId: "l", stamp },
       {
         type: "confirmServiceLink",
         request: "r",
@@ -211,7 +211,11 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     const first = await start();
     await at("browser");
     expect(first.stands()).toBe("waiting");
-    await me.apply({ type: "cancelServiceLink", stamp: stampOf(me) });
+    await me.apply({
+      type: "cancelServiceLink",
+      linkingId: links().linkingId!,
+      stamp: stampOf(me),
+    });
     await until(me.client, () => links().linking === null);
     expect(first.stands()).toBe("over");
 
@@ -220,6 +224,7 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     await second.finish("good");
     await at("confirm");
     expect(second.stands()).toBe("on");
+    expect(links().linkingId).toEqual(expect.any(String));
     // The question is the second's alone.
     expect(first.stands()).toBe("over");
     me.sockets.at(-1)!.socket.terminate();

@@ -1152,6 +1152,20 @@ it("#4187: events leave after 30 days, and one that old is still refused", async
   expect([f.opened.length, f.posts.length]).toEqual([1, 1]);
 });
 
+it("#9202: what the bot was called as an answer began to wait leaves with that answer's event", async () => {
+  const f = await open();
+  const seq = await f.take(f.message(f.link(CHANNEL)));
+  const kept = () =>
+    f.db.prepare("SELECT value FROM meta WHERE key GLOB 'chat_name:*'").all().length;
+  expect(kept()).toBe(1);
+  f.chat.prune();
+  expect(kept()).toBe(1);
+  f.chat.dismiss(SAM, seq);
+  f.clock.advance(EVENTS_KEPT_MS);
+  f.chat.prune();
+  expect([f.count("chat_events"), kept()]).toEqual([0, 0]);
+});
+
 it("#4187: losing the role stops work at each step, and nothing is posted", async () => {
   const f = await open();
   const link = f.link();
