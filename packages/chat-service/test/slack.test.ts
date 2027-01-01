@@ -482,7 +482,7 @@ describe("a message from Slack", () => {
     // With no word from Slack nobody knows whether a window opened.
     await world.link(engine, { linkId: "link-2" });
     world.slack.calls.length = 0;
-    world.slack.next("views.open", { status: 500 });
+    world.slack.next("views.open", { drop: true });
     await choose("trigger-5");
     expect(texts("respond")).toEqual([LINES.askUnsure()]);
   });
