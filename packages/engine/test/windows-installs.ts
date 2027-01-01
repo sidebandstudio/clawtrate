@@ -51,6 +51,8 @@ export function windowsComputer({
   home = realpathSync(tempDir("person-")),
   local = join(home, "AppData", "Local"),
   isPlain = () => true,
+  arch = "x64",
+  emulates = false,
   engine: cwd = tempDir("engine-"),
 }: {
   installs?: WindowsInstalls;
@@ -62,6 +64,9 @@ export function windowsComputer({
   /** Where Windows says that programs keep their local data. */
   local?: string;
   isPlain?: (path: string) => boolean;
+  /** The processor the engine is built for, and whether Windows has its emulator for x64 programs. */
+  arch?: string;
+  emulates?: boolean;
   /** The engine's own folder, as the one before a restart left it. */
   engine?: string;
 }) {
@@ -149,9 +154,10 @@ export function windowsComputer({
     ]),
     setUp: {
       ...{ start: (launch) => start(launch), startAway: start, platform: "win32", home },
-      isPlain,
+      ...{ isPlain, arch },
       canRun(program) {
         computer.asked.push(program);
+        if (program.endsWith("xtajit64.dll")) return emulates;
         return !without.includes(program);
       },
       windows: { find: async () => undefined, realpath: async (path) => path },

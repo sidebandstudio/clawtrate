@@ -163,6 +163,21 @@ export function windowsPlaces(
   };
 }
 
+/**
+ * Whether this PC has an ARM processor, by what the engine is built for or by Windows' own emulator
+ * for x64 programs, which only such a PC has: under it an x64 engine's `process.arch` says x64.
+ * Without a sign of it, it is none.
+ */
+export const isArm = (
+  env: Readonly<Record<string, string>>,
+  canRun: (path: string) => boolean,
+  arch: string = process.arch,
+): boolean =>
+  arch === "arm64" ||
+  canRun(
+    win32.join(variable(env, "SYSTEMROOT", true) ?? "C:\\Windows", "System32", "xtajit64.dll"),
+  );
+
 /** How long the look for the program may take, Windows to close a folder, and an agent's own part. */
 export const LOOK_LIMIT_MS = 60_000;
 export const CLOSE_FOLDER_MS = 10_000;

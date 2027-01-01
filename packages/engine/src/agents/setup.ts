@@ -115,6 +115,7 @@ import { isRefusal, keptRefusals } from "./install-refused.ts";
 import {
   clearLeft,
   installOnWindows,
+  isArm,
   WINDOWS_INSTALLS,
   windowsInstallsNow,
   windowsPlaces,
@@ -254,6 +255,8 @@ export interface AgentSetUp {
   readonly platform?: NodeJS.Platform;
   /** On Windows, the agents it installs and how; tests give it, as none is on yet. */
   readonly windowsInstalls?: WindowsInstalls;
+  /** The processor the engine is built for; `process.arch` when not given. */
+  readonly arch?: string;
   /** Whether a folder is on a drive of this PC, by its path; tests on another system give it. */
   readonly isPlain?: (path: string) => boolean;
   /** Fetches an installer; tests give a stand-in. */
@@ -1045,8 +1048,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const places =
     setUp === undefined || Object.keys(mine).length === 0
       ? undefined
-      : windowsPlaces(env, setUp.home, setUp.canRun ?? canRun, setUp.isPlain);
-  const onWindows = places === undefined ? {} : mine;
+      : windowsPlaces(env, setUp.home, setUp.canRun ?? canRun, setUp.isPlain, setUp.arch);
+  // No agent's own install has run on a PC with an ARM processor yet, so none is offered there.
+  const onWindows =
+    places === undefined || isArm(env, setUp?.canRun ?? canRun, setUp?.arch) ? {} : mine;
   /** The installs under way there, which the engine's close ends and waits for. */
   const installing = new Set<Promise<unknown>>();
   /** Whether this engine installs `agent` here. */

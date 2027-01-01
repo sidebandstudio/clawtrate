@@ -875,6 +875,22 @@ describe("an install on Windows", () => {
     expect(pc.left()).toEqual([]);
   });
 
+  it.each([
+    ["an engine built for it", { arch: "arm64" }],
+    ["the engine for x64, which Windows emulates there", { emulates: true }],
+  ])(
+    "#2109: isn't offered on a PC with an ARM processor, with %s, and the command for an install by hand stays",
+    async (_, pc) => {
+      const arm = windowsComputer({ installs: madeUp().installs, ...pc });
+      await arm.work.lookAll();
+      expect(arm.row("claude")).toMatchObject({
+        ...{ canInstall: false, installCommand: "irm https://claude.ai/install.ps1 | iex" },
+      });
+      expect(await arm.install("claude")).toEqual(failed("not-supported"));
+      expect(arm.started).toEqual([]);
+    },
+  );
+
   it("#2109: is offered only where Windows' own programs can be run, on a drive of this PC, and with the temporary folder in the person's", async () => {
     for (const without of [POWERSHELL, ICACLS]) {
       const pc = windowsComputer({ installs: madeUp().installs, without: [without] });

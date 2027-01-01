@@ -313,9 +313,10 @@ async function engineWith(
       platform: options.platform ?? "darwin",
       home: person,
       ...(options.windowsInstalls && {
-        ...{ windowsInstalls: options.windowsInstalls, isPlain: () => true },
+        ...{ windowsInstalls: options.windowsInstalls, isPlain: () => true, arch: "x64" },
       }),
-      canRun: () => true,
+      // Windows' emulator for x64 programs is on PCs with another processor only.
+      canRun: (path) => !path.endsWith("xtajit64.dll"),
       fetch: async (url) => {
         stand.fetched.push(url.href);
         await stand.download;
