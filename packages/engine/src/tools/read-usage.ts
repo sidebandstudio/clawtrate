@@ -4,8 +4,8 @@ import { clockTime } from "../checkins/commands.ts";
 import { ownZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import { ownersTurn, wordsMayManage } from "../turns/speaker.ts";
-import { tokensText, weekOf } from "../turns/week-limit.ts";
-import { isOffered, type LimitWindow, type SubscriptionLimits } from "../wire/frames.ts";
+import { holding, tokensText, weekOf } from "../turns/week-limit.ts";
+import { isOffered, type LimitWindow, type ShellSubscription } from "../wire/frames.ts";
 import { defineTool, refuse } from "./tool.ts";
 
 const NOT_THEIRS = "Only a Manager or the owner can see this.";
@@ -20,7 +20,10 @@ function called({ id, name, windowMinutes }: LimitWindow): string {
   return windowMinutes === undefined ? "limit" : `${Math.round(windowMinutes / 60)}-hour limit`;
 }
 
-function left(limits: SubscriptionLimits | null, zone: string): string {
+function left({ limits, out }: Pick<ShellSubscription, "limits" | "out">, zone: string): string {
+  // A run can meet the limit after the last percentage was read, so that one is no longer so.
+  if (out !== null)
+    return out.until === null ? "used up for now" : `used up, resets ${clockTime(out.until, zone)}`;
   if (limits === null) return "its program hasn't said what is left yet";
   if (limits.none) return "its program gives no plan limits for this sign-in";
   const windows = limits.windows.flatMap((window) => {
@@ -60,7 +63,7 @@ export const readUsage = defineTool({
       .shell(at)
       .subscriptions.filter(({ agent }) => isOffered(agent))
       .filter(({ limits, out, isDefault }) => limits !== null || out !== null || !isDefault)
-      .map((each) => `- ${subscriptionName(each)}: ${left(each.limits, zone)}.`);
+      .map((each) => `- ${subscriptionName(each)}: ${left(each, zone)}.`);
     const week = weekOf(at);
     const bots = record
       .view((state) =>
@@ -70,7 +73,7 @@ export const readUsage = defineTool({
           .map((bot) => ({
             name: bot.name,
             tokens: state.weekUse(bot.id, week).tokens,
-            limit: bot.weekLimit?.tokens,
+            limit: holding(bot, at)?.tokens,
           })),
       )
       .filter(({ tokens }) => tokens > 0)
