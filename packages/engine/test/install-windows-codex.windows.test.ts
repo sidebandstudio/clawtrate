@@ -137,7 +137,7 @@ function profile() {
 }
 
 interface Options {
-  /** The script's last line, where it is meant to throw or exit there: see `meant`. */
+  /** The script's last line, such as one that throws or exits, after a mark of its own: see `meant`. */
   last?: string;
   /** PowerShell lines that fill the stand-in registry (`$machine`, `$person`, `$own`). */
   has?: string;
@@ -453,7 +453,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         {
           was: [text: string, kind: string];
           more?: string;
-          /** The script's last line, and PowerShell's exit code after it. */
+          /** The script's last line, and PowerShell's exit code after it: none, and the holder's good end. */
           last?: [line: string, code: number];
           ends: string;
           how?: string;
@@ -483,6 +483,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
             more: "\n$clawtrate.Read={throw 'a stand-in'}",
             how: "ran, PATH left",
           },
+          last: ["", 0x43540000 + 79],
           ends: `String|${bin};${filled}`,
         },
         "can't be put right, and failed": {
@@ -523,17 +524,16 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         Object.entries(cases).map(async ([name, { was, more = "", last }]) => {
           const at = await install(CODEX_PATH + more, {
             has: was[1] && `$own.SetValue('Path',${ps(was[0])},'${was[1]}')`,
-            ...(last && { last: last[0] }),
+            last: last?.[0] ?? "",
           });
-          const end = `${await at.result} ${at.path()}`;
-          return [name, last ? [end, at.meant()] : end];
+          return [name, [`${await at.result} ${at.path()}`, at.meant()]];
         }),
       );
       expect(Object.fromEntries(ends)).toEqual(
         Object.fromEntries(
           Object.entries(cases).map(([name, { ends, how = "ran", last }]) => [
             name,
-            last ? [`${how} ${ends}`, last[1]] : `${how} ${ends}`,
+            [`${how} ${ends}`, last?.[1] ?? 0x43540000 + 76],
           ]),
         ),
       );
