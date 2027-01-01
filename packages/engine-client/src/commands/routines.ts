@@ -445,6 +445,14 @@ export function runOf(run: CheckInRun): RoutineRun {
   };
 }
 
+/** Why a read failed. It changes nothing: with its answer lost there is nothing to check first. */
+const unread = (error: unknown): unknown =>
+  error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+const asRead = <T>(read: Promise<T>): Promise<T> =>
+  read.catch((error: unknown) => {
+    throw unread(error);
+  });
+
 /** One check-in whole; null once it is gone. */
 async function readOne(client: EngineClient, id: string): Promise<CheckIn | null> {
   try {
@@ -646,7 +654,8 @@ function lister(client: EngineClient) {
       }));
     } catch (error) {
       if (listedOn(client) !== on) return;
-      const words = error instanceof Error ? error.message : String(error);
+      const why = unread(error);
+      const words = why instanceof Error ? why.message : String(why);
       client.store.update((state) => ({
         ...state,
         routines: { ...state.routines, status: "error", error: words },
@@ -944,23 +953,20 @@ export const ROUTINE_COMMANDS = {
     await refresh(client);
   },
   async readBotRoutines(command, { client }) {
-    const { routines, omitted } = await readAll(client, command.botId);
+    const { routines, omitted } = await asRead(readAll(client, command.botId));
     return { routines: routines.map(heldAs(client)), omitted };
   },
   async readRoutine(command, { client }): Promise<RoutineDetail | null> {
     if (command.review) return reviewRoutine(client, command.id, command.stamp);
     if (command.stamp !== undefined) heldTo(client, command.stamp);
-    return wholeOne(client, command.id).catch((error: unknown) => {
-      // A read changes nothing: with its answer lost there is nothing to check first.
-      throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
-    });
+    return asRead(wholeOne(client, command.id));
   },
   async readRoutineRuns(command, { client }) {
     const byStart = cursors.get(client) ?? new Map<string, Cursor>();
     cursors.set(client, byStart);
     const after = command.offset === 0 ? null : byStart.get(`${command.id}\n${command.offset}`);
     if (after === undefined) throw new EngineRefusal("Read the newest runs first.");
-    const page = await runsPage(client, command.id, after, MAX_ROUTINE_RUNS);
+    const page = await asRead(runsPage(client, command.id, after, MAX_ROUTINE_RUNS));
     const runs = page.runs.map((run) => shownRun(client, run));
     if (page.next === null) return { runs, nextOffset: null };
     const nextOffset = command.offset + page.runs.length;
@@ -978,7 +984,7 @@ export const ROUTINE_COMMANDS = {
         .read(command.next ? "checkin.nextTeam" : "checkin.teamRecovery", { checkInId: command.id })
         .catch((error: unknown) => {
           if (error instanceof EngineRefusal && error.reason === "unknown read") return undefined;
-          throw error;
+          throw unread(error);
         }),
     );
   },
@@ -997,11 +1003,13 @@ export const ROUTINE_COMMANDS = {
     const key = (offset: number) => `${command.botId ?? ""}\n${offset}`;
     const after = command.offset === 0 ? null : byStart.get(key(command.offset));
     if (after === undefined) throw new EngineRefusal("Read the newest runs first.");
-    const page = (await client.read("checkins.runs", {
-      ...(command.botId === null ? {} : { botId: command.botId }),
-      limit: MAX_ROUTINE_RUNS,
-      ...(after === null ? {} : { after }),
-    })) as Page<"runs", HistoryRun>;
+    const page = (await asRead(
+      client.read("checkins.runs", {
+        ...(command.botId === null ? {} : { botId: command.botId }),
+        limit: MAX_ROUTINE_RUNS,
+        ...(after === null ? {} : { after }),
+      }),
+    )) as Page<"runs", HistoryRun>;
     const runs = page.runs.map((run) => historyRunOf(client, run));
     if (page.next === null) return { runs, nextOffset: null };
     const nextOffset = command.offset + page.runs.length;
