@@ -18,7 +18,7 @@ import { ENGINE_RECEIPT, proofIn, startedTaskOf } from "../engine-tools.ts";
  * the receipt in the call's result `_meta`; the engine issues none while it is off.
  */
 export const CODEX_ENGINE_RECEIPTS = true;
-import { isPicture } from "../files.ts";
+import { isPicture, withPictureNames } from "../files.ts";
 import { resultText } from "../text.ts";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
@@ -40,7 +40,10 @@ export function turnInput(
   const pictures: TurnFile[] = [];
   const others: TurnFile[] = [];
   for (const file of input.files ?? []) (isPicture(file) ? pictures : others).push(file);
-  const text = turnText(input, others);
+  const text = turnText(
+    { ...input, text: withPictureNames(input.text, pictures, input.command) },
+    others,
+  );
   return [
     ...(text === "" ? [] : [textInput(text)]),
     ...pictures.map((file): UserInput => ({ type: "localImage", path: file.path })),

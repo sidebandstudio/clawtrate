@@ -54,6 +54,7 @@ import {
   type WeekLimitRefused,
   type WorkMachine,
 } from "@clawtrate/core";
+import { TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
 import {
   useCallback,
   useContext,
@@ -3234,7 +3235,17 @@ export function Composer({
     const attachmentIds = off.flatMap(({ info, missing }) =>
       info && !missing && !waited(info.id) ? [info.id] : [],
     );
-    if (attachmentIds.length > 0) void bridge.send({ type: "releaseAttachments", attachmentIds });
+    if (attachmentIds.length > 0) {
+      const released = bridge.send({ type: "releaseAttachments", attachmentIds });
+      if (files.some((file) => file.error === TOO_MUCH_WAITING))
+        void released.then(() =>
+          setFiles((current) =>
+            current.map((file) =>
+              file.error === TOO_MUCH_WAITING ? { ...file, error: null } : file,
+            ),
+          ),
+        );
+    }
     setFiles((current) => current.filter(({ key }) => !off.some((each) => each.key === key)));
     if (off.length === gone.length) {
       focusRef.current?.focus();
@@ -4931,12 +4942,12 @@ export function Composer({
   }, [files, drawn, setFiles]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
-  // after a reconnect brings a policy that does. Its key stays in `handing` for good: a render
-  // between the host's answer and its settle must not hand the file over again, and `info` or
-  // `error` guards it from then on. Each chosen file has a key of its own.
+  // after a reconnect brings a policy that does. Its key stays in `handing` until a refusal is drawn:
+  // a render between the host's answer and its settle must not hand the file over again.
   const handing = useRef(new Set<string>());
   useEffect(() => {
     for (const chip of files) {
+      if (chip.error === TOO_MUCH_WAITING) handing.current.delete(chip.key);
       if (!chip.file || chip.info || chip.error || handing.current.has(chip.key)) continue;
       if (refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, ceilings))
         continue;

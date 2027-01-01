@@ -9,6 +9,7 @@ import {
   type RequestEvent,
 } from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
+import { turnInput } from "../../src/codex/items.ts";
 import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
 import { loadRecording, readRecording } from "../recordings.ts";
@@ -824,7 +825,9 @@ describe("the Codex adapter", () => {
         .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
         .join("; ") +
       "</attached-files>";
-    const line = named(notes, drawing);
+    const pictureLine = (...names: string[]) =>
+      `<attached-files>Pictures in order: ${names.map((name) => JSON.stringify(name)).join(", ")}</attached-files>`;
+    const line = `${named(notes, drawing)}\n\n${pictureLine("photo.png")}`;
     /** Compared with the recording as the person's words alone; what was sent is checked after. */
     const asRecorded = (method: string) => (frame: unknown) => {
       const copy = normalize(frame) as { method?: string; params?: { input?: Frame[] } };
@@ -833,10 +836,26 @@ describe("the Codex adapter", () => {
         .filter((item) => item.type === "text")
         .map((item) => ({
           ...item,
-          text: String(item.text).replace(/^<attached-files>.*\n\n/, ""),
+          text: String(item.text).replace(/^(?:<attached-files>.*\n\n)+/, ""),
         }));
       return copy;
     };
+
+    it("#9136: Codex gets picture names in order after a command's words", () => {
+      const files = ["Kitchen before.png", "Kitchen after.png"].map((name) => ({
+        ...picture,
+        name,
+        path: write(name, HEADERS.png(640, 480)),
+      }));
+      expect(turnInput({ text: "/compare", command: true, files })).toEqual([
+        {
+          type: "text",
+          text: '/compare\n\n<attached-files>Pictures in order: "Kitchen before.png", "Kitchen after.png"</attached-files>',
+          text_elements: [],
+        },
+        ...files.map(({ path }) => ({ type: "localImage", path })),
+      ]);
+    });
 
     it("sends a picture as a picture and names any other file ahead of the words", async () => {
       const play = playCodex("simple", { normalize: asRecorded("turn/start") });
@@ -862,11 +881,14 @@ describe("the Codex adapter", () => {
       await play.events.until(closed);
       play.player.finish();
       const others = cases.filter((each) => !each.picture);
+      const pictures = cases.filter((each) => each.picture);
       expect(play.sent.find((frame) => frame.method === "turn/start")?.params?.input).toEqual([
-        { type: "text", text: `${named(...others)}\n\n${text}`, text_elements: [] },
-        ...cases
-          .filter((each) => each.picture)
-          .map((each) => ({ type: "localImage", path: each.path })),
+        {
+          type: "text",
+          text: `${named(...others)}\n\n${pictureLine(...pictures.map((each) => each.name))}\n\n${text}`,
+          text_elements: [],
+        },
+        ...pictures.map((each) => ({ type: "localImage", path: each.path })),
       ]);
     });
 
