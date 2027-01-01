@@ -263,6 +263,7 @@ export function ThisMacButton({
         onToggle={(event) => {
           const shown = (event.nativeEvent as ToggleEvent).newState === "open";
           setOpen(shown);
+          if (!shown) event.currentTarget.style.minHeight = "";
           // The panel itself has the keyboard: the key that opened it must not start the update.
           if (shown) event.currentTarget.focus();
           // The quiet line, or a failure with nothing to try again, goes once its panel was read.
@@ -316,7 +317,19 @@ export function ThisMacButton({
             </button>
           </p>
         )}
-        {foot && <footer className="this-mac-foot">{foot}</footer>}
+        {foot && (
+          <footer
+            className="this-mac-foot"
+            onClick={() => {
+              // The panel keeps its height from a press until it closes: a next step with fewer words
+              // would leave the second of two quick presses outside it, which closes it.
+              const here = sheet.current!;
+              here.style.minHeight = `${here.offsetHeight}px`;
+            }}
+          >
+            {foot}
+          </footer>
+        )}
       </div>
       {ready && confirm === ready.id && (
         <ConfirmRestart
