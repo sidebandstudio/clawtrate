@@ -391,6 +391,37 @@ describe("an install on Windows", () => {
     },
   );
 
+  it.each(["help", "talk"] as const)(
+    "#2109: a late %s call cannot start a helper or stop a running installer",
+    async (kind) => {
+      const { installs, attempts } = madeUp((at) => {
+        const ask = () => {
+          const launch = { command: POWERSHELL, args: [] };
+          try {
+            if (kind === "help") at.help(launch);
+            else at.talk(launch, () => undefined);
+          } catch {
+            // Refusing a late call must leave the installer running.
+          }
+        };
+        at.after(1_000, ask);
+        at.after(LOOK_LIMIT_MS, ask);
+      });
+      const pc = windowsComputer({ installs });
+      const answer = pc.install("claude");
+      const setup = await pc.begun(SETUP);
+      pc.clock.advance(1_000);
+      pc.clock.advance(LOOK_LIMIT_MS - 1_000);
+      const aborted = attempts[0]!.over.aborted;
+      pc.there.add("claude");
+      setup.exit(0);
+      expect(await answer).toEqual({ result: "installed" });
+      expect(aborted).toBe(false);
+      expect(setup.ended).toBe(0);
+      expect(names(pc)).toEqual(["icacls.exe", SETUP]);
+    },
+  );
+
   it("#2109: an installer that ended well in time counts as that, also where its timer was about to come", async () => {
     const pc = windowsComputer({ installs: madeUp().installs });
     const answer = pc.install("claude");

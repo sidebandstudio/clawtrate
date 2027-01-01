@@ -71,7 +71,10 @@ export interface WindowsAttempt {
    * end. Whatever the agent waits for has to end with it.
    */
   readonly over: AbortSignal;
-  /** Starts a program that helps, in the folder, ended with the install. It throws once that is over. */
+  /**
+   * Starts a program that helps, in the folder, ended with the install. Helpers start only before the
+   * installer runs: it throws from then on, and once the install is over.
+   */
   help(launch: WindowsLaunch): SetUpChild;
   /** The same for one the engine talks with: `pick` takes the line it waits for. */
   talk(launch: WindowsLaunch, pick: (line: string) => string | undefined): AwayChild;
@@ -372,7 +375,8 @@ export async function installOnWindows(
   /** What was started and hasn't said that it ended. */
   const running = new Set<SetUpChild>();
   const started = <Child extends SetUpChild>(start: () => Child): Child => {
-    if (isOver()) throw new Error("This install is over.");
+    // In this order: a helper that comes late is refused before it can end the install.
+    if (installer !== undefined || isOver()) throw new Error("This install is over.");
     const child = start();
     running.add(child);
     void child.exited.then(() => running.delete(child));
