@@ -292,7 +292,7 @@ it("#5895: Stop removes the working message when Slack declines its own status",
   await soon(() => expect(person.sees()).toEqual(["Maple is working on it."]));
   await soon(() => expect(ends.given).toHaveLength(1));
   await person.stops!(thread);
-  await soon(() => expect(person.sees()).toEqual([]));
+  await soon(() => expect(person.sees()).toEqual(["Stopped."]));
   await ends.quiet();
   expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
 });

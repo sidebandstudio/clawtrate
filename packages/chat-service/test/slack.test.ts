@@ -312,6 +312,27 @@ describe("a message from Slack", () => {
     expect(engine.deliveries).toHaveLength(1);
   });
 
+  it("#9162: Stop is answered with 'Stopped.' in its thread, once, to the one who pressed it", async () => {
+    const got = ({ kind }: ChatDelivery) => (kind === "stop" ? "refused" : "running");
+    const engine = await world.engine({ got });
+    await world.link(engine);
+    const asked = world.direct("a long story");
+    await world.post(world.event(asked));
+    await world.host.settled();
+    expect(texts("chat.postMessage")).toEqual([]);
+    const { channel, ts: thread_ts } = asked;
+    const stop = { type: "agent_session_stopped", channel, thread_ts };
+    await world.post(world.event({ ...stop, user: "U0OTHER" }));
+    const pressed = world.event({ ...stop, user: ANA });
+    // Slack sends an event again when it isn't sure that it arrived.
+    await world.post(pressed);
+    await world.post(pressed);
+    await world.host.settled();
+    expect(world.slack.of("chat.postMessage").map(({ body }) => body)).toMatchObject([
+      { channel, thread_ts, text: "Stopped.", username: "Otto" },
+    ]);
+  });
+
   it("#4187: 'Ask' on a message goes to the engine with whose words they are, and is answered privately", async () => {
     const engine = await world.engine();
     const linkId = await world.link(engine);

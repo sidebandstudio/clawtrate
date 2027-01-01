@@ -61,6 +61,8 @@ export const LINES = {
   "new-chat": () => "Start a new chat",
   see: () => "See it",
   stop: () => "Stop",
+  /** To whoever pressed it, as the working line alone goes without a word. */
+  stopped: () => "Stopped.",
   notYours: () => "This is for the person who asked.",
   threadName: () => "Clawtrate",
   // In a Discord server everyone reads these, so they say nothing of the bot, its work or the

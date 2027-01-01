@@ -61,8 +61,8 @@ export interface Way {
   late: string[];
   /** After its link ended while it was gone. */
   gone: string[];
-  /** After Stop, in a channel. */
-  stopped: string[];
+  /** After Stop. */
+  stopped: Record<"own" | "channel", string[]>;
   /** The post its file is in. */
   posted: string;
   /** After Don't post. */
@@ -91,7 +91,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stays: { own: [], channel: [`(only you) ${AWAY}`] },
     late: ["Maple's whole answer is in Clawtrate."],
     gone: [UNLINKED],
-    stopped: [],
+    stopped: { own: ["Stopped."], channel: ["(only you) Stopped."] },
     posted: "<https://team.slack.com/files/U0BOT/F0UP1/F0UP1.pdf|F0UP1.pdf>",
     dont: [],
     unlinked: [UNLINKED],
@@ -113,7 +113,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     // Discord takes nothing more for a command by then.
     late: [`(only you) ${AWAY}`],
     gone: [`(only you) ${UNLINKED}`],
-    stopped: [],
+    stopped: { own: [], channel: [] },
     posted: "(plan.txt)",
     dont: [],
     unlinked: ["(only you) No bot of yours is linked here. [Open Clawtrate]"],
@@ -144,7 +144,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stays: { own: [], channel: [] },
     late: ["Maple's whole answer is in Clawtrate."],
     gone: [],
-    stopped: ["No answer was posted."],
+    stopped: { own: [], channel: ["No answer was posted."] },
     posted: "(plan.txt)",
     dont: ["No answer was posted."],
     unlinked: ["No bot of yours is linked here. [Open Clawtrate]"],
@@ -866,7 +866,8 @@ export function talks(way: Way): void {
           expect(person.sees(where)).not.toContain(working[where][0]);
           await only(
             ...person.sees(where).filter((line) => line.includes("won't run")),
-            ...way.stopped.slice(0, where === "own" ? 0 : 1),
+            // Slack's person just read that it won't run.
+            ...(way === SLACK ? [] : way.stopped[where]),
           );
         },
       );
@@ -1593,7 +1594,7 @@ export function talks(way: Way): void {
             else await soon(() => expect(ends.stuck()).toContain('"stop"'));
             arrives();
           }
-          lines.push(...way.stopped);
+          if (how !== "away" || way !== SLACK) lines.push(...way.stopped.channel);
           await goes();
         },
       );
@@ -1836,7 +1837,7 @@ export function talks(way: Way): void {
         );
         await soon(() => expect(ends.given).toHaveLength(1));
         await person.stops!(thread, where);
-        const after = where === "own" ? [] : [...before, ...stopped];
+        const after = [...(where === "own" ? [] : before), ...stopped[where]];
         await soon(() => expect(person.sees(where).toSorted()).toEqual(after.toSorted()));
         await soon(async () => {
           const [task] = ends.engine.tasks();
@@ -1856,10 +1857,10 @@ export function talks(way: Way): void {
       });
       await soon(() => expect(person.sees()).toEqual(working.own));
       await person.stops!(thread);
-      await soon(() => expect(person.sees()).toEqual([]));
+      await soon(() => expect(person.sees()).toEqual(stopped.own));
       release();
       await person.types("Is the light on?", "own", { thread });
-      await soon(() => expect(person.sees()).toEqual([ANSWER]));
+      await soon(() => expect(person.sees()).toEqual([...stopped.own, ANSWER]));
       expect(ends.given).toHaveLength(1);
       expect(ends.given[0]).toContain("Is the light on?");
     });
