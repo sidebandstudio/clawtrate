@@ -80,6 +80,8 @@ export interface WindowsAttempt {
   talk(launch: WindowsLaunch, pick: (line: string) => string | undefined): AwayChild;
   /** Shows what it does now; `size` is of its download. */
   step(step: InstallStep, size?: string): void;
+  /** Says that the installer may have changed the person's PATH, and it couldn't be put back. */
+  pathLeft(): void;
 }
 
 /** Windows' own programs and the fixed variables an install runs with. */
@@ -307,7 +309,7 @@ async function removeMade(
 /** What an install takes from the engine. */
 export interface WindowsInstalling extends Pick<
   WindowsAttempt,
-  "windows" | "get" | "after" | "now" | "step"
+  "windows" | "get" | "after" | "now" | "step" | "pathLeft"
 > {
   readonly agent: BotAgent;
   readonly install: WindowsInstall;
@@ -417,7 +419,15 @@ export async function installOnWindows(
     });
     const preparing = async () => {
       const got = await install.prepare({
-        ...{ folder, windows, after, now, over: signal, get: engine.get },
+        ...{
+          folder,
+          windows,
+          after,
+          now,
+          over: signal,
+          get: engine.get,
+          pathLeft: engine.pathLeft,
+        },
         step: (step, size) => {
           if (!signal.aborted) engine.step(step, size);
         },
