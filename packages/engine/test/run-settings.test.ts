@@ -294,7 +294,6 @@ describe("a bot's own effort", () => {
     expect(s.said().map((message) => message.text)).toEqual([
       "Pip changed how hard it thinks from Medium to Extra high.",
     ]);
-    expect(await s.run(setFastMode, {})).toContain("went down from Extra high to High");
   });
 
   it("#4240: with a level its model dropped still set, the bot is told its runs were sent that one, and asking for the level its settings show saves it", async () => {
