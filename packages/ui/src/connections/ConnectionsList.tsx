@@ -1,11 +1,11 @@
 // Settings › Connections' list: one row for each Google account, its address, what it needs, and
 // the faces of the bots that hold access on it. The whole row opens the account's page.
 
-import type { Bot, GoogleAccount, GoogleOffer } from "@clawtrate/core";
+import type { Bot, ChatServiceName, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { NodesIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
-import { CONNECT_WORDS, grantedGroups, unavailableHere } from "./connect-words.ts";
+import { CONNECT_WORDS, emptyLine, grantedGroups, unavailableHere } from "./connect-words.ts";
 import { Faces, GoogleMark } from "./parts.tsx";
 import { accountNeeds, ACCESS_WORDS, googleOff, isPaused } from "./words.ts";
 
@@ -60,12 +60,15 @@ export function ConnectionsList({
 export function NoConnections({
   told,
   notHere,
+  services,
   onAdd,
 }: {
   /** The engine said there are none; else that it shows this device none. */
   told: boolean;
   /** No account can be connected here: the computer its bots run on, for the line that says so. */
   notHere?: string | undefined;
+  /** What can be linked here. */
+  services: readonly ChatServiceName[];
   /** Null for a Member, who connects none. */
   onAdd: React.MouseEventHandler<HTMLButtonElement> | null;
 }) {
@@ -74,7 +77,7 @@ export function NoConnections({
       <div className="cx-empty" data-testid="connections">
         <NodesIcon />
         <h4>{told ? CONNECT_WORDS.empty : CONNECT_WORDS.noneShown}</h4>
-        <p>{onAdd ? CONNECT_WORDS.emptyLine : ACCESS_WORDS.askOwner()}</p>
+        <p>{onAdd ? emptyLine(services) : ACCESS_WORDS.askOwner()}</p>
         {notHere !== undefined && <p>{ACCESS_WORDS.notHereYet(notHere)}</p>}
         {onAdd && (
           <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>

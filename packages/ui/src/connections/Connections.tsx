@@ -1171,6 +1171,7 @@ export function useConnectionsSection({
           <NoConnections
             told={state.connections !== undefined}
             notHere={notHere}
+            services={services.apps.map(({ service }) => service)}
             onAdd={member ? null : addApp}
           />
         ) : (
