@@ -679,12 +679,13 @@ describe("either side ends it", () => {
   it("F-710 a running `work` tells the home of a Leave it finds kept", async () => {
     const at = await home();
     const work = await joined(at);
-    const link = linked(work);
+    const running = working(work);
     await connected(at.me);
     // As a Leave whose own word to the home was lost leaves it, while this link stays up.
     const kept = JSON.parse(readFileSync(join(work, JOINED_FILE), "utf8")) as Frame;
     writeFileSync(join(work, JOINED_FILE), JSON.stringify({ ...kept, leaving: true }));
-    await link;
+    running.refresh();
+    await running.done;
     expect(readWork(work).home).toBeUndefined();
     expect(await machines(at.me)).toEqual([]);
   });
@@ -1106,6 +1107,7 @@ describe("what the machine keeps for itself", () => {
     // Off: the session ends and the link with it, and nothing more opens.
     const closed = closing(session);
     setWork(work, { on: false });
+    running.refresh();
     await closed;
     await vi.waitFor(async () =>
       expect(await machines(at.me)).toMatchObject([{ connected: false }]),
@@ -1114,6 +1116,7 @@ describe("what the machine keeps for itself", () => {
     expect(agent.opened).toHaveLength(1);
     // On again: the machine kept its session, and dials again by itself.
     setWork(work, { on: true });
+    running.refresh();
     await connected(at.me);
   });
 
