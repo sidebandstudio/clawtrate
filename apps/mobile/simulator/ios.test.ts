@@ -14731,7 +14731,7 @@ describe("the iOS app", () => {
         see("Shared with every bot that uses your profile."),
         see(saved),
         see("Moss remembers"),
-        see("Only Moss sees these."),
+        see("Clawtrate gives these only to Moss, except the ones you share."),
         see("Nothing saved yet."),
       ]);
       await pictures("memory-groups", /^About you$/);
