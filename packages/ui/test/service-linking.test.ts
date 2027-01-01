@@ -299,9 +299,10 @@ it("#9201: Add to server stands beside a Discord channel alone, and only where t
     const { service } = place;
     await shows({ links: [linkIn(place)], ...known }, { asked: { service }, first: null });
     const found = tree!.root.findAllByType("a").filter((each) => words(each) === "Add to server");
+    const addresses = found.map((each) => each.props.href);
     await act(() => tree!.unmount());
     tree = null;
-    return found.map((each) => each.props.href);
+    return addresses;
   };
   expect(await offers(ROTA, { addToServer })).toEqual([addToServer]);
   expect(await offers(ROTA, {})).toEqual([]);
