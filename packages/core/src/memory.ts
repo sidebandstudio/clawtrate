@@ -32,10 +32,11 @@ export type ReferenceOrigin = { kind: "file"; name: string } | { kind: "passage"
 
 /**
  * Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier").
- * `from`: the reference the person saved it from, when they gave one.
+ * `from` names a Knowledge reference. `importedFile` names a local file the person picked
+ * for its notes without giving the bot the file.
  */
 export type MemorySource =
-  | { by: "person"; from?: ReferenceOrigin }
+  | { by: "person"; from?: ReferenceOrigin; importedFile?: string }
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
@@ -142,6 +143,7 @@ export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; 
 export type MemoryItems = {
   items: MemoryEntry[];
   unread: MemoryUnread[];
+  importNotes?: true;
   shareTeams?: string[];
   missingShares?: { teamId: string; entryId: string }[];
 };

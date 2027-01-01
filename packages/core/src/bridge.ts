@@ -945,6 +945,13 @@ export type BridgeCommand =
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
   | {
+      type: "importMemoryNotes";
+      botId: string;
+      notes: { name: string; text: string }[];
+      stamp: GatewayStamp;
+    }
+  | { type: "undoMemoryImport"; botId: string; undo: string; stamp: GatewayStamp }
+  | {
       type: "shareMemoryItem";
       botId: string;
       id: string;
@@ -2704,6 +2711,8 @@ export type BridgeResultByType = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  importMemoryNotes: { undo: string; count: number };
+  undoMemoryImport: { removed: number };
   shareMemoryItem: void;
   unshareMemoryItem: void;
   readTurnContext: TurnContext;
@@ -7031,6 +7040,33 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ? { type: command.type, ...change }
         : { type: command.type, botId: botId(command.botId), ...change };
     }
+    case "importMemoryNotes": {
+      const value = command.notes;
+      if (!Array.isArray(value) || !value.length || value.length > 200)
+        throw new Error("Choose up to 200 notes.");
+      const notes = value.map((entry: unknown) => {
+        const note = record(entry, "note");
+        return {
+          name: shortText(note.name, 255, "file name"),
+          text: shortText(note.text, 2000, "note"),
+        };
+      });
+      if (utf8Length(JSON.stringify(notes)) > 48 * 1024)
+        throw new Error("Choose fewer notes. The selection is over 48 KB.");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        notes,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "undoMemoryImport":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        undo: id(command.undo, "import"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "putMemoryItemBack": {
       const { text } = command;
       if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)

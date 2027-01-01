@@ -422,6 +422,8 @@ function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
     frame.kind === "bot.memory.edit" ||
     frame.kind === "bot.memory.remove" ||
     frame.kind === "bot.memory.put-back" ||
+    frame.kind === "bot.memory.import" ||
+    frame.kind === "bot.memory.undo-import" ||
     frame.kind === "bot.memory.add" ||
     frame.kind === "bot.memory.write" ||
     frame.kind === "profile.memory.item" ||

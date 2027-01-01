@@ -573,23 +573,54 @@ test("#4249: a listed account that isn't connected goes straight to signing in t
   await expect(page.getByTestId("access-address")).toHaveText("desk@example.com");
 });
 
-test("#4249: a new account whose address is listed already can't be tried again, and leads to the list", async ({
-  page,
-}) => {
-  await connections(page, "granted", "dark", "&ends=account-mismatch");
-  await account(page);
-  await page.getByRole("button", { name: "Manage Google" }).click();
-  await page.getByRole("button", { name: "Add another account" }).click();
-  await card(page).getByRole("checkbox", { name: "Gmail" }).check();
-  await google(page).click();
-  await expect(page.getByTestId("sign-in-ended")).toHaveText(
-    "This account is already in your list.",
-  );
-  await expect(card(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
-  await card(page).getByRole("button", { name: "Show accounts" }).click();
-  await expect(card(page)).toHaveCount(0);
-  await expect(page.getByTestId("connections")).toContainText("desk@example.com");
-});
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`Google sign-in results at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#4249: a new account whose address is listed already can't be tried again, and leads to the list", async ({
+      page,
+    }) => {
+      await connections(page, "granted", "dark", "&ends=account-mismatch");
+      await account(page);
+      await page.getByRole("button", { name: "Manage Google" }).click();
+      await page.getByRole("button", { name: "Add another account" }).click();
+      await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+      await google(page).click();
+      await expect(page.getByTestId("sign-in-ended")).toBeVisible();
+      await pictureOnly(page).toHaveScreenshot(`connect-google-address-dark-${size.name}.png`);
+      await expect(page.getByTestId("sign-in-ended")).toHaveText(
+        "This address is already in your list. The new account wasn't connected.",
+      );
+      await expect(card(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await card(page).getByRole("button", { name: "Show accounts" }).click();
+      await expect(card(page)).toHaveCount(0);
+      await expect(page.getByTestId("connections")).toContainText("desk@example.com");
+    });
+
+    for (const [gives, added, missing] of [
+      ["read", "Read Gmail", "Save drafts"],
+      ["draft", "Save drafts", "Read Gmail"],
+    ] as const)
+      test(`#8062: adding Gmail with only ${added} names the missing permission and leaves the switch off`, async ({
+        page,
+      }) => {
+        await connections(page, "calendar", "dark", `&gives=${gives}`);
+        const shown = await account(page, "club@example.com");
+        const add = shown.getByRole("button", { name: `Add permission, ${missing}` });
+        await add.click();
+        await google(page).click();
+        const said = shown.getByTestId("access-said");
+        await expect(said).toBeVisible();
+        await pictureOnly(page).toHaveScreenshot(
+          `connect-google-only-${gives}-dark-${size.name}.png`,
+        );
+        await expect(said).toHaveText(
+          `Only ${added} was added. ${missing} still needs permission.`,
+        );
+        await expect(add).toBeVisible();
+        await expect(shown.getByRole("switch", { name: new RegExp(added) })).not.toBeChecked();
+      });
+  });
 
 test("#4249: a list that never gets what a sign-in did is waited for, and nothing is said of the account", async ({
   page,
