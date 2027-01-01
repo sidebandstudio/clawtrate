@@ -173,6 +173,25 @@ describe("#3873: a bot updates the engine it runs on", () => {
     expect(s.stand.updates).toEqual([]);
   });
 
+  it("#9119: where the app brings the update, asking for one names the tool that gets it, and nothing fails", async () => {
+    const s = engineRecord();
+    s.asked();
+    const inApp = {
+      ...s.engineAt("1.0.0", true),
+      check: () =>
+        Promise.resolve({ result: "failed", reason: "not-packaged", inApp: true } as const),
+    };
+    const byApp = UPDATE_TOOL_WORDS.byApp("mini-2");
+    expect(byApp).toContain("Call check_app_update now");
+    expect(await s.call(checkForUpdate, {}, undefined, inApp)).toBe(byApp);
+    expect(await s.call(updateClawtrate, { when: "idle" }, undefined, inApp)).toBe(byApp);
+    expect(s.cards).toEqual([]);
+    expect(s.said()).toEqual([]);
+    // Each tool's own words send "update Clawtrate" to the app's first.
+    for (const tool of [checkForUpdate, updateClawtrate])
+      expect(tool.description).toContain("check_app_update");
+  });
+
   it("#3873: asked for in the owner's own message it goes with no card, once the run that asked ended whole", async () => {
     const s = engineRecord();
     const turnId = s.asked();
