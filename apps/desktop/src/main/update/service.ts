@@ -11,6 +11,7 @@ import type {
   UpdateRoom,
 } from "@clawtrate/core";
 import { updateTryFailed } from "@clawtrate/core";
+import type { FindProxy } from "@clawtrate/engine/desktop-transfer";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { clearUpdateDirectory, prepareUpdateDirectory } from "../private-update-directory.ts";
@@ -56,6 +57,8 @@ export interface UpdateServiceOptions {
   windowsRegistration?: (signal: AbortSignal) => Promise<"all" | "absent" | null>;
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
+  /** The way the system names for an address: a proxy, or `DIRECT`. */
+  findProxy?: FindProxy;
   quitAfterLaunch?: () => void;
   /**
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
@@ -326,7 +329,12 @@ export class DesktopUpdateService {
     feed: URL,
     runningVersion: string,
   ) {
-    const builds = await readWhatsNew(feed, `Clawtrate/${runningVersion}`);
+    const builds = await readWhatsNew(
+      feed,
+      `Clawtrate/${runningVersion}`,
+      {},
+      this.options.findProxy,
+    );
     if (this.closed || this.engine !== engine || !builds) return;
     this.notes = { engine, track, builds };
     // Its own counter: `revision`, which commands are checked against, stays as it is.
@@ -669,6 +677,7 @@ export class DesktopUpdateService {
       platform: this.options.platform,
       arch: this.options.arch,
       ...(this.options.signedFeedKeys && { signedFeedKeys: this.options.signedFeedKeys }),
+      ...(this.options.findProxy && { findProxy: this.options.findProxy }),
       ...(this.options.loopbackHttpForTests && {
         loopbackHttpForTests: this.options.loopbackHttpForTests,
       }),

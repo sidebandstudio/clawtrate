@@ -40,6 +40,7 @@ const LIST = "Which devices are paired?";
 const RENAME = "Call it Work phone";
 const REMOVE = "Remove it";
 const OFF = "Turn sharing off";
+const OPENS_DEVICES = "[Open Paired devices](clawtrate-setting:place/paired-devices/";
 const DEVICE_SCOPES = ["read", "operate", "manage"];
 const LINE_AFTER = "The task shows a line saying so";
 const UNDOABLE = `${LINE_AFTER}, and the person can undo it.`;
@@ -581,13 +582,16 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
     expect(cards(await e.now())).toEqual([]);
   });
 
-  it("#3873: an engine no app holds the owner's credential of puts up no card for sharing, and says what to run there", async () => {
+  it("#9252: an engine no app holds the owner's credential of puts up no card for sharing, sends nobody to Terminal and offers the paired devices", async () => {
     const e = await engineWith("full", undefined, true);
     const { device } = await e.pair("Laptop", true);
-    expect(await e.told(OFF, device)).toBe(
-      "A bot can't turn off sharing on Studio. Nothing was changed. To turn it off and remove every phone " +
-        "and app at once, run this in Terminal on Studio:\nclawtrate-engine sharing off",
+    const said = String(await e.told(OFF, device));
+    expect(said).toContain(
+      "A bot can't turn off sharing on Studio. Nothing was changed. It can remove each paired phone " +
+        "and app, one at a time.",
     );
+    expect(said).toContain(OPENS_DEVICES);
+    expect(said).not.toMatch(/Terminal|clawtrate-engine/);
     const shown = await e.now();
     expect(cards(shown)).toEqual([]);
     expect(lines(shown)).toEqual([]);
@@ -678,9 +682,15 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
     const said = String(await e.told(LIST));
     expect(said).not.toContain("Phone");
     expect(said).toContain(DEVICE_WORDS.moreInSettings);
-    expect(await e.told(RENAME)).toBe(DEVICE_WORDS.settingsOnly("Phone"));
-    expect(await e.told(REMOVE)).toBe(DEVICE_WORDS.settingsOnly("Phone"));
-    expect(await e.told(OFF)).toBe(DEVICE_WORDS.sharingSettingsOnly("Studio"));
+    // Each refusal has the button that opens where the person changes it.
+    for (const text of [RENAME, REMOVE]) {
+      const refused = String(await e.told(text));
+      expect(refused).toContain(DEVICE_WORDS.settingsOnly("Phone"));
+      expect(refused).toContain(OPENS_DEVICES);
+    }
+    const off = String(await e.told(OFF));
+    expect(off).toContain(DEVICE_WORDS.sharingSettingsOnly("Studio"));
+    expect(off).toContain("[Open this computer](clawtrate-setting:place/current-computer/");
     expect(cards(await e.now())).toEqual([]);
     expect(await e.paired()).toEqual(["Phone"]);
   });

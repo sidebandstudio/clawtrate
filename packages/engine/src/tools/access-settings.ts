@@ -294,7 +294,10 @@ export const askBeforeEachUse = defineTool({
     const left = leftToAsk(patterns, deny);
     if (left.length === 0)
       return refuse(
-        "That is turned off for you in Rules, so there is nothing to ask about. Nothing was changed.",
+        settingRefusal(
+          "That is turned off for you in Rules, so there is nothing to ask about. Nothing was changed.",
+          { part: "rules" },
+        ),
       );
     if (leftToAsk(left, bot.askFirst).length === 0) return ASKED_ALREADY;
     if (now === "not-given")
