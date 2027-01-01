@@ -10,7 +10,7 @@ import type { CheckIn, CheckInRun, EngineRecord } from "../src/index.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { setWeekLimit } from "../src/tools/run-settings.ts";
 import { startTask } from "../src/tools/start-task.ts";
-import type { ToolContext } from "../src/tools/tool.ts";
+import { STOPPED, type ToolContext } from "../src/tools/tool.ts";
 import { weekOf } from "../src/turns/week-limit.ts";
 import { WEEK_LIMIT_MIGRATION } from "../src/schema.ts";
 import type { BotWeek, WeekLimitRefused } from "../src/wire/frames.ts";
@@ -140,6 +140,7 @@ function engine() {
       turnId: from.turnId,
       record,
       commit: send,
+      signal: new AbortController().signal,
       refusal: (kind: string, payload: Sent) =>
         record.refusal({ id: randomUUID(), kind, payload, at: at + 1 }),
       startedThisTurn: () => ({ count: 0 }),
@@ -1129,15 +1130,18 @@ describe("a bot's own change to its weekly limit", () => {
     expect(lines(e)[1]?.weekLowered).toMatchObject({ from: null, to: 9000 });
   });
 
-  it("#4659: it never raises or removes its limit, makes it a warning or holds it for one week, and the same number changes nothing", async () => {
+  it("#4659: its own command never raises or removes its limit, makes it a warning or holds it for one week, and the same number changes nothing", async () => {
     const e = counted();
     const from = e.asked();
     expect(await nothingWritten(e, () => sets(e, from, 0))).toBe(
       "You have no weekly limit. Nothing was changed.",
     );
     e.limit({ tokens: 2_000_000 });
-    for (const tokens of [2_000_001, 0])
-      expect(await nothingWritten(e, () => sets(e, from, tokens))).toEqual(ONLY(MILLIONS));
+    for (const tokens of [2_000_001, 0]) {
+      const raise = { botId: "otto", ...from, setting: "week", tokens };
+      const refused = async () => e.send("bot.run-setting.change", raise).receipt.error;
+      expect(await nothingWritten(e, refused)).toBe(ONLY(MILLIONS).refused);
+    }
     expect(await nothingWritten(e, () => sets(e, from, 2_000_000))).toBe(
       `Your weekly limit is already ${MILLIONS} Nothing was changed.`,
     );
@@ -1203,9 +1207,9 @@ describe("a bot's own change to its weekly limit", () => {
     await sets(e, mine, 1000);
     expect(e.shown()?.tokens).toBe(1000);
     e.end(mine.turnId);
-    expect(await sets(e, mine, 1000 + 1)).toEqual(
-      ONLY("1,000 tokens every week, and pauses new work."),
-    );
+    // A raise asks on a card, which a run that is over can't put up.
+    expect(await sets(e, mine, 1000 + 1)).toEqual({ refused: STOPPED });
+    expect(e.shown()?.tokens).toBe(1000);
     // The engine's own command: no client can send it.
     expect(commandScope("bot.run-setting.change")).toBeUndefined();
   });

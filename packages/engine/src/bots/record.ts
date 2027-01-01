@@ -2121,12 +2121,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         for (const read of row.allowed.filter(scopedRead))
           if (!allowed.some((entry) => sameAllowed(entry, read))) allowed.push(read);
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
+      const limitWritten = (setting: string) =>
+        settingWritten(state, settingKey(setting, row.id), command.id);
       const recordOnly = [
         ...(ruling ? [ruled] : []),
         ...(asking ? [asked, ...asksFirstWritten(state, row, askFirst, command.id)] : []),
         ...(allowing ? [kept] : []),
-        ...(limiting ? [limited] : []),
-        ...(weekly ? [weekLimited] : []),
+        ...(limiting ? [limited, ...limitWritten("run-limit")] : []),
+        ...(weekly ? [weekLimited, ...limitWritten("week-limit")] : []),
       ];
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {

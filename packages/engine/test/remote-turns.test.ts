@@ -98,7 +98,7 @@ import {
 import { asksNotYetLine, fullNotAllowedLine } from "../src/bots/ask-words.ts";
 import { ACCESS_TOOLS } from "../src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
-import { DEVICE_TOOLS } from "../src/tools/devices.ts";
+import { DEVICE_TOOLS, inviteSomeone } from "../src/tools/devices.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
 import { removeOwnSkill } from "../src/tools/remove-skill.ts";
 import type { T3CodeReach } from "../src/tools/t3code.ts";
@@ -900,6 +900,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       ...SETTING_CHANGE_TOOLS,
       ...ACCESS_TOOLS,
       ...DEVICE_TOOLS,
+      inviteSomeone,
       ...UPDATE_TOOLS,
       installAgent,
       removeOwnSkill,

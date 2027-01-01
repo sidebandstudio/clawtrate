@@ -36,7 +36,6 @@ export const CONNECT_WORDS = {
   empty: "No connections yet",
   /** Where the engine doesn't say whether there are any. */
   noneShown: "No connections to show",
-  emptyLine: "Connect an account to choose what bots can do.",
   choose: "What to connect",
   startsOff: "No bot can use it until you turn its access on.",
   keepsAccess: "Bots keep the access they have, where Google still gives it.",
@@ -87,11 +86,19 @@ export const goesTo = (groups: readonly GoogleGroup[]): string => {
   return `What a bot uses from your ${from} goes to its AI provider, such as Anthropic or OpenAI. No Clawtrate server gets your Google sign-in.`;
 };
 
+const either = (services: readonly ChatServiceName[]) =>
+  services.map((service) => SERVICE_NAMES[service]).join(" or ");
+
+/** Under "No connections yet": what Add app has, by name only what can be linked in this build. */
+export const emptyLine = (services: readonly ChatServiceName[]): string =>
+  "Connect an account to choose what bots can do." +
+  (services.length === 0 ? "" : ` Add ${either(services)} to write to them there.`);
+
 /** What passes through Clawtrate's own server, by the services this build offers; null with none. */
 export const throughServer = (offered: readonly ChatServiceName[]): string | null =>
   offered.length === 0
     ? null
-    : `If you ask in ${offered.map((service) => SERVICE_NAMES[service]).join(" or ")}, the bot's answer passes through Clawtrate's server. It isn't kept there.`;
+    : `If you ask in ${either(offered)}, the bot's answer passes through Clawtrate's server. It isn't kept there.`;
 
 /** What Google can be connected for in this build, as Add an app's row says it. */
 export const offeredLine = (groups: readonly GoogleGroup[]): string =>

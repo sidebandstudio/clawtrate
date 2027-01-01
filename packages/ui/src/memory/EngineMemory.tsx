@@ -12,7 +12,16 @@ import {
   type MemoryItems,
   type MemoryUnread,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { seesProfile } from "../access.ts";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
@@ -22,6 +31,7 @@ import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { PlusIcon } from "../icons.tsx";
+import { mouseWasLast } from "../kept-focus.ts";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
@@ -102,6 +112,9 @@ export const ABOUT_YOU_DRAFT: DraftKind<Draft | null> = { ...MEMORY_DRAFT, page:
 const isAboutYou = (draft: Draft) =>
   ("item" in draft ? draft.item.scope : draft.scope) === "personal";
 
+/** A list's items, without the lines that say where the bot's reading stops. */
+const ROWS = "li:not(.memory-stop)";
+
 /** Why something was refused comes into view, also under the last note one sees. */
 const intoView = (line: HTMLElement | null) => line?.scrollIntoView?.({ block: "nearest" });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -121,6 +134,7 @@ export function useMemoryItems({
   slotOf,
   nextDraft,
   changedLine,
+  title,
   activity,
   onList,
 }: {
@@ -134,6 +148,8 @@ export function useMemoryItems({
   slotOf: (draft: Draft) => (next: (was: Draft | null) => Draft | null) => void;
   /** Said over an edit whose item changed meanwhile. */
   changedLine: string;
+  /** The page's title, which has the keyboard once nothing is left in its place. */
+  title?: RefObject<HTMLElement | null>;
   /** A run can change what the bot remembers without a press in this window. */
   activity?: string;
   /** Each list as it is read; null when it couldn't be. */
@@ -281,6 +297,35 @@ export function useMemoryItems({
     },
     [adding],
   );
+  // A form that closes and a forgotten row take the keyboard with them too: to what stands in their
+  // place, or else to the group's Add.
+  const held = useRef<{ control: Element; group: Element; at: number } | null>(null);
+  const placeIn = (group: Element, control: Element) => {
+    const row = control.closest("li");
+    return row ? [...group.querySelectorAll(ROWS)].indexOf(row) : -1;
+  };
+  const holdPlace = ({ target, currentTarget }: FocusEvent<HTMLElement>) => {
+    const at = placeIn(currentTarget, target);
+    held.current = { control: target, group: currentTarget, at };
+  };
+  useEffect(() => {
+    const was = held.current;
+    // Another device can add or forget an item before it.
+    if (was?.control.isConnected) was.at = placeIn(was.group, was.control);
+    if (busy || !was || was.control.isConnected) return;
+    held.current = null;
+    if (mouseWasLast() || document.activeElement !== document.body) return;
+    const rows = was.group.querySelectorAll(ROWS);
+    const row = was.at < 0 ? undefined : (rows[was.at] ?? rows[rows.length - 1]);
+    // An item's own Edit, never a button of a form open in the row's place.
+    const next =
+      row?.querySelector<HTMLElement>(":scope > .b-actions > button:enabled") ??
+      was.group.querySelector<HTMLElement>("[data-add]") ??
+      titleButton.current;
+    // The group can go with its last item.
+    if (next?.isConnected && was.group.isConnected) next.focus();
+    else title?.current?.focus();
+  });
   useEffect(() => {
     if (!online || !visible || missingFolder) return;
     let active = true;
@@ -659,6 +704,7 @@ export function useMemoryItems({
         className="button"
         data-size="sm"
         aria-label={scope.label}
+        data-add
         disabled={locked}
         onClick={begin}
       >
@@ -684,7 +730,12 @@ export function useMemoryItems({
       );
     const reviewing = !adding && addFromFiles && noteImport.notes.length > 0;
     return (
-      <section key={key} data-group={key} data-reviewing={reviewing ? "" : undefined}>
+      <section
+        key={key}
+        data-group={key}
+        data-reviewing={reviewing ? "" : undefined}
+        onFocus={holdPlace}
+      >
         {scope?.atTitle && canEdit && failed.length === 0 && (
           <PageAction>
             <button
@@ -792,7 +843,7 @@ export function useMemoryItems({
       {refusal} {!actionError && unopened && unopened.item.revision === undefined && update.button}
     </p>
   );
-  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
+  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, holdPlace };
 }
 
 export function EngineMemory({
@@ -854,8 +905,10 @@ export function EngineMemory({
     nextDraft: botDraft ? nextBot : nextYours,
     slotOf: (draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft),
     changedLine: `${name}'s memory changed while you were editing. Your text is kept here.`,
+    title,
   });
-  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit } = listed;
+  const { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, holdPlace } =
+    listed;
   // Once for what was asked, on the first list read.
   const askedShown = useRef<string | null>(null);
   useEffect(() => {
@@ -970,7 +1023,7 @@ export function EngineMemory({
               <h4 className="b-group">{THIS_CONVERSATION}</h4>
               <p className="b-hint">{conversationLine(name)}</p>
               {conversations.map(({ taskId, items: notes }) => (
-                <section key={taskId}>
+                <section key={taskId} onFocus={holdPlace}>
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}

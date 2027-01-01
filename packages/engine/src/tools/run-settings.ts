@@ -6,12 +6,18 @@
 import { levelName } from "@clawtrate/agents";
 import { z } from "zod";
 import type { BotRow } from "../bots/record.ts";
-import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
+import { modelOf, WEEK_TOKENS_REFUSED, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
 import { modelsFor } from "../bots/effort.ts";
 import { ownZone } from "../situation.ts";
 import { dayOf } from "../turns/run-limit.ts";
-import { tokensText } from "../turns/week-limit.ts";
+import {
+  countsTokens,
+  holding,
+  isWeekLimitAsked,
+  tokensText,
+  type KeptWeekLimit,
+} from "../turns/week-limit.ts";
 import {
   isOffered,
   MODEL_TEXT_MAX_CHARS,
@@ -30,6 +36,7 @@ import {
   ToolRefusal,
   type Tool,
   type ToolContext,
+  type ToolResult,
 } from "./tool.ts";
 
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
@@ -363,10 +370,11 @@ export const setFastMode = defineTool({
 export const setRunLimit = defineTool({
   name: "set_run_limit",
   description:
-    "Lowers your own daily run limit, Runs a day in your settings, or sets a first one: only when " +
+    "Changes your own daily run limit, Runs a day in your settings, or sets a first one: only when " +
     "the person asks you to in the chat. At the limit your routines are skipped and other bots " +
-    "can't message you until the next day; the person's own messages always run. Only the person " +
-    "can raise the limit or turn it off. It holds at once. The task shows a line " +
+    "can't message you until the next day; the person's own messages always run. Lowering it holds " +
+    "at once. Raising it or taking it off shows the person a card first, so call it at once and " +
+    "don't ask them yourself. The task shows a line " +
     "saying you changed it, and the person can undo it. Returns your limit as it is saved now and " +
     "how many runs you have used today, or why nothing was changed.",
   input: {
@@ -375,17 +383,17 @@ export const setRunLimit = defineTool({
       .int()
       .min(0)
       .max(RUNS_A_DAY_MAX)
-      .describe("How many runs you may have in a day, fewer than your limit now."),
+      .describe("How many runs you may have in a day; 0 to take the limit off."),
   },
-  run({ runs_a_day: runsADay }, context) {
+  async run({ runs_a_day: runsADay }, context) {
     const { bot } = own(context);
     const { turnId } = context;
-    // 0 asks to turn it off, which only the person does.
     const asked = runsADay === 0 ? null : runsADay;
     if (bot.runsADay === asked) {
       return `Your daily run limit is already ${asked ?? "off"}. Nothing was changed.`;
     }
-    if (asked === null) return refuse(ONLY_LOWER(bot.runsADay!));
+    if (bot.runsADay !== null && (asked === null || asked > bot.runsADay))
+      return changeSetting(context, "run-limit", bot.id, asked, "");
     const at = commit(context, { setting: "runs", runsADay, turnId }).events[0]!.occurredAt;
     const [now, used] = context.record.view((state) => [
       state.bot(context.botId)?.runsADay ?? null,
@@ -399,28 +407,56 @@ export const setRunLimit = defineTool({
   },
 });
 
+/** What the bot says to a limit in money, which there is none of: the nearest one, with its link. */
+function noMoneyLimit(bot: BotRow, now: KeptWeekLimit | undefined): ToolResult {
+  const week = countsTokens(bot.agent);
+  const nearest = !week
+    ? "you can have a limit on runs a day instead"
+    : now === undefined
+      ? "you can have a weekly limit in tokens instead"
+      : `your weekly limit in tokens is the nearest: ${weekLimitText(now)}`;
+  return {
+    text:
+      `Clawtrate has no limit in money. Say so in one sentence, and that ${nearest}. ` +
+      "Name no sums and work none out. Nothing was changed.",
+    setting: { part: week ? "week-limit" : "run-limit" },
+  };
+}
+
 export const setWeekLimit = defineTool({
   name: "set_week_limit",
   description:
-    "Sets your own weekly limit in tokens, or lowers the one you have: only when the person asks " +
+    "Sets your own weekly limit in tokens, or changes the one you have: only when the person asks " +
     "you to in the chat. A first one holds every week and pauses new work when it is reached; of " +
-    "one you have, only the number changes. Only a person can raise or remove the limit, have it " +
-    "only warn, or have it hold for one week only. Pass on the link when refused. " +
-    "It holds at once. The task shows a line saying " +
+    "one you have, only the number changes. Only a person can have it only warn, or hold for one " +
+    "week only. A first or a lower one holds at once. Raising it or taking it off shows the person " +
+    "a card first, so call it at once and don't ask them yourself. Asked for a limit in money, such " +
+    'as "don\'t spend more than 5 dollars a day", call it with no tokens: it says what there is ' +
+    "instead. Never work out tokens from a sum of money. The task shows a line saying " +
     "you changed it, and the person can undo it. Returns your limit as it is saved now, what you " +
     "have used this week and when the week ends, or why nothing was changed.",
   input: {
     // Its range is checked with the change, which refuses it in the words the person's dialog has.
     tokens: z
       .number()
+      .optional()
       .describe(
         `How many tokens you may use in a week, from ${WEEK_TOKENS_MIN} to ${WEEK_TOKENS_MAX}: ` +
-          "fewer than your limit now, if you have one.",
+          "0 to take the limit off. Leave it out only when the person named a sum of money.",
       ),
   },
-  run({ tokens }, context) {
-    own(context);
+  async run({ tokens }, context) {
+    const { bot } = own(context);
     const { botId, turnId } = context;
+    const at = (context.now ?? Date.now)();
+    if (tokens === undefined) return noMoneyLimit(bot, holding(bot, at));
+    const held = holding(bot, at);
+    if (held !== undefined && (tokens === 0 || tokens > held.tokens)) {
+      const to = tokens === 0 ? null : { ...held, tokens };
+      if (to !== null && !isWeekLimitAsked({ tokens, pause: true, once: false }))
+        return refuse(WEEK_TOKENS_REFUSED.refused);
+      return changeSetting(context, "week-limit", botId, to, "");
+    }
     const [changed] = commit(context, { setting: "week", tokens, turnId }).events;
     if (changed === undefined) {
       const kept = context.record.view((state) => state.bot(botId)?.weekLimit);

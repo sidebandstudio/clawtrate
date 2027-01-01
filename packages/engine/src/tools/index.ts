@@ -93,7 +93,8 @@ export const SETTINGS_RULES = settingsRules(
     "list_devices lists the phones and computers paired with the computer you run on and says who can " +
     "see this chat, and " +
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
-    "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
+    "each after a card; invite_someone shows the button for another person to use the bots here. " +
+    "Making a setup code, turning sharing on and saying which devices are the " +
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
     "under Connect a phone or computer, and This is mine or Not mine under Paired devices. Never show a code in " +
     "the chat or ask for one there. " +
@@ -124,8 +125,8 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   'set_asking turns your own Ask before changes on; set_effort changes your own effort, one level up for "think harder", and ' +
   "set_fast_mode makes you quicker, and turns fast mode on or off when they name it; set_run_limit lowers your own daily run " +
-  "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
-  "weekly limit in tokens; " +
+  "limit when the person asks you to, or asks them on a card to raise it, and set_week_limit does " +
+  "the same for your weekly limit in tokens; " +
   (elsewhere
     ? ""
     : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
