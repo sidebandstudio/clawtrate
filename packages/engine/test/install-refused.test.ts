@@ -10,7 +10,7 @@ import {
   START_AGAIN_MS,
   type InstallAnswer,
 } from "../src/agents/setup.ts";
-import { windowsComputer } from "./windows-installs.ts";
+import { ICACLS, windowsComputer } from "./windows-installs.ts";
 
 const SETUP = "setup.exe";
 /** How the made-up installer ends when Windows lets it do nothing. */
@@ -157,13 +157,24 @@ describe("an install on Windows that wasn't allowed to run", () => {
     expect(said(pc)).toEqual(REFUSED);
   });
 
-  it("#2109: where the engine installs nothing, a reason kept from before leaves the command", async () => {
-    const before = await refusedOne();
-    await before.work.close();
-    const pc = windowsComputer({ installs: {}, home: before.home, engine: before.engine });
-    await pc.work.lookAll();
-    expect(said(pc)).toEqual({ ...OPEN, canInstall: false });
-  });
+  it.each([
+    ["one of Windows' programs is missing", { installs: madeUp(), without: [ICACLS] }],
+    ["installs are switched off", { installs: {} }],
+  ])(
+    "#2109: where the engine can't install since %s, a reason from before still stands, and without one the command is there",
+    async (_, now) => {
+      const before = await refusedOne();
+      await before.work.close();
+      const pc = windowsComputer({ ...now, home: before.home, engine: before.engine });
+      await pc.work.lookAll();
+      expect(said(pc)).toEqual({ ...REFUSED, canInstall: false });
+      expect(pc.row("codex").installCommand).not.toBeNull();
+
+      const other = windowsComputer(now);
+      await other.work.lookAll();
+      expect(said(other)).toEqual({ ...OPEN, canInstall: false });
+    },
+  );
 });
 
 describe("the command on a row on Windows", () => {

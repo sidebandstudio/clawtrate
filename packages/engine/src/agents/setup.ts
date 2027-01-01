@@ -113,6 +113,7 @@ import { installLine, signedInBy, signInCommand } from "./installers.ts";
 import { isRefusal, keptRefusals } from "./install-refused.ts";
 import {
   installOnWindows,
+  WINDOWS_INSTALLS,
   windowsInstallsNow,
   windowsPlaces,
   type WindowsInstalls,
@@ -1242,8 +1243,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** On Windows, why each agent's last install wasn't allowed to run, kept until `allowed`. */
   const refusedFiles = keptRefusals(installRoot);
   const notAllowed = new Map<BotAgent, InstallRefusal>();
-  for (const agent of kinds) {
-    const reason = windows && installsHere(agent) ? refusedFiles.read(agent) : undefined;
+  // Also where this engine can't install one now: what stopped the last install still does.
+  for (const agent of windows === undefined ? [] : kinds) {
+    const reason = agent in WINDOWS_INSTALLS ? refusedFiles.read(agent) : undefined;
     if (reason !== undefined) notAllowed.set(agent, reason);
   }
   /** Those whose last install had one of `NO_COMMAND_AFTER`: until the next, or this engine's end. */
