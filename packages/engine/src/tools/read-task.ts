@@ -5,7 +5,7 @@ import { writerTold } from "../moved-writer.ts";
 import { NOT_GIVEN_TEXT, notRead, READ_NOTE } from "../turns/brought.ts";
 import { withQuotes } from "../turns/quotes.ts";
 import { chatNoteText } from "../turns/chat-note.ts";
-import { linkRefusal, replyGiven } from "../turns/commands.ts";
+import { isCutReply, linkRefusal, replyGiven } from "../turns/commands.ts";
 import { LINK_GONE } from "../wire/frames.ts";
 import type { Message, StateView } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
@@ -191,7 +191,7 @@ export const readTask = defineTool({
         fromTask === undefined ||
         written ||
         message.role !== "person" ||
-        !message.text.endsWith("…")
+        !isCutReply(message.text)
       )
         return { ...message, text: wordsElsewhere(message, botId) };
       const reply = context.record.view((state) => {

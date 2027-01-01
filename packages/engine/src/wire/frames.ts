@@ -2336,8 +2336,7 @@ export interface WorkItem {
    * How the message's own run, that task's first turn, ended: `failed`, `stopped`, `replied` when a
    * call that waited was given its reply, or `no-reply` when it finished with no words and no file.
    * None while it runs, for a reply no call was given (one that comes back is a message of its own,
-   * `fromTask`), for one that was only a file, once the task is deleted, or from an engine before it
-   * said so.
+   * `fromTask`), once the task is deleted, or from an engine before it said so.
    * A client that doesn't know a word leaves it out.
    */
   targetEnd?: TargetEnd;

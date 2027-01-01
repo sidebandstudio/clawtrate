@@ -11,6 +11,7 @@ import {
   isChatNote,
   latestAttempt,
   saidWords,
+  sentFile,
   toTurn,
   TURNS,
 } from "../turns/state.ts";
@@ -177,7 +178,8 @@ export const ASKED_IN_CHAT = `WITH pending AS (
     ${ASKED_AT} AS asked_at,
     h.rowid IN pending AS waits,
     CASE WHEN h.tool = 'person' THEN ${HANDED_REPLY}
-      ELSE ${saidWords("h.task_id", "run.id")} END AS answered,
+      ELSE ${saidWords("h.task_id", "run.id")} OR ${sentFile("h.task_id", "run.id")}
+      END AS answered,
     (SELECT count(*) FROM items i WHERE i.turn_id = run.id AND i.kind <> 'thinking') AS actions
   FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     LEFT JOIN turns run ON run.id = ${latestAttempt("h")}

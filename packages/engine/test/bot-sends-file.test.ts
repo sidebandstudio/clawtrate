@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
+import { isCutReply, replyGiven } from "../src/turns/commands.ts";
+import type { Message } from "../src/types.ts";
 import { manualClock, owner, SECRET, until, type Frame } from "./socket.ts";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
@@ -114,4 +116,14 @@ it("#9425: a bot is told of the file that came with the words of the bot it aske
   expect(sentThere).toEqual(["report.txt"]);
   expect(told).toContain("Here it is.");
   expect(told).toContain("report.txt");
+});
+
+it("#9425: a long answer cut beside its files still says that it is cut, and names each file once", () => {
+  const answer = (text: string, name?: string) =>
+    ({ text, file: name === undefined ? null : { name } }) as Message;
+  const messages = [answer("word ".repeat(3000)), answer("", "a.csv"), answer("", "a.csv")];
+  const given = replyGiven(messages, 8000);
+  expect(given).toMatch(/word…\n\nFiles handed over: a\.csv$/);
+  expect(isCutReply(given)).toBe(true);
+  expect(isCutReply(replyGiven([answer("Short.", "a.csv")], 8000))).toBe(false);
 });

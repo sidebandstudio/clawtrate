@@ -1471,6 +1471,12 @@ export function handedRetryOver(state: StateView, turnId: string, at: number): N
   return targetEnded(state, handed, "failed");
 }
 
+const FILES_LINE = "Files handed over: ";
+const CUT_REPLY = new RegExp(`…(?:\\n\\n${FILES_LINE}[^\\n]*)?$`);
+
+/** Whether `text`, an answer as it came back (`replyGiven`), was cut: `cutAtWord` marks it so. */
+export const isCutReply = (text: string): boolean => CUT_REPLY.test(text);
+
 /**
  * What a bot that asked is given of an answer: its words, cut to `most` characters if given, then the names of
  * the files handed over with it. The files stay in the task they were handed over in.
@@ -1478,8 +1484,8 @@ export function handedRetryOver(state: StateView, turnId: string, at: number): N
 export function replyGiven(messages: Message[], most?: number): string {
   const whole = replyWords(messages);
   const words = most === undefined ? whole : cutAtWord(whole, most);
-  const files = messages.flatMap(({ file }) => (file === null ? [] : [file.name]));
-  const named = files.length > 0 ? `Files handed over: ${files.join(", ")}` : "";
+  const files = new Set(messages.flatMap(({ file }) => (file === null ? [] : [file.name])));
+  const named = files.size > 0 ? `${FILES_LINE}${[...files].join(", ")}` : "";
   return [words, named].filter(Boolean).join("\n\n");
 }
 
