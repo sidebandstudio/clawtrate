@@ -261,9 +261,9 @@ export interface ChatWaiting extends ChatPlace {
   question: string;
   /**
    * The exact reply as it is now, and what an approval of it must name. `again`: what surely didn't
-   * go would be taken once more.
+   * go would be taken once more, for `againMs` from now where that ends by itself.
    */
-  reply?: { text: string; files: TaskFile[]; digest: string; again?: true };
+  reply?: { text: string; files: TaskFile[]; digest: string; again?: true; againMs?: number };
   /**
    * Why an answer nobody asked to read waits all the same: the accounts whose answers its person
    * asked to read first in this chat, by address. `canAllow`: each can still be allowed there for a
@@ -1096,7 +1096,8 @@ export class Chat {
       const message = this.#state.message(messageId)!;
       const answer = stands === "start" ? undefined : this.#answerOf(turnId);
       const digest = answer && digestOf(live, answer);
-      const again = stands === "failed" && digest === live.digest && !this.#expired(live);
+      const again = stands === "failed" && digest === live.digest;
+      const { replyUntil } = live;
       const readFirst = stands === "post" ? this.#whyItWaits(live, message.taskId) : undefined;
       return [
         {
@@ -1113,7 +1114,13 @@ export class Chat {
           question: message.text,
           ...(answer &&
             digest !== undefined && {
-              reply: { ...answer, digest, ...(again && { again: true as const }) },
+              reply: {
+                ...answer,
+                digest,
+                ...(again && { again: true as const }),
+                ...(again &&
+                  replyUntil !== null && { againMs: replyUntil - this.#options.clock.now() }),
+              },
             }),
           ...(readFirst && { readFirst }),
         },
@@ -1164,7 +1171,8 @@ export class Chat {
   }
 
   /** Where it stands for its person; undefined for what they decide nothing about. */
-  #stands({ digest, outcome, state }: Live, seq: number): ChatStands | undefined {
+  #stands(live: Live, seq: number): ChatStands | undefined {
+    const { digest, outcome, state } = live;
     // One that only waits for its files starts by itself.
     if (state === "waiting") return this.#filesOf(seq)?.begun === true ? undefined : "start";
     // A digest is only on what they were asked about: what others can see, or an answer to one that
@@ -1172,7 +1180,15 @@ export class Chat {
     if (state === "running" || digest === null) return undefined;
     if (state === "asking") return "post";
     if (state === "claimed") return "posting";
-    return outcome === null ? undefined : this.#became(digest, seq, outcome);
+    const became = outcome === null ? undefined : this.#became(digest, seq, outcome);
+    // What isn't there by now never will be.
+    return became === "failed" && this.#expired(live) ? "expired" : became;
+  }
+
+  /** Whether its person can send what failed of its reply once more. */
+  goesAgain(seq: number): boolean {
+    const live = this.#live(seq, "e.state = 'settled' AND e.outcome = 'failed'");
+    return live !== undefined && this.#stands(live, seq) === "failed";
   }
 
   /**

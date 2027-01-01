@@ -593,6 +593,8 @@ export interface ServiceWaiting {
     why?: ServicePostFailure | null;
     /** What isn't there can go again. */
     again?: true;
+    /** For how long from now, where the service then takes nothing more for it. */
+    againMs?: number;
   };
   /**
    * It waits because the person asked, for an earlier request in this chat, to read the answers with

@@ -3536,6 +3536,8 @@ export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
     why: ServicePostFailure | null;
     /** What isn't there can go again. */
     again: boolean;
+    /** For how long after this was read, where that ends by itself. */
+    againMs?: number;
   };
   /**
    * It waits because the person asked, for an earlier request in the chat, to read the answers with

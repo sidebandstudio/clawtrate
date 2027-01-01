@@ -14,6 +14,7 @@
 //   posted     it was posted
 //   ended      it wasn't, as the person chose
 //   expired    Discord stopped waiting for it
+//   partly     the same, with only the start of it there
 //   uncertain  Slack never said whether it is there
 //   failed     #desk is gone, so it isn't there
 //   again      Slack was too busy, and it can go again
@@ -50,6 +51,7 @@ const SCENES = [
   "posted",
   "ended",
   "expired",
+  "partly",
   "uncertain",
   "failed",
   "again",
@@ -106,6 +108,7 @@ const ROWS: Record<WaitsScene, Row[]> = {
   posted: [{ stands: "posted" }],
   ended: [{ stands: "ended" }],
   expired: [{ stands: "expired", service: "discord", place: null }],
+  partly: [{ stands: "expired", service: "discord", reply: { part: true } }],
   uncertain: [{ stands: "uncertain" }],
   failed: [{ stands: "failed", reply: { why: "place-gone" } }],
   again: [{ stands: "failed", reply: { why: "slow-down", again: true } }],

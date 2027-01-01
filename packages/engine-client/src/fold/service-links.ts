@@ -147,6 +147,7 @@ export function serviceWaitCardOf(
         why: reply.why ?? null,
         // Only what is shown whole can go from here.
         again: reply.again === true && !hidden,
+        ...(reply.againMs !== undefined && !hidden && { againMs: reply.againMs }),
       },
     }),
     ...(readFirst && {

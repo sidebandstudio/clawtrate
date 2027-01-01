@@ -132,6 +132,11 @@ export function outcomeWords(
     };
   if (stands === "posting" && !gone)
     return { title: "Posting…", line: `Waiting for ${name} to confirm it.` };
+  if (stands === "expired" && reply?.part)
+    return {
+      title: `Only part of this was posted in ${place ?? name}`,
+      line: `The whole answer is here, but the rest can no longer be posted to ${name}.`,
+    };
   if (stands === "expired")
     return {
       title:

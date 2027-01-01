@@ -127,7 +127,9 @@ export function useServiceWaits(
     [connected, gatewayId, hello, linked, told, held.presses],
   );
   // What went out has left the list, and only a read says how it ended.
-  const endless = useEffectEvent(() => held.waits.some((each) => !each.gone && unsettled(each)));
+  const endless = useEffectEvent(() =>
+    held.waits.some((each) => !each.gone && (unsettled(each) || each.reply?.againMs !== undefined)),
+  );
   useEffect(() => {
     if (!connected || key === null) return;
     const take = (read: readonly ServiceWaitCard[]) =>
@@ -148,7 +150,10 @@ export function useServiceWaits(
         (cards) => {
           if (over) return;
           take(cards);
+          // Nothing tells the app that Try again is over.
+          const left = Math.min(...cards.map(({ reply }) => reply?.againMs ?? Infinity));
           if (unlisted(cards, listed)) retry = setTimeout(read, AGAIN_MS);
+          else if (left < Infinity) retry = setTimeout(read, left + 1_000);
         },
         () => {
           if (!over && (listed.length > 0 || endless())) retry = setTimeout(read, RETRY_MS);
