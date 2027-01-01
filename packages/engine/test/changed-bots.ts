@@ -9,13 +9,13 @@ import { expect, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { keepBefore, keepChanges, keepRun, lookAt, lookOutside } from "../src/bots/changes.ts";
 import { createBot } from "../src/bots/index.ts";
-import { botCallers, botEffectHandlers } from "../src/bots/work.ts";
+import { botCallers, botEffectHandlers, botReaders } from "../src/bots/work.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { createLibrary } from "../src/library/library.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import type { From } from "../src/turns/speaker.ts";
-import type { DeletedBots, Scope } from "../src/wire/frames.ts";
+import type { DeletedBots, RemovedBots, Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testConnection, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -56,7 +56,10 @@ export async function engine({ team = true, account = true } = {}) {
   const own = botCallers({ record, botsRoot, shared: library.copies });
   const { port } = await serve(record, {
     clock,
-    readers: library.readers,
+    readers: {
+      ...library.readers,
+      "bots.removed": botReaders({ record, botsRoot })["bots.removed"]!,
+    },
     callers: { ...own, ...library.callers },
   });
   const welcomed = async (credential: string) => {
@@ -161,6 +164,7 @@ export async function engine({ team = true, account = true } = {}) {
     db.exec("UPDATE effects SET status = 'succeeded'");
   };
   const deleted = (peer: Peer) => ask(peer, "read", "bots.deleted", {}) as Promise<DeletedBots>;
+  const removed = (peer: Peer) => ask(peer, "read", "bots.removed", {}) as Promise<RemovedBots>;
   return {
     record,
     db,
@@ -190,6 +194,7 @@ export async function engine({ team = true, account = true } = {}) {
     bot,
     deletes,
     deleted,
+    removed,
   };
 }
 

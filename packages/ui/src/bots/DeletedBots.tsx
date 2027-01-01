@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import type { RailNotice } from "../RailActions.tsx";
+import { focusTitleOnRemoval } from "../Updates.tsx";
 import { useWindowInFront } from "../window-front.ts";
 import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../settings/parts.tsx";
 import { restoreDeletedBot, UNDO_DELETE } from "./delete-words.ts";
@@ -70,7 +71,7 @@ export function DeletedBots({ announce }: { announce: (text: string) => void }) 
   const [problem, setProblem] = useState<string | null>(null);
   /** Back already, before the list is read again. */
   const [back, setBack] = useState<readonly RemovedBot[]>([]);
-  // The keyboard goes on to the next Put back once the one pressed has gone.
+  // The keyboard goes on to the next Put back once the one pressed has gone, else to the page's title.
   useEffect(() => {
     if (back.length > 0) group.current?.querySelector("button")?.focus();
   }, [back]);
@@ -124,6 +125,7 @@ export function DeletedBots({ announce }: { announce: (text: string) => void }) 
                       data-size="sm"
                       aria-label={`${DELETED_WORDS.putBack} ${held.name}`}
                       aria-disabled={going !== null || undefined}
+                      ref={focusTitleOnRemoval}
                       onClick={() => void putBack(held)}
                     >
                       {going === held.botId ? DELETED_WORDS.puttingBack : DELETED_WORDS.putBack}

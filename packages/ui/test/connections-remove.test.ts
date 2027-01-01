@@ -58,7 +58,6 @@ it.each(["account", "more", "bot"])(
       getState: () => state,
       subscribe: () => () => {},
       invoke: async (command: BridgeCommand) => {
-        if (command.type === "listDeletedBots") return { bots: [], wait: false };
         if (command.type === "removeGoogleAccess") {
           sent.push(command);
           if (command.reviewed !== state.connections?.reviewed) throw new Error(changed);

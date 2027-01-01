@@ -1,5 +1,5 @@
-// What a bot does to the person's bots when they ask it to in its chat (#3873): `copy_bot` and
-// `delete_bot`, against the engine's record and real bot folders. Each command is committed as the tool endpoint and the
+// What a bot does to the person's bots when they ask it to in its chat (#3873): `copy_bot`,
+// `delete_bot` and `put_back_bot` (#9152), against the engine's record and real bot folders. Each command is committed as the tool endpoint and the
 // runner commit it, and the bots' file work runs as the engine's worker runs it.
 import type { RequestAnswer } from "@clawtrate/agents";
 import { randomUUID } from "node:crypto";
@@ -18,7 +18,7 @@ import {
 } from "../src/index.ts";
 import { botChanges, lookOutside } from "../src/bots/changes.ts";
 import { cardSetting, settingCommand } from "../src/setting-changes.ts";
-import { copyBot, deleteBot } from "../src/tools/asked-bots.ts";
+import { copyBot, deleteBot, putBackBot } from "../src/tools/asked-bots.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED } from "../src/tools/asking.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
@@ -30,6 +30,13 @@ const OWNERS: From = { allowed: "owner", owner: true };
 const ALLOW: RequestAnswer = { optionId: "allow_once" };
 const DECLINE: RequestAnswer = { optionId: "decline" };
 type Payload = Record<string, unknown>;
+
+/** Sam uses the engine too. */
+function addPersonTo(path: string): void {
+  const db = new DatabaseSync(path);
+  addPerson(db);
+  db.close();
+}
 
 /** A record with the bots Ana, Kit and Writer in their folders, and calls of a tool as Ana. */
 async function bots({ permissions = "full" }: { permissions?: "full" | "ask" } = {}) {
@@ -388,8 +395,8 @@ describe("#3873: a bot copies a bot when the person asks", () => {
 });
 
 const DELETED =
-  "Deleted Writer. Its folder stays on this computer. The task shows a line saying so, and the " +
-  "person can undo this from this chat on their computer. Only the person can delete its folder, after Undo.";
+  "Deleted Writer. Its folder stays on this computer. The task shows a line saying so with Undo, " +
+  "and the person can put it back in Settings later. Only the person can delete its folder, after Undo.";
 
 describe("#3873: a bot deletes a bot when the person asks, once they allow it", () => {
   /** The change its line keeps, in Ana's chat. */
@@ -417,8 +424,8 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: DECLINED });
     expect(e.cards[0]).toMatchObject({
       prompt:
-        "Delete Writer? It leaves your sidebar with its tasks and routines. Its folder stays on " +
-        "this computer, and you can undo this from this chat on your computer.",
+        "Delete Writer? It leaves your sidebar with its tasks and routines. You can put it back " +
+        "in Settings.",
       text: [
         "Writer leads the team Homes. The team stays and needs a new lead.",
         "",
@@ -507,8 +514,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: DECLINED });
     expect(e.cards[0]?.prompt).toBe(
       "Delete Writer? This may be the only full copy of Writer. It leaves your sidebar with its " +
-        "tasks and routines. Its folder stays on this computer, and you can undo this from this " +
-        "chat on your computer.",
+        "tasks and routines. You can put it back in Settings.",
     );
   });
 
@@ -687,9 +693,8 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     e.answers.push(DECLINE, ALLOW);
     expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({ refused: DECLINED });
     expect(e.cards[0]!.prompt).toBe(
-      "Delete Ana? It leaves your sidebar with this chat, its other tasks and its routines. Its " +
-        "folder stays on this computer. You can undo this only right after, on your computer " +
-        "with this chat open.",
+      "Delete Ana? It leaves your sidebar with this chat, its other tasks and its routines. You " +
+        "can put it back in Settings.",
     );
     expect(e.bot("ana")?.status).toBe("ready");
     expect(await e.call(deleteBot, { bot: "Ana" })).toBe(
@@ -848,5 +853,143 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.said()).toMatchObject([
       { text: "Ana deleted Writer.", change: { changeId: receipt.commandId, undone: false } },
     ]);
+  });
+});
+
+describe("#9152: a bot puts a deleted bot back when the person asks", () => {
+  /** Writer deleted in its settings, with a routine, access to an account and a Slack link. */
+  async function gone() {
+    const e = await bots();
+    testConnection(e.record, "writer");
+    e.sql(
+      `INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,
+         person_id, bot_id, audience, name, linked_at)
+       VALUES ('l1', 'slack', 'i1', 'w1', 'c1', 's1', 'p1', 'writer', 'shared', 'Plans', 1)`,
+    );
+    const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+    const { events } = e.ok("checkin.create", {
+      ...{ botId: "writer", name: "Hourly", text: "Plan the day.", schedule },
+    });
+    const routineId = (events[0]?.payload.checkIn as CheckIn).id;
+    writeFileSync(join(e.root, "writer", "notes.md"), "Kept.\n");
+    e.ok("bot.remove", { botId: "writer" });
+    await e.worker.drain();
+    const routine = () =>
+      (e.record.readers()["checkin.get"]!({ checkInId: routineId }) as { value: CheckIn }).value;
+    return { ...e, scheduled: routine };
+  }
+
+  it("#9152: put_back_bot brings it back at once with no card, its chats and files with it and its routine paused, and says what has to be given again", async () => {
+    const e = await gone();
+    e.asked();
+    expect(await e.call(putBackBot, { bot: " writer " })).toBe(
+      "Writer is back, with its chats, memory and files. Tell the person so in one short sentence, " +
+        "and this: Its routine stays paused. You have to give it access to your accounts and a " +
+        "Slack or Discord link again.",
+    );
+    expect(e.cards).toEqual([]);
+    expect(e.bot("writer")?.status).toBe("ready");
+    expect(readFileSync(join(e.root, "writer", "notes.md"), "utf8")).toBe("Kept.\n");
+    expect(e.record.shell().tasks.filter(({ botId }) => botId === "writer")).toHaveLength(1);
+    expect(e.scheduled()).toMatchObject({ enabled: false, nextRunAt: null });
+    expect(e.said()).toMatchObject([{ text: "Ana put Writer back.", line: null }]);
+    // Nothing of what it lost came with it.
+    const db = new DatabaseSync(e.path);
+    for (const table of ["connection_grants", "chat_links"])
+      expect(db.prepare(`SELECT * FROM ${table} WHERE bot_id = 'writer'`).all()).toEqual([]);
+    db.close();
+    // Deleted and put back once more, its routine was off already: nothing is left to say.
+    e.ok("bot.remove", { botId: "writer" });
+    await e.worker.drain();
+    expect(await e.call(putBackBot, { bot: "Writer" })).toBe(
+      "Writer is back, with its chats, memory and files. Tell the person so in one short sentence.",
+    );
+  });
+
+  it("#9152: in the chat it was deleted from, the line of the delete says it is back, and no second line does", async () => {
+    const e = await bots();
+    e.asked();
+    e.answers.push(ALLOW);
+    expect(await e.call(deleteBot, { bot: "Writer" })).toBe(DELETED);
+    expect(await e.call(putBackBot, { bot: "Writer" })).toContain("Writer is back");
+    expect(e.said()).toMatchObject([
+      { text: "Ana deleted Writer.", change: { undone: true, undoneText: "Writer is back." } },
+    ]);
+  });
+
+  it("#9152: Put back is refused while another bot has the name, and the refusal says what to do", async () => {
+    const e = await gone();
+    e.ok("bot.rename", { botId: "kit", name: "Writer" });
+    await e.worker.drain();
+    const refused = {
+      refused: "Another bot is called Writer now. Rename it first, then put this one back.",
+    };
+    expect(e.commit("bot.restore", { botId: "writer", later: true }).receipt.error).toBe(
+      refused.refused,
+    );
+    e.asked();
+    expect(await e.call(putBackBot, { bot: "Writer" })).toEqual(refused);
+    expect(e.bot("writer")?.status).toBe("removed");
+    // The Undo right after a delete still brings it back, under another name.
+    e.ok("bot.restore", { botId: "writer" });
+    await e.worker.drain();
+    expect(e.bot("writer")).toMatchObject({ name: "Writer 2", status: "ready" });
+  });
+
+  it("#9152: a name no deleted bot had names those that can come back, and never one whose folder is gone", async () => {
+    const e = await gone();
+    e.asked();
+    const none = "No deleted bot with that name can be put back. Nothing was changed.";
+    expect(await e.call(putBackBot, { bot: "Otto" })).toEqual({
+      refused: `${none} These can: Writer.`,
+    });
+    // One that is here is no deleted one.
+    expect(await e.call(putBackBot, { bot: "Kit" })).toEqual({
+      refused: `${none} These can: Writer.`,
+    });
+    rmSync(join(e.root, ".removed"), { recursive: true });
+    expect(await e.call(putBackBot, { bot: "Writer" })).toEqual({ refused: `${none} None can.` });
+    expect(e.said()).toEqual([]);
+  });
+
+  it("#9152: of two deleted bots with one name none comes back, and the person is sent to the list", async () => {
+    const e = await gone();
+    e.ok("bot.create", { name: "Writer", job: "Another.", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    const second = e.ids().find((id) => !["ana", "kit", "writer"].includes(id))!;
+    e.ok("bot.remove", { botId: second });
+    await e.worker.drain();
+    e.asked();
+    expect(await e.call(putBackBot, { bot: "Writer" })).toEqual({
+      refused:
+        "More than one deleted bot was called Writer, so nothing was changed. The person can " +
+        "choose which one to put back in Settings.",
+    });
+    expect([e.bot("writer")?.status, e.bot(second)?.status]).toEqual(["removed", "removed"]);
+  });
+
+  it("#9152: a routine, another bot or somebody else's words put no bot back, and aren't told which were deleted", async () => {
+    const routine = await gone();
+    routine.routine();
+    const other = await gone();
+    await other.messaged();
+    const words = await gone();
+    addPersonTo(words.path);
+    words.asked("ana", { allowed: "manage", owner: false, person: "sam" });
+    for (const e of [routine, other, words]) {
+      for (const bot of ["Writer", "Otto"]) {
+        const answer = (await e.call(putBackBot, { bot })) as { refused: string };
+        expect(answer.refused).toMatch(/message of their own in this chat|Only the owner can ask/);
+        expect(answer.refused).not.toContain("Writer");
+      }
+      expect(e.bot("writer")?.status).toBe("removed");
+      expect(e.cards).toEqual([]);
+    }
+    // The engine holds the command itself to the same.
+    const taskId = words.mainOf("ana");
+    const turnId = words.record.snapshot(taskId).turns.at(-1)!.id;
+    const payload = { botId: "ana", taskId, turnId, targetId: "writer" };
+    expect(words.commit("bot.put-back", payload).receipt.status).toBe("refused");
+    expect(commandScope("bot.put-back")).toBeUndefined();
   });
 });
