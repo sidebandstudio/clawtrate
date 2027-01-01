@@ -4889,6 +4889,7 @@ describe("moving this computer's bots from the app, on a link held only while th
       MOVE_NO_LIMITS,
       MOVE_NO_ROUTINE_FILES,
       MOVE_NO_SKIP,
+      MOVE_NO_GIVEN_NAMES,
       MOVE_UPDATE_THERE,
     ]) {
       expect(say(reason)).toContain("engine on office can't");
