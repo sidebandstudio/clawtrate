@@ -11,6 +11,7 @@ import { effortOn } from "../agents/models.ts";
 import { modelsFor } from "../bots/effort.ts";
 import { ownZone } from "../situation.ts";
 import { dayOf } from "../turns/run-limit.ts";
+import type { Task } from "../types.ts";
 import {
   countsTokens,
   holding,
@@ -295,6 +296,14 @@ async function quicker(context: ToolContext): Promise<string> {
   );
 }
 
+/** What is said where the bot's own fast mode is `on` already: its task can still run the other way. */
+const alreadyFast = (on: boolean, task: Pick<Task, "fast">): string =>
+  task.fast === null || task.fast === on
+    ? `Fast mode is already ${on ? "on" : "off"}. Nothing was changed.`
+    : `Fast mode is already ${on ? "on" : "off"} for you, but this task has its own choice, fast ` +
+      `mode ${on ? "off" : "on"}, which it keeps. Nothing was changed. The person can change it ` +
+      "in this chat's message box.";
+
 /**
  * Turns the bot's fast mode on, when the person's own message asks for it by name: at once where
  * their plan pays for it, else after a card that says what it costs (`bots/fast-mode.ts`).
@@ -317,7 +326,7 @@ async function fastOn(context: ToolContext): Promise<string> {
             "that, say that it costs more: set_bot_model moves you to one, if the person wants."),
     );
   }
-  const already = "Fast mode is already on. Nothing was changed.";
+  const already = alreadyFast(true, task);
   if (bot.fast) return already;
   const said = await changeSetting(context, "fast-mode", context.botId, true, already);
   const here =
@@ -354,7 +363,7 @@ export const setFastMode = defineTool({
     const { bot, task } = own(context);
     // Off is written whatever the bot's own model: a task with a model of its own takes fast mode
     // from the bot.
-    if (!bot.fast) return "Fast mode is already off. Nothing was changed.";
+    if (!bot.fast) return alreadyFast(false, task);
     commit(context, { setting: "fast" });
     const now = context.record.view((state) => state.bot(context.botId)?.fast);
     if (now !== false) return "Fast mode is still on.";

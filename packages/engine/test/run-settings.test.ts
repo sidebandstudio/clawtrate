@@ -430,6 +430,18 @@ describe("a bot's own fast mode", () => {
     expect([off.pip().fast, on.pip().fast, slow.pip().fast]).toEqual([false, true, true]);
   });
 
+  it("#9426: in a chat with its own fast mode, it isn't said to be as asked already without that", async () => {
+    for (const on of [true, false]) {
+      const s = own({ fast: on });
+      s.commit("task.model.set", { taskId: s.taskId, fast: !on });
+      expect(await s.run(setFastMode, { on })).toBe(
+        `Fast mode is already ${on ? "on" : "off"} for you, but this task has its own choice, ` +
+          `fast mode ${on ? "off" : "on"}, which it keeps. Nothing was changed. ` +
+          "The person can change it in this chat's message box.",
+      );
+    }
+  });
+
   it("#3873: set_fast_mode turns it off on a model with no fast mode too, so a task whose own model has one, and takes the setting from the bot, stops running fast", async () => {
     const s = own({ model: "sonnet", fast: true });
     s.commit("task.model.set", { taskId: s.taskId, model: "opus" });
