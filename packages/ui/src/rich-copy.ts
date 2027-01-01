@@ -16,6 +16,7 @@ import {
   MAX_PREVIEW_CHARS,
 } from "@clawtrate/core";
 import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
+import { breakTags } from "@clawtrate/engine/reply-tags";
 import type { Nodes, Parent, PhrasingContent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -208,12 +209,13 @@ const broken = (nodes: PhrasingContent[]): PhrasingContent[] =>
  * preview draws (`MAX_MARKDOWN_NESTING`, counted before anything is parsed: parsing such a text
  * can take seconds, then fail), or when building it fails. `readTags`: how the chat shows the tags
  * in it (`readReplyTags` for a bot's reply,
- * `typedMarkup` for a person's own words); without it they are left out.
+ * `typedMarkup` for a person's own words); without it they are left out, but for a
+ * line break.
  * `lines`: a message’s lines as the chat draws them (`drawLines`). `typed`: a person’s own.
  */
 export function htmlOfMarkdown(
   markdown: string,
-  readTags?: (tree: Root, source: string) => void,
+  readTags: (tree: Root, source: string) => void = breakTags,
   typed = false,
   lines = typed,
 ): string | null {
@@ -225,7 +227,7 @@ export function htmlOfMarkdown(
       mdastExtensions: [gfmFromMarkdown()],
     });
     endBareAddresses(tree);
-    readTags?.(tree, markdown);
+    readTags(tree, markdown);
     addresses = definitionsOf(tree);
     try {
       return tree.children

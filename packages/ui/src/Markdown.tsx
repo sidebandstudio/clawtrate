@@ -19,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import { UNSPACED_MARKS } from "@clawtrate/engine/gfm";
 import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
+import { breakTags } from "@clawtrate/engine/reply-tags";
 import { questionTree } from "@clawtrate/engine/question-words";
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
@@ -536,7 +537,9 @@ function unspacedMarks(this: { data(): object }) {
 
 const bareAddresses = () => endBareAddresses;
 
-const PLAIN_REMARK_PLUGINS = [remarkGfm, unspacedMarks, bareAddresses];
+const fileBreaks = () => breakTags;
+
+const PLAIN_REMARK_PLUGINS = [remarkGfm, unspacedMarks, bareAddresses, fileBreaks];
 const TYPED_REMARK_PLUGINS: Options["remarkPlugins"] = [
   remarkGfm,
   unspacedMarks,
@@ -616,7 +619,7 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={
           parsed
-            ? [[parsedAlready, parsed]]
+            ? [[parsedAlready, parsed], fileBreaks]
             : reply
               ? (cache?.plugins ?? REPLY_REMARK_PLUGINS)
               : typed
