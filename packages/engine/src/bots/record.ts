@@ -2136,6 +2136,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         events.push(...written("messages-from"));
       if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
         events.push(...written("reads-about-you"));
+      if ("fast" in change && change.fast !== row.fast) events.push(...written("fast-mode"));
       events.push(...recordOnly);
       const effort = "effort" in change ? (change.effort as string | null) : row.effort;
       const to = { agent, subscription: on.subscription, model, effort };

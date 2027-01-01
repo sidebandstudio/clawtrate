@@ -52,6 +52,7 @@ import {
 } from "../src/tools/change-setting.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
+import { setFastMode } from "../src/tools/run-settings.ts";
 import { notGivenTo } from "../src/tools/server.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -895,6 +896,114 @@ it("#5467: no setting a bot can change, in the engine or in the app, chooses Ope
   // The person's own choice, for contrast, is kept.
   s.ok("settings.set", { freeModels: true });
   expect(s.record.view((state) => state.settings().freeModels)).toBe(true);
+});
+
+describe("#9107: a bot turns on its fast mode", () => {
+  const SAID =
+    "Ada turned on fast mode. Quicker and costs more: it uses your limit faster, or you pay extra.";
+  const ada = (s: ReturnType<typeof setting>) => s.record.view((state) => state.bot("ada"))!;
+  /** Ada on a model that runs fast. */
+  const fast = (permissions: "full" | "ask" = "full") => {
+    const s = setting({ permissions });
+    const model = { id: "quick", name: "Quick", isDefault: true, efforts: [], fast: true };
+    s.write(
+      `INSERT INTO subscription_state (subscription_id, models_json, models_at)
+       VALUES ('codex', '${JSON.stringify([model])}', 1)`,
+    );
+    return s;
+  };
+  const on = (s: ReturnType<typeof setting>) => s.call(setFastMode, { on: true });
+
+  it("#9107: asked to be faster, a bot turns fast mode on at once with what it costs, and Undo turns it off", async () => {
+    // Its switch asks nothing either, so neither does a bot that asks before changes.
+    for (const permissions of ["full", "ask"] as const) {
+      const s = fast(permissions);
+      s.asked();
+      expect(await on(s)).toBe(
+        `${SAID}${TOLD} It holds from your next run; this one keeps what it started with.`,
+      );
+      expect(s.cards).toEqual([]);
+      expect(ada(s).fast).toBe(true);
+      const [line] = s.lines();
+      expect(line).toMatchObject({
+        text: SAID,
+        line: null,
+        change: { setting: "fast-mode:ada", from: false, to: true, undone: false },
+      });
+      expect(settingCommand(line!.change!.setting)).toBe("bot.update");
+      expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+      expect(ada(s).fast).toBe(false);
+      expect(s.lines()[0]!.change).toMatchObject({
+        undone: true,
+        undoneText: "Fast mode is off again.",
+      });
+    }
+  });
+
+  it("#9107: on a model without fast mode, asked to be faster, one call lowers the bot's effort a level, and Undo puts it back", async () => {
+    const deep = () => {
+      const s = setting();
+      const efforts = ["low", "medium", "high"];
+      const model = { id: "deep", name: "Deep", isDefault: true, efforts, defaultEffort: "high" };
+      s.write(
+        `INSERT INTO subscription_state (subscription_id, models_json, models_at)
+         VALUES ('codex', '${JSON.stringify([{ ...model, fast: false }])}', 1)`,
+      );
+      return s;
+    };
+    const efforts = (s: ReturnType<typeof setting>) =>
+      s.record.snapshot(s.taskId()).messages.flatMap(({ line }) => (line ? [line] : []));
+    const nothing = { refused: expect.stringContaining("Nothing was changed.") };
+    // A routine's words never do, whatever the model.
+    const unasked = deep();
+    await unasked.routine();
+    expect(await on(unasked)).toMatchObject(nothing);
+    expect([ada(unasked).effort, efforts(unasked)]).toEqual([null, []]);
+    const s = deep();
+    s.asked();
+    const lowered = (from: string, to: string) =>
+      `Your model has no fast mode, so your effort is lowered from ${from} to ${to} instead, from ` +
+      "your next run. The task shows it with Undo. Tell the person in one short sentence.";
+    expect(await on(s)).toBe(lowered("high", "medium"));
+    expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
+    expect(await on(s)).toBe(lowered("medium", "low"));
+    expect(s.cards).toEqual([]);
+    const [, second] = efforts(s);
+    expect(second).toMatchObject({ setting: "effort", from: "medium", to: "low" });
+    // No level is lower: nothing changes, and it says so.
+    expect(await on(s)).toMatchObject(nothing);
+    const { changeId } = second as { changeId: string };
+    s.ok("bot.run-setting.undo", { botId: "ada", changeId });
+    expect(ada(s).effort).toBe("medium");
+  });
+
+  it("#9107: a routine or another bot's message never turns fast mode on, and no card offers it", async () => {
+    for (const began of ["routine", "messaged"] as const) {
+      const s = fast();
+      await s[began]();
+      expect(await on(s)).toMatchObject({
+        refused:
+          "You can change this only when the person asks you to in the chat. Nothing was changed.",
+      });
+      expect(ada(s).fast).toBe(false);
+      expect([s.cards, s.lines()]).toEqual([[], []]);
+    }
+  });
+
+  it("#9107: the switch in the bot's settings, or the bot turning it off, takes the line's Undo away", async () => {
+    for (const off of ["person", "bot"] as const) {
+      const s = fast();
+      s.asked();
+      await on(s);
+      if (off === "person") s.ok("bot.update", { botId: "ada", fast: false });
+      else await s.call(setFastMode, { on: false });
+      expect(ada(s).fast).toBe(false);
+      expect(s.undo(s.changeOf(0)).receipt).toMatchObject({
+        status: "refused",
+        error: SETTING_CHANGE_CHANGED_SINCE,
+      });
+    }
+  });
 });
 
 describe("#3873: a bot changes its own access", () => {

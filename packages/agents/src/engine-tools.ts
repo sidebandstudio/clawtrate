@@ -192,8 +192,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // back on, and changing when it runs or what it is sent, ask as making one does.
   "pause_routine",
   "remove_routine",
-  // Turns the bot's own fast mode off, with a line in the task the person can undo: it only uses
-  // less of the person's plan. It never turns it on, and changing its effort asks.
+  // Turns the bot's own fast mode on or off, with a line in the task the person can undo. On uses
+  // more of the person's plan, so the engine takes it only from the person's own message.
   "set_fast_mode",
   // Lowers the bot's own daily run limit when the person asks it to, with a line in the task the
   // person can undo. It never raises it or turns it off.
