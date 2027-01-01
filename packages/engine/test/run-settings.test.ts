@@ -128,11 +128,9 @@ function own(
   };
 }
 
-/** What a bot on a model without fast mode is told, and the models here that have it. */
-const NO_FAST =
-  "Your model doesn't offer fast mode. Nothing was changed. Less effort makes you quicker too: " +
-  "set_effort lowers it.";
-const HAS_FAST = " These models have fast mode: opus. set_bot_model moves you to one.";
+/** What a bot is told where its model's list doesn't say it has fast mode, and the models that have it. */
+const NO_FAST = "Clawtrate can't turn on fast mode for the model you run on. Nothing was changed.";
+const HAS_FAST = " It can for opus: set_bot_model moves you to one, if the person wants.";
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
 
 describe("the effort saved in a bot's settings", () => {

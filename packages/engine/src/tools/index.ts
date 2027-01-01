@@ -120,7 +120,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
-  "set_fast_mode turns your own fast mode on or off; set_run_limit lowers your own daily run " +
+  "set_fast_mode makes you quicker, and turns fast mode on or off when they name it; set_run_limit lowers your own daily run " +
   "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
   "weekly limit in tokens; " +
   (elsewhere

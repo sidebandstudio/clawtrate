@@ -123,6 +123,11 @@ export interface SettingEntry {
    * no card in any other run, a routine's too.
    */
   readonly personsOnly?: true;
+  /**
+   * Whether the change is, or may be, billed on top of the person's plan, which always asks on a
+   * card that says so.
+   */
+  billed?(state: StateView, of: string, to: unknown): boolean;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */
   left?(state: StateView, value: unknown): unknown;
   /**

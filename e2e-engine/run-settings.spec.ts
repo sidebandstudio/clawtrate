@@ -101,9 +101,14 @@ for (const width of [1440, 390]) {
       await expect(said("Fast mode is already on. Nothing was changed.")).toBeVisible();
       await expect(lines).toHaveCount(2);
 
-      // #9107: off, and asked to be faster: at once, with what it costs, and Undo turns it off.
+      // #9107: off, and asked for by name: a card says what it costs, as it isn't the plan that pays.
+      // Allow turns it on, and Undo turns it off.
       await engine.owner.command("bot.update", { botId, fast: false });
       await send('#call set_fast_mode {"on":true}');
+      const card = page.getByText("Turn on fast mode for Pip?");
+      await expect(card).toBeVisible();
+      expect(engine.owner.bot(botId)?.fast).toBe(false);
+      await page.getByRole("button", { name: "Allow", exact: true }).click();
       const on =
         "Pip turned on fast mode. Quicker and costs more: it uses your limit faster, or you pay extra.";
       await expect(lines.nth(2).getByRole("status")).toHaveText(on);
