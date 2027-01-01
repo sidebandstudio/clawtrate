@@ -557,7 +557,8 @@ function Form({
   const unread = filesUnread(draft) || (!making && original !== null && filesUnread(original));
   const fileChat = canFile && !noFiles && !unread ? (chat?.key ?? null) : null;
   // The one chat its runs go to can have a model of its own.
-  const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
+  const taskKey = team?.taskId ?? kept?.sharedSessionKey;
+  const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === taskKey);
   // A restored draft or an unchanged instruction on an existing routine adds no file by name.
   const mayName = !left?.restored && (mode.mode === "new" || draft.text !== original?.text);
   const fileText = mayName && fileChat !== null ? draft.text : "";
@@ -1668,7 +1669,7 @@ function Form({
                 key={bot.id}
                 state={state}
                 bot={bot}
-                taskKey={draft.target === "isolated" ? undefined : kept?.sharedSessionKey}
+                taskKey={draft.target === "isolated" ? undefined : taskKey}
               />
             )}
             <Field id="e-text" label="Instructions" error={errors.text}>
@@ -1805,7 +1806,7 @@ function Form({
               bot={bot}
               hasOtherBot={bots.some((other) => other.id !== bot.id)}
               newTask={draft.target === "isolated"}
-              taskKey={team ? team.taskId : kept?.sharedSessionKey}
+              taskKey={taskKey}
               saving={team !== undefined}
               routine={kept}
               disabled={busy}
