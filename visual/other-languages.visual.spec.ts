@@ -103,6 +103,17 @@ test("#9009: an Arabic reply is laid out from the right, and an English line in 
   expect((await gaps(title, "!")).left).toBeLessThan((await gaps(title, "خطة")).left);
 });
 
+test("#9009: a sentence and its translation are each at their own side", async ({ page }) => {
+  await chat(page, "مرحبا بك!\nIn English!\n\n> هذا اقتباس.\n>\n> In a quote!", "Trip");
+  const reply = page.locator(".md").filter({ hasText: "In English!" });
+  const lines = reply.locator("p").first();
+  expect((await gaps(lines, "مرحبا")).right).toBeLessThan(2);
+  expect((await gaps(lines, "In")).left).toBeLessThan(2);
+  expect((await gaps(lines, "!")).left).toBeLessThan((await gaps(lines, "مرحبا")).left);
+  const quoted = reply.locator("blockquote p").last();
+  expect((await gaps(quoted, "In")).left).toBeLessThan(2);
+});
+
 test("#9009: the message being typed takes each line's direction from its words", async ({
   page,
 }) => {

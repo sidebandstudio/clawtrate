@@ -39,7 +39,7 @@ const readable = (cell: string) => amountOf(cell) !== null;
 /** "1.234,56" and "1 234,56" as "1,234.56". */
 const pointed = (cell: string) =>
   cell
-    .replace(/(?<=\d)[ \u00a0\u202f](?=\d{3})/gu, "")
+    .replace(/(?<=\d)[ \u00a0\u202f](?=\d{3}(?!\d))/gu, "")
     .replace(/[.,]/g, (mark) => (mark === "," ? "." : ","));
 
 /**

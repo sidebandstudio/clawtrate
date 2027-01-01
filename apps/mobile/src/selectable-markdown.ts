@@ -2,7 +2,7 @@
 // character-for-character with the engine's `replyWords` offsets so any in-place selection maps
 // back to the exact passage (even when a phrase appears more than once).
 
-import { MAX_QUOTE_CHARS } from "@clawtrate/core";
+import { MAX_QUOTE_CHARS, readsRightToLeft } from "@clawtrate/core";
 import {
   besideShown,
   blockReadsRightToLeft,
@@ -432,6 +432,7 @@ export function buildSelectableDoc(
     spacing: number,
   ) => {
     const outer = uncounted;
+    const around = direction;
     uncounted ||= block.uncounted === true;
     switch (block.t) {
       case "p":
@@ -473,6 +474,20 @@ export function buildSelectableDoc(
           .splice(lastParagraphIndex)
           .flatMap((run) => run.text.split(/(?<=\n)/).map((text) => ({ ...run, text })));
         const lastBreak = lines.findLastIndex((run) => run.text.endsWith("\n"));
+        // Each line of a sentence and its translation is read its own way; an item's, its list's.
+        let lineStart = 0;
+        if (!prefix && lastBreak >= 0)
+          lines.forEach((run, at) => {
+            if (!run.text.endsWith("\n") && at < lines.length - 1) return;
+            const line = lines.slice(lineStart, at + 1);
+            lineStart = at + 1;
+            const said = line.map((part) => (part.style === "mono" ? "" : part.text)).join("");
+            if (!/\p{L}/u.test(said)) return;
+            for (const part of line) {
+              delete part.rightToLeft;
+              if (readsRightToLeft(said)) part.rightToLeft = true;
+            }
+          });
         let firstLineHeadIndent = indent;
         lines.forEach((run, at) => {
           const paragraphSpacing = at <= lastBreak ? 0 : spacing;
@@ -499,6 +514,7 @@ export function buildSelectableDoc(
         break;
       case "quote":
         block.children.forEach((child, index) => {
+          direction = blockReadsRightToLeft(child) ? { rightToLeft: true } : {};
           emitBlock(
             child,
             indent + S["space-3"] + 2,
@@ -512,6 +528,7 @@ export function buildSelectableDoc(
         break;
     }
     uncounted = outer;
+    direction = around;
   };
 
   for (const block of blocks) {

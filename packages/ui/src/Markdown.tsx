@@ -60,6 +60,7 @@ type Node = {
     dataFootnoteBackref?: unknown;
     dataReplyTag?: unknown;
     dir?: string;
+    dataEachLine?: string;
   };
   data?: { meta?: string };
   children?: Node[];
@@ -188,19 +189,38 @@ export class DiagramBoundary extends Component<
 }
 
 /**
- * Each block of the text is read the way its own words are. Code has no say, since an Arabic
- * sentence may begin with a command, nor has a chat's chip, which shows its own title. A block of code keeps its own direction.
+ * Each block of the text, and each in a quote, is read the way its own words are. So is each line of
+ * a paragraph whose lines differ, such as a sentence and its translation. Code has no say, since an
+ * Arabic sentence may begin with a command, nor has a chat's chip, which shows its own title. A
+ * block of code keeps its own direction.
  */
 export function readEitherWay() {
-  const words = (node: Node): string =>
-    node.tagName === "code" || String(node.properties?.href).startsWith(THREAD_LINK_PREFIX)
-      ? ""
-      : (node.value ?? (node.children ?? []).map(words).join(" "));
-  return (tree: Node) => {
-    for (const node of tree.children ?? [])
-      if (node.type === "element" && node.tagName !== "pre" && readsRightToLeft(words(node)))
-        node.properties = { ...node.properties, dir: "rtl" };
+  const words = (node: Node, lines: boolean): string => {
+    if (node.tagName === "br") return "\n";
+    if (node.tagName === "code" || String(node.properties?.href).startsWith(THREAD_LINK_PREFIX))
+      return "";
+    return (
+      (lines ? node.value : node.value?.replace(/\s/g, " ")) ??
+      (node.children ?? []).map((kid) => words(kid, lines)).join("")
+    );
   };
+  const visit = ({ children }: Node, around: "ltr" | "rtl") => {
+    for (const node of children ?? []) {
+      if (node.type !== "element" || node.tagName === "pre") continue;
+      const classes = node.properties?.className;
+      const text = words(node, Array.isArray(classes) && classes.includes(LINES));
+      const turned = readsRightToLeft(text);
+      const dir = turned ? "rtl" : "ltr";
+      if (dir !== around) node.properties = { ...node.properties, dir };
+      if (node.tagName === "blockquote") visit(node, dir);
+      else if (
+        node.tagName === "p" &&
+        text.split("\n").some((line) => /\p{L}/u.test(line) && readsRightToLeft(line) !== turned)
+      )
+        node.properties = { ...node.properties, dataEachLine: "" };
+    }
+  };
+  return (tree: Node) => visit(tree, "ltr");
 }
 
 const textOf = (node: Node): string =>

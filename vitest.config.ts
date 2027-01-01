@@ -8,6 +8,11 @@ const extraExclude = (process.env.CLAWTRATE_TEST_EXCLUDE ?? "")
 // Only the CI unit job supplies these globs. An empty selection runs the full suite.
 const unitFiles = process.env.GITHUB_ACTIONS === "true" && process.env.CLAWTRATE_UNIT_FILES;
 
+// Times follow the computer's region, and the tests expect them as the US writes them. Each test
+// process takes its region from here. Windows has no such setting.
+if (!new Intl.DateTimeFormat().resolvedOptions().locale.startsWith("en-US"))
+  process.env.LC_ALL = "en_US.UTF-8";
+
 export default defineConfig({
   // React checks this before reporting updates that escaped act() in a renderer test.
   define: { IS_REACT_ACT_ENVIRONMENT: true },

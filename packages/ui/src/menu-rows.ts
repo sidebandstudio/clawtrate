@@ -103,9 +103,9 @@ export const TASK_COMMAND_REFUSED =
 
 /**
  * What an "@" may follow: a space, or a character of a script that writes its words without one
- * (Thai, Chinese and Japanese, with their punctuation).
+ * (Thai, Chinese and Japanese, with their punctuation but not their wide Latin letters).
  */
-const BEFORE_AT = String.raw`(^|[\s\u0e00-\u0e7f\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff65])`;
+const BEFORE_AT = String.raw`(^|[\s\u0e00-\u0e7f\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff0f\uff1a-\uff1f\uff3b-\uff40\uff5b-\uff9f])`;
 const AT_WORD = new RegExp(String.raw`${BEFORE_AT}[@＠]([^\s/@＠]*)$`);
 const AT_PHRASE = new RegExp(String.raw`${BEFORE_AT}[@＠]([^\r\n/@＠]*[^\S\r\n][^\r\n/@＠]*)$`);
 

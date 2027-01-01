@@ -206,6 +206,7 @@ describe("#9013: numbers with a decimal comma", () => {
       ["1.2.3", "1,5"],
       ["1,5", "2.25"],
       ["1,5 €", "2,5 $"],
+      ["1,5", "1 2345"],
     ])
       expect(isNumberColumn(column(cells), 0), cells.join()).toBe(false);
   });

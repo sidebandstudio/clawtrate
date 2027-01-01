@@ -101,7 +101,7 @@ it("#9010: a finished reply gives the system's text view each paragraph's direct
       SelectableTextHost.Provider,
       { value: { SelectableText } },
       createElement(Markdown, {
-        text: "مرحبًا **Ada**.\n\nIn English.\n\n- واحد",
+        text: "مرحبًا **Ada**.\n\nIn English.\n\n- واحد\n- two\n\nشكرًا\nThanks",
         selectable: true,
       }),
     ),
@@ -115,5 +115,11 @@ it("#9010: a finished reply gives the system's text view each paragraph's direct
     ["\n", false],
     ["• ", true],
     ["واحد", true],
+    ["\n", true],
+    ["• ", true],
+    ["two", true],
+    ["\n", true],
+    ["شكرًا\n", true],
+    ["Thanks", false],
   ]);
 });

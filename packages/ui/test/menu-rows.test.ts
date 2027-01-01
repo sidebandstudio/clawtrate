@@ -50,7 +50,9 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     });
     // A Japanese or Chinese keyboard types it full-width.
     expect(menuAt("これを＠ot", false)).toEqual({ trigger: "@", query: "ot", start: 3 });
-    expect(menuAt("été@ot", false)).toBeNull();
+    expect(menuAt("ﾃｽﾄ@ot", false)).toEqual({ trigger: "@", query: "ot", start: 3 });
+    for (const text of ["été@ot", "ｍａｉｌ@ot", "１２@ot", "＠＠"])
+      expect(menuAt(text, false), text).toBeNull();
     expect(menuAt("これ/wea", false)).toBeNull();
   });
 

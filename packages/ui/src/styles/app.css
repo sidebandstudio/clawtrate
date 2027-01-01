@@ -1633,6 +1633,10 @@ button.thread-link:hover {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
 }
 
+.md [data-each-line] {
+  unicode-bidi: plaintext;
+}
+
 .md blockquote {
   padding-inline-start: 12px;
   border-inline-start: 2px solid var(--border-strong);

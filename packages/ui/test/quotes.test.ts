@@ -549,8 +549,8 @@ describe("Ask about this", () => {
     );
     expect(html).toBe(
       '<div class="sent-quotes"><blockquote class="sent-quote" data-testid="sent-quote">' +
-        '<p class="sent-quote-from">disk-report.md · lines 3–4 · cut to its first 1,000 characters</p>' +
-        '<p class="sent-quote-text" dir="auto" data-code="true">&lt;b&gt;Photos&lt;/b&gt;: 212 GB\nBackups: 96 GB</p>' +
+        '<p class="sent-quote-from"><bdi>disk-report.md · lines 3–4 · cut to its first 1,000 characters</bdi></p>' +
+        '<p class="sent-quote-text" data-code="true">&lt;b&gt;Photos&lt;/b&gt;: 212 GB\nBackups: 96 GB</p>' +
         '</blockquote></div><div class="bubble">Why so large?</div>',
     );
     // A message of passages alone has no bubble; one with none is its words as ever.
@@ -584,7 +584,7 @@ describe("Ask about this", () => {
     expect(html.match(/<div class="sent-quotes">/g)).toHaveLength(1);
     expect(html.indexOf('<div class="sent-quotes">')).toBe(0);
     const texts = [
-      ...html.matchAll(/<p class="sent-quote-text" dir="auto"( data-code="true")?>([^<]*)<\/p>/g),
+      ...html.matchAll(/<p class="sent-quote-text"( data-code="true")?>([^<]*)<\/p>/g),
     ];
     expect(texts.map(([, code, text]) => [code !== undefined, text])).toEqual([
       [false, "The volume is 82% full."],

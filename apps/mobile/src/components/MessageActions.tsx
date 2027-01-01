@@ -1466,10 +1466,11 @@ function QuotedBody({
   return (
     <View
       style={{
-        borderLeftWidth: 2,
-        borderLeftColor: c[color],
-        paddingLeft: S["space-3"],
+        borderStartWidth: 2,
+        borderStartColor: c[color],
+        paddingStart: S["space-3"],
         opacity: 0.85,
+        ...(readsRightToLeft(text) && { direction: "rtl" }),
       }}
     >
       <SentTextBody text={text} color={color} selectable={selectable} />
