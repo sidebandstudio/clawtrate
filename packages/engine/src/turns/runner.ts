@@ -162,6 +162,7 @@ import {
 import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import {
+  answeredStart,
   NOT_AS_IT_RAN,
   NOT_SAVED_LINE,
   personCanSendAgain,
@@ -4731,7 +4732,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         task.startedBy?.botId === task.botId
           ? record.view((state) => state.handoffTo(turn.id))
           : undefined;
-      if (started?.tool === "start_task" && started.replyBack) turn.replyBack = true;
+      const delegated =
+        started ?? record.view((state) => answeredStart(state, state.turn(turn.id)!));
+      if (delegated?.tool === "start_task" && delegated.replyBack) turn.replyBack = true;
       const assignment =
         started?.tool === "start_task"
           ? "You own the work in this brief. Do it here once. Do not pass the same job on again. " +
