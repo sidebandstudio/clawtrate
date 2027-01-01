@@ -33,6 +33,7 @@ import {
   createAgentWork,
   SIGN_INS,
   spawnAwayProgram,
+  spawnSetUpProgram,
   type AwayChild,
 } from "../src/agents/setup.ts";
 import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
@@ -40,7 +41,9 @@ import {
   AWAY_SIGN_IN_LIMIT_MS,
   ENGINE_PROTOCOL,
   LOOK_AGAIN_MS,
+  SIGN_IN_LINK_WAIT_MS,
   SIGN_IN_LOOK_MS,
+  SIGN_IN_SLOW_MS,
   SIGN_IN_ADDRESS_WAIT_MS,
   subscriptionDeciders,
   type ShellAgent,
@@ -68,6 +71,11 @@ const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-addre
 const PASTED = "made-up-pasted-code-91d2#state-4b";
 const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
 const SHORT_CODE = "MADE-UP-USER-CODE-0A9";
+
+/** The link a sign-in on this computer prints, as each program words its own. */
+const LINK = "https://claude.com/cai/oauth/authorize?code=true&state=made-up-link-2c7e";
+const CODEX_LINK =
+  "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=made-up-link-b83a";
 
 const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." };
 const NOT_A_CODE = { refused: "That is not a code the sign-in can take." };
@@ -141,6 +149,23 @@ function claudeScript(
   const read = (name: string) =>
     existsSync(at(name)) ? readFileSync(at(name), "utf8") : undefined;
   return { read };
+}
+
+/**
+ * `codex login`, as a shell script: it prints `lines` on its standard error, then waits to be ended,
+ * or with `quit` ends at once.
+ */
+function codexScript(folder: string, lines: readonly string[], options: { quit?: boolean } = {}) {
+  const print = join(folder, "print-codex");
+  writeFileSync(print, lines.map((line) => `${line}\n`).join(""));
+  const script = [
+    "#!/bin/sh",
+    `while IFS= read -r line <&3; do printf '%s\\n' "$line" >&2; done 3< '${print}'`,
+    options.quit === true ? "exit 1" : "exec /bin/sleep 60",
+    "",
+  ].join("\n");
+  writeFileSync(join(folder, "codex"), script);
+  chmodSync(join(folder, "codex"), 0o755);
 }
 
 /** A file named `codex`, which nothing runs: the adapter's stand-in transport is started instead. */
@@ -237,7 +262,9 @@ async function ask(peer: Peer, kind: string, payload: Frame = {}) {
 }
 
 /** An engine's server with its agents' work, the owner following its shell, and devices to pair. */
-async function awayEngine(options: { codex?: boolean; windows?: WindowsPrograms } = {}) {
+async function awayEngine(
+  options: { codex?: boolean; windows?: WindowsPrograms; here?: boolean } = {},
+) {
   const folder = realpathSync(tempDir("away-path-"));
   const cwd = realpathSync(tempDir("away-home-"));
   const path = recordPath();
@@ -261,9 +288,10 @@ async function awayEngine(options: { codex?: boolean; windows?: WindowsPrograms 
     cwd,
     clock,
     setUp: {
-      // Today's sign-in is never started here.
-      start: () => {
-        throw new Error("not this way");
+      // A sign-in on this computer is started only by a test of one (`here`).
+      start: (launch, output) => {
+        if (options.here !== true) throw new Error("not this way");
+        return spawnSetUpProgram(launch, output);
       },
       startAway: (launch, pick) => {
         const child = spawnAwayProgram(launch, (line) => {
@@ -683,6 +711,18 @@ describe("Claude Code's sign-in from another computer", () => {
     expect(engine.entry("claude").state).toBe("ready");
   });
 
+  it("#8994: a sign-in by code never says that it has waited, whose page opens where the person is", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS]);
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started", way: "paste" },
+    });
+    engine.clock.advance(SIGN_IN_SLOW_MS);
+    expect(engine.entry("claude")).toMatchObject({ signingIn: true });
+    expect(engine.entry("claude")).not.toHaveProperty("signInSlow");
+  });
+
   it("carries each subscription's own sign-in and plan once read; a named one never takes its default's", async () => {
     const engine = await awayEngine();
     claudeScript(engine.folder, []);
@@ -1017,6 +1057,196 @@ describe("who may sign an agent in from another computer", () => {
   });
 });
 
+/** Starts `agent`'s sign-in on this computer from the owner's app, and gives its answer. */
+const startHere = async (engine: Awaited<ReturnType<typeof awayEngine>>, agent: string) =>
+  ((await ask(engine.me, "agent.sign-in", { agent })) as { value: Frame }).value;
+
+describe("a sign-in on this computer, with the link its program prints", () => {
+  it("#8994: answers with Claude Code's link, whose page can show a code; that code, sent once by the owner's app, signs in", async () => {
+    const engine = await awayEngine({ here: true });
+    const { read } = claudeScript(engine.folder, ["Opening browser to sign in…", LINK, "Paste >"]);
+    const phone = await engine.device();
+    const start = await startHere(engine, "claude");
+    expect(start).toEqual({
+      ...{ result: "started", id: expect.any(String), link: LINK, takesCode: true },
+    });
+    // Its page opens as before: nothing stands in for the browser.
+    expect(read("args")).toBe("auth login");
+    expect(read("browser")).toBe("");
+    const code = { agent: "claude", code: PASTED, attempt: start.id };
+    expect(await ask(phone.peer, "agent.sign-in.code", code)).toEqual(NO_CODE_WAITED);
+    expect(await ask(engine.me, "agent.sign-in.code", { ...code, code: "two words" })).toEqual(
+      NOT_A_CODE,
+    );
+    engine.claude.state.signed = true;
+    expect(await ask(engine.me, "agent.sign-in.code", code)).toEqual({ value: { result: "sent" } });
+    expect(await ask(engine.me, "agent.sign-in.code", code)).toEqual(NO_CODE_WAITED);
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
+    expect(read("got")).toBe(PASTED);
+  });
+
+  it("#8994: a late code for a sign-in that is over never reaches the one another window started since, which still takes its own", async () => {
+    const engine = await awayEngine({ here: true });
+    const { read } = claudeScript(engine.folder, [LINK]);
+    const other = await owner(engine.server.port);
+    const first = await startHere(engine, "claude");
+    expect(await ask(other, "agent.sign-in.stop", { agent: "claude" })).toEqual({
+      value: { result: "stopped" },
+    });
+    await until(() => expect(engine.entry("claude").signingIn).toBe(false));
+    const next = LINK.replace("claude.com", "claude.ai");
+    claudeScript(engine.folder, [next]);
+    const { value } = (await ask(other, "agent.sign-in", { agent: "claude" })) as { value: Frame };
+    expect(value).toMatchObject({ result: "started", link: next });
+    const send = (from: typeof other, code: string, attempt?: unknown) =>
+      ask(from, "agent.sign-in.code", { agent: "claude", code, ...(attempt ? { attempt } : {}) });
+    // The first window's page, whose sign-in the other one stopped; and one that names none.
+    for (const late of [first.id, randomUUID(), "x", undefined])
+      expect(await send(engine.me, "made-up-late", late)).toEqual(NO_CODE_WAITED);
+    engine.claude.state.signed = true;
+    expect(await send(other, PASTED, value.id)).toEqual({ value: { result: "sent" } });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
+    expect(read("got")).toBe(PASTED);
+  });
+
+  it("#8994: a late code for a sign-in here never reaches one from another computer that its owner started since", async () => {
+    const engine = await awayEngine({ here: true });
+    const { read } = claudeScript(engine.folder, [LINK]);
+    const id = (await startHere(engine, "claude")).id as string;
+    await ask(engine.me, "agent.sign-in.stop", { agent: "claude" });
+    await until(() => expect(engine.entry("claude").signingIn).toBe(false));
+    expect(await ask(engine.me, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    const send = (code: string, attempt?: string) =>
+      ask(engine.me, "agent.sign-in.code", { agent: "claude", code, ...(attempt && { attempt }) });
+    expect(await send("made-up-late", id)).toEqual(NO_CODE_WAITED);
+    engine.claude.state.signed = true;
+    expect(await send(PASTED)).toEqual({ value: { result: "sent" } });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
+    expect(read("got")).toBe(PASTED);
+  });
+
+  it("#8994: a code that doesn't sign in ends it as code-refused", async () => {
+    const engine = await awayEngine({ here: true });
+    claudeScript(engine.folder, [LINK], { status: 1 });
+    const { id } = await startHere(engine, "claude");
+    await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt: id });
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("code-refused"));
+  });
+
+  it("#8994: answers with Codex's link, which signs in by itself: no code is taken", async () => {
+    const engine = await awayEngine({ here: true });
+    codexScript(engine.folder, ["Starting local login server.", "", CODEX_LINK, "", "Or --x"]);
+    const start = await startHere(engine, "codex");
+    expect(start).toEqual({
+      ...{ result: "started", id: expect.any(String), link: CODEX_LINK },
+    });
+    const code = { agent: "codex", code: PASTED, attempt: start.id };
+    expect(await ask(engine.me, "agent.sign-in.code", code)).toEqual(NO_CODE_WAITED);
+  });
+
+  it("#8994: a named subscription's own gives its link too, and its row alone says that it waits, to the owner's app only", async () => {
+    const engine = await awayEngine({ here: true });
+    claudeScript(engine.folder, [LINK]);
+    const phone = await engine.device();
+    const seen = [engine.me, phone.peer].map((peer) => {
+      const from = peer.texts.length;
+      const last = () =>
+        peer.texts
+          .slice(from)
+          .map((text) => JSON.parse(text) as Frame)
+          .findLast((frame) => frame.t === "shell");
+      return { peer, last };
+    });
+    phone.peer.send({ t: "follow", stream: "shell" });
+    const home = realpathSync(tempDir("named-home-"));
+    const { receipt } = engine.record.commit({
+      ...{ id: "add-work", kind: "subscription.add", at: 1 },
+      payload: { agent: "claude", name: "Work", home },
+    });
+    const id = receipt.made[0] as string;
+    const start = await ask(engine.me, "agent.sign-in", { subscription: id });
+    expect(start).toMatchObject({ value: { result: "started", link: LINK, takesCode: true } });
+    const row = (at: number) =>
+      (seen[at]!.last()?.subscriptions as ShellSubscription[] | undefined)?.find(
+        (each) => each.id === id,
+      );
+    await until(() => expect(row(1)).toMatchObject({ signingIn: true }));
+    expect(row(0)).not.toHaveProperty("signInSlow");
+    engine.clock.advance(SIGN_IN_SLOW_MS);
+    await until(() => expect(row(0)).toMatchObject({ signingIn: true, signInSlow: true }));
+    expect(engine.entry("claude")).not.toHaveProperty("signInSlow");
+    await settle();
+    expect(row(1)).toMatchObject({ signingIn: true });
+    expect(row(1)).not.toHaveProperty("signInSlow");
+  });
+
+  it("#8994: starts all the same without a link: none within its time, another site's, or a program that ended", async () => {
+    const engine = await awayEngine({ here: true });
+    codexScript(engine.folder, ["https://example.com/oauth/authorize", `See ${CODEX_LINK}`]);
+    const start = startHere(engine, "codex");
+    let answered = false;
+    void start.then(() => (answered = true));
+    // The page shows the wait meanwhile.
+    await until(() => expect(engine.entry("codex").signingIn).toBe(true));
+    engine.clock.advance(SIGN_IN_LINK_WAIT_MS - 1);
+    await settle();
+    expect(answered).toBe(false);
+    engine.clock.advance(1);
+    const bare = { result: "started", id: expect.any(String) };
+    expect(await start).toEqual(bare);
+    expect(engine.entry("codex").signingIn).toBe(true);
+    await ask(engine.me, "agent.sign-in.stop", { agent: "codex" });
+    codexScript(engine.folder, [], { quit: true });
+    expect(await startHere(engine, "codex")).toEqual(bare);
+  });
+
+  it("#8994: a Cancel while its link is waited for answers that start at once, with none", async () => {
+    const engine = await awayEngine({ here: true });
+    codexScript(engine.folder, []);
+    const start = startHere(engine, "codex");
+    await until(() => expect(engine.entry("codex").signingIn).toBe(true));
+    const other = await owner(engine.server.port);
+    expect(await ask(other, "agent.sign-in.stop", { agent: "codex" })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(await start).toEqual({ result: "started", id: expect.any(String) });
+  });
+
+  it("#8994: the owner's stop ends a sign-in by code by the mark its start gave, and that one only", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const start = await ask(engine.me, "agent.sign-in.away", { agent: "codex" });
+    const { id } = start.value as { id: string };
+    const stop = (attempt: string) => ask(engine.me, "agent.sign-in.stop", { attempt });
+    expect(await stop(randomUUID())).toEqual({ value: { result: "none" } });
+    expect(engine.entry("codex")).toMatchObject({ signingIn: true, signingInId: id });
+    expect(await stop(id)).toEqual({ value: { result: "stopped" } });
+    await until(() =>
+      expect(engine.entry("codex")).toMatchObject({
+        ...{ signingIn: false, lastSignIn: "not-finished", lastSignInId: id },
+      }),
+    );
+  });
+
+  it("#8994: once its program has ended the row no longer says that it waits, before the look after it is in", async () => {
+    const engine = await awayEngine({ here: true });
+    claudeScript(engine.folder, [LINK], { status: 1 });
+    const { id } = await startHere(engine, "claude");
+    engine.clock.advance(SIGN_IN_SLOW_MS);
+    expect(engine.entry("claude").signInSlow).toBe(true);
+    await settle();
+    const held = Promise.withResolvers<void>();
+    engine.claude.state.hold = held.promise;
+    await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt: id });
+    await until(() => expect(engine.entry("claude")).not.toHaveProperty("signInSlow"));
+    expect(engine.entry("claude").signingIn).toBe(true);
+    held.resolve();
+    await until(() => expect(engine.entry("claude").signingIn).toBe(false));
+  });
+});
+
 describe("the address and the codes", () => {
   /** Each away sign-in, from its start to its end, by a paired device. */
   const runs: Record<
@@ -1059,7 +1289,35 @@ describe("the address and the codes", () => {
     },
   };
 
-  it.each(Object.keys(runs))("are in the one answer and nowhere else: %s", async (name) => {
+  /** Each sign-in on this computer the same, by the owner's app, while a paired device looks on. */
+  const here: typeof runs = {
+    "#8994: Claude Code on this computer, signed in": async (engine, phone) => {
+      claudeScript(engine.folder, ["Opening…", LINK, "Paste code here if prompted >"]);
+      const { id: attempt } = await startHere(engine, "claude");
+      await ask(phone, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
+      engine.claude.state.signed = true;
+      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
+      await until(() => expect(engine.entry("claude").lastSignIn).toBe("finished"));
+    },
+    "#8994: Claude Code on this computer, its code refused": async (engine) => {
+      claudeScript(engine.folder, [LINK], { status: 1 });
+      const { id: attempt } = await startHere(engine, "claude");
+      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
+      await ask(engine.me, "agent.sign-in.code", { agent: "claude", code: PASTED, attempt });
+      await until(() => expect(engine.entry("claude").lastSignIn).toBe("code-refused"));
+    },
+    "#8994: Codex on this computer, waited for and cancelled": async (engine) => {
+      codexScript(engine.folder, [CODEX_LINK]);
+      const { id: attempt } = await startHere(engine, "codex");
+      await ask(engine.me, "agent.sign-in.code", { agent: "codex", code: PASTED, attempt });
+      engine.clock.advance(SIGN_IN_SLOW_MS);
+      await ask(engine.me, "agent.sign-in.stop", { agent: "codex" });
+      await until(() => expect(engine.entry("codex").lastSignIn).toBe("not-finished"));
+    },
+  };
+
+  const all = { ...runs, ...here };
+  it.each(Object.keys(all))("are in the one answer and nowhere else: %s", async (name) => {
     const printed: string[] = [];
     onTestFinished(() => void vi.restoreAllMocks());
     for (const method of ["log", "info", "warn", "error", "debug"] as const)
@@ -1069,28 +1327,42 @@ describe("the address and the codes", () => {
         printed.push(String(chunk));
         return true;
       });
-    const engine = await awayEngine();
+    const own = name in here;
+    const engine = await awayEngine({ here: own });
     const phone = await engine.device();
-    await runs[name]!(engine, phone.peer);
+    phone.peer.send({ t: "follow", stream: "shell" });
+    // The owner's app in a second window.
+    const second = await owner(engine.server.port);
+    second.send({ t: "follow", stream: "shell" });
+    await all[name]!(engine, phone.peer);
     await settle();
-    const secrets = [ADDRESS, DEVICE_PAGE, SHORT_CODE, PASTED];
-    const handed = name.startsWith("Codex") ? [DEVICE_PAGE, SHORT_CODE] : [ADDRESS];
-    // The device that asked got the address (and the short code) in one frame, the answer.
+    const secrets = [ADDRESS, DEVICE_PAGE, SHORT_CODE, PASTED, LINK, CODEX_LINK];
+    const codex = name.includes("Codex");
+    const handed = own
+      ? [codex ? CODEX_LINK : LINK]
+      : codex
+        ? [DEVICE_PAGE, SHORT_CODE]
+        : [ADDRESS];
+    const asker = own ? engine.me : phone.peer;
+    // The app that asked got the address (and the short code) in one frame, the answer.
     for (const secret of handed)
-      expect(phone.peer.texts.filter((text) => text.includes(secret))).toHaveLength(1);
-    const answer = JSON.parse(phone.peer.texts.find((text) => text.includes(handed[0]!))!) as Frame;
+      expect(asker.texts.filter((text) => text.includes(secret))).toHaveLength(1);
+    const answer = JSON.parse(asker.texts.find((text) => text.includes(handed[0]!))!) as Frame;
     expect(answer).toMatchObject({ t: "answer", ok: true, value: { result: "started" } });
     const elsewhere = [
-      ...phone.peer.texts.filter((text) => text !== JSON.stringify(answer)),
-      ...engine.me.texts,
+      ...asker.texts.filter((text) => text !== JSON.stringify(answer)),
+      ...(own ? phone.peer : engine.me).texts,
+      ...second.texts,
       JSON.stringify(engine.work.list()),
+      JSON.stringify(engine.work.list(true)),
       JSON.stringify(engine.record.shell()),
       String(engine.server.lastError),
       JSON.stringify(engine.server.lastError ?? null),
       ...printed,
     ].join("\n");
-    // The owner, a second client, followed the shell throughout and saw the sign-in run.
-    expect(engine.me.texts.some((text) => text.includes('"signingIn":true'))).toBe(true);
+    // The others followed the shell throughout and saw the sign-in run.
+    for (const peer of [engine.me, second, ...(own ? [phone.peer] : [])])
+      expect(peer.texts.some((text) => text.includes('"signingIn":true'))).toBe(true);
     const db = new DatabaseSync(engine.path, { readOnly: true });
     onTestFinished(() => db.close());
     const tables = db

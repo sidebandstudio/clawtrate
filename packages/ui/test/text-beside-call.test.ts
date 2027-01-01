@@ -28,7 +28,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ActionScope, ItemFeed, RunFeed } from "../src/actions/feed.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardScope } from "../src/cards/TranscriptCards.tsx";
-import { heldByEngine } from "../src/Conversation.tsx";
+import { heldByEngine } from "../src/live.ts";
 import { RunReply } from "../src/LiveTurn.tsx";
 
 // "Show commands" and "Show thinking" read the device's storage, which a markup render has none
