@@ -183,7 +183,8 @@ export function menuUpdates(host: {
         if (reply.outcome !== "accepted") return changed(reply.outcome);
         at = reply.snapshot;
       } catch {
-        if (!away()) return failed("The updater didn't answer.", "Couldn't download the update.");
+        if (!signal.aborted && !away())
+          return failed("The updater didn't answer.", "Couldn't download the update.");
         return;
       } finally {
         downloading = false;
@@ -226,6 +227,7 @@ export function menuUpdates(host: {
         return choice;
       });
     } catch {
+      if (signal.aborted) return;
       return failed("The updater didn't answer.", "Couldn't restart to update.");
     }
     if (signal.aborted || cancelled) return;
@@ -253,8 +255,9 @@ export function menuUpdates(host: {
       if (id === request && typeof words === "string") answer?.(words);
     },
     async check() {
-      if (showing || active?.aborted) return;
-      if (active) {
+      if (showing) return;
+      // One that a quit ended holds nothing: the person can have cancelled that quit.
+      if (active && !active.aborted) {
         if (downloading) {
           const at = host.service()?.get();
           if (at?.state.kind === "downloading") await show({ message: busy(at)! });
@@ -269,9 +272,9 @@ export function menuUpdates(host: {
         if (!updates) await failed("Clawtrate's updater hasn't started yet.");
         else await run(updates, signal);
       } catch {
-        await failed("The updater didn't answer.");
+        if (!signal.aborted) await failed("The updater didn't answer.");
       } finally {
-        active = undefined;
+        if (active === signal) active = undefined;
       }
     },
   };

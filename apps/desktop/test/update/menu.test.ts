@@ -53,7 +53,7 @@ function setup(state: DesktopUpdateState = { kind: "not-checked" }) {
     }),
   };
   const show = vi.fn(async (options: MessageBoxOptions) => options.defaultId ?? 0);
-  const exit = new AbortController();
+  let exit = new AbortController();
   const inFront = vi.fn(() => true);
   const open = vi.fn();
   const send = vi.fn((_id: number) => false);
@@ -71,6 +71,8 @@ function setup(state: DesktopUpdateState = { kind: "not-checked" }) {
   return {
     ...service,
     exit,
+    /** The person cancelled the quit: the next press has a signal of its own. */
+    stayed: () => void (exit = new AbortController()),
     inFront,
     checkSource: service.check,
     initial,
@@ -255,6 +257,31 @@ it.each(["check", "download"] as const)(
     expect(m.show).toHaveBeenCalledTimes(phase === "check" ? 0 : 1);
     expect(m.send).not.toHaveBeenCalled();
     expect(m.askRestart).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["an answer", "an error"])(
+  "#8174: after a cancelled quit the menu checks again, and %s to the check before it says nothing",
+  async (late) => {
+    const m = setup();
+    const held = Promise.withResolvers<DesktopUpdateReply>();
+    m.checkSource.mockReturnValueOnce(held.promise);
+    const before = m.check();
+    m.exit.abort();
+    m.stayed();
+    const source = Promise.withResolvers<DesktopUpdateReply>();
+    m.checkSource.mockReturnValueOnce(source.promise);
+    const again = m.check();
+    if (late === "an answer") held.resolve(m.accepted(offered));
+    else held.reject(new Error("gone"));
+    await before;
+    expect(m.show).not.toHaveBeenCalled();
+    // The one before took nothing of it along: this one goes on from its own answer.
+    m.show.mockResolvedValueOnce(0).mockResolvedValue(1);
+    source.resolve(m.accepted(offered));
+    await again;
+    expect(m.download).toHaveBeenCalledOnce();
+    expect(m.show).toHaveBeenCalledTimes(2);
   },
 );
 
