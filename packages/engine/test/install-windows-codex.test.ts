@@ -81,7 +81,10 @@ describe("Codex's install on Windows", () => {
     ]);
     expect(code).not.toContain("ExecutionPolicy Bypass");
     expect(code).not.toContain("Set-ExecutionPolicy");
-    // A variable of the person's is set only as the script's own folder goes on the PATH.
+    // The script's folder is on the person's PATH before it runs, in the kind that PATH has.
+    const added = code.indexOf("$key.SetValue('Path',$clawtrate.Ours,$clawtrate.Kind)");
+    expect(added).toBeGreaterThan(0);
+    expect(added).toBeLessThan(code.indexOf("Invoke-Expression $clawtrate.Text"));
     expect(code).not.toContain("SetEnvironmentVariable");
     expect(code).toContain("'OpenAI OpCo, LLC','Ordinal'");
     expect(code).toContain(WITHDRAWN.join("\n"));

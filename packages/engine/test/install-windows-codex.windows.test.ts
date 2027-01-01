@@ -116,7 +116,7 @@ const leaves = () => {
 };
 
 /** A profile of the file's own, its name with both apostrophes and letters of another script. */
-let place: ReturnType<typeof profile>;
+let shared: ReturnType<typeof profile>;
 function profile() {
   const home = join(realpathSync.native(tempDir("codex-win-")), "o'brien\u2019\u65e5");
   const local = join(home, "AppData", "Local");
@@ -129,6 +129,8 @@ function profile() {
 }
 
 interface Options {
+  /** The profile it runs in, instead of the file's own. */
+  in?: ReturnType<typeof profile>;
   /** The script's last line, such as one that throws or exits, after a mark of its own: see `meant`. */
   last?: string;
   /** PowerShell lines that fill the stand-in registry (`$machine`, `$person`, `$own`). */
@@ -150,6 +152,7 @@ interface Options {
 /** Codex's install, with `script` for what the network answers, started as the engine starts it. */
 async function install(script: string, options: Options = {}) {
   const at = ++made;
+  const place = options.in ?? shared;
   const own = (name: string) => join(place.home, `${name}-${at}`);
   const before = own("before.txt");
   writeFileSync(
@@ -164,7 +167,9 @@ async function install(script: string, options: Options = {}) {
   const reached = own("reached.txt");
   const { last } = options;
   const text =
-    last === undefined ? script : `${script}\n[IO.File]::WriteAllText(${ps(reached)},'')\n${last}`;
+    last === undefined
+      ? script
+      : `${script}\n[IO.File]::WriteAllText(${ps(reached)},[string](Test-Path Variable:newUserPath))\n${last}`;
   const { home } = place;
   const windows = windowsPlaces({ ...ENV, ...place.env }, home, existsSync);
   expect(windows, "a temporary profile on a drive, and PowerShell").toBeDefined();
@@ -239,6 +244,8 @@ async function install(script: string, options: Options = {}) {
       existsSync(path)
         ? readFileSync(path, "utf8")
         : `no word of the PATH: PowerShell ended with ${ended} before it was noted`,
+    /** Whether the script wrote the PATH: its lines name the new text only then. */
+    wrote: () => readFileSync(reached, "utf8") === "True",
     /** PowerShell's own exit code, where the script came to its `last` line: no other error did it. */
     meant: () =>
       existsSync(reached) ? ended : `ended with ${ended} before the script's last line`,
@@ -246,22 +253,56 @@ async function install(script: string, options: Options = {}) {
 }
 
 /**
- * What Codex's script does with the person's PATH, in the same .NET calls: read with its variables
- * filled in, and written back whole as plain text unless its folder is on it.
+ * What Codex's script does with the person's PATH: its own function and its own lines, without the
+ * branch for another Codex on the PATH it was started with, as none is on an install's. From `install.ps1` of
+ * github.com/openai/codex, "OpenAI Codex, Copyright 2025 OpenAI", under the Apache License 2.0.
  */
 const CODEX_PATH = `
 if ([Environment]::GetEnvironmentVariable('STAND_IN','User') -ne 'yes') {throw 'no stand-in'}
-$bin=Join-Path $env:LOCALAPPDATA "Programs\\OpenAI\\Codex\\bin"
-$userPath=[Environment]::GetEnvironmentVariable("Path","User")
-$on=@("$userPath".Split(';') | Where-Object {$_.TrimEnd('\\') -ieq $bin}).Count -gt 0
-if (!$on) {[Environment]::SetEnvironmentVariable("Path",$(if ([string]::IsNullOrWhiteSpace($userPath)) {$bin} else {"$bin;$userPath"}),"User")}
+$visibleBinDir=Join-Path $env:LOCALAPPDATA "Programs\\OpenAI\\Codex\\bin"
+function Write-Step {}
+function Path-Contains {
+    param(
+        [string]$PathValue,
+        [string]$Entry
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PathValue)) {
+        return $false
+    }
+
+    $needle = $Entry.TrimEnd("\\")
+    foreach ($segment in $PathValue.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries)) {
+        if ($segment.TrimEnd("\\") -ieq $needle) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (-not (Path-Contains -PathValue $userPath -Entry $visibleBinDir)) {
+    if ([string]::IsNullOrWhiteSpace($userPath)) {
+        $newUserPath = $visibleBinDir
+    } else {
+        $newUserPath = "$visibleBinDir;$userPath"
+    }
+
+    [Environment]::SetEnvironmentVariable("Path", $newUserPath, "User")
+    Write-Step "PATH updated for future PowerShell sessions."
+}
+`;
+/** A script that reads the PATH with its variables filled in, and writes it back as plain text. */
+const REWRITES = `
+[Environment]::SetEnvironmentVariable("Path",[Environment]::GetEnvironmentVariable("Path","User"),"User")
 `;
 
 const onWindows = describe.runIf(process.platform === "win32");
 
 onWindows.concurrent("Codex's install in Windows PowerShell", () => {
   beforeAll(() => {
-    place = profile();
+    shared = profile();
   });
   afterAll(() => Promise.all(children.map((child) => child.end())));
 
@@ -277,8 +318,8 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         `& "$env:COMSPEC" /d /c "set > %USERPROFILE%\\child.txt"`,
       ].join("\r\n");
       expect(await (await install(script)).result).toBe("ran");
-      expect(readFileSync(join(place.home, "ran.txt"), "utf8")).toBe("latest \u65e5\u672c |");
-      const child = readFileSync(join(place.home, "child.txt"), "utf8").toUpperCase();
+      expect(readFileSync(join(shared.home, "ran.txt"), "utf8")).toBe("latest \u65e5\u672c |");
+      const child = readFileSync(join(shared.home, "child.txt"), "utf8").toUpperCase();
       expect(child).toContain("CODEX_NON_INTERACTIVE=1");
       for (const name of ["PSEXECUTIONPOLICYPREFERENCE", "CLAWTRATE_"])
         expect(child).not.toContain(name);
@@ -341,7 +382,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         Object.fromEntries(Object.entries(cases).map(([name, [, end]]) => [name, end])),
       );
       for (const [name, [, end]] of Object.entries(cases))
-        expect(existsSync(join(place.home, `${name}.txt`)), name).toBe(end === "ran");
+        expect(existsSync(join(shared.home, `${name}.txt`)), name).toBe(end === "ran");
     },
     SLOW,
   );
@@ -362,9 +403,9 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "not-genuine",
         "cannot-start",
       ]);
-      expect(existsSync(join(place.home, "limited.txt"))).toBe(false);
-      expect(existsSync(join(place.home, "other.txt"))).toBe(false);
-      expect(existsSync(join(place.home, "narrow.txt"))).toBe(false);
+      expect(existsSync(join(shared.home, "limited.txt"))).toBe(false);
+      expect(existsSync(join(shared.home, "other.txt"))).toBe(false);
+      expect(existsSync(join(shared.home, "narrow.txt"))).toBe(false);
     },
     SLOW,
   );
@@ -430,7 +471,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         ...["unsigned", "nearly", "not-known", "error"],
         ...["withdrawn", "no-answer", "not-trusted"],
       ])
-        expect(existsSync(join(place.home, `${name}.txt`)), name).toBe(false);
+        expect(existsSync(join(shared.home, `${name}.txt`)), name).toBe(false);
     },
     SLOW,
   );
@@ -450,25 +491,30 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "installer-failed",
       ]);
       expect([left.meant(), ended.meant()]).toEqual([0, 0]);
-      expect(left.path()).toBe(`ExpandString|${place.bin};%NOPE%\\x`);
+      expect(left.path()).toBe("ExpandString|%NOPE%\\x");
       expect(ended.path()).toBe("no word of the PATH: PowerShell ended with 0 before it was noted");
     },
     SLOW,
   );
 
   it(
-    "#2109: the person's PATH comes out as it was stored with Codex's folder in front, also after a failed install that wrote it or one that changed every variable it could, and stays as it is wherever anything else changed it; no other setting of the person's is touched, and a PATH that can't be put right at the second try either is said beside how it ended",
+    "#2109: the person's PATH has Codex's folder in front before OpenAI's own lines look at it, in the kind it was stored, so they write nothing; after a failed install that left no such folder it is as it was; one that a script writes back as plain text is put right, also where the script changed every variable it could; it stays as it is wherever anything else changed it; no other setting of the person's is touched, and a PATH that can't be put right at the second try either is said beside how it ended",
     async () => {
-      const { bin } = place;
+      // The folder is there in one of them alone.
+      const [without, having] = [profile(), profile()];
+      mkdirSync(having.bin, { recursive: true });
+      const { bin } = without;
       const own = "%USERPROFILE%\\bin;%NOPE%\\x;;D:\\Zubeh\u00f6r\\\u65e5\u672c";
-      const filled = own.replace("%USERPROFILE%", place.home);
+      const filled = own.replace("%USERPROFILE%", without.home);
       const X = "ExpandString";
       const edit = (text: string, kind: string) => `\n$own.SetValue('Path',${text},'${kind}')`;
       const cases: Record<
         string,
         {
           was: [text: string, kind: string];
+          /** The script's lines after OpenAI's own, and whether Codex's folder is there then. */
           more?: string;
+          there?: true;
           /** The script's last line, and PowerShell's exit code after it: none, and the holder's good end. */
           last?: [line: string, code: number];
           ends: string;
@@ -484,19 +530,20 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "every variable changed": {
           was: [own, X],
           more:
+            REWRITES +
             "\nGet-Variable | Where-Object {$_.Name -like 'c[tl]*' -or 'was','ours','theirs','read','key','k' -contains $_.Name} |" +
             " ForEach-Object {Set-Variable $_.Name 0 -Force -ErrorAction SilentlyContinue}",
           ends: `${X}|${bin};${own}`,
         },
         "put right at the second try": {
           was: [own, X],
-          more: "\n$clawtrate.Key.Close()",
+          more: `${REWRITES}$clawtrate.Key.Close()`,
           ends: `${X}|${bin};${own}`,
         },
         "can't be put right": {
           ...{
             was: [own, X],
-            more: "\n$clawtrate.Read={throw 'a stand-in'}",
+            more: `${REWRITES}$clawtrate.Read={throw 'a stand-in'}`,
             how: "ran, PATH left",
           },
           last: ["", 0x43540000 + 79],
@@ -504,7 +551,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         },
         "can't be put right, and failed": {
           ...{ was: [own, X], how: "installer-failed, PATH left" },
-          more: "\nSet-StrictMode -Version Latest; $clawtrate.Read={throw 'a stand-in'}",
+          more: `${REWRITES}Set-StrictMode -Version Latest; $clawtrate.Read={throw 'a stand-in'}`,
           // The holder's own code for it, in place of the script's.
           last: ["exit 7", 0x43540000 + 84],
           ends: `String|${bin};${filled}`,
@@ -520,36 +567,59 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "changed in between": {
           was: [own, X],
           more: edit(`${STORED}+';E:\\new'`, "String"),
-          ends: `String|${bin};${filled};E:\\new`,
+          ends: `String|${bin};${own};E:\\new`,
         },
         "put right in between": {
           was: [own, X],
           more: edit("'%NEW%\\x'", X),
           ends: `${X}|%NEW%\\x`,
         },
-        "failed after the write": {
-          ...{ was: [own, X], last: ["throw 'a stand-in'", 1], how: "installer-failed" },
+        "written back as plain text": {
+          ...{ was: [own, X], more: REWRITES },
           ends: `${X}|${bin};${own}`,
         },
-        "ended itself after the write": {
-          ...{ was: [own, X], last: ["exit 7", 7], how: "installer-failed" },
+        failed: {
+          ...{ was: [own, X], last: ["throw 'a stand-in'", 1], how: "installer-failed" },
+          ends: `${X}|${own}`,
+        },
+        "failed, and had written it back": {
+          ...{ was: [own, X], more: REWRITES, last: ["exit 7", 7], how: "installer-failed" },
+          ends: `${X}|${own}`,
+        },
+        "failed, and had no PATH before": {
+          ...{ was: ["", ""], last: ["exit 7", 7], how: "installer-failed" },
+          ends: "|",
+        },
+        "failed with the folder there": {
+          ...{ was: [own, X], there: true, last: ["exit 7", 7], how: "installer-failed" },
           ends: `${X}|${bin};${own}`,
+        },
+        "failed, and the folder was on it before": {
+          ...{ was: [`${bin};${own}`, X], last: ["exit 7", 7], how: "installer-failed" },
+          ends: `${X}|${bin};${own}`,
+        },
+        "failed, and was changed in between": {
+          ...{ was: [own, X], more: edit("'%NEW%\\x'", X) },
+          ...{ last: ["exit 7", 7], how: "installer-failed" },
+          ends: `${X}|%NEW%\\x`,
         },
       };
       const ends = await Promise.all(
-        Object.entries(cases).map(async ([name, { was, more = "", last }]) => {
+        Object.entries(cases).map(async ([name, { was, more = "", there, last }]) => {
           const at = await install(CODEX_PATH + more, {
+            in: there ? having : without,
             has: was[1] && `$own.SetValue('Path',${ps(was[0])},'${was[1]}')`,
             last: last?.[0] ?? "",
           });
-          return [name, [`${await at.result} ${at.path()}`, at.meant()]];
+          const ended = `${await at.result} ${at.path().replaceAll(having.home, without.home)}`;
+          return [name, [ended, at.meant(), at.wrote()]];
         }),
       );
       expect(Object.fromEntries(ends)).toEqual(
         Object.fromEntries(
           Object.entries(cases).map(([name, { ends, how = "ran", last }]) => [
             name,
-            [`${how} ${ends}`, last?.[1] ?? 0x43540000 + 76],
+            [`${how} ${ends}`, last?.[1] ?? 0x43540000 + 76, false],
           ]),
         ),
       );
@@ -568,7 +638,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         }),
       ]);
       expect(await number.result).toBe("path-unreadable");
-      expect(existsSync(join(place.home, "number.txt"))).toBe(false);
+      expect(existsSync(join(shared.home, "number.txt"))).toBe(false);
       expect(await failed.result).toBe("installer-failed");
       expect(failed.meant()).toBe(1);
       expect(failed.path()).toBe("ExpandString|%NOPE%\\x");
@@ -584,9 +654,9 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       const starts = (name: string) =>
         `$p=Start-Process -FilePath ${ps(ping)} -ArgumentList ${args.map(ps).join(",")} -WindowStyle Hidden -PassThru\n` +
         `[IO.File]::WriteAllText("$env:USERPROFILE\\${name}", [string]$p.Id)\n`;
-      const pid = (name: string) => Number(readFileSync(join(place.home, name), "utf8"));
+      const pid = (name: string) => Number(readFileSync(join(shared.home, name), "utf8"));
       // A program of the test's own, started outside the install: it must outlive it.
-      const other = setUpStarter()({ command: ping, args, env: {}, cwd: place.home });
+      const other = setUpStarter()({ command: ping, args, env: {}, cwd: shared.home });
       children.push(other);
       const [ended, done] = await Promise.all([
         install(`${starts("ended.txt")}[Threading.Thread]::Sleep(600000)`),

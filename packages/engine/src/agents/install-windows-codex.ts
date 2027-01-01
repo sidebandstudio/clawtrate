@@ -17,11 +17,12 @@
 // processes the script started end with it: at its end, at the time limit and as the engine closes.
 //
 // The script puts its folder in front on the person's PATH where it isn't on it, and writes the
-// whole of it back as plain text with the %VARIABLES% in it filled in. So the holder reads the PATH
-// as it is stored before, and afterwards, only where it is exactly what the script writes, puts the
-// old text back with that folder in front, stored as it was. An edit in the moment between that
-// read and that write is lost, as it is between the script's own. A PATH it can't read ends it with
-// nothing run. One ended before it has put the PATH right leaves it as the script wrote it.
+// whole of it back as plain text with the %VARIABLES% in it filled in. So the holder puts that folder
+// there first, with the PATH as it is stored, and the script then has nothing to write. One that
+// writes it back all the same has its text replaced by the holder's. After a failed install the
+// folder is taken off again, unless it's there or the PATH has changed since. An edit in the moment
+// between the holder's read and its write is lost, as it is between the script's own. A PATH it can't
+// read or write ends it with nothing run. One ended before it's done leaves the folder on the PATH.
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -163,8 +164,10 @@ const holder = (path: string, sum: string) =>
     `} catch {exit ${NOT_CHECKED}}`,
     // The script's own variables, for it alone.
     ...Object.entries(CODEX.env).map(([name, value]) => `$env:${name}='${value}'`),
-    // The person's own PATH as it is stored, never the PC's, and what the script makes of it: the
-    // same .NET fills in the variables of the same process.
+    // The person's own PATH as it is stored, never the PC's. With the script's folder in front where it
+    // isn't on it yet, in the kind it has, the script finds it there and writes nothing. `Theirs` is
+    // the same text as a script would write it back: the same .NET fills in the variables of the same
+    // process.
     "try {",
     "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
     "$read={param($key)",
@@ -177,7 +180,9 @@ const holder = (path: string, sum: string) =>
     "$filled=[Environment]::ExpandEnvironmentVariables($was.Text)",
     "$theirs=if ([string]::IsNullOrWhiteSpace($filled)) {$bin} else {$bin+';'+$filled}",
     "$ours=if ($was.Text -eq '') {$bin} else {$bin+';'+$was.Text}",
-    "Set-Variable clawtrate @{Text=$text;Key=$key;Read=$read;Kind=$was.Kind;Theirs=$theirs;Ours=$ours;Native=$k;Done=$false} -Option Constant",
+    "$adds=@($filled.Split(';') | ForEach-Object {$_.TrimEnd('\\')}) -notcontains $bin",
+    "Set-Variable clawtrate @{Text=$text;Key=$key;Read=$read;Was=$was;Kind=$(if ($was.Kind) {$was.Kind} else {'String'});Theirs=$theirs;Ours=$ours;Bin=$bin;Adds=$adds;Native=$k;Done=$false} -Option Constant",
+    "if ($adds) {$key.SetValue('Path',$clawtrate.Ours,$clawtrate.Kind)}",
     `} catch {exit ${PATH_UNREADABLE}}`,
     "try {try {",
     // As in a person's own PowerShell: an error the script doesn't stop on doesn't stop it.
@@ -188,21 +193,27 @@ const holder = (path: string, sum: string) =>
     "} finally {",
     "$ErrorActionPreference='Stop'",
     "try {",
-    // One stored as plain text before is right as the script wrote it. Any other text or kind now is
-    // somebody's own change, and stays. Nothing comes between this read and the write. One that
-    // fails is tried once more a second later, with the key opened anew.
-    "if ($clawtrate.Kind -eq 'ExpandString') {",
+    // Any text or kind but these is somebody's own change, and stays. Nothing comes between this read
+    // and a write. One that fails is tried once more a second later, with the key opened anew.
     "foreach ($ctTry in 1,2) {try {",
     "$ctKey=if ($ctTry -eq 1) {$clawtrate.Key} else {[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)}",
     "$ctNow=& $clawtrate.Read $ctKey",
-    "if ($ctNow.Kind -eq 'String' -and [string]::Equals($ctNow.Text,$clawtrate.Theirs,'Ordinal')) {",
-    "$ctKey.SetValue('Path',$clawtrate.Ours,'ExpandString')",
-    // Tells every window that the environment changed, as the script's own write did:
+    // A script that wrote it back as plain text, with its variables filled in, all the same.
+    "if ($clawtrate.Kind -eq 'ExpandString' -and $ctNow.Kind -eq 'String' -and [string]::Equals($ctNow.Text,$clawtrate.Theirs,'Ordinal')) {",
+    "$ctNow=@{Text=$clawtrate.Ours;Kind=$clawtrate.Kind}",
+    "$ctKey.SetValue('Path',$ctNow.Text,$ctNow.Kind)",
+    "}",
+    "$ctOurs=$ctNow.Kind -eq $clawtrate.Kind -and [string]::Equals($ctNow.Text,$clawtrate.Ours,'Ordinal')",
+    // After a failed install that left no such folder, the PATH is as it was.
+    "if ($clawtrate.Adds -and $ctOurs -and !$clawtrate.Done -and ![IO.Directory]::Exists($clawtrate.Bin)) {",
+    "if ($clawtrate.Was.Kind) {$ctKey.SetValue('Path',$clawtrate.Was.Text,$clawtrate.Was.Kind)} else {$ctKey.DeleteValue('Path')}",
+    "} elseif ($ctOurs) {",
+    // Tells every window that the environment changed, as a script's own write does:
     // WM_SETTINGCHANGE to HWND_BROADCAST, a second at most for each that doesn't answer.
     "[void]$clawtrate.Native::SendMessageTimeoutW([IntPtr]::new(0xffff),0x1A,[IntPtr]::Zero,'Environment',0,1000,[IntPtr]::Zero)",
     "}",
     "break",
-    "} catch {if ($ctTry -eq 2) {throw}; Start-Sleep 1}}}",
+    "} catch {if ($ctTry -eq 2) {throw}; Start-Sleep 1}}",
     `} catch {if ($clawtrate.Done) {exit ${FINISHED_PATH_LEFT}}; exit ${FAILED_PATH_LEFT}}`,
     "}} catch {exit 1}",
     `exit ${FINISHED}`,
