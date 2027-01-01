@@ -756,7 +756,7 @@ it("#5898: only the device linking Discord sees the signed-in name and cancellin
     return { request, placeId, botId: "maple", replaces: null };
   };
   await confirm();
-  await engine.call("cancel");
+  await engine.cancel();
   await soon(() => expect(engine.links()?.linking).toBeNull());
   expect(service.links.size).toBe(0);
   const id = "100000000000000009";

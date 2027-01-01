@@ -328,7 +328,7 @@ it("#5898: the first link keeps the update reason on its own device after the se
     url: expect.any(String),
   });
   await soon(() => expect(engine.links()?.linking).toEqual({ step: "browser", service: "slack" }));
-  await engine.call("cancel");
+  await engine.cancel();
   await soon(() => expect(engine.links()?.linking).toBeNull());
 });
 
