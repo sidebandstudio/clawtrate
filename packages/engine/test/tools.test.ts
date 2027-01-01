@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -4850,7 +4851,7 @@ if (process.argv[2] === "serve") {
     const picture = () => e.record.shell().bots.find((each) => each.id === "ada")?.picture;
     expect(await call("set_bot_picture", { creature: "fox", colour: "teal", botId: "bo" })).toEqual(
       {
-        text: "Your picture is changed.",
+        text: "Your picture is changed. The task shows a line saying so, and the person can undo it.",
         error: false,
       },
     );
@@ -4859,6 +4860,93 @@ if (process.argv[2] === "serve") {
     expect((await call("set_bot_picture", { file: "me.png" })).error).toBe(false);
     expect(picture()).toBe("picture.png");
     expect(e.record.shell().bots.find((each) => each.id === "bo")?.picture).toBeNull();
+  });
+
+  it("#9111: a bot that changes its picture says so in its chat, and Undo puts back the one before, a photo too", async () => {
+    const e = await engine();
+    const folder = join(e.root, "ada");
+    const photo = PNG;
+    e.commit("bot.picture", {
+      botId: "ada",
+      picture: { bytes: Buffer.from(photo).toString("base64") },
+    });
+    await e.worker.drain();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const picture = () => e.record.shell().bots.find((each) => each.id === "ada")?.picture;
+    const lines = () =>
+      e.record.snapshot(taskId).messages.filter((each) => each.change !== undefined);
+    const undo = async (index: number) => {
+      const { changeId } = lines()[index]!.change!;
+      const settled = until(e.record, (event) => event.kind === "bot.settled");
+      const { receipt } = e.commit("setting.undo", { changeId });
+      if (receipt.status === "accepted") await settled;
+      return receipt;
+    };
+    const kept = () => readdirSync(folder).filter((name) => name.startsWith(".picture-before-"));
+    const fox = { creature: "fox", colour: "yellow" };
+    const owl = { creature: "owl", colour: "teal" };
+
+    expect((await call("set_bot_picture", fox)).error).toBe(false);
+    expect((await call("set_bot_picture", owl)).error).toBe(false);
+    expect(lines()).toMatchObject([
+      {
+        text: "Ada changed its picture.",
+        change: { setting: "bot-picture:ada", from: "picture.png", to: fox, undone: false },
+      },
+      { text: "Ada changed its picture.", change: { from: fox, to: owl, undone: false } },
+    ]);
+    expect(existsSync(join(folder, "picture.png"))).toBe(false);
+    // The newer change takes the older line's Undo away, until it is taken back itself.
+    expect(await undo(0)).toMatchObject({ status: "refused" });
+    expect(await undo(1)).toMatchObject({ status: "accepted" });
+    expect(picture()).toEqual(fox);
+    expect(lines()[1]!.change).toMatchObject({
+      undone: true,
+      undoneText: "Ada has the picture it had before.",
+    });
+
+    // A photo comes back as it was, byte for byte, and nothing kept of it stays.
+    writeFileSync(join(folder, "me.png"), photo);
+    expect((await call("set_bot_picture", { file: "me.png" })).error).toBe(false);
+    expect((await call("set_bot_picture", owl)).error).toBe(false);
+    expect(kept()).toHaveLength(1);
+    expect(await undo(3)).toMatchObject({ status: "accepted" });
+    expect(picture()).toBe("picture.png");
+    expect(readFileSync(join(folder, "picture.png")).equals(photo)).toBe(true);
+    expect(kept()).toEqual([]);
+
+    // A picture the person chooses takes the Undo away.
+    expect((await call("set_bot_picture", fox)).error).toBe(false);
+    const chosen = until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("bot.picture", { botId: "ada", picture: owl });
+    await chosen;
+    expect(await undo(4)).toMatchObject({ status: "refused" });
+    expect(picture()).toEqual(owl);
+    expect(kept()).toEqual([]);
+    expect(lines()).toHaveLength(5);
+  });
+
+  it("#9111: a photo that isn't kept any more leaves the bot's picture as it is, and its chat says so", async () => {
+    const e = await engine();
+    const folder = join(e.root, "ada");
+    writeFileSync(join(folder, "me.png"), PNG);
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    await call("set_bot_picture", { file: "me.png" });
+    await call("set_bot_picture", { creature: "owl", colour: "teal" });
+    for (const name of readdirSync(folder))
+      if (name.startsWith(".picture-before-")) rmSync(join(folder, name));
+    const line = e.record.snapshot(taskId).messages.findLast((each) => each.change !== undefined)!;
+    const settled = until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("setting.undo", { changeId: line.change!.changeId });
+    await settled;
+    const bot = e.record.shell().bots.find((each) => each.id === "ada");
+    expect(bot).toMatchObject({ picture: { creature: "owl" }, status: "ready", failure: null });
+    expect(e.record.snapshot(taskId).messages.at(-1)).toMatchObject({
+      role: "system",
+      text: "Ada's picture couldn't be put back.",
+    });
   });
 
   it("#435: tells a bot, in its rules and on the tool, that a picture file is only one the person gave or asked for", async () => {
