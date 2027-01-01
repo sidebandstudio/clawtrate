@@ -30,13 +30,14 @@ type Job = { env?: Record<string, string>; steps: Step[]; "timeout-minutes"?: nu
 type Input = { description: string; type: string; default: unknown };
 const TEXT = readFileSync(join(ROOT, ".github/workflows/ios.yml"), "utf8");
 const workflow = yaml.load(TEXT) as {
+  concurrency: { group: string };
   on: {
-    pull_request: { paths: string[] };
+    pull_request: { paths: string[]; types: string[] };
     schedule?: { cron: string }[];
     workflow_dispatch: { inputs: Record<string, Input> };
   };
   jobs: {
-    resolve: Job & { outputs: Record<string, string> };
+    resolve: Job & { if: string; outputs: Record<string, string> };
     build: Job & { if: string };
     simulator: Job & { strategy: { matrix: { job: string } } };
   } & Record<string, Job>;
@@ -113,6 +114,52 @@ describe("the iOS workflow's gate", () => {
     expect(PATHS).toContain(".github/workflows/ios.yml");
     expect(PATHS).toContain("apps/mobile/**");
     expect(workflow.on.schedule?.length).toBeGreaterThan(0);
+  });
+
+  it("waits for readiness or full checks and leaves a running Simulator alone on other labels", () => {
+    const { types } = workflow.on.pull_request;
+    expect(types).toEqual(["opened", "synchronize", "reopened", "ready_for_review", "labeled"]);
+    expect(workflow.concurrency).toMatchObject({ "cancel-in-progress": true });
+    expect(workflow.jobs.simulator).toMatchObject({
+      needs: ["resolve", "build"],
+      if:
+        "!cancelled() && needs.resolve.result == 'success' && " +
+        "(needs.build.result == 'success' || needs.build.result == 'skipped')",
+    });
+
+    const condition = workflow.jobs.resolve.if;
+    const group = workflow.concurrency.group.match(/^ios-\$\{\{(.+?)\}\}$/)![1];
+    const run = new Function(
+      "github",
+      "contains",
+      "format",
+      `return [${condition}, ${group}]`.replaceAll("labels.*.name", "labels"),
+    );
+    const check = (action: string, draft?: boolean, labels: string[] = [], id = 9) =>
+      run(
+        {
+          event_name: draft === undefined ? action : "pull_request",
+          event: {
+            action,
+            pull_request: draft === undefined ? {} : { number: 7, draft, labels },
+            label: { name: labels.at(-1) },
+          },
+          run_id: id,
+        },
+        (names: string[], name: string) => names.includes(name),
+        (pattern: string, id: number) => pattern.replace("{0}", String(id)),
+      );
+    for (const action of ["opened", "reopened", "synchronize"]) {
+      expect(check(action, true)).toEqual([false, "run-9"]);
+      expect(check(action, false)).toEqual([true, "pr-7"]);
+      expect(check(action, true, ["full checks"])).toEqual([true, "pr-7"]);
+    }
+    expect(check("ready_for_review", false)).toEqual([true, "pr-7"]);
+    expect(check("labeled", true, ["full checks"])).toEqual([true, "pr-7"]);
+    expect(check("labeled", true, ["full checks", "other"])).toEqual([false, "run-9"]);
+    expect(check("labeled", false, ["full checks"])).toEqual([false, "run-9"]);
+    expect(check("schedule")).toEqual([true, "run-9"]);
+    expect(check("workflow_dispatch", undefined, [], 10)).toEqual([true, "run-10"]);
   });
 
   it("runs one daily nightly on main with no OpenClaw schedule", () => {

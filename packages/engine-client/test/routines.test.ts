@@ -8,8 +8,10 @@ import {
   AttachmentStore,
   ENGINE_AWAY,
   fieldsOf,
+  MAX_ROUTINE_RUNS,
   parseBridgeCommand,
   reviewOf,
+  type BridgeCommand,
   type NewRoutine,
   type Routine,
   type RoutineFields,
@@ -76,6 +78,9 @@ const routine = (botId: string): NewRoutine => ({
 });
 
 const PLAN = "Plan for the garden.pdf";
+
+/** A read as it goes to the engine. */
+type Asked = { kind: string; payload: Record<string, unknown> };
 
 const listed = (me: Peer) => me.client.state.routines.routines;
 const listedOn = (me: Peer) => me.client.state.routines.listedOn;
@@ -1414,6 +1419,76 @@ describe("routines on the engine", () => {
     const third = reading();
     third.requests.settle({ t: "answer", id: "app:1", ok: false, reason: "failed" } as never);
     expect(await third.said).toBe("Clawtrate couldn't do this. Try again.");
+  });
+
+  it("#9080: a routine's runs, History, one bot's routines and a held one's team that couldn't be read never ask to check for a change", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    // Its connection ends twice before the answer comes: a read is asked again once.
+    const lost = async (command: BridgeCommand, asks: (frame: Asked) => boolean) => {
+      const cut = () => {
+        me.cut.after = (frame) => frame.t === "read" && asks(frame as Asked);
+      };
+      const dialAgain = async () => {
+        const at = await until(me.client, ({ connection }) => connection.retryAt);
+        me.clock.advance(at - me.clock.now());
+      };
+      cut();
+      const said = me.apply(command).then(
+        () => "It was read.",
+        (error: Error) => error.message,
+      );
+      await until(me.client, (state) => state.connection.status !== "connected");
+      cut();
+      await dialAgain();
+      const words = await said;
+      await dialAgain();
+      await connected(me.client);
+      return words;
+    };
+    const said = {
+      runs: await lost(
+        { type: "readRoutineRuns", id, offset: 0 },
+        ({ kind, payload }) => kind === "checkin.runs" && payload.limit === MAX_ROUTINE_RUNS,
+      ),
+      history: await lost(
+        { type: "readRoutineHistory", botId: null, offset: 0 },
+        ({ kind }) => kind === "checkins.runs",
+      ),
+      bot: await lost(
+        { type: "readBotRoutines", botId },
+        ({ kind, payload }) => kind === "checkins.list" && payload.botId === botId,
+      ),
+      team: await lost(
+        { type: "readRoutineTeam", id },
+        ({ kind }) => kind === "checkin.teamRecovery",
+      ),
+    };
+    const away = ENGINE_AWAY;
+    expect(said).toEqual({ runs: away, history: away, bot: away, team: away });
+  });
+
+  it("#9080: the list of routines cut off for good never asks to check for a change", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    me.hold.when = (frame) => frame.t === "answer";
+    const held = new Promise<void>((resolve) => (me.hold.onHeld = resolve));
+    const reading = me.apply({ type: "refreshRoutines" });
+    await held;
+    me.client.stop();
+    await reading;
+    expect(me.client.state.routines).toMatchObject({ status: "error", error: ENGINE_AWAY });
   });
 
   it("#6698: an app that read only the ids of a routine's files never drops or doubts them", async () => {
