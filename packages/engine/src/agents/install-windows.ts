@@ -49,6 +49,8 @@ export interface WindowsReady {
   readonly launch: WindowsLaunch;
   /** Why it failed, from how it ended; undefined when it ended well. */
   failed(end: SetUpEnd): Reason | undefined;
+  /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
+  readonly notStarted?: Reason;
   /**
    * Lets go of what kept it as it was checked: called once, after its start or if none comes.
    * Nothing waits for it, so it is no async function.
@@ -196,10 +198,11 @@ async function inTime<Value>(
 
 /**
  * The starts that close an attempt's empty folder, one after the other. Windows can have given it
- * entries of its own, as where the folder above passes none on, and `/inheritance:r` takes only
- * inherited ones: so the first leaves it only those, and the second takes them too. Whoever owns it,
- * which is the person, has everything then, and the system, which checks files for viruses, may
- * read. Both go for what is put in it. They are named by SID, as Windows translates the names.
+ * entries of its own, as where the folder above passes none on, and `/inheritance:r` takes away only
+ * inherited ones. So `/reset` first leaves it nothing but those: it is never more open than it was
+ * made. Whoever owns it, which is the person, has everything in the end, and the system, which
+ * checks files for viruses, may read. Both go for what is put in it. They are named by SID, as
+ * Windows translates the names.
  */
 const closeFolder = ({ icacls, env }: WindowsPlaces, folder: string) =>
   [["/reset"], ["/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "*S-1-5-18:(OI)(CI)RX"]].map(
@@ -444,13 +447,20 @@ export async function installOnWindows(
     if (still !== false) return still ? "already" : "cannot-start";
     // With no wait from here to the start.
     if (!isStill(home, attempt)) return "cannot-start";
-    const child = started(() => engine.start(fixed(launch, home)));
+    const notStarted = got.notStarted ?? "cannot-start";
+    let child: SetUpChild;
+    try {
+      child = started(() => engine.start(fixed(launch, home)));
+    } catch (error) {
+      if (isFull(error) || isOver()) throw error;
+      return notStarted;
+    }
     installer = child;
     letGo();
     engine.step("place");
     engine.began();
     const end = await inTime(child.exited, after, engine.limitMs, over);
-    if (end !== undefined) return end.started ? (got.failed(end) ?? "ran") : "cannot-start";
+    if (end !== undefined) return end.started ? (got.failed(end) ?? "ran") : notStarted;
     await endAll();
     if (signal.reason !== LATE) return "cannot-start";
     return running.has(child) ? "timed-out" : "too-long";

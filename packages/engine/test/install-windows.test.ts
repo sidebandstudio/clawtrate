@@ -579,6 +579,33 @@ describe("an install on Windows", () => {
     expect(names(pc)).toEqual(["icacls.exe"]);
   });
 
+  it.each([
+    ["UNKNOWN", "could-not-check", "could-not-check"],
+    ["UNKNOWN", undefined, "cannot-start"],
+    ["ENOSPC", "could-not-check", "disk-full"],
+    ["a Stop", "could-not-check", "cannot-start"],
+  ] as const)(
+    "#2109: when the installer's start throws %s at once, and its agent's reason for that is %s, the answer is %s",
+    async (code, notStarted, reason) => {
+      const { install } = madeUp();
+      const prepare: WindowsInstall["prepare"] = async (at) => {
+        const got = await install.prepare(at);
+        return typeof got === "string" || notStarted === undefined ? got : { ...got, notStarted };
+      };
+      const pc = windowsComputer({ installs: { claude: { ...install, prepare } } });
+      const stop = new AbortController();
+      pc.computer.refuses = (launch) => {
+        if (nameOf(launch) !== SETUP) return undefined;
+        if (code === "a Stop") stop.abort();
+        return Object.assign(new Error("made up"), { code });
+      };
+      const answer = await pc.work.installUnlessStopped("claude", stop.signal, () => {});
+      expect(answer).toEqual({ value: failed(reason) });
+      expect(names(pc)).toEqual(CLOSED);
+      expect(pc.left()).toEqual([]);
+    },
+  );
+
   it("#2109: a folder that Windows only half closed gets nothing", async () => {
     const { installs, attempts } = madeUp();
     const pc = windowsComputer({ installs });
