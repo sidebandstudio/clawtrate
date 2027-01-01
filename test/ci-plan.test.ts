@@ -806,6 +806,7 @@ describe("what the skipped jobs run", () => {
       !excluded.includes(file) && matches.some((match) => match(file));
     for (const file of [
       "apps/mobile/test/new.test.ts",
+      "packages/engine-client/test/link.test.ts",
       "test/parity.test.ts",
       "test/ci-ios-gate.test.ts",
       "test/ios-jobs.test.ts",

@@ -735,6 +735,7 @@ const REPOSITORY_TESTS = ["test/**/*.test.ts", HOME_GUARD];
 const PHONE_WORKSPACE_TESTS = [
   HOME_GUARD,
   "apps/mobile/test/**/*.test.ts",
+  "packages/engine-client/test/link.test.ts",
   "packages/ui/test/appearance-paint.test.ts",
   "packages/ui/test/turn-error-row.test.ts",
   "packages/ui/test/who-answers.test.ts",
