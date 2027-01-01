@@ -3296,16 +3296,19 @@ if (process.argv[2] === "serve") {
     const e = await engine({ asks: true });
     const { token, taskId } = await e.working();
     const { mcp } = await e.client(token);
-    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Ada" } });
+    const db = new DatabaseSync(e.path);
+    db.exec("UPDATE bots SET status = 'failed' WHERE id = 'bo'");
+    db.close();
+    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Bo" } });
     expect(end.isError).toBe(true);
     expect(end.content).toEqual([
       { type: "text", text: expect.any(String) },
       {
         type: "text",
-        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/ada)`,
+        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/bo)`,
       },
     ]);
-    expect(e.record.view((state) => state.bot("ada")?.status)).toBe("ready");
+    expect(e.record.view((state) => state.bot("bo")?.status)).toBe("failed");
     expect(e.record.snapshot(taskId).requests).toEqual([]);
   });
 
