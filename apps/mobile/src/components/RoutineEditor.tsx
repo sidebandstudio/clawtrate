@@ -973,7 +973,7 @@ export function RoutineEditor({
             <RNHostView matchContents={{ vertical: true }}>
               <GestureHandlerRootView>
                 <RoutineTime
-                  editable={!saving}
+                  editable={!busy}
                   value={draft.time}
                   onChangeText={(time) => set({ time })}
                 />
