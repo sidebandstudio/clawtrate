@@ -10,7 +10,6 @@ import {
 import { StyleSheet, View, type ViewProps } from "react-native";
 import {
   SafeAreaListener,
-  SafeAreaProvider,
   SafeAreaView,
   useSafeAreaInsets,
   type Edge,
@@ -59,8 +58,7 @@ type FrameProps = Omit<
   /** The screen or the split it belongs to supplies controls to the system rail. */
   rail?: boolean | undefined;
   pane?: ScreenPane | undefined;
-  /** A translucent navigation bar changes the screen’s safe area independently of the window. */
-  top?: boolean | "local" | undefined;
+  top?: boolean | undefined;
   bottom?: boolean | undefined;
   /** Use ScreenContent around the content when decoration and content share a scroll view. */
   edgeToEdge?: boolean | undefined;
@@ -124,7 +122,7 @@ export function ScreenFrame({
     if (left) edges.push("left");
     if (right) edges.push("right");
   }
-  const body = (
+  return (
     <SafeAreaView
       {...props}
       edges={edges}
@@ -154,7 +152,6 @@ export function ScreenFrame({
       </Frame.Provider>
     </SafeAreaView>
   );
-  return top === "local" ? <SafeAreaProvider>{body}</SafeAreaProvider> : body;
 }
 
 /** The side of this frame where the clock and connection mark take a column, if they do. */

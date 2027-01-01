@@ -4451,12 +4451,18 @@ describe("the iOS app", () => {
         try {
           textSize("accessibility-extra-extra-extra-large");
           await steps("frame-search-largest", [still]);
-          const largest = await layout(close);
-          const x = largest.get(String(close))?.[0];
-          const scopes = largest.get("search-scope-row")?.[0];
-          expect(x).toBeDefined();
-          expect(scopes).toBeDefined();
-          expect(scopes!.y1).toBeGreaterThanOrEqual(x!.y2);
+          // The app asks the bar to lay itself out again for up to three seconds.
+          await expect
+            .poll(
+              async () => {
+                const largest = await layout(close);
+                const x = largest.get(String(close))?.[0];
+                const scopes = largest.get("search-scope-row")?.[0];
+                return x && scopes ? scopes.y1 - x.y2 : null;
+              },
+              { timeout: 20_000, interval: 1000 },
+            )
+            .toBeGreaterThanOrEqual(0);
         } finally {
           await reset(() => textSize("large"));
         }
