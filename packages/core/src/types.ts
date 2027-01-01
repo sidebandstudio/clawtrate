@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import type { ShownWidget } from "./widgets.ts";
 import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
@@ -1497,6 +1498,11 @@ export type TranscriptItem = {
   /** On the engine, a message in the person's place of a chat brought over from another app. */
   broughtOver?: true;
   /**
+   * On the engine, with a team: it refuses this person to have the message sent again at a plan's
+   * reset. An engine from before says nothing, and refuses the press.
+   */
+  notAtReset?: true;
+  /**
    * On the engine, with a team, to a Member: the message isn't theirs to cancel, take back, send
    * now, delete or unlink.
    */
@@ -1938,6 +1944,8 @@ export type EngineUpdateState =
       detail?: EngineUpdateDetail;
       /** With `no-room`: how many bytes more have to be free, where the engine said it. */
       missing?: number;
+      /** With `no-room`: how many have to be free and how many are, where the engine said both. */
+      room?: UpdateRoom;
       ssh?: EngineUpdateSsh;
     };
 

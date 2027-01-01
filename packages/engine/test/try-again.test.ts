@@ -10,15 +10,19 @@ import { sendAgainId } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { Effect } from "../src/index.ts";
+import type { Viewer } from "../src/devices/people.ts";
+import { whoseMessages } from "../src/devices/whose.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
-import type { Payload } from "../src/wire/frames.ts";
+import { saidInto, type Payload } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 
 const RESET = 50_000;
 const HOUR = 60 * 60_000;
 const ME: From = { allowed: "owner", owner: true };
 const NOOR: From = { allowed: "manage", owner: false, person: "noor" };
+/** A phone never marked as the owner's, nor as anyone's of a team. */
+const PHONE: From = { allowed: "manage", owner: false, device: "phone" };
 const MOVED =
   "This bot has moved to another plan or computer since. Send your message and files again as a new message.";
 
@@ -54,8 +58,8 @@ function engine(before?: { path: string; taskId: string }) {
     String(ok("task.create", { botId: "ada", ...(title && { title }) }).events[0]!.taskId);
   const taskId = before?.taskId ?? task();
   const messages = () => record.snapshot(taskId).messages;
-  const send = (text: string, more: Payload = {}) =>
-    ok("message.send", { taskId, text, ...more }).receipt.made[0]!;
+  const send = (text: string, more: Payload = {}, from = ME) =>
+    ok("message.send", { taskId, text, ...more }, { from }).receipt.made[0]!;
   /** The message's turn begins, on a program that takes messages as it works. */
   const begin = (messageId: string) => {
     const turnId = record.view((state) => state.turnsOfMessage(messageId)).at(-1)!.id;
@@ -66,8 +70,8 @@ function engine(before?: { path: string; taskId: string }) {
   const gave = () =>
     void db.exec("UPDATE effects SET status = 'succeeded' WHERE status IN ('pending', 'running')");
   /** Sent into the running turn, and given to its program. */
-  const into = (text: string, more: Payload = {}) => {
-    const messageId = send(text, more);
+  const into = (text: string, more: Payload = {}, from = ME) => {
+    const messageId = send(text, more, from);
     ok("message.hand", { messageId });
     gave();
     return messageId;
@@ -115,6 +119,7 @@ function engine(before?: { path: string; taskId: string }) {
       return next;
     },
     turns: () => record.snapshot(taskId).turns,
+    now: () => now,
     /** The words of the person's messages, in order. */
     said: () => messages().flatMap((each) => (each.role === "person" ? [each.text] : [])),
     marks: () => db.prepare("SELECT value FROM meta WHERE key LIKE 'sent-again:%'").all(),
@@ -316,6 +321,47 @@ describe("Try again sends everything the person said into a run that failed", ()
     const theirs = start();
     theirs.e.again(theirs.first, {}, NOOR);
     expect(theirs.e.said()).not.toContain("Mine\n\nMine too");
+  });
+
+  it.each([
+    [
+      "their own, one from before the team by an unmarked phone, and one since",
+      [ME, PHONE],
+      ["One"],
+    ],
+    ["one from before the team by an unmarked phone, and their own", [PHONE, ME], ["One"]],
+    ["their own two, and one since by an unmarked phone", [ME, ME], ["One", "Two"]],
+    [
+      "an unmarked phone's alone, when they never wrote from their own app",
+      [PHONE, PHONE],
+      ["One", "Two", "Unknown"],
+    ],
+  ])("#8812: an app counts what the engine sends again for the owner, of %s", (_, before, sent) => {
+    for (const left of [false, true]) {
+      const e = engine();
+      // Its chat was made in the owner's own app, which gave them a reference.
+      if (!before.includes(ME)) e.db.exec("DELETE FROM meta WHERE key = 'local_person'");
+      const first = e.send("One", {}, before[0]);
+      const turnId = e.begin(first);
+      e.into("Two", {}, before[1]);
+      addPerson(e.db, "noor", "owner", e.now());
+      e.into("Theirs", {}, NOOR);
+      e.into("Unknown", {}, PHONE);
+      e.fails(turnId);
+      if (left) e.db.exec("UPDATE people SET removed_at = 3000");
+      const viewer = { standing: "original", scopes: [], owner: true, person: null };
+      const messages = e.messages();
+      const count = e.record.view((state) => {
+        const ids = messages.map(({ id }) => id);
+        const whose = whoseMessages(state, ids, viewer as unknown as Viewer);
+        const shown = messages.map((each) => ({ ...each, ...whose.get(each.id) }));
+        const runs = new Set(state.turnsOfMessage(first).map(({ id }) => id));
+        const [start] = shown.filter(({ id }) => id === first);
+        return saidInto(start!, runs, shown, (id) => state.sentAgain(id) !== undefined).length;
+      });
+      expect(e.again(first).error).toBeNull();
+      expect([count, e.said().at(-1)]).toEqual([sent.length, sent.join("\n\n")]);
+    }
   });
 });
 

@@ -228,6 +228,9 @@ export const readingLine = (fileName: string) => `Reading ${fileName}…`;
 export const REFUSED_LEAD = "Clawtrate can't read this file.";
 export const refusedRest = (reason: string) => `${reason} Nothing in it was used.`;
 export const pictureLeftOut = (why: PictureLost) => `${PICTURE_LOST[why]}, so it's left out.`;
+/** Of a dropped folder, and of a file that isn't where it was chosen or dropped from. */
+export const FOLDER_REFUSAL = "It is a folder.";
+export const UNREAD_REFUSAL = "It may have moved.";
 export const sizeRefusal = (bytes: number) =>
   `It is ${megabytes(bytes)}, and a Clawtrate bot file holds at most 5 MB.`;
 

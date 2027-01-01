@@ -1,6 +1,7 @@
 import {
   MAX_QUOTE_CHARS,
   QUOTE_CUT_WORDS,
+  readsRightToLeft,
   type ReplyQuote,
   type Transcript,
 } from "@clawtrate/core";
@@ -603,6 +604,7 @@ export function SentReplyQuotes({
           <div key={i} className="quoted-passage">
             <button
               type="button"
+              dir={readsRightToLeft(quote.text) ? "rtl" : undefined}
               data-quote-anchor={anchor}
               onClick={({ currentTarget: button }) =>
                 jump?.open({

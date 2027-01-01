@@ -324,37 +324,52 @@ export const BOT_ADMIN_COMMANDS = {
     // Back already, from another window or device.
     if (client.bot(botId)?.status === "ready") return { kind: "restored" };
     const called = client.bot(botId)?.name;
-    let bot: ShellBot | undefined;
     // A drop ends every wait below, and is said at once instead of after a reconnect.
     const over = new AbortController();
     const unwatch = client.store.subscribe(() => {
       if (!client.sendsNow()) over.abort();
     });
+    // The list can stay identical after a refusal. Ask once and wait for the engine's
+    // answer before the window lets go of drafts. Another device may have restored it.
+    const finalRefusal = async (message: string) => {
+      try {
+        await client.refreshShell(over.signal);
+      } catch {
+        // The refusal itself arrived. A drop leaves the window waiting for the
+        // complete list on reconnect, without offering a second restore.
+        return refused(message);
+      }
+      return client.bot(botId)?.status === "ready"
+        ? { kind: "restored" as const }
+        : refused(message);
+    };
     try {
       // Sent once: held for a later connection, it would bring the bot back long after the press.
       // The engine clears the reason of an earlier try as it takes this one.
       await client.commandOnce("bot.restore", { botId }, `restore:${randomId()}`, over.signal);
-      bot = await untilBot(
+      const bot = await untilBot(
         client,
         botId,
         (now) => now?.status !== "removed" || now.failure !== null || !client.sendsNow(),
       );
+      if (bot?.status === "ready")
+        return { kind: "restored", ...(bot.name !== called && { name: bot.name }) };
+      const { message, again } = whyNotBack(bot);
+      if (!again) return await finalRefusal(message);
+      // With no reason there, the connection dropped before the engine gave one.
+      return bot?.failure ? { ...refused(message, true), answered: true } : refused(message, true);
     } catch (error) {
       if (error instanceof OutcomeUnknownError) return refused(RESTORE_REFUSED.unconfirmed, true);
-      if (error instanceof NotAvailable) return refused(RESTORE_REFUSED.unsupported);
+      if (error instanceof NotAvailable) return await finalRefusal(RESTORE_REFUSED.unsupported);
       const message = error instanceof Error ? error.message : String(error);
       if (!(error instanceof EngineRefusal)) return refused(message, true);
       // Another window came first, with its Undo or by deleting the bot for good.
       const now = client.bot(botId);
       if (now?.status === "ready") return { kind: "restored" };
-      return refused(now === undefined ? RESTORE_REFUSED.folderGone : message);
+      return await finalRefusal(now === undefined ? RESTORE_REFUSED.folderGone : message);
     } finally {
       unwatch();
     }
-    if (bot?.status === "ready")
-      return { kind: "restored", ...(bot.name !== called && { name: bot.name }) };
-    const { message, again } = whyNotBack(bot);
-    return refused(message, again);
   },
 
   async readBotPicture(command, { client }) {

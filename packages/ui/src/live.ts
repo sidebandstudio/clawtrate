@@ -1856,14 +1856,20 @@ export type TurnErrorEnding = Exclude<
 /** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
 export const REASON_UNDER_DETAILS = "The reason is under Details.";
 const SHORT_REASON_MAX_CHARS = 160;
+/** A path, or a system's error code: the system's words, which say nothing a person can use. */
+const SYSTEM_WORDS =
+  /(?:^|[\s'"(])(?:\/[^\s/]+\/|[A-Za-z]:\\)|\bE(?:ACCES|PERM|NOENT|NOTDIR|NOSPC|DQUOT|ROFS|IO|BUSY|MFILE|NFILE|AGAIN|INVAL|LOOP|PIPE|CONN[A-Z]+|TIMEDOUT|NOTFOUND|(?:HOST|NET)UNREACH)\b/;
 
 /**
  * What is under Details, for the card to say itself, as the routine's page says it; null for one
- * that is long, or has a program's data or markup in it, which stays there.
+ * that is long, or has a program's data or markup or the system's own words in it, which stays there.
  */
 export function shortReason(details: string | null): string | null {
   const text = details?.trim() ?? "";
-  return text === "" || text.length > SHORT_REASON_MAX_CHARS || /\{|<[a-z!/]/i.test(text)
+  return text === "" ||
+    text.length > SHORT_REASON_MAX_CHARS ||
+    /\{|<[a-z!/]/i.test(text) ||
+    SYSTEM_WORDS.test(text)
     ? null
     : text;
 }
@@ -1873,7 +1879,7 @@ export function shortReason(details: string | null): string | null {
  * conversation too long to go on, a rule the bot's agent can't be held to, or a program that ended
  * and may have the message. The program's own words, or that line again, are beside it.
  */
-const saysWhatToDo = (run: Run): boolean =>
+const saysWhatToDo = (run: Pick<Run, "error">): boolean =>
   (run.error?.kind === "other" || run.error?.kind === "process-ended") &&
   run.error.detail !== undefined;
 
@@ -1882,7 +1888,11 @@ export const usageLimitReason = ({ free, resetsAt, message }: NonNullable<Run["e
   free && resetsAt === undefined ? message : RUNS_ON_WORDS.turnUsageLimit;
 
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
-function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
+export function failedTurnReason(
+  run: Pick<Run, "error">,
+  reason: string,
+  connection?: EngineConnection,
+): string {
   const engine = connection?.engine === true;
   // On the engine its record's kind says first; the program's words only where it says no more.
   if (engine) {

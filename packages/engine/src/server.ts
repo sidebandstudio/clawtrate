@@ -2618,8 +2618,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /**
    * `checkin.runs`' or `checkins.runs`' answer: a run waits only for those it tells (`waits.ts`),
    * and one queued behind such a run waits for its work to anyone else. It names the machine it
-   * starts on only to whoever is shown the machines. One that doesn't wait for them itself names the
-   * task of a bot it waits for that does (`waitingTaskId`).
+   * started or failed on only to whoever is shown the machines. One that doesn't wait for them itself
+   * names the task of a bot it waits for that does (`waitingTaskId`).
    */
   const runsFor = (kind: string, answer: ServerFrame, to: Connection): ServerFrame => {
     if (kind !== "checkin.runs" && kind !== "checkins.runs") return answer;
@@ -2636,7 +2636,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
     const runs = page.runs.map((run) => {
       if (run.turn === null) return run;
-      const { waiting: waits, waitsFor, waitsOn, ...turn } = run.turn;
+      const { waiting: waits, waitsFor, waitsOn, ranOn, ...turn } = run.turn;
       const direct = waits && theirs.has(run.turnId);
       const { turnId } = run;
       const waitingTaskId =
@@ -2652,6 +2652,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(waitingTaskId !== undefined && { waitingTaskId }),
           ...(waitsFor !== undefined && machines && { waitsFor }),
           ...(waitsOn && { waitsOn: asked && !answers(run) ? ("work" as const) : waitsOn }),
+          ...(ranOn !== undefined && machines && { ranOn }),
         },
       };
     });
@@ -2750,13 +2751,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   queueMicrotask(devicesChanged);
   let hasTeam = record.view((state) => state.team());
+  const ownerKnown = () => record.view((state) => state.ownerPerson()) !== null;
+  let hadOwner = ownerKnown();
   /**
    * Someone joined, was given another role or was removed. A removal ends their devices; either
    * ends the codes they made and those for them. A device whose role changed connects again, as its
    * welcome says what it may do. The open chats are sent anew, with a team also as the owner gives
-   * themselves another name, which its cards and messages say.
+   * themselves another name, which its cards and messages say, and once something first made their
+   * reference: from then on a message that names nobody isn't theirs (`isSendersOwn`).
    */
   const peopleChanged = ({ kind, payload }: StoredEvent): void => {
+    if (!hadOwner && ownerKnown()) {
+      hadOwner = true;
+      if (record.view((state) => state.team())) queueChats();
+    }
     if (kind === "owner.named") {
       peopleRead();
       if (record.view((state) => state.team())) queueChats();

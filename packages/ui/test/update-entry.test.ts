@@ -63,6 +63,28 @@ describe("F-524: the update button", () => {
     ]);
   });
 
+  it("#8386: an update that waits for room says so, and still opens the panel", () => {
+    expect(
+      at(
+        { kind: "verified", size: 100, ...offer },
+        {
+          install: {
+            kind: "restart-available",
+            offerId: "A",
+            needsRoom: { needed: 3_000_000_000, free: 1_800_000_000 },
+          },
+        },
+      ),
+    ).toEqual({
+      state: "needs-room",
+      text: "Update needs space",
+      name: "Update needs space: Clawtrate 1.1.0",
+      icon: "warn",
+      tone: "warn",
+      press: "panel",
+    });
+  });
+
   it("#5519: a failed check is grey with its triangle, as it looks again by itself; a failed download stays a warning", () => {
     expect(at({ kind: "failed", stage: "check", reason: "unreachable" })).toMatchObject({
       tone: "plain",

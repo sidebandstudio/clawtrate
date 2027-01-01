@@ -8,6 +8,7 @@ import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import { joinParts, turnParts } from "../bots/index.ts";
 import { readReferenceFile } from "../bots/references.ts";
 import type { EngineRecord } from "../record.ts";
+import { LANGUAGE_RULE } from "../rules.ts";
 import { when } from "../situation.ts";
 import { SERVICE_NAMES } from "../turns/speaker.ts";
 import { buildHandoff, type HandoffEntry } from "../turns/handoff.ts";
@@ -58,6 +59,7 @@ const RULES = [
     "on: never mention it.",
   "Keep it as short as a chat message. Use Markdown lightly, where it helps: bold, lists, links and " +
     "code. Use no headings, and write what would be a table as lines, one for each row.",
+  LANGUAGE_RULE,
 ];
 
 export interface LimitedTurn {

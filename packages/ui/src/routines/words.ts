@@ -82,6 +82,8 @@ export const ROUTINE_FILES = {
     count === 1
       ? "A file is missing. This routine won't run until you choose it again."
       : `${count} files are missing. This routine won't run until you choose them again.`,
+  /** The file chosen isn't where it was any more. */
+  moved: (name: string) => `${name} couldn't be read. It may have moved.`,
   /** Why it doesn't run, on its page. */
   lost: (files: readonly RoutineFile[]) => {
     const names = files.filter((file) => file.lost).map((file) => fileLabel(file, files));
@@ -170,7 +172,7 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
 
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
 export const whenAt = (ms: number, now: number, tz: string) =>
-  when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+  when(ms, now, tz).replace(/ (\d{1,2}:\d{2}(?:\s[AP]M)?)$/u, " at $1");
 
 /** `whenAt` in the routine's zone, named where it isn't the viewer's. */
 export function ownWhen(ms: number, now: number, routine: Routine): string {

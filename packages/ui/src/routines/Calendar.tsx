@@ -6,7 +6,13 @@
 // still listed. A day from today on can start a routine that runs once on it.
 
 import { SignInButton } from "../setup/SignInButton.tsx";
-import type { Bot, CalendarRuns, Routine, RoutineRun } from "@clawtrate/core";
+import {
+  CLOCK_HOURS,
+  type Bot,
+  type CalendarRuns,
+  type Routine,
+  type RoutineRun,
+} from "@clawtrate/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
@@ -15,7 +21,7 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
-import { STARTED_BY_HAND, outcomeOf, useAway } from "./History.tsx";
+import { STARTED_BY_HAND, outcomeOf, useAway, useHere } from "./History.tsx";
 import { runRevision, runTask, TURN_ENDED } from "./runHistory.ts";
 import { useKeyedRead } from "./read.ts";
 import {
@@ -103,7 +109,9 @@ const dayLabel = (ms: number) =>
     .format(ms)
     .replace(",", "");
 const timeName = (ms: number) =>
-  new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(ms);
+  new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", ...CLOCK_HOURS }).format(
+    ms,
+  );
 
 /** A top-of-the-hour cron schedule may start up to 5 minutes late, which the gateway does on purpose. */
 const mayStagger = (routine: Routine) =>
@@ -203,7 +211,9 @@ export function Calendar({
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
   const bridge = useBridge();
-  const engine = useClawtrateSelector((state) => state.connection.engine === true);
+  const here = useHere();
+  const engine = here.engine === true;
+  const accounts = useClawtrateSelector((state) => state.accounts);
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const away = useAway();
   const listedNow = useClawtrateSelector((state) => state.routines.routines);
@@ -543,6 +553,9 @@ export function Calendar({
                       run,
                       awayWait(workMachines, run),
                       null,
+                      here,
+                      workMachines,
+                      { accounts, botId: chip.routine.botId, workMachines },
                       away[run.missed ?? "unknown"],
                     );
                   const went =

@@ -1451,8 +1451,8 @@ export function Chat({
   );
   const underfoot = hasComposer ? footHeight + footGap : 0;
   // Leave a reading area beside the keyboard, even with a multi-line draft at AX5.
-  const tightChat =
-    duo && stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
+  const short = stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
+  const tightChat = duo && short;
   // Where each row sits in its cell of the list, and the reader's place among the rows.
   const boxes = useRef(new Map<string, { y: number; width: number; height: number }>());
   const extent = useRef({ view: 0, content: 0 });
@@ -1785,6 +1785,7 @@ export function Chat({
   // Make routine's editor, over the chat: what is in the message box stays as it is.
   const [routine, setRoutine] = useState<Draft | null>(null);
   const actions = useMessageActions({
+    tightQuote: short,
     taskKey: task.key,
     transcript,
     botName: bot.name,
@@ -3840,7 +3841,15 @@ export function Chat({
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
-        {hasComposer && actions.inlineQuote && <ClockRow>{actions.inlineQuote}</ClockRow>}
+        {hasComposer &&
+          actions.inlineQuote &&
+          (stacked(fontScale) ? (
+            <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
+              <ClockRow>{actions.inlineQuote}</ClockRow>
+            </ScrollView>
+          ) : (
+            <ClockRow>{actions.inlineQuote}</ClockRow>
+          ))}
         {(!hasComposer || actions.inlineQuote) && settledLine(false)}
         {hasComposer && (
           <View style={actions.inlineQuote ? { display: "none" } : { flexShrink: 1 }}>

@@ -1039,6 +1039,8 @@ function simctlLimit(args: string[]): number {
     // Below the five-minute hook limit, as above.
     case "terminate":
     case "keychain":
+    // A container lookup outlasted a minute even mid-test in run 53003654259.
+    case "get_app_container":
       return 4 * 60_000;
     // A read or a screenshot, each answered in seconds.
     default:
@@ -1996,7 +1998,7 @@ export function newestSnapshot(root: string): { path: string; time: number } | u
  * the app leaves the front. One that goes before it is converted is looked for again.
  */
 export async function switcherSnapshot(after: number, ms = 60_000) {
-  const container = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
+  const container = appContainer();
   const root = join(container, "Library/SplashBoard/Snapshots");
   const png = join(OUTPUT, "switcher.png");
   const snapshot = await until(
@@ -2333,9 +2335,12 @@ export async function screenText(
   return hierarchy(signal, deadline, maestro);
 }
 
+export function appContainer(): string {
+  return simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
+}
+
 /** How many of the app's own data files hold each needle, as UTF-8 or UTF-16. */
-export function containerHits(needles: string[]): number[] {
-  const root = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
+export function containerHits(needles: string[], root = appContainer()): number[] {
   const hits = needles.map(() => 0);
   const visit = (dir: string) => {
     let entries: Dirent[];
@@ -2361,8 +2366,7 @@ export function containerHits(needles: string[]): number[] {
 }
 
 /** The folders the app's share step holds in its cache now (`src/host/share.ts`), by name. */
-export function sharedFolders(): string[] {
-  const data = simctlRead(["get_app_container", env.device, env.bundle, "data"]).trim();
+export function sharedFolders(data: string): string[] {
   try {
     return readdirSync(join(data, "Library", "Caches", "clawtrate-share"));
   } catch {

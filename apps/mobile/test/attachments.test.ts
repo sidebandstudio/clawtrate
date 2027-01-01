@@ -1281,6 +1281,29 @@ async function onEngine(
 }
 
 describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
+  it("#9133: similar attachment names wrap at large text and keep distinct Remove labels", async ({
+    onTestFinished,
+  }) => {
+    native.window.fontScale = 3.571;
+    onTestFinished(() => void (native.window.fontScale = 1));
+    const { drawn } = await onEngine();
+    const names = ["Quarterly report A.pdf", "Quarterly report B.pdf"];
+    await choose(
+      drawn,
+      "files",
+      files(...names.map((name) => chosen(drawn.pickers, name, "application/pdf", 2048))),
+    );
+    for (const name of names) {
+      const label = drawn.renderer.root.find(
+        (node) => String(node.type) === "Text" && node.props.children === name,
+      );
+      expect(label.props.numberOfLines).toBeUndefined();
+    }
+    expect(all(drawn, "attached-remove").map((node) => node.props.accessibilityLabel)).toEqual(
+      names.map((name) => "Remove " + name),
+    );
+  });
+
   it('F-284 #3417: "+" at the left of the bar opens a system menu of Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
     const { drawn } = await onEngine();
     // "+" comes first in the bar, a round 40-point button with a 44-point target.
