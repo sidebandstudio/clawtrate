@@ -17,15 +17,15 @@ import { DOWNLOAD_PAGE, thisMacUpdate } from "../../src/main/update/this-mac.ts"
 import { thisMacNotes, type ThisMacNote } from "../../src/main/update/this-mac-note.ts";
 import { tempDir } from "./harness.ts";
 
-/** What happens just before a file is renamed in the background. */
-const atRename = vi.hoisted((): { once?: (() => void) | undefined } => ({}));
+/** What happens once a file is written, before whoever wrote it goes on. */
+const atWrite = vi.hoisted((): { once?: (() => void) | undefined } => ({}));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof NodeFs>();
-  const rename: typeof fs.rename = (...paths) => {
-    atRename.once?.();
-    return fs.rename(...paths);
+  const write: typeof fs.writeFile = async (...of) => {
+    await fs.writeFile(...of);
+    atWrite.once?.();
   };
-  return { ...fs, rename };
+  return { ...fs, writeFile: write };
 });
 
 const folders: ReturnType<typeof tempDir>[] = [];
@@ -209,6 +209,8 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     },
     overtake: (on: boolean) => (overtaken = on),
     at: (kind: string) => vi.waitFor(() => expect(mac.get().step.kind).toBe(kind)),
+    /** The step says "restarting" before the restart is asked for. What counts calls waits for this. */
+    over: () => vi.waitFor(() => expect(mac.busy()).toBe(false)),
   };
 }
 const id = "0.2.258|";
@@ -229,6 +231,7 @@ it("#9097: looking starts nothing, and two presses download and restart once", a
   expect(s.mac.update(id).outcome).toBe("started");
   await s.at("restarting");
   expect(s.mac.update(id).outcome).not.toBe("changed");
+  await s.over();
   expect(s.download).toHaveBeenCalledOnce();
   expect(s.askRestart).toHaveBeenCalledOnce();
   expect(s.seen.map(({ revision }) => revision)).toEqual(s.seen.map((_, at) => at + 1));
@@ -258,6 +261,7 @@ it("#9097: a bot at work is named and finishes its turn, and then the restart co
   expect(s.askRestart).not.toHaveBeenCalled();
   s.bot("idle");
   await s.at("restarting");
+  await s.over();
   expect(s.askRestart).toHaveBeenCalledOnce();
 });
 
@@ -265,14 +269,16 @@ it("#9097: a bot whose run the engine only tells of as the restart begins is wai
   const s = stand();
   await s.mac.open();
   // The update has the engine start nothing more, and hears what runs, before it asks.
+  const given: RestartAnswer[] = [];
   s.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
     s.bot("running");
-    expect(await question()).toBe("cancel");
+    given.push(await question());
     return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
   });
   s.answers.push("stop");
   s.mac.update(id);
   await s.at("waiting");
+  expect(given).toEqual(["cancel"]);
   expect(s.shown).not.toHaveBeenCalled();
   expect(s.mac.get()).toMatchObject({
     step: { kind: "waiting", for: "bots" },
@@ -282,6 +288,7 @@ it("#9097: a bot whose run the engine only tells of as the restart begins is wai
   s.answers.length = 0;
   s.bot("idle");
   await s.at("restarting");
+  await s.over();
   expect(s.askRestart).toHaveBeenCalledTimes(2);
 });
 
@@ -296,6 +303,7 @@ it("#9097: a bot that finished again before the restart was let go doesn't end t
   });
   s.mac.update(id);
   await s.at("restarting");
+  await s.over();
   expect(s.askRestart).toHaveBeenCalledTimes(2);
 });
 
@@ -304,15 +312,17 @@ it("#9097: once macOS has the file, or with Update now, a bot at work is asked a
     const s = stand();
     await s.mac.open();
     s.answers.push("cancel");
+    const given: RestartAnswer[] = [];
     s.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
-      if (!now) expect(await question()).toBe("cancel");
+      if (!now) given.push(await question());
       s.bot("running");
       s.answers.push("stop");
-      expect(await question()).toBe(now ? "cancel" : "stop");
+      given.push(await question());
       return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
     });
     s.mac.update(id, { now });
-    await vi.waitFor(() => expect(s.shown).toHaveBeenCalledTimes(now ? 1 : 2));
+    await vi.waitFor(() => expect(given).toEqual(now ? ["cancel"] : ["cancel", "stop"]));
+    expect(s.shown).toHaveBeenCalledTimes(now ? 1 : 2);
   }
 });
 
@@ -396,19 +406,50 @@ it("#9097: a separate engine goes first, and its failure leaves the app as it is
   expect(await next.notes.read()).toBeNull();
 });
 
+it("#9097: Not now while the press is still being noted leaves a separate engine as it is", async () => {
+  const s = stand();
+  s.addEngine();
+  // Settings' own press waits for that engine's bots already.
+  s.engineAt({ phase: "waiting" });
+  await s.mac.open();
+  s.mac.update("0.2.258|0.2.258");
+  const noted = s.notes.read();
+  expect(s.mac.stop().outcome).toBe("stopped");
+  expect(await noted).toMatchObject({ at: "engine" });
+  // The press ends by clearing its note.
+  await vi.waitFor(async () => expect(await s.notes.read()).toBeNull());
+  expect(s.engineUpdate.dismiss).toHaveBeenCalledOnce();
+  expect(s.engineUpdate.update).not.toHaveBeenCalled();
+  expect(s.download).not.toHaveBeenCalled();
+});
+
+it("#9097: a quit just before the restart is asked for doesn't ask for it", async () => {
+  const s = stand();
+  await s.mac.open();
+  const write = s.notes.write;
+  vi.spyOn(s.notes, "write").mockImplementation(async (note) => {
+    await write(note);
+    if (note.at === "restart") s.mac.close();
+  });
+  s.mac.update(id);
+  await s.over();
+  expect(s.download).toHaveBeenCalledOnce();
+  expect(s.askRestart).not.toHaveBeenCalled();
+  expect(await s.notes.read()).toBeNull();
+});
+
 it("#9097: a note still on its way to the disk as the app ends doesn't come back", async () => {
   const dir = tempDir();
   folders.push(dir);
   const notes = thisMacNotes(dir.path);
-  let ends: (() => void) | undefined = notes.clearNow;
-  const end = () => {
-    ends?.();
-    ends = undefined;
-  };
-  atRename.once = end;
-  await notes.write({ from: "0.2.257", app: "0.2.258", engine: null, at: "waiting" });
-  atRename.once = undefined;
-  end();
+  const note: ThisMacNote = { from: "0.2.257", app: "0.2.258", engine: null, at: "file" };
+  await notes.write(note);
+  expect(await notes.read()).toEqual(note);
+  const ends = vi.fn(notes.clearNow);
+  atWrite.once = ends;
+  await notes.write({ ...note, at: "waiting" });
+  atWrite.once = undefined;
+  expect(ends).toHaveBeenCalledOnce();
   expect(await thisMacNotes(dir.path).read()).toBeNull();
 });
 
@@ -685,18 +726,17 @@ it("#9097: after Keep working in a quit's question the update waits for the bot 
   s.bot("running");
   s.mac.update(id);
   await s.at("waiting");
-  const ended = vi.fn();
+  const given: RestartAnswer[] = [];
   s.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
-    expect(await question()).toBe("stop");
+    given.push(await question());
     // The quit asked about since then ended the restart before it asked again.
     s.overtake(true);
     s.answers.push("cancel");
-    ended();
     return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
   });
   s.answers.push("stop");
   s.mac.update(id, { now: true });
-  await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(given).toEqual(["stop"]));
   await s.at("waiting");
   // The question was told, so it asks about the same bot anew.
   expect(s.answers).toEqual([]);
@@ -704,5 +744,6 @@ it("#9097: after Keep working in a quit's question the update waits for the bot 
   s.overtake(false);
   s.bot("idle");
   await s.at("restarting");
+  await s.over();
   expect(s.askRestart).toHaveBeenCalledTimes(2);
 });

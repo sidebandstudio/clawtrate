@@ -326,6 +326,8 @@ export function thisMacUpdate(options: ThisMacOptions) {
     const { home, id, version } = of.engine!;
     of.at = "engine";
     await note(of, "engine");
+    // "Not now" can come while it is written: Settings' own wait for the bots offers it already.
+    if (of.stopped || closed) return false;
     const refuse = (reason: string, more: Partial<Failed> = {}) => {
       const count = (refusals.get(version) ?? 0) + 1;
       refusals.set(version, count);
@@ -465,6 +467,7 @@ export function thisMacUpdate(options: ThisMacOptions) {
       }
       of.at = "restart";
       await note(of, "restart");
+      if (closed) return;
       publish();
       let stays = false;
       let asked = false;

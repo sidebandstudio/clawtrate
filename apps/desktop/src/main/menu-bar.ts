@@ -477,7 +477,6 @@ export function restartQuestion(
       looked = false;
       confirmed = first;
       named = undefined;
-      covered = [];
       return "cancel";
     }
     const engine = own();
