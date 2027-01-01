@@ -1163,6 +1163,8 @@ const changesSaid = {
   since: NUMBER,
   at: NUMBER,
 };
+/** Which run a bot changed something of itself in (`MadeInRun`). */
+const madeInRun = { turnId: ID, setup: FLAG };
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
   "branched-from": object<Extract<EngineLine, { kind: "branched-from" }>>()({
@@ -1253,6 +1255,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     name: NAME,
@@ -1343,6 +1346,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   }),
   "mac-view-only": object<Extract<EngineLine, { kind: "mac-view-only" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     undone: FLAG,
@@ -1369,6 +1373,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
   "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     setting: ENUM,
@@ -1379,6 +1384,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   // Its levels are efforts, as a move's line keeps them.
   "run-setting-changed": object<Extract<EngineLine, { kind: "run-setting-changed" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     setting: ENUM,
@@ -1538,6 +1544,7 @@ const missedRun = object<MissedRun>()({
 });
 const limitLowered = object<LimitLowered>()({
   kind: ENUM,
+  ...madeInRun,
   botId: ID,
   changeId: BRIEF_ID,
   from: NUMBER,

@@ -261,11 +261,14 @@ export function SubscriptionLine({
 export function SettingLine({
   line,
   bot,
+  quotes = true,
 }: {
   line:
     | Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" | "mac-view-only" }>
     | LimitLowered;
   bot: string;
+  /** Whether a new job's words are under the line. */
+  quotes?: boolean;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
@@ -326,7 +329,7 @@ export function SettingLine({
           ? macViewOnlyLineWords(line, bot, shows.undoing)
           : limitLineWords(line, bot, shows.undoing);
   const job =
-    line.kind !== "bot-setting-changed" || line.undone || shows.undoing
+    !quotes || line.kind !== "bot-setting-changed" || line.undone || shows.undoing
       ? null
       : settingJobWords(line);
   return (

@@ -53,6 +53,12 @@ export const JOB_PROMPT = "What is it for?";
 export const JOB_ROW = "What it's for";
 /** On the engine, the ask a bot a bot made is sent: its job is already its own instructions. */
 export const MADE_SETUP_ASK = "Set yourself up for the job you were made for.";
+/**
+ * The ask this app sends, once the job is saved: it says so, so the bot doesn't save it again, and
+ * asks for one answer at the end instead of every step.
+ */
+export const QUIET_SETUP_ASK =
+  "Set yourself up for your job, which is already saved. Don't tell me each step. At the end, say in two or three sentences what you understood, and ask what you still need to know.";
 /** The job field's example (New bot). */
 export const JOB_EXAMPLE = "For example: keeps my reading list and tells me what to read next";
 /** New bot's button on its last step: it makes the bot and asks it to set itself up. */

@@ -55,6 +55,15 @@ export type KeptSend = {
   edit?: string;
   /** Stop and settle separates each returned message from the next with a blank line. */
   paragraph?: true;
+  /** A waiting message edited apart from a draft (#6500): it only goes into an empty box. */
+  alone?: true;
+  /**
+   * A waiting message as it was before it was edited, which Cancel left here as nothing was before it
+   * in its chat (#6500). It never went under its id, so its row has Send.
+   */
+  canceled?: true;
+  /** What was made of a waiting message, by the id that one had for Cancel (`Edit`). */
+  corrects?: string;
   app?: string;
   /**
    * Taken out by a Stop and settle that isn't over, from an engine that doesn't say when it was
@@ -111,7 +120,7 @@ const here = new Map<string, { key: string; dropped?: true }>();
  * the storage has of it says neither that file's name nor a reason that may (#6804).
  */
 const whole = new Map<string, { send: KeptSend; stored: string }>();
-const withoutNames = (send: KeptSend): KeptSend => ({
+export const withoutNames = (send: KeptSend): KeptSend => ({
   ...send,
   ...(send.said && { said: { ...send.said, reason: keptReason(send.said.reason) } }),
   files: send.files.map((file) =>
@@ -517,7 +526,11 @@ export function keepLeft(key: string, send: KeptSend): boolean {
   return true;
 }
 
-const keyIn = (name: string, { id }: KeptSend) => name.slice(START.length, -(id.length + 1));
+/** The key of the draft that one kept under `name` is of. */
+export const keyIn = (name: string, { id }: KeptSend) => name.slice(START.length, -(id.length + 1));
+/** Keeps one that waits as it goes out; null once it is gone, or while something else has it. */
+export const keepWaiting = (name: string, send: KeptSend) =>
+  here.has(send.id) || read(name) === null ? null : keepSend(keyIn(name, send), send);
 /** The keys that start with `start` of the drafts with a message kept here. */
 export const keysWithSends = (start: string): string[] =>
   keptWhere((each) => each.startsWith(START + start)).map(({ name, send }) => keyIn(name, send));
@@ -528,6 +541,9 @@ export function endSends(start: string, gone: (send: KeptSend, key: string) => b
     if (gone(send, keyIn(name, send))) remove(name);
 }
 
+/** Whether what was made of the waiting message `id` is kept for the draft `key`, on its way. */
+export const keepsCorrection = (key: string, id: string): boolean =>
+  keptFor([key]).some(({ send }) => send.corrects === id);
 /** Whether the browser keeps the message of the id `id`, whichever draft it was. */
 export function keepsSend(id: string): boolean {
   try {

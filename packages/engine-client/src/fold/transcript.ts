@@ -24,6 +24,7 @@ import {
   isTerminal,
   type MessageReaction,
   type LimitLowered,
+  type MadeInRun,
   type MissedRun,
   type RoutineMade,
   MISSED_WHYS,
@@ -54,6 +55,7 @@ import type {
   Brief,
   BotChangesSaid as WireChangesSaid,
   BotRules,
+  MadeInTurn,
   Message,
   Task,
   TaskFile,
@@ -216,6 +218,12 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
   return { people, others, unknown, ...(device && { device }), changes, more, since, at };
 }
 
+/** The run a bot changed something of itself in, where the engine says it. */
+const madeIn = ({ turnId, setup }: MadeInTurn): MadeInRun => ({
+  ...(isId(turnId) && { turnId }),
+  ...(setup === true && { setup }),
+});
+
 /**
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
@@ -273,7 +281,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;
       const kind = line.kind;
-      return { kind, botId, changeId, name, change, ...(noUndo && { noUndo }), undone };
+      const said = { kind, botId, changeId, name, change, undone, ...madeIn(line) };
+      return { ...said, ...(noUndo && { noUndo }) };
     }
     case "brief-proposed": {
       const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;
@@ -324,14 +333,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     }
     case "bot-setting-changed": {
       const { botId, changeId, setting, undone } = line;
-      const said = { kind: line.kind, botId, changeId, setting, undone };
+      const said = { kind: line.kind, botId, changeId, setting, undone, ...madeIn(line) };
       if (setting === "job" && typeof line.job === "string")
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
     }
     case "mac-view-only": {
       const { botId, changeId, undone } = line;
-      return { kind: line.kind, botId, changeId, undone };
+      return { kind: line.kind, botId, changeId, undone, ...madeIn(line) };
     }
     case "asking-turned-off": {
       const { botId, by, device } = line;
@@ -353,17 +362,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "run-setting-changed": {
       // The words name the level as the engine says it; what Undo puts back stays the engine's.
       const { botId, changeId, setting, undone } = line;
-      if (line.setting === "fast") return { kind: line.kind, botId, changeId, setting, undone };
+      const said = { kind: line.kind, botId, changeId, setting, undone, ...madeIn(line) };
+      if (line.setting === "fast") return said;
       return {
-        kind: line.kind,
-        botId,
-        changeId,
-        setting,
+        ...said,
         // None applies once undone where the model offers no level now.
         ...(line.fromShown === null ? {} : { from: line.fromShown }),
         to: line.to,
         ...(line.from === null ? {} : { back: line.from }),
-        undone,
       };
     }
     case "routine-changed": {
@@ -481,13 +487,16 @@ export function briefOf(record: TaskRecord): string | null {
 }
 
 /** A bot's own change to its daily run limit or its weekly limit, as its line is drawn. */
-const loweredOf = ({ kind, botId, changeId, from, to, undone }: Lowered): LimitLowered => ({
-  kind,
-  botId,
-  changeId,
-  ...(from === null ? {} : { from: typeof from === "number" ? from : from.tokens }),
-  to,
-  undone,
+const loweredOf = (line: Lowered): LimitLowered => ({
+  kind: line.kind,
+  botId: line.botId,
+  changeId: line.changeId,
+  ...(line.from !== null && {
+    from: typeof line.from === "number" ? line.from : line.from.tokens,
+  }),
+  to: line.to,
+  undone: line.undone,
+  ...madeIn(line),
 });
 type Lowered = NonNullable<Message["limitLowered"] | Message["weekLowered"]>;
 
