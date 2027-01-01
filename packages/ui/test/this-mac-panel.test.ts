@@ -56,10 +56,14 @@ it("#9097: while the separate engine waits for its bots the panel offers what th
   expect(buttons({ kind: "waiting", for: "other" })).toEqual(["Updating…"]);
 });
 
-const FAILED = {
-  ...{ kind: "failed", at: "download", version: "0.2.255", reason: "unreachable" },
-  ...{ engineUpdated: null, again: true },
-} as const;
+const FAILED: ThisMacUpdate["last"] = {
+  kind: "failed",
+  at: "download",
+  version: "0.2.255",
+  reason: "unreachable",
+  engineUpdated: null,
+  again: true,
+};
 
 it.each([
   ["Update", { kind: "idle" }, null],
