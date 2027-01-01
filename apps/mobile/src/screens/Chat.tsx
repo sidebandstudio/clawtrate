@@ -4014,6 +4014,7 @@ export function Chat({
         <RoutineEditor
           state={state}
           target={{ mode: "new", botId: routine.botId, from: routine }}
+          now={now}
           onClose={() => setRoutine(null)}
           onSaved={() => {
             setRoutine(null);
