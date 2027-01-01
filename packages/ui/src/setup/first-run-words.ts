@@ -245,7 +245,7 @@ export const FIRST_RUN_WORDS = {
   /** One that is there, starts and fails; above the command that installs that copy again. */
   doesntStart: (name: string) => `${name} is installed, but it doesn't start.`,
   installAgain: (row: EngineAgent) =>
-    `Run this in ${onWindows(row.installCommand) ? "PowerShell" : "Terminal"} to install it again, then press Check again.`,
+    `Run this in ${isWindowsPc(row) ? "PowerShell" : "Terminal"} to install it again, then press Check again.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,
