@@ -2438,7 +2438,7 @@ process.kill(process.pid, "SIGKILL");`,
       });
     free();
     const running = takeHomeLock(home);
-    await expect(startEngine(own)).rejects.toThrow(HomeInUseError);
+    await expect(startEngine({ ...own, homeWaitMs: 0 })).rejects.toThrow(HomeInUseError);
     running.release();
     expect([schemaAt(record), markAt(record)]).toEqual([BEFORE, BEFORE]);
     expect(heldAt(home, { version: "2.0.0", now: 9 }).mode).toBe("closed");

@@ -191,6 +191,8 @@ export interface RunServeOptions {
   defaultPort?: number;
   /** How long a service's engine whose record is blocked waits before it ends to look again: `BLOCKED_MS`. */
   blockedMs?: number;
+  /** As `StartEngineOptions.homeWaitMs`; for tests. */
+  homeWaitMs?: number;
   /**
    * This computer's `work` home: the engine in its default home, the person's own, moves its bots
    * to the computer that home joined (`StartEngineOptions.workHome`). One given `--home` doesn't.
@@ -361,6 +363,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.serial && { serial: options.serial }),
     ...(options.update && { update: options.update }),
     stop: options.stop,
+    ...(options.homeWaitMs !== undefined && { homeWaitMs: options.homeWaitMs }),
     ...(options.programRoot === undefined ? {} : { programRoot: options.programRoot }),
     // A line its output can't take, as once that output's reader has closed, ends nothing.
     log: logTo(options.stdout),

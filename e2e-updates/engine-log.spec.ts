@@ -38,7 +38,7 @@ test("#9301: the app's log says why its engine didn't start, once, and its exit 
       main: "out/main/index.js",
     }),
   );
-  // Another engine has the home, as one of an app that ended a moment ago still can.
+  // Another engine has the home and keeps it, past the wait for one that only ends (#9305).
   const profile = join(dir, "profile");
   const home = join(profile, "engine");
   mkdirSync(home, { recursive: true });

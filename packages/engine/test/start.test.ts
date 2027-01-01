@@ -37,6 +37,7 @@ import {
 } from "../src/index.ts";
 import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 import { EARLY_GOOGLE_FILE } from "../src/connections/mac.ts";
+import { HOME_ASK_MS, HOME_WAIT_LINE, HOME_WAIT_MS } from "../src/start.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "./google-module.ts";
 
@@ -382,7 +383,7 @@ describe("starting the engine", () => {
   it("runs one engine a home: refused here and in another process while it runs, free once it closes or its process ends", async () => {
     const home = newHome();
     const { engine } = await start(home, scripted([]).agents);
-    const options = { home, ownerSecret: SECRET, agents: new Map(), env: ENV };
+    const options = { home, ownerSecret: SECRET, agents: new Map(), env: ENV, homeWaitMs: 0 };
     await expect(startEngine(options)).rejects.toThrow(HomeInUseError);
     expect(await child(home, "close")).toBe("HomeInUseError");
     await engine.close();
@@ -392,6 +393,56 @@ describe("starting the engine", () => {
     const next = (await start(home, scripted([]).agents)).engine;
     await next.close();
   }, 20_000);
+
+  it("#9305: starts once an engine that still ends with a run open lets go of the home, and runs it once", async () => {
+    const home = newHome();
+    const opening = reached(() => new Promise(() => {}));
+    const { engine, clock } = await start(home, scripted([ASK], { open: opening.hook }).agents);
+    let peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Hi");
+    await opening.was;
+    let closed = false;
+    const closing = engine.close().then(() => (closed = true));
+
+    const second = scripted([say("Back")]);
+    let started = false;
+    const next = startEngine({ home, ownerSecret: SECRET, agents: second.agents, env: ENV });
+    onTestFinished(() => next.then((again) => again.close()));
+    void next.then(() => (started = true));
+    // Refused at once, it fails here.
+    await Promise.race([next, new Promise((resolve) => setTimeout(resolve, 2 * HOME_ASK_MS))]);
+    expect([closed, started]).toEqual([false, false]);
+    while (!closed) {
+      clock.advance(SESSION_OPEN_WAIT_MS);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await closing;
+
+    peer = await owner((await next).port);
+    const shown = await snapshotWhen(peer, taskId, replied("Back"));
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(second.counts.started).toBe(1);
+  });
+
+  it("#9305: is refused with the same words once its wait for an engine that runs there is over", async () => {
+    const home = newHome();
+    await start(home, scripted([]).agents);
+    const clock = manualClock();
+    let refused: unknown;
+    const lines: string[] = [];
+    const log = (line: string) => void lines.push(line);
+    const options = { home, ownerSecret: SECRET, agents: new Map(), env: ENV, clock, log };
+    void startEngine(options).catch((error: unknown) => (refused = error));
+    while (refused === undefined) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      clock.advance(HOME_ASK_MS);
+    }
+    expect(refused).toMatchObject({ message: `Another engine is running in ${home}.` });
+    expect(lines).toEqual([HOME_WAIT_LINE]);
+    expect(clock.now()).toBeGreaterThan(HOME_WAIT_MS);
+    expect(HOME_WAIT_MS).toBeGreaterThan(SESSION_OPEN_WAIT_MS);
+  });
 
   it("ends a name call at once when it closes, without waiting on it", async () => {
     const home = newHome();

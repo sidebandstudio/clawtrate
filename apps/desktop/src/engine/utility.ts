@@ -208,7 +208,7 @@ function readStart(data: unknown): EngineStart | null {
   };
 }
 
-/** What the engine gets of this computer besides its agents and their environment; a test, its clock. */
+/** What the engine gets of this computer besides its agents and their environment; a test, its times. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
   | "google"
@@ -224,6 +224,7 @@ export type FromThisComputer = Pick<
   | "workHome"
   | "serial"
   | "clock"
+  | "homeWaitMs"
 >;
 
 /** The local network, listened on only once the person turns it on from the app. */
@@ -335,6 +336,7 @@ function listen(
   env: Readonly<Record<string, string>>,
   machine: FromThisComputer,
   log: (line: string) => void,
+  stopWaiting: AbortSignal,
 ): Promise<Engine> {
   const options = {
     home: start.home,
@@ -342,6 +344,7 @@ function listen(
     agents,
     env,
     log,
+    stopWaiting,
     ...machine,
     desktopWork:
       process.platform === "darwin" && start.reachesHome && machine.workHome !== undefined,
@@ -384,6 +387,7 @@ export function serveEngine(
       if (start === null || main === undefined)
         return reject(new Error("The engine was started without its start."));
       let stopped = false;
+      const waiting = new AbortController();
       /** Why it didn't start, said to the main process: its stop ends this process with the error. */
       let failed: { error: unknown } | null = null;
       const begin = async () => {
@@ -400,15 +404,18 @@ export function serveEngine(
             }),
           },
           fileNotRemovedTo(main),
+          waiting.signal,
         );
       };
       const engine = begin();
       engine.then(started, () => {});
-      // A stop during start-up waits for the start, then closes what it started.
+      // A stop during start-up waits for the start, then closes what it started. A start that only
+      // waits for another engine to let go of the home ends at once.
       const stop = () => {
         if (failed !== null) return reject(failed.error);
         if (stopped) return;
         stopped = true;
+        waiting.abort();
         void engine.then((started) => started.close()).then(resolve, reject);
       };
       main.on("message", ({ data: message }) => {
