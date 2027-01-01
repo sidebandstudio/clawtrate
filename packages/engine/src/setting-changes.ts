@@ -106,8 +106,11 @@ export interface SettingEntry {
   write(of: string, value: unknown, from: unknown, state: StateView): Payload;
   /** It can't be undone: it always asks on a card, and its line has no Undo from the start. */
   final?: true;
-  /** How Undo puts `was` back, for a setting whose own command only ever takes away. */
-  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision;
+  /**
+   * How Undo puts `was` back, for a setting whose own command only ever takes away; undefined when
+   * the command itself does it.
+   */
+  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision | undefined;
   /** Whether `putBack` only starts work, whose own report marks the line undone once it is done. */
   readonly putBackLater?: true;
   /**
@@ -118,7 +121,7 @@ export interface SettingEntry {
   access?(from: unknown, to: unknown): "more" | "less";
   /**
    * Only a person's own message asks for it, each of whose words may change settings: refused with
-   * no card in any other run, a routine's too.
+   * no card in any other run, a routine's too. In theirs only more access asks on a card.
    */
   readonly personsOnly?: true;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */

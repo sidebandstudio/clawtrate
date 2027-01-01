@@ -1,6 +1,6 @@
 // The tools a bot changes its own access with (#3873; `bots/access-settings.ts`), each only its own:
 // which other bots may message it, whether it reads About you, what it does without asking, and what
-// it asks about before each use (#5129), which it only ever adds to.
+// it asks about before each use (#5129, #9112).
 // Less goes at once, with a line the person can undo. More always asks the person on a card.
 import { settingRefusal } from "../setting-refusal.ts";
 import {
@@ -128,6 +128,7 @@ export const askAgain = defineTool({
 });
 
 const ASKED_ALREADY = "You ask before that each time already. Nothing was changed.";
+const STOPPED_ALREADY = "You don't ask before that each time already. Nothing was changed.";
 /** Names a refusal gives of what the bot can be made to ask about. */
 const NAMES_GIVEN = 30;
 
@@ -178,6 +179,33 @@ const listed = (names: readonly string[]): string =>
   names.slice(0, NAMES_GIVEN).join(", ") +
   (names.length > NAMES_GIVEN ? ` and ${names.length - NAMES_GIVEN} more` : "");
 
+/**
+ * Takes what `name` names off the bot's own list, once the person allowed it on a card. Only what is
+ * on the list: the rest of what it asks about is Ask before changes.
+ */
+async function stopAsking(context: ToolContext, bot: BotRow, name: string): Promise<string> {
+  const named = [name, `${OWN}${name}`].map((each) => asksFirstOf(bot.id, each));
+  const entry = bot.askFirst.find((each) => named.includes(asksFirstOf(bot.id, each)));
+  if (entry === undefined) {
+    const list = [...new Set(bot.askFirst.map(plain))];
+    return refuse(
+      "That isn't on what you ask about each time. Nothing was changed." +
+        (list.length === 0 ? "" : ` On it: ${listed(list)}.`) +
+        (bot.permissions === "ask"
+          ? " You ask because Ask before changes is on. Only if the person wants no more asking at " +
+            "all, set_asking shows them the card that turns it off."
+          : ""),
+    );
+  }
+  const { server, tool } = entry.startsWith("mcp__") ? serverOf(entry) : { server: "" };
+  if (!entry.startsWith(OWN) && tool !== undefined && bot.askFirst.includes(`mcp__${server}`))
+    return refuse(
+      `All of ${server} is on your list too, so you would still ask. Nothing was changed. To stop, ` +
+        `take mcp__${server} off, if the person wants that.`,
+    );
+  return changeSetting(context, "asks-first", asksFirstOf(bot.id, entry), [], STOPPED_ALREADY);
+}
+
 /** Refuses a name that is none of `all`, with those it is part of, or else what there is. */
 function notNamed(name: string, all: readonly Askable[], deny: readonly string[]): never {
   const [part, can] = [
@@ -209,8 +237,9 @@ export const askBeforeEachUse = defineTool({
   name: "ask_before_each_use",
   description:
     "Makes you ask the person before each use of one thing, as Ask first in Rules in your settings " +
-    "does. It only adds to your own list: only the person takes something off it, and another bot's " +
-    "list is in that bot's settings. Use it only when the person asks for it in the chat, and ask " +
+    "does, or with on false lets you stop asking about it, as when they say \"you don't have to ask " +
+    'before the web any more". That shows them a card, and only their press does it. It changes your ' +
+    "own list alone: another bot's list is in that bot's settings. Use it only when the person asks for it in the chat, and ask " +
     "them which they mean when their words fit more than one. Tell them all it returns. " +
     "Clawtrate's own tools ask from the next use, the rest from your next run. The task shows a line " +
     "the person can undo. Returns what holds now, read back after the change, or why nothing was " +
@@ -226,7 +255,9 @@ export const askBeforeEachUse = defineTool({
     on: z
       .boolean()
       .optional()
-      .describe("Leave it out. false, to take one off, is refused: only the person does that."),
+      .describe(
+        "false to stop asking about it, which the person allows on a card. Else leave it out.",
+      ),
     bot: z.string().optional().describe("Another bot's name, when the person named one."),
   },
   ownCard: true,
@@ -240,19 +271,17 @@ export const askBeforeEachUse = defineTool({
         other === undefined
           ? "No bot of the person's has that name. Nothing was changed."
           : settingRefusal(
-              `You can only add to your own list. Only the person can change ${other.name}'s list.`,
+              `You can only change your own list. Only the person can change ${other.name}'s list.`,
               { part: "rules", botId: other.id },
             ),
       );
-    if (on === false)
-      return refuse(
-        settingRefusal(
-          "You can only add to this list. Only the person can take one off. Nothing was changed.",
-          { part: "rules" },
-        ),
-      );
     if (plain(name) === "send_gmail")
-      return "Sending from a connected Google account always asks the person already. Nothing was changed.";
+      return on === false
+        ? refuse(
+            "Sending from a connected Google account always asks the person. Nothing was changed.",
+          )
+        : "Sending from a connected Google account always asks the person already. Nothing was changed.";
+    if (on === false) return stopAsking(context, bot, name);
     // Where nobody says, the change's own check does.
     const all = askable(bot, context.canAsk?.()(bot) ?? { connected: true });
     const deny = bot.rules?.deny ?? [];
