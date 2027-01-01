@@ -42,7 +42,8 @@ export const madeNotes = (folder: string) => {
         const note = JSON.stringify({ agent, ...made });
         writeFileSync(file(made), note, { mode: 0o600, flush: true });
       } catch {
-        // The install goes on. Only a crash during it would leave a folder that nobody clears.
+        // The install goes on. Without its note, a folder that a crash or a close leaves is cleared by
+        // nobody; without its job there, the next start installs again and doesn't ask for that first.
       }
     },
     drop(made: Made): void {
