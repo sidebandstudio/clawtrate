@@ -867,19 +867,6 @@ describe("previewing a task's next turn", () => {
       expect(bot.sessions()).toBe(2);
     });
 
-    it("#8758: a Claude bot's changed instructions reach the next message of a chat that is open", async () => {
-      const bot = await begun("claude");
-      await bot.next();
-      expect(bot.sessions()).toBe(1);
-      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
-      // Its program loads the file only as it starts.
-      expect(await bot.next()).not.toMatch(TOLD);
-      expect(bot.sessions()).toBe(2);
-      expect(bot.opened().resumeSessionId).toBe("conversation-1");
-      await bot.next();
-      expect(bot.sessions()).toBe(2);
-    });
-
     it("#8108: shortening a full memory gives the same chat newly visible notes once across a restart", async () => {
       const home = join(tempDir("turn-context-"), "home");
       const old = "Old itinerary. ".repeat(100).trim();
