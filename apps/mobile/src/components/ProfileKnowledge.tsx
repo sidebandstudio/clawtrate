@@ -1,5 +1,6 @@
 import {
   CONNECTION_CHANGED,
+  MAX_BOT_FILE_GIVEN_NAME,
   MAX_REFERENCE_BYTES,
   createStore,
   fromBase64,
@@ -500,7 +501,8 @@ function GiveSheet({
   saved: (use: W.ReferenceUse) => void;
 }) {
   const { c } = useTheme();
-  const { pickers, send, redactExcerpt } = useRuntime();
+  const { client, pickers, send, redactExcerpt } = useRuntime();
+  const anyLanguage = () => client.store.get().connection.givenNames === true;
   const animation = useSheetAnimation();
   const { draft, saving, answered, error } = useSyncExternalStore(edit.subscribe, edit.get);
   const { file, use, text, scope } = draft;
@@ -545,7 +547,7 @@ function GiveSheet({
   const [replacement, setReplacement] = useState<ReturnType<typeof fileReplacement> | null>(null);
   const replace = (picked: PickedText | null) => {
     if (!live.current || edit.get().draft !== draft || edit.get().saving) return;
-    const next = fileReplacement(draft, picked);
+    const next = fileReplacement(draft, picked, anyLanguage());
     if (next.question) setReplacement(next);
     else change(next.to);
   };
@@ -610,7 +612,9 @@ function GiveSheet({
     if (invalid) return edit.set({ draft, saving: false, answered, error: invalid });
     try {
       // The phone sends directly to the session. Apply the Mac bridge's byte and name limits too.
-      const command = parseBridgeCommand(giveReference(draft, botId, usesProfile, check()));
+      const command = parseBridgeCommand(
+        giveReference(draft, botId, usesProfile, check(), anyLanguage()),
+      );
       edit.set({ draft, saving: true, answered });
       await send(command);
     } catch (failure) {
@@ -638,6 +642,11 @@ function GiveSheet({
     placeholder?: string,
   ) => {
     const isName = key === "fileName" || key === "stepsName";
+    const limits = {
+      fileName: MAX_BOT_FILE_GIVEN_NAME,
+      stepsName: NAME_MAX,
+      stepsWhen: STEPS_WHEN_MAX,
+    };
     return (
       <>
         <Txt weight="medium">{label}</Txt>
@@ -651,7 +660,7 @@ function GiveSheet({
           autoCapitalize={isName ? "none" : "sentences"}
           placeholder={placeholder}
           placeholderTextColor={c["text-faint"]}
-          maxLength={isName ? NAME_MAX : key === "stepsWhen" ? STEPS_WHEN_MAX : undefined}
+          maxLength={key === "text" ? undefined : limits[key]}
           onChangeText={(value) =>
             change(key === "text" ? { text: value, corrected: file !== null } : { [key]: value })
           }

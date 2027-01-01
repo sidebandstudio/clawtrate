@@ -144,6 +144,8 @@ import {
   markArrived,
   finishMove,
   moveKept,
+  beginJoin,
+  endJoin,
   needsRecipient,
   keptNeedsRecipient,
   typedHere,
@@ -609,9 +611,12 @@ export function followDraft(
   const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
   const marks = privateCopies(was, now);
   // Storage can't speak for words it didn't take.
-  const moved = unkeptDrafts().has(now)
+  const isOnlyHere = unkeptDrafts().has(now);
+  const tried = isOnlyHere
     ? "join"
     : moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
+  // With no room to join them safely both stay as they are, unless the other is in this window alone.
+  const moved = tried === "join" && !beginJoin(was, now) && !isOnlyHere ? false : tried;
   if (moved === true && holds(there)) {
     Object.assign(there, { text: "", handTo: null, chips: [], tasks: [], files: [], names: [] });
     theirs.length = 0;
@@ -680,6 +685,7 @@ export function followDraft(
   keepFiles(scope, to, [...there.files, ...files]);
   moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
+  endJoin(now);
   return text === drawn;
 }
 

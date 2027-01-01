@@ -5,6 +5,7 @@ import {
   otherZone,
   routineZone,
   scheduleWords,
+  viewersZone,
   viewerZone,
   when,
   yourTime,
@@ -213,7 +214,7 @@ export function dueWords(
   if (routine.nextRunAt === null) return null;
   const tz = zoneOf(routine);
   const due = whenAt(routine.nextRunAt, now, tz);
-  return tz === viewerZone() ? due : `${due} ${zoneCity(tz)} time`;
+  return viewersZone(tz) ? due : `${due} ${zoneCity(tz)} time`;
 }
 
 /**
@@ -310,7 +311,7 @@ const fullAt = (ms: number, now: number, tz: string) =>
 /** Skip and Undo show each time on the viewer's own day, just as the editor does. */
 function withLocalTime(routine: Routine, at: number, time: string): string {
   const zone = zoneOf(routine);
-  return zone === viewerZone() ? time : `${time} (${yourTime(at, zone)})`;
+  return viewersZone(zone) ? time : `${time} (${yourTime(at, zone)})`;
 }
 
 export const skipMenuTime = (routine: Routine, at: number, now: number) =>

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BOT_MIN_EVERY_MS, timeOnDays, type Schedule } from "../checkins/schedule.ts";
 import { isOver, type ListedCheckIn, type ShownCheckIn } from "../checkins/state.ts";
+import { listedZone } from "../situation.ts";
 import type { CommitResult } from "../types.ts";
 import type { RoutineChange, TaskLine } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
@@ -324,7 +325,7 @@ export const resumeRoutine = defineTool({
 function scheduleOf({ days, time, time_zone }: { days: Day[]; time: string; time_zone: string }) {
   const at = TIME.exec(time);
   if (at === null) return TIME_REFUSED;
-  if (!ZONES.has(time_zone)) return ZONE_REFUSED;
+  if (!ZONES.has(listedZone(time_zone) ?? "")) return ZONE_REFUSED;
   const numbers = [...new Set(days.map((day: Day) => ROUTINE_DAYS.indexOf(day)))].sort(
     (a, b) => a - b,
   );

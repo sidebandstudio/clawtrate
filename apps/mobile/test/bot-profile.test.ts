@@ -2496,6 +2496,23 @@ it("#8256: a picked file keeps its text and name after a collision or lost answe
   expect(page.find("knowledge-text")?.props.value).toBe("");
 });
 
+it("#9021: a picked file keeps its name in any language where the engine takes it", async () => {
+  const page = await knowledge();
+  page.client.store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, givenNames: true },
+  }));
+  page.picked.name = "履歴書 2026.md";
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.press("knowledge-pick");
+  expect(page.find("knowledge-fileName")?.props.value).toBe("履歴書 2026.md");
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "addBotReference", name: "履歴書 2026.md" }),
+  );
+});
+
 it("#8256: picking a file asks before replacing words or steps and Cancel lets the same file be picked again", async () => {
   const page = await knowledge();
   await page.press("profile-knowledge");

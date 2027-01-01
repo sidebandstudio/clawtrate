@@ -2111,6 +2111,7 @@ export function startWork(options: WorkOptions): Work {
           names: {
             takesNames: frame.takesNames === true,
             ...(frame.takesWindowsNames === true && { takesWindowsNames: true }),
+            ...(frame.givenNames === true && { givenNames: true }),
             tellsCaseApart: frame.tellsCaseApart === true,
             tellsAccentsApart: frame.tellsAccentsApart === true,
           },
@@ -2134,6 +2135,7 @@ export function startWork(options: WorkOptions): Work {
           takesBotFiles: true,
           sendsFiles: true,
           checksReferences: true,
+          givenNames: true,
           oneLink: true,
         };
         /** Its programs, and whether its limit leaves out full access: said again once that changes. */

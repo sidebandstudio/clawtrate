@@ -628,16 +628,21 @@ export const broughtLaterNote = (taskId: string): string =>
     NOTE_CLOSE,
   ].join("\n");
 
-/** `zone` when this computer can tell the time in it, otherwise UTC. */
-export function usableTimeZone(zone: string | undefined): string {
+/**
+ * The name this computer lists `zone` under, such as Asia/Calcutta for Asia/Kolkata; undefined for
+ * one it can't tell the time in.
+ */
+export function listedZone(zone: string): string | undefined {
   try {
-    if (zone !== undefined && zone !== "")
-      return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
   } catch {
-    // A zone this computer does not know.
+    return undefined;
   }
-  return "UTC";
 }
+
+/** `zone` when this computer can tell the time in it, otherwise UTC. */
+export const usableTimeZone = (zone: string | undefined): string =>
+  (zone && listedZone(zone)) || "UTC";
 
 /** The same recipients go in the session's instructions, later notes and approval cards. */
 export const botsToAsk = (bots: readonly BotRow[], botId: string, machine: string | undefined) =>

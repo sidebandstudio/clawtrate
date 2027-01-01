@@ -11,14 +11,31 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+let asked = -1;
+let zone = "";
+/** This device's time zone, asked once a minute: asking makes a formatter too. */
+function deviceZone(): string {
+  const minute = Math.floor(Date.now() / MINUTE);
+  if (minute !== asked) {
+    asked = minute;
+    zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  }
+  return zone;
+}
+
 // Reuse the formatters across rows. Constructing one for every timestamp
 // takes longer than drawing the messages in a large conversation.
+// Each keeps the zone it was made in, so a device that travels needs new ones.
 function dateFormat(options: Intl.DateTimeFormatOptions) {
   let formatter: Intl.DateTimeFormat | undefined;
+  let madeIn = "";
   return (timestamp: number) => {
     const date = new Date(timestamp);
     if (Number.isNaN(date.getTime())) return date.toString();
-    formatter ??= new Intl.DateTimeFormat(undefined, options);
+    if (!formatter || madeIn !== deviceZone()) {
+      madeIn = deviceZone();
+      formatter = new Intl.DateTimeFormat(undefined, options);
+    }
     return formatter.format(date);
   };
 }
@@ -26,6 +43,12 @@ function dateFormat(options: Intl.DateTimeFormatOptions) {
 const weekday = dateFormat({ weekday: "short" });
 export const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
 const stampDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
+const stampDayAndYear = dateFormat({
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
 const clock = dateFormat({ hour: "numeric", minute: "2-digit" });
 export const clockWithSeconds = dateFormat({
   hour: "numeric",
@@ -36,6 +59,13 @@ const longDayFormat = dateFormat({ weekday: "long", month: "short", day: "numeri
 const dateAndTime = dateFormat({
   month: "short",
   day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+const dateYearAndTime = dateFormat({
+  month: "short",
+  day: "numeric",
+  year: "numeric",
   hour: "numeric",
   minute: "2-digit",
 });
@@ -52,6 +82,11 @@ function dayIndex(timestamp: number): number {
   return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY);
 }
 
+/** In January "Dec 28" can only be last week's; "Jan 12" needs its year. */
+const yearGoesUnsaid = (timestamp: number, now: number) =>
+  Math.abs(daysAgo(timestamp, now)) < 183 ||
+  new Date(timestamp).getFullYear() === new Date(now).getFullYear();
+
 /** Whole calendar days between a time and now, in the viewer's time zone. */
 export function daysAgo(timestamp: number, now = Date.now()): number {
   return dayIndex(now) - dayIndex(timestamp);
@@ -59,22 +94,24 @@ export function daysAgo(timestamp: number, now = Date.now()): number {
 
 /**
  * A calendar time for lists and activity descriptions: today as "5:36 PM", then "Yesterday", a weekday
- * within the week, and "Nov 9" after that.
+ * within the week, and "Nov 9" after that, with its year once that could be taken for this one.
  */
 export function rowTime(timestamp: number | null, now = Date.now()): string {
   if (timestamp === null) return "";
   const days = daysAgo(timestamp, now);
   if (days <= 0) return clockTime(timestamp);
   if (days === 1) return "Yesterday";
-  return days < 7 ? weekday(timestamp) : dayOfMonth(timestamp);
+  if (days < 7) return weekday(timestamp);
+  return yearGoesUnsaid(timestamp, now) ? dayOfMonth(timestamp) : dayAndYear(timestamp);
 }
 
-/** A stamp between messages: "Today 5:36 PM", "Yesterday 9:02 AM", "Mon, Nov 9 2:14 PM". */
+/** A stamp between messages: "Today 5:36 PM", "Yesterday 9:02 AM", "Mon, Nov 9 2:14 PM", "Mon, Jan 12, 2026 9:00 AM". */
 export function stampTime(timestamp: number, now = Date.now()): string {
   const days = daysAgo(timestamp, now);
   if (days <= 0) return `Today ${clockTime(timestamp)}`;
   if (days === 1) return `Yesterday ${clockTime(timestamp)}`;
-  return `${stampDay(timestamp)} ${clockTime(timestamp)}`;
+  const day = yearGoesUnsaid(timestamp, now) ? stampDay(timestamp) : stampDayAndYear(timestamp);
+  return `${day} ${clockTime(timestamp)}`;
 }
 
 /** A day as a brief's head names it: "Thursday, Dec 17". */
@@ -99,8 +136,9 @@ export function clockTime(timestamp: number | null): string {
   return timestamp === null ? "" : clock(timestamp);
 }
 
-export function fullDate(timestamp: number | null): string {
-  return timestamp === null ? "" : dateAndTime(timestamp);
+export function fullDate(timestamp: number | null, now = Date.now()): string {
+  if (timestamp === null) return "";
+  return yearGoesUnsaid(timestamp, now) ? dateAndTime(timestamp) : dateYearAndTime(timestamp);
 }
 
 /** `fullDate` to the second: "Dec 17, 5:36:09 PM". */

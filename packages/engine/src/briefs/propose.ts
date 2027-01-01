@@ -3,7 +3,7 @@
 // on, or changes the task's brief routine, with the same routine commands Routines uses.
 import type { CheckIn } from "../checkins/state.ts";
 import type { Schedule } from "../checkins/schedule.ts";
-import { usableTimeZone } from "../situation.ts";
+import { listedZone } from "../situation.ts";
 import type { Command, Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 
 /** A time of day as a proposal gives it: 24-hour HH:MM. */
@@ -57,7 +57,7 @@ export const PROPOSE_DECIDERS: Record<string, Decider> = {
     const days = daysOf(command.payload.days);
     if (days === undefined) return { refused: PROPOSE_NO_DAYS };
     if (typeof time !== "string" || !TIME.test(time)) return { refused: PROPOSE_BAD_TIME };
-    if (typeof timeZone !== "string" || usableTimeZone(timeZone) !== timeZone) {
+    if (typeof timeZone !== "string" || listedZone(timeZone) === undefined) {
       return { refused: PROPOSE_BAD_ZONE };
     }
     const routine = state.briefOfTask(taskId);

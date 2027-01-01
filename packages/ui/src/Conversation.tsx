@@ -87,6 +87,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
@@ -250,6 +251,7 @@ import {
   sessionMac,
   stampTime,
 } from "./format.ts";
+import { railClock } from "./railTime.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { VoiceKeyLines } from "./VoiceKeyLine.tsx";
 import { HeldLines } from "./routines/HeldLine.tsx";
@@ -646,6 +648,7 @@ function TaskContext({ task }: { task: Task }) {
 }
 
 const STAMP_GAP_MS = 10 * 60_000;
+const startOfDay = () => new Date(railClock.minute()).setHours(0, 0, 0, 0);
 
 /** Said where a conversation's history begins inside a run whose start wasn't read (#1670). */
 export const EARLIER_NOT_SHOWN = "Earlier messages aren't shown here.";
@@ -1064,7 +1067,8 @@ const TranscriptView = memo(function TranscriptView({
   const [seenActivity, setSeenActivity] = useState(() =>
     last && !sawThen(last, activity) ? "" : activity,
   );
-  const [now] = useState(() => Date.now());
+  // Yesterday's messages leave Today at midnight, also in a chat left open.
+  const now = useSyncExternalStore(railClock.minutes, startOfDay, startOfDay);
   // What each finished answer offers to open, kept while nothing it depends on changes.
   const [offers] = useState(() => citedAnswers());
   const newActivity = !atEnd && activity !== seenActivity;

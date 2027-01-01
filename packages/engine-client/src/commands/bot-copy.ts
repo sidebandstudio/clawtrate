@@ -14,6 +14,7 @@ import {
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
   IMPORT_NEEDS_FILE_CHECK,
+  PLAIN_GIVEN_NAME,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
   MAX_BOT_FILE_PICTURE_CHARS,
   MAX_DOCUMENT_NAME_CHARS,
@@ -629,7 +630,12 @@ export const BOT_COPY_COMMANDS = {
     const file = parsed.file;
     if (file.references !== undefined && command.references !== true)
       return notSent(GIVEN_FILES_UNSHOWN);
-    if (file.references !== undefined && client.state.connection.importFileTarget !== true)
+    if (
+      file.references !== undefined &&
+      (client.state.connection.importFileTarget !== true ||
+        (!client.state.connection.givenNames &&
+          file.references.some(({ name }) => !PLAIN_GIVEN_NAME.test(name))))
+    )
       return notSent(IMPORT_NEEDS_FILE_CHECK);
     const name = copyName(command.name);
     if (name === null) return notSent("The bot needs a name. Nothing was made.");

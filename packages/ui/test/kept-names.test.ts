@@ -170,6 +170,7 @@ const NAMES = {
       "-files",
       "-hand-to",
       "-held-files",
+      "-joining",
       "-private-files",
       "-quotes",
       "-tasks",

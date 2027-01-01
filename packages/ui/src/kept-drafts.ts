@@ -525,6 +525,71 @@ export function moveKept(
   return true;
 }
 
+/** Both drafts as they were before one goes in with the other, by the draft that has both then. */
+const JOINING = "clawtrate.draft-joining.";
+/** Every name the browser keeps something of the draft `key` under. */
+const namesOf = (key: string): string[] => [
+  ...MOVED.map((part) => partAt(part, key)),
+  arrivedMark(key),
+  `clawtrate.draft-quotes.${key}`,
+  ...storedNames(`clawtrate.draft-private-files.${key}|`),
+];
+/**
+ * Before the draft of `from` goes in with the one of `to`, which takes many writes: keeps both as they
+ * are, so a start puts them back if the app ends in between (#7926). False where there is no room for
+ * that and for all the join writes: then neither may be touched.
+ */
+export function beginJoin(from: string, to: string): boolean {
+  const name = JOINING + to;
+  try {
+    const store = storage();
+    if (!store) return true;
+    // Not put back yet.
+    if (store.getItem(name) !== null) return false;
+    const was = [from, to].flatMap(namesOf).flatMap((each) => {
+      const value = store.getItem(each);
+      return value === null ? [] : [[each, value]];
+    });
+    const record = JSON.stringify({ from, was });
+    // Written with the room the join needs, which is free again as it begins.
+    store.setItem(name, record + " ".repeat(record.length + 1000));
+    store.setItem(name, record);
+    if (store.getItem(name) === record) return true;
+  } catch {
+    // No room.
+  }
+  endJoin(to);
+  return false;
+}
+/** All of both is at `to`. */
+export function endJoin(to: string): void {
+  try {
+    storage()?.removeItem(JOINING + to);
+  } catch {
+    // Storage may be unavailable: then nothing is kept there.
+  }
+}
+/**
+ * The app ended in a join: both drafts are as they were, to be joined again as their chat opens. At a
+ * start, before anything reads a draft or tells the host which files the drafts still name, but once
+ * the second copy of drafts is back (#6853).
+ */
+export function undoJoins(): void {
+  for (const joining of storedNames(JOINING))
+    try {
+      const store = storage();
+      const { from, was } = JSON.parse(store.getItem(joining)!) as {
+        from: string;
+        was: [string, string][];
+      };
+      for (const name of [from, joining.slice(JOINING.length)].flatMap(namesOf))
+        store.removeItem(name);
+      for (const [name, value] of was) store.setItem(name, value);
+      store.removeItem(joining);
+    } catch {
+      // It stays, for the next start.
+    }
+}
 /** All a chat's box holds, in the order an older build has to find it. */
 const WHOLE = new Set([...COPY_ORDER, "-quotes"] as const);
 const wholeAt = (part: "-quotes" | (typeof MOVED)[number], key: string) =>

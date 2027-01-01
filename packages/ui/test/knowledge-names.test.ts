@@ -3,7 +3,14 @@
 // takes to remember (#8463).
 import { describe, expect, it } from "vitest";
 import { TOO_LONG_TO_REMEMBER } from "../src/bots/knowledge-words.ts";
-import { blank, giveProblem, giveReference, plainName } from "../src/bots/knowledge.ts";
+import {
+  blank,
+  fileReplacement,
+  givenName,
+  giveProblem,
+  giveReference,
+  plainName,
+} from "../src/bots/knowledge.ts";
 
 describe("plainName", () => {
   it("#3857: a name with no Latin letters keeps its own extension", () => {
@@ -44,9 +51,46 @@ it("#8463: a note's length counts its first line's indent and no blank lines aro
 
 const stamp = { gatewayId: "engine-a", target: 1 };
 
+describe("#9021: the name a given file gets", () => {
+  const named = (name: string) => givenName(name, "notes.txt", true);
+
+  it("#9021: a name keeps its letters and spaces, in one Unicode form", () => {
+    for (const name of [
+      "履歴書.txt",
+      "Отчёт за май.csv",
+      "旅行.データ",
+      "trip.txt",
+      "A - b (2).md",
+    ])
+      expect(named(name)).toBe(name);
+    expect(named("Cafe\u0301 guide.md")).toBe("Caf\u00e9 guide.md");
+  });
+
+  it("#9021: what a computer refuses is taken out, an empty name takes the fallback, and a long one keeps its ending", () => {
+    expect(named("履歴/書: \u202e最新?.txt")).toBe("書_ 最新_.txt");
+    expect(named("履歴書.txt...")).toBe("履歴書.txt");
+    expect(named("report~1.txt")).toBe("report-1.txt");
+    for (const name of ["", "  ", ".txt"]) expect(named(name)).toBe("notes.txt");
+    const long = named(`${"履".repeat(100)}.txt`);
+    expect(long).toBe(`${"履".repeat(64)}….txt`);
+    expect(named(long)).toBe(long);
+  });
+
+  it("#9021: an engine from before gets plain names, for the file and for what came from it", () => {
+    const { to } = fileReplacement(blank, { name: "履歴書.csv", text: "Words." }, true);
+    expect(to).toMatchObject({ file: "履歴書.csv", fileName: "履歴書.csv" });
+    const give = (use: "file" | "memory", anyLanguage: boolean) =>
+      giveReference({ ...to, use }, "otto", false, stamp, anyLanguage);
+    expect(give("file", true)).toMatchObject({ name: "履歴書.csv" });
+    expect(give("file", false)).toMatchObject({ name: "notes.csv" });
+    expect(give("memory", true)).toMatchObject({ from: { kind: "file", name: "履歴書.csv" } });
+    expect(give("memory", false)).toMatchObject({ from: { kind: "file", name: "notes.csv" } });
+  });
+});
+
 describe("a skill's file given as steps", () => {
   const whenOf = (text: string) => {
-    const given = giveReference({ ...blank, use: "steps", text }, "otto", false, stamp);
+    const given = giveReference({ ...blank, use: "steps", text }, "otto", false, stamp, true);
     return given.type === "addBotSkill" ? given.description : null;
   };
 

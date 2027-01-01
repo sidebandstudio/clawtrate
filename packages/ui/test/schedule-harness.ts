@@ -21,10 +21,12 @@ import { ownerOf } from "../src/routines/schedule.ts";
 export const livesInNewYork = () =>
   beforeEach(() => {
     const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const spy = vi
       .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
       .mockImplementation(function (this: Intl.DateTimeFormat) {
-        return { ...real.call(this), timeZone: "America/New_York" };
+        const options = real.call(this);
+        return options.timeZone === own ? { ...options, timeZone: "America/New_York" } : options;
       });
     return () => spy.mockRestore();
   });

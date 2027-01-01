@@ -48,6 +48,7 @@ import type {
 } from "@clawtrate/agents";
 import { shellModels, shownModels, withKnownPrices, type KeptModel } from "./agents/models.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
+import { PLAIN_NAME } from "./bots/files.ts";
 import type { GivenReference } from "./bots/references.ts";
 import {
   type FileToCarry,
@@ -875,6 +876,8 @@ interface Link {
   takesBotFiles: boolean;
   /** It checks given files in its own folder before naming them to the bot. */
   checksReferences: boolean;
+  /** And takes their names in any language: one from before refuses a session with such a name. */
+  givenNames: boolean;
   /** And that it closes one link before it dials the next. */
   oneLink: boolean;
   /** Settles once no files wait to go or come on it: one message's, or one file from there, at a time. */
@@ -1416,6 +1419,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       input;
     const { askFirst } = input;
     const { references, ...bot } = asked;
+    const checks =
+      link.checksReferences &&
+      (link.givenNames || references?.every(({ name }) => PLAIN_NAME.test(name)));
     try {
       await call(
         link,
@@ -1424,10 +1430,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           sid,
           ...bot,
           instructions:
-            references?.length && !link.checksReferences
+            references?.length && !checks
               ? `${instructions}\n\nYou were given files, but it's not known whether they're on this computer. Don't say you checked a file you haven't opened.`
               : instructions,
-          ...(link.checksReferences && references !== undefined && { references }),
+          ...(checks && references !== undefined && { references }),
           ...(resumeSessionId !== undefined && { resumeSessionId }),
           ...(model !== undefined && { model }),
           ...(effort !== undefined && { effort }),
@@ -1623,6 +1629,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         takesFiles: false,
         takesBotFiles: false,
         checksReferences: false,
+        givenNames: false,
         oneLink: false,
         replaced: new AbortController(),
         carrying: Promise.resolve(),
@@ -1681,6 +1688,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               link.takesFiles = body.takesFiles === true;
               link.takesBotFiles = link.takesFiles && body.takesBotFiles === true;
               link.checksReferences = body.checksReferences === true;
+              link.givenNames = body.givenNames === true;
               link.oneLink = body.oneLink === true;
               if (links.get(machineId) === link) {
                 fileSupport.set(machineId, {
