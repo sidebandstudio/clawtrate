@@ -3,7 +3,7 @@
 // one no question vouches for, as once its chat is gone, may be.
 
 import { withThreadLinks, type QuestionCard } from "@clawtrate/core";
-import { dropQuotes, quoted, quotesAt } from "../../../packages/ui/src/quotes.ts";
+import { quoted, quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { forgetDeletedTask } from "./deleted-task.ts";
 import { bodyOf, draftKey } from "./drafts.ts";
 import type { Runtime } from "./runtime.ts";
@@ -90,8 +90,9 @@ export function unsentAt(
 
 /** Discard. What the phone's storage doesn't let go of is offered again when the app next opens. */
 export function discardUnsent(kept: Kept, place: Place): void {
-  dropQuotes(place.gatewayId, place.taskKey);
-  void forgetDeletedTask({ ...kept, questions: kept.drafts.questions }, boxOf(place)).catch(
-    () => {},
-  );
+  void forgetDeletedTask(
+    { ...kept, questions: kept.drafts.questions },
+    { gatewayId: place.gatewayId, target: 0 },
+    place.taskKey,
+  ).catch(() => {});
 }

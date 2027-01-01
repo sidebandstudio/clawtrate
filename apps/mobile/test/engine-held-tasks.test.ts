@@ -13,7 +13,7 @@ import { REGENERATE_FAILED } from "@clawtrate/core";
 import type { Task } from "@clawtrate/core";
 import { NotAvailable, OutcomeUnknownError, RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
-import { quotesAt } from "../../../packages/ui/src/quotes.ts";
+import { bringBack, quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
 import { act, createElement, Fragment } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
@@ -889,6 +889,18 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.delete")).toHaveLength(1);
     expect(chat.sent("task.delete")[0]).toMatchObject({ taskId: chat.key });
+  });
+
+  it("#9399: a quote not sent goes with the chat it was made in", async () => {
+    const { chat, renderer } = await listed();
+    const place = { gatewayId: chat.me.client.state.connection.gatewayId!, taskKey: chat.key };
+    bringBack(place, [], [{ messageId: "m1", at: 0, text: "Two beds", comment: "Three?" }]);
+    expect(quotesAt(place)).toHaveLength(1);
+    await choose(await hold(renderer, chat.key), "Delete…");
+    await settle(() => native.alerts.length === 1);
+    await answer("Delete");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    await settle(() => quotesAt(place).length === 0);
   });
 
   it("an unchanged working task's Stop and archive sends one archive that stops it", async () => {
