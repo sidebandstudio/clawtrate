@@ -272,6 +272,83 @@ it("#9202: what is posted is what the card said, also when its bot got another n
   expect(`${first} ${second}`).toBe(waits!.reply!.text.trim());
 });
 
+describe("an answer to a command that wasn't posted whole", () => {
+  /** Its first post is there and its second isn't. `count`: how many posts Discord takes before that. */
+  const missed = async (count = 1) => {
+    const service = await chatService();
+    const at = discord();
+    const engine = await chatEngine(service, {
+      config: { origin: service.origin, discordKey: at.key },
+      answer: () => "The light is on. ".repeat(200),
+    });
+    const linkId = await engine.link(DISCORD_CHANNEL.placeId);
+    const asked = at.interaction();
+    service.deliver(linkId, asked);
+    await soon(async () => expect(await engine.waiting()).toHaveLength(1));
+    const [waits] = await engine.waiting();
+    const { reply, seq, taskId } = waits!;
+    let taken = 0;
+    service.sending = ({ what }) =>
+      what.as === "post" && ++taken > count
+        ? { outcome: "failed", why: "slow-down" }
+        : { outcome: "posted" };
+    expect(await engine.call("post", { seq, digest: reply!.digest })).toEqual({
+      outcome: "failed",
+    });
+    service.sending = () => ({ outcome: "posted" });
+    const now = async () => (await engine.call<ServiceWaiting[]>("waiting", { taskId }))[0]!;
+    /** What would forget the address in time: it is held for as long as there is one. */
+    const held = () =>
+      engine.clock.due().filter((each) => Math.abs(each - asked.reply.until) < 1_000).length > 0;
+    return { asked, engine, held, linkId, now, seq, service, text: reply!.text };
+  };
+
+  it("#9300: Try again posts what is missing at the command's own address, and nothing twice", async () => {
+    const { asked, engine, held, now, seq, service, text } = await missed();
+    expect(await now()).toMatchObject({ stands: "failed", reply: { part: true, again: true } });
+    expect((await now()).reply!.againMs).toBeGreaterThan(14 * 60_000);
+    expect((await now()).reply!.againMs).toBeLessThanOrEqual(15 * 60_000);
+    expect(held()).toBe(true);
+    expect(await engine.call("again", { seq })).toEqual({ outcome: "posted" });
+    expect(service.texts().join(" ")).toBe(text.trim());
+    expect(service.texts()).toHaveLength(2);
+    for (const { reply, what } of service.posted)
+      if (what.as === "post") expect(reply).toBe(asked.reply.token);
+    // Nothing more goes there, so the address is gone.
+    expect(held()).toBe(false);
+    expect((await now()).reply).not.toHaveProperty("againMs");
+    await expect(engine.call("again", { seq })).rejects.toThrow("already settled");
+  });
+
+  it.each([0, 1])(
+    "#9300: once Discord takes nothing there any more, it says so and can't go again (%i there)",
+    async (count) => {
+      const { engine, held, now, seq, service } = await missed(count);
+      engine.clock.advance(16 * 60_000);
+      const { reply, stands } = await now();
+      expect(stands).toBe("expired");
+      expect(reply?.part).toBe(count === 1 ? true : undefined);
+      for (const gone of ["again", "againMs"]) expect(reply).not.toHaveProperty(gone);
+      expect(held()).toBe(false);
+      await expect(engine.call("again", { seq })).rejects.toThrow("already settled");
+      expect(service.texts()).toHaveLength(count);
+    },
+  );
+
+  it.each(["the link ends", "another bot gets the place"])(
+    "#9300: its address is gone as soon as %s",
+    async (what) => {
+      const { engine, held, linkId, seq, service } = await missed();
+      expect(held()).toBe(true);
+      if (what === "the link ends") await engine.call("unlink", { linkId });
+      else await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+      await soon(() => expect(held()).toBe(false));
+      await expect(engine.call("again", { seq })).rejects.toThrow("already settled");
+      expect(service.texts()).toHaveLength(1);
+    },
+  );
+});
+
 describe("an answer at a command's own address, whose press may have come too late", () => {
   /** The service gave the press up while the line was cut, and this is how the post ended here. */
   const pressed = async (ended: "uncertain" | "failed") => {

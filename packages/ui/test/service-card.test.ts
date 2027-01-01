@@ -489,6 +489,13 @@ describe("a reply others would see", () => {
       line: null,
     });
   });
+
+  it("#9300: one that went in part and can't go on says so, and that the whole answer is here", () => {
+    expect(outcomeWords(card({ stands: "expired", service: "discord" }, { part: true }))).toEqual({
+      title: "Only part of this was posted in #rota",
+      line: "The whole answer is here, but the rest can no longer be posted to Discord.",
+    });
+  });
 });
 
 describe("a message that got here late", () => {
@@ -725,6 +732,31 @@ describe("what the chat reads", () => {
     await act(() => vi.advanceTimersByTimeAsync(5_000).then(() => {}));
     expect(now()).toEqual(["posted"]);
     expect(sent.filter(({ type }) => type === "decideServiceWait")).toHaveLength(1);
+  });
+
+  it("#9300: Try again goes by itself when its time is up, also when that read fails at first", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const failed = { stands: "failed", service: "discord" } as const;
+    const { change, engine, now, sent } = await chat([
+      card(failed, { why: "slow-down", again: true, againMs: 60_000 }),
+    ]);
+    await change({ task: task(undefined) });
+    const reads = sent.length;
+    engine.has = [card({ ...failed, stands: "expired" })];
+    await act(() => vi.advanceTimersByTimeAsync(59_000));
+    expect(now()).toEqual(["failed"]);
+    expect(sent).toHaveLength(reads);
+    engine.down = true;
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(now()).toEqual(["failed"]);
+    engine.down = false;
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(now()).toEqual(["expired"]);
+    // With nothing left to wait for, nothing is read again.
+    const over = sent.length;
+    await act(() => vi.advanceTimersByTimeAsync(20 * 60_000));
+    expect(sent).toHaveLength(over);
   });
 
   it("#7187: with every card settled, a read that fails isn't tried again", async () => {

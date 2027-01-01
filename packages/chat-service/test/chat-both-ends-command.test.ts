@@ -150,6 +150,41 @@ it.each(["declined", "too long", "failed", "with a file", "approved"])(
   },
 );
 
+it.each(["all of it", "its second part"])(
+  "#9300: where Discord refused %s, Try again in Clawtrate posts what is missing, once",
+  async (what) => {
+    const ends = await bothEnds();
+    const person = COMMAND.at(ends);
+    await ends.link(person, "channel");
+    // Too long for a card, so it is read and posted in Clawtrate.
+    ends.answer = () => "The light is on. ".repeat(200);
+    await person.types("Is the light on?", "channel");
+    await soon(async () => expect(await ends.engine.waiting()).toHaveLength(1));
+    await ends.quiet();
+    const [waits] = await ends.engine.waiting();
+    const { reply, seq } = waits!;
+    const { discord } = ends.world;
+    const posts = () =>
+      discord.calls.filter(
+        ({ call, body }) => call.startsWith("POST /webhooks/") && (Number(body.flags) & 64) === 0,
+      );
+    if (what !== "all of it") discord.next.push(Response.json({ id: "2" }));
+    discord.next.push(Response.json({ retry_after: 30 }, { status: 429 }));
+    expect(await ends.engine.call("post", { seq, digest: reply!.digest })).toEqual({
+      outcome: "failed",
+    });
+    const before = posts().length;
+    expect(before).toBe(what === "all of it" ? 1 : 2);
+    await ends.passes(MINUTE);
+    expect(await ends.engine.call("again", { seq })).toEqual({ outcome: "posted" });
+    // The one that was refused, and what comes after it.
+    const all = posts().map(({ body }) => String(body.content));
+    expect(all).toHaveLength(3);
+    const there = all.filter((_, at) => at !== before - 1);
+    expect(there.join(" ")).toBe(reply!.text.trim());
+  },
+);
+
 it("#5897: after sixteen quiet minutes a command ends by event alone and its answer stays in Clawtrate", async () => {
   const ends = await bothEnds();
   const person = COMMAND.at(ends);
