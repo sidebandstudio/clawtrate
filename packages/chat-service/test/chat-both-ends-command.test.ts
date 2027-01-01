@@ -2,7 +2,7 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import { soon, underQuestion } from "../../engine/test/chat-service-stand-in.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
-import { ANSWER, COMMAND, MINUTE, talks } from "./chat-both-ends.ts";
+import { ANSWER, COMMAND, MINUTE, talks, POSTED } from "./chat-both-ends.ts";
 import { atDiscord, bothEnds, chosen, losesNext } from "./chat-ends.ts";
 import { CHANNEL as SERVER_CHANNEL } from "./listener/server.ts";
 
@@ -137,6 +137,7 @@ it.each(["declined", "too long", "failed", "with a file", "approved"])(
       await soon(() =>
         expect(person.sees("channel")).toEqual([
           ...before,
+          POSTED,
           ANSWER,
           ...(file ? [COMMAND.posted] : []),
         ]),

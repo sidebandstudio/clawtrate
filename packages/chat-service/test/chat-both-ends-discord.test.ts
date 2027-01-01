@@ -261,7 +261,8 @@ it("#5897: when Discord refuses thread writes the answer waits in Clawtrate and 
   release();
   await soon(() => expect(gateway.next).toEqual([]));
   await ends.world.host.settled();
-  expect(await ends.engine.waiting()).toMatchObject([{ reply: { text: ANSWER } }]);
+  const text = underQuestion(ANSWER, "");
+  expect(await ends.engine.waiting()).toMatchObject([{ reply: { text } }]);
   await stands(person, only);
 });
 
@@ -280,5 +281,5 @@ it("#5897: a mention still gets a card and Post after sixteen quiet minutes", as
   await person.presses("See it", "channel");
   await stands(person, [...before, ...WRITTEN.card(ANSWER)]);
   await person.presses("Post", "channel");
-  await stands(person, [...before, ANSWER]);
+  await stands(person, [...before, ANSWER, POSTED]);
 });
