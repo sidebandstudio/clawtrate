@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { INSTALL_WORDS } from "../src/agents/install-line.ts";
 import type { InstallerGet, InstallerResponse } from "../src/agents/install.ts";
+import { WITHDRAWN } from "../src/agents/install-windows-check.ts";
 import { installCodex } from "../src/agents/install-windows-codex.ts";
 import type { WindowsAttempt } from "../src/agents/install-windows.ts";
 import { ICACLS, POWERSHELL, windowsComputer } from "./windows-installs.ts";
@@ -83,6 +84,7 @@ describe("Codex's install on Windows", () => {
     // A variable of the person's is set only as the script's own folder goes on the PATH.
     expect(code).not.toContain("SetEnvironmentVariable");
     expect(code).toContain("'OpenAI OpCo, LLC','Ordinal'");
+    expect(code).toContain(WITHDRAWN.join("\n"));
     // A double quote would be cut up on its way through a Windows command line, and the whole line
     // may be 32,767 characters.
     expect(code).not.toContain('"');
@@ -99,6 +101,7 @@ describe("Codex's install on Windows", () => {
     [OWN + 81, "path-unreadable"],
     [OWN + 82, "not-genuine"],
     [OWN + 83, "could-not-check"],
+    [OWN + 85, "check-too-long"],
     [1, "installer-failed"],
     // What a script that ends PowerShell itself says too, and the holder never.
     [0, "installer-failed"],

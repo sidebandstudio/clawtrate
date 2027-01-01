@@ -137,6 +137,8 @@ interface Options {
   first?: string;
   /** What `signs` says; `windows`, and Windows itself is asked. */
   signed?: string | "windows";
+  /** What the question whether a certificate was withdrawn brings; `good` when not given. */
+  withdrawn?: string;
   /** The signer that counts, in OpenAI's place. */
   signer?: string;
   /** Windows' 32-bit PowerShell runs it. */
@@ -198,6 +200,11 @@ async function install(script: string, options: Options = {}) {
   };
   // The machine's own registry is back once the policies are read.
   swap("\n$bytes=", "\nUse-Hive -2147483646 ([IntPtr]::Zero)\n$bytes=");
+  // That goes over the network, so Windows isn't asked here.
+  swap(
+    "$asks={param($k,$path)\n",
+    `$asks={param($k,$path)\nreturn '${options.withdrawn ?? "good"}'\n`,
+  );
   if (options.signer !== undefined) swap("'OpenAI OpCo, LLC'", ps(options.signer));
   // The person's PATH as it is when the holder ends.
   const kind = "$(if ($own.GetValueNames() -contains 'Path') {$own.GetValueKind('Path')})";
@@ -386,6 +393,23 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
           "not-genuine",
         ],
         "not known": [leave("not-known.txt"), { signed: signs("UnknownError") }, "could-not-check"],
+        // Windows' word for a signature whose certificate it knows to be withdrawn.
+        withdrawn: [
+          leave("withdrawn.txt"),
+          { withdrawn: "withdrawn", signed: signs("UnknownError") },
+          "not-genuine",
+        ],
+        "no answer": [leave("no-answer.txt"), { withdrawn: "unknown" }, "check-too-long"],
+        "no answer for another signer": [
+          leave("no-answer.txt"),
+          { withdrawn: "unknown", signed: signs("Valid", "Another Maker") },
+          "not-genuine",
+        ],
+        "not trusted after all": [
+          leave("not-trusted.txt"),
+          { withdrawn: "other" },
+          "could-not-check",
+        ],
         "an error": [
           leave("error.txt"),
           { signed: "\nfunction Get-AuthenticodeSignature {throw 'a stand-in'}\n" },
@@ -402,7 +426,10 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       expect(Object.fromEntries(ends)).toEqual(
         Object.fromEntries(Object.entries(cases).map(([name, [, , end]]) => [name, end])),
       );
-      for (const name of ["unsigned", "nearly", "not-known", "error"])
+      for (const name of [
+        ...["unsigned", "nearly", "not-known", "error"],
+        ...["withdrawn", "no-answer", "not-trusted"],
+      ])
         expect(existsSync(join(place.home, `${name}.txt`)), name).toBe(false);
     },
     SLOW,

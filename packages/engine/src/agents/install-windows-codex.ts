@@ -26,7 +26,13 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fetchInstaller, INSTALLERS, type InstallerSpec } from "./install.ts";
-import { POWERSHELL_ARGS, whyNot } from "./install-windows-check.ts";
+import {
+  callsOf,
+  POWERSHELL_ARGS,
+  whyNot,
+  WITHDRAWN,
+  WITHDRAWN_CALLS,
+} from "./install-windows-check.ts";
 import type { WindowsInstall, WindowsReady } from "./install-windows.ts";
 
 /** The script: where the one for a Mac is, with the same variables. */
@@ -47,6 +53,7 @@ const PATH_UNREADABLE = OWN + 81;
 const NOT_GENUINE = OWN + 82;
 const NOT_CHECKED = OWN + 83;
 const FAILED_PATH_LEFT = OWN + 84;
+const NO_ANSWER = OWN + 85;
 const ENDS: Readonly<Record<number, ReturnType<WindowsReady["failed"]>>> = {
   [FINISHED]: undefined,
   [POLICY]: "blocked-by-policy",
@@ -55,10 +62,8 @@ const ENDS: Readonly<Record<number, ReturnType<WindowsReady["failed"]>>> = {
   [PATH_UNREADABLE]: "path-unreadable",
   [NOT_GENUINE]: "not-genuine",
   [NOT_CHECKED]: "could-not-check",
+  [NO_ANSWER]: "check-too-long",
 };
-
-const native = (dll: string, name: string, returns: string, takes: string) =>
-  `$t.DefinePInvokeMethod('${name}','${dll}.dll','Public, Static, PinvokeImpl','Standard',${returns},[Type[]]@(${takes}),'Winapi','Unicode').SetImplementationFlags('PreserveSig')`;
 
 const GROUP_POLICY = "Software\\Policies\\Microsoft\\Windows\\PowerShell";
 const PC_POLICY = "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
@@ -83,29 +88,11 @@ const holder = (path: string, sum: string) =>
     // Where application control limits scripts, PowerShell limits the session.
     `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit ${POLICY}}`,
     "try {",
-    "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Job','Public, Class')",
-    native("kernel32", "CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
-    native(
-      "kernel32",
-      "SetInformationJobObject",
-      "[Boolean]",
-      "[IntPtr],[Int32],[IntPtr],[UInt32]",
+    ...callsOf(
+      ...(["CreateJobObjectW", "SetInformationJobObject", "AssignProcessToJobObject"] as const),
+      ...(["GetCurrentProcess", "RegOpenKeyExW", "SendMessageTimeoutW"] as const),
+      ...WITHDRAWN_CALLS,
     ),
-    native("kernel32", "AssignProcessToJobObject", "[Boolean]", "[IntPtr],[IntPtr]"),
-    native("kernel32", "GetCurrentProcess", "[IntPtr]", ""),
-    native(
-      "advapi32",
-      "RegOpenKeyExW",
-      "[Int32]",
-      "[IntPtr],[String],[UInt32],[UInt32],[IntPtr].MakeByRefType()",
-    ),
-    native(
-      "user32",
-      "SendMessageTimeoutW",
-      "[IntPtr]",
-      "[IntPtr],[UInt32],[IntPtr],[String],[UInt32],[UInt32],[IntPtr]",
-    ),
-    "$k=$t.CreateType()",
     "$m=[Runtime.InteropServices.Marshal]",
     // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its LimitFlags at offset 16: kill on job close.
     "$size=144",
@@ -161,12 +148,17 @@ const holder = (path: string, sum: string) =>
     `if ($sum -ne '${sum}') {exit ${NOT_GENUINE}}`,
     "$text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xFEFF)",
     `} catch {exit ${NOT_HELD}}`,
-    // Its status alone: the message beside it names the folder. Any but these is no clear answer.
+    // A withdrawn certificate first, as Windows has no clear status for a signature with one. Of the
+    // status its word alone: the message beside it names the folder. Any but these is no clear answer.
     "try {",
+    ...WITHDRAWN,
+    `if ($trust -eq 'withdrawn') {exit ${NOT_GENUINE}}`,
     "$signed=Get-AuthenticodeSignature -LiteralPath $path",
     `if ('NotSigned','HashMismatch','NotTrusted' -contains $signed.Status) {exit ${NOT_GENUINE}}`,
     `if ($signed.Status -ne 'Valid') {exit ${NOT_CHECKED}}`,
     `if (![string]::Equals($signed.SignerCertificate.GetNameInfo('SimpleName',$false),'${SIGNER}','Ordinal')) {exit ${NOT_GENUINE}}`,
+    `if ($trust -eq 'unknown') {exit ${NO_ANSWER}}`,
+    `if ($trust -ne 'good') {exit ${NOT_CHECKED}}`,
     "$file.Close()",
     `} catch {exit ${NOT_CHECKED}}`,
     // The script's own variables, for it alone.

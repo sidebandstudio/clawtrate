@@ -78,13 +78,17 @@ const withText = (install: WindowsInstall, changed: (text: string) => string): W
         at.talk({ command, args: [...args.slice(0, -1), changed(args.at(-1)!)] }, pick),
     }),
 });
-/** Claude Code's install of a program `publisher` signed, for an administrator too. */
-const installOf = (publisher: string) =>
-  asAdministrator()
-    ? withText(claudeInstall(publisher), (text) =>
-        text.replace(/^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu, ""),
-      )
-    : claudeInstall(publisher);
+/**
+ * Claude Code's install of a program `publisher` signed, for an administrator too. Windows isn't asked
+ * whether the certificate was withdrawn, as that goes over the network: it's `withdrawn`'s to say.
+ */
+const installOf = (publisher: string, withdrawn = "good") =>
+  withText(claudeInstall(publisher), (text) => {
+    const asked = text.replace("$asks={param($k,$path)", `$&\nreturn '${withdrawn}'`);
+    return asAdministrator()
+      ? asked.replace(/^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu, "")
+      : asked;
+  });
 
 const sum = (program: Buffer) => createHash("sha256").update(program).digest("hex");
 
@@ -226,6 +230,21 @@ describe.runIf(process.platform === "win32")(
         "isn't what its maker's list says",
         "download-failed",
         () => ({ install: installOf(SIGNER), checksum: "0".repeat(64) }),
+      ],
+      [
+        "was signed with a certificate that was withdrawn",
+        "not-genuine",
+        () => ({ install: installOf(SIGNER, "withdrawn") }),
+      ],
+      [
+        "has a certificate that couldn't be looked up",
+        "check-too-long",
+        () => ({ install: installOf(SIGNER, "unknown") }),
+      ],
+      [
+        "has a signature that Windows doesn't trust after all",
+        "could-not-check",
+        () => ({ install: installOf(SIGNER, "other") }),
       ],
       [
         "can't be checked, as a policy limits PowerShell's language",

@@ -16,7 +16,7 @@ import {
   installClaude,
 } from "../src/agents/install-windows-claude.ts";
 import { INSTALLER_FETCH_MS } from "../src/agents/install.ts";
-import { MAY_INSTALL_MS } from "../src/agents/install-windows-check.ts";
+import { MAY_INSTALL_MS, WITHDRAWN, WITHDRAWN_MS } from "../src/agents/install-windows-check.ts";
 import { END_MS, windowsPlaces } from "../src/agents/install-windows.ts";
 import { awayStarter, INSTALL_LIMIT_MS } from "../src/agents/setup.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -161,6 +161,10 @@ describe("Claude Code's install on Windows", () => {
     const code = check.launch.args.at(-1)!;
     expect(code).toContain(`-ne '${SUM}'`);
     expect(code).toContain(",'Anthropic, PBC') -ne 0");
+    // Whether a certificate was withdrawn is asked too, with a limit well within the check's own.
+    expect(code).toContain(WITHDRAWN.join("\n"));
+    expect(code).toContain(`WaitOne(${WITHDRAWN_MS})`);
+    expect(WITHDRAWN_MS).toBeLessThan(CHECK_MS / 2);
     // Nothing in it that a command line or the check would read another way.
     expect(code).not.toMatch(/"|installs/u);
     // Nothing starts before it says so.
@@ -264,6 +268,7 @@ describe("Claude Code's install on Windows", () => {
   it.each([
     ["broken", "download-failed"],
     ["not-theirs", "not-genuine"],
+    ["unanswered", "check-too-long"],
     ["something else", "could-not-check"],
     [undefined, "could-not-check"],
   ] as const)("#2109: when the check says %s, the program never runs: %s", async (word, reason) => {

@@ -1,9 +1,9 @@
 // Claude Code's install on Windows: the program itself, downloaded from where its maker's own script
 // takes it, and its own `install`. No script of theirs runs. The checksum comes from the same place
 // as the program, so it only tells a broken download. That the program is Anthropic's is Windows'
-// own word: its signature must be good and name them. A PowerShell command checks both with the file
-// open so that nothing can change, rename or delete it, and holds it so until it has started. If the
-// hold ended before that, nothing starts.
+// own word: its signature must be good and name them, and none of its certificates withdrawn. A
+// PowerShell command checks it all with the file open so that nothing can change, rename or delete
+// it, and holds it so until it has started. If the hold ended before that, nothing starts.
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { isFull } from "../record-copy.ts";
@@ -14,7 +14,14 @@ import {
   INSTALLERS,
   type InstallerGet,
 } from "./install.ts";
-import { ask, unanswered, whyNot } from "./install-windows-check.ts";
+import {
+  ask,
+  callsOf,
+  unanswered,
+  whyNot,
+  WITHDRAWN,
+  WITHDRAWN_CALLS,
+} from "./install-windows-check.ts";
 import type { WindowsAttempt, WindowsInstall } from "./install-windows.ts";
 
 /** The host its maker's script downloads from, and the folder of its versions there. */
@@ -138,6 +145,7 @@ const HELD = "held";
 const REFUSED = new Map([
   ["broken", "download-failed"],
   ["not-theirs", "not-genuine"],
+  ["unanswered", "check-too-long"],
 ] as const);
 
 /**
@@ -148,12 +156,17 @@ const REFUSED = new Map([
 export const checkCode = (publisher: string, checksum: string): string =>
   [
     "$ErrorActionPreference='Stop'",
-    `$file=[IO.Path]::Combine([Environment]::CurrentDirectory,'${PROGRAM}')`,
-    "$open=[IO.File]::Open($file,'Open','Read','Read')",
+    `$path=[IO.Path]::Combine([Environment]::CurrentDirectory,'${PROGRAM}')`,
+    "$open=[IO.File]::Open($path,'Open','Read','Read')",
     "$sum=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($open)).Replace('-','')",
     `if ($sum -ne '${checksum}') {'broken'; exit}`,
-    "$signed=Get-AuthenticodeSignature -LiteralPath $file",
+    ...callsOf(...WITHDRAWN_CALLS),
+    ...WITHDRAWN,
+    "if ($trust -eq 'withdrawn') {'not-theirs'; exit}",
+    "$signed=Get-AuthenticodeSignature -LiteralPath $path",
     `if ($signed.Status -ne 'Valid' -or [string]::CompareOrdinal($signed.SignerCertificate.GetNameInfo('SimpleName',$false),'${publisher}') -ne 0) {'not-theirs'; exit}`,
+    "if ($trust -eq 'unknown') {'unanswered'; exit}",
+    "if ($trust -ne 'good') {exit}",
     `'${HELD}'`,
     "[void][Console]::In.ReadLine()",
   ].join("\n");
