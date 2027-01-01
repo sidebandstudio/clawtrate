@@ -179,7 +179,7 @@ export const setEffort = defineTool({
     'another bot\'s, as in "make Otto think harder", with that one as bot. Call ' +
     'it at once with higher for "think harder" or "think more", and with lower for "think less" or ' +
     '"don\'t overthink": that is one level from what runs now, whatever it is set to. Or name a ' +
-    "level your model offers. Higher uses the person's plan faster. The task shows a line saying " +
+    "level your model offers. Higher uses more tokens. The task shows a line saying " +
     "you changed it, and the person can undo it. It holds from your next run. In a task that has " +
     "its own effort, the person's own message changes that one. Returns your effort as it is saved now, read " +
     "back after the change, or why nothing was changed.",

@@ -40,9 +40,11 @@ export const readUsage = defineTool({
   name: "read_usage",
   description:
     "Reads how much of each of the person's plans is used and left, when each limit resets, and how " +
-    'many tokens each bot used this week. Call it for "how much have I used?", "how much is left?" ' +
-    'or "am I close to my limit?". It changes nothing. It has no amounts of money. Answer with the ' +
-    "numbers that were asked for, in a sentence or two.",
+    'many tokens each bot used this week. Call it for "how much have I used?" or "am I close to my ' +
+    'limit?". "How much is left?" with nothing more means their plan too: call it, look nowhere ' +
+    "else, and don't add what else they may mean. It isn't for a question about something else, " +
+    "such as disk space or a budget in a file. It changes nothing. It has no amounts of money. " +
+    "Answer with the numbers that were asked for, in a sentence or two.",
   input: {},
   run(_input, context) {
     const { record, turnId } = context;

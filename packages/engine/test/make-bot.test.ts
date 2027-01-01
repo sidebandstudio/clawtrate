@@ -186,7 +186,7 @@ async function engine(bots: Frame[] = [{ name: "Ada" }], again?: { path: string;
     expect(made.error).toBe(false);
     await finish();
     const line = record.snapshot(main).messages.findLast((each) => each.line?.kind === "bot-made");
-    return { id: String(/id (.+)\.$/.exec(made.text)?.[1]), makeId: lineOf(line).makeId };
+    return { id: lineOf(line).botId, makeId: lineOf(line).makeId };
   };
 
   const undo = (makeId: string) => commit("bot.make.undo", { makeId }).receipt;
@@ -228,6 +228,20 @@ const lineIn = (record: EngineRecord, taskId: string) =>
 const botIds = (record: EngineRecord) => record.shell().bots.map((each) => each.id);
 
 describe("make_bot", () => {
+  it("#9348: a bot that made another is told to say its name and what it is for, in a sentence or two", async () => {
+    const e = await engine([]);
+    e.commit("bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+    await e.finish();
+    const main = e.mainOf("ada");
+    await e.say(main);
+    expect(await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).toEqual({
+      text:
+        "Made Scout, id scout. Tell the person its name and what it is for, in one or two short " +
+        "sentences.",
+      error: false,
+    });
+  });
+
   it.each(["full", "ask"] as const)(
     "makes a bot from the person's message in its main task, with every setting its maker has (%s permissions)",
     async (permissions) => {
@@ -248,7 +262,7 @@ describe("make_bot", () => {
       await e.say(main);
 
       expect(await e.call(main, "make_bot", { name: "Scout", job: "Finds flights." })).toEqual({
-        text: "Made Scout, id scout.",
+        text: expect.stringMatching(/^Made Scout, id scout\. /),
         error: false,
       });
       // Its picture is a new bot's default, as a person's new bot gets.
