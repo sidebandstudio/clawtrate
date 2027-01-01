@@ -2769,12 +2769,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: CHAT_THREADS_MIGRATION,
     // Several threads of a private Slack conversation can go on in one task (`chat/chat.ts`), which
-    // was of one thread alone before.
+    // was of one thread alone before. `task_id` is null once that task was deleted.
     sql: `
       CREATE TABLE chat_threads_of_tasks (
         link_id TEXT NOT NULL REFERENCES chat_links (id) ON DELETE CASCADE,
         thread_id TEXT NOT NULL,
-        task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+        task_id TEXT REFERENCES tasks (id) ON DELETE SET NULL,
         last_at INTEGER NOT NULL,
         PRIMARY KEY (link_id, thread_id)
       );

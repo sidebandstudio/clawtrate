@@ -649,8 +649,10 @@ it("#9164: a chat from before it could have several threads goes on after the up
   const row = { link_id: "l1", thread_id: "1.1", task_id: "t1", last_at: 5 };
   expect(db.prepare("SELECT * FROM chat_threads").all()).toEqual([row]);
   db.exec("INSERT INTO chat_threads VALUES ('l1', '2.2', 't1', 6)");
+  // A deleted chat leaves its threads, which say so once (`lost`).
   db.exec("DELETE FROM tasks");
-  expect(db.prepare("SELECT * FROM chat_threads").all()).toEqual([]);
+  const left = db.prepare("SELECT thread_id, task_id FROM chat_threads").all();
+  expect(left).toEqual(["1.1", "2.2"].map((thread_id) => ({ thread_id, task_id: null })));
 });
 
 it("#4187: a private Discord place has one chat, and after eight hours without a message a new one", async () => {
