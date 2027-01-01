@@ -391,6 +391,13 @@ export function BotModel({
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<{ model: CatalogModel; reason: string } | null>(null);
   const pressing = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
   // Its program's models on the machine it works on, once known; else its own subscription's.
   const there = modelsThere(state.workMachines, bot.worksOn, binding?.provider);
@@ -417,7 +424,8 @@ export function BotModel({
         stamp: editStamp(client.store.get(), shown),
       });
       AccessibilityInfo.announceForAccessibilityWithOptions("Model saved", { queue: true });
-      onSaved();
+      // Back may have opened another page by now, and this would close it.
+      if (mounted.current) onSaved();
     } catch (error) {
       const reason = refusalWords(error, redactExcerpt);
       setFailure({ model, reason });
