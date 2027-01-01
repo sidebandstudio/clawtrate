@@ -257,11 +257,13 @@ export const SERVICE_WORDS = {
   unlinked: "Unlinked. Linking again starts over.",
   adminTitle: ADMIN,
   adminLine: "No link was made. Once they approve it, press Add to Slack again.",
-  noBots: (agents: string) => `Your bots run on ${agents}. Not available here yet.`,
+  noBots: (agents: string) => `This works with Claude Code bots for now. Yours run on ${agents}.`,
   noBotsNow: "None of your bots can be linked right now.",
   /** Under a bot's name: the agent it runs on, unless something else keeps it from being linked. */
   cannot: (agent: string | undefined) =>
-    agent === undefined ? "Not available right now." : `Runs on ${agent}. Not available here yet.`,
+    agent === undefined
+      ? "Not available right now."
+      : `Runs on ${agent}. Only Claude Code bots can answer here for now.`,
   pickLabel: (service: ChatServiceName) => `Which bot answers in ${SERVICE_NAMES[service]}`,
   answersNow: "answers now",
   canUse: (bot: string, direct: boolean) =>

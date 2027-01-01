@@ -1027,7 +1027,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "Pip answers now",
         );
         await expect(pick.getByRole("radio", { name: /^Marlow/ })).toHaveAccessibleName(
-          "Marlow Runs on Codex. Not available here yet.",
+          "Marlow Runs on Codex. Only Claude Code bots can answer here for now.",
         );
       });
 
@@ -1083,7 +1083,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "true",
         );
         await expect(pick.getByRole("radio", { name: /Marlow/ })).toBeDisabled();
-        await expect(pick).toContainText("Runs on Codex. Not available here yet.");
+        await expect(pick).toContainText(
+          "Runs on Codex. Only Claude Code bots can answer here for now.",
+        );
         await picture(page, name("pick"));
         await pick.getByRole("radio", { name: /^Pip/ }).click();
         const move = page.getByTestId("link-move");
@@ -2037,7 +2039,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "codex", theme);
         await service(page, "slack", "Slack");
         const card = page.getByTestId("service-slack");
-        await expect(card).toContainText("Your bots run on Codex. Not available here yet.");
+        await expect(card).toContainText(
+          "This works with Claude Code bots for now. Yours run on Codex.",
+        );
         await expect(card.getByRole("button", { name: "Add to Slack" })).toBeDisabled();
         await picture(page, name("codex"));
       });

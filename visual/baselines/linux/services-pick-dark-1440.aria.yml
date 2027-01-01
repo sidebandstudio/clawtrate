@@ -52,7 +52,7 @@
     - radiogroup "Which bot answers in Slack":
       - radio "main"
       - radio "Juniper research"
-      - radio "Marlow Runs on Codex. Not available here yet." [disabled]
+      - radio "Marlow Runs on Codex. Only Claude Code bots can answer here for now." [disabled]
       - radio "Otto answers now" [checked]
       - radio "Pip planning"
       - radio "Quartermaster of the Family Calendar and Errands household logistics"
