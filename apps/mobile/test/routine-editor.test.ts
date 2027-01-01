@@ -1505,7 +1505,7 @@ it("#6387: the system's time picker shows a routine's time and saves the one pic
   );
 });
 
-it("#6387: at the largest text size the time scale's labels follow the phone's 12- or 24-hour clock", async () => {
+it("#6387: the time scale's labels follow the phone's 12- or 24-hour clock", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
   const real = Intl.DateTimeFormat.prototype.resolvedOptions;
   const options = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
@@ -1537,7 +1537,7 @@ it("#6387: at the largest text size the time scale's labels follow the phone's 1
     await open(3.1);
     expect(labels()).toEqual(["00", "06", "12", "18", "24"]);
     await open(1);
-    expect(labels()).toEqual(["12 AM", "6 AM", "Noon", "6 PM", "12 AM"]);
+    expect(labels()).toEqual(["00", "06", "12", "18", "24"]);
   } finally {
     options.mockRestore();
     screen.fontScale = 1;

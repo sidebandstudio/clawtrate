@@ -38,6 +38,7 @@ const DASHES = [undefined, "8 6", "1 6", "10 6 1 6"] as const;
 export function TableChart({
   head,
   rows,
+  all,
   kinds,
   choice,
   onChoice,
@@ -47,6 +48,8 @@ export function TableChart({
   head: readonly string[];
   /** The rows the table shows now, filtered and sorted. */
   rows: readonly (readonly string[])[];
+  /** Every row, for how its numbers are written. */
+  all?: readonly (readonly string[])[];
   kinds: readonly ColumnKind[];
   /** What to draw; null when the table has nothing to chart. */
   choice: ChartChoice | null;
@@ -56,8 +59,8 @@ export function TableChart({
   onLeave?: () => void;
 }) {
   const data = useMemo(
-    () => (choice ? chartData(head, rows, kinds, choice) : null),
-    [head, rows, kinds, choice],
+    () => (choice ? chartData(head, rows, kinds, choice, all) : null),
+    [head, rows, kinds, choice, all],
   );
   // Escape anywhere in the chart, its choices included, is the chart's: back to the table.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

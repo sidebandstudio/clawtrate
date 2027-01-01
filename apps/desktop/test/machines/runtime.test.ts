@@ -3380,6 +3380,19 @@ describe("#5412: the machine's engine updated over SSH", () => {
         ssh: "ran",
       },
     ],
+    [
+      "#8386: no room, with what is needed and what is free",
+      { refused: "no-room", missing: 1, room: { needed: 3, free: 2 } },
+      {
+        phase: "failed",
+        reason: "failed",
+        asked: true,
+        detail: "no-room",
+        missing: 1,
+        room: { needed: 3, free: 2 },
+        ssh: "ran",
+      },
+    ],
     ["went back", { refused: "rolled-back" }, { phase: "rolled-back", version: OLD, ssh: "ran" }],
     [
       "neither runs",

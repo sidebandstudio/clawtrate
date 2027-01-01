@@ -157,7 +157,7 @@ export function RoutineSummary({
   newTask: boolean;
   taskKey: string | undefined;
   routine?: Routine | undefined;
-  /** A new one, saved in this very chat from its form: as short as a saved one's line. */
+  /** A new one for the team chat its form names at the top (`TeamChatLine`): not named again here. */
   saving?: boolean;
   disabled?: boolean;
   leave?: (go: () => void) => void;
@@ -232,7 +232,11 @@ export function RoutineSummary({
           state.bots,
           state.botTeams?.find(({ id }) => id === team.teamId),
         ));
-  const place = team ? `“${title}”, with ${members}` : `“${title}” under ${bot.name}`;
+  const place = saving
+    ? "this team chat"
+    : team
+      ? `“${title}”, with ${members}`
+      : `“${title}” under ${bot.name}`;
   const destination = newTask
     ? `The next answer will be in a new task under ${bot.name}.`
     : task

@@ -13,6 +13,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import {
   OR_LEAVE_IT,
   keepWorkingLine,
+  needsRoomLine,
   restartCapability,
   restartStopsLine,
   misplacedLines,
@@ -120,8 +121,10 @@ function UpdatePanel({
   const keepWorkingNow = useClawtrateSelector(keepWorkingLine);
   const stopsNow = useClawtrateSelector(restartStopsLine);
   const there = useClawtrateSelector(({ connection }) => updatedElsewhere(connection));
-  const keepWorking = capability && keepWorkingNow;
-  const stops = capability && stopsNow;
+  // Waiting for room, it says that alone: its button looks again, and restarts once there is enough.
+  const needsRoom = s && needsRoomLine(s);
+  const keepWorking = capability && !needsRoom && keepWorkingNow;
+  const stops = capability && !needsRoom && stopsNow;
   return (
     <div
       id={id}
@@ -177,6 +180,11 @@ function UpdatePanel({
                 {s.installsByItself && ` ${OR_LEAVE_IT}`}
               </p>
             )}
+            {needsRoom && (
+              <p className="update-panel-keep" role="status">
+                {needsRoom}
+              </p>
+            )}
             {misplaced && (
               <p className="update-panel-keep update-panel-move">
                 {`${misplaced.title} ${misplaced.line}`}
@@ -192,7 +200,9 @@ function UpdatePanel({
                 // The panel stays up while Clawtrate copies itself: its button says so.
                 if (misplaced) return reading.moving ? undefined : onMove();
                 if (reading.working) return;
-                (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
+                // It stays up while it looks for room again, and says what it finds.
+                if (!needsRoom)
+                  (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
                 if (capability) onRestart(capability.offerId);
                 else if (state.kind === "offered") onDownload(state.offerId);
               }}
@@ -201,9 +211,11 @@ function UpdatePanel({
                 ? reading.moving && misplaced.button !== "Quit and open"
                   ? "Moving…"
                   : misplaced.button
-                : capability
-                  ? "Restart"
-                  : "Download"}
+                : needsRoom
+                  ? "Try again"
+                  : capability
+                    ? "Restart"
+                    : "Download"}
             </button>
           </div>
         </>
@@ -221,7 +233,8 @@ function UpdatePanel({
 
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
- * to Update" open the panel, as do "Update Devbox", "Updating Devbox…" and "Devbox update waiting".
+ * to Update" open the panel, as do "Update needs space", "Update Devbox", "Updating Devbox…" and
+ * "Devbox update waiting".
  * Restarting the app can't be pressed. Every other state opens Updates. Restart asks first only
  * while something unsent would be lost: a message, a file or a passage.
  */
@@ -261,13 +274,16 @@ export function UpdateButton({
   const confirming = !!capability && capability.offerId === confirmId;
   if (confirmId && !confirming) setConfirmId(null);
   // A restart asked for here that the host refused or never answered: its reason is said only in
-  // Settings → Updates, so that opens.
-  const restartAsked = useRef(false);
+  // Settings → Updates, so that opens. So does it when the update waits for room, unless the panel
+  // is still up and says it.
+  const restartAsked = useRef<"panel up" | "panel closed" | null>(null);
+  const needsRoom = !!capability?.needsRoom;
   useEffect(() => {
     if (!restartAsked.current || reading.working) return;
-    restartAsked.current = false;
-    if (reading.message) onOpenUpdates();
-  }, [reading.working, reading.message, onOpenUpdates]);
+    const asked = restartAsked.current;
+    restartAsked.current = null;
+    if (reading.message || (asked === "panel closed" && needsRoom)) onOpenUpdates();
+  }, [reading.working, reading.message, needsRoom, onOpenUpdates]);
   // The Windows check can rule out Download after the person presses it in the panel.
   const downloadAsked = useRef<string | null>(null);
   useEffect(() => {
@@ -281,8 +297,8 @@ export function UpdateButton({
   const panelKey = entry?.press === "panel" ? (engineOnly ? "engine" : entry.state) : null;
   if (openPanel && panelKey !== openPanel) setOpenPanel(null);
   if (!entry) return null;
-  const restart = (offerId: string) => {
-    restartAsked.current = true;
+  const restart = (offerId: string, panelUp = false) => {
+    restartAsked.current = panelUp ? "panel up" : "panel closed";
     void reading.restart(offerId, true);
   };
   const panelled = panelKey !== null;
@@ -336,7 +352,9 @@ export function UpdateButton({
             downloadAsked.current = offerId;
             void reading.download(offerId);
           }}
-          onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
+          onRestart={(offerId) =>
+            waitingMessages ? setConfirmId(offerId) : restart(offerId, needsRoom)
+          }
         />
       )}
       {confirmMove && s && (

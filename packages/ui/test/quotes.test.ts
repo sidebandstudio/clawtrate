@@ -549,7 +549,7 @@ describe("Ask about this", () => {
     );
     expect(html).toBe(
       '<div class="sent-quotes"><blockquote class="sent-quote" data-testid="sent-quote">' +
-        '<p class="sent-quote-from">disk-report.md · lines 3–4 · cut to its first 1,000 characters</p>' +
+        '<p class="sent-quote-from"><bdi>disk-report.md · lines 3–4 · cut to its first 1,000 characters</bdi></p>' +
         '<p class="sent-quote-text" data-code="true">&lt;b&gt;Photos&lt;/b&gt;: 212 GB\nBackups: 96 GB</p>' +
         '</blockquote></div><div class="bubble">Why so large?</div>',
     );

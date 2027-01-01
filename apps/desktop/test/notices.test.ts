@@ -57,5 +57,16 @@ describe.runIf(process.platform === "darwin")(
       // Its replacement is in this test's own process, which has no notifications to remove.
       expect(keep(["a", 1, "b"])).toBe(2);
     });
+
+    it("#8386: promises macOS's own figure for a folder's volume, and no figure for one that isn't there", async () => {
+      const helpers = tempDir("notices-");
+      buildModules(helpers);
+      const loaded = { exports: {} as { freeForImportantUse?: (folder?: unknown) => unknown } };
+      process.dlopen(loaded, join(helpers, NOTICES_FILE));
+      const read = loaded.exports.freeForImportantUse!;
+      expect(await read(helpers)).toBeGreaterThanOrEqual(0);
+      expect(await read(join(helpers, "nowhere"))).toBe(-1);
+      for (const none of [undefined, 1, null]) expect(read(none)).toBeUndefined();
+    });
   },
 );

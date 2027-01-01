@@ -10,6 +10,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotEnds,
+  type BotRestoreOutcome,
   type BotRoutinesNow,
   type ClawtrateBridge,
   type ConfirmTarget,
@@ -217,11 +218,13 @@ export async function restoreDeletedBot(
   { botId, name, stamp }: { botId: string; name: string; stamp: GatewayStamp },
   restored: () => void,
 ) {
-  const outcome = await invoke({ type: "restoreBot", botId, stamp }).catch((failure: unknown) => ({
-    kind: "refused" as const,
-    message: failure instanceof Error ? failure.message : String(failure),
-    again: true,
-  }));
+  const outcome = await invoke({ type: "restoreBot", botId, stamp }).catch(
+    (failure: unknown): BotRestoreOutcome => ({
+      kind: "refused",
+      message: failure instanceof Error ? failure.message : String(failure),
+      again: true,
+    }),
+  );
   if (outcome.kind === "refused")
     return { ...outcome, text: couldnt(UNDO_DELETE.failed(name), outcome.message) };
 

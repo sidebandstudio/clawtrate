@@ -13,7 +13,7 @@
     - text: Nov 17
     - list:
       - listitem:
-        - button "Morning digest, Otto, Weekdays, next run tomorrow 8:00 AM, last today, skipped":
+        - button "Morning digest, Otto, Weekdays, next run tomorrow 8:00 AM, last today, skipped at its weekly limit":
           - time: 8:00 AM
           - text: Morning digest Otto · Weekdays · Skipped at its weekly limit
         - switch "Morning digest, Otto, runs on schedule" [checked]

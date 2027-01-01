@@ -141,6 +141,14 @@ export interface RunTurn {
   failureMessage?: string;
   /** The subscription that failed here. A different computer has its own sign-in. */
   signIn?: string;
+  /** Of a failed one, as the turn keeps it (`Turn.failureDetail`). */
+  failureDetail?: string;
+  /** The model the agent refused, when the engine recorded it. */
+  failureChoice?: string;
+  /** Of a failed one: whether it was sent for another computer than this engine's. */
+  elsewhere?: boolean;
+  /** That computer. Told to whoever manages it. */
+  ranOn?: string;
   startedAt: number | null;
   endedAt: number | null;
   /** It finished, was handed the routine's brief and stored none. Absent where that isn't known. */

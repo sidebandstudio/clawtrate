@@ -29,7 +29,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Alert, useWindowDimensions, View } from "react-native";
+import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import {
   REFRESH_FAILED,
   useActivityUpdates,
@@ -48,7 +48,7 @@ import { Button, Name, Txt } from "../components/ui.tsx";
 import { activityDays, appRights, APPS_WORDS as W } from "../presentation/apps.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
-import { accessibilitySize, S, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 const AppFrame = lazy(() => import("../components/AppFrame.tsx"));
 
@@ -168,6 +168,13 @@ export function AppHistory({
   };
 
   const { fontScale } = useWindowDimensions();
+  const large = stacked(fontScale);
+  const Instructions = large ? ScrollView : View;
+  const spacing = {
+    paddingHorizontal: S["space-4"],
+    gap: S["space-2"],
+    paddingBottom: S["space-2"],
+  };
   const Row = accessibilitySize(fontScale) ? VStack : HStack;
   const details = [frame({ maxWidth: Infinity, alignment: "leading" })];
   const section = [listRowBackground(c["bg-bubble"])];
@@ -349,12 +356,9 @@ export function AppHistory({
         </View>
       ) : preview !== null && "versions" in data ? (
         <>
-          <View
-            style={{
-              paddingHorizontal: S["space-4"],
-              gap: S["space-2"],
-              paddingBottom: S["space-2"],
-            }}
+          <Instructions
+            style={large ? { flexGrow: 0, maxHeight: "40%" } : spacing}
+            contentContainerStyle={large ? spacing : undefined}
           >
             <Txt>{preview === data.version ? W.nowCurrent : W.previewCopy}</Txt>
             {use && manage && preview !== data.version && (
@@ -369,7 +373,7 @@ export function AppHistory({
                 }
               />
             )}
-          </View>
+          </Instructions>
           <Suspense fallback={<Txt>{W.loading}</Txt>}>
             <AppFrame trial appId={data.id} title={redact(data.name)} version={preview} />
           </Suspense>

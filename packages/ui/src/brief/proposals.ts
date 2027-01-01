@@ -4,6 +4,7 @@
 // stays closed when its chat is opened again, and a new proposal comes open.
 import {
   BRIEF_READS,
+  CLOCK_HOURS,
   gatewayStamp,
   type BridgeSession,
   type BriefRead,
@@ -227,6 +228,7 @@ export function proposedWords({
     timeZone: "UTC",
     hour: "numeric",
     minute: "2-digit",
+    ...CLOCK_HOURS,
   }).format(Date.UTC(2000, 0, 1, hour, minute));
   const sorted = [...days].sort((a, b) => a - b);
   const names = sorted.map((day) => DAY_NAMES[day] ?? "");

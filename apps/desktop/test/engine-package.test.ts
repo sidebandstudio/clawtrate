@@ -34,6 +34,7 @@ import { Stopping } from "../packaging/engine-stop.ts";
 import * as enginePackaging from "../packaging/engine-package.ts";
 import * as computerProof from "../packaging/computer-proof.ts";
 import * as engineBuild from "../../../packages/engine/scripts/build.ts";
+import { SCHEMA_VERSION } from "../../../packages/engine/src/schema.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -341,6 +342,8 @@ interface WorldOptions {
   identityTeam?: string;
   /** What the built engine says of its team: what it was built with, by default. */
   reportTeam?: (built: string | undefined) => { team?: string | null };
+  /** What the built engine says of its record schema: the source's own, by default. */
+  reportSchema?: { schema?: unknown };
   /** Runs while notarytool "waits". */
   duringNotary?: () => void;
   /** Missing, or there but changing nothing. */
@@ -407,7 +410,7 @@ function world(options: WorldOptions = {}) {
         JSON.stringify({
           version: built.version,
           protocol: 1,
-          schema: 28,
+          ...(options.reportSchema ?? { schema: SCHEMA_VERSION }),
           ...team,
           feed: built.feed,
           computerLink: built.computerLink,
@@ -1013,6 +1016,17 @@ describe("an unsigned package", () => {
       await expect(
         packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
       ).rejects.toThrow("The built engine does not say its team is null.");
+      expect(existsSync(outOf(w.root))).toBe(false);
+    },
+  );
+
+  it.each([{}, { schema: SCHEMA_VERSION - 1 }, { schema: String(SCHEMA_VERSION) }])(
+    "#8386: refuses an engine that doesn't say its own record schema (%j), and writes nothing",
+    async (said) => {
+      const w = world({ platform: "linux", reportSchema: said });
+      await expect(
+        packageEngine(parseOptions(["--version", VERSION, "--unsigned"], w.root), w.deps),
+      ).rejects.toThrow(`The built engine does not say its record schema is ${SCHEMA_VERSION}.`);
       expect(existsSync(outOf(w.root))).toBe(false);
     },
   );

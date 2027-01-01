@@ -194,6 +194,33 @@ describe("#3873: a bot sets and looks for updates of the app it was asked from",
     expect(await update("check")).toEqual({ update: { state: "ready", version: "1.1.0" } });
   });
 
+  it("#8386: a downloaded update that waits for room is said to have failed there, never to be ready", async () => {
+    const room = vi.fn(async () => ({ needed: 3_000_000_000, free: 1_800_000_000 }));
+    const { update, service, launch } = await app({ room });
+    server.route(
+      "/stable",
+      json(
+        feedFor(
+          server.origin,
+          "1.1.0",
+          { size: fixture.body.length, sha512: fixture.sha512 },
+          { track: "stable", record: 135 },
+        ),
+      ),
+    );
+    await update("download");
+    await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"));
+    expect(await update("check")).toEqual({ update: { state: "ready", version: "1.1.0" } });
+    const { state } = service.get();
+    await service.restart(state.kind === "verified" ? state.offerId : "");
+    expect(service.get().install).toMatchObject({ needsRoom: { needed: 3_000_000_000 } });
+    // The download stays, and Settings › Updates says why.
+    for (const act of ["check", "download"] as const)
+      expect(await update(act)).toEqual({ update: { state: "failed" } });
+    expect(feedReads()).toEqual(["/stable", "/files/app.zip"]);
+    expect(launch).not.toHaveBeenCalled();
+  });
+
   it("#3873: with nothing newer it says what is running, and one that failed or is under way says that", async () => {
     server.route("/stable", offers("1.0.0"));
     const { update } = await app();

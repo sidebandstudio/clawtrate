@@ -102,7 +102,7 @@ async function show(which: "import" | "duplicate", start = on(), partial?: "made
       (all(id)[0]!.props[handler] as (event: object) => void)(event);
     });
   return {
-    ...{ sent, closed, all },
+    ...{ sent, closed, all, call },
     value: (id: string) => all(id)[0]?.props.value,
     type: (id: string, value: string) => call(id, "onChange", { target: { value } }),
     press: (id: string) => call(id, "onClick"),
@@ -140,6 +140,30 @@ async function show(which: "import" | "duplicate", start = on(), partial?: "made
     },
   };
 }
+it("#7255: Import a bot says that a folder dropped on it is a folder, or that a file may have moved", async () => {
+  const page = await show("import");
+  const unread = (name: string) =>
+    Object.assign(new File([], name), {
+      arrayBuffer: async () => {
+        throw new DOMException("The requested file could not be read.", "NotReadableError");
+      },
+    });
+  const drop = (name: string, isDirectory: boolean) =>
+    page.call("import-drop", "onDrop", {
+      preventDefault() {},
+      dataTransfer: {
+        files: [unread(name)],
+        items: [{ kind: "file", webkitGetAsEntry: () => ({ isDirectory }) }],
+      },
+    });
+  await drop("Beds", true);
+  expect(page.text()).toContain("It is a folder. Nothing in it was used.");
+  await drop("wren.json", false);
+  expect(page.text()).toContain("It may have moved. Nothing in it was used.");
+  expect(page.text()).not.toContain("The requested file");
+  await page.choose();
+});
+
 it("#7248: Duplicate keeps the original bot when the same engine reconnects", async () => {
   const page = await show("duplicate");
   await page.type("copy-name", "Fern");
