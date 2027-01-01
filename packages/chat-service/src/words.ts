@@ -24,7 +24,8 @@ export const LINES = {
     `${bot}'s computer can't be reached right now. If it's back within a day, the answer comes here or in Clawtrate.`,
   /** In the place of that one after a day. */
   wasAway: (bot: string) => `${bot}'s computer wasn't back in time. Ask again.`,
-  gone: (bot: string) => `${bot} isn't in Clawtrate any more. Link another bot there.`,
+  /** Only the link is known to be gone. Its bot may still be in Clawtrate. */
+  gone: () => "No bot is linked here anymore. Link one in Clawtrate.",
   busy: (bot: string) => `${bot} has too much to do right now, so this won't run. Try again soon.`,
   refused: (bot: string) => `${bot} can't answer right now. You can see why in Clawtrate.`,
   /** The engine never gets such a message, so there is nothing to see in Clawtrate. */

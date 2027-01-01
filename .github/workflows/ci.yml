@@ -165,8 +165,8 @@ jobs:
       - *pnpm
       - *node
       - *install
-      # Use the same selection for the preview lookup and the test run.
-      - run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: needs.changes.outputs.unit-scope != 'phone'
+        run: node .github/scripts/warm-preview.ts unit ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Run pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }} (${{ needs.changes.outputs.unit-scope }})
         run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
