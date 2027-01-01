@@ -138,6 +138,12 @@ it("#4187: the person's own files go along, got again", async () => {
   await soon(() => expect(f.seen).toHaveLength(2));
   expect(f.seen[1]).toContain("notes.txt");
   expect(f.seen[1]).not.toContain("couldn't get");
+  await soon(() =>
+    expect(f.service.texts()).toEqual([
+      `Answer 1.\n\nClawtrate couldn't get "notes.txt" from Slack.`,
+      "Answer 2.",
+    ]),
+  );
 });
 
 it('#4187: "new chat" stops nothing that runs, whose answer still comes', async () => {

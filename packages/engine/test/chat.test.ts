@@ -33,6 +33,7 @@ import {
   type ChatPlace,
   type ChatReply,
 } from "../src/chat/chat.ts";
+import { SERVICE_WORDS } from "../../ui/src/connections/service-words.ts";
 import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedInput } from "../src/chat/limited.ts";
 import { LANGUAGE_RULE } from "../src/rules.ts";
 import { pushKindOf } from "../src/devices/push.ts";
@@ -836,6 +837,28 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
   expect(f.record.snapshot(f.taskOf(relinked)).task?.botId).toBe("maple");
 });
 
+it("#6414: linked there once more to the same bot, it starts anew, as with another one", async () => {
+  const f = await open();
+  const link = f.link();
+  f.clock.advance(1000);
+  const old = f.message(link);
+  f.clock.advance(1000);
+  await f.take(f.undated(link));
+  // Nothing was changed: what waits goes on waiting.
+  expect(f.chat.move(SAM, link.id, "maple")).toBe(true);
+  expect(f.chat.waiting(SAM)).toHaveLength(1);
+  expect(f.chat.links()).toEqual([link]);
+
+  expect(f.chat.move(SAM, link.id, "maple", "#boats")).toBe(true);
+  expect(f.chat.waiting(SAM)).toEqual([]);
+  expect(f.chat.links()).toEqual([{ ...link, name: "#boats", linkedAt: f.now }]);
+  expect(f.chat.receive(old)).toEqual({ result: "changed" });
+  f.clock.advance(1000);
+  expect(f.chat.outcome(await f.take(f.message(link)))).toBe("posted");
+  expect(f.chat.move(KIM, link.id, "cedar", "#boats")).toBe(false);
+  expect(f.chat.links()).toMatchObject([{ botId: "maple" }]);
+});
+
 it("#4187: a late message or one of no exact time waits for its own person's Start, and one dismissed goes", async () => {
   const f = await open();
   const link = f.link();
@@ -1150,6 +1173,20 @@ it("#4187: events leave after 30 days, and one that old is still refused", async
   f.clock.advance(EVENTS_KEPT_MS);
   expect(f.chat.start(SAM, waits)).toBe(false);
   expect([f.opened.length, f.posts.length]).toEqual([1, 1]);
+});
+
+it("#9202: what the bot was called as an answer began to wait leaves with that answer's event", async () => {
+  const f = await open();
+  const seq = await f.take(f.message(f.link(CHANNEL)));
+  const kept = () =>
+    f.db.prepare("SELECT value FROM meta WHERE key GLOB 'chat_name:*'").all().length;
+  expect(kept()).toBe(1);
+  f.chat.prune();
+  expect(kept()).toBe(1);
+  f.chat.dismiss(SAM, seq);
+  f.clock.advance(EVENTS_KEPT_MS);
+  f.chat.prune();
+  expect([f.count("chat_events"), kept()]).toEqual([0, 0]);
 });
 
 it("#4187: losing the role stops work at each step, and nothing is posted", async () => {
@@ -1662,6 +1699,29 @@ it("#7490: an answer-only session gets no advice about reading files or making a
   expect(session.answersOnly).toBe(true);
   expect(session.instructions).not.toContain("Skip shell commands");
   expect(session.instructions).not.toContain("list_apps");
+});
+
+it("#9166: asked what it can do there, it is told to say what Settings says", async () => {
+  const f = await open();
+  await f.take(f.message(f.link(), { text: "What can you do here?" }));
+  expect(f.opened[0]!.instructions).toContain(
+    "say that you answer from your memory, your Knowledge and what they attach",
+  );
+  expect(f.opened[0]!.instructions).toContain(
+    "they can attach the file here or add it to your Knowledge in Clawtrate",
+  );
+  expect(SERVICE_WORDS.canUse("Maple", true)).toBe("Maple answers from its memory and Knowledge.");
+});
+
+it("#9166: it is told to send the person to Clawtrate once in a chat, and only when that helps", async () => {
+  const f = await open();
+  const link = f.link();
+  f.answer = "I can't order from here. Ask me in Clawtrate.";
+  await f.take(f.message(link, { text: "Order forty rolls." }));
+  await f.take(f.message(link, { text: "Then Saturday?" }));
+  const { instructions } = f.opened.at(-1)!;
+  expect(instructions).toContain("I can't order from here. Ask me in Clawtrate.");
+  expect(instructions).toContain("Where you said that earlier in this chat, leave it out.");
 });
 
 it("#4187: it is told the bot's own instructions and memory, never the person's profile", async () => {

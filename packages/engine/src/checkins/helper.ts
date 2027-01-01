@@ -16,6 +16,29 @@ export const HELPER_ROUTINES = `bot_id <> :bot AND enabled = 1 AND target = 'one
 export const helperRemovalMark = (routine: CheckIn): string | undefined =>
   routine.pausedReason === "team" ? /^[a-f0-9]{64}:/.exec(routine.changeId ?? "")?.[0] : undefined;
 
+/** What begins the change id of each routine that the helper's removal into `entry` paused. */
+const removalMark = (bot: string, entry: unknown): string =>
+  hashText(JSON.stringify([bot, entry])) + ":";
+
+/** The routines still paused only by the removal with this mark, as the pattern `mark*`. */
+const PAUSED_WITH = `SELECT * FROM check_ins WHERE removed_at IS NULL AND enabled = 0
+  AND team_hold = 'team' AND paused_reason IS NULL AND change_id GLOB ?`;
+
+/** The other bots' routines that stay paused when this helper is put back later. */
+export const pausedWith = (
+  db: DatabaseSync,
+  helper: string,
+  entry: string,
+): { bot: string; name: string }[] =>
+  db
+    .prepare(
+      `SELECT bots.name AS bot, held.name FROM (${PAUSED_WITH}) held
+       JOIN bots ON bots.id = held.bot_id WHERE bots.status <> 'removed'
+       ORDER BY held.created_at, held.id`,
+    )
+    .all(removalMark(helper, entry) + "*")
+    .map((row) => ({ bot: String(row.bot), name: String(row.name) }));
+
 export const canPause = (routine: CheckIn): boolean =>
   routine.enabled || helperRemovalMark(routine) !== undefined;
 
@@ -31,7 +54,7 @@ export function helperChanges(
   if (!events.some((event) => event.kind === "bot.settled")) return undefined;
   const changes: NewEvent[] = [];
   const stopped = new Set<string>();
-  const restoring: string[] = [];
+  const restoring: { mark: string; later: boolean }[] = [];
   for (const { kind, payload } of events) {
     if (kind !== "bot.settled") continue;
     const bot = String(payload.botId);
@@ -40,9 +63,9 @@ export function helperChanges(
     const before = state.bot(bot);
     if (removing ? before?.status !== "ready" : before?.status !== "removed") continue;
     const entry = removing ? payload.entry : before?.removedEntry;
-    const mark = hashText(JSON.stringify([bot, entry])) + ":";
+    const mark = removalMark(bot, entry);
     if (!removing) {
-      if (entry != null) restoring.push(mark);
+      if (entry != null) restoring.push({ mark, later: payload.later === true });
       continue;
     }
     const rows = db
@@ -69,20 +92,20 @@ export function helperChanges(
     events: [...ended.events, ...changes],
     effects: ended.effects,
     // Check the destination only after the bot has actually returned, in this same transaction.
+    // With a helper put back later, its lead's routine stays paused as its own do, until a person
+    // turns it on: nobody may be expecting it by now.
     restored(): NewEvent[] {
       const resumed: NewEvent[] = [];
-      for (const mark of restoring) {
-        const rows = db
-          .prepare(`SELECT * FROM check_ins WHERE removed_at IS NULL AND enabled = 0
-          AND team_hold = 'team' AND paused_reason IS NULL AND change_id GLOB ?`)
-          .all(mark + "*");
+      for (const { mark, later } of restoring) {
+        const rows = db.prepare(PAUSED_WITH).all(mark + "*");
         for (const routine of rows.map(toCheckIn)) {
           const hold = teamHold(state, routine, command.at);
-          const nextRunAt = hold ? null : state.nextCheckInRun(routine, command.at);
+          const nextRunAt = hold || later ? null : state.nextCheckInRun(routine, command.at);
           const fields = {
             enabled: nextRunAt !== null,
             nextRunAt,
             teamHold: hold?.pause ?? null,
+            ...(later && !hold && { pausedReason: "person" }),
             changeId: newId(),
           };
           resumed.push({ kind: "checkin.changed", payload: { checkInId: routine.id, fields } });

@@ -39,6 +39,7 @@ import { connect } from "../../../packages/engine/test/socket.ts";
 import {
   correct,
   fileNotRemovedTo,
+  SentError,
   serveEngine,
   type EngineFileNotRemoved,
   type EnginePortTaken,
@@ -267,6 +268,41 @@ describe("the engine's process", () => {
       await expect(closed).rejects.toMatchObject({ code: "PORT_TAKEN", port });
       expect(main.sent).toHaveLength(1);
     }
+  });
+
+  it("#9301: sends why it couldn't start for any other reason, and ends on the main process's stop", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    const { main, closed } = serve({ home: where, secret: secret() }, () => ({ homeWaitMs: 0 }));
+    const message = `Another engine is running in ${where}.`;
+    // An end with nothing sent fails here at once.
+    expect(await Promise.race([main.answer(), closed])).toEqual({
+      type: "failed",
+      code: "ERROR",
+      message,
+    });
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toThrow(SentError);
+    first.main.emit("close");
+    await first.closed;
+  });
+
+  it("#9305: ends at once on a stop while it waits for another engine to let go of the home", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    // Its clock never moves, so only the stop can end the wait.
+    const { main, closed } = serve({ home: where, secret: secret() }, () => ({
+      clock: handClock(),
+    }));
+    const wait = new Promise((resolve) => setTimeout(resolve, 100, "waiting"));
+    expect(await Promise.race([main.answer(), closed, wait])).toBe("waiting");
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toThrow("The engine was stopped before it opened.");
+    expect(main.sent).toEqual([]);
+    first.main.emit("close");
+    await first.closed;
   });
 
   it("gives the engine the tunnel starter it is given", async () => {

@@ -41,6 +41,32 @@ it("#4187: a file that can't be had is named, to the bot and in Clawtrate", asyn
     'Clawtrate couldn\'t get "gone.txt", "big.zip" from Slack.',
   );
   expect(seen[0]).toContain("notes.txt");
+  await soon(() =>
+    expect(service.texts()).toEqual([
+      `Nine.\n\nClawtrate couldn't get "gone.txt" and "big.zip" from Slack.`,
+    ]),
+  );
+  const { messages } = await engine.snapshot(engine.tasks()[0]!.id);
+  expect(messages.filter((each) => each.role === "bot").map((each) => each.text)).toEqual([
+    "Nine.",
+  ]);
+});
+
+it("#5898: a direct answer adds only the missing names it leaves out, once each and in order", async () => {
+  const service = await chatService();
+  const answer = "I saw notes.txt and odd name.txt.";
+  const engine = await chatEngine(service, { answer: () => answer });
+  const linkId = await engine.link();
+  const files = ["notes.txt", "odd\nname.txt", "a.txt", "a.txt", "", " ", "b.txt"].map(
+    (name, i) => ({ ...NOTES, id: `F${i}`, name, unreadable: true as const }),
+  );
+  service.deliver(linkId, { files });
+  const expected = `${answer}\n\nClawtrate couldn't get "a.txt", a file and "b.txt" from Slack.`;
+  await soon(() => expect(service.texts()).toEqual([expected]));
+  service.deliver(linkId, { files: files.slice(0, 2) });
+  await soon(() => expect(service.texts()).toEqual([expected, answer]));
+  service.deliver(linkId, { text: `Read it.\n\n[Clawtrate couldn't get "typed.txt" from Slack.]` });
+  await soon(() => expect(service.texts()).toEqual([expected, answer, answer]));
 });
 
 /** What a turn was given, as the stand-in's `answer` gets it. */
@@ -132,6 +158,7 @@ it("#4187: a file someone else attached is never fetched, only named as theirs",
     '["notes.txt", "dock.png" are someone else\'s, so the bot isn\'t given them.]',
   );
   expect(fetched).toBe(0);
+  await soon(() => expect(service.texts()).toEqual(["Nine."]));
   // The person's own message can hold a link to one: theirs is given, and that one isn't.
   const files = [NOTES, { ...picture, others: true as const }];
   service.deliver(linkId, { text: "And here?", files });
@@ -161,8 +188,12 @@ it("#4187: a file that only its service knows is named, and never asked for, nor
   );
   expect(asked).toBe(0);
 
+  await soon(() =>
+    expect(service.texts()).toEqual([
+      `Nine.\n\nClawtrate couldn't get a file and "mine.txt" from Slack.`,
+    ]),
+  );
   // One on a message they only answer is no part of what they ask.
-  await soon(() => expect(service.texts()).toEqual(["Nine."]));
   service.deliver(linkId, { threadId: "100.1", text: "new chat", files: [theirs] });
   service.deliver(linkId, { threadId: "100.1", text: "And now?" });
   await soon(() => expect(seen).toHaveLength(2));
@@ -197,8 +228,8 @@ it("#4187: a file's name is only ever a name to the bot, never words of the pers
   expect(lines[2]!.endsWith('[y.txt" from Slack.]')).toBe(true);
   expect(context).toContain(`File: ${said}`);
   expect(context!.match(/<\/attached-files>/g)).toHaveLength(1);
+  await soon(() => expect(service.texts()).toEqual([`Nine.\n\n${lines[2]!.slice(1, -1)}`]));
   // And later, when it is told what was said before.
-  await soon(() => expect(service.texts()).toEqual(["Nine."]));
   const sentAt = engine.clock.now();
   service.deliver(linkId, { threadId: "100.1", text: "And now?", sentAt });
   await soon(() => expect(seen).toHaveLength(2));
@@ -475,4 +506,22 @@ it("#4187: in a channel, the line about a new chat is the person's alone", async
     ]),
   );
   expect(DIRECT.placeId).not.toBe(CHANNEL.placeId);
+});
+
+it("#5897: that the chat was deleted is said where an Ask about it is answered", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, { answer: () => "Nine." });
+  const linkId = await engine.link();
+  const there = { threadId: "100.1", direct: true } as const;
+  service.deliver(linkId, there);
+  await soon(() => expect(service.texts()).toEqual(["Nine."]));
+  await engine.ask("command", "task.delete", { taskId: engine.tasks()[0]!.id });
+  const answersAt = "https://slack.example/answers/1";
+  const reply = { token: answersAt, until: engine.clock.now() + 60_000 };
+  const ask = { ...there, kind: "ask", own: true, question: "", text: "How many?", reply };
+  service.deliver(linkId, ask as never);
+  await soon(() => expect(service.texts()).toHaveLength(3));
+  const lost = "Your last chat was deleted in Clawtrate, so this is a new one.";
+  const said = service.sends.filter(({ what }) => what.as === "post" && what.text === lost);
+  expect(said.map((send) => send.reply)).toEqual([answersAt]);
 });

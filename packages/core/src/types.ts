@@ -231,6 +231,8 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  /** A deleted bot whose folder was kept can be put back in Settings on this engine. */
+  putsBack?: boolean;
   widgets?: boolean;
   /** Saved pages compare edits with the values they started from. */
   pageEdits?: boolean;
@@ -1793,7 +1795,7 @@ export type EngineAgent = {
   installing: boolean;
   /** What an install does now, while the engine knows it. */
   installStep?: InstallStep;
-  /** The size of its download, in the installer's own words, when it gives one. */
+  /** The size of its download, in the installer's own words, or how much of it is there (`45%`). */
   installSize?: string;
   /** It has gone on for half a minute. */
   installSlow?: true;
@@ -2234,6 +2236,8 @@ export type BotChanger = { name: string; role: "owner" | "manager" };
 /** A bot someone else deleted: by whom, or for nobody known from which device, when that is known. */
 export type DeletedBot = {
   id: number;
+  /** Absent from an engine that can't put a bot back later. */
+  botId?: string;
   name: string;
   at: number;
   /** Its folder went too. */
@@ -2247,6 +2251,21 @@ export type DeletedBot = {
 };
 /** Newest first. With `wait`, whether one's folder goes too isn't known yet: read again. */
 export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
+/**
+ * A deleted bot that can be put back, deleted at `at`: how many routines stay paused then, which
+ * team routines of other bots do too, and, to the owner, whether it lost access to their accounts or a Slack or Discord link.
+ */
+export type RemovedBot = {
+  botId: string;
+  name: string;
+  at: number;
+  routines: number;
+  teamRoutines?: { bot: string; name: string }[];
+  accounts?: boolean;
+  links?: boolean;
+};
+/** Newest first. With `wait`, one may still be going for good: read again. */
+export type RemovedBots = { bots: RemovedBot[]; wait?: boolean };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
@@ -3399,6 +3418,8 @@ export interface ServiceLinksState {
    * sends it to that device alone: no other device of the person can finish it.
    */
   linking: ServiceLinking | null;
+  /** Which linking that is, while it is under way: a Cancel names the one it stands beside. */
+  linkingId?: string;
 }
 
 /** Where a link answers, by the service's own stable ids and as it names the place. */
@@ -3504,6 +3525,8 @@ export interface TaskServiceWait {
   place: string | null;
   /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
   workspace?: string;
+  /** What distinguishes the linked channel in Settings, without its address. */
+  channel?: { linkedAt: number; sameName?: true; server?: string };
   /** When the message got here. */
   at: number;
 }
@@ -3511,6 +3534,8 @@ export interface TaskServiceWait {
 /** What waits, or what became of it, with its words: read for the open task and kept nowhere. */
 export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
   stands: ServiceWaitStands;
+  /** The open channel, for the link to it on the card. */
+  link?: ServiceLink;
   /** It came in its person's own direct messages there. */
   direct?: true;
   /** The message it is about, as the task's transcript has it. */
@@ -3534,6 +3559,8 @@ export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
     why: ServicePostFailure | null;
     /** What isn't there can go again. */
     again: boolean;
+    /** For how long after this was read, where that ends by itself. */
+    againMs?: number;
   };
   /**
    * It waits because the person asked, for an earlier request in the chat, to read the answers with
@@ -3573,10 +3600,13 @@ export type ServiceLinking =
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       /** When the command or mention that chose the place was used; null where none chose it. */
       chosenAt: number | null;
       /** The person mentioned the app somewhere else since: the place stays the first. */
       laterIgnored: boolean;
+      /** A bot on another of their computers answers there, and stops once it is linked here. */
+      elsewhere?: true;
     } & ServiceLinkPlace)
   /** Confirmed: the engine is making the link. */
   | { step: "linking"; service: ChatServiceName; botId: string }
@@ -3584,10 +3614,11 @@ export type ServiceLinking =
   | { step: "linked"; service: ChatServiceName; linkId: string; appId?: string }
   /**
    * Ended with no link and nothing changed. `admin`: the workspace's admin has to approve the app
-   * first. `expired`: it took too long. `refused`: the service or the engine refused it.
+   * first. `expired`: it took too long. `refused`: the service or the engine refused it. `unsure`:
+   * no link either, but the bot on another of their computers may have stopped there (`elsewhere`).
    */
   | {
       step: "ended";
       service: ChatServiceName;
-      why: "cancelled" | "expired" | "admin" | "refused";
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure";
     };

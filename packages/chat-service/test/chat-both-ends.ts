@@ -226,7 +226,7 @@ export function talks(way: Way): void {
     };
 
     if (way !== WRITTEN) {
-      it("#5896: declining in the browser ends linking and the person can start again at once", async () => {
+      it("#9167: declining in the browser ends linking in Clawtrate with no press there, and the person can start again at once", async () => {
         const {
           ends: { engine, world },
           person,
@@ -240,11 +240,13 @@ export function talks(way: Way): void {
         const query = new URLSearchParams({ error: "access_denied", state });
         const finish = await declined(await world.get(`/${service}/return?${query}`, { cookie }));
         expect(finish.request).toBe(request);
-        await expect(engine.call("finish", finish)).rejects.toThrow("Nothing was linked.");
         await soon(() =>
-          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" }),
+          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" }),
         );
         expect(engine.links()?.links).toEqual([]);
+        // The button on that page brings Clawtrate forward and changes nothing.
+        await expect(engine.call("finish", finish)).rejects.toThrow("can't be finished");
+        expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" });
         await person.allows("own");
       });
     }
@@ -414,7 +416,9 @@ export function talks(way: Way): void {
       // No line there promises that answer any more.
       if (ready) await soon(() => expect(person.sees("channel")).not.toContain(ready[0]));
       if (ready) expect(person.sees("channel")).toContain(dont[0]);
-      await person.presses("Post", "channel");
+      // Discord takes its card away. At Slack that stands until it is pressed, and posts nothing.
+      if (person.service === "slack") await person.presses("Post", "channel");
+      else await soon(() => expect(person.sees("channel").join()).not.toContain("[Post]"));
       await ends.world.host.settled();
       expect(person.sees("channel")).not.toContain(ANSWER);
       const now = person.sees("channel");

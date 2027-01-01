@@ -3,6 +3,7 @@
 // the chats, and again for words that come back after their composer has gone.
 import type { ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
+import { answerKeys, deletedAnswers } from "./cards/unsent-answers.ts";
 import { onDraftReturned } from "./Composer.tsx";
 import { GONE_WORDS, MADE_CHAT } from "./gone-chat.ts";
 import { listsRead } from "./whole-lists.ts";
@@ -10,7 +11,8 @@ import { draftKeys, isSecretDraft, wordsNow } from "./kept-drafts.ts";
 import type { RailNotice } from "./RailActions.tsx";
 import { boxOf, type Place } from "./unsent-message.ts";
 
-const holdsWords = (home: string) => !isSecretDraft(home) && wordsNow(home).trim() !== "";
+const hasMessage = (home: string) => !isSecretDraft(home) && wordsNow(home).trim() !== "";
+const holdsWords = (home: string) => hasMessage(home) || deletedAnswers(home).length > 0;
 
 export function useLeftWords(
   state: ClawtrateState,
@@ -56,7 +58,8 @@ export function useLeftWords(
     };
     // Older engines and failed reads leave the drafts alone.
     const ask = (homes: string[]) => void check(homes).catch(() => {});
-    const saved = draftKeys(prefix);
+    const homes = answerKeys(prefix).map((key) => key.slice(0, key.indexOf("|", prefix.length)));
+    const saved = [...new Set([...draftKeys(prefix), ...homes])];
     if (saved.length) {
       const listed = new Set(
         Object.values(bridge.getState().tasksByBot).flatMap((tasks) =>
@@ -85,7 +88,7 @@ export function useLeftWords(
   const notice: RailNotice | null =
     !open && next && on
       ? {
-          text: GONE_WORDS.left,
+          text: hasMessage(boxOf(next)) ? GONE_WORDS.left : GONE_WORDS.leftAnswer,
           tone: "info",
           action: {
             label: GONE_WORDS.show,

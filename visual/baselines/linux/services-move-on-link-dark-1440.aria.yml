@@ -53,7 +53,7 @@
     - button "Change"
     - term: Who sees the answers
     - definition: Only you, in your direct messages with Clawtrate in Harbour Press
-    - paragraph: Pip can answer from its own files.
+    - paragraph: Pip answers from its memory and Knowledge.
     - button "Cancel"
     - button "Move"
   - status

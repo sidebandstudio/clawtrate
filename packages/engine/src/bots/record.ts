@@ -34,7 +34,7 @@ import { PICTURE_REFUSED } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged, endRoutineLanding } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
-import { deletedBy, forgetDeleted } from "./deleted.ts";
+import { deletedBy, forgetDeleted, forgetEnded, keepEnded } from "./deleted.ts";
 import { forgetFolderHeld, keepFolderHeld } from "./folder-held.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { unsaidApps } from "./unsaid-apps.ts";
@@ -888,15 +888,30 @@ export interface DeletedBy {
   taskId: string;
 }
 
-/** A removed bot's folder goes back in place. */
-function restoration(row: BotRow | undefined): Decision {
+/** A removed bot's folder goes back in place, with what `extra` says of how. */
+function restoration(row: BotRow | undefined, extra: Payload = {}): Decision {
   if (row?.status === "removed" && row.removedEntry === null) {
     return { refused: "That bot had no folder to put back." };
   }
   return requestWrite(row, ["removed"], ({ id, removedEntry }) => ({
     kind: "bot.restore",
-    payload: { botId: id, entry: removedEntry },
+    payload: { botId: id, entry: removedEntry, ...extra },
   }));
+}
+
+/**
+ * `restoration`, for a bot put back later, from Settings or by a bot that was asked to: its routines
+ * stay paused, as nobody may be expecting them by now, and it is refused while another bot has the
+ * name. `by` is the bot that was asked, and the task its line goes in.
+ */
+export function putBack(state: StateView, botId: string, by?: DeletedBy): Decision {
+  const row = state.bot(botId);
+  const other = row && namedOther(state, row.name, botId);
+  if (other !== undefined)
+    return {
+      refused: `Another bot is called ${other.name} now. Rename it first, then put this one back.`,
+    };
+  return restoration(row, { later: true, ...(by && { putBackBy: by }) });
 }
 
 /**
@@ -939,6 +954,29 @@ export function pictureUndone(
   return requestWrite(state.bot(botId), ["ready"], ({ id }) => ({
     kind: "bot.picture",
     payload: { botId: id, ...picture, asked: { undoes }, requestId: commandId },
+  }));
+}
+
+/** A bot's name that another bot changed, the same way: `settle` says what became of it. */
+export const BOT_NAME = "bot-name";
+
+/** Puts back the name `was` that the bot had before another bot changed it. */
+export function nameUndone(
+  state: StateView,
+  botId: string,
+  was: unknown,
+  commandId: string,
+): Decision {
+  const undoes = state.settingLinesOpen(settingKey(BOT_NAME, botId))[0]?.changeId;
+  const row = state.bot(botId);
+  if (undoes === undefined || row === undefined || row.pending > 0)
+    return { refused: SETTING_CHANGE_CHANGED_SINCE };
+  const name = String(was);
+  const other = namedOther(state, name, botId);
+  if (other !== undefined) return { refused: nameTaken(other) };
+  return requestWrite(row, ["ready"], ({ id }) => ({
+    kind: "bot.change",
+    payload: { botId: id, name, rename: { id: commandId, by: "undo", undoes } },
   }));
 }
 
@@ -1253,7 +1291,11 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     Object.assign(patch, { picture: bot.picture, pictureRev: row.pictureRev + 1 });
   }
   if (ok && work === "remove") Object.assign(patch, { status: "removed", entry: entry ?? null });
-  if (ok && work === "restore") Object.assign(patch, { status: "ready", entry: null });
+  if (ok && work === "restore")
+    Object.assign(patch, {
+      ...{ status: "ready", entry: null },
+      ...(command.payload.later === true && { later: true }),
+    });
   // An undo's removal marks the line of the make undone in the write that removes the bot.
   const make = ok && work === "remove" && makeId !== undefined ? state.botMake(makeId) : undefined;
   if (make !== undefined && state.message(make.messageId) !== undefined) {
@@ -1275,9 +1317,34 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     const marked = { kind: "bot.rename.undone", taskId: undid.taskId, payload };
     return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
   }
+  const setting = settingKey(BOT_NAME, botId);
+  const put =
+    undone && rename.undoes !== undefined ? state.settingChange(rename.undoes) : undefined;
+  if (put !== undefined) {
+    const undoneText = `${row.name} is called ${bot.name} again.`;
+    const payload = { changeId: rename.undoes, messageId: put.messageId, undoneText };
+    const marked = { kind: "setting.undone", taskId: put.taskId, payload };
+    return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
+  }
+  const events = [
+    { kind: "bot.settled", payload: patch },
+    ...settingWritten(state, setting, rename.id),
+  ];
   const { taskId } = rename;
-  const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
-  if (!said) return settled(patch);
+  const task = rename.by === "bot" && taskId !== undefined ? state.task(taskId) : undefined;
+  if (task === undefined) return { events, effects: [] };
+  const by = state.bot(task.botId);
+  if (by !== undefined && by.id !== botId) {
+    const change: SettingChange = {
+      ...{ changeId: rename.id, setting, botId: by.id },
+      ...{ from: row.name, to: bot.name, undone: false },
+    };
+    const said = line(state, task.id, `${by.name} renamed ${row.name} to ${bot.name}.`, newId);
+    return {
+      events: [...events, { ...said, payload: { ...said.payload, change } }],
+      effects: [],
+    };
+  }
   const text = `${row.name} renamed itself ${bot.name}.`;
   const renamed = {
     kind: "bot-renamed",
@@ -1288,7 +1355,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     undone: false,
   };
   return {
-    events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId, renamed)],
+    events: [...events, line(state, task.id, text, newId, renamed)],
     effects: [],
   };
 }
@@ -1296,7 +1363,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
 /**
  * What a bot's file work changes in the chat where a bot deleted it with `delete_bot`: the line,
  * once its removal is done or failed; that it is back, whoever brought it back; and no more Undo
- * once it is deleted for good, so a bot made later under its id is never taken for it.
+ * once it is deleted for good, so a bot made later under its id is never taken for it. And in the
+ * chat where a bot was asked to put it back, that it did.
  */
 function deletionLines(
   state: StateView,
@@ -1305,12 +1373,13 @@ function deletionLines(
   /** The name it comes back with, where that is another. */
   back?: unknown,
 ): NewEvent[] {
-  const { botId, work, ok, requestId, deletedBy } = payload as {
+  const { botId, work, ok, requestId, deletedBy, putBackBy } = payload as {
     botId: string;
     work: BotWork;
     ok: boolean;
     requestId?: string;
     deletedBy?: DeletedBy;
+    putBackBy?: DeletedBy;
   };
   const row = state.bot(botId);
   if (row === undefined) return [];
@@ -1335,11 +1404,17 @@ function deletionLines(
   if (!ok) return [];
   if (work === "purge") return settingWritten(state, setting, id);
   if (work !== "restore") return [];
-  return state.settingLinesOpen(setting).map(({ changeId, messageId, taskId }) => ({
+  const open = state.settingLinesOpen(setting);
+  const lines: NewEvent[] = open.map(({ changeId, messageId, taskId }) => ({
     kind: "setting.undone",
     taskId,
     payload: { changeId, messageId, undoneText: `${name} is back.` },
   }));
+  const by = putBackBy && state.bot(putBackBy.botId);
+  // The line of its delete says so already, in the chat it was deleted from.
+  if (by && state.task(putBackBy.taskId) && !open.some((each) => each.taskId === putBackBy.taskId))
+    lines.push(line(state, putBackBy.taskId, `${by.name} put ${name} back.`, newId));
+  return lines;
 }
 
 /**
@@ -1373,12 +1448,14 @@ function pictureLines(
   if (!set) return [];
   const setting = settingKey(BOT_PICTURE, botId);
   const replaced = settingWritten(state, setting, requestId);
-  if (asked === undefined || state.task(asked.taskId) === undefined) return replaced;
+  const by = asked && state.bot(state.task(asked.taskId)?.botId ?? "");
+  if (asked === undefined || by === undefined) return replaced;
   const change: SettingChange = {
-    ...{ changeId: requestId, setting, botId },
+    ...{ changeId: requestId, setting, botId: by.id },
     ...{ from: row.picture, to: settled.picture, undone: false },
   };
-  const said = line(state, asked.taskId, `${row.name} changed its picture.`, newId);
+  const whose = by.id === botId ? "its" : `${row.name}'s`;
+  const said = line(state, asked.taskId, `${by.name} changed ${whose} picture.`, newId);
   return [...replaced, { ...said, payload: { ...said.payload, change } }];
 }
 
@@ -2071,12 +2148,14 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         for (const read of row.allowed.filter(scopedRead))
           if (!allowed.some((entry) => sameAllowed(entry, read))) allowed.push(read);
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
+      const limitWritten = (setting: string) =>
+        settingWritten(state, settingKey(setting, row.id), command.id);
       const recordOnly = [
         ...(ruling ? [ruled] : []),
         ...(asking ? [asked, ...asksFirstWritten(state, row, askFirst, command.id)] : []),
         ...(allowing ? [kept] : []),
-        ...(limiting ? [limited] : []),
-        ...(weekly ? [weekLimited] : []),
+        ...(limiting ? [limited, ...limitWritten("run-limit")] : []),
+        ...(weekly ? [weekLimited, ...limitWritten("week-limit")] : []),
       ];
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {
@@ -2228,6 +2307,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
         events.push(...written("reads-about-you"));
       if ("fast" in change && change.fast !== row.fast) events.push(...written("fast-mode"));
+      if ("effort" in change && change.effort !== row.effort) events.push(...written("bot-effort"));
+      if ("permissions" in change && change.permissions !== row.permissions)
+        events.push(...written("bot-asks"));
       events.push(...recordOnly);
       const effort = "effort" in change ? (change.effort as string | null) : row.effort;
       const to = { agent, subscription: on.subscription, model, effort };
@@ -2390,7 +2472,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       return removed;
     }),
 
-  "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
+  /** With `later`, as `putBack`; without, the Undo right after a delete. */
+  "bot.restore": (state, command) =>
+    decide(() =>
+      command.payload.later === true
+        ? putBack(state, botIdOf(command))
+        : restoration(state.bot(botIdOf(command))),
+    ),
 
   /**
    * Puts back a bot whose purge was refused, for the engine alone. One without a folder is listed as
@@ -3030,6 +3118,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const is = payload.status;
     if ((is !== undefined && is !== was) || payload.unverified)
       db.prepare("UPDATE bots SET grant_since = ? WHERE id = ?").run(event.sequence, id);
+    if (is === "removed" && was !== "removed") keepEnded(db, id);
     if (is === "removed" || payload.failure === "missing" || payload.unverified) {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
       forgetBotChat(db, id);
@@ -3037,8 +3126,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if ((is === "ready" || is === "failed") && was === "removed") {
-      botChanged(db, id, "restored", event.occurredAt);
+      botChanged(db, id, payload.later === true ? "put-back" : "restored", event.occurredAt);
       forgetDeleted(db, id);
+      forgetEnded(db, id);
     }
     // A copy's files the person gave its source: given to it in the commit it is ready in.
     if (is === "ready" && Array.isArray(payload.references)) {
@@ -3059,6 +3149,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(event.payload.botId);
     forgetLandingRoutineRemovals(db, id);
     botChanged(db, id, "purged", event.occurredAt);
+    forgetEnded(db, id);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {
       dropHeldIn(db, String(task.id));

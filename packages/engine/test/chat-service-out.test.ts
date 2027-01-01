@@ -177,6 +177,7 @@ describe("a post whose answer was lost", () => {
       at: () => now.ms,
       socket: { within: async () => true, ask } as Pick<ChatSocket, "within" | "ask"> as ChatSocket,
       files: { give: async () => "unsent" },
+      head: () => "",
       token: () => now.token,
       alone: () => true,
       failed: () => {},
@@ -280,14 +281,16 @@ it("#4187: after a part that surely failed nothing follows, and what is missing 
     { outcome: "failed", why: "slow-down" },
     (send) => isPost(send) && posts(service.sends).length === 2,
   );
-  service.deliver(linkId);
+  const files = [{ id: "F1", name: "notes.txt", type: "", size: 0, unreadable: true as const }];
+  service.deliver(linkId, { files });
   await soon(() => expect(posts(service.sends)).toHaveLength(2));
   await soon(() => expect(service.posted.at(-1)?.what).toEqual(KEPT));
   expect(service.texts()).toHaveLength(1);
   expect(posts(service.sends)).toHaveLength(2);
 
   await expect(engine.call("again", { seq: 1 })).resolves.toEqual({ outcome: "posted" });
-  expect(service.texts().join("\n\n").replace(/\s+/g, " ")).toBe(three.replace(/\s+/g, " "));
+  const expected = `${three}\n\nClawtrate couldn't get "notes.txt" from Slack.`;
+  expect(service.texts().join("\n\n").replace(/\s+/g, " ")).toBe(expected.replace(/\s+/g, " "));
   // Each word is there once, and there is nothing more to send.
   await expect(engine.call("again", { seq: 1 })).rejects.toThrow("already settled");
 });

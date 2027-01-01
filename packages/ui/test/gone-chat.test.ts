@@ -30,7 +30,7 @@ import {
   type GoneChat,
   type OpenChat,
 } from "../src/gone-chat.ts";
-import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { keepWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { useSelection, type SelectionModel } from "../src/selection.ts";
 import { useLeftWords } from "../src/left-words.ts";
 import { act, bridgeFor, create, setUpRailWorld, storage, waitUntil } from "./rail-harness.ts";
@@ -69,6 +69,37 @@ function says({
     ...more,
   } as unknown as ClawtrateState;
 }
+it("#7949: reopening asks the engine about a deleted chat with only an ordinary unsent answer", async () => {
+  const task = "20000000-0000-0000-0000-000000000001";
+  const hidden = "20000000-0000-0000-0000-000000000002";
+  const words = JSON.stringify({ answer: { picked: [], own: "By the pond" } });
+  keepWords(`engine:shed|${task}|q1|question`, words);
+  keepWords(`engine:shed|${hidden}|q2|question`, words, true);
+  const asked: string[][] = [];
+  const bridge = {
+    getState: () => says(),
+    invoke: async ({ keys }: { keys: string[] }) => {
+      asked.push(keys);
+      return [task];
+    },
+  } as unknown as ClawtrateBridge;
+  let left!: ReturnType<typeof useLeftWords>;
+  function Window() {
+    left = useLeftWords(says({ connection: { hello: 1 } }), bridge, undefined);
+    return null;
+  }
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(createElement(Window));
+  });
+  expect(asked).toEqual([[task]]);
+  expect(left.notice?.text).toContain("unsent answer");
+  await act(() => left.notice!.action!.onSelect());
+  expect(left.open?.task.key).toBe(task);
+  await act(() => tree.unmount());
+  keepWords(`engine:shed|${task}|q1|question`, "");
+});
+
 it("#7345: an older engine or a stale read leaves this engine's ordinary drafts alone", async () => {
   const key = "10000000-0000-0000-0000-000000000001";
   const privateChatId = "10000000-0000-0000-0000-000000000002";

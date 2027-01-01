@@ -20,9 +20,11 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
+import { requestBotSettings } from "../bots/settings-request.ts";
 import { updateElsewhere } from "../engine-update.ts";
 import { machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import {
   BlocksIcon,
   ChatIcon,
@@ -164,16 +166,16 @@ export function linkableBots(state: ServiceLinksState, bots: readonly Bot[]) {
 
 /**
  * A step of linking that is still under way: which one it is, until the next. Null once ended, and
- * for a step this app doesn't know, as a newer engine may send.
+ * for a step this app doesn't know, as a newer engine may send. `id`: which linking it is of.
  */
-export function stepKey(linking: ServiceLinking | null): string | null {
+export function stepKey(linking: ServiceLinking | null, id = ""): string | null {
   switch (linking?.step) {
     case "confirm":
       return `confirm:${linking.request}`;
     case "browser":
     case "command":
     case "linking":
-      return `${linking.step}:${linking.service}`;
+      return `${linking.step}:${linking.service}:${id}`;
     default:
       return null;
   }
@@ -197,6 +199,9 @@ const stoppedBy = ({ trouble }: ServiceLink, links: readonly ServiceLink[]) =>
     ? "ended"
     : trouble;
 
+/** The linkings whose page in the browser opened since this app started: their way back is known. */
+const openedHere = new Set<string>();
+
 export function useServiceLinks({
   bots,
   first,
@@ -206,6 +211,7 @@ export function useServiceLinks({
   onServiceShown,
   engine,
   openUpdates,
+  openBot,
 }: {
   bots: readonly Bot[];
   /** The bot the person came from, chosen as linking asks which. */
@@ -220,6 +226,8 @@ export function useServiceLinks({
   engine?: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   /** To Settings › Updates. */
   openUpdates?: (() => void) | undefined;
+  /** Leaves Settings for a bot, where it can. */
+  openBot: ((botId: string) => void) | null;
 }): {
   /** On the list, a row for each of `places`. */
   rows: ReactNode;
@@ -251,8 +259,18 @@ export function useServiceLinks({
   const [channelFrom, setChannelFrom] = useState<string | null>(null);
   // Until the engine has asked the service: it says no step before that.
   const [asking, setAsking] = useState(false);
+  // The linking a way back came for too late, while the engine still waits for the browser.
+  const [unfinished] = useState(() => {
+    const { linking: at, linkingId: id } = links ?? {};
+    const its = opened?.service === null && at?.step === "browser" && !openedHere.has(id ?? "");
+    return its ? { id, service: at.service } : null;
+  });
   const [answer, setAnswer] = useState<string | null>(
-    opened?.service === null ? SERVICE_WORDS.lateReturn : null,
+    unfinished
+      ? SERVICE_WORDS.unfinished[unfinished.service]
+      : opened?.service === null
+        ? SERVICE_WORDS.lateReturn
+        : null,
   );
   // Said on the row of a service once its last link there was unlinked, until linking starts again.
   const [unlinked, setUnlinked] = useState<ChatServiceName | null>(null);
@@ -267,6 +285,17 @@ export function useServiceLinks({
     // One already linked is said by its row: its button in the browser can be pressed again.
     opened?.back && links?.linking?.step !== "linked" ? (gatewayId ?? "") : null,
   );
+
+  // Another engine has its own links: their list, with nothing open or chosen on the one before.
+  useMachineChange(useLastVerified(state.connection), () => {
+    setPage(null);
+    setOver(null);
+    setChoice(null);
+    setClosed(null);
+    setAnswer(null);
+    setUnlinked(null);
+    setChannelFrom(null);
+  });
 
   const offered = links?.offered ?? [];
   const linking = links?.linking && offered.includes(links.linking.service) ? links.linking : null;
@@ -338,7 +367,7 @@ export function useServiceLinks({
     if (!overHeld) setOver(null);
   }, [overHeld]);
 
-  const step = stepKey(linking);
+  const step = stepKey(linking, links?.linkingId);
   const known = links !== undefined;
   // While the engine still waits for the browser, a way back that came too late is said all the same.
   const lateStands = opened?.service === null && linking?.step === "browser";
@@ -353,14 +382,13 @@ export function useServiceLinks({
     if (!lateStands) setAnswer(null);
   }, [step, gatewayId, known, lateStands]);
   const saw = sawOn === (gatewayId ?? "");
-  const ending =
-    !saw || !linking
-      ? null
-      : linking.step === "linked"
-        ? `linked:${linking.linkId}`
-        : linking.step === "ended"
-          ? `ended:${linking.service}:${linking.why}`
-          : null;
+  const result =
+    linking?.step === "linked"
+      ? `linked:${linking.linkId}`
+      : linking?.step === "ended"
+        ? `ended:${linking.service}:${linking.why}`
+        : null;
+  const ending = saw ? result : null;
   // The card shown: a step the person hasn't closed here, or an ending they haven't seen yet.
   const showing = step ?? ending;
   const carded = linking !== null && showing !== null && showing !== closed ? linking : null;
@@ -375,10 +403,13 @@ export function useServiceLinks({
   // How it ended is said as it is shown; an end with a card takes the keyboard itself.
   const endedWords =
     ending !== null &&
+    ending !== closed &&
     linking?.step === "ended" &&
     linking.why !== "admin" &&
     linking.why !== "expired"
-      ? endedNote(linking, linking.service)
+      ? linking.why === "outdated" && !groups.some((group) => group.service === linking.service)
+        ? SERVICE_WORDS.outdatedFirst(linking.service, machineName(state.connection))
+        : endedNote(linking, linking.service)
       : null;
   const endSaid = useRef("");
   useEffect(() => {
@@ -450,7 +481,12 @@ export function useServiceLinks({
     setUnlinked(null);
     setChoice(null);
     setChannelFrom(from);
+    // A refusal can arrive in the same draw as the browser step. How the one before ended is over.
+    setSawOn(gatewayId ?? "");
+    if (result !== null) setClosed(result);
     void run(work, null).then((started) => {
+      const id = bridge.getState().serviceLinks?.linkingId;
+      if (started && id !== undefined) openedHere.add(id);
       // A step closed here that the engine kept is this new linking's now.
       if (started) setClosed((now) => (now === step ? null : now));
       landOnTitle(button);
@@ -476,13 +512,14 @@ export function useServiceLinks({
       },
       "[data-link-channel]",
     );
-  // Closed on this device at once, whatever is under way and whatever the engine answers; a
-  // refusal then shows on the page.
+  // Closed on this device at once, whatever the engine answers; a refusal then shows on the page.
   const cancel = () => {
+    const { linkingId } = links;
+    if (linkingId === undefined) return;
     setClosed(step);
     setAnswer(null);
     bridge
-      .invoke({ type: "cancelServiceLink", stamp })
+      .invoke({ type: "cancelServiceLink", linkingId, stamp })
       .catch((failure: unknown) => setAnswer(changeFailed(failure)))
       .finally(() => landOnTitle());
   };
@@ -512,7 +549,7 @@ export function useServiceLinks({
       answer={answer}
       onChoose={(botId) => setChoice({ botId, request })}
       onCancel={cancel}
-      onConfirm={(botId, replaces) => {
+      onConfirm={(botId, replaces, instead) => {
         if (carded.step !== "confirm") return;
         void run(
           () =>
@@ -522,6 +559,7 @@ export function useServiceLinks({
               placeId: carded.placeId,
               botId,
               replaces,
+              ...(instead && { instead }),
               reviewed,
               stamp,
             }),
@@ -533,7 +571,15 @@ export function useServiceLinks({
         if (from) linkChannel(from.id);
         else start(carded.service);
       }}
-      onClose={() => setClosed(ending)}
+      onClose={() => {
+        setClosed(ending);
+        // From another workspace's page, on to the one that was just linked.
+        const made =
+          carded.step === "linked" && links.links.find((each) => each.id === carded.linkId);
+        if (!made || made.service !== "slack" || page?.service !== "slack") return;
+        if (page.workspaceId !== made.workspaceId)
+          go({ service: "slack", workspaceId: made.workspaceId });
+      }}
     />
   );
 
@@ -541,7 +587,10 @@ export function useServiceLinks({
   const standing = (service: ChatServiceName): string | null => {
     if (linking?.service !== service) return null;
     if (step !== null && step !== closed) {
-      if (linking.step === "browser") return SERVICE_WORDS.waitBrowser[service];
+      if (linking.step === "browser")
+        return unfinished && unfinished.id === links.linkingId
+          ? SERVICE_WORDS.unfinished[service]
+          : SERVICE_WORDS.waitBrowser[service];
       if (linking.step === "command") return SERVICE_WORDS.waitCommand[service];
     }
     return ending && endedNote(linking, service);
@@ -580,7 +629,7 @@ export function useServiceLinks({
                     {needsWords(needs)}
                   </span>
                 )}
-                {stands && <span className="cx-second">{stands}</span>}
+                {stands && stands !== answer && <span className="cx-second">{stands}</span>}
               </>
             }
             bots={answering}
@@ -626,7 +675,10 @@ export function useServiceLinks({
     linking?.service === service &&
     step !== closed &&
     (linking.step === "browser" || linking.step === "command");
-  const stands = standing(service);
+  const firstUpdate = !group && ended?.service === service && ended.why === "outdated";
+  const unreachable = group ? outOfReach(links, group.links) : firstUpdate;
+  const outdated = firstUpdate || links.outdated;
+  const stands = unreachable && outdated && ended?.why === "outdated" ? null : standing(service);
   const cancelButton = (
     <button type="button" className="button" data-size="sm" onClick={cancel}>
       {SERVICE_WORDS.cancel}
@@ -676,6 +728,50 @@ export function useServiceLinks({
     </span>
   );
 
+  const reachRow = unreachable && (
+    <>
+      <SettingsRow
+        icon={<WarnIcon />}
+        title={firstUpdate ? SERVICE_WORDS.needs.outdated : SERVICE_WORDS.unreachable(service)}
+        line={
+          firstUpdate
+            ? SERVICE_WORDS.outdatedFirst(service, machineName(state.connection))
+            : outdated
+              ? SERVICE_WORDS.outdatedLine(service, machineName(state.connection))
+              : SERVICE_WORDS.unreachableLine
+        }
+        testId="service-unreachable"
+      >
+        {outdated ? (
+          updateElsewhere(engine, state) && (
+            <button
+              ref={focusTitleOnRemoval}
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={openUpdates}
+            >
+              {SERVICE_WORDS.openUpdates}
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={busy}
+            onClick={() =>
+              void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
+            }
+          >
+            {SERVICE_WORDS.tryAgain}
+          </button>
+        )}
+      </SettingsRow>
+      {outdated && <EngineUpdate engine={engine} offered />}
+    </>
+  );
+
   if (!group)
     return {
       rows,
@@ -691,6 +787,7 @@ export function useServiceLinks({
           <SettingsPage>
             <SettingsGroup foot={transit}>
               <SettingsCard testId={`service-${service}`}>{addRow}</SettingsCard>
+              {firstUpdate && <SettingsCard>{reachRow}</SettingsCard>}
               {answerLine}
             </SettingsGroup>
             {dialog}
@@ -701,7 +798,6 @@ export function useServiceLinks({
     };
 
   const { workspace } = group.links[0]!;
-  const unreachable = outOfReach(links, group.links);
   const live = group.links.filter((each) => each.trouble === null);
   const yours = live.filter((each) => each.by === null);
   // What someone can do there goes by their own links, and by anyone's only where they have none.
@@ -710,6 +806,15 @@ export function useServiceLinks({
   const onlyDirect =
     said.length > 0 && said.every((each) => each.direct && each.audience === "private");
   const files = filesWords(service, yours);
+  // The one bot of theirs that answers there: with several, each has its own.
+  const [teaches, ...more] = new Set(yours.map((each) => each.botId));
+  const openKnowledge =
+    more.length === 0 && openBot !== null && teaches !== undefined
+      ? () => {
+          openBot(teaches);
+          requestBotSettings(teaches, "knowledge");
+        }
+      : null;
   const chat = live.find(ownChat);
   const linkMore = chat && (
     <button
@@ -721,6 +826,20 @@ export function useServiceLinks({
       onClick={() => linkChannel(chat.id)}
     >
       {asking ? SERVICE_WORDS.linkChannelAsking(service) : SERVICE_WORDS.linkChannel}
+    </button>
+  );
+  // Without it there is no way to link a channel either. One that is listed has its own way back.
+  const direct = group.links.some((each) => each.direct && each.by === null);
+  const linkDirect = !direct && yours.length > 0 && service === "slack" && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-link-direct=""
+      disabled={busy || waiting || linkable.length === 0}
+      onClick={() => start(service)}
+    >
+      {SERVICE_WORDS.linkDirect}
     </button>
   );
   const asked = (id: string) => group.links.find((each) => each.id === id);
@@ -1045,45 +1164,7 @@ export function useServiceLinks({
                     line={workspace === null ? undefined : SERVICE_WORDS.workspace}
                   />
                 )}
-                {unreachable && (
-                  <SettingsRow
-                    icon={<WarnIcon />}
-                    title={SERVICE_WORDS.unreachable(service)}
-                    line={
-                      links.outdated
-                        ? SERVICE_WORDS.outdatedLine(service, machineName(state.connection))
-                        : SERVICE_WORDS.unreachableLine
-                    }
-                    testId="service-unreachable"
-                  >
-                    {links.outdated ? (
-                      updateElsewhere(engine, state) && (
-                        <button
-                          ref={focusTitleOnRemoval}
-                          type="button"
-                          className="button"
-                          data-size="sm"
-                          onClick={openUpdates}
-                        >
-                          {SERVICE_WORDS.openUpdates}
-                        </button>
-                      )
-                    ) : (
-                      <button
-                        type="button"
-                        className="button"
-                        data-size="sm"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
-                        }
-                      >
-                        {SERVICE_WORDS.tryAgain}
-                      </button>
-                    )}
-                  </SettingsRow>
-                )}
-                {unreachable && links.outdated && <EngineUpdate engine={engine} offered />}
+                {reachRow}
                 {stands && (
                   <SettingsRow
                     icon={<LinkIcon />}
@@ -1097,18 +1178,32 @@ export function useServiceLinks({
               </SettingsCard>
             </SettingsGroup>
           )}
-          <SettingsGroup heading={SERVICE_WORDS.links} action={linkMore}>
+          <SettingsGroup heading={SERVICE_WORDS.links} action={linkMore ?? linkDirect}>
             <SettingsCard testId="service-links">{group.links.map(linkRow)}</SettingsCard>
             {answerLine}
           </SettingsGroup>
           {live.length > 0 ? (
             <SettingsGroup heading={SERVICE_WORDS.canDo} foot={transit}>
               <SettingsCard testId="service-can-do">
-                <SettingsRow icon={<FileIcon />} title={SERVICE_WORDS.answerName} />
+                <SettingsRow
+                  icon={<FileIcon />}
+                  title={SERVICE_WORDS.answerName}
+                  line={SERVICE_WORDS.answerLine}
+                >
+                  {openKnowledge && (
+                    <button type="button" className="button" data-size="sm" onClick={openKnowledge}>
+                      {SERVICE_WORDS.openKnowledge}
+                    </button>
+                  )}
+                </SettingsRow>
                 <SettingsRow
                   icon={<ReplyIcon />}
                   title={SERVICE_WORDS.askName}
-                  line={SERVICE_WORDS.askLine[service]}
+                  line={
+                    service === "slack" && !chat
+                      ? SERVICE_WORDS.askLinked
+                      : SERVICE_WORDS.askLine[service]
+                  }
                 />
                 <SettingsRow icon={<DownloadIcon />} title={files.name} line={files.line} />
                 {service === "slack" && (

@@ -327,7 +327,7 @@ describe("a bot a bot deleted, on the engine", () => {
     const place = join(started.home, "bots", scout);
     mkdirSync(place);
     await expect(undo()).rejects.toMatchObject({
-      message: "Another folder is in its place.",
+      message: `Another folder called ${scout} is in its place. Move or rename that folder, then try again.`,
       kind: "undo-unfinished",
     });
     expect(names()).toEqual(["Ada"]);

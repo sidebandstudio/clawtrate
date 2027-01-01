@@ -461,6 +461,7 @@ const OWNERS_CALLS: Record<string, Frame> = {
   ask_before_each_use: { name: "message_bot" },
   copy_bot: { bot: BOT },
   delete_bot: { bot: "Wren" },
+  put_back_bot: { bot: "Wren" },
   add_subscription: { agent: "claude", name: "Work" },
   install_agent: { agent: "claude" },
   sign_in_agent: { agent: "codex" },

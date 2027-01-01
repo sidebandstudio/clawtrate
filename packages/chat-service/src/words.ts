@@ -68,6 +68,9 @@ export const LINES = {
   chosenLinked: () =>
     "Go back to Clawtrate to finish linking this channel. Your message wasn't sent to a bot. If you finish, this bot replaces the one linked here.",
   chosenElsewhere: () => "You're already linking another channel. Finish or cancel that first.",
+  /** In their own conversation once it is linked, which has nothing in it otherwise. */
+  hello: (bot: string) =>
+    `Hi, this is ${bot}. Write to me here. My answer comes in a thread under your message.`,
   /** To a direct message while its writer is linking and has no bot there yet. */
   linking: () => "Go back to Clawtrate to finish linking your bot.",
   onlyYou: () => "Only you can see this.",
@@ -95,6 +98,8 @@ export const LINES = {
     `Clawtrate couldn't answer this. ${person} can see why in Clawtrate.`,
   serverNotLinked: (person: string) => `No bot of yours is linked here, ${person}.`,
   serverNewChat: () => "New chat. Ask again here.",
+  noThreadWrite: () =>
+    "Clawtrate can't write in threads here. Someone who runs this server can allow it.",
   noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
   /** To whoever named the role that Discord made for the app. */
   pickApp: () => "To ask Clawtrate, pick the one marked APP in the list.",

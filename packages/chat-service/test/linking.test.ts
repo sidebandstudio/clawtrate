@@ -1,7 +1,8 @@
 import type { ChatBegun, ChatStarted } from "@clawtrate/core";
 import { CHAT_FRAME_MAX_BYTES, CHAT_PROTOCOL } from "@clawtrate/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
+import { InstallationRoom } from "../src/installation-room.ts";
 import { LINES, PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest, type StandInEngine } from "./stand-ins.ts";
 import { ANA, createWorld, declined, FACE, ORIGIN, TEAM, TEAM_NAME, type World } from "./world.ts";
@@ -164,6 +165,25 @@ describe("linking", () => {
     expect((await world.engine()).ready.links).toEqual([]);
   });
 
+  it("#9163: once linked, the bot says hello in the person's own conversation, once and nowhere else", async () => {
+    const engine = await world.engine();
+    const { request } = await world.signIn(engine);
+    const link = { kind: "link", linkId: "link-1", request, placeId: ANA, face: FACE };
+    // The link stands whatever Slack says to it.
+    world.slack.next("chat.postMessage", { answer: { ok: false, error: "msg_too_long" } });
+    expect(await engine.call(link)).toMatchObject({ ok: true });
+    expect((await world.greeted()).body).toMatchObject({
+      channel: ANA,
+      text: "Hi, this is Otto. Write to me here. My answer comes in a thread under your message.",
+      username: "Otto",
+      icon_url: FACE.picture,
+    });
+    expect(world.slack.of("chat.postMessage")).toEqual([]);
+    expect(world.slack.of("chat.postEphemeral")).toEqual([]);
+    await world.post(world.event(world.direct("hello")));
+    expect(await engine.seen("event")).toMatchObject({ linkId: "link-1", text: "hello" });
+  });
+
   it("#4187: the address works in the browser that opened it and in no other", async () => {
     const engine = await world.engine();
     const { request, url } = await started(engine);
@@ -238,6 +258,7 @@ describe("linking", () => {
     const page = await back.text();
     expect(page).toContain(PAGES.admin.title);
     const code = /code=([A-Za-z0-9_-]+)"/.exec(page)![1]!;
+    expect(await engine.seen("declined")).toMatchObject({ request: early.request, why: "admin" });
     const why = { ok: false, why: "admin" };
     const finish = { kind: "finish", request: early.request, code };
     expect(await engine.call(finish)).toMatchObject(why);
@@ -388,6 +409,71 @@ describe("linking", () => {
       expect(world.slack.of("auth.revoke")).toEqual([]);
     });
 
+    it("#6401: an engine is told which requests hold what is written next, until each is let go", async () => {
+      const own = engineKey();
+      const engine = await world.engine({}, own);
+      await world.link(engine);
+      // One that still waits for its browser holds nothing.
+      await started(engine);
+      expect((await world.engine({}, own)).ready).not.toHaveProperty("requests");
+      const again = await world.engine({}, own);
+      const { request } = (await begin(again)).value;
+      await world.post(world.event(world.mention("here")));
+      await again.seen("place");
+      const back = await world.engine({}, own);
+      expect(back.ready.requests).toEqual([request]);
+      expect(await back.seen("place")).toMatchObject({ request });
+      // Over at once, also while its installation can't be reached.
+      world.host.lost.add("release");
+      expect(await back.call({ kind: "cancel", request })).toMatchObject({ ok: false });
+      expect(await back.call(channel(request))).toMatchObject({ ok: false, why: "expired" });
+      const later = await world.engine({}, own);
+      expect(later.ready.requests).toEqual([request]);
+      world.host.lost.delete("release");
+      expect(await later.call({ kind: "cancel", request })).toMatchObject({ ok: true });
+      expect(later.frames).not.toContainEqual(expect.objectContaining({ t: "place" }));
+      expect(world.host.everything()).not.toContain("hold:");
+      expect((await world.engine({}, own)).ready).not.toHaveProperty("requests");
+      expect(world.slack.of("auth.revoke")).toEqual([]);
+    });
+
+    it("#6401: one that could not be let go is over with its time", async () => {
+      const own = engineKey();
+      const engine = await world.engine({}, own);
+      await world.link(engine);
+      const { request } = (await begin(engine)).value;
+      world.host.lost.add("release");
+      await engine.call({ kind: "cancel", request });
+      world.pass(11 * 60_000);
+      await world.host.tick();
+      await world.host.settled();
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+      expect((await world.engine({}, own)).ready).not.toHaveProperty("requests");
+    });
+
+    it("#6401: given up before its installation has it, it holds nothing there after", async () => {
+      const own = engineKey();
+      const engine = await world.engine({}, own);
+      await world.link(engine);
+      const { hold } = InstallationRoom.prototype;
+      const { promise: gate, resolve: goes } = Promise.withResolvers<void>();
+      const holds = vi
+        .spyOn(InstallationRoom.prototype, "hold")
+        .mockImplementationOnce(async function (this: InstallationRoom, given) {
+          await gate;
+          return hold.call(this, given);
+        });
+      onTestFinished(() => (goes(), holds.mockRestore()));
+      engine.send({ t: "call", id: "begins", kind: "channel", linkId: "link-1" });
+      await vi.waitFor(() => expect(holds).toHaveBeenCalled());
+      const back = await world.engine({}, own);
+      const [request] = back.ready.requests!;
+      expect(await back.call({ kind: "cancel", request })).toMatchObject({ ok: true });
+      goes();
+      await world.host.settled();
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+    });
+
     it("#4187: begun twice, the mention is for the newest, also from another engine", async () => {
       const engine = await world.engine();
       const other = await world.engine();
@@ -433,7 +519,7 @@ describe("linking", () => {
     });
   });
 
-  it("#4187: refusing at Slack links nothing", async () => {
+  it("#9167: refusing at Slack links nothing, and the engine hears of it at once", async () => {
     const engine = await world.engine();
     const { request, url } = await started(engine);
     const browser = await world.open(url);
@@ -444,16 +530,26 @@ describe("linking", () => {
     );
     const finish = { kind: "finish", ...(await declined(back)) };
     expect(finish.request).toBe(request);
+    expect(await engine.seen("declined")).toEqual({ t: "declined", request, why: "declined" });
     expect(world.host.everything()).not.toContain(finish.code);
     expect(await engine.call({ ...finish, code: "wrong" })).toMatchObject({
       ok: false,
       why: "refused",
     });
     expect(world.host.everything()).toContain("request:");
-    expect(await engine.call(finish)).toMatchObject({ ok: false, why: "refused" });
+    expect(await engine.call(finish)).toMatchObject({ ok: false, why: "declined" });
     expect(world.host.everything()).not.toContain("request:");
     expect(await engine.call(finish)).toMatchObject({ ok: false, why: "expired" });
     expect(world.slack.calls).toEqual([]);
+
+    // Any other word of Slack's is no choice of theirs.
+    const next = await started(engine);
+    const again = await world.open(next.url);
+    const other = { error: "server_error", state: again.there!.searchParams.get("state")! };
+    const failed = { cookie: again.cookie };
+    await declined(await world.get(`/slack/return?${new URLSearchParams(other)}`, failed));
+    const said = await engine.seen("declined", (one) => one.request === next.request);
+    expect(said).toMatchObject({ why: "refused" });
   });
 
   it.each(["slack", "discord"])(
@@ -474,6 +570,7 @@ describe("linking", () => {
         expect(invalid.status).toBe(410);
         expect(await invalid.text()).not.toContain("clawtrate://");
       }
+      expect(engine.frames.filter(({ t }) => t === "declined")).toEqual([]);
       const finish = { kind: "finish", ...(await declined(await back(state, cookie))) };
       expect(finish.request).toBe(value.request);
       expect((await back(state, cookie)).status).toBe(410);
@@ -481,7 +578,7 @@ describe("linking", () => {
         ok: false,
         why: "not-yours",
       });
-      expect(await engine.call(finish)).toMatchObject({ ok: false, why: "refused" });
+      expect(await engine.call(finish)).toMatchObject({ ok: false, why: "declined" });
       expect(await engine.call(finish)).toMatchObject({ ok: false, why: "expired" });
       expect(world.slack.calls).toHaveLength(calls);
       expect(world.discord.calls).toEqual([]);
@@ -528,6 +625,33 @@ describe("linking", () => {
     expect(await engine.call({ ...link, placeId: "C0GENERAL" })).toMatchObject({ ok: true });
     await world.post(world.event(world.mention("now it starts")));
     expect(await engine.seen("event")).toMatchObject({ kind: "message", text: "now it starts" });
+  });
+
+  it("#9165: going back to Clawtrate from the channel tells the engine what the channel is called", async () => {
+    const engine = await world.engine();
+    const { request } = await world.signIn(engine);
+    await world.post(world.event(world.mention("hello")));
+    await world.host.settled();
+    const line = world.slack.of("chat.postEphemeral").at(-1)!.body;
+    expect(line.text).toBe(LINES.chosen());
+    expect(JSON.stringify(line.attachments)).toContain(`${ORIGIN}/open/slack`);
+    const opens = async (channel: object, user = ANA) => {
+      const response_url = "https://hooks.slack.com/actions/T0/2/open";
+      const actions = [{ action_id: "open", action_ts: world.stamp() }];
+      const press = { type: "block_actions", channel, response_url, actions };
+      await world.post(world.slackAction(press, user));
+      await world.host.settled();
+    };
+    await opens({ id: "C0GENERAL", name: "general" }, "U0OTHER");
+    await opens({ id: "C0LATER", name: "later" });
+    await opens({ id: "C0GENERAL", name: "privategroup" });
+    await opens({ id: "C0GENERAL", name: "general" });
+    const places = engine.frames.filter((frame) => frame.t === "place");
+    expect(places).toMatchObject([
+      { request, name: "", place: { placeId: "C0GENERAL" } },
+      { request, name: "#general", place: { placeId: "C0GENERAL" } },
+    ]);
+    expect(world.host.everything()).not.toContain("#general");
   });
 
   it("#4187: the engine hears once that a later mention was ignored, and nothing of where it was", async () => {
@@ -578,6 +702,148 @@ describe("linking", () => {
     await world.post(world.event(world.direct("who gets it?")));
     expect(await second.seen("event")).toMatchObject({ linkId: "link-2", text: "who gets it?" });
     expect(first.deliveries).toHaveLength(1);
+  });
+
+  it("#6414: a place another engine has stays there until its person says yes to linking it here", async () => {
+    const first = await world.engine();
+    await world.link(first);
+    const second = await world.engine();
+    const { request } = await world.signIn(second);
+    const link = { kind: "link", request, placeId: ANA, face: { ...FACE, name: "Pip" } };
+    const said = second.frames.length;
+    // Also under the name it has there, and for no other word than the yes.
+    for (const more of [
+      { linkId: "link-1" },
+      { linkId: "link-2" },
+      { linkId: "link-2", instead: 1 },
+    ])
+      expect(await second.call({ ...link, ...more })).toMatchObject({
+        ok: false,
+        why: "elsewhere",
+      });
+    await world.host.settled();
+    expect(JSON.stringify(second.frames.slice(said))).not.toMatch(/link-1|Otto/);
+    expect(world.host.everything()).not.toMatch(/Pip|link-2/);
+    expect(first.deliveries).toEqual([]);
+    await world.post(world.event(world.direct("who gets it?")));
+    expect(await first.seen("event")).toMatchObject({ linkId: "link-1", text: "who gets it?" });
+
+    // What the person does next in the same request.
+    const yes = { ...link, linkId: "link-2", instead: true };
+    expect(await second.call(yes)).toMatchObject({ ok: true });
+    const removed = await first.seen("event", (one) => one.kind === "removed");
+    expect(removed).toMatchObject({ linkId: "link-1", why: "moved" });
+    // What the first one was at is answered nowhere any more, and nothing there says that it works.
+    await world.host.settled();
+    const signs = world.slack.of("agents.sessions.setStatus").map(({ body }) => body);
+    expect(signs.map(({ status }) => status)).toEqual(["processing", "active"]);
+    expect(signs[1]!.thread_ts).toBe(signs[0]!.thread_ts);
+    await world.post(world.event(world.direct("and now?")));
+    expect(await second.seen("event")).toMatchObject({ linkId: "link-2", text: "and now?" });
+    expect(JSON.stringify(first.frames)).not.toMatch(/Pip|link-2/);
+  });
+
+  it("#6414: someone else's link in the same channel is no reason to ask, and stays", async () => {
+    const linked = async (user: string, linkId: string) => {
+      const engine = await world.engine();
+      const { request } = await world.signIn(engine, user);
+      await world.post(world.event(world.mention("here", {}, user)));
+      const { placeId } = (await engine.seen("place")).place as { placeId: string };
+      const link = { kind: "link", linkId, request, placeId, face: FACE };
+      expect(await engine.call(link)).toMatchObject({ ok: true });
+      return engine;
+    };
+    const theirs = await linked("U0OTHER", "link-1");
+    const mine = await linked(ANA, "link-2");
+    await world.post(world.event(world.mention("for theirs", {}, "U0OTHER")));
+    expect(await theirs.seen("event")).toMatchObject({ kind: "message", text: "for theirs" });
+    await world.post(world.event(world.mention("for mine")));
+    expect(await mine.seen("event")).toMatchObject({ kind: "message", text: "for mine" });
+    expect(theirs.deliveries).toHaveLength(1);
+  });
+
+  it("#6414: a link that its engine keeps stands as it was, whatever comes of the answer", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    await world.link(engine);
+    const asks = async (more: object) => {
+      const { request } = await world.signIn(engine);
+      const link = { kind: "link", linkId: "link-1", request, placeId: ANA };
+      return () => engine.call({ ...link, face: { ...FACE, name: "Pip" }, ...more });
+    };
+    const answers = async (text: string) => {
+      await world.post(world.event(world.direct(text)));
+      expect(await engine.seen("event", (one) => "text" in one && one.text === text)).toMatchObject(
+        {
+          linkId: "link-1",
+        },
+      );
+      // Another bot's name is for the engine to say, once it has that.
+      expect(world.host.everything()).not.toContain("Pip");
+      expect(engine.deliveries.filter(({ kind }) => kind === "removed")).toEqual([]);
+    };
+    expect(await (await asks({}))()).toMatchObject({ ok: false, why: "used" });
+    await answers("still there?");
+
+    const lost = await asks({ keeps: true });
+    world.host.unanswered.add("link");
+    expect(await lost()).toMatchObject({ ok: false, why: "refused" });
+    world.host.unanswered.delete("link");
+    // Long enough for an end to come, if there was one.
+    world.pass(5 * 60_000);
+    await world.host.tick();
+    await world.host.settled();
+    await answers("and now?");
+    // That request is used up at the installation.
+    expect(await lost()).toMatchObject({ ok: false, why: "refused" });
+
+    expect(await (await asks({ keeps: true }))()).toMatchObject({ ok: true, value: null });
+    expect(world.host.everything()).not.toContain("hold:");
+    await answers("the last one");
+    expect((await world.engine({}, own)).ready.links).toEqual(["link-1"]);
+    // It said hello as it was linked (`world.link`), and not again.
+    await world.host.settled();
+    expect(world.slack.of("chat.postMessage")).toEqual([]);
+  });
+
+  it("#6414: an engine keeps a link only in its own place, and no longer than it stands", async () => {
+    const refused = { ok: false, why: "refused" };
+    const links = async (engine: StandInEngine, linkId: string, placeId: string, more = {}) => {
+      const { request } = await world.signIn(engine, placeId === "U0OTHER" ? placeId : ANA);
+      if (placeId === "C0GENERAL") {
+        await world.post(world.event(world.mention("here")));
+        await engine.seen("place", (one) => one.request === request);
+      }
+      return engine.call({ kind: "link", linkId, request, placeId, face: FACE, ...more });
+    };
+    const first = await world.engine();
+    await world.link(first);
+    // Another engine has a link of that name too, in a channel, and one more.
+    const second = await world.engine();
+    expect(await links(second, "link-1", "C0GENERAL")).toMatchObject({ ok: true });
+    expect(await links(second, "link-2", "U0OTHER")).toMatchObject({ ok: true });
+    for (const [linkId, placeId] of [
+      ["link-1", ANA],
+      ["link-2", "C0GENERAL"],
+      ["link-3", ANA],
+    ] as const)
+      expect(await links(second, linkId, placeId, { keeps: true })).toMatchObject(refused);
+    await world.post(world.event(world.direct("who gets it?")));
+    expect(await first.seen("event")).toMatchObject({ linkId: "link-1", text: "who gets it?" });
+    expect(second.deliveries).toEqual([]);
+
+    // One it gave up is over, also while the installation still has it. A new one takes its place.
+    world.host.lost.add("end");
+    await first.call({ kind: "end", linkId: "link-1" });
+    expect(await links(first, "link-1", ANA, { keeps: true })).toMatchObject(refused);
+    expect(await links(first, "link-3", ANA)).toMatchObject({ ok: true });
+    world.host.lost.delete("end");
+    world.pass(2 * 60_000);
+    await world.host.tick();
+    await world.host.settled();
+    await world.post(world.event(world.direct("and now?")));
+    const now = await first.seen("event", (one) => "text" in one && one.text === "and now?");
+    expect(now).toMatchObject({ linkId: "link-3" });
   });
 
   it("#4187: an address Slack didn't sign is refused", async () => {

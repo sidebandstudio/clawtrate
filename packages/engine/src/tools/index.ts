@@ -86,14 +86,16 @@ export const SETTINGS_RULES = settingsRules(
     "rename_subscription gives a named one another name; remove_subscription removes a named " +
     "one, moving its bots, after a card the person allows; set_run_time_limit sets how many minutes " +
     "any bot's reply may take before it is stopped; copy_bot copies one of the person's bots under " +
-    "another name, and delete_bot deletes one, you included, which always asks them first and keeps its folder. " +
+    "another name, and delete_bot deletes one, you included, which always asks them first and keeps its folder; " +
+    "put_back_bot brings a deleted one back. " +
     "check_for_update looks for a newer Clawtrate for the computer you run on, update_clawtrate " +
     "updates it there once no bot is at work, or at once after a card, and cancel_update calls off " +
     "one that still waits. " +
     "list_devices lists the phones and computers paired with the computer you run on and says who can " +
     "see this chat, and " +
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
-    "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
+    "each after a card; invite_someone shows the button for another person to use the bots here. " +
+    "Making a setup code, turning sharing on and saying which devices are the " +
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
     "under Connect a phone or computer, and This is mine or Not mine under Paired devices. Never show a code in " +
     "the chat or ask for one there. " +
@@ -118,12 +120,14 @@ export const SETTINGS_RULES = settingsRules(
  * whether `send_file` is one of them.
  */
 const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
-  "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
+  "The clawtrate tools act on the app for you: rename_bot, set_bot_picture, set_effort, set_job, " +
+  "set_instructions and set_asking change another bot too, when the person names one: call them " +
+  "yourself, and don't send the person to it. rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   'set_asking turns your own Ask before changes on; set_effort changes your own effort, one level up for "think harder", and ' +
   "set_fast_mode makes you quicker, and turns fast mode on or off when they name it; set_run_limit lowers your own daily run " +
-  "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
-  "weekly limit in tokens; " +
+  "limit when the person asks you to, or asks them on a card to raise it, and set_week_limit does " +
+  "the same for your weekly limit in tokens; " +
   (elsewhere
     ? ""
     : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +

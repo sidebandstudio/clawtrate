@@ -8,7 +8,7 @@ import {
   type ServiceWaitCard,
   type TaskServiceWait,
 } from "@clawtrate/core";
-import { SERVICE_NAMES } from "../connections/service-words.ts";
+import { linkedWhen, placeName, SERVICE_NAMES } from "../connections/service-words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { pressFailed } from "./mail-words.ts";
 import type { ShownWait } from "./service-waits.ts";
@@ -24,11 +24,31 @@ const whereOf = ({ place, service, workspace }: Place): string => {
   return name === null ? SERVICE_NAMES[service] : `${name} on ${SERVICE_NAMES[service]}`;
 };
 
-const postTitle = (wait: Place): string => `Post this in ${whereOf(wait)}?`;
+/**
+ * Where a reply would be posted, as Settings tells that channel from the others there: one with no
+ * name by when it was linked, and one of the same name by its server or that time.
+ */
+export function postPlace(
+  wait: Place & Pick<TaskServiceWait, "channel">,
+  now = Date.now(),
+): string {
+  const { channel, place, workspace } = wait;
+  if (!channel) return whereOf(wait);
+  const { linkedAt, sameName, server } = channel;
+  if (place === null) {
+    const name = placeName({ place, direct: false, linkedAt }, now);
+    return workspace ? `${name} in ${workspace}` : name;
+  }
+  const where = whereOf({ ...wait, ...(server && { workspace: server }) });
+  return sameName && !server ? `${where}, linked ${linkedWhen(linkedAt, now)}` : where;
+}
 
 /** The question one that waits asks: on its card, above the message field and in Needs you. */
-export const waitTitle = (wait: Pick<ServiceWaitCard, "stands"> & Place): string =>
-  wait.stands === "start" ? "Answer this now?" : postTitle(wait);
+export const waitTitle = (
+  wait: Pick<ServiceWaitCard, "stands" | "channel"> & Place,
+  now = Date.now(),
+): string =>
+  wait.stands === "start" ? "Answer this now?" : `Post this in ${postPlace(wait, now)}?`;
 
 export const whoSees = ({ direct, place }: Pick<ServiceWaitCard, "direct"> & Place): string =>
   direct
@@ -112,6 +132,11 @@ export function outcomeWords(
     };
   if (stands === "posting" && !gone)
     return { title: "Posting…", line: `Waiting for ${name} to confirm it.` };
+  if (stands === "expired" && reply?.part)
+    return {
+      title: `Only part of this was posted in ${place ?? name}`,
+      line: `The whole answer is here, but the rest can no longer be posted to ${name}.`,
+    };
   if (stands === "expired")
     return {
       title:

@@ -86,6 +86,8 @@ interface Untold extends Posted, Last {
 /** A thread the app answers in, and the channel it stands in, or itself when that isn't known. */
 interface Thread {
   placeId: string;
+  opened?: true;
+  told?: true;
   at: number;
 }
 /** The line that offers a new chat, in the person's direct conversation. */
@@ -102,7 +104,7 @@ export interface Room {
   taken(user: string, id: string, full: boolean): "new" | "before" | "over" | "full";
   tellUsedUp(user: string, whose: "over" | "full"): boolean;
   events(linkId: string): boolean;
-  named(files: unknown[]): ChatServiceFile[];
+  named(files: unknown[], own: boolean): ChatServiceFile[];
   hand(link: Link, delivery: Omit<ChatDelivery, "service">): Promise<Delivered>;
   drop(link: Link): void;
   turn<T>(lane: string, work: () => Promise<T>): Promise<T>;
@@ -219,14 +221,14 @@ export class Mentions {
       const content = server === null ? LINES.busy(bot) : LINES.serverCouldnt();
       return void (await this.#call({ call: "post", channel, content, hourly: user }));
     }
+    const namedFiles = () => this.#room.named(message.files, !message.forwarded);
+    const attached = message.text.trim() === "" ? namedFiles() : undefined;
     // A file is a question too. A bare mention needs only a hint where it was written.
-    if (
-      server !== null &&
-      !message.text.trim() &&
-      !message.files.length &&
-      !message.quoted?.files.length
-    )
-      return void (await this.#call({ call: "post", channel, content: LINES.askQuestion() }));
+    if (attached?.length === 0 && !message.quoted?.files.length) {
+      const content = LINES.askQuestion();
+      return void (await this.#call({ call: "post", channel, content, hourly: user }, link));
+    }
+    let opened = false;
     if (server !== null && !inThread) {
       // Everyone reads its name too, so it says nothing of the bot.
       const name = LINES.threadName();
@@ -237,10 +239,11 @@ export class Mentions {
           made.why === "permission-missing" ? LINES.noThread() : LINES.serverCouldnt();
         return void (await this.#call({ call: "post", channel, content }));
       }
+      opened = idOf(made) === thread;
     }
-    this.#keepThread(thread, known?.placeId ?? link.placeId);
-    const says = (content: string) =>
-      this.#room.turn(lane(linkId, thread), () => this.#say(linkId, thread, content));
+    this.#keepThread(thread, known ?? { placeId: link.placeId, ...(opened && { opened: true }) });
+    const says = async (content: string): Promise<void> =>
+      void (await this.#room.turn(lane(linkId, thread), () => this.#say(link, thread, content)));
     if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES)
       return says(server === null ? LINES.tooLong(bot) : LINES.serverCouldnt());
 
@@ -249,7 +252,7 @@ export class Mentions {
       const others = !quoted?.own && { others: true as const };
       return { id, name: filename, type: "", size: 0, ...others, unreadable: true };
     });
-    const files = [...this.#room.named(message.files), ...only].slice(0, CHAT_FILES_MAX);
+    const files = [...(attached ?? namedFiles()), ...only].slice(0, CHAT_FILES_MAX);
     const words = { text: message.text, files };
     const delivery: Omit<ChatDelivery, "service"> = {
       t: "event",
@@ -300,7 +303,7 @@ export class Mentions {
     const key = lineKey(linkId, thread);
     const line = this.#kept.get<Line>(key);
     if ((result !== "away" && result !== "silent" && result !== "outdated") || !line)
-      return this.#say(linkId, thread, this.#no(link, result));
+      return void (await this.#say(link, thread, this.#no(link, result)));
     // In its place, and until it gets there: the listener may be away too.
     this.#kept.delete(key);
     await this.#lastly(line, { away: result === "outdated" ? result : true });
@@ -322,8 +325,8 @@ export class Mentions {
     await this.#turnTo(link, thread, waits ? "held" : "working");
   }
 
-  #keepThread(thread: string, placeId: string): void {
-    this.#kept.put(threadKey(thread), { placeId, at: this.#now() } satisfies Thread);
+  #keepThread(thread: string, where: Omit<Thread, "at">): void {
+    this.#kept.put(threadKey(thread), { ...where, at: this.#now() } satisfies Thread);
     const all = this.#kept.list<Thread>("thread:");
     if (all.length <= MAX_THREADS) return;
     const [oldest] = all.toSorted(([, a], [, b]) => a.at - b.at);
@@ -427,7 +430,27 @@ export class Mentions {
     // One asked for before may stand there, whatever became of this one.
     if (answer.ok === false && !before) this.#kept.delete(key);
     this.#keepId(key, answer);
+    await this.#denied(link, one.thread, answer);
     return answer;
+  }
+  /**
+   * The channel reads it where Discord let the app open a thread and not write there: only for the
+   * app's own thread, once, while the channel still has this link.
+   */
+  async #denied(link: Link, thread: string, answer: CallAnswer): Promise<void> {
+    if (answer.ok !== false || answer.why !== "permission-missing") return;
+    if (link.audience !== "shared") return;
+    const key = threadKey(thread);
+    const where = this.#kept.get<Thread>(key);
+    if (!where?.opened || where.told || where.placeId !== link.placeId || thread === link.placeId)
+      return;
+    const live = this.#room.link(where.placeId, link.senderId);
+    if (live?.linkId !== link.linkId || live.engineId !== link.engineId) return;
+    this.#kept.put(key, { ...where, told: true } satisfies Thread);
+    await this.#call(
+      { call: "post", channel: where.placeId, content: LINES.noThreadWrite() },
+      link,
+    );
   }
   /** What to ask for a message with, while Discord still knows it. */
   #open({ message, asked }: Posted): Posted["asked"] {
@@ -460,9 +483,11 @@ export class Mentions {
     this.#keepId(key, await this.#ask({ thread: one.thread, asked }, link, words));
   }
   /** Why nothing runs, or that a new chat began. It stays as it is. */
-  async #say(linkId: string, thread: string, content: string): Promise<void> {
-    await this.#clear(linkId, thread);
-    await this.#call({ call: "post", channel: thread, content });
+  async #say(link: Link, thread: string, content: string): Promise<CallAnswer> {
+    await this.#clear(link.linkId, thread);
+    const answer = await this.#call({ call: "post", channel: thread, content });
+    await this.#denied(link, thread, answer);
+    return answer;
   }
   /** Null when someone took the message away there. */
   async #edit(link: Link, channel: string, message: string, words: Words) {
@@ -580,10 +605,7 @@ export class Mentions {
       case "offer": {
         if (!cardId(what.card) || typeof what.text !== "string") return failed("refused");
         // Its line is for one person, and everyone reads this one.
-        if (shared) {
-          await this.#say(linkId, thread, LINES.serverNewChat());
-          return { outcome: "posted" };
-        }
+        if (shared) return outcome(await this.#say(link, thread, LINES.serverNewChat()));
         if (what.text.length > CONTENT_MAX) return failed("too-long");
         const button = { press: "new-chat", id: what.card } as const;
         const offer: Offer = { linkId, thread, at: this.#now(), message: null };
@@ -625,19 +647,18 @@ export class Mentions {
     thread: string,
     what: Extract<ChatSend["what"], { as: "status" }>,
   ): Promise<ChatSendOutcome> {
-    const { linkId } = link;
     const direct = link.audience === "private";
     const bot = link.face.name;
     if (what.status === "failed") {
       const own = failedLine(bot, what, this.#now(), discordTime);
       // Its person ended it by a change of their own: before others that reads as their Stop does.
       if (!direct && what.why === "changed") await this.done(link, thread);
-      else await this.#say(linkId, thread, direct ? own : LINES.serverFailed(named(link.senderId)));
+      else await this.#say(link, thread, direct ? own : LINES.serverFailed(named(link.senderId)));
       return { outcome: "posted" };
     }
     const { status } = what;
     if (status === "restarted")
-      await this.#say(linkId, thread, direct ? LINES.restarted(bot) : LINES.serverCouldnt());
+      await this.#say(link, thread, direct ? LINES.restarted(bot) : LINES.serverCouldnt());
     else if (status === "done") await this.done(link, thread);
     else await this.#turnTo(link, thread, status);
     return { outcome: "posted" };
