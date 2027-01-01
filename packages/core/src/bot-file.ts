@@ -14,6 +14,7 @@
 import { fromBase64, utf8Bytes } from "./bytes.ts";
 import { utf8Length } from "./encoding.ts";
 import { GIVEN_FILE_REFUSED, NEEDS_NEWER } from "./given-file-words.ts";
+import { withoutProfile } from "./model-allow.ts";
 
 export const BOT_FILE_FORMAT = "clawtrate.bot";
 export const BOT_FILE_VERSION = 1;
@@ -411,7 +412,10 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
   const label = oneLine(fields.label ?? "") || null;
   const model = fields.model ?? null;
   if (model !== null) {
-    if (model.includes("@"))
+    // Google Vertex ends its model ids in `@` and a date, which `withoutProfile` passes over, or in
+    // `@default`, which it takes for an account. What names a provider (`@openai:home`) is always one.
+    const own = model.replace(/@default$/, "");
+    if (/@[^@/]+:/.test(own) || withoutProfile(own) !== own)
       return refuse(
         `Its model names an account, ${quoted(model)}. A Clawtrate file names models without accounts.`,
       );
