@@ -12,7 +12,8 @@ import {
   type ClawtrateState,
   type GatewayStamp,
   type InstructionFile,
-  type MemoryEntry,
+  type MemoryItems,
+  type MemoryScope,
   type UsagePeriod,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
@@ -708,23 +709,19 @@ export function BotProfile({
   ]);
   const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
   const [memoryItems, retryMemoryItems] = useKeyedRead(itemsKey, () =>
-    ask(
-      "memory-items",
-      () => send({ type: "listMemoryItems", botId: bot.id }).then((list) => list.items),
-      itemsKey!,
-    ),
+    ask("memory-items", () => send({ type: "listMemoryItems", botId: bot.id }), itemsKey!),
   );
   // Sample data and an engine before memory items keep the memory files.
   const withItems = engine && memoryItems.status !== "error";
   // The page keeps its items while it reads them again after a change, so it doesn't blink.
-  const [kept, setKept] = useState<{ scope: string; items: MemoryEntry[] } | null>(null);
-  if (memoryItems.status === "ready" && scope !== null && kept?.items !== memoryItems.value)
-    setKept({ scope, items: memoryItems.value });
-  const pageItems =
+  const [kept, setKept] = useState<{ scope: string; list: MemoryItems } | null>(null);
+  if (memoryItems.status === "ready" && scope !== null && kept?.list !== memoryItems.value)
+    setKept({ scope, list: memoryItems.value });
+  const pageMemory =
     memoryItems.status === "ready"
       ? memoryItems.value
       : kept?.scope === scope && memoryItems.status === "loading"
-        ? kept.items
+        ? kept.list
         : null;
 
   const memoryPath = detail?.kind === "memory" ? detail.path : null;
@@ -985,7 +982,7 @@ export function BotProfile({
       <MemoryList
         key={draftKey}
         held={editor}
-        items={pageItems}
+        items={pageMemory?.items ?? null}
         visible={visible && memoriesPage}
         current={current}
         onChat={onChat}
@@ -1002,6 +999,7 @@ export function BotProfile({
           usesProfile,
           missingFolder: folderWords(bot),
           files: memory.status === "ready" ? memory.value.files : [],
+          unread: pageMemory?.unread ?? [],
           preview: () => setDetail({ kind: "context" }),
           open: (path) => setDetail({ kind: "memory", path, inMemories: true }),
         }}
@@ -1166,15 +1164,21 @@ export function BotProfile({
                     {withItems ? (
                       <>
                         <RowResult result={memoryItems} subject="memories" retry={retryMemoryItems}>
-                          {(items) => {
-                            const count = items.filter(
-                              (item) => usesProfile || item.scope !== "personal",
-                            ).length;
+                          {({ items, unread }) => {
+                            const listed = ({ scope }: { scope: MemoryScope }) =>
+                              usesProfile || scope !== "personal";
+                            const count = items.filter(listed).length;
                             return (
                               <OpenRow
                                 id="profile-memories"
                                 name={remembersHeading(name)}
-                                detail={count ? MEMORY_WORDS.count(count) : MEMORY_WORDS.nothing}
+                                detail={
+                                  count
+                                    ? MEMORY_WORDS.count(count)
+                                    : unread.some(listed)
+                                      ? MEMORY_WORDS.unread
+                                      : MEMORY_WORDS.nothing
+                                }
                                 onPress={openMemories}
                               />
                             );

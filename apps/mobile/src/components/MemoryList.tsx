@@ -6,6 +6,7 @@ import {
   type MemoryEntry,
   type MemoryFile,
   type MemoryScope,
+  type MemoryUnread,
   type Store,
 } from "@clawtrate/core";
 import {
@@ -214,6 +215,8 @@ export function MemoryList({
     usesProfile: boolean;
     missingFolder: FolderWords | undefined;
     files: readonly MemoryFile[];
+    /** The memory files the engine couldn't read, each with why. */
+    unread: readonly MemoryUnread[];
     preview: () => void;
     open: (path: string) => void;
   };
@@ -385,10 +388,21 @@ export function MemoryList({
   const groups = memoryGroups(items ?? [], bot?.usesProfile ?? true);
   const own = bot && !missingFolder ? ownNotes(bot.files) : [];
   const last = forgotten?.item;
-  const tasks =
-    last?.taskId !== undefined && !groups.tasks.some((t) => t.taskId === last.taskId)
-      ? [...groups.tasks, { taskId: last.taskId, items: [] }]
-      : groups.tasks;
+  const unread = problem ? [] : (bot?.unread ?? []);
+  const tasks = [...groups.tasks];
+  for (const taskId of [last?.taskId, ...unread.map((file) => file.taskId)])
+    if (taskId !== undefined && !tasks.some((t) => t.taskId === taskId))
+      tasks.push({ taskId, items: [] });
+  /** Why the group's files couldn't be read, with Try again; nothing when they all were. */
+  const couldnt = (files: readonly MemoryUnread[]) =>
+    files.length > 0 && (
+      <>
+        <Words color="danger">
+          {clean([W.unread, ...new Set(files.map((file) => file.reason))].join(" "))}
+        </Words>
+        {retry && <UIButton label="Try again" onPress={retry} />}
+      </>
+    );
   const forget = (item: MemoryEntry) =>
     void run(
       () => edits.forget(item),
@@ -582,30 +596,36 @@ export function MemoryList({
     line: string,
     list: MemoryEntry[],
     addTitle: string,
-  ): ReactNode => (
-    <Section
-      key={scope}
-      modifiers={rows}
-      header={header(bot ? [{ text: title, strong: true }, { text: line }] : [{ text: line }])}
-      {...(!bot && { footer: header([{ text: ABOUT_YOU_FOOT }]) })}
-    >
-      {list.length === 0 && !problem && <Words color="text-muted">{W.nothing}</Words>}
-      {list.map(row)}
-      {undoRow(scope)}
-      {canEdit && !draft && !problem && (
-        <UIButton
-          testID={`memory-add-${scope}`}
-          label={bot ? W.add : ADD_FACT}
-          systemImage="plus"
-          onPress={() => {
-            cancel();
-            begin({ scope, text: "" });
-          }}
-          modifiers={[off, accessibilityLabel(addTitle)]}
-        />
-      )}
-    </Section>
-  );
+  ): ReactNode => {
+    const failed = unread.filter((file) => file.scope === scope);
+    return (
+      <Section
+        key={scope}
+        modifiers={rows}
+        header={header(bot ? [{ text: title, strong: true }, { text: line }] : [{ text: line }])}
+        {...(!bot && { footer: header([{ text: ABOUT_YOU_FOOT }]) })}
+      >
+        {couldnt(failed)}
+        {list.length === 0 && !problem && failed.length === 0 && (
+          <Words color="text-muted">{W.nothing}</Words>
+        )}
+        {list.map(row)}
+        {undoRow(scope)}
+        {canEdit && !draft && !problem && (
+          <UIButton
+            testID={`memory-add-${scope}`}
+            label={bot ? W.add : ADD_FACT}
+            systemImage="plus"
+            onPress={() => {
+              cancel();
+              begin({ scope, text: "" });
+            }}
+            modifiers={[off, accessibilityLabel(addTitle)]}
+          />
+        )}
+      </Section>
+    );
+  };
   return (
     <List
       key={draft ? "editor" : "list"}
@@ -724,6 +744,7 @@ export function MemoryList({
               { text: names.task(taskId) ?? W.aConversation, strong: index > 0 },
             ])}
           >
+            {couldnt(unread.filter((file) => file.taskId === taskId))}
             {notes.map(row)}
             {undoRow("task", taskId)}
           </Section>

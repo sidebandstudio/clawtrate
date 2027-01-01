@@ -24,6 +24,7 @@ import {
 export const MEMORY_WORDS = {
   title: "Memory",
   nothing: NOTHING_SAVED,
+  unread: "Couldn't read this.",
   /** A task's notes whose task the app no longer lists, as the Mac names it. */
   aConversation: "A conversation",
   count: (n: number) => (n === 1 ? "1 memory" : `${n} memories`),
