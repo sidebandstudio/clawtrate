@@ -60,42 +60,52 @@ function computer() {
 }
 
 describe.runIf(process.platform === "win32")("an install on real Windows", () => {
-  it("#2109: its folder is the person's own: they have everything, the system may read, nobody else has any access, and what is put in it has the same", async () => {
-    const pc = computer();
-    const seen: string[] = [];
-    const result = await pc.run({
-      files: ["setup.exe"],
-      async prepare({ folder }) {
-        writeFileSync(join(folder, "setup.exe"), "made up");
-        for (const path of [folder, join(folder, "setup.exe")]) {
-          const saved = join(pc.home, "access.txt");
-          execFileSync(system("icacls.exe"), [path, "/save", saved, "/q"]);
-          seen.push(readFileSync(saved, "utf16le"));
-        }
-        // The owner by their SID: the person, or the administrators where the person is one.
-        const owner = `(Get-Item -LiteralPath .).GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value`;
-        const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", owner];
-        seen.push(
-          execFileSync(pc.windows.powershell, args, { cwd: folder, encoding: "utf8" }).trim(),
+  it.each(["as usual", "nothing"])(
+    "#2109: its folder is the person's own: they have everything, the system may read, nobody else has any access, and what is put in it has the same, where the folder above passes on %s",
+    async (passes) => {
+      const pc = computer();
+      const me = /S-1-[\d-]+/u.exec(
+        execFileSync(system("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }),
+      )![0];
+      // With nothing to pass on, Windows gives a new folder the entries of the account that makes it.
+      if (passes === "nothing")
+        for (const args of [["/reset"], ["/inheritance:r", "/grant:r", `*${me}:F`]])
+          execFileSync(system("icacls.exe"), [pc.temp, ...args, "/q"]);
+      const seen: string[] = [];
+      const result = await pc.run({
+        files: ["setup.exe"],
+        async prepare({ folder }) {
+          writeFileSync(join(folder, "setup.exe"), "made up");
+          for (const path of [folder, join(folder, "setup.exe")]) {
+            const saved = join(pc.home, "access.txt");
+            execFileSync(system("icacls.exe"), [path, "/save", saved, "/q"]);
+            seen.push(readFileSync(saved, "utf16le"));
+          }
+          // The owner by their SID: the person, or the administrators where the person is one.
+          const owner = `(Get-Item -LiteralPath .).GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value`;
+          const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", owner];
+          seen.push(
+            execFileSync(pc.windows.powershell, args, { cwd: folder, encoding: "utf8" }).trim(),
+          );
+          return "not-genuine";
+        },
+      });
+      expect(result).toBe("not-genuine");
+      const [folder, file, owner] = seen;
+      /** Each entry of a list of permissions: who, and what they may do. */
+      const entries = (text: string) =>
+        [...text.matchAll(/\(A;[^;]*;([^;]+);;;([^)]+)\)/gu)].map(
+          ([, may, who]) => `${who} ${may}`,
         );
-        return "not-genuine";
-      },
-    });
-    expect(result).toBe("not-genuine");
-    const [folder, file, owner] = seen;
-    /** Each entry of a list of permissions: who, and what they may do. */
-    const entries = (text: string) =>
-      [...text.matchAll(/\(A;[^;]*;([^;]+);;;([^)]+)\)/gu)].map(([, may, who]) => `${who} ${may}`);
-    // Closed to what is above it (`P`): the owner has everything (`FA`), the system may read.
-    expect(folder).toMatch(/^D:P/mu);
-    expect(entries(folder!).toSorted()).toEqual(["OW FA", "SY 0x1200a9"]);
-    expect(entries(file!).toSorted()).toEqual(["OW FA", "SY 0x1200a9"]);
-    const me = execFileSync(system("whoami.exe"), ["/user", "/fo", "csv", "/nh"], {
-      encoding: "utf8",
-    });
-    expect([/S-1-[\d-]+/u.exec(me)![0], "S-1-5-32-544"]).toContain(owner);
-    expect(readdirSync(pc.temp)).toEqual([]);
-  }, 120_000);
+      // Closed to what is above it (`P`): the owner has everything (`FA`), the system may read.
+      expect(folder).toMatch(/^D:P/mu);
+      expect(entries(folder!).toSorted()).toEqual(["OW FA", "SY 0x1200a9"]);
+      expect(entries(file!).toSorted()).toEqual(["OW FA", "SY 0x1200a9"]);
+      expect([me, "S-1-5-32-544"]).toContain(owner);
+      expect(readdirSync(pc.temp)).toEqual([]);
+    },
+    120_000,
+  );
 
   it("#2109: the program it starts from there has the fixed environment and nothing of the engine's, and the folder goes after it", async () => {
     const pc = computer();

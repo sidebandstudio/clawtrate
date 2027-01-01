@@ -66,6 +66,8 @@ export function windowsComputer({
   /** How Windows closes a folder: 0 is well; undefined, and it takes until a test ends it. */
   const computer = {
     closes: 0 as number | undefined,
+    /** What a start throws at once, if anything, as Node does for some that Windows refuses. */
+    refuses: undefined as ((launch: ProgramLaunch) => unknown) | undefined,
     /** The programs, by their files' names, that don't end when they are told to. */
     stubborn: [] as string[],
     /** What a look waits for; what it finds is what is there as it begins. And how many began. */
@@ -80,6 +82,8 @@ export function windowsComputer({
     launch: ProgramLaunch,
     pick: (line: string) => string | undefined = () => undefined,
   ) => {
+    const refused = computer.refuses?.(launch);
+    if (refused !== undefined) throw refused;
     const end = Promise.withResolvers<SetUpEnd>();
     const said = Promise.withResolvers<string | undefined>();
     const child: Started = {

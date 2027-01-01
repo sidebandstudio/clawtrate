@@ -1864,6 +1864,8 @@ describe("#3873: a bot installs an agent's program", () => {
     await e.launched(1);
     expect(e.stand.launches[0]!.command).toMatch(/icacls\.exe$/u);
     e.stand.children[0]!.exit(0);
+    await e.launched(2);
+    e.stand.children[1]!.exit(0);
     expect(refusal(await e.ended(1), "install")).toBe(INSTALL_WORDS.failed["not-genuine"]("Codex"));
     expect(prepare).toHaveBeenCalledTimes(1);
   });
