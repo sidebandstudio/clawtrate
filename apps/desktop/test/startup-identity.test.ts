@@ -468,6 +468,7 @@ vi.mock("electron", () => {
         setPermissionRequestHandler() {},
         setPermissionCheckHandler() {},
         flushStorageData: recorded.flush,
+        resolveProxy: async (url: string) => `PROXY for ${url}`,
       },
     },
     shell: {},
@@ -793,6 +794,16 @@ it("#5276: on a Mac the updater is told whether installing asks for a password",
   // An app nobody can write to: there is none there.
   Object.defineProperty(process, "resourcesPath", { value: "/nowhere/a/b", configurable: true });
   expect(start.mock.calls[0]![0].asksPassword?.()).toBe(true);
+});
+
+it("#8656: the updater asks the system which proxy an address goes through", async () => {
+  const { DesktopUpdateService } = await import("../src/main/update/service.ts");
+  const start = vi.spyOn(DesktopUpdateService, "start");
+  onTestFinished(() => start.mockRestore());
+  await startUp("win32", true);
+  await vi.waitFor(() => expect(start).toHaveBeenCalled());
+  const asked = start.mock.calls[0]![0].findProxy?.(new URL("https://feed.example/feed.json"));
+  expect(await asked).toBe("PROXY for https://feed.example/feed.json");
 });
 
 it("passes the build's engine package to Machines at startup", async () => {
@@ -2074,7 +2085,9 @@ describe("Mac computer use at launch", () => {
       `if (process.argv.length === 2) console.log("ready");
       else process.stdin.on("data", (data) => {
         const asked = String(data);
-        const use = "0 0 0 0 0 0 60.000 0";
+        const typed = ${at("typed")};
+        const keys = fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8")].length : 0;
+        const use = keys + " 0 0 0 0 0 60.000 0";
         if (asked === "i" && fs.existsSync(${at("screen")}))
           return process.stdout.write(require("node:child_process").execFileSync(${at("asks")}, [fs.readFileSync(${at("screen")}, "utf8")]));
         if (asked === "i") return console.log(fs.existsSync(${at("prompt")}) ? "dialog" : "clear");

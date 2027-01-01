@@ -189,23 +189,6 @@ describe.each(["OpenClaw", "Hermes"] as const)("a file in %s's home as it is rea
     );
   });
 
-  it("#2112: when a bot's folder of skills changes, no skill of a later place takes one's place", () => {
-    const { brew, read } = homes.OpenClaw();
-    const folder = dirname(brew);
-    // Between the look for the folder and its listing.
-    during.list = {
-      path: folder,
-      act() {
-        renameSync(folder, `${folder}-before`);
-        write(join(folder, "other/SKILL.md"), "---\nname: other\n---\n");
-      },
-    };
-    const home = read();
-    expect(during.list).toBeUndefined();
-    expect(home.bots[0]!.skills).toEqual([]);
-    expect(leftOf(home, folder)).toEqual(["skillsUnreadable"]);
-  });
-
   it("#2112: a bot's file replaced while it is read stays behind", () => {
     const { soul, read } = homes[product]();
     const act = () => {
@@ -218,4 +201,21 @@ describe.each(["OpenClaw", "Hermes"] as const)("a file in %s's home as it is rea
     expect(leftOf(home, soul)).toEqual(["filesChanged"]);
     expect(home.bots.flatMap((bot) => bot.files.map((file) => file.path))).not.toContain(soul);
   });
+});
+
+it("#2112: when a bot's folder of skills changes, no skill of a later place takes one's place", () => {
+  const { brew, read } = homes.OpenClaw();
+  const folder = dirname(brew);
+  // Between the look for the folder and its listing.
+  during.list = {
+    path: folder,
+    act() {
+      renameSync(folder, `${folder}-before`);
+      write(join(folder, "other/SKILL.md"), "---\nname: other\n---\n");
+    },
+  };
+  const home = read();
+  expect(during.list).toBeUndefined();
+  expect(home.bots[0]!.skills).toEqual([]);
+  expect(leftOf(home, folder)).toEqual(["skillsUnreadable"]);
 });

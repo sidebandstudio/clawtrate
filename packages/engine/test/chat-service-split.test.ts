@@ -6,6 +6,7 @@ import { splitAnswer } from "../src/chat/service-split.ts";
 const words = (n: number, of = "harbour") =>
   Array.from({ length: n }, (_, i) => `${of}${i}`).join(" ");
 const fits = (parts: string[], max: number) => {
+  expect(parts.length).toBeGreaterThan(1);
   for (const part of parts) expect(part.length).toBeLessThanOrEqual(max);
 };
 
@@ -21,7 +22,6 @@ it("#4187: a long answer is cut at its paragraphs, and nothing of it is lost", (
   for (const max of [CHAT_PART_MAX.discord, 700]) {
     const parts = splitAnswer(paragraphs.join("\n\n"), max);
     fits(parts, max);
-    expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("\n\n")).toBe(paragraphs.join("\n\n"));
   }
 });
@@ -133,6 +133,7 @@ it("#4187: no cut falls inside a link, a short run of code or a character", () =
   const family = "👩‍👩‍👧‍👦";
   const parts = splitAnswer(family.repeat(40), 64);
   fits(parts, 64);
+  expect(parts.join("")).toBe(family.repeat(40));
   for (const part of parts) expect(part.replaceAll(family, "")).toBe("");
 });
 

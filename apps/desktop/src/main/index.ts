@@ -151,6 +151,7 @@ import {
 import { openSystemNotifications } from "./open-system-notifications.ts";
 import { removeWindowsToasts, windowsNotificationSetting } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
+import { openExternally, openPage } from "./open-page.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
   addedOnceFile,
@@ -303,16 +304,6 @@ function isAppContent(raw: string): boolean {
   const dev = new URL(DEV_SERVER);
   // The dev server's page, assets and its hot-reload socket.
   return url.hostname === dev.hostname && url.port === dev.port;
-}
-
-/** Links leave the app only for the web: http and https open in the system browser. */
-function openExternally(raw: string): void {
-  try {
-    const { protocol } = new URL(raw);
-    if (protocol === "http:" || protocol === "https:") void shell.openExternal(raw);
-  } catch {
-    // not a URL: ignored
-  }
 }
 
 /** The engine's process and its client, from the moment it starts: what a quit stops. */
@@ -988,7 +979,7 @@ onSessionEnd(app, {
 app.on("web-contents-created", (_event, contents) => {
   followUse(contents, () => windowUsed?.());
   contents.setWindowOpenHandler(({ url }) => {
-    openExternally(url);
+    openExternally(url, (page) => shell.openExternal(page));
     return { action: "deny" };
   });
   contents.on("will-navigate", (event) => event.preventDefault());
@@ -1649,7 +1640,7 @@ async function startInterface(): Promise<void> {
       }
       window.webContents.send("clawtrate:shortcut", shortcut);
     },
-    openExternally,
+    (url) => openExternally(url, (page) => shell.openExternal(page)),
     () => {
       // Edit › Undo and Cmd/Ctrl+Z: the app's window runs the Undo it offers, or else its own text
       // undo (`clawtrate:undo-in-page`). Another focused page (developer tools) undoes its own text.
@@ -1859,6 +1850,8 @@ async function startInterface(): Promise<void> {
       room: (record: number) =>
         updateRoom({ record, running: engineProcess?.schema?.(), home: ownHome, important }),
     }),
+    // Asked for every request, so a setting changed meanwhile counts at the next check.
+    findProxy: (url) => session.defaultSession.resolveProxy(url.href),
     ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
     ...(place && { misplaced }),
     changed(snapshot) {
@@ -2458,6 +2451,9 @@ async function startInterface(): Promise<void> {
   );
   ipcMain.handle("clawtrate:tailscale:certificates", (event) =>
     openTailscaleCertificates(fromAppPage(event), (url) => shell.openExternal(url)),
+  );
+  ipcMain.handle("clawtrate:page:open", (event, url: unknown) =>
+    openPage(fromAppPage(event), url, (page) => shell.openExternal(page)),
   );
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
   // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one; a press

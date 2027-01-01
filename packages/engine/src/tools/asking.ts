@@ -14,7 +14,7 @@ import {
 import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
-import { subscriptionName } from "../subscriptions/record.ts";
+import { billedByUse, MODEL_COST, subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { AGENT_NAMES, type ChatGoing, isOffered, type RequestAction } from "../wire/frames.ts";
@@ -115,7 +115,9 @@ function cardWords(
     tool === WRITE_TOOL && typeof input.task_id === "string"
       ? state.task(input.task_id)
       : undefined;
-  const named = tool === "message_bot" || (tool === "set_bot_model" && input.bot !== undefined);
+  const named =
+    tool === "message_bot" ||
+    ((tool === "set_bot_model" || tool === "set_effort") && input.bot !== undefined);
   const bot = named
     ? botNamed(state.bots(), String(input.bot))
     : tool === "set_effort" || tool === "set_bot_model"
@@ -123,7 +125,7 @@ function cardWords(
       : undefined;
   const subscription =
     tool === "set_bot_model" ? state.subscription(String(input.subscription)) : undefined;
-  return engineToolPrompt(tool, input, {
+  const words = engineToolPrompt(tool, input, {
     // The zone the engine runs in, and tells the bot the time in.
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     asks,
@@ -138,6 +140,8 @@ function cardWords(
     }),
     ...(task?.botId === botId && { taskTitle: task.title }),
   });
+  const costs = bot?.worksOn === null && subscription && billedByUse(state, subscription.id);
+  return costs ? `${words}\n${MODEL_COST}` : words;
 }
 
 /**
