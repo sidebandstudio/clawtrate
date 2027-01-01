@@ -79,8 +79,7 @@ export function billedByUse(state: SubscriptionView, id: string): boolean {
 }
 
 /** What a card says of another model where that is so. */
-export const MODEL_COST =
-  "Replies here can be billed by use, and another model can cost more for each one.";
+export const MODEL_COST = "Replies here can be billed by use, and each model has its own price.";
 
 /** What the engine's sentences call `subscription` (`programNameOf`), one line. */
 export const subscriptionName = ({
