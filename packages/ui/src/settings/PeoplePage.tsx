@@ -35,7 +35,13 @@ import {
   type Problem,
   type Routine,
 } from "./PeopleSheets.tsx";
-import { nameOf, PEOPLE_WORDS as W, ROLE_NAMES, type Accounts } from "./people-words.ts";
+import {
+  INVITE_ROW,
+  nameOf,
+  PEOPLE_WORDS as W,
+  ROLE_NAMES,
+  type Accounts,
+} from "./people-words.ts";
 import "./people.css";
 
 /** Someone here other than the original owner: only they have an id, and a name always. */
@@ -101,12 +107,15 @@ export function PeoplePage({
   announce,
   onComputers,
   focusTitle,
+  atInvite = false,
 }: {
   announce: (text: string) => void;
   /** Opens Settings › Computers, where the owner's own devices are marked. */
   onComputers: () => void;
   /** Puts the keyboard on the page's heading, once what it was on has gone. */
   focusTitle: () => void;
+  /** Opened by a bot's link to Invite: its sheet comes up once who is here is read. */
+  atInvite?: boolean;
 }) {
   const bridge = useBridge();
   const { bots, connection } = useClawtrateState();
@@ -277,6 +286,13 @@ export function PeoplePage({
     setSheet((was) => was ?? { kind: "invite" });
   };
 
+  const opens = useRef(atInvite);
+  useEffect(() => {
+    if (!opens.current || listed === null) return;
+    opens.current = false;
+    void invite();
+  });
+
   // The row the keyboard was on goes with whoever was removed, once the list is without them.
   const leaving = useRef<string | null>(null);
   useEffect(() => {
@@ -394,7 +410,7 @@ export function PeoplePage({
           <SettingsCard testId="people">
             {!alone && people.map(row)}
             <SettingsOpenRow
-              testId="invite-someone"
+              testId={INVITE_ROW}
               title={W.invite}
               line={offer?.name === undefined ? W.inviteLine : W.offer(offer.name, offer.expiresAt)}
               off={away}

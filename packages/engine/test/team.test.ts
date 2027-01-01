@@ -2992,6 +2992,8 @@ describe("#3617: what each role may ask for", () => {
         "connect_google",
         "computer",
         "connect_app",
+        // Opens nothing for a Member, and says who can.
+        "invite_someone",
       ],
     };
     const google = googleTools({ groups: ["calendar", "mail"] } as unknown as GoogleUse);

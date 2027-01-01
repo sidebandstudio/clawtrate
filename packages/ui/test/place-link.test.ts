@@ -30,6 +30,7 @@ function here(): ClawtrateState {
       canManage: true,
     },
     serviceLinks: { offered: ["slack"] },
+    people: 1,
     botHomeId: "here",
     botHomes: [
       { id: "here", gatewayId: engine, kind: "ssh", current: true, connected: true },
@@ -72,12 +73,20 @@ function pressed(link: PlaceLink, shown: ClawtrateState, now = shown, appUpdate 
   return opened;
 }
 
+it("#9115: a link to Invite opens it only for someone who may invite", () => {
+  const link = { engine, place: "invite" } as const;
+  expect(pressed(link, here())).toEqual(["people/invite-someone"]);
+  const { people: _people, ...member } = here();
+  expect(pressed(link, member)).toEqual([]);
+});
+
 it("#8570: every app link opens its page or control without starting the action", () => {
   const places: [PlaceTarget, string][] = [
     [{ place: "connect" }, "gateway/connect-device"],
     [{ place: "current-computer" }, "gateway/machine-page"],
     [{ place: "computer", app, id: "there" }, "gateway/saved-computer-there"],
     [{ place: "paired-devices" }, "gateway/paired-devices"],
+    [{ place: "invite" }, "people/invite-someone"],
     [{ place: "add-computer", app }, "gateway/add-computer-button"],
     [{ place: "subscription", id: "work" }, "account/codex:work"],
     [{ place: "confirm-folder", id: "second" }, "account/codex:second"],

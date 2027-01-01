@@ -3130,6 +3130,7 @@ if (process.argv[2] === "serve") {
       "rename_device",
       "remove_device",
       "turn_sharing_off",
+      "invite_someone",
       "check_for_update",
       "update_clawtrate",
       "cancel_update",

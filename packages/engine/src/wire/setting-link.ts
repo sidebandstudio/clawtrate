@@ -67,6 +67,7 @@ export const PLACE_LABELS = {
   "current-computer": "Open this computer",
   computer: "Open computer",
   "paired-devices": "Open Paired devices",
+  invite: "Open Invite",
   "add-computer": "Open Add a computer",
   subscription: "Open subscription",
   "confirm-folder": "Open Confirm the folder",
@@ -90,6 +91,7 @@ export type PlaceTarget =
         | "current-computer"
         | "connect"
         | "paired-devices"
+        | "invite"
         | "subscriptions"
         | "add-subscription"
         | "connections"
@@ -128,6 +130,7 @@ export function isPlaceTarget(value: unknown): value is PlaceTarget {
     case "connect":
     case "current-computer":
     case "paired-devices":
+    case "invite":
     case "subscriptions":
     case "add-subscription":
     case "connections":

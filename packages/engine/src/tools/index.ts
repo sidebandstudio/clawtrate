@@ -94,7 +94,8 @@ export const SETTINGS_RULES = settingsRules(
     "list_devices lists the phones and computers paired with the computer you run on and says who can " +
     "see this chat, and " +
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
-    "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
+    "each after a card; invite_someone shows the button for another person to use the bots here. " +
+    "Making a setup code, turning sharing on and saying which devices are the " +
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
     "under Connect a phone or computer, and This is mine or Not mine under Paired devices. Never show a code in " +
     "the chat or ask for one there. " +

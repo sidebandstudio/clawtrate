@@ -872,7 +872,7 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     "copy_bot",
     "delete_bot",
     "put_back_bot",
-    ...["list_devices", "rename_device", "remove_device", "turn_sharing_off"],
+    ...["list_devices", "rename_device", "remove_device", "turn_sharing_off", "invite_someone"],
     ...["check_for_update", "update_clawtrate", "cancel_update"],
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",

@@ -474,6 +474,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   check_for_update: {},
   connect_app: { app: "Slack" },
   list_devices: {},
+  invite_someone: {},
   read_usage: {},
   read_app_settings: {},
   change_app_setting: { setting: "appearance", value: "dark" },
