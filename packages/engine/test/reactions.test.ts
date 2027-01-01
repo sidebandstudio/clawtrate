@@ -30,7 +30,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 let n = 0;
 const react = (record: EngineRecord, messageId: string, emoji: unknown, remove?: unknown) =>
@@ -161,13 +161,6 @@ describe("a reaction", () => {
     expect(testRecord(path).snapshot(taskId).messages[0]?.reactions).toEqual([]);
   });
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {

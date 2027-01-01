@@ -31,6 +31,7 @@ import {
   markOwn,
   owner,
   SECRET,
+  until,
   type Frame,
   type Peer,
 } from "./socket.ts";
@@ -52,13 +53,6 @@ const SIGNED_IN: AgentLook = {
 const tool = (name: string, input: Frame = {}): ScriptStep => ({
   ...{ type: "tool", id: name, tool: name, input, tell: true },
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {

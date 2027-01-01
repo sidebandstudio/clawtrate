@@ -564,12 +564,13 @@ test("#8857: typing a file's name after @ finds it in a folder with many others 
     .getByRole("button", { name: /^Moneywort(,|$)/ })
     .click();
   const field = page.getByTestId("composer-input");
-  const menuRow = (name: string) =>
-    page.getByTestId("composer-menu").locator(`[data-name="${name}"]`);
+  const menu = page.getByTestId("composer-menu");
+  const quarterly = menu.locator('[data-kind="file"][data-name="quarterly.md"]');
   await field.fill("Read @");
-  await expect(menuRow("main.ts").first()).toBeVisible();
+  await expect(menu.getByRole("option").first()).toBeVisible();
+  await expect(quarterly).toHaveCount(0);
   await field.pressSequentially("quarterly");
-  await menuRow("quarterly.md").click();
+  await quarterly.click();
   await expect(field).toHaveValue(/reports\/2026\/quarterly\.md/);
 });
 

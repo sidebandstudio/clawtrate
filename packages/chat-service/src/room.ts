@@ -3,6 +3,7 @@
 // other through these ports alone, with plain values.
 import type {
   ChatDelivery,
+  ChatEnded,
   ChatFace,
   ChatFileSend,
   ChatGot,
@@ -131,8 +132,11 @@ export type Question = { eventId: string } | { sentAt: number };
 
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
-  /** The link is over at its installation. What still waited for its computer, which won't run. */
-  ended(removed: ChatRemoved): Promise<HeldRun[]>;
+  /**
+   * The link is over at its installation. What still waited for its computer, which won't run. Told
+   * again later, it comes with its reason alone.
+   */
+  ended(removed: ChatRemoved | Pick<ChatRemoved, "linkId" | "why">): Promise<HeldRun[]>;
   /**
    * Its person deleted a question there. One that waits for its computer won't run, nor one that
    * comes only now, within two minutes and two seconds. One the engine has goes on.
@@ -201,6 +205,8 @@ export interface InstallationPort {
     face: ChatFace;
   }): Promise<boolean>;
   face(engineId: string, linkId: string, face: ChatFace): Promise<boolean>;
+  /** Null while this link is there. Else why it is over, where that is known. */
+  gone(engineId: string, linkId: string): Promise<{ why?: ChatEnded } | null>;
   /**
    * The workspace whose sign-in went with this link, while its service hasn't confirmed that. The
    * signs of what still ran end too.

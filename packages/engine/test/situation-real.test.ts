@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ownEnvironment, realAgents, startEngine, thisComputer } from "../src/index.ts";
-import { owner, SECRET, type Frame } from "./socket.ts";
+import { owner, SECRET, until, type Frame } from "./socket.ts";
 
 const KIND = process.env.CLAWTRATE_REAL_AGENTS ?? "";
 
@@ -26,23 +26,18 @@ describe.skipIf(!["codex", "claude"].includes(KIND))(`a real ${KIND} bot asked w
       });
       onTestFinished(() => started.close());
       const peer = await owner(started.port);
-      const until = async (match: (frame: Frame) => boolean): Promise<Frame> => {
-        for (;;) {
-          const frame = await peer.next();
-          if (match(frame)) return frame;
-        }
-      };
       let ids = 0;
       const command = async (kind: string, payload: Frame): Promise<string> => {
         const id = `c-${++ids}`;
         peer.send({ t: "command", id, kind, payload });
-        const result = await until((frame) => frame.t === "result" && frame.id === id);
+        const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
         expect(result).toMatchObject({ ok: true });
         return ((result.made as string[]) ?? [])[0] ?? "";
       };
       const bot = async (name: string, job: string): Promise<string> => {
         const botId = await command("bot.create", { name, job, agent: KIND });
         await until(
+          peer,
           (frame) =>
             frame.t === "shell" &&
             (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
@@ -53,12 +48,13 @@ describe.skipIf(!["codex", "claude"].includes(KIND))(`a real ${KIND} bot asked w
       const ask = async (taskId: string, text: string): Promise<string> => {
         await command("message.send", { taskId, text });
         await until(
+          peer,
           (frame) =>
             frame.t === "task.events" &&
             (frame.events as Frame[]).some((event) => event.kind === "turn.ended"),
         );
         peer.send({ t: "follow", stream: "task", taskId });
-        const shown = await until((frame) => frame.t === "task.snapshot");
+        const shown = await until(peer, (frame) => frame.t === "task.snapshot");
         const replies = (shown.messages as Frame[]).filter((message) => message.role === "bot");
         return String(replies.at(-1)?.text ?? "");
       };

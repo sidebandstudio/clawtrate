@@ -295,6 +295,25 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       };
     },
   },
+  /**
+   * Whether the bots on this computer may use T3 Code. A bot only ever turns it off this way: on is
+   * the owner's press, on the card of `set_t3_code` or this line's Undo (`tools/t3code.ts`).
+   */
+  "t3-code": {
+    command: "settings.set",
+    place: "Settings › Connections",
+    read: (state, of) => (of === "every-bot" ? state.settings().t3Code === true : undefined),
+    write: (_of, value) => ({ t3Code: value }),
+    access: (_from, to) => (to === true ? "more" : "less"),
+    words(_state, _of, from, to) {
+      if (from !== true || to !== false) return undefined;
+      return {
+        said: (bot) => `${bot} turned T3 Code off for your bots.`,
+        undone: "T3 Code is on again for your bots.",
+        card: "Turn T3 Code off for your bots?",
+      };
+    },
+  },
   ...ACCESS_SETTINGS,
   ...ANOTHER_BOT,
   /** Its fast mode, which a bot turns on here: `of` is the bot. */

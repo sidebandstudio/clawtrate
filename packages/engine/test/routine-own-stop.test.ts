@@ -8,7 +8,7 @@ import { ClaudeAdapter, type ClaudeAdapterOptions } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
-import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame } from "./socket.ts";
 
 type Run = NonNullable<ClaudeAdapterOptions["run"]>;
 
@@ -104,16 +104,10 @@ it("#6589: a routine's run ends with what its bot didn't delete, and waits for n
   });
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
-  const until = async (match: (frame: Frame) => boolean): Promise<Frame> => {
-    for (;;) {
-      const frame = await peer.next();
-      if (match(frame)) return frame;
-    }
-  };
   const send = async (t: "command" | "read", kind: string, payload: Frame) => {
     const id = randomUUID();
     peer.send({ t, id, kind, payload });
-    const result = await until((frame) => frame.id === id);
+    const result = await until(peer, (frame) => frame.id === id);
     expect(result).toMatchObject({ ok: true });
     return result;
   };
@@ -121,6 +115,7 @@ it("#6589: a routine's run ends with what its bot didn't delete, and waits for n
   const [botId] = (await send("command", "bot.create", bot)).made as string[];
   peer.send({ t: "follow", stream: "shell" });
   await until(
+    peer,
     (frame) =>
       frame.t === "shell" &&
       (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
@@ -140,7 +135,7 @@ it("#6589: a routine's run ends with what its bot didn't delete, and waits for n
       expect(run).toMatchObject({ status: "sent", turn: { state: "done" } });
       const { taskId } = run!;
       peer.send({ t: "follow", stream: "task", taskId });
-      const chat = await until((frame) => frame.t === "task.snapshot");
+      const chat = await until(peer, (frame) => frame.t === "task.snapshot");
       peer.send({ t: "unfollow", stream: "task", taskId });
       const said = (chat.messages as Frame[]).filter((each) => each.role === "bot");
       expect(said.map((each) => each.text)).toEqual([NOT_DELETED]);

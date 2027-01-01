@@ -76,7 +76,7 @@ import {
   type WorkClock,
 } from "../src/work.ts";
 import { addPerson } from "./helpers.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** The room a full disk says it has, while one is. */
 let room: number | undefined;
@@ -137,13 +137,6 @@ const dialsSoon: WorkClock = {
   },
 };
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 /** A call, a read or a command that is taken: its answer. */
 async function done(peer: Peer, t: "call" | "read" | "command", kind: string, payload: Frame = {}) {

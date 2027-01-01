@@ -876,17 +876,16 @@ describe("#4168: a tool's own limits, before any card", () => {
       target: "one-task",
     });
     for (let n = 0; n < MAX_BOT_CHECKINS; n++) e.commit("checkin.schedule", schedule(`Run ${n}`));
-    const make = { botId: "ada", taskId: e.taskId, name: "Dee", job: "Keeps the plan." };
+    const make = { botId: "ada", taskId: e.taskId, name: "Dee", job: " " };
     expect(await e.call("message_bot", { bot: "Cy", message: "Hi" })).toEqual(
       refused("Cy is still being set up."),
     );
     const full = await e.call("schedule_check_in", { text: "One more", every_minutes: 60 });
-    // make_bot works only in its maker's main conversation, and this is another task.
-    const elsewhere = await e.call("make_bot", { name: make.name, job: make.job });
+    const jobless = await e.call("make_bot", { name: make.name, job: make.job });
     expect(full).toEqual(refused(e.commit("checkin.schedule", schedule("One more")).receipt.error));
-    expect(elsewhere).toEqual(refused(e.commit("bot.make", make).receipt.error));
+    expect(jobless).toEqual(refused(e.commit("bot.make", make).receipt.error));
     expect(full.text).not.toBe("");
-    expect(elsewhere.text).not.toBe("");
+    expect(jobless.text).not.toBe("");
     expect(e.cards()).toEqual([]);
   });
 

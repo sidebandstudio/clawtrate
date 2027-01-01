@@ -103,7 +103,16 @@ import {
   WORK_HELD,
 } from "../src/work.ts";
 import { addPerson, BEFORE_ARRIVAL_JOINS, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 /** A folder whose disk this file says is another, as `statSync` answers for it. */
 let otherDisk: string | undefined;
@@ -166,13 +175,6 @@ const systemClock = {
 };
 
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;

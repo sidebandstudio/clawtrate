@@ -14,7 +14,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { requestFilesText } from "../src/turns/request-files.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame } from "./socket.ts";
 
 const OLD = "tag,boxes\nHERON-14,3\n";
 const NEW = "tag,boxes\nPLOVER-88,5\n";
@@ -26,13 +26,6 @@ const SOME_CAME = requestFilesText({
   files: [{ id: "f", name: "slip.csv", type: "text/csv", size: 1 }],
 });
 const MISSING = "slip.csv didn't come with your message. Please send it.";
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 /** An agent whose every turn plays what `plays` makes of what it was given; each turn it got. */
 function agent(plays: (turn: TurnInput, cwd: string) => ScriptStep[]) {

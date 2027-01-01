@@ -43,7 +43,7 @@ import {
   taskHandoff,
 } from "../src/turns/handoff.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** While `held`, each step on a bot's skills waits until the test lets it go or the engine closes. */
 const skillSteps = vi.hoisted(() => ({
@@ -166,13 +166,6 @@ function agent(
     },
   };
   return { adapter, prompts, opened };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

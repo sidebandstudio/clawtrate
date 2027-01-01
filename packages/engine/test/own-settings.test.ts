@@ -31,7 +31,7 @@ import type { Command, CommitResult } from "../src/types.ts";
 import { SETTING_UNDO_UNFINISHED } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const OPERATOR = "operator-secret-4094-4c1d-9f70-3e5a";
@@ -45,13 +45,6 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
         : real.credentialScopes(credential, ownerSecret),
   };
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {

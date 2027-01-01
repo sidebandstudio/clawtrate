@@ -4817,6 +4817,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...{ id: each.id, name: each.name, connected: each.connected },
         ...{ createdAt: each.createdAt, lastSeenAt: each.lastSeenAt },
         settingsOnly: devices.person(each.id) !== null,
+        ...(isOwners([], each.id) && { mine: true as const }),
         ...(devices.showsWidgets(each.id) && {
           widgets: isOwners([], each.id) ? ("shown" as const) : ("unmarked" as const),
         }),

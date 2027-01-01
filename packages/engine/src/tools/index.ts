@@ -1,4 +1,3 @@
-import { MAIN_CHAT_MARKDOWN } from "../wire/frames.ts";
 import { APPS_OFF } from "../apps/on.ts";
 import { COMPUTER_RULES } from "./computer.ts";
 import { PAGE_WITHOUT_BROWSER } from "./page-preview.ts";
@@ -159,10 +158,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   (elsewhere
     ? ""
     : "make_bot makes a new bot, only when the person asks " +
-      "you for one in your main conversation and has given or agreed its job. Asked for a new bot " +
-      "anywhere else, do not call it: tell the person in a sentence or two that you can make one " +
-      "only from your main chat. " +
-      `End that reply with this exact Markdown link: ${MAIN_CHAT_MARKDOWN}\n` +
+      "you for one and has given or agreed its job, in whichever chat they ask. " +
       "When the person asks for a bot team, several of their bots working together, or for a change " +
       "to one, call list_bot_teams, then propose_bot_team: it shows them a card to review and save, " +
       "and changes nothing itself. ") +
