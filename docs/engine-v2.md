@@ -148,7 +148,7 @@ Read channel is a switch on a link to a public Slack channel. It starts Off, and
 - Before the switch goes on, say “Messages pass through Clawtrate’s server on their way to your computer. It doesn’t save or log them.” Name the permission Slack will ask for, and that it covers every public channel the app was added to.
 - Removing the app from the channel, unlinking, or a channel that turns private ends reading. Ask for nothing more to go on.
 
-On Discord a bot reads no channel. In either service the linked person can choose “Ask my bot” on one message, and the service sends that message with the request. It counts as someone else’s words, as above.
+On Discord a bot reads no channel. In either service the linked person can choose “Ask my bot” on one message, and the service sends that message with the request. It counts as someone else’s words, as above. In Slack a small window asks what the bot should do with it, and may stay empty. Slack holds the message with that window until they press Ask, so the service keeps none of it. When the message is too long for that or the window doesn't open, the bot gets the message alone.
 
 #### Work from the person's own direct message
 

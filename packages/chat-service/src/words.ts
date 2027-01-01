@@ -47,6 +47,12 @@ export const LINES = {
   openClawtrate: () => "Open Clawtrate",
   /** To "Ask" by someone with no bot in that workspace. */
   askNotLinked: () => "No bot of yours is linked in Slack.",
+  /** Over the one field in which someone says what their bot should do with a message. */
+  askTitle: () => "Ask my bot",
+  askWhat: (bot: string) => `What should ${bot} do with this message?`,
+  askHint: (bot: string) => `Leave it empty and ${bot} just answers the message.`,
+  ask: () => "Ask",
+  cancel: () => "Cancel",
   askElsewhere: () => "No bot of yours is linked in this channel. Ask in one you linked.",
   chosen: () => "Go back to Clawtrate to finish linking this channel.",
   /** The same where a bot of theirs is already: what they wrote there went to none. */

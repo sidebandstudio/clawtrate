@@ -379,6 +379,66 @@ describe("a message from Slack", () => {
     expect(texts("chat.postMessage")).toEqual(["Stop didn't get through. Press it again."]);
   });
 
+  it("#9168: 'Ask my bot' asks what the bot should do with the message, and runs once they said it", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    world.slack.windows.open = true;
+    const response = "https://hooks.slack.com/actions/T0/1/abc";
+    const choose = (trigger: string, text: string) =>
+      world.post(
+        world.slackAction({
+          type: "message_action",
+          callback_id: "ask",
+          trigger_id: trigger,
+          response_url: response,
+          channel: { id: "C0NEVERADDED" },
+          message: { user: "U0OTHER", text, ts: "1700000009.000200" },
+        }),
+      );
+    await choose("trigger-1", "ship it on Friday");
+    await world.host.settled();
+    expect(engine.deliveries).toEqual([]);
+    const [opened] = world.slack.of("views.open").map(({ body }) => body);
+    expect(opened).toMatchObject({
+      trigger_id: "trigger-1",
+      view: {
+        callback_id: "ask",
+        blocks: [{ optional: true, label: { text: "What should Otto do with this message?" } }],
+      },
+    });
+    // Nothing of the message is kept here while they write.
+    expect(world.host.everything()).not.toContain("ship it on Friday");
+    expect(texts("respond")).toEqual([]);
+
+    world.pass(3 * MINUTE);
+    const { view } = opened as { view: object };
+    const values = { ask: { ask: { type: "plain_text_input", value: " Write a polite no. " } } };
+    const submit = (user: string) =>
+      world.post(
+        world.slackAction({
+          ...{ type: "view_submission", user: { id: user } },
+          view: { ...view, id: "V1", state: { values } },
+        }),
+      );
+    // An empty answer closes the window.
+    expect(await (await submit(ANA)).text()).toBe("");
+    expect(await engine.seen("event")).toMatchObject({
+      ...{ kind: "ask", own: false, text: "ship it on Friday", question: "Write a polite no." },
+      ...{ threadId: "1700000009.000200", audience: "private", reply: { token: response } },
+    });
+    await submit(ANA);
+    await world.host.settled();
+    expect(new Set(engine.deliveries.map(({ eventId }) => eventId)).size).toBe(1);
+    expect(texts("respond")).toEqual([LINES.working("Otto")]);
+
+    // One too long for Slack to hold meanwhile is asked as it is.
+    await choose("trigger-2", "long ".repeat(700));
+    expect(
+      await engine.seen("event", ({ eventId }) => eventId !== engine.deliveries[0]!.eventId),
+    ).toMatchObject({ kind: "ask", question: "" });
+    expect(world.slack.of("views.open")).toHaveLength(1);
+  });
+
   it("#4187: 'Ask' on a message goes to the engine with whose words they are, and is answered privately", async () => {
     const engine = await world.engine();
     const linkId = await world.link(engine);
