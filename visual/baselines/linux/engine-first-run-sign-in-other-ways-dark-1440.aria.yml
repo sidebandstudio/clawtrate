@@ -36,7 +36,7 @@
           - status: Waiting for Codex
           - status: No page opened?
           - button "Open the page again"
-          - button
+          - button "Copy link"
           - paragraph: The link works only in a browser on this computer.
           - button "Start again"
           - button "Sign in with a code"
