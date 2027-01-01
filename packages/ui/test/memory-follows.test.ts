@@ -54,12 +54,18 @@ async function open(aboutYou = false) {
   const real = bridgeFor(me);
   let hold: Promise<void> | null = null;
   const sent: string[] = [];
+  let losing = false;
+  const said: string[] = [];
   const bridge = {
     ...real,
     invoke: async (command: BridgeCommand) => {
       sent.push(command.type);
       if (command.type === "readMemoryItemSource") await hold;
-      return real.invoke(command);
+      if (command.type !== "editMemoryItemSource" || !losing) return real.invoke(command);
+      losing = false;
+      await real.invoke(command);
+      me.sockets.at(-1)!.socket.terminate();
+      throw new Error("The connection dropped.");
     },
   } as ClawtrateBridge;
   function Page({ visible }: { visible: boolean }) {
@@ -70,7 +76,7 @@ async function open(aboutYou = false) {
         })
       : createElement(EngineMemory, {
           ...{ botId, connection, visible, name: "Ada", missingFolder: undefined },
-          ...{ announce: nothing, onBack: nothing },
+          ...{ announce: (line: string) => void said.push(line), onBack: nothing },
         });
   }
   const draw = (visible: boolean) =>
@@ -84,11 +90,42 @@ async function open(aboutYou = false) {
   const shows = (words: string) => waitUntil(() => text().includes(words), words);
   await shows("Likes tea.");
   return {
-    ...{ add, settle, shows, text },
+    ...{ add, settle, shows, text, said },
+    /** The engine saves the next edit, and the connection drops before its answer. */
+    loseSave: () => (losing = true),
+    online: () => me.client.state.connection.status === "connected",
+    reconnect: () =>
+      act(async () => {
+        me.clock.advance(60_000);
+      }),
+    /** Changes the bot's own memory on the phone. */
+    edit: async (text: string) => {
+      const { items } = await phone.apply({ type: "listMemoryItems", botId });
+      const { id, revision, entryId } = items.find((item) => item.scope === "bot")!;
+      await act(() =>
+        phone.apply({
+          ...{ type: "editMemoryItemSource", botId, id, revision: revision!, text },
+          ...(entryId !== undefined && { entryId }),
+          stamp: gatewayStamp(phone.client.state.connection),
+        }),
+      );
+    },
     lists: () => sent.filter((type) => /^list(Memory|Profile)Items$/.test(type)).length,
     show: (visible: boolean) => act(async () => tree.update(draw(visible))),
     holdSource: (until: Promise<void>) => (hold = until),
     field: () => tree.root.findAll((node) => node.type === "textarea")[0],
+    submit: () =>
+      act(async () => {
+        const [form] = tree.root.findAll((node) => node.type === "form");
+        (form!.props.onSubmit as (event: unknown) => void)({ preventDefault: nothing });
+      }),
+    pressLast: (name: string) =>
+      act(async () => {
+        const button = tree.root
+          .findAll((node) => node.type === "button" && textOf(node) === name)
+          .at(-1)!;
+        (button.props.onClick as (event: unknown) => void)({ currentTarget: null });
+      }),
     press: (name: string) =>
       act(async () => {
         const button = tree.root.findAll(
@@ -113,6 +150,38 @@ it("#8482: the open Memory page shows what a phone added, in the profile too, wi
   await page.add("Likes jazz.", "personal");
   await page.shows("Likes jazz.");
   expect(page.field()!.props.value).toBe("Mint.");
+});
+
+it("#9483: a memory saved as the connection dropped shows as saved, never as changed meanwhile", async () => {
+  const page = await open();
+  const type = async (value: string) => {
+    await waitUntil(() => page.field() !== undefined, "the editor");
+    await act(async () =>
+      (page.field()!.props.onChange as (event: unknown) => void)({ target: { value } }),
+    );
+  };
+  await page.pressLast("Edit");
+  await type("Water at **dusk**.");
+  page.loseSave();
+  await page.submit();
+  await page.shows("The connection dropped.");
+  await waitUntil(() => !page.online(), "the drop");
+  expect(page.field()!.props.value).toBe("Water at **dusk**.");
+  await page.reconnect();
+  await page.shows("Water at dusk.");
+  await waitUntil(() => page.field() === undefined, "the editor to close");
+  expect(page.text()).not.toContain("changed while you were editing");
+  expect(page.text()).not.toContain("The connection dropped.");
+  expect(page.said).toEqual(["Memory saved"]);
+
+  // Another device's words aren't the draft: it stays, and says so.
+  await page.pressLast("Edit");
+  await type("Water at noon.");
+  await page.edit("Water at night.");
+  await page.settle();
+  await page.shows("Ada's memory changed while you were editing. Your text is kept here.");
+  await page.settle();
+  expect(page.field()!.props.value).toBe("Water at noon.");
 });
 
 it("#8482: Settings' About you shows what a phone added to the profile", async () => {

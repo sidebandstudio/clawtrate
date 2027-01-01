@@ -15,6 +15,7 @@ import {
 import {
   Fragment,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +33,7 @@ import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { PlusIcon } from "../icons.tsx";
 import { mouseWasLast } from "../kept-focus.ts";
+import { useKeyedRead } from "../routines/read.ts";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
@@ -417,6 +419,23 @@ export function useMemoryItems({
       ? featureUpdate("formatting", machineName(connection))
       : null;
   const edits = memoryEdits((command) => bridge.invoke(command), botId, connection);
+
+  // A Save whose answer was lost: what is saved now is what was typed, so nothing is left to save.
+  // Only its source tells: the list shows a note without its Markdown.
+  const again =
+    online && !busy && moved && draft.text !== draft.source && draft.item.entryId !== undefined
+      ? items.find(({ entryId }) => entryId === draft.item.entryId)
+      : undefined;
+  const [now] = useKeyedRead(again ? JSON.stringify([again.id, again.revision]) : null, () =>
+    edits.edit(again!),
+  );
+  const settled = now.status === "ready" && now.value.source.trim() === draft?.text.trim();
+  useLayoutEffect(() => {
+    if (!settled || !draft) return;
+    slotOf(draft)(() => null);
+    setActionError(null);
+    announce("Memory saved");
+  });
 
   /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
   async function edit(item: MemoryEntry) {
