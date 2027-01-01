@@ -3,6 +3,7 @@
 // so what reaches them came through the proxy. A throwaway authority signs the certificates, and the
 // proxy has its own.
 
+import type { UpdateRoom } from "@clawtrate/core";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import dns from "node:dns";
@@ -19,6 +20,7 @@ import {
   type UpdateEngineOptions,
   type UpdateState,
 } from "../../src/main/update/engine.ts";
+import type { UpdateInstaller } from "../../src/main/update/install.ts";
 import { DesktopUpdateService } from "../../src/main/update/service.ts";
 import { readWhatsNew } from "../../src/main/update/whats-new-read.ts";
 import { feedFor, payload, tempDir } from "./harness.ts";
@@ -762,5 +764,58 @@ describe("updates through the system's proxy", () => {
     } finally {
       service.shutdown();
     }
+  });
+
+  it("#8656: on a Mac that is nearly full, an update that came through the proxy waits for room, then goes in", async () => {
+    const proxy = await proxyThat("tunnel");
+    const feed = feedFor("https://feed.test", "0.3.0", sized, { track: "stable", record: 135 });
+    const { url } = (feed["files"] as Record<string, { url: string }>)["mac-arm64"]!;
+    routes.set("feed.test/feed.json", Buffer.from(JSON.stringify(feed)));
+    routes.set(url.slice("https://".length), file.body);
+    const launch = vi.fn<UpdateInstaller["launch"]>(async (_file, _signal, hand) => {
+      await hand();
+      return null;
+    });
+    const installer = { unavailable: null, inspect: async () => null, launch };
+    vi.stubGlobal("__CLAWTRATE_UPDATE_FEED__", FEED);
+    vi.stubGlobal("__CLAWTRATE_SIGNED_MAC__", true);
+    vi.doMock("../../src/main/mac-install.ts", () => ({ macInstaller: () => installer }));
+    vi.resetModules();
+    cleanups.push(() => {
+      vi.doUnmock("../../src/main/mac-install.ts");
+      vi.unstubAllGlobals();
+    });
+    // As the app itself starts it.
+    const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+    const short = { needed: 3_000, free: 1_000 };
+    const room = vi.fn<(record: number) => Promise<UpdateRoom | null>>(async () => short);
+    const service = await startDesktopUpdates({
+      version: "0.1.0",
+      packaged: true,
+      platform: "darwin",
+      arch: "arm64",
+      downloadDir: join(dir.path, "nearly-full"),
+      store: { get: async () => null, set: async () => {} },
+      changed() {},
+      findProxy: by(proxy.way),
+      room,
+    });
+    cleanups.push(() => service.shutdown());
+    await service.check("stable", service.get().revision);
+    const { offerId } = service.get().state as { offerId: string };
+    await service.download(offerId);
+    expect(service.get()).toMatchObject({
+      state: { kind: "verified", version: "0.3.0" },
+      install: { kind: "restart-available", offerId },
+    });
+    await service.restart(offerId);
+    expect(room).toHaveBeenCalledWith(135);
+    expect(service.get().install).toMatchObject({ needsRoom: short });
+    expect(launch).not.toHaveBeenCalled();
+    room.mockResolvedValue(null);
+    await service.restart(offerId);
+    expect(launch).toHaveBeenCalledOnce();
+    // One download for both, and everything of it through the proxy.
+    expect(asked.filter((each) => each === url.slice("https://".length))).toHaveLength(1);
   });
 });
