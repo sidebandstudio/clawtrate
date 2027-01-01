@@ -9,7 +9,7 @@ import {
   MAX_CHART_ROWS,
   MAX_CHART_SERIES,
 } from "@clawtrate/core";
-import { amountOf } from "./table-order.ts";
+import { amountOf, numberReader } from "./table-order.ts";
 
 /** What a column holds: numbers, dates (written as the ISO form), text, or nothing at all. */
 export type ColumnKind = "number" | "date" | "text" | "empty";
@@ -101,12 +101,13 @@ export function dateOf(cell: string): number | null {
  */
 export function columnKinds(rows: readonly (readonly string[])[], columns: number): ColumnKind[] {
   return Array.from({ length: columns }, (_, column) => {
+    const read = numberReader(rows, column);
     let numbers = 0;
     const units = new Set<string>();
     let dates = 0;
     let other = 0;
     for (const row of rows) {
-      const cell = row[column] ?? "";
+      const cell = read(row[column] ?? "");
       if (isGap(cell)) continue;
       if (dateOf(cell) !== null) dates += 1;
       else if (numberOf(cell) !== null) {
@@ -214,28 +215,32 @@ export type ChartData = {
  * rows that keep all of them within `MAX_CHART_POINTS` and `MAX_CHART_ROWS`. Bars keep the rows
  * in the order the table shows them, its sort included; a line takes its points in x order, and
  * leaves out a row whose x is a gap. A value that isn't a finite number is a gap, never zero.
+ * `all` is every row, filtered or not: how a column writes its decimals is read from them.
  */
 export function chartData(
   head: readonly string[],
   rows: readonly (readonly string[])[],
   kinds: readonly ColumnKind[],
   choice: ChartChoice,
+  all: readonly (readonly string[])[] = rows,
 ): ChartData {
   const series = choice.values
     .filter((column) => kinds[column] === "number" && column !== choice.x)
     .slice(0, MAX_CHART_SERIES);
   const most = Math.min(MAX_CHART_ROWS, Math.floor(MAX_CHART_POINTS / Math.max(1, series.length)));
   const xIsDate = kinds[choice.x] === "date";
+  const readX = numberReader(all, choice.x);
+  const readers = series.map((column) => numberReader(all, column));
   let drawn = rows.map((row, index) => {
     const whole = choice.x === ROW_NUMBER ? String(index + 1) : (row[choice.x] ?? "");
-    const x = choice.kind === "line" ? (xIsDate ? dateOf(whole) : numberOf(whole)) : null;
+    const x = choice.kind === "line" ? (xIsDate ? dateOf(whole) : numberOf(readX(whole))) : null;
     const cells = series.map((column) => (row[column] ?? "").trim());
     return {
       label: shortLabel(whole),
       whole,
       x,
       cells,
-      values: cells.map((cell) => (isGap(cell) ? null : numberOf(cell))),
+      values: cells.map((cell, index) => numberOf(readers[index]!(cell))),
     };
   });
   if (choice.kind === "line")

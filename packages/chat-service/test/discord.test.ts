@@ -8,6 +8,7 @@ import {
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toDiscordText } from "../src/discord.ts";
+import { SAY_MS } from "../src/engine-room.ts";
 import { MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
@@ -944,6 +945,37 @@ describe("Discord", () => {
     expect([...other.deliveries, ...(await world.engine({}, own)).deliveries]).toEqual([]);
   });
 
+  it.each([
+    "as it is said again",
+    "though its engine came back before",
+    "though the first answer to that was lost",
+  ])(
+    "#6381: a command that waits where another engine took the place over has its end there %s",
+    async (when) => {
+      const engine = await world.engine({}, own);
+      await link(engine);
+      engine.socket.close();
+      await engine.closed;
+      await world.post(ask("anyone?"));
+      await later(SAY_MS);
+      const fails = when.endsWith("answer to that was lost") ? "unanswered" : "lost";
+      world.host[fails].add("ended");
+      const other = await world.engine();
+      await link(other, "link-2");
+      await world.host.settled();
+      world.host[fails].clear();
+      const back = when.includes("came back") ? await world.engine({}, own) : undefined;
+      expect(answers().map(({ body }) => body.content)).toEqual([LINES.held("Otto")]);
+      await later(MINUTE);
+      const said = [LINES.held("Otto"), LINES.pressEnded()];
+      expect(answers().map(({ body }) => body.content)).toEqual(said);
+      await later(5 * MINUTE);
+      expect(answers()).toHaveLength(2);
+      expect([...other.deliveries, ...(back?.deliveries ?? [])]).toEqual([]);
+      expect(await other.call({ kind: "start", service: "discord" })).toMatchObject({ ok: true });
+    },
+  );
+
   it("#4187: a question too long for a bot is told so, and doesn't reach it", async () => {
     const engine = await world.engine({}, own);
     await link(engine);
@@ -959,6 +991,45 @@ describe("Discord", () => {
     world.pass(2_000);
     expect((await takenAway(world.now())).status).toBe(204);
     expect(await engine.seen("event")).toMatchObject({ kind: "removed", why: "app-removed" });
+  });
+
+  it("#6381: the app taken away there ends its links, also when the first word of that is lost", async () => {
+    const linkId = "link-1";
+    await link(await world.engine({}, own));
+    world.pass(2_000);
+    world.host.lost.add("ended");
+    await takenAway(world.now());
+    await world.host.settled();
+    world.host.lost.clear();
+    await later(MINUTE);
+    const { ready } = await world.engine({}, own);
+    expect(ready).toMatchObject({ links: [], ended: [{ linkId, why: "app-removed" }] });
+    expect(world.host.inRooms()).not.toContain('"gone:');
+  });
+
+  it("#6381: Discord's late word that the app was taken away ends what was linked before that, and nothing since", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    engine.socket.close();
+    await engine.closed;
+    await world.post(ask("Is the light on?"));
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+    world.pass(2_000);
+    const earlier = world.now();
+    world.pass(2_000);
+    const other = await world.engine();
+    await shared(other, "link-2");
+    await takenAway(earlier);
+    await world.host.settled();
+    const again = await world.engine({}, own);
+    expect(again.ready).toMatchObject({
+      links: [],
+      ended: [{ linkId: "link-1", why: "app-removed" }],
+    });
+    expect(again.deliveries).toEqual([]);
+    await world.post(ask("And here?"));
+    expect(await other.seen("event", (one) => "text" in one)).toMatchObject({ linkId: "link-2" });
   });
 
   it.each([

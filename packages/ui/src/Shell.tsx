@@ -249,7 +249,14 @@ import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
-import { CoveredBot, openedOver, OpenNewBot, type Behind } from "./settings-close.ts";
+import {
+  CoveredBot,
+  openedOver,
+  OpenNewBot,
+  OpenUnfinished,
+  type Behind,
+  type OpenCopy,
+} from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { ComputerNotice } from "./joining/ComputerQuestion.tsx";
@@ -263,7 +270,7 @@ import { DeletedChat, nothingUnsent, useUnsent } from "./DeletedChat.tsx";
 import { goneLine, useGoneChat } from "./gone-chat.ts";
 import { useLeftWords } from "./left-words.ts";
 import { followHeldFiles } from "./kept-files.ts";
-import { endGone } from "./bots/forget-typed.ts";
+import { endGone, finishBotDelete, onComputerForgotten } from "./bots/forget-typed.ts";
 import { isSecretDraft, wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
@@ -296,7 +303,13 @@ const NOT_IN_CHAT = "This step isn't in the chat: it is not loaded here, or not 
 export type OpenBot = (botId: string, task?: { key: string; words?: string | undefined }) => void;
 
 /** A bot as it was when Delete bot… was chosen; `open`: its conversation, if it was on screen. */
-type DeletedBot = { id: string; name: string; isDefault: boolean; open: string | null };
+type DeletedBot = {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  open: string | null;
+  on: string | null;
+};
 
 export function Shell({
   state: read,
@@ -547,6 +560,7 @@ export function Shell({
   const drawerAfter = drawerBeside(railWidth);
   // Routines and Apps take the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
+  const openCopy = useRef<OpenCopy | null>(null);
   const settingsShown = settings !== null;
   // Nor is there Work of a bot that went with the open chat: it never changes to another bot's.
   const workless = paged || deletedChat?.botToo === true;
@@ -970,20 +984,60 @@ export function Shell({
   }, [botsRead, state.bots, allBots, covered]);
   // What nothing ended goes once its time is over, wherever it was typed.
   useEffect(() => void wordKeys(), []);
+  // Keep the bot's drafts from the first list without it through Undo, including the time
+  // between pressing Undo and the engine answering. Another computer can have the same bot id.
+  const [deleting, setDeleting] = useState<DeletedBot | null>(null);
+  // A later delete can replace the notice while an earlier Undo still has no answer.
+  type BotUndo = {
+    bot: DeletedBot;
+    press: (() => void) | "waiting" | "refused";
+  };
+  const [undos, setUndos] = useState<BotUndo[]>([]);
+  useEffect(
+    () =>
+      onComputerForgotten((on) => {
+        setUndos((current) => current.filter(({ bot }) => bot.on !== on));
+      }),
+    [],
+  );
+  // The open chat's bot, once the person allowed it there to delete itself.
+  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp; until: number } | null>(null);
+  const mayReturn = useCallback(
+    (id: string) =>
+      (deleting?.on === gatewayId && deleting.id === id) ||
+      (leaving.current?.gone.on === gatewayId && leaving.current.gone.id === id) ||
+      undos.some(({ bot }) => bot.on === gatewayId && bot.id === id),
+    [deleting, undos, gatewayId],
+  );
   // What was typed for a bot deleted since goes at the first read of its engine's bots.
   const allRead = read.discovery.botsRead?.gatewayId;
   useEffect(() => {
     if (allRead && allRead === gatewayId) {
-      endGone(allRead, read.bots, allBots);
+      endGone(allRead, read.bots, allBots, mayReturn);
       endRequests(allRead, read.bots);
     }
-  }, [allRead, gatewayId, read.bots, allBots]);
+  }, [allRead, gatewayId, read.bots, allBots, mayReturn]);
   useEffect(() => {
     if (connectedNow && allRead && allRead === gatewayId) void sendKeptEntries(bridge);
   }, [connectedNow, allRead, gatewayId, read.apps, bridge]);
+  const undoPress = themeNotice.notice?.action?.onSelect;
+  useEffect(() => {
+    if (!allBots || !gatewayId || !undos.length) return;
+    const waiting = undos.filter(({ bot, press }) => {
+      // The delete reply can arrive before the list without the bot. The old row
+      // while Undo is offered isn't proof that the bot came back.
+      if (bot.on !== gatewayId || press === undoPress) return true;
+      const listed = read.bots.some((each) => each.id === bot.id);
+      // A lost answer can leave a full list without the bot while its folder is coming back.
+      if (!listed && press === "waiting") return true;
+      finishBotDelete(gatewayId, bot.id, listed);
+      return false;
+    });
+    if (waiting.length !== undos.length) setUndos(waiting);
+  }, [undos, undoPress, gatewayId, allBots, read.bots]);
   const { botTeams: teamsRead, routines: routinesRead } = read;
   useEffect(
-    () => forgetRemovedSheets(read),
+    () => forgetRemovedSheets(read, mayReturn),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Only as what it reads changes.
     [
       read.connection.gatewayId,
@@ -996,6 +1050,7 @@ export function Shell({
       read.accounts.readOn,
       teamsRead,
       routinesRead,
+      mayReturn,
     ],
   );
   const offersOn = offerScope(state.connection);
@@ -1071,21 +1126,25 @@ export function Shell({
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
   const [setupRefused, setSetupRefused] = useState(false);
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
-  useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
-  // Opened from Providers: kept to the engine it was opened on, and closed by itself once the
-  // record shows its agent turn signed in while it is open.
   const engineOn = state.connection.engine
     ? `${state.connection.gatewayId}#${state.connection.target}`
     : null;
+  // Setup stays with the computer it was opened on, also when that is reached at a new address, and
+  // is null until a computer answers. From Providers, it closes by itself once the record shows its
+  // agent turn signed in while it is open.
+  const setupOn = state.connection.engine ? state.connection.gatewayId : null;
+  // A chat can ask for setup before this computer has listed any programs.
+  useLayoutEffect(
+    () => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from, setupOn))),
+    [setupOn],
+  );
   const [signedInBacks, setSignedInBacks] = useState(0);
-  const settled = settledPage(agentsPage, engineOn, engineAgents);
+  const settled = settledPage(agentsPage, setupOn, engineAgents);
   if (settled !== agentsPage) setAgentsPage(settled);
   else if (signedInBack(agentsPage, engineAgents)) {
     setAgentsPage(false);
     setSignedInBacks((count) => count + 1);
   }
-  // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
-  const [deleting, setDeleting] = useState<DeletedBot | null>(null);
   const focusAfterDelete = useRef(false);
   useEffect(() => {
     if (!focusAfterDelete.current) return;
@@ -1147,9 +1206,9 @@ export function Shell({
   const deletingOpen = deleting !== null;
   const latestSelection = useRef(selection);
   latestSelection.current = selection;
-  const askDelete = ({ id, name, isDefault }: Omit<DeletedBot, "open">) =>
+  const askDelete = ({ id, name, isDefault }: Omit<DeletedBot, "open" | "on">) =>
     setDeleting({
-      ...{ id, name, isDefault },
+      ...{ id, name, isDefault, on: gatewayId },
       open: selection.bot?.id === id ? (selection.task?.key ?? null) : null,
     });
   /** A chat of one's own with the bot, from another person's: open, with the cursor in its composer. */
@@ -1166,7 +1225,12 @@ export function Shell({
     const still = () => !bridge.getState().bots.some((bot) => bot.id === gone.id);
     const action = { label: UNDO, undo: true, onSelect: () => void restore() };
     const on = stamp.gatewayId === null ? {} : { on: stamp.gatewayId };
+    const held = { bot: gone, press: action.onSelect };
+    setUndos((current) => [...current, held]);
     const restore = async () => {
+      setUndos((current) =>
+        current.map((each) => (each.bot === gone ? { bot: gone, press: "waiting" } : each)),
+      );
       const stillHere = captureChat();
       const outcome = await restoreDeletedBot(
         bridge.invoke,
@@ -1178,6 +1242,16 @@ export function Shell({
             latestSelection.current.selectTask(gone.id, gone.open);
         },
       );
+      // After a lost reply, keep waiting for this engine to show the bot again, even if
+      // another notice takes the place of the retry.
+      if (outcome.kind === "refused" && (!outcome.again || outcome.answered)) {
+        // For good, the client checked the engine's list before answering, even if nothing
+        // changed. Else the drafts stay as long as the notice offers Undo again.
+        const press = outcome.again ? action.onSelect : "refused";
+        setUndos((current) =>
+          current.map((each) => (each.bot === gone ? { bot: gone, press } : each)),
+        );
+      }
       if (outcome.kind === "refused")
         return themeNotice.tell({
           text: outcome.text,
@@ -1193,7 +1267,6 @@ export function Shell({
   };
   // Duplicate <Bot>: the bot as it was when chosen.
   const [duplicating, setDuplicating] = useState<CopySelection | null>(null);
-  // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
   // Keep the review in place when a dialog opens Settings.
@@ -1504,6 +1577,38 @@ export function Shell({
               ? "list"
               : "covered",
   );
+  // A bot the person allowed to delete itself (`leaving`): gone, it has Undo here,
+  // as a delete of the person's own has. `asked` is the card seen waiting there: only its own yes
+  // counts, once, and never one from before. The yes stands for no other delete: it ends with a run
+  // that goes on and ends, as one whose delete was refused does, and after a minute.
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    const { bots, connection, transcripts } = state;
+    const left = leaving.current;
+    if (left !== null && !bots.some((each) => each.id === left.gone.id)) {
+      leaving.current = null;
+      const { stamp, until } = left;
+      if (connection.gatewayId === stamp.gatewayId && Date.now() < until && deleting === null)
+        offerRestore(left.gone, left.gone.name, stamp);
+      return;
+    }
+    const { bot, task } = selection;
+    if (!bot || !task) return;
+    const card = transcripts[task.key]?.approvals.findLast(
+      ({ id, setting }) => setting === "bot-deleted" && id.includes(`:bot-deleted:${bot.id}:`),
+    );
+    if (card?.status === "pending") asked.current = card.id;
+    else if (card?.decision === "allow-once" && card.id === asked.current) {
+      asked.current = null;
+      const { id, name, isDefault } = bot;
+      leaving.current = {
+        gone: { id, name, isDefault, open: task.key, on: connection.gatewayId },
+        stamp: gatewayStamp(connection),
+        until: Date.now() + 60_000,
+      };
+    } else if (left?.gone.open === task.key && ["done", "failed", "idle"].includes(task.status))
+      leaving.current = null;
+  });
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.
@@ -3399,6 +3504,7 @@ export function Shell({
       >
         <Rail
           id="bots-rail"
+          openCopy={openCopy}
           pictures={railWidth === RAIL_PICTURES && !settingsWide}
           botHomes={botHomes}
           botHomeId={botHomeId}
@@ -3975,7 +4081,7 @@ export function Shell({
                   ? (agent, toggled) => {
                       setBringToggled({ ...toggled, on: engineOn });
                       setBringOpen(null);
-                      setAgentsPage({ open: agent });
+                      setAgentsPage(pageOf(agent, null, setupOn));
                     }
                   : undefined
               }
@@ -4105,7 +4211,9 @@ export function Shell({
           <SettingsSlotsContext.Provider value={settingsSlots}>
             <CoveredBot.Provider value={bot?.id ?? null}>
               <OpenNewBot.Provider value={interactive && makesHere ? openNewBot : null}>
-                <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+                <OpenUnfinished.Provider value={openCopy}>
+                  <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+                </OpenUnfinished.Provider>
               </OpenNewBot.Provider>
             </CoveredBot.Provider>
           </SettingsSlotsContext.Provider>

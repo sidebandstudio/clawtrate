@@ -8,6 +8,7 @@ import type {
   UpdateTrack,
   UpdateInspectionFailure,
   UpdateInstallRefusal,
+  UpdateRoom,
 } from "@clawtrate/core";
 import { updateTryFailed } from "@clawtrate/core";
 import type { FindProxy } from "@clawtrate/engine/desktop-transfer";
@@ -25,6 +26,8 @@ import { readWhatsNew } from "./whats-new-read.ts";
 import { fileKeyFor, parseReleaseDate } from "./feed.ts";
 import { formatVersion, parseVersion, versionTrack } from "./version.ts";
 
+type Verified = Extract<DesktopUpdateState, { kind: "verified" }>;
+type Restartable = Extract<DesktopUpdateSnapshot["install"], { kind: "restart-available" }>;
 type RestartAnswer = "keep" | "stop" | "cancel" | "again" | undefined;
 /** Answered later where the question doesn't hold this process, as on Windows. */
 type RestartQuestion = () => RestartAnswer | Promise<RestartAnswer>;
@@ -71,6 +74,11 @@ export interface UpdateServiceOptions {
   asksPassword?: () => boolean;
   /** Whether the drives have room for this update. With `false`, the person has been told. */
   hasRoom?: (file: VerifiedArtifact) => Promise<boolean>;
+  /**
+   * The room an update that keeps its record in schema `record` needs and doesn't have here; null
+   * when it has it, needs none, or that can't be known.
+   */
+  room?: (record: number) => Promise<UpdateRoom | null>;
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
 
@@ -96,6 +104,13 @@ async function stillIdle(ready: () => Promise<boolean>): Promise<boolean> {
 function idleCapability(installer?: UpdateInstaller): DesktopUpdateSnapshot["install"] {
   const reason = installer ? (installer.unavailable ?? "no-verified-download") : "build-not-signed";
   return { kind: "unavailable-in-this-build", reason };
+}
+
+/** `install` as it is once its update has the room it needs. */
+function withRoom(install: Restartable): Restartable {
+  const rest = { ...install };
+  delete rest.needsRoom;
+  return rest;
 }
 
 function failed(reason: DesktopUpdateFailure): DesktopUpdateState {
@@ -344,7 +359,8 @@ export class DesktopUpdateService {
     if (state.kind !== "offered" && state.kind !== "downloading" && state.kind !== "verified")
       return false;
     if (!idleInstall || !backgroundDownload || !this.installs) return false;
-    if (state.kind === "verified" && install.kind !== "restart-available") return false;
+    if (state.kind === "verified" && (install.kind !== "restart-available" || install.needsRoom))
+      return false;
     if (this.idleTried === state.version || lastAttempt?.target === state.version) return false;
     return this.options.asksPassword?.() !== true;
   }
@@ -893,8 +909,37 @@ export class DesktopUpdateService {
   }
 
   /**
+   * Looks whether the downloaded update has the room its first start needs, and says in the
+   * snapshot what changed. True: it hasn't, so it stays downloaded and this version goes on.
+   * `unasked`: the minute's look, which nobody pressed.
+   */
+  private async waitsForRoom(
+    state: Verified,
+    install: Restartable,
+    unasked = false,
+  ): Promise<boolean> {
+    const { room: look } = this.options;
+    const record = this.engine?.offeredRecord;
+    if (!look || !record) return false;
+    const before = this.snapshot.state;
+    const room = await look(record).catch(() => null);
+    if (this.closed || this.snapshot.state !== before) return false;
+    // A check that began meanwhile would drop what it reads once this says anything new.
+    if (unasked && this.quietRead) return true;
+    const { install: shown } = this.snapshot;
+    const was = shown.kind === "restart-available" ? shown.needsRoom : undefined;
+    if (room?.needed !== was?.needed || room?.free !== was?.free) {
+      this.pendingInstall = { ...withRoom(install), ...(room && { needsRoom: room }) };
+      this.publish(state);
+    }
+    return room !== null;
+  }
+
+  /**
    * Restart to Update with no press and no dialog, while a downloaded update waits that
    * `installsByItself`, and `idle` holds: `idle` is read again before the update goes to macOS and before quitting.
+   * One that waits for room is looked at again first, whether or not it installs by itself, but not
+   * while the hourly check reads the feed: the next minute looks.
    */
   async installIfIdle(
     idle: () => Promise<boolean>,
@@ -903,11 +948,16 @@ export class DesktopUpdateService {
     const at = this.get();
     const { state, install } = at;
     if (this.closed || this.idleLook || this.restarting || this.switching || this.work) return;
-    if (state.kind !== "verified" || !this.installsByItself(at)) return;
+    if (state.kind !== "verified") return;
     if (install.kind !== "restart-available" || install.offerId !== state.offerId) return;
+    if (install.needsRoom ? this.quietRead : !this.installsByItself(at)) return;
     // A look that fails holds the update, as a condition would; the next minute looks again.
     const holds = () => idle().catch(() => false);
     const look = (async () => {
+      if (install.needsRoom) {
+        if (await this.waitsForRoom(state, install, true)) return;
+        if (!this.installsByItself(this.snapshot)) return;
+      }
       if (!(await holds()) || this.snapshot.state !== state) return;
       this.idleTried = state.version;
       await this.restart(state.offerId, working, holds);
@@ -1205,6 +1255,14 @@ export class DesktopUpdateService {
       install.offerId !== id
     )
       return this.reply("invalid");
+    // Before anything is asked or stopped: without room for it, this version just goes on.
+    if (this.options.room && engine.offeredRecord !== null) {
+      this.pausing = true;
+      const waits = await this.waitsForRoom(state, install).finally(() => (this.pausing = false));
+      if (waits) return this.reply("accepted");
+      if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
+    }
+    const capability = withRoom(install);
     const pause = async (startsOnly: boolean, holdsAnswers?: true) => {
       const { pauseRuns } = this.options;
       if (!pauseRuns) return true;
@@ -1256,11 +1314,11 @@ export class DesktopUpdateService {
     };
     const { lastAttempt, lastFailure } = this.snapshot;
     /** Nothing was tried: the update stays ready, and what an earlier try ended in shows again. */
-    const putBack = (noRoom?: string) => {
+    const putBack = (noRoom?: string, back: DesktopUpdateSnapshot["install"] = capability) => {
       if (this.closed) return this.reply("superseded");
       const kept = lastFailure && { lastFailure: { ...lastFailure, noRoom } };
       this.snapshot = { ...this.snapshot, lastAttempt, ...kept };
-      this.pendingInstall = install;
+      this.pendingInstall = back;
       this.publish(state);
       return this.reply("accepted");
     };
@@ -1279,7 +1337,7 @@ export class DesktopUpdateService {
       confirmQuit && !ready && this.options.quitAfterLaunch && !installer.completesOnQuit;
     if (this.options.pauseRuns && choice !== "keep" && !looksAgain) {
       if (!(await pause(!!installer.completesOnQuit)) && installer.completesOnQuit) {
-        this.pendingInstall = install;
+        this.pendingInstall = capability;
         this.publish(state);
         return this.reply("accepted");
       }
@@ -1288,9 +1346,13 @@ export class DesktopUpdateService {
     }
     const room = await this.options.hasRoom?.(file).catch(() => true);
     if (room === false) return putBack(version);
+    // Again: the person's answer can take hours, and the room can be gone since.
+    if (await this.waitsForRoom(state, capability))
+      return putBack(undefined, this.snapshot.install);
+    if (this.closed) return this.reply("superseded");
     if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
-      this.pendingInstall = install;
+      this.pendingInstall = capability;
       this.publish(state);
       return this.reply("accepted");
     }

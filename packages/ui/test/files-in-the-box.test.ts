@@ -194,6 +194,11 @@ async function box(
     tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!.props as unknown as {
       onKeyDown(event: unknown): void;
     };
+  const keyDown = (key: string) => {
+    const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
+    const at = { preventDefault: none, stopPropagation: none, currentTarget };
+    field().onKeyDown({ ...at, key, nativeEvent: {} });
+  };
   const chips = () =>
     tree.root.findAll(({ type, props }) => type === "li" && props.className === "chip").map(textOf);
   /** The buttons that offer to choose a file again, by what a screen reader calls them. */
@@ -247,9 +252,12 @@ async function box(
       await settled();
     },
     async press(key = "Enter") {
-      const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
-      const at = { preventDefault: none, stopPropagation: none, currentTarget };
-      await act(async () => field().onKeyDown({ ...at, key, nativeEvent: {} }));
+      await act(async () => keyDown(key));
+      await settled();
+    },
+    /** Enter as a browser takes it: the box is drawn anew before anything that waits goes on. */
+    async pressDrawn() {
+      await act(() => keyDown("Enter"));
       await settled();
     },
     async takeOff(name: string) {
@@ -260,6 +268,24 @@ async function box(
     close: () => act(() => tree.unmount()),
   };
 }
+
+it("#8099: sending words leaves the file another window added for the next message", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const key = `engine:${engine}|t1`;
+  writeDraft(key, "Send just these words.");
+  const at = await box(engine, host);
+  const list = `clawtrate.draft-engine-files.${key}`;
+  const file = { id: "elsewhere", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+  kept.set(list, JSON.stringify([file]));
+  await at.pressDrawn();
+  expect(host.messages()).toMatchObject([{ text: "Send just these words.", attachmentIds: [] }]);
+  expect(JSON.parse(kept.get(list) ?? "[]")).toMatchObject([{ id: file.id }]);
+  expect(at.chips()).toEqual([expect.stringContaining(file.fileName)]);
+  await at.close();
+  const back = await box(engine, host);
+  expect(back.chips()).toEqual([expect.stringContaining(file.fileName)]);
+  await back.close();
+});
 
 it.each([3, null])(
   "#8066: adding a missing PDF again keeps its page choice (%s) and sends no other open file",
@@ -504,6 +530,52 @@ it("#7110: a file still being read as another computer comes to the front stays 
   const [message] = host.messages();
   const [sent] = host.store.get(message!.attachmentIds);
   expect(Buffer.from(sent!.content, "base64").toString()).toBe("Water the beds");
+  await back.close();
+});
+
+it("#7253: a file taken off while the host waits for a new connection is no longer wanted there", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const { attach } = host;
+  const wanted: (() => boolean)[] = [];
+  const taking = Promise.withResolvers<void>();
+  host.wait = taking.promise;
+  type File = Parameters<typeof attach>[0];
+  host.attach = ((file: File, still: () => boolean) => {
+    wanted.push(still);
+    return attach(file);
+  }) as typeof attach;
+  const at = await box(engine, host);
+  await at.drop("plan.txt");
+  await at.drop("beds.txt");
+  await until(() => wanted.length === 2, "both files on their way");
+  expect(wanted.map((still) => still())).toEqual([true, true]);
+  await at.takeOff("plan.txt");
+  expect(wanted.map((still) => still())).toEqual([false, true]);
+  // Another chat on screen: the file waits with its draft, and is wanted still.
+  await at.close();
+  expect(wanted.map((still) => still())).toEqual([false, true]);
+  taking.resolve();
+  await settled();
+});
+
+it("#7253: a file the host didn't take before another computer came to the front waits with its chat, with nothing wrong", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const { attach } = host;
+  const refused = Promise.withResolvers<never>();
+  host.attach = () => refused.promise;
+  const at = await box(engine, host);
+  await at.drop("plan.txt");
+  host.front = "studio";
+  await at.close();
+  await act(async () => refused.reject(new Error("The connection changed.")));
+  await settled();
+  host.front = "mac";
+  host.attach = attach;
+  const back = await box(engine, host);
+  await until(() => host.holds().length > 0, "the file held");
+  await settled();
+  expect(host.keptOn).toEqual([["plan.txt", "mac"]]);
+  expect(back.chips()).toEqual(["plan.txtSaving…"]);
   await back.close();
 });
 

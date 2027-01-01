@@ -14,7 +14,7 @@ import {
   type EngineUpdateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { ChatOrigin, useChatOrigin } from "../src/chat-origin.ts";
@@ -23,9 +23,12 @@ import { onLinkWords, takeLinkWords } from "../src/link-words.ts";
 import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
 import { Rail, type FoundAway } from "../src/Rail.tsx";
 import * as rowDrag from "../src/row-drag.ts";
-import { useSelection } from "../src/selection.ts";
+import { OpenUnfinished, type OpenCopy } from "../src/settings-close.ts";
+import { MoveSheet } from "../src/setup/MoveBots.tsx";
+import { writePreference } from "../src/preferences.ts";
+import { listKey, useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
-import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
+import { act, create, setUpRailWorld, storage, textOf, type Renderer } from "./rail-harness.ts";
 
 // No page here: what goes over the window is drawn in place, in a "portal" of its own.
 vi.mock("react-dom", async (actual) => ({
@@ -240,7 +243,9 @@ function RailOnState() {
   const state = useClawtrateState();
   const selection = useSelection(state, true);
   const capture = useChatOrigin(selection.bot?.id, selection.task?.key, "chat");
+  const openCopy = useRef<OpenCopy | null>(null);
   const rail = createElement(Rail, {
+    openCopy,
     botHomes: state.botHomes,
     botHomeId: state.botHomeId,
     foundAway,
@@ -262,7 +267,16 @@ function RailOnState() {
     interactive: railInteractive,
     sidebar: state.sidebar,
   });
-  return createElement(ChatOrigin.Provider, { value: capture }, rail);
+  return createElement(
+    ChatOrigin.Provider,
+    { value: capture },
+    createElement(
+      OpenUnfinished.Provider,
+      { value: openCopy },
+      rail,
+      state.engineWork?.move && createElement(MoveSheet, { here: "This PC", onClose() {} }),
+    ),
+  );
 }
 
 /** What the person does in the window reaches these listeners, as it does the page's. */
@@ -418,6 +432,7 @@ describe("A result of Search on another computer", () => {
 describe("A chat link taken while another computer connects", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    storage.clear();
     page.clear();
     waitingShown.mockClear();
     openedChat.mockClear();
@@ -436,6 +451,7 @@ describe("A chat link taken while another computer connects", () => {
     };
   });
   afterEach(() => {
+    moved = (state) => state;
     vi.useRealTimers();
     vi.restoreAllMocks();
     delete (window as { dispatchEvent?: unknown }).dispatchEvent;
@@ -640,6 +656,154 @@ describe("A chat link taken while another computer connects", () => {
     expect(pc.commands).toMatchObject([{ type: "newTask" }]);
     expect(await press("altKey", null, "ArrowDown")).toBe(true);
     await act(async () => pc.tree.unmount());
+  });
+
+  describe("the unfinished copy after a move", () => {
+    const copy = { ...bot("copy", "Otto"), createdAt: 100, arriving: true as const };
+    const withCopy = (state: ClawtrateState, createdAt = copy.createdAt) => {
+      for (const home of state.botHomes ?? []) {
+        home.bots = [...home.bots, { ...copy, createdAt }];
+        home.tasksByBot = { ...home.tasksByBot, copy: [task("copy-main", "copy", "Main", true)] };
+        if (home.current) {
+          state.bots = home.bots;
+          state.tasksByBot = home.tasksByBot;
+        }
+      }
+      return state;
+    };
+    const stopped = (studio: Machine, old = false) => {
+      const state = withCopy(windowOn("here", studio, "connected"));
+      state.engineWork = {
+        joined: true,
+        move: {
+          id: "move",
+          state: "stopped",
+          moved: 0,
+          bots: [{ id: "otto", name: "Otto" }],
+          reason: "An unfinished copy of Otto is on Studio. Remove it there, then move Otto again.",
+          ...(!old && {
+            unfinished: { engineId: STUDIO, botId: copy.id, createdAt: copy.createdAt },
+          }),
+        },
+      };
+      return state;
+    };
+    it("#7270: Open unfinished bot chooses the copy by engine and bot id among identical names", async () => {
+      const app = await launch(stopped("connected", true));
+      const buttons = () => app.tree.root.findAllByProps({ "data-testid": "open-unfinished" });
+      expect(buttons()).toHaveLength(0);
+      await app.step(stopped("removed"));
+      expect(buttons()).toHaveLength(0);
+      await app.step(stopped("connected"));
+      const press = buttons()[0]!.props.onClick as () => void;
+      await app.step(windowOn("here", "connected"));
+      await act(async () => press());
+      expect(moves(app.commands)).toBe(0);
+      moved = withCopy;
+      await app.step(stopped("connected"));
+      await act(async () => (buttons()[0]!.props.onClick as () => void)());
+      await app.settle();
+      expect(app.state().botHomeId).toBe("studio");
+      expect(
+        app.tree.root.findAllByProps({
+          "data-testid": "bot",
+          "data-row": listKey(copy.id, "studio"),
+          "aria-current": "true",
+        }),
+      ).toHaveLength(1);
+      expect(moves(app.commands)).toBe(1);
+      expect(onlyMoves(app.commands)).toEqual([]);
+    });
+
+    it("#7270: a replacement or finished copy loses the button and the instruction to remove it", async () => {
+      const app = await launch(stopped("connected"));
+      const buttons = () => app.tree.root.findAllByProps({ "data-testid": "open-unfinished" });
+      const reason = () =>
+        textOf(app.tree.root.findAllByProps({ className: "form-error move-reason" })[0]!);
+      const press = buttons()[0]!.props.onClick as () => void;
+      expect(reason()).toContain("Remove it");
+      const replaced = stopped("connected");
+      const destination = (state: ClawtrateState) =>
+        state
+          .botHomes!.find((home) => home.id === "studio")!
+          .bots.find((bot) => bot.id === copy.id)!;
+      destination(replaced).createdAt = 200;
+      await app.step(replaced);
+      expect(buttons()).toHaveLength(0);
+      expect(reason()).not.toContain("Remove it");
+      await act(async () => press());
+      expect(moves(app.commands)).toBe(0);
+
+      const finished = stopped("connected");
+      delete destination(finished).arriving;
+      await app.step(finished);
+      expect(buttons()).toHaveLength(0);
+      expect(reason()).not.toContain("Remove it");
+    });
+
+    it("#7270: another unfinished copy under the same id stays closed after switching computers", async () => {
+      // Studio remembers the earlier copy from a previous visit.
+      writePreference("firstHome", "here");
+      writePreference("bot:studio", copy.id);
+      moved = (state) => withCopy(state, 200);
+      const app = await launch(stopped("connected"));
+      const button = app.tree.root.findAllByProps({ "data-testid": "open-unfinished" })[0]!;
+      await act(async () => (button.props.onClick as () => void)());
+      await app.settle();
+      expect(app.state().botHomeId).toBe("studio");
+      expect(app.notices().join(" ")).toContain("This unfinished copy is no longer on Studio.");
+      expect(
+        app.tree.root.findAllByProps({
+          "data-testid": "bot",
+          "data-row": listKey(copy.id, "studio"),
+          "aria-current": "true",
+        }),
+      ).toHaveLength(0);
+    });
+
+    it("#7270: Studio does not reopen a remembered copy that finished during the switch", async () => {
+      writePreference("firstHome", "here");
+      writePreference("bot:studio", copy.id);
+      moved = (state) => {
+        withCopy(state);
+        delete state.bots.find((bot) => bot.id === copy.id)!.arriving;
+        return state;
+      };
+      const app = await launch(stopped("connected"));
+      const button = app.tree.root.findAllByProps({ "data-testid": "open-unfinished" })[0]!;
+      await act(async () => (button.props.onClick as () => void)());
+      await app.settle();
+      expect(app.notices().join(" ")).toContain("no longer waiting for the move to finish");
+      expect(
+        app.tree.root.findAllByProps({
+          "data-testid": "bot",
+          "data-row": listKey(copy.id, "studio"),
+        })[0]!.props["aria-current"],
+      ).toBeUndefined();
+    });
+
+    it("#7270: a replacement that is the only bot stays closed until picked by hand", async () => {
+      moved = (state) => {
+        withCopy(state, 200);
+        const studio = state.botHomes!.find((home) => home.current)!;
+        state.bots = studio.bots = studio.bots.filter((bot) => bot.id === copy.id);
+        return state;
+      };
+      const app = await launch(stopped("connected"));
+      const button = app.tree.root.findAllByProps({ "data-testid": "open-unfinished" })[0]!;
+      await act(async () => (button.props.onClick as () => void)());
+      await app.settle();
+      const row = () =>
+        app.tree.root.findAllByProps({
+          "data-testid": "bot",
+          "data-row": listKey(copy.id, "studio"),
+        })[0]!;
+      expect(app.notices().join(" ")).toContain("This unfinished copy is no longer on Studio.");
+      expect(row().props["aria-current"]).toBeUndefined();
+      await act(async () => (row().props.onClick as () => void)());
+      expect(row().props["aria-current"]).toBe("true");
+      expect(onlyMoves(app.commands)).toEqual([]);
+    });
   });
 
   it("#103: a link for a computer still connecting at launch opens on it once it connects, once and unsent", async () => {

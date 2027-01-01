@@ -23,7 +23,16 @@ import { runCopied, runLanOn, runPair, runServe, runStatus } from "../src/serve.
 import { PortTakenError } from "../src/start.ts";
 import { identityOf } from "../src/subscriptions/home.ts";
 import { addDevice } from "./helpers.ts";
-import { connect, freePort, listenOn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  freePort,
+  listenOn,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const OLD_MAC = "SERIAL-OF-THE-OLD-MAC";
 const NEW_MAC = "SERIAL-OF-THE-NEW-MAC";
@@ -54,12 +63,6 @@ async function on(
   };
 }
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
   const id = `c-${(ids += 1)}`;

@@ -347,6 +347,18 @@ export type RoutineRun = {
   missed?: MissedWhy;
   /** On the engine: its computer disconnected first, so how it went isn't known; `error` says so. */
   cutOff?: true;
+  /** On the engine: how the turn it started failed. None for one the engine didn't start. */
+  failure?: RoutineFailure;
+  /** Beside `failure`: what the turn's card has as `RunError.detail`. */
+  failureDetail?: string;
+  /** The model the agent refused, when the engine recorded it. */
+  failureChoice?: string;
+  /**
+   * Beside `failure`: whether it failed on another computer than the engine's, and which where this
+   * person is told. Neither from an engine before it said so.
+   */
+  elsewhere?: boolean;
+  ranOn?: string;
   completion: "succeeded" | "failed" | "unknown" | null;
   error: string | null;
   summary: string | null;

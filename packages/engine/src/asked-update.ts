@@ -25,6 +25,7 @@ import {
   updateTooOld,
   updateUnfinished,
   updateUnsupported,
+  type UpdateRoomSaid,
 } from "./update-words.ts";
 import { compareVersions } from "./version.ts";
 import type { SettingChange } from "./wire/frames.ts";
@@ -41,12 +42,21 @@ const at = (computer: string | undefined) => (computer === undefined ? "" : ` on
 /**
  * Why an update wasn't made, by the word `clawtrate-engine update` refuses with; the ones that name
  * the engine say Clawtrate, as the iPhone's update sheet does. `inApp`: the desktop app runs this
- * engine, and updates it. `missing`: with `no-room`, the bytes more that have to be free.
+ * engine, and updates it. `missing`: with `no-room`, the bytes more that have to be free, and
+ * `room` how many have to be and are.
  */
 function why(
   reason: string,
   computer: string | undefined,
-  { missing, inApp = false }: { missing?: number | undefined; inApp?: boolean } = {},
+  {
+    missing,
+    room,
+    inApp = false,
+  }: {
+    missing?: number | undefined;
+    room?: UpdateRoomSaid | undefined;
+    inApp?: boolean;
+  } = {},
 ): string {
   const on = computer === undefined ? "there" : `on ${computer}`;
   if (Object.hasOwn(UPDATE_REASONS, reason))
@@ -59,7 +69,7 @@ function why(
     case "busy":
       return updateBusy(on);
     case "no-room":
-      return updateNoRoom("there", missing);
+      return updateNoRoom("there", missing, room);
     case "disk-full":
       return updateDiskFull("there");
     // The engine asked runs: it is an earlier update that is neither finished nor undone.
@@ -352,7 +362,7 @@ export function askedUpdates(options: {
   };
   return {
     check: () => call("engine.update.check", {}),
-    why: ({ reason, missing }) => why(reason, computer(), { missing, inApp }),
+    why: ({ reason, missing, room }) => why(reason, computer(), { missing, room, inApp }),
     standing() {
       if (stopLooking !== undefined) return "left";
       return asked === undefined ? undefined : asked.begun ? "begun" : "waiting";

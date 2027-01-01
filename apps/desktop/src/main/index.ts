@@ -13,6 +13,8 @@ import {
   crossedRefusal,
   type ClawtrateState,
   type ClockStyle,
+  CONNECTION_CHANGED,
+  FILE_NOT_KEPT,
   type HandedFilesSaveResult,
   type HandedSaveResult,
   offersDeviceCode,
@@ -136,6 +138,7 @@ import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import { ServicePages } from "./service-pages.ts";
 import { loadNotices } from "./notices.ts";
+import { loadImportantFree, updateRoom } from "./update-room.ts";
 import {
   electronNotifier,
   followEngine,
@@ -1361,6 +1364,7 @@ async function startOnEngine(): Promise<boolean> {
     },
     dialog,
     () => quitting,
+    () => app.relaunch(),
     (url) => shell.openExternal(url),
   );
   if (started === null) {
@@ -1826,6 +1830,10 @@ async function startInterface(): Promise<void> {
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
   let onFeedRead: (() => void) | undefined;
+  const important =
+    process.platform === "darwin" && app.isPackaged
+      ? loadImportantFree(process.resourcesPath)
+      : null;
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -1846,7 +1854,11 @@ async function startInterface(): Promise<void> {
       // answers taken just before they were held.
       if (on && thisMac && engine && (startsOnly || holdsAnswers)) return caughtUp([engine.local]);
     },
-    ...(process.platform === "darwin" && { asksPassword }),
+    ...(process.platform === "darwin" && {
+      asksPassword,
+      room: (record: number) =>
+        updateRoom({ record, running: engineProcess?.schema?.(), home: ownHome, important }),
+    }),
     // Asked for every request, so a setting changed meanwhile counts at the next check.
     findProxy: (url) => session.defaultSession.resolveProxy(url.href),
     ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
@@ -2003,7 +2015,7 @@ async function startInterface(): Promise<void> {
     ) {
       // A Google sign-in or removal always answers with a kind.
       if (isGoogleCommand(command)) return { kind: "failed" };
-      throw new NotAvailable();
+      throw new Error(CONNECTION_CHANGED);
     }
     const ids =
       "attachmentIds" in command
@@ -2014,8 +2026,9 @@ async function startInterface(): Promise<void> {
     // Those from before this start are read from the disk now, and stay with this page.
     if (store instanceof WindowFiles && command.type !== "releaseAttachments")
       store.bring(ids, event.sender.id);
+    // Files given to the bots of another computer don't go to this one's.
     if (ids.length && !policy.attachments?.belongTo(ids, client.state.botHomeId))
-      throw new NotAvailable();
+      throw new Error(FILE_NOT_KEPT);
     const contents = event.sender;
     let session = sessions.get(contents.id);
     if (!session) {
@@ -2086,7 +2099,7 @@ async function startInterface(): Promise<void> {
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
-    if (origin !== originOf(client.state)) throw new NotAvailable();
+    if (origin !== originOf(client.state)) throw new Error(CONNECTION_CHANGED);
     const file = raw as { name?: unknown; type?: unknown; data?: unknown } | null;
     const data = file?.data;
     if (!(data instanceof ArrayBuffer)) throw new Error("invalid file");

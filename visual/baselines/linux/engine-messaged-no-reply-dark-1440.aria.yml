@@ -37,7 +37,7 @@
           - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
-          - button "Marlow, editing": Marlow editing
+          - button "Marlow, working, 1 task, editing": Marlow editing
           - button "New task with Marlow"
         - listitem:
           - button "Pip's chats"
@@ -60,23 +60,25 @@
   - region "Transcript":
     - heading "Disk almost full on the media box" [level=1]
     - paragraph: "Context: 18,432 of 128,000 tokens"
-    - text: Today 5:39 PM
+    - text: Today 5:21 PM
     - group "You":
-      - paragraph: Read your instructions
+      - paragraph: The nightly backup on the build server keeps failing. Ask Marlow to clear room on it.
     - toolbar "Actions for your message":
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
     - group:
-      - img "Clawtrate"
-      - text: Couldn't create a bot Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row o…
-      - paragraph:
-        - button "Open chat with Otto"
-      - paragraph: Error
-      - button "Copy error"
-      - text: Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row on Home on the iPhone, then ask there.
+      - text: Messaged Marlow · Clear the old build caches so tonight's backup can run. Finished
+      - button "Open this message in Marlow's task": Open in Marlow
+      - list:
+        - listitem:
+          - text: Otto sent
+          - paragraph: Clear the old build caches so tonight's backup can run.
+        - listitem:
+          - text: Marlow
+          - paragraph: Marlow's run finished without a reply.
     - group "Otto":
-      - paragraph: Your instructions say to keep the disks under 80% full.
+      - paragraph: I asked Marlow to clear old build caches on the build server. It works on that in its own task.
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
@@ -85,5 +87,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto: Your instructions say to keep the disks under 80% full."
+  - status: "Otto: I asked Marlow to clear old build caches on the build server. It works on that in its own task."
 - status

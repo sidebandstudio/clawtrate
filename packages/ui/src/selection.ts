@@ -9,6 +9,7 @@ import {
   type Bot,
   type BotHome,
   type ClawtrateState,
+  type EngineMove,
   type Task,
 } from "@clawtrate/core";
 import {
@@ -331,6 +332,11 @@ export function useSelection(
 ) {
   const home = state.botHomeId ?? "";
   const [openingHome, setOpeningHome] = useState<string | null>(null);
+  // A switch can restore the last bot or open the first one before the sidebar
+  // handles the press. Neither may stand in for an unfinished copy that was replaced.
+  const [openingCopy, setOpeningCopy] = useState<
+    (NonNullable<EngineMove["unfinished"]> & { home: string }) | null
+  >(null);
   // Only the first desktop home inherits the selection saved before homes were named.
   const suffix = useMemo(() => {
     if (!home) return "";
@@ -414,7 +420,15 @@ export function useSelection(
       ? byRule
       : listedBots({ bots: state.bots, tasksByBot: state.tasksByBot, showGatewayBot }, kept);
   const heldBot = held && (state.bots.find((each) => each.id === held.bot.id) ?? held.bot);
-  const bot = heldBot ?? botOnScreen(listed, state.bots, showGatewayBot, botId, kept);
+  const automatic = heldBot ?? botOnScreen(listed, state.bots, showGatewayBot, botId, kept);
+  const bot =
+    openingCopy?.home === home &&
+    automatic?.id === openingCopy.botId &&
+    (gatewayId !== openingCopy.engineId ||
+      automatic.createdAt !== openingCopy.createdAt ||
+      !automatic.arriving)
+      ? undefined
+      : automatic;
   // A saved bot out of view gives way, and the bot opened in its place becomes the saved one.
   if (!held && chosen && bot && bot !== chosen) {
     setBotId(bot.id);
@@ -672,6 +686,7 @@ export function useSelection(
     (id: string) => {
       choice.current++;
       setOpen(null);
+      setOpeningCopy(null);
       const opening = botOpening(id, state.tasksByBot[id], {
         botId: bot?.id ?? null,
         key: task?.key ?? null,
@@ -718,6 +733,7 @@ export function useSelection(
     (id: string, key: string, linkedTask: Task | null = null, sessionId: string | null = null) => {
       choice.current++;
       setOpen(null);
+      setOpeningCopy(null);
       setFolded(null);
       setOpenedAs(sessionId === null ? null : { botId: id, key, sessionId });
       const linkedTo = linkTarget(state.tasksByBot[id], id, key, linkedTask);
@@ -783,6 +799,7 @@ export function useSelection(
       listed,
       openingHome,
       setOpeningHome,
+      setOpeningCopy,
       /** The gateway's own bot the person keeps open, listed until they open another (F-562). */
       kept,
       tasks,
@@ -813,6 +830,7 @@ export function useSelection(
       listed,
       openingHome,
       setOpeningHome,
+      setOpeningCopy,
       kept,
       tasks,
       task,

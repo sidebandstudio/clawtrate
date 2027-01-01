@@ -21,7 +21,8 @@ export const workTools = (accounts: readonly Tool[]): readonly Tool[] => [
   sendFile,
   readTask,
   ...MEMORY_TOOLS_ELSEWHERE,
-  ...accounts,
+  // Which accounts a bot may use is chosen in its own chats.
+  ...accounts.filter((tool) => tool.name !== "connect_google"),
 ];
 
 /** Those that change nothing, or ask by the account's own card (`allowedAccounts`). */

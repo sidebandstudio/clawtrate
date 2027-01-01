@@ -42,7 +42,7 @@ import { Apps } from "../src/screens/Apps.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
-const text = vi.hoisted(() => ({ scale: 1 }));
+const display = vi.hoisted(() => ({ scale: 1 }));
 // Making an app looks at its page in this machine's browser, which a busy machine starts slowly.
 vi.mock("../../../packages/engine/src/tools/app-check.ts", () => ({
   checkApp: async () => ({ problems: [] }),
@@ -67,7 +67,7 @@ vi.mock("react-native", async () => ({
   },
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
-  useWindowDimensions: () => ({ fontScale: text.scale, width: 390, height: 844 }),
+  useWindowDimensions: () => ({ fontScale: display.scale, width: 390, height: 844 }),
 }));
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
@@ -695,6 +695,19 @@ describe("app history", () => {
     expect(text()).toContain("No recent changes");
   });
 
+  it("#9131: at large text the design instructions and Use button scroll above the preview", async () => {
+    display.scale = 3.571;
+    onTestFinished(() => void (display.scale = 1));
+    send.mockResolvedValueOnce({ ...sets, versions });
+    await history("Designs");
+    await press("app-preview-1");
+    const scroll = view.root.find(ofType("ScrollView"));
+    expect(scroll.props.style.maxHeight).toBe("40%");
+    expect(scroll.findAllByProps({ testID: "app-use-design" })).not.toHaveLength(0);
+    expect(scroll.findAll(ofType("AppFrame"))).toHaveLength(0);
+    expect(view.root.find(ofType("AppFrame")).props.version).toBe(1);
+  });
+
   it("#7033: previews only a used design on a copy and switches to it only on request", async () => {
     send.mockResolvedValueOnce({ ...sets, versions });
     await history("Designs");
@@ -1022,8 +1035,8 @@ it("#6634: a live app in a chat can be saved, then opened from that message", as
 });
 
 it("#8431: at the largest text sizes an app's name has the line and its button goes under it", async () => {
-  text.scale = 3.12;
-  onTestFinished(() => void (text.scale = 1));
+  display.scale = 3.12;
+  onTestFinished(() => void (display.scale = 1));
   const { card } = appCard();
   await draw(withApps([app("sets")]), card());
   const head = byId("app-card-head")[0]!;
@@ -1032,7 +1045,7 @@ it("#8431: at the largest text sizes an app's name has the line and its button g
     expect.objectContaining({ flexBasis: "70%" }),
   );
   // Drawn anew at another size, or iOS keeps the widths of this one.
-  text.scale = 1.35;
+  display.scale = 1.35;
   await act(async () =>
     view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, card())),
   );

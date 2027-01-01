@@ -32,6 +32,15 @@ describe("findIn", () => {
     expect(findIn("がぎ", "か")).toBeNull();
   });
 
+  it("#7942: marks the same letters in a name with either form of Greek sigma", () => {
+    for (const query of ["δρομος", "δρομοσ", "ΔΡΟΜΟΣ"]) {
+      for (const name of ["ΔΡΟΜΟΣ", "δρομος", "δρομοσ", "δρόμος"]) {
+        expect(findIn(`🔎 ${name}!`, query)).toEqual([3, 3 + name.length]);
+        expect(isExactName(name, query)).toBe(true);
+      }
+    }
+  });
+
   it("ignores case and accents", () => {
     expect(findIn("Café notes", "CAFE")).toEqual([0, 4]);
   });

@@ -15,7 +15,12 @@ import {
   type GatewayStamp,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { ENGINE_SEND_LIMITS, fileTooLarge, type handedForSave } from "@clawtrate/engine-client";
+import {
+  ENGINE_SEND_LIMITS,
+  fileGone,
+  fileTooLarge,
+  type handedForSave,
+} from "@clawtrate/engine-client";
 import { screenStamp, shownStamp, type ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import type { ShareFile, Viewer } from "./host/share.ts";
 import type { BotFilePhase } from "./presentation/bot-files.ts";
@@ -42,7 +47,7 @@ const NOT_READ = {
 
 const ALREADY_SAVING = "Another large file is being saved. Try again once it is done.";
 /** One large file at a time, until its sheet closes: each is whole in memory. */
-let savingLarge = false;
+let savingLarge: Viewer | null = null;
 
 /** A stamp no connection has: core refuses what carries it. */
 const NOWHERE: ShownStamp = { gatewayId: null, target: -1, connectedAt: null };
@@ -98,55 +103,74 @@ export async function saveBotFile(
   const fail = (message: string, retryable = true) =>
     set({ status: "failed", message: redact(message), retryable });
   const gone = viewer.gone;
-  let large = false;
+  const share: ShareFile = (name, bytes, viewer) => {
+    set({ status: "sharing" });
+    return shareFile(name, bytes, viewer);
+  };
   set({ status: "reading" });
   try {
-    let read: Awaited<ReturnType<typeof readBotFile>> =
+    const read =
       handedFile && isTooLargeToSave(file.sizeBytes)
-        ? { status: "too-large" }
+        ? { status: "too-large" as const }
         : await readBotFile(send, source, drawnOn, taskKey, artifactId, gone);
-    if (read?.status === "too-large" && handedFile) {
-      if (savingLarge) return fail(ALREADY_SAVING);
-      savingLarge = large = true;
-      read = await readInPieces(handedFile, source, drawnOn, taskKey, artifactId, gone);
-    }
     if (read === null) return;
-    if (read.status === "too-large") return set({ status: "too-large" });
     if (read.status === "failed") return fail(read.message, read.retryable);
-    const { bytes } = read;
-    set({ status: "sharing" });
-    const outcome = await shareFile(file.name, bytes, viewer);
+    if (read.status === "too-large") {
+      if (!handedFile) return set({ status: "too-large" });
+      const stamp = await screenStamp(source, drawnOn);
+      if (gone()) return;
+      const result = await saveInPieces(
+        () => handedFile(stamp, taskKey, artifactId),
+        file.name,
+        share,
+        viewer,
+      );
+      if (result.status === "failed") return fail(result.message, result.retryable);
+      return set(result);
+    }
+    const outcome = await share(file.name, read.bytes, viewer);
     set(outcome === "dismissed" ? { status: "ready" } : { status: outcome });
   } catch (error) {
-    fail(error instanceof Error ? error.message : String(error));
-  } finally {
-    if (large) savingLarge = false;
+    fail(error instanceof Error ? error.message : String(error), !fileGone(error));
   }
 }
 
-async function readInPieces(
-  handedFile: HandedFileRead,
-  source: StateSource,
-  drawnOn: ShownStamp,
-  taskKey: string,
-  artifactId: string,
-  gone: () => boolean,
-): ReturnType<typeof readBotFile> {
-  const stamp = await screenStamp(source, drawnOn);
-  if (gone()) return null;
-  const { name, size, pieces } = handedFile(stamp, taskKey, artifactId);
-  if (size > ENGINE_SEND_LIMITS.fileBytes)
-    return { status: "failed", message: fileTooLarge(name), retryable: false };
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for await (const piece of pieces()) {
-    if (gone()) return null;
-    if (at + piece.length > size) return NOT_READ;
-    bytes.set(piece, at);
-    at += piece.length;
+export async function saveInPieces(
+  read: () => ReturnType<HandedFileRead> | Promise<ReturnType<HandedFileRead>>,
+  name: string,
+  share: ShareFile,
+  viewer: Viewer,
+): Promise<BotFilePhase> {
+  if (savingLarge) return { status: "failed", message: ALREADY_SAVING, retryable: true };
+  savingLarge = viewer;
+  let bytes: Uint8Array | null = null;
+  // A cancelled read can still be waiting on the engine when the next Save starts.
+  const stop = viewer.whenGone(() => {
+    bytes = null;
+    savingLarge = null;
+  });
+  try {
+    const file = await read();
+    if (viewer.gone()) return { status: "ready" };
+    if (file.size > ENGINE_SEND_LIMITS.fileBytes)
+      return { status: "failed", message: fileTooLarge(file.name), retryable: false };
+    bytes = new Uint8Array(file.size);
+    let at = 0;
+    for await (const piece of file.pieces()) {
+      if (viewer.gone()) return { status: "ready" };
+      if (at + piece.length > file.size) return NOT_READ;
+      bytes.set(piece, at);
+      at += piece.length;
+    }
+    if (viewer.gone()) return { status: "ready" };
+    if (at !== file.size) return NOT_READ;
+    stop();
+    const outcome = await share(name, bytes, viewer);
+    return outcome === "dismissed" ? { status: "ready" } : { status: outcome };
+  } finally {
+    stop();
+    if (savingLarge === viewer) savingLarge = null;
   }
-  if (gone()) return null;
-  return at === size ? { status: "content", bytes } : NOT_READ;
 }
 
 /** Read exactly the attachment named by this history row, for Save, Preview or a thumbnail. */

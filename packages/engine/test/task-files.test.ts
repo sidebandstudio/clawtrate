@@ -64,7 +64,7 @@ import { EngineRecord } from "../src/record.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the tests that need one.
 const scopes = vi.hoisted(() => ({ only: null as string[] | null }));
@@ -191,13 +191,6 @@ async function engine(parent = tempDir("engine-task-files-")) {
     peer,
     plan: (next: (folder: string) => ScriptStep[][]) => void (plan = next),
   };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;
@@ -3594,6 +3587,18 @@ describe("a search of a bot's folder by file name", () => {
     expect(
       await read(e.peer, "bot.workspace.search", { botId, query: "ada's plan - may" }),
     ).toEqual({ hits: [{ path, name: path }], complete: true });
+  });
+
+  it("#7942: finds a file with a Greek name by either form of sigma", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const names = ["1 ΔΡΟΜΟΣ.md", "2 δρομος.md", "3 δρομοσ.md"];
+    for (const name of names) writeFileSync(join(folder, name), "");
+    for (const query of ["ΔΡΟΜΟΣ", "δρομος", "δρομοσ"])
+      expect(await read(e.peer, "bot.workspace.search", { botId, query }), query).toEqual({
+        hits: names.map((name) => ({ path: name, name })),
+        complete: true,
+      });
   });
 
   it("#8857: for a mention, finds only names, and goes into no hidden folder", async () => {

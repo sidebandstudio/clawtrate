@@ -48,6 +48,7 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
 } from "./device-approval.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
 import { MAX_FOUND, type FoundAccount, type FoundAccounts } from "./found-accounts.ts";
 import {
@@ -1163,6 +1164,8 @@ const changesSaid = {
   since: NUMBER,
   at: NUMBER,
 };
+/** Which run a bot changed something of itself in (`MadeInRun`). */
+const madeInRun = { turnId: ID, setup: FLAG };
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
   "branched-from": object<Extract<EngineLine, { kind: "branched-from" }>>()({
@@ -1253,6 +1256,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     name: NAME,
@@ -1343,6 +1347,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   }),
   "mac-view-only": object<Extract<EngineLine, { kind: "mac-view-only" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     undone: FLAG,
@@ -1369,6 +1374,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   // for its quotes and six JSON characters each keeps them whole, whatever they are.
   "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     setting: ENUM,
@@ -1379,6 +1385,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
   // Its levels are efforts, as a move's line keeps them.
   "run-setting-changed": object<Extract<EngineLine, { kind: "run-setting-changed" }>>()({
     kind: ENUM,
+    ...madeInRun,
     botId: ID,
     changeId: ID,
     setting: ENUM,
@@ -1538,6 +1545,7 @@ const missedRun = object<MissedRun>()({
 });
 const limitLowered = object<LimitLowered>()({
   kind: ENUM,
+  ...madeInRun,
   botId: ID,
   changeId: BRIEF_ID,
   from: NUMBER,
@@ -1588,6 +1596,7 @@ const item = flagged<TranscriptItem>()({
   from: person,
   writerUnknown: FLAG,
   broughtOver: FLAG,
+  notAtReset: FLAG,
   cantChange: FLAG,
   directInstruction: FLAG,
   engineLine,
@@ -1837,6 +1846,7 @@ const connection = object<ConnectionState>()({
   paired: FLAG,
   engine: FLAG,
   bundledEngine: FLAG,
+  diskFull: FLAG,
   computer: NAME,
   otherComputer: object<OtherComputer>()({
     name: NAME,
@@ -2247,6 +2257,8 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   sendsApart: FLAG,
+  // As many as a task's outbox holds. The engine's ids are UUIDs, 38 characters with their quotes.
+  waitingApart: list(MAX_OUTBOX, id(38)),
   runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,
@@ -2444,6 +2456,7 @@ const account = object<GatewayAccount>()({
   asksNotYet: FLAG,
   programUntried: NUMBER,
   launcherRefused: FLAG,
+  doesntStart: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2840,6 +2853,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
       launcherRefused: FLAG,
+      doesntStart: FLAG,
       version: text(100),
       programNeeds: ENUM,
       programUntried: NUMBER,
@@ -3111,6 +3125,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
       cantGo: ID,
+      unfinished: object<NonNullable<EngineMove["unfinished"]>>()({
+        engineId: ID,
+        botId: ID,
+        createdAt: NUMBER,
+      }),
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({
@@ -3153,6 +3172,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       cutOff: FLAG,
       detail: ENUM,
       missing: NUMBER,
+      room: object<UpdateRoom>()({ needed: NUMBER, free: NUMBER }),
       ssh: ENUM,
     }),
   }),

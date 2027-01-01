@@ -1092,6 +1092,201 @@ describe("a helper's run that didn't finish", () => {
     expect(heard(e, plain)).toMatchObject([{ text: "Three flats", told: false }]);
     expect(e.atWork()).toEqual([]);
   });
+
+  /** Pip asked June and Otto in an ordinary chat, or in `chat`, and all three are at work. */
+  const both = (e: ReturnType<typeof homes>, more: Given = {}, chat?: string) => {
+    const at = chat ?? String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    const lead = e.says(at);
+    const [june, otto] = [e.asks(lead, "june", more), e.asks(lead, "otto", more)];
+    for (const { botId, taskId } of [june, otto]) e.begin(botId, taskId);
+    return { chat: at, lead, june, otto };
+  };
+  const words = (e: ReturnType<typeof homes>, chat: string) =>
+    heard(e, chat).map(({ text }) => text);
+  /** The answers that go with the person's next message in the chat. */
+  const withNext = (e: ReturnType<typeof homes>, chat: string) => {
+    const { turnId } = e.says(chat, "pip", "And?");
+    return e.record().view((state) => state.lateReplies(turnId).map(({ text }) => text));
+  };
+
+  it.each([
+    { how: "of the run that asked", stop: "lead", over: false },
+    { how: "of its own run", stop: "june", over: false },
+    { how: "of its own run, asked by one that is over", stop: "june", over: true },
+  ] as const)(
+    "#8913: a bot that finishes all the same after Stop $how starts nothing, and its answer goes with the next message",
+    ({ stop, over }) => {
+      const e = homes();
+      const { chat, lead, june, otto } = both(e);
+      e.commit("turn.stop", { turnId: otto.turnId });
+      e.ends(otto, "stopped");
+      if (over) e.ends(lead, "finished");
+      e.commit("turn.stop", { turnId: (stop === "lead" ? lead : june).turnId });
+      e.answers(june, "Two flats");
+      if (!over) e.ends(lead, stop === "lead" ? "stopped" : "finished");
+      expect(e.atWork()).toEqual([]);
+      expect(e.turns(chat)).toHaveLength(1);
+      expect(heard(e, chat)).toEqual([
+        { text: "Two flats", fromBot: "june", fromTask: june.taskId, told: false },
+      ]);
+      expect(withNext(e, chat)).toEqual(["Two flats"]);
+    },
+  );
+
+  it.each(["stopped", "failed"])(
+    "#8913: a run that ends %s by itself after Stop tells the bot that asked nothing and starts nothing",
+    (status) => {
+      const e = homes();
+      const { chat, lead, june } = both(e);
+      e.ends(lead, "finished");
+      e.commit("turn.stop", { turnId: june.turnId });
+      e.ends(june, status, status === "failed" ? BROKE : {});
+      expect(heard(e, chat)).toEqual([]);
+      expect(e.turns(chat)).toHaveLength(1);
+    },
+  );
+
+  it("#8913: a restart between Stop and the end of the run tells and starts nothing, and an answer from before it still goes with the next message", () => {
+    const e = homes();
+    const { chat, lead, june, otto } = both(e);
+    e.ends(lead, "finished");
+    for (const { turnId } of [june, otto]) {
+      e.commit("turn.hand", { turnId, told: [] });
+      e.commit("turn.stop", { turnId });
+    }
+    e.answers(june, "Two flats");
+    e.restart();
+    expect(e.turns(otto.taskId)).toMatchObject([{ status: "stopped" }]);
+    expect(e.atWork()).toEqual([]);
+    expect(words(e, chat)).toEqual(["Two flats"]);
+    expect(withNext(e, chat)).toEqual(["Two flats"]);
+  });
+
+  it("#8913: an answer nobody stopped still starts a run, also beside a stopped bot's and after a stopped run in that chat", () => {
+    const e = homes();
+    const { chat, lead, june, otto } = both(e);
+    e.ends(lead, "finished");
+    e.commit("turn.stop", { turnId: june.turnId });
+    e.answers(june, "Two flats");
+    expect(e.atWork()).toEqual(["otto"]);
+    e.answers(otto, "Booked");
+    expect(e.atWork()).toEqual(["pip"]);
+    const run = e.begin("pip", chat);
+    // The stopped bot's answer goes with it.
+    const late = e.record().view((state) => state.lateReplies(run.turnId));
+    expect(late.map(({ text }) => text)).toEqual(["Two flats"]);
+    e.commit("turn.stop", { turnId: run.turnId });
+    e.ends(run, "stopped");
+    const next = both(e, {}, chat);
+    e.ends(next.lead, "finished");
+    e.answers(next.june, "One more");
+    expect(words(e, chat)).toEqual(["Two flats", "Booked", "One more"]);
+    expect(e.atWork()).toEqual(["otto", "pip"]);
+  });
+
+  it("#8913: Stop on a run that just finished leaves its answer to start a run", () => {
+    const e = homes();
+    const { chat, lead, june, otto } = both(e);
+    e.ends(lead, "finished");
+    e.commit("turn.stop", { turnId: otto.turnId });
+    e.ends(otto, "stopped");
+    e.answers(june, "Two flats");
+    e.tried("turn.stop", { turnId: june.turnId });
+    expect(words(e, chat)).toEqual(["Two flats"]);
+    expect(e.atWork()).toEqual(["pip"]);
+  });
+
+  it("#8913: a run the time limit ends that finishes all the same starts a run, and none once the person stops it too", () => {
+    const e = homes();
+    for (const person of [false, true]) {
+      const { chat, june } = asked(e, {}, both(e).chat);
+      e.commit("turn.limit", { turnId: june.turnId });
+      if (person) e.commit("turn.stop", { turnId: june.turnId });
+      const before = e.turns(chat).length;
+      e.answers(june, "Two flats");
+      expect(words(e, chat)).toEqual(["Two flats"]);
+      expect(e.turns(chat)).toHaveLength(before + (person ? 0 : 1));
+    }
+  });
+
+  it.each(["an ordinary chat", "a team's chat"])(
+    "#8913: in %s a call that waits is given a stopped bot's answer itself; one its program gave up on starts nothing",
+    (where) => {
+      const e = homes();
+      const { chat, june, otto } = both(
+        e,
+        { replyBack: false },
+        where === "a team's chat" ? e.chat() : undefined,
+      );
+      for (const { turnId } of [june, otto]) e.commit("turn.stop", { turnId });
+      // Given up before the answer, and after it.
+      e.commit("handoff.late", { taskId: otto.taskId, back: true });
+      e.answers(june, "Two flats");
+      expect(words(e, chat)).toEqual([]);
+      const reply = e.record().view((state) => state.messageBotReply(chat, june.taskId));
+      expect(reply.map(({ text }) => text)).toEqual(["Two flats"]);
+      e.answers(otto, "Booked");
+      expect(words(e, chat)).toEqual(["Booked"]);
+      for (let i = 0; i < 2; i++) e.commit("handoff.late", { taskId: june.taskId, back: true });
+      expect(words(e, chat)).toEqual(["Booked", "Two flats"]);
+      expect(e.turns(chat)).toHaveLength(1);
+    },
+  );
+
+  /** June, asked while paused in the team, so Pip's call was given up; at work since Resume. */
+  const resumed = (e: ReturnType<typeof homes>, answering: boolean) => {
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const june = e.asks(lead, "june", { replyBack: false });
+    const pause = { teamId: e.teamId, botId: "june" };
+    // Asked while answering a reply, its own answer was to start nothing until the pause.
+    if (answering) e.commit("handoff.late", { taskId: june.taskId });
+    e.commit("botTeam.pause", { ...pause, revision: 1, paused: true });
+    e.commit("handoff.late", { taskId: june.taskId, back: true });
+    e.ends(lead, "finished");
+    e.commit("botTeam.pause", { ...pause, revision: 2, paused: false });
+    e.begin("june", june.taskId, june.turnId);
+    // Paused again as it runs, which stops nothing.
+    e.commit("botTeam.pause", { ...pause, revision: 3, paused: true });
+    expect(e.turns(june.taskId)).toMatchObject([
+      { status: "running", stopRequested: false, stopReason: null },
+    ]);
+    return { chat, june };
+  };
+
+  it.each([
+    { answering: false, stop: undefined },
+    { answering: true, stop: undefined },
+    { answering: false, stop: "turn.stop" },
+    { answering: true, stop: "turn.stop" },
+    { answering: false, stop: "botTeam.stop" },
+    { answering: true, stop: "botTeam.stop" },
+  ])(
+    "#8913: a paused helper's answer after Resume starts a run, and none once the person stopped its run (stop: $stop, asked while answering a reply: $answering)",
+    ({ answering, stop }) => {
+      const e = homes();
+      const { chat, june } = resumed(e, answering);
+      if (stop === "turn.stop") e.commit(stop, { turnId: june.turnId });
+      if (stop === "botTeam.stop") e.commit(stop, { taskId: chat });
+      e.answers(june, "Two flats");
+      expect(words(e, chat)).toEqual(["Two flats"]);
+      expect(e.atWork()).toEqual(stop === undefined ? ["pip"] : []);
+      expect(e.turns(chat)).toHaveLength(stop === undefined ? 2 : 1);
+      if (stop !== undefined) expect(withNext(e, chat)).toEqual(["Two flats"]);
+    },
+  );
+
+  it("#8913: deleting a team's chat with a paused helper stops the run it had begun, whose answer starts nothing where it was asked", () => {
+    const e = homes();
+    const { chat, june } = resumed(e, false);
+    const otto = e.begin("otto", e.asks(june, "otto").taskId);
+    e.ends(june, "finished");
+    e.commit("task.delete", { taskId: chat });
+    expect(e.turns(otto.taskId)).toMatchObject([{ stopRequested: true, stopReason: null }]);
+    e.answers(otto, "Booked");
+    expect(words(e, june.taskId)).toEqual(["Booked"]);
+    expect(e.atWork()).toEqual([]);
+  });
 });
 
 /** A whole engine with the team Homes: each bot's runs play its scripts, in order. */
@@ -1101,6 +1296,11 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
   /** What each bot's program was given: its session's text, then each turn's. */
   const opened: Record<string, string[]> = {};
   const given: Record<string, { text: string; context: string; history: string }[]> = {};
+  /** The bots whose program goes on to its end after a Stop. */
+  const deaf = new Set<string>();
+  const pauses = {
+    sleep: (ms: number) => new Promise<void>((done) => void clock.after(ms, done)),
+  };
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
@@ -1108,7 +1308,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
       const bot = basename(input.cwd);
       (opened[bot] ??= []).push(input.instructions);
       const turns: ScriptStep[][] = [];
-      const session = await new ScriptedAgent({ turns }).openSession(input);
+      const session = await new ScriptedAgent({ turns, clock: pauses }).openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn: (turn) => {
@@ -1121,7 +1321,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
+        interruptTurn: async () => (deaf.has(bot) ? undefined : session.interruptTurn()),
         respond: (request) => session.respond(request),
         close: () => session.close(),
       };
@@ -1187,7 +1387,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
     await happened("turn.ended", (each) => each.turnId === sent.startsTurn);
     return given.pip!.at(-1)!;
   };
-  return { clock, opened, given, bots, command, happened, follow, until, teamId, chat, run };
+  return { clock, opened, given, deaf, bots, command, happened, follow, until, teamId, chat, run };
 }
 
 const ASK_JUNE: ScriptStep = {
@@ -1386,6 +1586,34 @@ describe("a bot team through the engine", () => {
     const back = e.given.pip![2]!;
     expect(back.text).toBe(replyTurnText);
     expect(back.context).toContain("Two flats.");
+  });
+
+  it("#8913: a bot whose program goes on after its Stop gives its answer to the next run of the bot that asked, and starts none", async () => {
+    const e = await engine({
+      pip: [[ASK_JUNE]],
+      june: [
+        [
+          { type: "pause", ms: 1000 },
+          { type: "say", pieces: ["Two flats."] },
+        ],
+      ],
+    });
+    e.deaf.add("june");
+    const chat = await e.command("task.create", { botId: e.bots.Pip! });
+    e.follow(chat);
+    await e.run(chat, "Go");
+    const taskId = await juneTask(e);
+    const shown = await e.until((frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    await vi.waitFor(() => expect(e.given.june).toHaveLength(1));
+    await e.command("turn.stop", { turnId: String((shown.turns as Frame[])[0]?.id) });
+    e.clock.advance(1000);
+    const answer = await e.happened("message.sent", (each) => each.text === "Two flats.");
+    expect(answer.startsTurn).toBeUndefined();
+    expect(e.given.pip).toHaveLength(1);
+    const next = await e.run(chat, "And?");
+    expect(next.text).toBe("And?");
+    expect(next.context).toContain("Two flats.");
+    expect(e.given.pip).toHaveLength(2);
   });
 
   it("#4322: Stop ends the run of a helper that waits for an approval, and closes its card", async () => {

@@ -10,6 +10,7 @@ import {
   type EngineUpdateFailure,
   type EngineUpdateSsh,
   type EngineUpdateState,
+  type UpdateRoom,
 } from "@clawtrate/core";
 import {
   ENGINE_REASONS,
@@ -174,8 +175,11 @@ const whyOf = (reason: EngineUpdateFailure, connection: ClawtrateState["connecti
 };
 
 /** The same for what a detail says in place of its reason. */
-const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefined) => string> = {
-  "no-room": (on, missing) => updateNoRoom(`on ${on}`, missing),
+const DETAILS: Record<
+  EngineUpdateDetail,
+  (on: string, missing: number | undefined, room: UpdateRoom | undefined) => string
+> = {
+  "no-room": (on, missing, room) => updateNoRoom(`on ${on}`, missing, room),
   "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
   unfinished: (on) => updateUnfinished(`on ${on}`),
   unexpected: (on) => updateUnexpected(on),
@@ -235,7 +239,7 @@ const checkFailed = (
   const there = updatedElsewhere(connection);
   const line =
     detail === "disk-full" || detail === "unfinished"
-      ? DETAILS[detail](on, undefined)
+      ? DETAILS[detail](on, undefined, undefined)
       : reason === "failed"
         ? undefined
         : reason === "not-available" && there
@@ -385,7 +389,7 @@ export function engineCard(
         };
       case "failed": {
         const { retry } = FAILURES[update.reason];
-        const { detail, missing, ssh } = update;
+        const { detail, missing, room, ssh } = update;
         if (update.asked !== true && !ssh) return checkFailed(update, state.connection);
         if (ssh === "other")
           return {
@@ -419,7 +423,7 @@ export function engineCard(
           line: update.cutOff
             ? `The update on ${on} was cut off. Try again to finish it.`
             : detail
-              ? DETAILS[detail](on, missing)
+              ? DETAILS[detail](on, missing, room)
               : ssh && update.reason === "failed"
                 ? updateUnexpected(on)
                 : ((ssh && SSH_FAILURES[ssh]?.(on)) ?? whyOf(update.reason, state.connection)),

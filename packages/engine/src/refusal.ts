@@ -1,6 +1,8 @@
 // Why a command of the `clawtrate-engine` program refused, as the fixed word `--json` prints in
 // `{ "refused": "<reason>" }`; the person reads the error's own sentence.
 
+import type { UpdateRoomSaid } from "./update-words.ts";
+
 export type RefusalReason =
   /** An argument the command can't take. */
   | "usage"
@@ -81,15 +83,18 @@ export class Refusal extends Error {
   readonly reason: RefusalReason;
   /** With `no-room`: how many bytes more have to be free. */
   readonly missing: number | undefined;
+  /** With `no-room`: the bytes that have to be free, and those that are. */
+  readonly room: UpdateRoomSaid | undefined;
   constructor(
     message: string,
     reason: RefusalReason,
-    options?: ErrorOptions & { missing?: number },
+    options?: ErrorOptions & { missing?: number; room?: UpdateRoomSaid },
   ) {
     super(message, options);
     this.name = "Refusal";
     this.reason = reason;
     this.missing = options?.missing;
+    this.room = options?.room;
   }
 }
 
@@ -102,6 +107,7 @@ export const refusalOf = (error: unknown): RefusalReason => {
 
 /** What `--json` prints for a refusal: one line of JSON. */
 export const refusalJson = (error: unknown): string => {
-  const missing = error instanceof Refusal ? error.missing : undefined;
-  return `${JSON.stringify({ refused: refusalOf(error), missing })}\n`;
+  const said = error instanceof Refusal ? error : undefined;
+  const refused = refusalOf(error);
+  return `${JSON.stringify({ refused, missing: said?.missing, room: said?.room })}\n`;
 };

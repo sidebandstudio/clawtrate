@@ -433,6 +433,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     thisRun?: boolean;
     stop: AbortController;
     busy: boolean;
+    /** Stop computer use ended its use of the Mac. Its turn can go on with other work. */
+    stopped?: true;
     inspected?: true;
     /** While its card for a yes is open: aborted once the level it asks about changes. */
     card?: AbortController | undefined;
@@ -451,6 +453,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   /**
    * Runs that left the Mac to others while their call waits for a person to ask for one more look, by
    * their turn. One that was refused or stopped there stays until its turn ends, and so stays ended.
+   * So does one that Stop computer use took the Mac from.
    */
   const aside = new Map<string, Run>();
   const allRuns = () => [...(owner ? [owner] : []), ...aside.values()];
@@ -504,14 +507,23 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         }),
     };
   };
+  /** Leaves the Mac to others after Stop computer use, once the run's last call has ended. */
+  const leaveStopped = (run: Run) => {
+    if (owner !== run || !run.stopped || run.busy) return;
+    owner = undefined;
+    aside.set(run.turnId, run);
+  };
   const stopUse = () => {
     // Cancel the bot before releasing the pause. A local Stop is never a handback.
-    owner?.stop.abort();
+    const current = owner;
+    if (current) current.stopped = true;
+    current?.stop.abort();
     // A viewer's Stop covers its turn, also while that waits without the Mac.
     for (const run of aside.values()) if (view.stopped(run.taskId, run.turnId)) run.stop.abort();
     view.stop();
     host?.closePreview?.();
     host?.close();
+    if (current) leaveStopped(current);
   };
   const activity = computerActivity(host, stopUse);
   async function follow(asked: Promise<ComputerResult>, sends: boolean): Promise<ComputerResult> {
@@ -1125,6 +1137,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         throw error;
       } finally {
         run.busy = false;
+        leaveStopped(run);
       }
     },
   });

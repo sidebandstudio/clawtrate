@@ -14,7 +14,7 @@ import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { focusChat } from "../src/chat-focus.ts";
 import { ClosedChat, type StopThere } from "../src/ClosedChat.tsx";
-import { Composer } from "../src/Composer.tsx";
+import { Composer, EDIT_WORDS } from "../src/Composer.tsx";
 import { isKeptSend } from "../src/kept-sends.ts";
 import { shelfMessages } from "../src/live.ts";
 import { NO_ROOM_TO_SETTLE, takeBackBeforeSettling } from "../src/settle-waiting.ts";
@@ -61,20 +61,22 @@ async function chat() {
     ...real,
     invoke: async (command: BridgeCommand) => {
       const result = await real.invoke(command);
-      if (command.type !== "takeBackMessage" || command.look) return result;
-      await answered;
+      if (command.type !== "takeBackMessage") return result;
+      if (!command.look) await answered;
       return { ...(result as BridgeResultFor<TakeBack>), attachments: [FILE] };
     },
   } as ClawtrateBridge;
   const scope = `engine:${me.client.state.connection.gatewayId}`;
+  let ended = false;
   const Here = ({ closed }: { closed: boolean }) => {
     const state = useClawtrateState();
     const transcript = state.transcripts[key];
     const { gatewayId } = state.connection;
+    const run = ended ? undefined : transcript?.runs.find((each) => each.state === "waiting");
     const drawn = closed
       ? createElement(ClosedChat, {
           bot: "Ada",
-          stop: null,
+          stop: run ? { name: "Stop Ada", command: { type: "stopRun", key, runId: run.id } } : null,
           waiting: {
             messages: shelfMessages(transcript),
             scope,
@@ -120,6 +122,7 @@ async function chat() {
     answer: () => act(async () => answer()),
     draw: (now: "box" | "bar") => act(() => tree.update(at(now === "bar"))),
     text: () => field()?.props.value,
+    loading: () => tree.root.findAll((node) => node.props["aria-busy"] === true).length > 0,
     all: () => tree.root.findAll((node) => typeof node.type === "string").map(textOf),
     type: (value: string) =>
       act(() =>
@@ -141,6 +144,21 @@ async function chat() {
         );
         (edit!.props.onClick as () => void)();
       }),
+    /** Her question is skipped, as its card does it. */
+    skip: () =>
+      act(async () => {
+        const asked = () => me.client.state.transcripts[key]!.questions[0]!;
+        await me.apply({ type: "dismissQuestion", key, questionId: asked().id });
+        await until(me.client, () => asked().status !== "pending");
+      }),
+    /** Her run has ended, as the bar is drawn next. */
+    end: () => void (ended = true),
+    cancel: (detail = 1) =>
+      act(async () => {
+        const [line] = tree.root.findAllByProps({ "data-testid": "editing-waiting" });
+        const [cancel] = line!.findAll((node) => node.type === "button");
+        (cancel!.props.onClick as (event: object) => void)({ detail });
+      }),
     waiting: () => shelfMessages(me.client.state.transcripts[key]).length,
   };
 }
@@ -149,31 +167,104 @@ it("#3617: when a bot stops taking a person's messages as they write, their draf
   const here = await chat();
   await here.type("Half a thought");
   await here.attach(new File(["soil"], "soil.txt", { type: "text/plain" }));
+  const has = (name: string) => here.all().some((each) => each.includes(name));
+  await waitUntil(() => has("soil.txt") && !here.loading(), "its file");
   await here.edit();
   await waitUntil(() => here.waiting() === 0, "the message taken back");
-  // The box goes before the words are back in it.
+  // The box goes before the message is in it.
   await here.draw("bar");
   expect(here.text()).toBeUndefined();
   await here.answer();
+  // With no box, the bar says that it is edited (#6500).
+  await waitUntil(() => has(EDIT_WORDS.line), "the line");
   await here.draw("box");
-  expect(here.text()).toBe("Then the pots.\n\nHalf a thought");
-  for (const name of ["soil.txt", "beds.txt"])
-    expect(here.all().some((each) => each.includes(name))).toBe(true);
+  expect([here.text(), has("beds.txt"), has("soil.txt")]).toEqual(["Then the pots.", true, false]);
+  await here.cancel();
+  expect([here.text(), has("beds.txt"), has("soil.txt")]).toEqual(["Half a thought", false, true]);
 });
 
-it("#3617: a waiting message edited on the bar is kept as the draft, ahead of what it held, with both files", async () => {
+/** The browser's storage, whose names can be read. */
+const storage = () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return kept.size;
+    },
+    key: (at: number) => [...kept.keys()][at] ?? null,
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => void kept.set(name, value),
+    removeItem: (name: string) => void kept.delete(name),
+  });
+  return kept;
+};
+
+it("#3617: a waiting message edited on the bar is kept with its file, beside the draft and never in it", async () => {
+  const kept = storage();
   const here = await chat();
   await here.type("Half a thought");
-  await here.attach(new File(["soil"], "soil.txt", { type: "text/plain" }));
   await here.draw("bar");
   expect(here.waiting()).toBe(1);
   await here.edit();
   await here.answer();
   await waitUntil(() => here.all().includes(TAKEN_BACK_WORDS), "what became of it");
+  expect(here.waiting()).toBe(0);
   await here.draw("box");
-  expect(here.text()).toBe("Then the pots.\n\nHalf a thought");
-  for (const name of ["soil.txt", "beds.txt"])
-    expect(here.all().some((each) => each.includes(name))).toBe(true);
+  expect(here.text()).toBe("Half a thought");
+  expect([...kept.keys()].filter(isKeptSend)).toHaveLength(1);
+  // While a question is open the empty box is for its answer. After that the message goes in.
+  await here.type("");
+  expect(here.text()).toBe("");
+  expect([...kept.keys()].filter(isKeptSend)).toHaveLength(1);
+  await here.skip();
+  await waitUntil(() => here.text() === "Then the pots.", "the message in the box");
+  expect(here.all().some((each) => each.includes("beds.txt"))).toBe(true);
+  expect([...kept.keys()].filter(isKeptSend)).toEqual([]);
+});
+
+it("#6500: canceled with no box, a message the engine won't take again waits beside the draft, once", async () => {
+  const kept = storage();
+  const here = await chat();
+  await here.type("Half a thought");
+  await here.edit();
+  await here.answer();
+  await waitUntil(() => here.text() === "Then the pots.", "the message in the box");
+  await here.draw("bar");
+  // The engine never had the file this one is given back with.
+  await here.cancel();
+  const waiting = () =>
+    [...kept].flatMap(([name, value]) => (isKeptSend(name) ? [JSON.parse(value)] : []));
+  await waitUntil(() => waiting()[0]?.said !== undefined, "why it is back");
+  expect(waiting()).toMatchObject([
+    { text: "Then the pots.", said: { title: "Couldn't send this message." } },
+  ]);
+  expect(here.waiting()).toBe(0);
+  await here.draw("box");
+  expect(here.text()).toBe("Half a thought");
+});
+
+it("#6500: canceled with no box and nothing before it, the message stays beside the draft, and a second click does nothing", async () => {
+  const kept = storage();
+  const here = await chat();
+  await here.type("Half a thought");
+  await here.edit();
+  await here.answer();
+  await waitUntil(() => here.text() === "Then the pots.", "the message in the box");
+  here.end();
+  await here.draw("bar");
+  await here.cancel(2);
+  expect(here.all().some((each) => each.includes(EDIT_WORDS.line))).toBe(true);
+  await here.cancel();
+  expect(
+    [...kept].flatMap(([name, value]) => (isKeptSend(name) ? [JSON.parse(value)] : [])),
+  ).toEqual([
+    expect.objectContaining({
+      ...{ text: "Then the pots.", canceled: true },
+      said: { title: "Message taken back.", reason: null },
+    }),
+  ]);
+  expect(here.waiting()).toBe(0);
+  await here.draw("box");
+  expect(here.text()).toBe("Half a thought");
 });
 
 it("#3617: the keyboard goes to the bar where it would have gone to the box", () => {

@@ -276,7 +276,9 @@ export function Files({
     onUpload({ name: file.name });
     try {
       const type = file.type || "application/octet-stream";
-      const data = await file.arrayBuffer();
+      const data = await file.arrayBuffer().catch(() => {
+        throw new Error(ROUTINE_FILES.moved(file.name));
+      });
       const held = await bridge.attach({ name: file.name, type, data });
       const added = await bridge.invoke({
         type: "addRoutineFile",

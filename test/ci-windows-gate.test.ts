@@ -6,7 +6,7 @@ import { join, posix } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { plan, WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
-import { reached, ROOT, tracked } from "./ci-gate.ts";
+import { reached, requiredFiles, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
   load(text: string): unknown;
@@ -363,11 +363,7 @@ describe("the windows job's gate", () => {
         (step) =>
           (step.run ?? "").match(/\S+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [],
       );
-      const files = entry.uses.flatMap((path) => {
-        const found = tracked(path);
-        expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
-        return found;
-      });
+      const files = requiredFiles(entry.uses, entry.step);
       for (const file of reached([...tests, ...files]))
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
@@ -388,8 +384,8 @@ describe("the windows job's gate", () => {
   });
 
   it("lists no path that matches nothing", () => {
-    for (const path of new Set(jobs.flatMap(([, paths]) => paths)))
-      expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+    const paths = [...new Set(jobs.flatMap(([, paths]) => paths))];
+    requiredFiles(paths.map((path) => `:(glob)${path}`));
   });
 
   it("#4005: runs the first window's probe once, after Electron is fetched, and fails unless every case passes", () => {

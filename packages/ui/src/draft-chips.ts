@@ -1,7 +1,7 @@
 // Beside a draft's words, the skill or command chosen from "/" for it, whose name is no longer among
 // the words: kept the same way and as long as they are, in the draft of its own task.
 import type { MenuRow } from "@clawtrate/core";
-import { onDropped } from "./kept-drafts.ts";
+import { carry, onCarried, onDropped } from "./kept-drafts.ts";
 
 /** Each draft's chips as last read or written here, and what storage held then. */
 const draftChips = new Map<string, { raw: string | null; chips: readonly MenuRow[] }>();
@@ -73,6 +73,7 @@ export function writeDraftChips(key: string, chips: readonly MenuRow[]): void {
   draftChips.set(key, { raw: stored(key), chips });
 }
 
+onCarried((from, to) => carry(draftChips, from, to));
 onDropped((which) => {
   for (const key of [...draftChips.keys()]) if (which(key)) draftChips.delete(key);
 });

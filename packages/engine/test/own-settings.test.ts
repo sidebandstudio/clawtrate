@@ -10,7 +10,7 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -31,7 +31,7 @@ import type { Command, CommitResult } from "../src/types.ts";
 import { SETTING_UNDO_UNFINISHED } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const OPERATOR = "operator-secret-4094-4c1d-9f70-3e5a";
@@ -45,13 +45,6 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
         : real.credentialScopes(credential, ownerSecret),
   };
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
@@ -149,9 +142,9 @@ async function engineWith(
   const taskId = (created.made as string[])[0]!;
   let sent = 0;
   /** Sends `text` and waits for its turn to end; the task as it is then. */
-  const turn = async (text: string) => {
+  const turn = async (text: string, more: Frame = {}) => {
     sent += 1;
-    await send(peer, "command", "message.send", { taskId, text });
+    await send(peer, "command", "message.send", { taskId, text, ...more });
     return snapshotWhen(peer, taskId, turnsEnded(sent));
   };
   const file = async (name: string) =>
@@ -165,7 +158,7 @@ async function engineWith(
   };
   const permissionsNow = async () => (await shellBot()).permissions;
   const undo = (changeId: unknown) => send(peer, "call", "bot.setting.undo", { botId, changeId });
-  return { engine, peer, botId, taskId, turn, file, shellBot, permissionsNow, undo, opened };
+  return { engine, home, peer, botId, taskId, turn, file, shellBot, permissionsNow, undo, opened };
 }
 
 /** The lines of the task's own settings changes, in order. */
@@ -179,6 +172,121 @@ const said = (shown: Frame) =>
 /** What the call `id` failed with, in the tool's words. */
 const refusal = (shown: Frame, id: string) =>
   (shown.items as Frame[]).find((item) => item.id === id && item.status === "failed")?.detail;
+
+describe("#9035: what a bot changed of itself names the run it did that in", () => {
+  const PLAYS = {
+    "Set yourself up": [
+      tool("job", "set_job", { job: "Plans the garden." }),
+      tool("instructions", "set_instructions", { text: "Water on Mondays.\n" }),
+    ],
+    "Plan hikes": [tool("hikes", "set_job", { job: "Plans hikes." })],
+  };
+  const turnIds = (shown: Frame) => (shown.turns as Frame[]).map((turn) => turn.id);
+  const madeIn = (shown: Frame) =>
+    lines(shown).map((message) => {
+      const { turnId, setup } = message.line as Frame;
+      return { turnId, setup };
+    });
+
+  it("#9035: each line names its run, and says setup only for the one asked to set the bot up, also once undone", async () => {
+    const e = await engineWith(PLAYS);
+    await e.turn("Set yourself up", { setup: true });
+    let shown = await e.turn("Plan hikes");
+    const [first, second] = turnIds(shown);
+    const said = [
+      { turnId: first, setup: true },
+      { turnId: first, setup: true },
+      { turnId: second, setup: undefined },
+    ];
+    expect(madeIn(shown)).toEqual(said);
+
+    const { changeId } = lines(shown)[2]!.line as Frame;
+    expect(await e.undo(changeId)).toMatchObject({ ok: true });
+    shown = await snapshotWhen(e.peer, e.taskId, (each) =>
+      lines(each).some((one) => (one.line as Frame).undone === true),
+    );
+    expect(madeIn(shown)).toEqual(said);
+  });
+
+  it("#9035: a daily limit, a weekly limit and a skill stay in their run once undone", async () => {
+    let folder = "";
+    const e = await engineWith({
+      get "Set yourself up"() {
+        // The agent writes the skill itself, while its run goes.
+        mkdirSync(join(folder, "skills", "tides"), { recursive: true });
+        writeFileSync(join(folder, "skills", "tides", "SKILL.md"), "Read the tide table.\n");
+        return [
+          tool("day", "set_run_limit", { runs_a_day: 5 }),
+          tool("week", "set_week_limit", { tokens: 1_000_000 }),
+        ];
+      },
+    });
+    folder = join(e.home, "bots", e.botId);
+    /** Each change's line, by its kind. */
+    const changes = (shown: Frame) =>
+      Object.fromEntries(
+        (shown.messages as Frame[])
+          .map((each) => (each.limitLowered ?? each.weekLowered ?? each.line) as Frame | null)
+          .filter((line) => line?.turnId !== undefined)
+          .map((line) => [line!.kind as string, line!]),
+      );
+    await e.turn("Set yourself up", { setup: true });
+    const all = (undone: boolean) => (shown: Frame) => {
+      const lines = Object.values(changes(shown));
+      return lines.length === 3 && lines.every((line) => line.undone === undone);
+    };
+    let shown = await snapshotWhen(e.peer, e.taskId, all(false));
+    const inIt = { turnId: turnIds(shown)[0], setup: true };
+    const kinds = ["run-limit-lowered", "week-limit-lowered", "skill-learned"];
+    expect(changes(shown)).toMatchObject(Object.fromEntries(kinds.map((kind) => [kind, inIt])));
+
+    for (const [t, undo, kind] of [
+      ["command", "bot.run-setting.undo", "run-limit-lowered"],
+      ["command", "bot.run-setting.undo", "week-limit-lowered"],
+      ["call", "bot.skill.undo", "skill-learned"],
+    ] as const) {
+      const { changeId } = changes(shown)[kind]!;
+      expect(await send(e.peer, t, undo, { botId: e.botId, changeId })).toMatchObject({ ok: true });
+    }
+    shown = await snapshotWhen(e.peer, e.taskId, all(true));
+    expect(changes(shown)).toMatchObject(Object.fromEntries(kinds.map((kind) => [kind, inIt])));
+  });
+
+  it("#9035: only setup: true asks for it", async () => {
+    const e = await engineWith(PLAYS);
+    const shown = await e.turn("Set yourself up", { setup: "yes" });
+    expect(madeIn(shown).map(({ setup }) => setup)).toEqual([undefined, undefined]);
+  });
+
+  it("#9035: a failed setup sent again still says so", async () => {
+    let failing = true;
+    const failed = {
+      type: "end",
+      outcome: "failed",
+      failure: { kind: "other", message: "It stopped." },
+    } as const;
+    const e = await engineWith({
+      get "Set yourself up"() {
+        const steps: ScriptStep[] = failing ? [failed] : PLAYS["Set yourself up"];
+        failing = false;
+        return steps;
+      },
+    });
+    const before = await e.turn("Set yourself up", { setup: true });
+    const asked = (before.messages as Frame[]).find((each) => each.role === "person");
+    await send(e.peer, "command", "message.send", {
+      taskId: e.taskId,
+      text: "Set yourself up",
+      again: asked!.id,
+    });
+    const shown = await snapshotWhen(
+      e.peer,
+      e.taskId,
+      (each) => lines(each).length === 2 && turnsEnded(1)(each),
+    );
+    expect(madeIn(shown).map(({ setup }) => setup)).toEqual([true, true]);
+  });
+});
 
 describe("#4094: a bot changes its own settings from its chat", () => {
   it("#4094: set_job saves the job as Settings does, says it in a line with Undo, and reads it back", async () => {

@@ -30,7 +30,7 @@ import {
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { updateCallers, type StartUpdate } from "../src/update-calls.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const ALLOW: RequestAnswer = { optionId: "allow_once" };
 const DECLINE: RequestAnswer = { optionId: "decline" };
@@ -400,6 +400,11 @@ describe("#3873: a bot updates the engine it runs on", () => {
         '{"refused":"no-room","missing":1600000000}',
         "There isn't enough free space there to back up your data before the update. Free up about 2 GB, then try again.",
       ],
+      // #8386: an engine that says both figures.
+      [
+        '{"refused":"no-room","missing":1200000000,"room":{"needed":3000000000,"free":1800000000}}',
+        "This update needs 3 GB free there. Only 1.8 GB is free. Make some room, then try again.",
+      ],
       ['{"refused":"disk-full"}', "There isn't enough free space there for the update."],
       [
         '{"refused":"not-running"}',
@@ -501,12 +506,6 @@ it("#4280: the welcome says of the desktop app's own engine alone that it runs w
 });
 
 let ids = 0;
-async function until(peer: Peer, found: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (found(frame)) return frame;
-  }
-}
 async function command(peer: Peer, kind: string, payload: Frame) {
   const id = `command-${++ids}`;
   peer.send({ t: "command", id, kind, payload });

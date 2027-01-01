@@ -21,6 +21,7 @@ import {
   cleanupLine,
   inspectionFailureDetails,
   inspectionFailureLine,
+  needsRoomLine,
 } from "../src/update-restart.ts";
 
 const snapshot: DesktopUpdateSnapshot = {
@@ -1454,6 +1455,53 @@ it("one filled button on the page: Restart to Update, else Download, else Update
     filled(render({ kind: "verified", offerId: "o", version: "1.1.0", size: 100 }, available).html),
   ).toEqual(["Restart to Update"]);
   expect(filled(render({ kind: "not-checked" }).html)).toEqual([]);
+});
+
+/** An update that waits for `needed` bytes where `free` are. */
+const waitsForRoom = (needed: number, free: number): DesktopUpdateSnapshot => ({
+  ...snapshot,
+  state: { kind: "verified", version: "1.1.0", offerId: "o", size: 100 },
+  install: { ...RESTART_READY, needsRoom: { needed, free } },
+});
+
+it("#8386: needed is rounded up and free down", () => {
+  for (const [needed, free, words] of [
+    [3_000_000_000, 1_800_000_000, "3 GB free. You have 1.8 GB."],
+    [2_910_000_001, 2_899_999_999, "3 GB free. You have 2.8 GB."],
+    // A hair short never reads as enough.
+    [3_000_000_000, 2_999_999_999, "3 GB free. You have 2.9 GB."],
+    [1_000_000_000, 999_999_999, "1 GB free. You have 999 MB."],
+    [999_100_000, 67_108_864, "1 GB free. You have 67 MB."],
+    [67_108_864, 0, "68 MB free. You have 0 MB."],
+  ] as const)
+    expect(needsRoomLine(waitsForRoom(needed, free))).toBe(
+      `This update needs ${words} Clawtrate stays on 1.0.0 until then.`,
+    );
+  expect(needsRoomLine({ ...waitsForRoom(2, 1), install: RESTART_READY })).toBeNull();
+});
+
+it("#8386: Settings and the panel say why the update waits, and offer Try again alone", () => {
+  const s = waitsForRoom(3_000_000_000, 1_800_000_000);
+  const line = "This update needs 3 GB free. You have 1.8 GB. Clawtrate stays on 1.0.0 until then.";
+  const { html, actions } = render(s.state, { install: s.install });
+  expect(firstRow(html)).toContain(line);
+  expect(greyLines(firstRow(html))).toBe(1);
+  expect(actions).toEqual(["Try again"]);
+  // Not a check: nothing says where one would look.
+  expect(html).not.toContain("for a newer build");
+  const panel = renderToStaticMarkup(
+    withBridge(
+      createElement(UpdateButton, {
+        reading: { ...idleReading, pending: null, snapshot: s },
+        waitingMessages: "",
+        onOpenUpdates: () => {},
+      }),
+    ),
+  );
+  expect(panel).toContain(`role="status">${line}</p>`);
+  expect(panel).toContain(">Try again</button>");
+  expect(panel).not.toContain(">Restart</button>");
+  expect(panel).not.toContain("keep working");
 });
 
 it("#6836: the panel shows three changes and counts only the remaining changes across upcoming builds", () => {

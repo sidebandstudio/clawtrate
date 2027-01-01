@@ -27,6 +27,7 @@ type Payload = Record<string, unknown>;
 type Answer = { value: unknown } | { refused: string };
 
 const TIDE = { name: "tide-table", description: "Read the tide table", text: "Steps." };
+const IMPORTED = [{ name: "plans.txt", text: "Bakes." }];
 const MADE = 0; // As the test record has its bot.
 
 /** Every file below `folder`, by its path, with what it holds; a folder by its name alone. */
@@ -61,6 +62,7 @@ function setUp() {
     return answer.value as T;
   };
   writeFileSync(join(folder, "MEMORY.md"), "- Likes tea.\n- Runs on Fridays.\n");
+  const { undo } = done("bot.memory.import", { notes: [{ name: "week.txt", text: "Naps." }] });
   done("bot.skill.add", TIDE);
   done("bot.skill.add", { ...TIDE, name: "old-notes" });
   const { archived } = done("bot.skill.remove", { name: "old-notes" });
@@ -73,7 +75,19 @@ function setUp() {
   const cut = done("bot.memory.remove", listed()[1]);
   const [tea] = listed();
   return {
-    ...{ home, botsRoot, botId, folder, db, record, call, archived: archived as string, tea, cut },
+    ...{
+      home,
+      botsRoot,
+      botId,
+      folder,
+      db,
+      record,
+      call,
+      archived: archived as string,
+      tea,
+      cut,
+      undo,
+    },
     /** Puts a folder with the same files in the bot's place, by default one made at another time. */
     replace(bot: Payload = { createdAt: 5 }) {
       const own = join(home, "own");
@@ -115,6 +129,8 @@ const SAVES: [string, (e: Home) => Answer][] = [
   ["a note changed by an older app", (e) => e.call("bot.memory.item", { ...e.tea, text: null })],
   ["a note's removal", (e) => e.call("bot.memory.remove", { ...e.tea })],
   ["a note put back", (e) => e.call("bot.memory.put-back", e.cut)],
+  ["notes from a file", (e) => e.call("bot.memory.import", { notes: IMPORTED })],
+  ["an import's Undo", (e) => e.call("bot.memory.undo-import", { undo: e.undo })],
   ["a new skill", (e) => e.call("bot.skill.add", { ...TIDE, name: "new-notes" })],
   ["a skill's removal", (e) => e.call("bot.skill.remove", { name: TIDE.name })],
   ["a skill put back", (e) => e.call("bot.skill.undo", { archived: e.archived })],
@@ -123,7 +139,7 @@ const SAVES: [string, (e: Home) => Answer][] = [
 ];
 
 /** Those that write a bot's own file, which is held to the folder that was checked. */
-const HELD_SAVES = SAVES.slice(0, 10);
+const HELD_SAVES = SAVES.slice(0, 12);
 
 const missing = (e: Home) => ({
   refused: `Bot's folder is missing. Put it back at ${e.folder}, or remove Bot.`,

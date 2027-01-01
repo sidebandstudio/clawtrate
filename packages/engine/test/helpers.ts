@@ -667,9 +667,14 @@ export function asReleaseWrote(raw: DatabaseSync, version: number): void {
   }
 }
 
+export function emptyRecordPath(path = recordPath()): string {
+  writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  return path;
+}
+
 /** Open this test's record without adding a bot. Only a new file gets the empty schema. */
 export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
-  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  if (!existsSync(path)) emptyRecordPath(path);
   const record = openRecord(path, options);
   onTestFinished(() => record.close());
   return record;
@@ -789,12 +794,18 @@ export function othersKept(home: string, until: number): string[] {
   return [copy, aside, link];
 }
 
+/** A disk with no room left for the last migration, as `noRoomAt` has it. */
+export const noRoomToMigrate = (): (() => void) => noRoomAt(MIGRATIONS.at(-1)!.sql);
+
+/** The first thing every start writes to the record, a new one or not. */
+export const FIRST_WRITE =
+  "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
+
 /**
- * A disk with no room left for the last migration, as SQLite itself finds and says it: the record
- * may grow by no page there. Gives what makes room again; the end of the test does too.
+ * A disk with no room left once a start comes to run `last`, as SQLite itself finds and says it: the
+ * record may grow by no page there. Gives what makes room again; the end of the test does too.
  */
-export function noRoomToMigrate(): () => void {
-  const last = MIGRATIONS.at(-1)!.sql;
+export function noRoomAt(last: string): () => void {
   const { exec } = DatabaseSync.prototype;
   const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
     this: DatabaseSync,

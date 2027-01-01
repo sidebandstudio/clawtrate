@@ -80,6 +80,7 @@ export function AppsPlaces({
             <RestingBridge state={place === live ? null : place.state}>
               <AppsView
                 {...props}
+                under={over}
                 state={place.state}
                 nav={visit}
                 resting={!here}

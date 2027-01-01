@@ -1506,7 +1506,7 @@ export function BotTeamSheet({
                           type="checkbox"
                           checked={on}
                           disabled={!on && members.length >= BOT_TEAM_MAX_BOTS}
-                          aria-label={each.name}
+                          aria-label={each.bot === null ? each.line : each.name}
                           onChange={() =>
                             pick(
                               on
@@ -1587,7 +1587,7 @@ export function BotTeamSheet({
                 <label key={each.id} className="b-field sp-team-role">
                   <span>
                     {each.bot ? <Avatar bot={each.bot} /> : <span className="sp-team-gone" />}
-                    {review && each.bot === null ? each.line : each.name}
+                    {each.bot === null ? each.line : each.name}
                   </span>
                   <textarea
                     className="input b-job"

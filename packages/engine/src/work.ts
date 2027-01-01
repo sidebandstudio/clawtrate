@@ -88,6 +88,8 @@ import {
   MOVE_NOT_JOINED,
   MOVE_NOT_LINKED,
   MOVE_TOO_OLD,
+  isKey as isMoveKey,
+  isTime as isMoveTime,
   leavingFor,
   moveOut,
   MoveRefused,
@@ -111,6 +113,7 @@ import {
   isDeviceName,
   isOffered,
   type Payload,
+  type ShellMove,
 } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
@@ -266,7 +269,9 @@ const HIDDEN = "[hidden]";
  * A refusal in this file's own words, which the home may be told. Anything else, such as a
  * program's error naming a path here, reaches the home only as a fixed line.
  */
-export class Said extends Error {}
+export class Said extends Error {
+  unfinished?: ShellMove["unfinished"];
+}
 /** A refusal the home says in words of its own: these are for one from before it could. */
 class SaidThere extends Said {
   readonly why:
@@ -1870,8 +1875,16 @@ export function startWork(options: WorkOptions): Work {
           if (waiting === undefined) return;
           moving.delete(id as string);
           if (body.ok === true) return waiting.resolve(body.value);
-          const { reason } = body;
-          return waiting.reject(new Said(isText(reason) ? reason.slice(0, 500) : MOVE_LOST));
+          const { reason, unfinishedBot, unfinishedCreatedAt } = body;
+          const refusal = new Said(isText(reason) ? reason.slice(0, 500) : MOVE_LOST);
+          // The destination is the engine on this link, never an id supplied in a refusal.
+          if (isText(reason) && isMoveKey(unfinishedBot) && isMoveTime(unfinishedCreatedAt))
+            refusal.unfinished = {
+              engineId: joined.engineId,
+              botId: unfinishedBot,
+              createdAt: unfinishedCreatedAt,
+            };
+          return waiting.reject(refusal);
         }
         if (kind === "tool.answer") {
           const waiting = isText(id) ? toolCalls.get(id) : undefined;
@@ -2231,7 +2244,15 @@ export function startWork(options: WorkOptions): Work {
     async move(botIds) {
       const { own, linked, parent, key, takes } = movingTo();
       const ask = (body: Payload) => linked.served.move(body);
-      return moveOut(own, ask, parent, key, botIds, linked.version, ...takes);
+      try {
+        return await moveOut(own, ask, parent, key, botIds, linked.version, ...takes);
+      } catch (error) {
+        if (!(error instanceof MoveRefused) || !error.unfinishedBot) throw error;
+        const { id: botId, createdAt } = error.unfinishedBot;
+        const refusal = new Said(error.message);
+        refusal.unfinished = { engineId: linked.joined.engineId, botId, createdAt };
+        throw refusal;
+      }
     },
     async check(botIds) {
       const { own, parent, key, takes } = movingTo();

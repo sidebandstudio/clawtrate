@@ -6,9 +6,11 @@
 import { trimTyped } from "@clawtrate/core";
 import {
   both,
+  carry,
   isSecretDraft,
   keptBeside,
   keptDraft,
+  onCarried,
   onDropped,
   readDraft,
   writeEntry,
@@ -44,6 +46,10 @@ const secrets = new Map<string, Secret>();
 const aside = new Map<string, string>();
 onDropped((which) => {
   for (const key of [...aside.keys()]) if (which(key)) aside.delete(key);
+});
+onCarried((from, to) => {
+  carry(secrets, from, to);
+  carry(aside, from, to);
 });
 const secretAt = (key: string) => (isSecretDraft(key) ? secrets.get(key) : undefined);
 

@@ -1,8 +1,8 @@
 // A bot's own effort and fast mode, changed from its chat (#3873): each with the write the effort
 // menu and the fast mode switch in its settings make (`bot.update`), in one commit with the line
 // that says it (`run-setting-changed`). The line keeps what was there and what the change set, so
-// its Undo puts back what was there, while the setting is still as the change left it. A bot turns
-// its fast mode off only: turning it on uses the person's plan faster, which only the person does.
+// its Undo puts back what was there, while the setting is still as the change left it. Fast mode
+// is only turned off here. On is a line of its own (`fast-mode.ts`), as it costs the person more.
 // Its daily run limit it may lower, or set when it has none, in a run the person's own message began
 // (#4319): never raise or turn off, which only the person does. So it is with its weekly limit in
 // tokens (#4659), of which it sets the number alone.

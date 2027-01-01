@@ -229,6 +229,20 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
     expect(row()).toMatchObject({ done: "Listed the T3 Code threads", title: null });
   });
 
+  it("#9096: the row of a bot turning T3 Code on or off says which, and when it was so already", () => {
+    const row = (title: string, more: object = {}) => {
+      const { engineTitle, ...call } = own("set_t3_code", title);
+      return clawtrateToolRow({ ...call, ...more, name: "", engineTitle } as never, {}, true);
+    };
+    expect(row("on")).toMatchObject({
+      action: "turn T3 Code on",
+      running: "Turning T3 Code on",
+      done: "Turned T3 Code on",
+    });
+    expect(row("off")).toMatchObject({ done: "Turned T3 Code off" });
+    expect(row("on", { existed: true })).toMatchObject({ done: "T3 Code was already on" });
+  });
+
   it("#3190: a call named as the engine's tool that its record does not hold keeps its own line", () => {
     const named = step("mcp__clawtrate__render_page", { title: "Tide tables" });
     const view = viewOf([named], { quiet: true });

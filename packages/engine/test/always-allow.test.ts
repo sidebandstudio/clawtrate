@@ -17,7 +17,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { BEFORE_ALLOWED_AT } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const MANAGER = "test-manager-without-owner";
@@ -34,13 +34,6 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
           : real.credentialScopes(credential, ownerSecret),
   };
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {

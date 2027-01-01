@@ -22,6 +22,7 @@ import {
   RECOVERY,
   stoppedRun,
   teamPlace,
+  timePassed,
 } from "./recovery-words.ts";
 import { switchNote } from "./refusals.ts";
 import { canManage } from "./runnable.ts";
@@ -155,8 +156,7 @@ export function TeamRecovery({
   const reopens = settled && !removed && original.mayReopen && connection.canOperate;
   // The answer's own chat, while it is one this person has here.
   const opens = original !== null && chat?.key === original.key ? original : null;
-  const { kind, at } = routine.schedule;
-  const over = kind === "at" && at !== null && Date.parse(at) <= now;
+  const over = timePassed(routine.schedule, now);
   const resumes = back && admin && "at" in check.resume ? check.resume.at : null;
   const runs = back && admin && check.mayRun && routine.cantReword !== true;
   const resuming = routine.id in actions.pending;
@@ -188,10 +188,10 @@ export function TeamRecovery({
             RECOVERY.usable,
             ...(resumes !== null
               ? [RECOVERY.next(datedWhen(resumes, now, routine))]
-              : !admin
-                ? [RECOVERY.someone]
-                : over
-                  ? [RECOVERY.passed]
+              : over
+                ? [RECOVERY.passed]
+                : !admin
+                  ? [RECOVERY.someone]
                   : "refused" in check.resume
                     ? [check.resume.refused]
                     : []),

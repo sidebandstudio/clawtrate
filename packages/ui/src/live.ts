@@ -270,6 +270,10 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["remove_device", ["remove a device", "Removing a device", "Removed a device"]],
   ["turn_sharing_off", ["turn off sharing", "Turning off sharing", "Turned off sharing"]],
   ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
+  [
+    "set_t3_code",
+    ["turn T3 Code on or off", "Turning T3 Code on or off", "Turned T3 Code on or off"],
+  ],
   // A send and a start are their Messaged card once the engine has the record of it.
   [
     "list_t3_threads",
@@ -392,6 +396,15 @@ export function clawtrateToolRow(
     };
   // A list of no project's threads only looks whether T3 Code is on; the engine names it then.
   const t3 = code === "list_t3_threads" ? titleText(call.engineTitle) : null;
+  // Which way it was asked to turn it, as the engine says it.
+  const way = code === "set_t3_code" ? titleText(call.engineTitle) : null;
+  if (way !== null)
+    return {
+      action: `turn T3 Code ${way}`,
+      running: `Turning T3 Code ${way}`,
+      done: call.existed === true ? `T3 Code was already ${way}` : `Turned T3 Code ${way}`,
+      title: "T3 Code",
+    };
   if (t3 !== null)
     return {
       action: `check whether ${t3} is on`,
@@ -533,6 +546,7 @@ const TOOL_NOUNS: Record<string, string> = {
   cancel_update: "Clawtrate",
   sign_in_agent: "An agent's sign-in",
   save_gmail_draft: "A draft",
+  set_t3_code: "T3 Code",
   list_t3_threads: "T3 Code threads",
   read_t3_thread: "A T3 Code thread",
   send_to_t3_thread: "T3 Code",
@@ -1855,14 +1869,20 @@ export type TurnErrorEnding = Exclude<
 /** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
 export const REASON_UNDER_DETAILS = "The reason is under Details.";
 const SHORT_REASON_MAX_CHARS = 160;
+/** A path, or a system's error code: the system's words, which say nothing a person can use. */
+const SYSTEM_WORDS =
+  /(?:^|[\s'"(])(?:\/[^\s/]+\/|[A-Za-z]:\\)|\bE(?:ACCES|PERM|NOENT|NOTDIR|NOSPC|DQUOT|ROFS|IO|BUSY|MFILE|NFILE|AGAIN|INVAL|LOOP|PIPE|CONN[A-Z]+|TIMEDOUT|NOTFOUND|(?:HOST|NET)UNREACH)\b/;
 
 /**
  * What is under Details, for the card to say itself, as the routine's page says it; null for one
- * that is long, or has a program's data or markup in it, which stays there.
+ * that is long, or has a program's data or markup or the system's own words in it, which stays there.
  */
 export function shortReason(details: string | null): string | null {
   const text = details?.trim() ?? "";
-  return text === "" || text.length > SHORT_REASON_MAX_CHARS || /\{|<[a-z!/]/i.test(text)
+  return text === "" ||
+    text.length > SHORT_REASON_MAX_CHARS ||
+    /\{|<[a-z!/]/i.test(text) ||
+    SYSTEM_WORDS.test(text)
     ? null
     : text;
 }
@@ -1872,7 +1892,7 @@ export function shortReason(details: string | null): string | null {
  * conversation too long to go on, a rule the bot's agent can't be held to, or a program that ended
  * and may have the message. The program's own words, or that line again, are beside it.
  */
-const saysWhatToDo = (run: Run): boolean =>
+const saysWhatToDo = (run: Pick<Run, "error">): boolean =>
   (run.error?.kind === "other" || run.error?.kind === "process-ended") &&
   run.error.detail !== undefined;
 
@@ -1881,7 +1901,11 @@ export const usageLimitReason = ({ free, resetsAt, message }: NonNullable<Run["e
   free && resetsAt === undefined ? message : RUNS_ON_WORDS.turnUsageLimit;
 
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
-function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
+export function failedTurnReason(
+  run: Pick<Run, "error">,
+  reason: string,
+  connection?: EngineConnection,
+): string {
   const engine = connection?.engine === true;
   // On the engine its record's kind says first; the program's words only where it says no more.
   if (engine) {

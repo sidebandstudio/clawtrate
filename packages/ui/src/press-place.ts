@@ -27,6 +27,18 @@ function raiseFloor(scroller: Element, top: number): void {
   if (floorTop(scroller) < top) moveFloor(scroller, top);
 }
 
+/**
+ * Room above the chat's messages while one is pressed. A chat scrolled to its start can't be moved
+ * down any further, so as what is above the press goes, such as a working line, this takes its place.
+ */
+const roomAbove = (scroller: Element): number =>
+  Number.parseFloat((scroller.firstElementChild as HTMLElement | null)?.style.marginTop ?? "") || 0;
+
+function makeRoom(scroller: Element, room: number): void {
+  const column = scroller.firstElementChild as HTMLElement | null;
+  if (column && roomAbove(scroller) !== room) column.style.marginTop = room > 0 ? `${room}px` : "";
+}
+
 export type PressPlace = ReturnType<typeof pressPlace>;
 
 export function pressPlace() {
@@ -72,6 +84,7 @@ export function pressPlace() {
       if (!held) return;
       const { scroller, floor } = held;
       held = null;
+      makeRoom(scroller, 0);
       moveFloor(scroller, floor);
     },
     /** The page's frame that is pressed, if it is one. */
@@ -105,8 +118,10 @@ export function pressPlace() {
         return 0;
       }
       const before = scroller.scrollTop;
-      raiseFloor(scroller, before + off);
-      scroller.scrollTop = before + off;
+      const to = before + off - roomAbove(scroller);
+      makeRoom(scroller, Math.max(0, -to));
+      raiseFloor(scroller, to);
+      scroller.scrollTop = to;
       read();
       return scroller.scrollTop - before;
     },

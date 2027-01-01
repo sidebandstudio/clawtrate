@@ -17,9 +17,11 @@ import {
 import { useCallback, useSyncExternalStore } from "react";
 import { inOrder } from "./came-back.ts";
 import {
+  carry,
   keepWords,
   keptWords,
   letGoTyped,
+  onCarried,
   onDropped,
   readDraft,
   removeStoredDraft,
@@ -276,6 +278,14 @@ function dropAt(key: string): void {
 onDropped((which) => {
   for (const key of new Set([...held.keys(), ...sending.keys()]))
     if (which(`engine:${key.replace("\n", "|")}`)) dropAt(key);
+});
+
+onCarried((...keys) => {
+  const [from, to] = keys.map((key) => key.replace(/^engine:/, "").replace("|", "\n"));
+  carry(held, from!, to!);
+  for (const each of [unkept, looked])
+    if (each.delete(from!)) each.add(to!);
+    else each.delete(to!);
 });
 
 /** The places of the passages a restart would end: those the browser's storage didn't take. */

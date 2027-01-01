@@ -204,6 +204,8 @@ export function taskLabel(task: Task, state: RunState | null, unread: boolean): 
 export const LIST_WORDS = {
   loadingTitle: "Loading bots",
   loadingBody: "Loading this gateway's bots.",
+  awayTitle: "Bots not loaded yet",
+  awayBody: "Your bots show here once this iPhone connects.",
   emptyTitle: "No bots",
   emptyBody: "Bots appear here once the gateway has one.",
   failedTitle: "Couldn't load bots and tasks",
@@ -225,7 +227,7 @@ export function noTasksBody(botName: string): string {
 }
 
 /**
- * The list's note when it has no bot to show: while they load, when the read
+ * The list's note when it has no bot to show: before they are read, while they load, when the read
  * failed (an unsuccessful read never says the gateway has none), and when the
  * gateway has none, said with a team to one who makes no bot as who can. Null when there are bots.
  */
@@ -252,6 +254,13 @@ export function listNote(
         discovery.error ??
         (on === undefined ? W.failedBody : `Couldn't load the bots and tasks on ${on}.`),
       state: "failed",
+    };
+  // Never read, so nobody knows yet whether there are any.
+  if (discovery.status === "idle")
+    return {
+      title: W.awayTitle,
+      body: on === undefined ? W.awayBody : `The bots on ${on} show here once it connects.`,
+      state: "loading",
     };
   if (!makes) return { title: NO_BOTS_WORDS.title, body: NO_BOTS_WORDS.who, state: "empty" };
   const empty = on === undefined ? W.emptyBody : `No bots on ${on} yet.`;
