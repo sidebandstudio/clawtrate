@@ -964,6 +964,8 @@ export class DesktopUpdateService {
     if (this.closed || this.idleLook || this.restarting || this.switching || this.work) return;
     if (state.kind !== "verified") return;
     if (install.kind !== "restart-available" || install.offerId !== state.offerId) return;
+    // Only another try shows that a full disk has room again.
+    if (install.needsRoom?.full) return;
     if (install.needsRoom ? this.quietRead : !this.installsByItself(at)) return;
     // A look that fails holds the update, as a condition would; the next minute looks again.
     const holds = () => idle().catch(() => false);
@@ -1388,8 +1390,14 @@ export class DesktopUpdateService {
           ...(this.options.store.markQuit && { marksQuit: true }),
         }),
       );
-    } catch {
-      return this.closed ? this.reply("superseded") : fail("attempt-not-saved");
+    } catch (error) {
+      if (this.closed) return this.reply("superseded");
+      if (!["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException).code ?? ""))
+        return fail("attempt-not-saved");
+      // Nothing was tried and the checked file is still good: it waits for room, and for a press.
+      this.taking = null;
+      const needsRoom = { needed: 0, free: 0, full: true } as const;
+      return putBack(undefined, { ...capability, needsRoom });
     }
     // A failure before anything reached the system owes no quit: the attempt is kept without
     // that mark, so the next start doesn't report a quit that never had to happen.

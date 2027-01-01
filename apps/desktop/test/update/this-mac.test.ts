@@ -538,6 +538,26 @@ it("#9097: without room for the update it says so and restarts nothing, and the 
   expect(s.download).toHaveBeenCalledOnce();
 });
 
+it("#9443: a disk too full to write on says so, and the next press goes on with the same file", async () => {
+  const s = stand();
+  await s.mac.open();
+  s.askRestart.mockImplementationOnce(async () => {
+    const needsRoom = { needed: 0, free: 0, full: true as const };
+    s.set(VERIFIED, { install: { kind: "restart-available", offerId: "a", needsRoom } });
+    return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
+  });
+  s.mac.update(id);
+  await vi.waitFor(() =>
+    expect(s.mac.get()).toMatchObject({
+      ready: { id, downloaded: true },
+      last: { kind: "failed", at: "restart", reason: "disk-full", again: true },
+    }),
+  );
+  s.mac.update(id);
+  await s.at("restarting");
+  expect(s.download).toHaveBeenCalledOnce();
+});
+
 it("#9097: the new version counts as done only once its engine has answered", async () => {
   const s = stand({ running: "0.2.258" });
   s.connected(false);

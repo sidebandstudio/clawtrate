@@ -504,7 +504,9 @@ export function thisMacUpdate(options: ThisMacOptions) {
       if (waits) continue;
       // The file stays, and the next press looks for room again.
       if (install.kind === "restart-available" && install.needsRoom)
-        return void fail("restart", of.app!, "no-room", { room: install.needsRoom });
+        return void fail("restart", of.app!, install.needsRoom.full ? "disk-full" : "no-room", {
+          room: install.needsRoom,
+        });
       // Settings or the menu asked at the same moment and this was their answer, or the bots'
       // engine didn't say in time that it starts nothing new.
       if (!asked && unasked++ < TRIES) {
