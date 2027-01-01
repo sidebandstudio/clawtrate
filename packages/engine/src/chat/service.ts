@@ -993,6 +993,7 @@ export class ChatServices {
       // A press needs its addresses until the service answers, even after the post went.
       if (this.chat.pressed(seq) === undefined) this.#forget(seq);
     }
+    this.#addresses();
   }
 
   /** Forgets each address whose time is over, by itself too: nothing else may happen by then. */
