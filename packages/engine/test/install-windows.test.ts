@@ -30,9 +30,9 @@ import {
   type WindowsAttempt,
   type WindowsInstall,
 } from "../src/agents/install-windows.ts";
-import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
+import { JOB_EMPTY, MAY_INSTALL_MS } from "../src/agents/install-windows-check.ts";
 import { INSTALL_LIMIT_MS, INSTALL_SETTLE_MS, spawnSetUpProgram } from "../src/agents/setup.ts";
-import { ICACLS, madeUpJob, nameOf, POWERSHELL, windowsComputer } from "./windows-installs.ts";
+import { ICACLS, JOB, madeUpJob, nameOf, POWERSHELL, windowsComputer } from "./windows-installs.ts";
 
 const SETUP = "setup.exe";
 /** What the made-up disk does: names of files it holds, no room, times that move, reads it blocks. */
@@ -579,7 +579,7 @@ describe("an install on Windows", () => {
   });
 
   it.each(["while the installer runs", "while it counts"])(
-    "#2109: when what holds the job dies %s, nobody has counted, so the folder and the lock stay for as long as the engine runs",
+    "#2109: when what holds the job dies %s, nobody has counted, so the folder and the lock stay until a press finds that Windows has the job no more",
     async (when) => {
       const { pc, answer, setup, job, busy } = await inJob();
       if (when === "while it counts") {
@@ -595,7 +595,32 @@ describe("an install on Windows", () => {
       await aWhile();
       expect(pc.left()).toHaveLength(1);
       expect(await busy()).toEqual(failed("busy"));
-      expect(await pc.install("claude")).toEqual(failed("busy"));
+      // The job is there, or PowerShell doesn't say.
+      for (const says of ["there", "something else"]) {
+        pc.computer.jobIs = says;
+        expect(await pc.install("claude")).toEqual(failed("busy"));
+        expect(pc.started.at(-1)!.launch.args.at(-1)).toContain(`'${JOB}'`);
+      }
+      pc.computer.jobIs = undefined;
+      const silent = pc.install("claude");
+      await vi.waitFor(() => expect(pc.started.at(-1)!.ended).toBe(0));
+      await aWhile();
+      pc.clock.advance(MAY_INSTALL_MS);
+      expect(await silent).toEqual(failed("busy"));
+      expect(pc.left()).toHaveLength(1);
+      // Gone: what was left is cleared, and the press installs.
+      pc.computer.jobIs = "gone";
+      const again = pc.install("claude");
+      const second = await vi.waitFor(() => {
+        const [, found] = pc.started.filter(({ launch }) => nameOf(launch) === SETUP);
+        expect(found).toBeDefined();
+        return found!;
+      });
+      expect(pc.left()).toHaveLength(1);
+      pc.there.add("claude");
+      second.exit(0);
+      expect(await again).toEqual({ result: "installed" });
+      expect(pc.left()).toEqual([]);
     },
   );
 

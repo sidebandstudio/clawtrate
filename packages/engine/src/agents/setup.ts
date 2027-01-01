@@ -1280,6 +1280,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const noCommand = new Set<BotAgent>();
   /** Those whose installer didn't end when it was told to, until it has: none starts beside it. */
   const runsOn = new Set<BotAgent>();
+  /** For those of them whose end nobody saw: clears up once Windows says that it's over. */
+  const clears = new Map<BotAgent, () => Promise<boolean>>();
   /** An installer of `agent` was let run, or its program starts. */
   const allowed = (agent: BotAgent): void => {
     noCommand.delete(agent);
@@ -2275,7 +2277,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     stopped: () => boolean,
     began: () => void,
   ): Promise<InstallAnswer> => {
-    if (runsOn.has(agent)) return failed("busy");
+    if (runsOn.has(agent)) {
+      if (!(await clears.get(agent)?.())) return failed("busy");
+      clears.delete(agent);
+      runsOn.delete(agent);
+    }
     const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
     await cleared;
     let ran = false;
@@ -2307,6 +2313,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         atStep(agent, "check");
         changed();
       },
+      uncounted: (clear) => void clears.set(agent, clear),
       endedLate: () => {
         runsOn.delete(agent);
         if (!closed) void lookAfterInstaller(agent, false).then(changed);

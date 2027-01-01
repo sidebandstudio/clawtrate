@@ -50,6 +50,7 @@ export const unanswered = (late: boolean) => (late ? "check-too-long" : "could-n
 
 /** Windows' own calls these lines make: where each is, what it gives back and what it takes. */
 const CALLS = {
+  CreateJobObjectW: ["kernel32", "[IntPtr]", "[IntPtr],[String]"],
   OpenJobObjectW: ["kernel32", "[IntPtr]", "[UInt32],[Boolean],[String]"],
   QueryInformationJobObject: [
     "kernel32",
@@ -76,9 +77,8 @@ const CALLS = {
   WTHelperGetProvSignerFromChain: ["wintrust", "[IntPtr]", "[IntPtr],[UInt32],[Boolean],[UInt32]"],
 } as const;
 
-/** The one call whose error is kept, for `GetLastWin32Error`: it tells a new job from one there. */
-const CREATES_JOB =
-  "$d=[Runtime.InteropServices.DllImportAttribute]; $t.DefineMethod('CreateJobObjectW','Public, Static, PinvokeImpl',[IntPtr],[Type[]]@([IntPtr],[String])).SetCustomAttribute([Reflection.Emit.CustomAttributeBuilder]::new($d.GetConstructor([Type[]]@([String])),[Object[]]@('kernel32.dll'),[Reflection.FieldInfo[]]@($d.GetField('SetLastError'),$d.GetField('CharSet')),[Object[]]@($true,[Runtime.InteropServices.CharSet]::Unicode)))";
+/** The calls whose error is kept, for `GetLastWin32Error`: a job that's there is told from none by it. */
+const KEEPS_ERROR: readonly string[] = ["CreateJobObjectW", "OpenJobObjectW"];
 
 /**
  * Lines that make `$k`, whose methods are the calls `names`. It is made in memory: `Add-Type` would
@@ -88,9 +88,11 @@ export const callsOf = (
   ...names: readonly (keyof typeof CALLS | "CreateJobObjectW")[]
 ): string[] => [
   "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Calls','Public, Class')",
+  "$d=[Runtime.InteropServices.DllImportAttribute]",
   ...names.map((name) => {
-    if (name === "CreateJobObjectW") return CREATES_JOB;
     const [dll, returns, takes] = CALLS[name];
+    if (KEEPS_ERROR.includes(name))
+      return `$t.DefineMethod('${name}','Public, Static, PinvokeImpl',${returns},[Type[]]@(${takes})).SetCustomAttribute([Reflection.Emit.CustomAttributeBuilder]::new($d.GetConstructor([Type[]]@([String])),[Object[]]@('${dll}.dll'),[Reflection.FieldInfo[]]@($d.GetField('SetLastError'),$d.GetField('CharSet')),[Object[]]@($true,[Runtime.InteropServices.CharSet]::Unicode)))`;
     return `$t.DefinePInvokeMethod('${name}','${dll}.dll','Public, Static, PinvokeImpl','Standard',${returns},[Type[]]@(${takes}),'Winapi','Unicode').SetImplementationFlags('PreserveSig')`;
   }),
   "$k=$t.CreateType()",
@@ -171,6 +173,23 @@ export async function makeJob(at: Asker): Promise<Job | InstallReason> {
   if (said === "administrator") return "as-administrator";
   if (said === "no-job") return "cannot-start";
   return said === "limited" ? "blocked-by-policy" : unanswered(late);
+}
+
+/**
+ * Whether Windows has no job `name` any more. Its name goes with the last hold on it, and then Windows
+ * ends all that is in it, which no program can leave. Nobody counts them, so one may still be there for
+ * a moment, such as until a write to the disk is done, but none runs on.
+ */
+export async function isJobGone(at: Asker, name: string): Promise<boolean> {
+  const code = [
+    "$ErrorActionPreference='Stop'",
+    ...callsOf("OpenJobObjectW"),
+    // JOB_OBJECT_QUERY, and ERROR_FILE_NOT_FOUND.
+    `$job=$k::OpenJobObjectW(4,$false,'${name}')`,
+    "$none=[Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 2",
+    "if ($job -eq [IntPtr]::Zero -and $none) {'gone'} else {'there'}",
+  ].join("\n");
+  return (await ask(at, code, MAY_INSTALL_MS)).said === "gone";
 }
 
 /** The calls that `inJob` and `SETTLES` make. */

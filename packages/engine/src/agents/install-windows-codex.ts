@@ -242,7 +242,7 @@ const prepare: WindowsInstall["prepare"] = async (attempt) => {
       command: powershell,
       args: [...POWERSHELL_ARGS, holder(path, sum, job.name)],
     },
-    job: job.holder,
+    job,
     failed({ code }) {
       if (code === FINISHED_PATH_LEFT || code === FAILED_PATH_LEFT) attempt.pathLeft();
       return code !== null && code in ENDS ? ENDS[code] : "installer-failed";

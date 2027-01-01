@@ -14,7 +14,7 @@ import type { BotAgent, InstallStep } from "../wire/frames.ts";
 import type { InstallerGet } from "./install.ts";
 import { variable } from "./installers.ts";
 import type { AwayChild, InstallAnswer, SetUpChild, SetUpEnd } from "./setup.ts";
-import { JOB_EMPTY } from "./install-windows-check.ts";
+import { isJobGone, JOB_EMPTY, type Job } from "./install-windows-check.ts";
 import { installClaude } from "./install-windows-claude.ts";
 import { installCodex } from "./install-windows-codex.ts";
 import type { Made, MadeNotes } from "./install-left.ts";
@@ -50,10 +50,10 @@ export interface WindowsReady {
   /** One of the install's `files`, in its folder, or Windows' PowerShell. It runs in the home folder. */
   readonly launch: WindowsLaunch;
   /**
-   * What holds the job that `launch` joins before anything of the installer runs. A line ends the job,
-   * and its own end with `JOB_EMPTY` says that Windows counts no program in it any more.
+   * The job that `launch` joins before anything of the installer runs. A line to its holder ends it,
+   * and the holder's own end with `JOB_EMPTY` says that Windows counts no program in it any more.
    */
-  readonly job: AwayChild;
+  readonly job: Job;
   /** Why it failed, from how it ended; undefined when it ended well. */
   failed(end: SetUpEnd): InstallReason | undefined;
   /** Whether it is still protected as it was checked: asked right before its start. */
@@ -388,12 +388,14 @@ export interface WindowsInstalling extends Pick<
   ended(runs: boolean): void;
   /** Called when an installer that didn't end when it was told to has ended after all. */
   endedLate(): void;
+  /**
+   * Called when what held the job died, so nobody knows when the last of the installer ended. `clears`
+   * asks Windows whether the job is gone, and only then clears up and brings true.
+   */
+  uncounted(clears: () => Promise<boolean>): void;
   /** How long the installer may run. */
   readonly limitMs: number;
 }
-
-/** The locks of installs whose end nobody saw: each is kept until this engine ends. */
-const uncounted = new Set<HomeLock | undefined>();
 
 /**
  * One install, from the look that finds no program to the installer's end: `ran` when that was
@@ -409,8 +411,8 @@ export async function installOnWindows(
   const over = new AbortController();
   const { signal } = over;
   let installer: SetUpChild | undefined;
-  /** What holds its job, and whether all that ran in it is known to have ended. */
-  let job: WindowsReady["job"] | undefined;
+  /** Its job, and whether all that ran in it is known to have ended. */
+  let job: Job | undefined;
   let empty: Promise<boolean> = Promise.resolve(true);
   /** Whether a program of the installer's may still run. */
   let left = false;
@@ -458,13 +460,16 @@ export async function installOnWindows(
     over.abort();
     return (ending ??= (async () => {
       // The job's holder is asked and not ended: without it nobody can count what still runs.
-      job?.write("\n");
-      for (const child of running) if (child !== job) void child.end().catch(() => {});
+      job?.holder.write("\n");
+      for (const child of running) if (child !== job?.holder) void child.end().catch(() => {});
       if (running.size > 0 || left) await inTime(allEnded(), after, END_MS, new AbortController());
     })());
   };
   let lock: HomeLock | undefined;
   let made: Made | undefined;
+  const fixed = (launch: WindowsLaunch, cwd: string): ProgramLaunch => ({
+    ...{ command: launch.command, args: launch.args, env: { ...windows.env }, cwd },
+  });
   try {
     const there = await isThere();
     if (there !== false) return there ? "already" : "cannot-start";
@@ -480,9 +485,6 @@ export async function installOnWindows(
       if ((await soon(() => closes.exited, CLOSE_FOLDER_MS))?.code !== 0) return "cannot-start";
       if (!isStill(home, attempt)) return "cannot-start";
     }
-    const fixed = (launch: WindowsLaunch, cwd: string): ProgramLaunch => ({
-      ...{ command: launch.command, args: launch.args, env: { ...windows.env }, cwd },
-    });
     const preparing = () =>
       install.prepare({
         ...{
@@ -510,7 +512,7 @@ export async function installOnWindows(
     if (still !== false) return still ? "already" : "cannot-start";
     // With no wait from here to the start.
     if (!isStill(home, attempt) || got.isHeld?.() === false) return "cannot-start";
-    if (got.job.isRunning?.() === false) return "cannot-start";
+    if (got.job.holder.isRunning?.() === false) return "cannot-start";
     const notStarted = got.notStarted ?? "cannot-start";
     let child: SetUpChild;
     try {
@@ -522,7 +524,7 @@ export async function installOnWindows(
     installer = child;
     job = got.job;
     left = true;
-    empty = Promise.all([child.exited, job.exited]).then(([, { code }]) => {
+    empty = Promise.all([child.exited, job.holder.exited]).then(([, { code }]) => {
       left = code !== JOB_EMPTY;
       return !left;
     });
@@ -550,6 +552,16 @@ export async function installOnWindows(
       }
     };
     if (running.size === 0 && !left) await tidy();
-    else void allEnded().then((all) => (all ? tidy() : void uncounted.add(lock)));
+    else
+      void allEnded().then((all) => {
+        if (all) return tidy();
+        const talk: WindowsAttempt["talk"] = (launch, pick) =>
+          engine.startTalk(fixed(launch, home), pick);
+        engine.uncounted(async () => {
+          const gone = await isJobGone({ windows, now, after, over: closing, talk }, job!.name);
+          if (gone) await tidy();
+          return gone;
+        });
+      });
   }
 }

@@ -63,7 +63,7 @@ export function madeUpJob() {
       end.resolve({ code, signal: null, started: true });
     },
   };
-  return job;
+  return Object.assign(job, { name: JOB, holder: job });
 }
 
 /** The name of the file a start runs, whichever system's path it has. */
@@ -103,6 +103,8 @@ export function windowsComputer({
     closes: 0 as number | undefined,
     /** What PowerShell says at once to the question before any download; undefined, and a test does. */
     may: undefined as string | undefined,
+    /** What PowerShell says to the question whether a job is still there. */
+    jobIs: "gone" as string | undefined,
     /** Whether it then counts nothing in the job at once when it is asked to end it. */
     counts: true,
     /** What a start throws at once, if anything, as Node does for some that Windows refuses. */
@@ -144,6 +146,10 @@ export function windowsComputer({
     if (computer.may !== undefined && holds) {
       child.print(computer.may);
       if (!computer.may.startsWith("can ")) child.exit(0);
+    }
+    if (launch.args.at(-1)?.includes("'gone'") && computer.jobIs !== undefined) {
+      child.print(computer.jobIs);
+      child.exit(0);
     }
     return {
       exited: end.promise,

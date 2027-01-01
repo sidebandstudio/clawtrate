@@ -22,7 +22,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { InstallerGet } from "../src/agents/install.ts";
 import { claudeInstall, PUBLISHER } from "../src/agents/install-windows-claude.ts";
-import { JOB_EMPTY, makeJob } from "../src/agents/install-windows-check.ts";
+import { isJobGone, JOB_EMPTY, makeJob } from "../src/agents/install-windows-check.ts";
 import { madeNotes } from "../src/agents/install-left.ts";
 import {
   installOnWindows,
@@ -143,6 +143,7 @@ async function installed({
     return () => clearInterval(timer);
   };
   let holder: AwayChild | undefined;
+  let clears: (() => Promise<boolean>) | undefined;
   const closing = new AbortController();
   if (outlasts === "the engine's close") onceBoth(() => closing.abort());
   // The installer runs in the home folder, where `install` is this file to Node.
@@ -192,6 +193,7 @@ async function installed({
     began: () => {},
     ended: () => {},
     endedLate: () => {},
+    uncounted: (clear) => void (clears = clear),
     limitMs: LIMIT,
   });
   // At once: none of them may still be there as the answer comes.
@@ -202,7 +204,15 @@ async function installed({
     result,
     ran: existsSync(ran) ? (JSON.parse(readFileSync(ran, "utf8")) as unknown) : undefined,
     fetched,
-    ...(alive && { alive, later: () => alive.filter(isAlive) }),
+    ...(alive && {
+      alive,
+      later: () => alive.filter(isAlive),
+      /** Asks Windows whether the job is gone, and what is left then. */
+      async clears() {
+        const gone = await clears!();
+        return { gone, left: readdirSync(join(local, "Temp")) };
+      },
+    }),
     left: readdirSync(join(local, "Temp")),
   };
 }
@@ -284,6 +294,8 @@ describe.runIf(process.platform === "win32")(
         const got = await installed({ install: installOf(SIGNER), outlasts: "its job's holder" });
         expect(got).toMatchObject({ result: "timed-out", left: [expect.any(String)] });
         await vi.waitFor(() => expect(got.later!()).toEqual([]), { timeout: 30_000 });
+        // The next press finds no such job any more, and clears up.
+        expect(await got.clears!()).toEqual({ gone: true, left: [] });
       },
       SLOW,
     );
@@ -301,38 +313,39 @@ describe.runIf(process.platform === "win32")(
         )!;
         const name = randomBytes(16).toString("hex").toUpperCase();
         const own = "[BitConverter]::ToString($random).Replace('-','')";
-        const make = () =>
-          makeJob({
-            ...{
-              windows,
-              now: Date.now,
-              after: () => () => {},
-              over: new AbortController().signal,
-            },
-            talk({ command, args }, pick) {
-              const text = args.at(-1)!;
-              expect(text.split(own)).toHaveLength(2);
-              const changed = text
-                .replace(own, `'${name}'`)
-                .replace(/^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu, "")
-                .replace(
-                  "\n[void][Console]::In.ReadLine()",
-                  `\n$me=[Diagnostics.Process]::GetCurrentProcess(); [IO.File]::WriteAllText('${memory}','private '+[Math]::Round($me.PrivateMemorySize64/1MB)+' MB, working set '+[Math]::Round($me.WorkingSet64/1MB)+' MB')$&`,
-                );
-              const env = { ...windows.env };
-              return spawnAwayProgram(
-                { command, args: [...args.slice(0, -1), changed], env, cwd: home },
-                pick,
+        const asker: Parameters<typeof makeJob>[0] = {
+          ...{
+            windows,
+            now: Date.now,
+            after: () => () => {},
+            over: new AbortController().signal,
+          },
+          talk({ command, args }, pick) {
+            const text = args.at(-1)!;
+            const changed = text
+              .replace(own, `'${name}'`)
+              .replace(/^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu, "")
+              .replace(
+                "\n[void][Console]::In.ReadLine()",
+                `\n$me=[Diagnostics.Process]::GetCurrentProcess(); [IO.File]::WriteAllText('${memory}','private '+[Math]::Round($me.PrivateMemorySize64/1MB)+' MB, working set '+[Math]::Round($me.WorkingSet64/1MB)+' MB')$&`,
               );
-            },
-          });
+            const env = { ...windows.env };
+            return spawnAwayProgram(
+              { command, args: [...args.slice(0, -1), changed], env, cwd: home },
+              pick,
+            );
+          },
+        };
+        const make = () => makeJob(asker);
         const job = await make();
         if (typeof job === "string") throw new Error(job);
         expect(job.name).toBe(`Local\\Clawtrate-${name}`);
         expect(await make()).toBe("cannot-start");
+        expect(await isJobGone(asker, job.name)).toBe(false);
         await vi.waitFor(() => expect(existsSync(memory)).toBe(true), { timeout: 30_000 });
         job.holder.write("\n");
         expect((await job.holder.exited).code).toBe(JOB_EMPTY);
+        expect(await isJobGone(asker, job.name)).toBe(true);
         await annotate(readFileSync(memory, "utf8"));
         // One that is gone by then, as when what held it died.
         const gone = withText(installOf(SIGNER), (text) =>

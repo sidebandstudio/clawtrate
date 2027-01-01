@@ -226,7 +226,7 @@ export const claudeInstall = (publisher: string): WindowsInstall => ({
         command: at.windows.powershell,
         args: [...POWERSHELL_ARGS, installCode(path, job.name)],
       },
-      job: job.holder,
+      job,
       failed({ code: ended }) {
         if (ended === FINISHED) return undefined;
         if (ended === NOT_HELD) return "cannot-start";

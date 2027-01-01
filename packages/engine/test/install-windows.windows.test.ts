@@ -57,6 +57,7 @@ function computer() {
       began: () => {},
       ended: () => {},
       endedLate: () => {},
+      uncounted: () => {},
       limitMs: 60_000,
     });
   return { home, temp, windows, run };
@@ -125,8 +126,11 @@ describe.runIf(process.platform === "win32")("an install on real Windows", () =>
           launch: { command, args: ["-e", code] },
           // It starts no other program, so it runs in none.
           job: {
-            exited: Promise.resolve({ code: JOB_EMPTY, signal: null, started: true }),
-            ...{ address: Promise.resolve(undefined), end: async () => {}, write: () => true },
+            name: "",
+            holder: {
+              exited: Promise.resolve({ code: JOB_EMPTY, signal: null, started: true }),
+              ...{ address: Promise.resolve(undefined), end: async () => {}, write: () => true },
+            },
           },
           failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
         };
