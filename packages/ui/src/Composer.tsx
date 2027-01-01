@@ -201,6 +201,7 @@ import {
   askOf,
   keepSend,
   keepWaiting,
+  lookedAt,
   keyIn,
   NO_ROOM,
   onKeptSends,
@@ -924,11 +925,12 @@ export function cancelEdit(
 }
 
 /** Send on the row of a message that Cancel left beside the box: it goes as it was, once. */
-export function sendCanceled(
+export async function sendCanceled(
   bridge: ClawtrateBridge,
   taskKey: string,
   { name, send }: WaitingSend,
-): void {
+): Promise<void> {
+  await lookedAt(send.id);
   const { said: _said, canceled: _canceled, ...original } = send;
   const kept = keepWaiting(name, original);
   if (kept) sendAsItWas(bridge, keyIn(name, send), taskKey, kept, original);
