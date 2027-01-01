@@ -230,6 +230,20 @@ describe("#3873: a bot copies a bot when the person asks", () => {
     expect(e.said()[0]!.line).toMatchObject({ undone: true });
   });
 
+  it("#9482: a second copy of a bot takes the first number free after its name, on its card too", async () => {
+    const e = await bots({ permissions: "ask" });
+    e.asked();
+    for (const name of ["Writer copy", "Writer copy 2"]) {
+      e.answers.push(ALLOW);
+      expect(await e.call(copyBot, { bot: "Writer" })).toContain(`called ${name}.`);
+      expect(e.cards.at(-1)!.prompt).toBe(`Make a copy of Writer, called ${name}?`);
+    }
+    // A name the person gave is theirs to change.
+    expect(await e.call(copyBot, { bot: "Writer", name: "writer copy" })).toEqual({
+      refused: "Another bot is already called Writer copy.",
+    });
+  });
+
   it("#3873: a copy a person has used stays: its Undo is refused", async () => {
     const e = await bots();
     e.asked();

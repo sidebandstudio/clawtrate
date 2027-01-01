@@ -16,9 +16,10 @@ import {
   TASKS_STAY,
 } from "../bots/delete-words.ts";
 import { backNotAsked } from "../bots/asked.ts";
+import { numberedName } from "../bots/bot.ts";
 import { canPutBack } from "../bots/deleted.ts";
 import { nameInLine } from "../bots/make.ts";
-import { BOT_DELETED, neverMade, sameName, type BotRow } from "../bots/record.ts";
+import { BOT_DELETED, namedOther, neverMade, sameName, type BotRow } from "../bots/record.ts";
 import { runOf, type SettingWords } from "../setting-changes.ts";
 import { settingRefusal } from "../setting-refusal.ts";
 import { settingKey } from "../setting-written.ts";
@@ -116,14 +117,18 @@ export const copyBot = defineTool({
       .optional()
       .describe(
         "The copy's name, when the person gave one: one line, at most 80 characters, not another " +
-          "bot's. Leave it out for the bot's name with \"copy\" after it.",
+          "bot's. Leave it out for the bot's name with \"copy\" after it, and a number where that " +
+          "is taken.",
       ),
   },
   ownCard: true,
   async run({ bot, name: given }, context) {
     heldToRun(context);
     const source = theBot(context, bot);
-    const name = (given ?? "").trim() || `${source.name} copy`;
+    const plain = `${source.name} copy`;
+    const taken = (each: string) =>
+      context.record.view((state) => namedOther(state, each) !== undefined);
+    const name = (given ?? "").trim() || (taken(plain) ? numberedName(plain, taken) : plain);
     const { botId, taskId, turnId } = context;
     const payload = { botId, taskId, turnId, sourceId: source.id, name };
     heldTo(context, "bot.copy", payload);
