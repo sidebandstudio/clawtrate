@@ -40,27 +40,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settle(page);
       const title = page.getByTestId("question-card").locator(".request-title");
       await expect(title).toHaveAttribute("data-prose", /.+/);
-      const lines = await title.evaluate((element) => {
-        const { width } = element.getBoundingClientRect();
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        // Each line's width, from its boxes.
-        const rows = new Map<number, { left: number; right: number }>();
-        for (const box of range.getClientRects()) {
-          if (box.width === 0) continue;
-          const top = Math.round(box.top);
-          const row = rows.get(top) ?? { left: box.left, right: box.right };
-          rows.set(top, {
-            left: Math.min(row.left, box.left),
-            right: Math.max(row.right, box.right),
-          });
-        }
-        return [...rows.entries()]
-          .sort(([a], [b]) => a - b)
-          .map(([, row]) => (row.right - row.left) / width);
-      });
-      expect(lines.length).toBeGreaterThan(1);
-      for (const share of lines.slice(0, -1)) expect(share).toBeGreaterThan(0.85);
+      const line = title.locator(".question-line");
+      await expect(line).toHaveCSS("text-wrap-style", "pretty");
+      const { actual, expected } = await line.evaluate((element, text) => {
+        const header = element.closest("header")!;
+        const dismiss = header.querySelector("button")!;
+        const width =
+          header.getBoundingClientRect().width -
+          dismiss.getBoundingClientRect().width -
+          parseFloat(getComputedStyle(header).columnGap);
+        // A whole word can leave more than 15% of a narrow line empty.
+        const probe = document.createElement("div");
+        Object.assign(probe.style, {
+          position: "fixed",
+          visibility: "hidden",
+          width: width + "px",
+          font: getComputedStyle(element).font,
+          whiteSpace: "pre-line",
+          textWrap: "pretty",
+        });
+        probe.textContent = text;
+        document.body.append(probe);
+        const widths = (paragraph: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(paragraph);
+          return [...range.getClientRects()].map((rect) => Math.round(rect.width));
+        };
+        const expected = widths(probe);
+        probe.remove();
+        return { actual: widths(element), expected };
+      }, PROSE);
+      expect(actual.length).toBeGreaterThan(1);
+      expect(actual).toEqual(expected);
     });
 
     test("#4731: the card stands under the person's message at the gap of the person's message after a card", async ({
