@@ -18,6 +18,7 @@
 import {
   gatewayStamp,
   unsureSend,
+  type BridgeCommand,
   type ConnectionState,
   type GatewayStamp,
   type Transcript,
@@ -30,7 +31,7 @@ import { scrubText } from "../presentation/action-details.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useCurrent } from "../presentation/kept.ts";
 import { replyTarget, type ReplyTarget } from "../presentation/message-actions.ts";
-import { takesAway, type MessageCommand } from "../presentation/outbox.ts";
+import { takesAway, type MessageCommand, type SendTo } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { returnedDraft } from "../drafts.ts";
 import { SECRET_IN_BOX } from "../question-drafts.ts";
@@ -48,7 +49,7 @@ export const SHELF_WORDS = {
 
 export type Shelf = {
   /** A press on a waiting message's button. */
-  act: (messageId: string, command: MessageCommand) => void;
+  act: (messageId: string, command: MessageCommand, to?: SendTo) => void;
   /** Why the last press on each message did nothing, until the next. */
   notes: ReadonlyMap<string, string>;
 };
@@ -201,7 +202,7 @@ export function useShelf(chat: {
     );
   };
 
-  const act = (messageId: string, command: MessageCommand) => {
+  const act: Shelf["act"] = (messageId, command, to) => {
     if (busy.current.has(messageId) || !mounted.current || AppState.currentState !== "active")
       return;
     const now = latest.current;
@@ -217,11 +218,11 @@ export function useShelf(chat: {
       return note(messageId, TASK_ACTION_WORDS.connectionChanged);
     note(messageId, null);
     busy.current.add(messageId);
-    const resend = command === "retryMessage" || command === "sendQueuedNow";
+    const resend = ["retryMessage", "sendQueuedNow", "sendQueuedWith"].includes(command);
     void (
       command === "takeBackMessage"
         ? edit(messageId)
-        : send({ type: command, key: now.taskKey, messageId })
+        : send({ type: command, key: now.taskKey, messageId, ...to } as BridgeCommand)
     )
       .then(() => {
         if (resend && mounted.current)

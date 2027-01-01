@@ -37,7 +37,7 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
-import { secretOver } from "../../../../packages/ui/src/cards/placement.ts";
+import { runOver, secretOver } from "../../../../packages/ui/src/cards/placement.ts";
 import {
   answersAtOnce,
   answersOf,
@@ -112,11 +112,14 @@ export function QuestionCard({
   botName,
   opened,
   run,
+  chatRuns = false,
   ...props
 }: CardProps & {
   card: Question;
   /** The run that asked, for how a closed card says it ended. */
   run: Pick<Run, "state" | "outcomeKnown"> | undefined;
+  /** A run goes in the chat now: a new message waits for it. */
+  chatRuns?: boolean;
 }) {
   const { redact, drafts, questions } = useRuntime();
   // Its answer so far is kept where the composer keeps the chat's draft: for the gateway shown.
@@ -144,7 +147,11 @@ export function QuestionCard({
       name={name}
       entryKey={key}
       stamp={opened}
-      source={{ kind: "live", card: shown, over, runs: !!run && !isTerminal(run.state), place }}
+      source={{
+        ...{ kind: "live", card: shown, over, place },
+        runs: !!run && !isTerminal(run.state),
+        ended: !over && runOver(card, run) ? { chatRuns } : null,
+      }}
     />
   );
 }
@@ -417,7 +424,14 @@ function Pending({
 }: {
   source:
     /** `runs`: the run that asked still goes, so its answer is for that run alone. */
-    | { kind: "live"; card: Question; over: boolean; runs: boolean; place: string }
+    | {
+        kind: "live";
+        card: Question;
+        over: boolean;
+        runs: boolean;
+        ended: { chatRuns: boolean } | null;
+        place: string;
+      }
     | { kind: "late"; card: LateQuestion; sessionId: string | null };
   items: QuestionItem[];
   name: string;
@@ -442,7 +456,8 @@ function Pending({
   const submitting = live?.submitting === true;
   const skip = late !== null || questionKind(items[0]?.id) === "needs";
   const several = items.length > 1;
-  const instant = answersAtOnce(items);
+  const ended = source.kind === "live" ? source.ended : null;
+  const instant = !ended && answersAtOnce(items);
   const entry = useSyncExternalStore(questions.subscribe, () => questions.get(key));
   // The helper's own chat types its answer in the composer. Both fields edit that one draft.
   const place = source.kind === "live" && connection.engine ? source.place : null;
@@ -482,7 +497,9 @@ function Pending({
         ? W.asksAgain(name, live?.delivery === "not-given")
         : live?.delivery === "not-given"
           ? W.notGiven(name)
-          : null;
+          : ended
+            ? W.runOver(ended.chatRuns)
+            : null;
   // Send's wait (`sendWait`), and offline too: Send goes to core's outbox then, which holds a
   // message until the connection is back, but core holds no answer.
   const wait = sends ?? (connection.status === "connected" ? null : "waiting");
@@ -903,7 +920,7 @@ function Pending({
       {!instant && !readOnly && !over && (
         <View style={{ gap: S["space-2"] }}>
           <Button
-            label={late && !busy ? "Send" : sendWords(busy, several)}
+            label={late && !busy ? "Send" : ended && !busy ? W.sendNew : sendWords(busy, several)}
             variant="primary"
             large
             disabled={!readyToSend(items, drafts)}

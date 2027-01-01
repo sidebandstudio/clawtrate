@@ -10,7 +10,7 @@
 
 import type { ReactNode } from "react";
 import { View } from "react-native";
-import { outgoingLabel, type OutgoingRow } from "../presentation/outbox.ts";
+import { outgoingLabel, type OutgoingRow, type SendTo } from "../presentation/outbox.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { SentText } from "./MessageActions.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -22,7 +22,7 @@ export function Outgoing<C extends string>({
   note = null,
 }: {
   row: OutgoingRow<C>;
-  onAction: (command: C) => void;
+  onAction: (command: C, to?: SendTo) => void;
   /** Its files, drawn around its words, or alone when it has none. */
   files?: ((words: ReactNode) => ReactNode) | null;
   /** Why the last press on one of its buttons did nothing. */
@@ -99,7 +99,7 @@ export function Outgoing<C extends string>({
               testID={`outgoing-${action.command}`}
               label={action.label}
               style={{ minHeight: TOUCH.taskRow }}
-              onPress={() => onAction(action.command)}
+              onPress={() => onAction(action.command, action.to)}
             />
           ))}
         </View>

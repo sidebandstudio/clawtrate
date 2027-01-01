@@ -38,6 +38,7 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
+  activeRun,
   isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
@@ -297,6 +298,7 @@ import {
 import { runUnfolds, withRunActivity, type ConversationRow } from "../presentation/run-activity.ts";
 import {
   othersRows,
+  holdsOf,
   withOutgoing,
   withTeam,
   type OutgoingRow,
@@ -532,7 +534,7 @@ function MessageOut({
         </SentFiles>
       )}
       note={shelf?.notes.get(row.id) ?? null}
-      onAction={(command) => shelf?.act(row.id, command)}
+      onAction={(command, to) => shelf?.act(row.id, command, to)}
     />
   );
 }
@@ -1937,6 +1939,8 @@ export function Chat({
       machine,
       steers,
       state.workMachines,
+      state.accounts,
+      state.runsHeld,
       state.connection,
       visibleChanges,
       cards?.ctx,
@@ -1968,6 +1972,7 @@ export function Chat({
                 steers,
                 state.workMachines,
                 still,
+                holdsOf(state, task.key),
               ),
               bot,
             ).map((row) =>
@@ -3037,6 +3042,7 @@ export function Chat({
             opened={opened}
             wait={wait}
             run={transcript?.runs.find((run) => run.id === row.card.runId)}
+            chatRuns={!!transcript && !!activeRun(transcript)}
             onOwn={state.connection.engine ? () => switchAnswer(row.id, true) : undefined}
             messageOnly={extras || filesAttached}
             onFieldFocus={fieldFocused}

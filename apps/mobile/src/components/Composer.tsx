@@ -130,7 +130,7 @@ import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
-import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
+import { holdsOf, OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { tasksToCome } from "../presentation/access.ts";
 import { TASK_WORDS } from "../presentation/summary.ts";
@@ -639,12 +639,22 @@ export function Composer({
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const machines = client.store.get().workMachines;
+  const holds = taskKey ? holdsOf(client.store.get(), taskKey) : undefined;
   const told = useRef<Map<string, string> | null>(null);
   told.current ??= new Map(
     autoFocus
       ? (transcript?.outbox ?? []).map((m) => [
           m.id,
-          spokenState(m, connected, null, false, answersHere, engineMachine(connection), machines)!,
+          spokenState(
+            m,
+            connected,
+            null,
+            false,
+            answersHere,
+            engineMachine(connection),
+            machines,
+            holds,
+          )!,
         ])
       : [],
   );
@@ -658,6 +668,7 @@ export function Composer({
         answersHere,
         engineMachine(connection),
         machines,
+        holds,
       );
       if (now !== null && now !== said) say(redact(now));
       if (now === null || now === OUTBOX_WORDS.sent) told.current!.delete(id);

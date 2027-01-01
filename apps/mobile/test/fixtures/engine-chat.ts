@@ -38,6 +38,7 @@ import { memoryStorage, until } from "./waits.ts";
 
 export type ScriptStep = Parameters<typeof engine>[0][number][number];
 type AgentOptions = NonNullable<NonNullable<Parameters<typeof engine>[1]>["agent"]>;
+type AgentLook = NonNullable<NonNullable<Parameters<typeof engine>[1]>["look"]>;
 
 /**
  * A clock for the scripted agent whose every pause waits until the test lets it go, so a test
@@ -181,15 +182,17 @@ export async function engineChat(
   options: {
     name?: string;
     agent?: AgentOptions;
+    /** What the agent program answers a look at a subscription with. */
+    look?: AgentLook;
     label?: string;
     files?: AttachmentStore;
     fileLimits?: SendLimits;
   } = {},
 ): Promise<EngineChat> {
-  const { address, home, clock } = await engine(
-    turns,
-    options.agent ? { agent: options.agent } : {},
-  );
+  const { address, home, clock } = await engine(turns, {
+    ...(options.agent && { agent: options.agent }),
+    ...(options.look && { look: options.look }),
+  });
   const { me, held } = await heldPeer(address, options.fileLimits);
   const botId = await makeBot(me, options.name ?? "Otto");
   const files = options.files ?? new PhoneFiles();

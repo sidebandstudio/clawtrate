@@ -21,7 +21,6 @@ import {
   withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
-  botIdFromSessionKey,
   MAX_QUOTES,
   quotedMessage,
   HostReplyLost,
@@ -100,7 +99,7 @@ import {
   type HandTo,
 } from "./hand-to.ts";
 import { modalOver } from "./bots/on-top.ts";
-import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
+import { askedWhere, botOfChat, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
@@ -278,6 +277,8 @@ import {
   openQuestion,
   ON_ITS_WAY_WORDS,
   mustChoose,
+  pausedOnTeam,
+  queuedWords,
   secretAsked,
   sendName,
   shelfMessages,
@@ -2386,7 +2387,7 @@ export function Composer({
   const teamHeld = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.teamHeld,
   );
-  const teamWait = teamHeld ? `${bot.name} is paused on this team. Sends after Resume.` : null;
+  const teamWait = teamHeld ? pausedOnTeam(bot.name) : null;
   const taskListed = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.some((task) => task.key === taskKey) === true,
   );
@@ -6557,9 +6558,6 @@ function isLive(run: Run): boolean {
 }
 
 /** What a queued message waits for: the run before it, or the update the engine just started on. */
-const queuedWords = (runsHeld: boolean) =>
-  runsHeld ? "Sends after the update" : "Sends when it's done";
-
 /** The chat's waiting messages that its run can't be told, by whose words it holds (`waitingApart`). */
 export const useWaitingApart = (taskKey: string | undefined): string[] | undefined =>
   useClawtrateSelector(
@@ -6571,9 +6569,9 @@ export const useWaitingApart = (taskKey: string | undefined): string[] | undefin
 
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
-  const { bots, accounts, workMachines, connection } = useClawtrateState();
-  const bot = bots.find((each) => each.id === botIdFromSessionKey(taskKey));
-  return askedWhere(meantFor, bot, accounts, workMachines, connection);
+  const state = useClawtrateState();
+  const { accounts, workMachines, connection } = state;
+  return askedWhere(meantFor, botOfChat(state, taskKey), accounts, workMachines, connection);
 }
 
 function AskedWhere({ meantFor, taskKey }: { meantFor: MeantFor; taskKey: string }) {
