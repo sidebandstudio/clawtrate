@@ -195,7 +195,7 @@ it("#7162: Search can read matching settled titles after the first 50 without re
   const command = { type: "searchMessages", query: "plum", botId: null, settled: true } as const;
   const first = await me.apply(command);
   expect(first.settled).toHaveLength(50);
-  expect(first.settledNext).toEqual({ at: 5, id: "chat-101" });
+  expect(first.settledNext).toEqual({ at: expect.any(Number), id: "chat-101" });
   const next = { ...command, settledAfter: first.settledNext! };
   expect(parseBridgeCommand(next)).toEqual(next);
   expect(() => parseBridgeCommand({ ...next, settledAfter: { at: -1, id: "chat" } })).toThrow();

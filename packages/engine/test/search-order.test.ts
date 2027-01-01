@@ -62,6 +62,7 @@ function planOf(botId: string | null): string[] {
   db.function("fold", (text) => text);
   db.function("matches_phrase", { varargs: true }, () => 0);
   db.function("holds_words", { varargs: true }, () => 0);
+  db.function("holds_plain", { varargs: true }, () => 0);
   return db
     .prepare(`EXPLAIN QUERY PLAN ${searchPage(db, botId)}`)
     .all("plums", "plums", 0, botId, botId, 6000, "m-today", 10)
