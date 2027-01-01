@@ -16,10 +16,11 @@ import type {
   OpenSessionInput,
   ProgramLaunch,
 } from "../adapter.ts";
-import { COULD_NOT_LOOK } from "../adapter.ts";
+import { COULD_NOT_LOOK, doesntStart } from "../adapter.ts";
 import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import {
+  isRefusedFile,
   nameOf,
   type ProgramCall,
   runProgram,
@@ -27,6 +28,7 @@ import {
   withDeadline,
   type StartProgram,
 } from "../name.ts";
+import { stampOf } from "../claude/version.ts";
 import { notingLauncher } from "../find.ts";
 import {
   codexAskCall,
@@ -330,8 +332,11 @@ export class CodexAdapter implements AgentAdapter {
     let process: CodexProcess;
     try {
       process = start(codexProgramLaunch(codex, ["app-server"], input));
-    } catch {
-      return COULD_NOT_LOOK;
+    } catch (error) {
+      const { platform } = this.#options.host ?? THIS_CODEX_HOST;
+      return platform === "win32" && isRefusedFile(error, platform)
+        ? doesntStart(true, stampOf(codex.path))
+        : COULD_NOT_LOOK;
     }
     const stopped = new Promise<null>((resolve) =>
       input.signal.addEventListener("abort", () => resolve(null), { once: true }),

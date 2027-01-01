@@ -60,6 +60,7 @@ import {
   SIGN_IN_ACCOUNTS,
   UPDATE_WITH_GET,
   usesNpm,
+  isBroken,
   leadsWithCommand,
   NOT_THE_APP,
   installs,
@@ -510,6 +511,49 @@ export function AgentUpdate({
           checkAgain={checkAgain}
           stillOld={checked === hello && row.sameCopy === true}
         />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Under a line that says an agent doesn't start: the command that installs that copy again, and
+ * Get help, as that may not be enough. On Windows its maker's page leads to another program first.
+ */
+function InstallAgain({
+  row,
+  primary,
+  checkAgain,
+  stillBroken,
+}: {
+  row: EngineAgent;
+  primary: boolean;
+  checkAgain: () => void;
+  /** Check again found the same copy as before. */
+  stillBroken: boolean;
+}) {
+  const command = row.installCommand;
+  return (
+    <div className="fr-by-hand">
+      {command && (
+        <>
+          <p className="fr-line">{W.installAgain(row)}</p>
+          <Code line={command} primary={primary} />
+        </>
+      )}
+      <div className="fr-acts">
+        {!onWindows(row.installCommand) && (
+          <GetAgent agent={row.agent} primary={primary && !command} />
+        )}
+        <Button primary={false} onClick={checkAgain}>
+          {W.checkAgain}
+        </Button>
+        <GetHelpButton quiet={false} />
+      </div>
+      {stillBroken && (
+        <p className="fr-line" role="status">
+          {W.oldCopyFirst}
+        </p>
       )}
     </div>
   );
@@ -1434,6 +1478,8 @@ function HomeSignIn({
 type RunRepair = {
   account: GatewayAccount;
   status: EngineAgent["state"];
+  /** Its last check was answered: one that failed found nothing. */
+  answered: boolean;
   checkAgain: () => void;
   current: () => boolean;
   canStop: () => boolean;
@@ -1608,6 +1654,8 @@ export function FirstRun({
   for (const each of agents) {
     if (
       done[each.agent]?.missed &&
+      // A run's own check starts with the press, before the row says one runs.
+      repair?.status !== "looking" &&
       each.state !== "not-found" &&
       each.state !== "looking" &&
       each.sameCopy !== true
@@ -1773,7 +1821,10 @@ export function FirstRun({
   const checkAgain = (agent: EngineAgentKind) => {
     const row = engineAgentOf(bridge, agent);
     if (row) stops.check(row);
-    if (repair) return repair.checkAgain();
+    if (repair) {
+      mark(agent, { missed: true });
+      return repair.checkAgain();
+    }
     const before = signIns.current[agent];
     const on = bridge.getState().connection.hello;
     void bridge
@@ -1787,12 +1838,17 @@ export function FirstRun({
           mark(agent, { install: undefined, signIn: undefined, missed });
       });
   };
-  const openAgain = ({ agent, state, installCommand }: EngineAgent) =>
-    state === "not-found" &&
-    done[agent]?.missed &&
-    onWindows(installCommand) && (
+  /** Check again was pressed and answered, and found no copy that starts. */
+  const missedAgain = (row: EngineAgent) =>
+    done[row.agent]?.missed === true && repair?.answered !== false;
+  /** Check again found the very copy the look before it found. */
+  const foundAgain = (row: EngineAgent) => missedAgain(row) && row.sameCopy === true;
+  const openAgain = (row: EngineAgent) =>
+    row.state === "not-found" &&
+    missedAgain(row) &&
+    onWindows(row.installCommand) && (
       <p className="fr-line" role="status">
-        {W.openAgain(machineName({ computer }))}
+        {foundAgain(row) ? W.oldCopyFirst : W.openAgain(machineName({ computer }))}
       </p>
     );
   // The rows listed, and those folded under More agents.
@@ -2220,7 +2276,7 @@ export function FirstRun({
           primary={lead === agent}
           fold={fold}
           checkAgain={() => checkAgain(agent)}
-          stillOld={done[agent]?.missed === true && row.sameCopy === true}
+          stillOld={foundAgain(row)}
         />
       );
     const missing = state === "not-found";
@@ -2270,7 +2326,13 @@ export function FirstRun({
         </span>
       );
     }
-    if (end === null && state !== "looking" && !missing && !signedOut)
+    if (
+      end === null &&
+      state !== "looking" &&
+      (off || state !== "unchecked") &&
+      !missing &&
+      !signedOut
+    )
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
@@ -2286,6 +2348,7 @@ export function FirstRun({
           </div>
           {end}
         </div>
+        {state === "unchecked" && !off && notChecked(row)}
         {(missing || signedOut) && (
           <div className="fr-by-hand">
             {leads && command && (
@@ -2314,9 +2377,39 @@ export function FirstRun({
     );
   };
 
+  /** Under a row that couldn't be checked: two buttons beside its line leave a phone no room for it. */
+  const notChecked = ({ agent }: EngineAgent) => (
+    <div className="fr-by-hand">
+      <div className="fr-acts">
+        <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
+          {W.checkAgain}
+        </Button>
+        <GetHelpButton quiet={false} />
+      </div>
+    </div>
+  );
+
   /** A row; `fold` marks one under More agents, coming in or going. */
   const rowOf = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
+    if (isBroken(row))
+      return (
+        <li key={agent} className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
+          <div className="fr-row">
+            <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
+            <div className="fr-grow">
+              <p className="fr-name">{AGENT_FACTS[agent].name}</p>
+              <p className="fr-line">{W.doesntStart(AGENT_FACTS[agent].name)}</p>
+            </div>
+          </div>
+          <InstallAgain
+            row={row}
+            primary={lead === agent}
+            checkAgain={() => checkAgain(agent)}
+            stillBroken={foundAgain(row)}
+          />
+        </li>
+      );
     // One the engine can install, or sign in to, is set up like any other for that step.
     const mine = done[agent] ?? {};
     const byEngine =
@@ -2390,14 +2483,14 @@ export function FirstRun({
           {W.setUp}
         </Button>
       );
-    } else {
-      line = state === "needs-plan" ? W.needsPlan : W.unchecked(facts.name);
+    } else if (state === "needs-plan") {
+      line = W.needsPlan;
       end = (
         <Button primary={lead === agent} onClick={() => checkAgain(agent)}>
           {W.checkAgain}
         </Button>
       );
-    }
+    } else line = W.unchecked(facts.name);
     return (
       <li key={agent} className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
         <div className="fr-row">
@@ -2408,6 +2501,7 @@ export function FirstRun({
           </div>
           {end}
         </div>
+        {state === "unchecked" && notChecked(row)}
         {openAgain(row) && <div className="fr-by-hand">{openAgain(row)}</div>}
         {isOpen && <ol className="fr-steps">{openSteps(row)}</ol>}
       </li>
@@ -2492,6 +2586,31 @@ export function FirstRun({
             />
           ) : showStep ? (
             <ol className="fr-card">{openSteps(row)}</ol>
+          ) : status === "unchecked" ? (
+            <div className="fr-card">
+              <div className="fr-row">
+                <p className="fr-grow fr-line" role="status">
+                  {isBroken(row) ? W.doesntStart(AGENT_FACTS[row.agent].name) : W.unchecked(name)}
+                </p>
+              </div>
+              {isBroken(row) ? (
+                <InstallAgain
+                  row={row}
+                  primary
+                  checkAgain={() => checkAgain(row.agent)}
+                  stillBroken={foundAgain(row)}
+                />
+              ) : (
+                <div className="fr-by-hand">
+                  <div className="fr-acts">
+                    <Button primary onClick={repair.checkAgain}>
+                      {W.checkAgain}
+                    </Button>
+                    <GetHelpButton quiet={false} />
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="fr-card fr-row">
               <p className="fr-grow fr-line" role="status">
@@ -2501,9 +2620,7 @@ export function FirstRun({
                     ? W.needsPlan
                     : status === "ready"
                       ? W.ready
-                      : signedOut
-                        ? W.notSignedIn
-                        : W.unchecked(name)}
+                      : W.notSignedIn}
               </p>
               {status !== "looking" && status !== "ready" && (
                 <Button primary onClick={repair.checkAgain}>

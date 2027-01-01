@@ -36,13 +36,13 @@ If `/dev/shm` fills up and `/tmp` has room, use `TMPDIR=/tmp pnpm test`. The lin
 
 A session looks for instruction files, such as `CLAUDE.md`, in its bot's folder and each one above, up to its home. So that a test doesn't read your own, [`test/own-folders.ts`](../../test/own-folders.ts) has the `node:fs` calls the app looks with find none above the run's temporary folder, and the test that looked fails with the paths. Give its session `OWN_HOME` from [`test/temp-dir.ts`](../../test/temp-dir.ts), or another home that holds the bot's folder. The guard doesn't see other `node:fs` calls, links that lead out of the temporary folder, or what a program the test starts reads.
 
-A test that can run only on Windows goes in a file named `<what>.windows.test.ts`, with its cases under `describe.runIf(process.platform === "win32")` so they skip on Linux and macOS. The `windows` job runs every such file whole and fails unless each of its cases runs and passes there, so a case that skips on Windows belongs in another file. [The Windows check](../../test/ci-windows-gate.test.ts) fails when a case that runs only on Windows is in a file that no step of the job runs.
+A test that can run only on Windows goes in a file named `<what>.windows.test.ts`, with its cases under `describe.runIf(process.platform === "win32")` so they skip on Linux and macOS. The `windows-engine` job runs these files for the engine and `windows` runs the rest. Both jobs require every case in those files to pass, so a case that skips on Windows belongs in another file. [The Windows check](../../test/ci-windows-gate.test.ts) fails when a case that runs only on Windows is in a file that neither job runs.
 
 On a Mac, run `pnpm test apps/mobile/test/swift.test.ts` to check PDF forms, picture budgets, the Duo hinge and notification previews. These checks use the system frameworks without a Simulator. The Mac job and `pnpm check:changed` include them when their sources or fixtures change.
 
 ## What CI runs
 
-A draft runs only the quick checks: format, lint, types and unit tests. Mark it ready, or add the `full checks` label, to run everything the change can affect:
+On a draft, the main CI workflow limits its plan to the applicable format, lint, type and unit checks. Other workflows have their own triggers. Mark the pull request ready or add the `full checks` label to run the complete CI plan for the change.
 
 | Job                         | What it runs                                                                                                                                                                       |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -53,16 +53,16 @@ A draft runs only the quick checks: format, lint, types and unit tests. Mark it 
 | `engine-package`            | Linux engine packaging on x64 and arm64.                                                                                                                                           |
 | `macos`                     | The native helpers' tests and `pnpm test:desktop-updates` on macOS 15.                                                                                                             |
 | `macos-package`             | An unsigned `pnpm package:mac`, then `pnpm check:packaged` on an app it builds itself.                                                                                             |
-| `windows`, `windows-probe`  | On Windows Server 2025, the Windows unit tests and `pnpm test:desktop-updates`, and the check of the first window's probe.                                                         |
+| `windows`, `windows-engine` | On Windows Server 2025, the Windows unit tests and `pnpm test:desktop-updates`. The separate `windows-probe` job checks the first window’s probe.                                  |
 | `windows-package`           | An unsigned `pnpm package:win`, a silent install, the Start menu shortcut, `pnpm check:packaged` against the installed app, and a silent uninstall that must leave nothing behind. |
 
-On a pull request the two Mac jobs are called `macos-pr` and `macos-package-pr`. They start once lint, types and unit tests have passed, and wait in line when three pull request jobs already hold a Mac.
+On a pull request the two Mac jobs are called `macos-pr` and `macos-package-pr`. They follow the quick checks and share [six queues](../decisions.md#continuous-integration) with Packaged first run and the proofs. A job can wait in its queue even if another queue is empty.
 
 Packaged first run is a workflow of its own. It skips drafts, and the `full checks` label alone does not start it. Marking the pull request ready starts it, without a new commit, when the change touches one of the paths in [`first-run.yml`](../../.github/workflows/first-run.yml).
 
 [`ci-plan.ts`](../../.github/scripts/ci-plan.ts) picks the jobs and unit tests a change can affect, and [`ci-plan.test.ts`](../../test/ci-plan.test.ts) checks its lists against the real import graphs. Documentation alone runs `lint`, plus the unit tests that read it. A change to one browser spec runs that spec alone. Anything the plan can't place runs every job.
 
-Run `pnpm ci:plan` to see the choice and the reason for each job, with your staged, unstaged and new files. `--committed` leaves those out, and a base such as `main` takes the place of `origin/main`. Its last section covers the workflows with paths of their own: the iPhone Simulator, the packaged first run, the engine proofs, the engine update, the mark proof and the two engines. `unknown` there means it couldn't read the workflow. GitHub decides which workflows start.
+Run `pnpm ci:plan` to preview job selection for a ready pull request, including your staged, unstaged and new files. `--committed` leaves those files out. A base such as `main` takes the place of `origin/main`. Check the current run on GitHub to see which jobs actually started. The last section of the plan covers the workflows with paths of their own, including the iPhone Simulator, the packaged first run, the engine proofs, the engine update, the mark proof and the two engines. `unknown` there means it couldn't read the workflow. GitHub decides which workflows start.
 
 Run `node tools/refresh-browser-times.ts` with `gh` signed in and `unzip` installed to update both suites’ `durations.json` files from the last three complete runs of each suite in passing merge groups. It looks back up to 12 groups and skips suites with retries. New specs use their suite’s median time until measured.
 

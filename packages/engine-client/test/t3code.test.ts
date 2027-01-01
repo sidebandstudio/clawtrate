@@ -147,6 +147,7 @@ describe("#48: the card of a message to T3 Code", () => {
   });
 
   it("#48: a call the engine kept nothing of is no card, whatever its name and words", () => {
+    const start = began();
     const named = event("item.changed", {
       ...ids,
       kind: "tool_call",
@@ -155,7 +156,18 @@ describe("#48: the card of a message to T3 Code", () => {
       engineTool: "send_to_t3_thread",
       detail: "Sent.",
     });
-    expect(cardsOf(applyEvents(snapshot({}), [...began(), named]))).toEqual([]);
+    const record = applyEvents(snapshot({}), [...start, named]);
+    const transcript = transcriptOf("t1", record, 500);
+    expect(transcript.runs[0]?.steps).toMatchObject([
+      {
+        kind: "tool",
+        toolCallId: ids.itemId,
+        engineTool: "send_to_t3_thread",
+        title: "clawtrate: send_to_t3_thread",
+        result: { text: "Sent." },
+      },
+    ]);
+    expect(selectMessageCards(transcript, {}).mcpCalls).toEqual([]);
   });
 
   it("#48: what was sent never shows this device's own credential", () => {

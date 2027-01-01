@@ -8,7 +8,7 @@
 // these are skipped (`files.test.ts` holds the cases for every system). The cases of a stored file
 // a sweep can't remove run on every system, with the system's refusal played by a stand-in, or in
 // an engine's own process by a folder in the store, which no system removes as a file.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
@@ -302,12 +302,13 @@ async function engine(home: string, logged: boolean | "throws" = true) {
       };
     },
   };
+  const clock = manualClock();
   const started = await startEngine({
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", adapter]]),
     env: {},
-    clock: manualClock(),
+    clock,
     ...(logged && {
       log: (line: string): void => {
         told.push(line);
@@ -316,7 +317,7 @@ async function engine(home: string, logged: boolean | "throws" = true) {
     }),
   });
   onTestFinished(() => started.close());
-  return { engine: started, given, told, peer: await owner(started.port) };
+  return { engine: started, clock, given, told, peer: await owner(started.port) };
 }
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -724,6 +725,45 @@ describe.runIf(process.platform === "win32")("a person's files on Windows", () =
     expect(readdirSync(join(home, "files")).sort()).toEqual([kept, folder].sort());
   }, 60_000);
 });
+
+it("#9104: a held upload lets the engine start and other uploads finish, then goes once free", async () => {
+  const home =
+    process.platform === "win32" ? privateHome() : join(tempDir("engine-files-"), "home");
+  const folder = join(home, "uploads");
+  const old = randomUUID();
+  const path = join(folder, old);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path, "unfinished");
+  writeFileSync(join(folder, randomUUID()), "another");
+  const held =
+    process.platform === "win32"
+      ? await holdOpen(path, "Read")
+      : refuseRemoving({ [folder]: "EPERM", [path]: "EPERM" });
+  const { peer, clock } = await engine(home);
+  expect(readdirSync(folder)).toEqual([old]);
+  const { taskId } = await botAndTask(peer);
+  await putFile(peer, taskId, "first.txt", Buffer.from("first"));
+
+  // The client asks for the old name. Its new upload stays open across the next sweep.
+  clock.advance(30_000);
+  const begun = await ask(peer, "call", "file.put.begin", {
+    taskId,
+    name: "next.txt",
+    size: 3,
+    uploadId: old,
+  });
+  const { uploadId } = begun.value as { uploadId: string };
+  expect(uploadId).not.toBe(old);
+  const piece = { uploadId, offset: 0, bytes: Buffer.from("new").toString("base64") };
+  expect(await ask(peer, "call", "file.put.piece", piece)).toMatchObject({ ok: true });
+  expect(readFileSync(path, "utf8")).toBe("unfinished");
+  if ("release" in held) expect(await held.release()).toBe(sha256("unfinished"));
+  else held.lift();
+  clock.advance(30_000);
+  expect(readdirSync(folder)).toEqual([uploadId]);
+  expect(await ask(peer, "call", "file.put.end", { uploadId })).toMatchObject({ ok: true });
+  expect(readFileSync(join(home, "files", sha256("new")), "utf8")).toBe("new");
+}, 60_000);
 
 describe("a stored file a sweep can't remove", () => {
   /**
