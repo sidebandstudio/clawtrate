@@ -2894,6 +2894,11 @@ button.reaction {
   background: var(--bg-hover);
 }
 
+:root[data-hover-fill="unseen"] .composer-menu-row[aria-selected="true"] {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
 .composer-menu-name {
   font-weight: var(--weight-medium);
 }
