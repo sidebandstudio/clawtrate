@@ -229,6 +229,17 @@ async function settings(
   };
 }
 
+/** Runs a tool where the program of `agent` is there and doesn't start. */
+const notStarting = (s: Awaited<ReturnType<typeof settings>>, agent: Agent) => {
+  const context = s.context();
+  const rows = context.programs!.list;
+  const off = { state: "unchecked" as const, doesntStart: true as const };
+  const list = () => rows().map((row) => ({ ...row, ...(row.agent === agent && off) }));
+  const programs = { ...context.programs!, list };
+  return (tool: Tool, input: Record<string, unknown>) =>
+    s.run(tool, input, { ...context, programs });
+};
+
 describe("a bot's tools for Settings › Providers", () => {
   it("#4093: lists each subscription with its sign-in, its models and the bots on it", async () => {
     const s = await settings({ claude: true, codex: false });
@@ -542,6 +553,19 @@ describe("a bot's tools for Settings › Providers", () => {
     for (const each of [s, t]) expect([each.committed, each.lines()]).toEqual([[], []]);
   });
 
+  it("#9109: a move to an agent whose program doesn't start is refused, and the bot stays where it was", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    const before = s.bot("ada");
+    const run = notStarting(s, "codex");
+    for (const subscription of ["codex", s.work])
+      expect(await run(setBotModel, { subscription, model: "default" })).toEqual({
+        refused: `Codex is installed on the bot's computer, but it doesn't start. Nothing was changed: Ada stays where it is. ${SHORT}`,
+      });
+    expect(s.bot("ada")).toEqual(before);
+    expect([s.committed, s.lines()]).toEqual([[], []]);
+  });
+
   it("#9109: a bot names a level of effort only where the new model has changed it", async () => {
     const s = await settings();
     s.models.claude = [
@@ -826,6 +850,26 @@ describe("a bot's tools for Settings › Providers", () => {
     });
     expect(s.committed).toEqual([]);
     expect(s.lines()).toEqual([]);
+  });
+
+  it("#8989: the tools say that a program is there and doesn't start, never that it is signed out or not installed", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.failing.add("claude");
+    s.asked();
+    const claude = { subscription: "claude" };
+    const run = notStarting(s, "claude");
+    const is = "Claude Code is installed on the bot's computer, but it doesn't start.";
+    expect(await run(listSubscriptions, {})).toContain(
+      "id claude: its program is on the bot's computer, but it doesn't start.",
+    );
+    expect(await run(refreshModels, claude)).toBe(`${is} Nothing changed.`);
+    expect(await run(setBotModel, { ...claude, model: "opus" })).toContain(
+      `Ada can't answer. ${is}`,
+    );
+    expect(await run(installAgent, { agent: "claude" })).toEqual({
+      refused: `${is} Only the person can install it again.`,
+    });
   });
 
   it("#4093: refresh_models gives the line the count its reply says, 0 for a named one that lists none", async () => {

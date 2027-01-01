@@ -249,7 +249,14 @@ import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
-import { CoveredBot, openedOver, OpenNewBot, type Behind } from "./settings-close.ts";
+import {
+  CoveredBot,
+  openedOver,
+  OpenNewBot,
+  OpenUnfinished,
+  type Behind,
+  type OpenCopy,
+} from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { ComputerNotice } from "./joining/ComputerQuestion.tsx";
@@ -553,6 +560,7 @@ export function Shell({
   const drawerAfter = drawerBeside(railWidth);
   // Routines and Apps take the main pane, Work included: no drawer, scrim or inert rail behind it.
   // Settings takes the main pane too, Work included.
+  const openCopy = useRef<OpenCopy | null>(null);
   const settingsShown = settings !== null;
   // Nor is there Work of a bot that went with the open chat: it never changes to another bot's.
   const workless = paged || deletedChat?.botToo === true;
@@ -3497,6 +3505,7 @@ export function Shell({
       >
         <Rail
           id="bots-rail"
+          openCopy={openCopy}
           pictures={railWidth === RAIL_PICTURES && !settingsWide}
           botHomes={botHomes}
           botHomeId={botHomeId}
@@ -4203,7 +4212,9 @@ export function Shell({
           <SettingsSlotsContext.Provider value={settingsSlots}>
             <CoveredBot.Provider value={bot?.id ?? null}>
               <OpenNewBot.Provider value={interactive && makesHere ? openNewBot : null}>
-                <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+                <OpenUnfinished.Provider value={openCopy}>
+                  <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+                </OpenUnfinished.Provider>
               </OpenNewBot.Provider>
             </CoveredBot.Provider>
           </SettingsSlotsContext.Provider>

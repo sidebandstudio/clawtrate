@@ -82,10 +82,10 @@ if (process.env.CI) {
 );
 
 /** The run's output, and whether it passed. */
-const run = (pictures?: string, ci = false) =>
+const run = (pictures?: string, ci = false, args: string[] = []) =>
   promisify(execFile)(
     join(ROOT, "node_modules/.bin/playwright"),
-    ["test", "-c", join(dir, "playwright.config.ts")],
+    ["test", "-c", join(dir, "playwright.config.ts"), ...args],
     {
       cwd: ROOT,
       env: {
@@ -143,5 +143,50 @@ describe("the visual fixture's pictures", () => {
     expect(existsSync(join(pictures, "last-actual.aria.yml"))).toBe(false);
     expect(existsSync(join(records, "setup-new.aria.yml"))).toBe(false);
     expect(readFileSync(join(records, "shot.aria.yml"), "utf8")).toBe('- paragraph: "Saved"\n');
+  }, 60_000);
+
+  it("#9085: an update records a card once its buttons work, and looks once where nothing changed", async () => {
+    const records = join(dir, "records");
+    const ready = '- button "Allow"\n';
+    writeFileSync(join(records, "same.aria.yml"), ready);
+    writeFileSync(join(records, "changed.aria.yml"), '- button "Send"\n');
+    writeFileSync(
+      join(dir, "update.spec.ts"),
+      `import { test } from "@playwright/test";
+import { expect } from ${JSON.stringify(join(ROOT, "visual/fixture.ts"))};
+
+/** A page with a card whose button is disabled for its first 600 ms. */
+function card() {
+  let from = 0;
+  let looks = 0;
+  const region = {
+    evaluate: async () => [],
+    ariaSnapshot: async () => {
+      looks++;
+      from ||= Date.now();
+      return Date.now() - from < 600 ? '- button "Allow" [disabled]' : '- button "Allow"';
+    },
+  };
+  const page = { goto: async () => null, locator: () => region, evaluate: async () => [] };
+  return { page, looks: () => looks };
+}
+
+for (const name of ["same", "changed", "added"])
+  test(name, async () => {
+    const { page, looks } = card();
+    await expect(page as never).toHaveScreenshot(name + ".png");
+    const before = looks();
+    await expect(page as never).toHaveScreenshot(name + ".png");
+    expect(looks() - before).toBe(1);
+  });
+`,
+    );
+    const { passed, output } = await run(undefined, false, [
+      "update.spec.ts",
+      "--update-snapshots=changed",
+    ]);
+    expect(passed, output).toBe(true);
+    for (const name of ["same", "changed", "added"])
+      expect(readFileSync(join(records, `${name}.aria.yml`), "utf8"), name).toBe(ready);
   }, 60_000);
 });

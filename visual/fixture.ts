@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { STILL_MS } from "../packages/ui/src/cards/still.ts";
 import { shortcutKeys } from "../packages/ui/src/shortcut-keys.ts";
 import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
 
@@ -212,6 +213,21 @@ export async function bareButtons(target: Page | Locator, name: string): Promise
 const picturesJob = PICTURES === "capture" && !!process.env.CI;
 const textExpect = picturesJob ? baseExpect.soft : baseExpect;
 
+/**
+ * The text to record, from the first look at it: once it is `expected`, or has stayed the same for
+ * twice as long as a new card's buttons are disabled. One that never does is never recorded: the
+ * test runs out of time.
+ */
+async function settled(region: Locator, text: string, expected?: string): Promise<string> {
+  let since = Date.now();
+  while (text !== expected && Date.now() - since < 2 * STILL_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const now = `${await region.ariaSnapshot()}\n`;
+    if (now !== text) [text, since] = [now, Date.now()];
+  }
+  return text;
+}
+
 // Playwright's own toMatchAriaSnapshot writes numbers, times and addresses as patterns, so a
 // changed duration or count would still match. This keeps the snapshot verbatim.
 async function matchText(region: Locator, name: string): Promise<void> {
@@ -226,7 +242,7 @@ async function matchText(region: Locator, name: string): Promise<void> {
   const recorded = existsSync(path);
   if (!recorded) {
     if (mode === "all" || mode === "changed" || mode === "missing") {
-      writeFileSync(path, actual);
+      writeFileSync(path, await settled(region, actual));
       return;
     }
     // Only an update writes a baseline: one written here would let CI's retry pass.
@@ -239,7 +255,7 @@ async function matchText(region: Locator, name: string): Promise<void> {
   const expected = readFileSync(path, "utf8");
   if (actual === expected) return;
   if (mode === "all" || mode === "changed") {
-    writeFileSync(path, actual);
+    writeFileSync(path, await settled(region, actual, expected));
     return;
   }
   // Polled, in case the text lags the frame the screenshot settled on.

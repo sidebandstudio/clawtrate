@@ -26,7 +26,8 @@ export function GetHelpButton({
   subject,
   quiet = true,
 }: {
-  size?: "sm" | "lg";
+  /** Null for the ordinary height, beside a button that has it. */
+  size?: "sm" | "lg" | null;
   /** The bot whose failure this button is under, with that run or routine. */
   subject?: HelpSubject;
   /** False where it sits on a card: there it is an ordinary button, with its fill. */
@@ -38,7 +39,7 @@ export function GetHelpButton({
     <button
       type="button"
       className="button"
-      data-size={size}
+      data-size={size ?? undefined}
       data-variant={quiet ? "quiet" : undefined}
       data-testid="get-help"
       onClick={() => open(subject)}
