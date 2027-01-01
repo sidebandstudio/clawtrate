@@ -17,7 +17,7 @@ import { input, VIEW_ONLY_ACTIONS } from "../src/tools/computer-actions.ts";
 import { computerWords } from "../src/tools/computer-words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { addDevice, addPerson, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 import { heldBackMac } from "./held-back-mac.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -58,13 +58,6 @@ const CALLS: Record<(typeof input.action.options)[number], Frame> = {
   key: { keys: "enter" },
   type: { text: "Hello" },
 };
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame = {}) {

@@ -30,7 +30,7 @@ import {
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { updateCallers, type StartUpdate } from "../src/update-calls.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const ALLOW: RequestAnswer = { optionId: "allow_once" };
 const DECLINE: RequestAnswer = { optionId: "decline" };
@@ -501,12 +501,6 @@ it("#4280: the welcome says of the desktop app's own engine alone that it runs w
 });
 
 let ids = 0;
-async function until(peer: Peer, found: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (found(frame)) return frame;
-  }
-}
 async function command(peer: Peer, kind: string, payload: Frame) {
   const id = `command-${++ids}`;
   peer.send({ t: "command", id, kind, payload });

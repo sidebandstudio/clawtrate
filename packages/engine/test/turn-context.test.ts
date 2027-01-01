@@ -38,7 +38,7 @@ import { changedText, givenText } from "../src/turns/made-on.ts";
 import type { BotSetup } from "../src/turns/runner.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** Runs `then` once, just before the engine next looks at the path `at`. */
 const onLook = vi.hoisted((): { at?: string | undefined; then?: () => void } => ({}));
@@ -78,13 +78,6 @@ async function setUp(resumes = false, kind = "codex") {
   const home = join(tempDir("turn-context-"), "home");
   const { engine, agent, clock, peer } = await engineOn(home, resumes);
   return { home, engine, agent, clock, peer, ...(await botAndTask(peer, "Ada", kind)) };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

@@ -32,7 +32,7 @@ import type { From } from "../src/turns/speaker.ts";
 import type { Decider, Payload } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const T0 = Date.UTC(2026, 11, 7, 9, 0);
 const line = (name: string) =>
@@ -369,12 +369,6 @@ async function engineOn(platform: NodeJS.Platform, home: string) {
   return { engine, peer, started };
 }
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 const send = (peer: Peer, kind: string, payload: Frame) => {
   const id = randomUUID();
   peer.send({ t: "command", id, kind, payload });

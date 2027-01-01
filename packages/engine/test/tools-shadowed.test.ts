@@ -17,14 +17,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
+import { owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {

@@ -44,7 +44,7 @@ import { T3_CARD_ELSEWHERE } from "../src/older-view.ts";
 import { T3_CODE_OWNER_ONLY } from "../src/settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // No app may schedule a retry yet; this test's owner may.
 vi.mock("../src/wire/scopes.ts", async (actual) => {
@@ -133,13 +133,6 @@ function standIn(home: string, more: Frame = {}) {
       writeFileSync(join(home, "t3-stand-in.json"), JSON.stringify({ ...this.state(), ...more }));
     },
   };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

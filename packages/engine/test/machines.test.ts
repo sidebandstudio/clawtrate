@@ -67,6 +67,7 @@ import {
   owner,
   SECRET,
   serve,
+  until,
   type Frame,
   type Peer,
 } from "./socket.ts";
@@ -80,13 +81,6 @@ const FAKE_ENGINE = "00000000-0000-4000-8000-00000000000f";
 const ANOTHER_ENGINE = "00000000-0000-4000-8000-00000000000a";
 const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repeat(42)}E` };
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;

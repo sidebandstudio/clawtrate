@@ -133,7 +133,16 @@ import type { ComputerHost } from "../src/computer.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
 import { addPerson, openTestRecord, recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 import { startsAnew } from "./starts-anew.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
@@ -156,13 +165,6 @@ const settle = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, inter
 
 const MACHINE_ENV = { PATH: "/usr/bin", HOME: "/machine/own" };
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;

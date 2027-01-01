@@ -15,7 +15,7 @@ import {
   type Speaker,
 } from "../src/turns/speaker.ts";
 import { BEFORE_SPEAKERS, recordPath, testRecord } from "./helpers.ts";
-import { connect, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, owner, serve, until, type Frame, type Peer } from "./socket.ts";
 
 const OWNERS: From = { allowed: "owner", owner: true };
 const PHONES: From = { allowed: "manage", owner: false };
@@ -79,13 +79,6 @@ function bots() {
 }
 
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;
