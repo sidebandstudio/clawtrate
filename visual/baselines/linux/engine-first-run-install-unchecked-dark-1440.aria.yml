@@ -32,6 +32,7 @@
       - paragraph: Codex
       - paragraph: Couldn't check Codex.
       - button "Check again"
+      - button "Get help"
   - button "Skip for now"
   - button "Set up your first bot" [disabled]
 - status

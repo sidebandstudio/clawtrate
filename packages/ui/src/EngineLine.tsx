@@ -222,7 +222,7 @@ function GoogleAccess({
   const choose = available(useClawtrateState());
   return (
     <section className="card request" data-testid="google-access" aria-label="Google access">
-      <p className="request-summary">{bot} can't use a Google account yet.</p>
+      <p className="request-summary">{bot} needs access to Google for this.</p>
       {choose ? (
         <div className="request-actions">
           <button

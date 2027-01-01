@@ -68,6 +68,7 @@ export function AppsView({
   resting = false,
   onEdited,
   covered = false,
+  under = false,
   onNav,
   onClose,
   onChat,
@@ -87,6 +88,8 @@ export function AppsView({
   onEdited?: (holds: boolean) => void;
   /** Settings or the sidebar covers the pane while this visit stays open. */
   covered?: boolean;
+  /** The chat lies over the app. */
+  under?: boolean;
   onNav: (nav: AppsNav) => void;
   onClose: () => void;
   /** Opens the chat about an app: with it, or in its place. */
@@ -371,6 +374,7 @@ export function AppsView({
       onEdited={onEdited}
       connection={state.connection}
       current={covered ? null : app}
+      under={under}
       heading={nav.chat ? undefined : heading}
       preview={preview !== null}
       onUnsaved={setUnsaved}
@@ -572,6 +576,7 @@ function AppPages({
   onEdited,
   connection,
   current,
+  under,
   heading,
   preview,
   onUnsaved,
@@ -581,6 +586,7 @@ function AppPages({
   onEdited: ((holds: boolean) => void) | undefined;
   connection: ClawtrateState["connection"];
   current: AppSummary | null;
+  under: boolean;
   heading: RefObject<HTMLHeadingElement | null> | undefined;
   preview: boolean;
   onUnsaved: (count: number) => void;
@@ -625,6 +631,7 @@ function AppPages({
             key={resets.get(app.id)}
             app={app}
             resting={hidden}
+            under={under}
             fallbackFocus={heading}
             onUnsaved={here ? onUnsaved : undefined}
             onEdited={(value) =>

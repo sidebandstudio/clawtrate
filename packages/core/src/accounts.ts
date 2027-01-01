@@ -114,6 +114,8 @@ export type GatewayAccount = {
   programUntried?: number;
   /** On the engine, with its program not found (`EngineAgent.launcherRefused`). */
   launcherRefused?: true;
+  /** On the engine, with `unchecked`: its program is there and doesn't start (`EngineAgent.doesntStart`). */
+  doesntStart?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: {
     until: number | null;

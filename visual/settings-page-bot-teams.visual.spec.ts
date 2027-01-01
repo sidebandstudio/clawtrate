@@ -378,6 +378,24 @@ for (const [size, theme] of [
       await expect(settings.getByTestId("describe-team")).toBeFocused();
     });
 
+    test("#8114: adding a bot explains shared notes before saving the team", async ({ page }) => {
+      const settings = await open(page, theme, "many");
+      await settings.getByTestId("edit-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      const warning = sheet.getByText("Bots you add get any notes shared with this team.");
+      await expect(warning).toHaveCount(0);
+      const bot = sheet.getByRole("checkbox", { name: "Juniper" });
+      await bot.press("Space");
+      await expect(warning).toBeVisible();
+      await warning.scrollIntoViewIfNeeded();
+      await shot(page, "add-bot-notes");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await expect(warning).toBeVisible();
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await bot.press("Space");
+      await expect(warning).toHaveCount(0);
+    });
+
     test("#4322: Edit team changes the lead, and Remove team can be undone", async ({ page }) => {
       const settings = await open(page, theme, "many");
       await expect(settings.getByTestId("choose-team")).toContainText("Real estate");

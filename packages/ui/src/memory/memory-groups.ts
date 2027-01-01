@@ -15,6 +15,9 @@ import { botListStamp } from "../stamp.ts";
 
 export const ABOUT_YOU = "About you";
 export const ABOUT_YOU_LINE = "Shared with every bot that uses your profile.";
+/** To anyone but the owner, over a text they typed there: it can't be saved. */
+export const ABOUT_YOU_OWNERS =
+  "Only the owner can save here. Your text stays until you cancel it.";
 export const ABOUT_YOU_ROW_LINE = "What your bots remember across chats.";
 export const factsWord = (count: number) =>
   count === 0 ? "None yet" : count === 1 ? "1 fact" : `${count} facts`;
@@ -23,7 +26,8 @@ export const ABOUT_YOU_CHANGED = "This changed while you were editing. Your text
 export const ADD_FACT = "Add fact";
 export const NOTHING_SAVED = "Nothing saved yet.";
 export const remembersGroup = (bot: string) => `${bot} remembers`;
-export const botGroupLine = (bot: string) => `Only ${bot} sees these.`;
+export const botGroupLine = (bot: string) =>
+  `Clawtrate gives these only to ${bot}, except the ones you share.`;
 export const THIS_CONVERSATION = "This conversation";
 export const conversationLine = (bot: string) =>
   `Only ${bot} sees these, and only in the conversation they're from.`;
@@ -37,14 +41,16 @@ export const notesLine = (bot: string, notes: readonly MemoryFile[] = []) =>
     : `Files ${bot} wrote for itself.`;
 export const BACK_TO_MEMORY = "Back to memory";
 export const USES_PROFILE = "Uses your profile";
+/** The same to anyone but the owner, whose profile it is. */
+export const USES_OWNERS_PROFILE = "Uses the owner's profile";
 /** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
 export const forgotLine = (text: string) =>
   `Forgot “${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
 /** Under an item that stands in place of its Forget, before its file's name. */
 export const TOO_LARGE_TO_FORGET =
   "This note is too large to forget here. Edit the original file to remove it.";
-export const usesProfileLine = (bot: string, on = true) =>
-  `${bot} ${on ? "gets" : "doesn't get"} what you've shared in About you.`;
+export const usesProfileLine = (bot: string, on = true, yours = true) =>
+  `${bot} ${on ? "gets" : "doesn't get"} what ${yours ? "you've" : "the owner"} shared in About you.`;
 
 /** Over the page of a memory longer than a turn is given, beside Preview context. */
 export const tooLongLine = (bot: string) =>
@@ -54,7 +60,7 @@ export const readsToHere = (bot: string) => `${bot} reads up to here.`;
 export const readsFromHere = (bot: string) => `${bot} reads from here.`;
 
 export type MemoryGroups = {
-  /** Null while the bot doesn't use the person's profile. */
+  /** Null while the bot doesn't use the profile, or it isn't this person's. */
   personal: MemoryEntry[] | null;
   bot: MemoryEntry[];
   /** Each conversation's notes, in the order the engine lists them. */

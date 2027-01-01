@@ -138,7 +138,10 @@ export function revealStep(taskKey: string, call: CallRef, stillHere = () => tru
   const holder = stepElement(call) ?? foldElement();
   const line = holder?.closest<HTMLElement>(".run-line[data-run], .status-panel[data-live-run]");
   const runId = line?.dataset.run ?? line?.dataset.liveRun;
-  if (runId) writeView(taskKey, viewKeys.run(runId), true);
+  if (runId) {
+    writeView(taskKey, viewKeys.run(runId), true);
+    writeView(taskKey, viewKeys.changes(runId), true);
+  }
   writeView(taskKey, viewKeys.call(key), true);
   writeView(taskKey, viewKeys.view(key), "readable");
   // Once the fold and the row are drawn open.

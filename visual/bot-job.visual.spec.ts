@@ -9,7 +9,7 @@ import type {
   ClawtrateState,
   TranscriptItem,
 } from "../packages/core/src/index.ts";
-import { JOB_EXAMPLE } from "../packages/ui/src/bots/setup-ask.ts";
+import { JOB_EXAMPLE, QUIET_SETUP_ASK } from "../packages/ui/src/bots/setup-ask.ts";
 import { FIRST_REQUEST_EXAMPLE } from "../packages/ui/src/bots/first-request.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
@@ -375,9 +375,7 @@ for (const size of [WIDE, PHONE]) {
         .getByTestId("setup-line")
         .getByRole("button", { name: "Ask Marlow to set up" });
       await ask.click();
-      await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
-        `What you're for: ${JOB}`,
-      );
+      await expect(page.locator('.msg[data-role="user"]').last()).toContainText(QUIET_SETUP_ASK);
       await expect.poll(asks).toBe(1);
       await expect(ask).toHaveCount(0);
     });

@@ -371,16 +371,21 @@ test.describe("the plan list in a narrow window", () => {
     await next.click();
     await expect(next).toBeChecked();
     await expect.poll(() => seen(next)).toMatchObject({ whole: true, tall: false });
+    const scrollTop = () => plans.evaluate((list) => list.scrollTop);
     await page.setViewportSize({ width: 1280, height: 720 });
-    await expect.poll(() => plans.evaluate((list) => list.scrollTop)).toBe(0);
+    await settle(page);
+    expect(await scrollTop()).toBe(0);
     await page.setViewportSize(narrow);
+    await settle(page);
     await expect.poll(() => seen(next)).toMatchObject({ whole: true, tall: false });
+    expect(await scrollTop()).toBeGreaterThan(0);
     // The plans read again leave the list where the person scrolled it.
     await plans.evaluate((list) => void (list.scrollTop = 0));
     await settle(page);
+    expect(await scrollTop()).toBe(0);
     await read();
     await settle(page);
-    expect(await plans.evaluate((list) => list.scrollTop)).toBe(0);
+    expect(await scrollTop()).toBe(0);
     await expect(next).toBeChecked();
   });
 });

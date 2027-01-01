@@ -11,7 +11,7 @@
 
 import { pageValuesOf, toBase64, type ChatFile, type TranscriptItem } from "@clawtrate/core";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Modal, View } from "react-native";
+import { AccessibilityInfo, Modal, useWindowDimensions, View } from "react-native";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
 import { readBotFile } from "../bot-files.ts";
@@ -37,7 +37,7 @@ import { OFFERS_SAVE_AS_APP } from "../../../../packages/ui/src/work/save-as-app
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { watchMachine } from "../engine.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
-import { S, useTheme } from "../theme/index.ts";
+import { S, stacked, useTheme } from "../theme/index.ts";
 import { AppCard } from "./AppCard.tsx";
 import { pageColours, PageSlot, PageWebView } from "./PageWebView.tsx";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
@@ -168,6 +168,7 @@ function PageSheet({
     failed: null,
   });
   const theme = useTheme();
+  const large = stacked(useWindowDimensions().fontScale);
   const { c } = theme;
   // The slot finds the WebView by this, so it is this page's alone.
   const webId = `interactive-page-web-${useId()}`;
@@ -361,12 +362,19 @@ function PageSheet({
 
   const running = live && shown !== null;
   const tools = (closing: boolean) => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+    <View
+      style={{
+        flexDirection: "row",
+        ...(large && { flexWrap: "wrap" }),
+        alignItems: "center",
+        gap: S["space-2"],
+      }}
+    >
       <Txt
         weight="medium"
         numberOfLines={1}
         accessibilityRole={closing ? "header" : undefined}
-        style={{ flex: 1 }}
+        style={large ? { width: "100%" } : { flex: 1 }}
       >
         {title}
       </Txt>

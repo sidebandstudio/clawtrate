@@ -289,6 +289,22 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
+  it("#9134: at large text the swipe opens past half the widened action", async ({
+    onTestFinished,
+  }) => {
+    native.window.fontScale = 3.571;
+    onTestFinished(() => void (native.window.fontScale = 1));
+    const drawn = await home(await engineWithBots());
+    await swipeRow(drawn.renderer, "bot-otto", -300);
+    const width = one(drawn, "swipe-hide-otto").props.style.width;
+    expect(width).toBeGreaterThan(SWIPE_ACTION_WIDTH);
+    await swipeRow(drawn.renderer, "bot-otto", 300);
+    await swipeRow(drawn.renderer, "bot-otto", -width / 2);
+    expect(has(drawn, "swipe-hide-otto")).toBe(false);
+    await swipeRow(drawn.renderer, "bot-otto", -width / 2 - 1);
+    expect(has(drawn, "swipe-hide-otto")).toBe(true);
+  });
+
   it("#3287: a swipe gives one light impact as it passes the point where it opens, or as a flick opens it", async () => {
     const drawn = await home(await engineWithBots());
     vi.mocked(impactAsync).mockClear();

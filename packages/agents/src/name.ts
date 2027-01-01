@@ -30,6 +30,8 @@ export interface ProgramCall {
 /** How a program ended; `stderr` is kept only to recognise a refusal and is never shown. */
 export interface ProgramResult {
   readonly code: number | null;
+  /** What ended it, when a signal did. */
+  readonly signal?: NodeJS.Signals;
   readonly stdout: string;
   /** Only when the reader discarded output, never just because it filled the buffer. */
   readonly stdoutCut?: true;
@@ -147,8 +149,14 @@ export const programStarter =
     child.stdin.end(call.stdin);
     const ended = new Promise<ProgramResult>((resolve, reject) => {
       child.on("error", reject);
-      child.on("close", (code) =>
-        resolve({ code, stdout, stderr, ...(stdoutCut ? { stdoutCut: true } : {}) }),
+      child.on("close", (code, signal) =>
+        resolve({
+          code,
+          ...(signal && { signal }),
+          stdout,
+          stderr,
+          ...(stdoutCut ? { stdoutCut: true } : {}),
+        }),
       );
     });
     return {
@@ -227,6 +235,38 @@ export function cleanName(output: string, maxChars = NAME_MAX_CHARS): string | u
   return /[\p{L}\p{N}]/u.test(name) ? name : undefined;
 }
 
+/** A program that could not be started. The system's own words can quote the environment. */
+export class NotStarted extends Error {
+  /** The system's name for why, such as `EACCES`, when it gave one. */
+  readonly code: string | undefined;
+  constructor(program: string, error: unknown) {
+    super(`${program} could not be started`);
+    this.code = codeOf(error);
+  }
+}
+
+const codeOf = (error: unknown): string | undefined => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : undefined;
+};
+
+/**
+ * Why a system doesn't start a file that is there, for as long as that file stays as it is: the
+ * person may not run it, it is no program for that system, or, on Windows, a rule or a virus
+ * scanner blocks it (`UNKNOWN`, which Windows also gives when all its memory is taken). A file
+ * that is busy or gone, or too much running at once, says nothing of the file.
+ */
+const WINDOWS_REFUSALS = ["EACCES", "EPERM", "EFTYPE", "UNKNOWN"];
+/** The last three are macOS's for a file cut off or for another processor; Node has no name for them. */
+const OTHER_REFUSALS = [
+  ...["EACCES", "EPERM", "EFTYPE", "ENOEXEC"],
+  ...[85, 86, 88].map((errno) => `Unknown system error -${errno}`),
+];
+
+/** Whether a start failed because the system doesn't start that file. */
+export const isRefusedFile = (error: unknown, platform: NodeJS.Platform): boolean =>
+  (platform === "win32" ? WINDOWS_REFUSALS : OTHER_REFUSALS).includes(codeOf(error) ?? "");
+
 /** What ends a name call early: its deadline, or the caller's signal. */
 class Cut extends Error {}
 
@@ -278,9 +318,8 @@ export async function runProgram(
   let started: StartedProgram;
   try {
     started = start(call);
-  } catch {
-    // The start's own error can quote the environment.
-    throw new Error(`${program} could not be started`);
+  } catch (error) {
+    throw new NotStarted(program, error);
   }
   let stop = (): void => {};
   const cut = new Promise<"cut">((resolve) => {
@@ -290,9 +329,10 @@ export async function runProgram(
   try {
     onStart?.();
     if (signal.aborted) stop();
-    const ended = await Promise.race([started.ended.catch(() => "failed" as const), cut]);
+    const failed = (error: unknown) => new NotStarted(program, error);
+    const ended = await Promise.race([started.ended.catch(failed), cut]);
     if (ended === "cut") throw new Cut();
-    if (ended === "failed") throw new Error(`${program} could not be started`);
+    if (ended instanceof NotStarted) throw ended;
     return ended;
   } finally {
     signal.removeEventListener("abort", stop);

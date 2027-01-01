@@ -1167,6 +1167,26 @@ describe("text cut short", () => {
     expect(found("Dont forget", "don’t")).toBeUndefined();
   });
 
+  it("#7942: Search finds a Greek word in a message or a settled chat's name by either form of sigma", () => {
+    const words = ["ΔΡΟΜΟΣ", "δρομος", "δρομοσ"];
+    const record = testRecord();
+    const settled = words.map((word, n) => {
+      const taskId = newTask(record, (n + 1) * 1000, "bot-1", `${word} α`);
+      run(record, "task.archive", { taskId }, 9000 + n);
+      return taskId;
+    });
+    for (const term of words) {
+      for (const word of words) {
+        expect(found(`Ο ${word}, σήμερα`, term)?.excerpt, term).toBe(`Ο ${word}, σήμερα`);
+        expect(found(`Ο **${word}** σήμερα`, `${term} σήμερα`), term).toBeDefined();
+      }
+      expect(record.readers()["tasks.archived"]!({ text: term }), term).toMatchObject({
+        value: { tasks: [...settled].reverse().map((id) => ({ id })) },
+      });
+    }
+    expect(found("ΔΡΟΜΟΣ", "δρομοξ")).toBeUndefined();
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
@@ -1558,6 +1578,19 @@ describe("reads", () => {
     ]);
   });
 
+  it("#8091: a lone combining accent finds no unrelated settled titles or further pages", () => {
+    const record = testRecord();
+    const garden = newTask(record, 1000, "bot-1", "Garden plán");
+    const trip = newTask(record, 2000, "bot-1", "Trip");
+    run(record, "task.archive", { taskId: garden }, 3000);
+    run(record, "task.archive", { taskId: trip }, 4000);
+    const read = (text?: string) =>
+      record.readers()["tasks.archived"]!({ botId: "bot-1", limit: 1, ...(text && { text }) });
+    expect(read()).toMatchObject({ value: { tasks: [{ id: trip }], next: { id: trip } } });
+    expect(read("plan")).toMatchObject({ value: { tasks: [{ id: garden }], next: null } });
+    expect(read("\u0301")).toEqual({ value: { tasks: [], next: null } });
+  });
+
   it("scans a bounded number of messages a search, and says when it stopped early", () => {
     const path = recordPath();
     const record = testRecord(path);
@@ -1736,6 +1769,71 @@ describe("reads", () => {
     expect(last.value).toMatchObject({ messages: [{ text: "Message 1" }], earlier: false });
   });
 
+  it("#5979: reads the page below a message by its place, also once that message is gone", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    for (const n of [1, 2, 3, 4, 5]) say(record, taskId, `Message ${n}`);
+    const peer = await owner((await serve(record)).port);
+    type Below = {
+      messages: { id: string; text: string; ordinal: number }[];
+      turns: { messageId: string }[];
+      earlier: boolean;
+      later: boolean;
+      through: number;
+    };
+    const read = async (below: number, limit?: number) =>
+      (await ask(peer, "task.history", { taskId, below, ...(limit && { limit }) })).value as Below;
+    const texts = ({ messages }: Below) => messages.map(({ text }) => text);
+    const { messages } = record.snapshot(taskId);
+    const [first, second] = messages.map(({ ordinal }) => ordinal) as [number, number];
+
+    const page = await read(first, 2);
+    expect(texts(page)).toEqual(["Message 2", "Message 3"]);
+    expect(page).toMatchObject({ earlier: true, later: true, through: messages[2]!.ordinal });
+    // Each run comes with the message that started it, and no other.
+    expect(page.turns.map(({ messageId }) => messageId)).toEqual(page.messages.map(({ id }) => id));
+    const last = await read(page.through);
+    expect(texts(last)).toEqual(["Message 4", "Message 5"]);
+    expect(last).toMatchObject({ later: false, through: messages[4]!.ordinal });
+    expect(await read(last.through)).toMatchObject({
+      ...{ messages: [], calls: [], later: false, through: last.through },
+    });
+    expect(texts(await read(first - 1, 1))).toEqual(["Message 1"]);
+    expect(await read(first - 1, 1)).toMatchObject({ earlier: false });
+
+    const { id } = messages[1]!;
+    expect(run(record, "queued.cancel", { messageId: id }).receipt.status).toBe("accepted");
+    expect(texts(await read(second, 1))).toEqual(["Message 3"]);
+
+    for (const wrong of [{ below: "1" }, { below: 1.5 }, { below: first, before: messages[2]!.id }])
+      expect(await ask(peer, "task.history", { taskId, ...wrong })).toMatchObject({
+        ...{ ok: false, reason: "Bad read." },
+      });
+  });
+
+  it("#5979: a page below that is too large says how far it went", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    for (const n of [1, 2]) say(record, taskId, `Message ${n}`);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    does("turn.begin", { turnId });
+    for (let i = 0; i < 5; i += 1) {
+      const step = { turnId, itemId: `step-${i}`, kind: "command", title: "ls" };
+      does("turn.item", { ...step, status: "completed", detail: "y".repeat(1024 * 1024) });
+    }
+    const peer = await owner((await serve(record)).port);
+    const { id, ordinal } = record.snapshot(taskId).messages[0]!;
+    const from = { taskId, below: ordinal - 1, limit: 1 };
+    expect(await ask(peer, "task.history", from)).toMatchObject({
+      ...{ ok: false, reason: "too large", oldest: id, through: ordinal },
+    });
+    expect((await ask(peer, "task.history", { ...from, steps: false })).value).toMatchObject({
+      ...{ messages: [{ id }], items: [], turns: [{ stepsLeftOut: true }], through: ordinal },
+    });
+  });
+
   it.each(["x", "\n"])(
     "#5913: a history read of 100 gives a smaller page only when the answer is too large (%j)",
     async (letter) => {
@@ -1845,6 +1943,45 @@ describe("reads", () => {
     expect(long).toMatchObject({ ok: true, value: { earlier: true, messages: [{ id: ids[1] }] } });
     const one = await ask(peer, "task.history", { taskId, before: ids[2], limit: 1 });
     expect(one).toMatchObject({ ok: true, value: { messages: [{ id: ids[1] }] } });
+  });
+
+  it("#5979: a page below that is too large to put together is refused by its sizes, with where it ends", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    for (const n of [1, 2, 3]) say(record, taskId, `Message ${n}`);
+    const turnId = record.snapshot(taskId).turns[1]!.id;
+    const { id: started } = record.snapshot(taskId).turns[0]!;
+    for (const each of [started, turnId]) {
+      run(record, "turn.begin", { turnId: each });
+      const step = { turnId: each, itemId: "ls", kind: "command", title: "ls" };
+      if (each === turnId) run(record, "turn.item", { ...step, status: "completed", detail: "y" });
+      run(record, "turn.end", { turnId: each, status: "finished" });
+    }
+    const [first, second, third] = record.snapshot(taskId).messages;
+    // Steps no answer can be made of: reading one fails.
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE items SET detail_json = ?").run("y".repeat(5 * 1024 * 1024));
+    const peer = await owner((await serve(record)).port);
+    const from = { taskId, below: first!.ordinal };
+    expect(await ask(peer, "task.history", { ...from, limit: 2 })).toMatchObject({
+      ...{ ok: false, reason: "too large", oldest: second!.id, through: third!.ordinal },
+    });
+    expect(await ask(peer, "task.history", { ...from, limit: 1 })).toMatchObject({
+      ...{ ok: false, reason: "too large", oldest: second!.id, through: second!.ordinal },
+    });
+    // Without the steps, and past it, on the same connection.
+    expect(await ask(peer, "task.history", { ...from, limit: 1, steps: false })).toMatchObject({
+      ...{ ok: true, value: { messages: [{ id: second!.id }], items: [] } },
+    });
+    expect(await ask(peer, "task.history", { taskId, below: second!.ordinal })).toMatchObject({
+      ...{ ok: true, value: { messages: [{ id: third!.id }], later: false } },
+    });
+    // Nothing below: nothing to measure.
+    expect(await ask(peer, "task.history", { taskId, below: third!.ordinal })).toMatchObject({
+      ...{ ok: true, value: { messages: [], through: third!.ordinal } },
+    });
   });
 
   it("#5980: a page that just fits is sent whole", async () => {

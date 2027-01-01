@@ -701,6 +701,28 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   );
 }
 
+/** A new window listens once it has the engine's state. Repeated presses keep the same sheet. */
+export function DeviceMenuSheet({ connection }: { connection: ConnectionState }) {
+  const bridge = useBridge();
+  const [opened, setOpened] = useState(false);
+  useEffect(
+    () =>
+      bridge.onConnectDevice?.(() => {
+        // The same sheet may already be open from this computer's page.
+        if (!document.getElementById("phone-sheet-title")) setOpened(true);
+      }),
+    [bridge],
+  );
+  return opened ? (
+    <ThisMacPhoneSheet
+      connection={connection}
+      initial="recorded"
+      fromMenu
+      onClose={() => setOpened(false)}
+    />
+  ) : null;
+}
+
 /**
  * The sheet, opened on `initial`: the code, the ways to turn on, or why the Wi-Fi couldn't.
  * `recorded`: the last two as the engine records them, also as that changes, until the Wi-Fi's
@@ -709,11 +731,13 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
 export function ThisMacPhoneSheet({
   connection,
   initial,
+  fromMenu = false,
   forPhone = false,
   onClose,
 }: {
   connection: ConnectionState;
   initial: WifiScreen | "recorded";
+  fromMenu?: boolean;
   /** Opened where only a phone is meant (`PhoneCodeSheet`). */
   forPhone?: boolean;
   onClose: () => void;
@@ -818,6 +842,18 @@ export function ThisMacPhoneSheet({
       () => mine === asked.current && refused({ kind: "problem", reason: "failed" }),
     );
   };
+  // Only use a way already on. Turning on a listener is a separate choice on this sheet.
+  // Claim the initial press once, including when React repeats the mounting effect.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!fromMenu || started.current) return;
+    started.current = true;
+    if (connection.lan?.listening) ask({ kind: "turning" });
+    else if (connection.tunnel?.on && !connection.tunnel.working && !connection.tunnel.offPending)
+      askTailscale();
+    // A later change of route must never make a code by itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const here = connection.computer ?? "this Mac";
   const code: ShownPhoneCode | null =
     screen.kind === "made"

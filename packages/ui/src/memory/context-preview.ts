@@ -23,6 +23,8 @@ function partName(part: ContextPart, name: string): string {
       return "Personality";
     case "frame":
       return "Clawtrate's words";
+    case "team-notes":
+      return "Shared with the team";
     case "left-out":
       return "Size limit";
     case "situation":

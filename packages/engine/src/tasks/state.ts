@@ -6,7 +6,7 @@ import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { fold } from "../fold.ts";
-import { FOLLOW_MAX_EVENTS, headSequence, orderOf, page } from "../log.ts";
+import { FOLLOW_MAX_EVENTS, headSequence, orderOf, page, pageBelow } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
@@ -1143,7 +1143,8 @@ export const TASK_READERS: Record<string, Reader> = {
     if (botId === undefined || text === undefined || (botId ?? text) === null || !pages) {
       return { refused: "Bad read." };
     }
-    const named = text === null ? null : fold(text);
+    // An accent by itself folds to nothing, which every name holds: it is looked for as typed.
+    const named = text === null ? null : fold(text) || text;
     const rows = withFold(db)
       .prepare(
         `SELECT * FROM tasks WHERE archived_at IS NOT NULL
@@ -1267,7 +1268,33 @@ export const TASK_READERS: Record<string, Reader> = {
     const taskId = optionalText(payload, "taskId");
     const before = optionalText(payload, "before");
     const pages = paging(payload);
-    const { steps = true } = payload;
+    const { below, steps = true } = payload;
+    const accountsClosed = payload.accountsClosed === true;
+    if (below !== undefined) {
+      // By its place, not its id: the message read from can be gone by now.
+      if (
+        typeof taskId !== "string" ||
+        before !== null ||
+        !Number.isSafeInteger(below) ||
+        typeof steps !== "boolean" ||
+        pages === undefined
+      )
+        return { refused: "Bad read." };
+      const place = { limit: pages.limit, below: below as number };
+      const rows = db
+        .prepare(
+          `SELECT ${SIZED} FROM messages WHERE task_id = ? AND ordinal > ?
+           ORDER BY ordinal LIMIT ?`,
+        )
+        .all(taskId, place.below, place.limit);
+      if (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed }))
+        return {
+          refused: ANSWER_TOO_LARGE,
+          oldest: String(rows[0]!.id),
+          through: Number(rows.at(-1)!.ordinal),
+        };
+      return { value: pageBelow(db, taskId, { ...place, steps }) };
+    }
     if (
       typeof taskId !== "string" ||
       typeof before !== "string" ||
@@ -1289,7 +1316,6 @@ export const TASK_READERS: Record<string, Reader> = {
       .all(taskId, place.before, place.limit);
     // Older apps can't retry a refused page. Keep the exact window whenever it fits,
     // otherwise halve it as the newer apps do, before materializing any large steps.
-    const accountsClosed = payload.accountsClosed === true;
     while (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed })) {
       if (rows.length === 1) return { refused: ANSWER_TOO_LARGE, oldest: String(rows[0]!.id) };
       place.limit = Math.floor(rows.length / 2);

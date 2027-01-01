@@ -50,6 +50,7 @@ type Menu = {
   choices: { value: string }[];
   rows: { label: string }[];
   onChoose: (id: string) => void;
+  onKeep?: () => void;
 };
 // The renderer the phone app's tests use, taken from where it is installed.
 const { create, act } = createRequire(import.meta.url)(
@@ -372,7 +373,12 @@ describe("a model that doesn't count where the bot runs now", () => {
       }),
     );
     const select = view.root.findAllByProps({ testId: "model-select" })[0]!.props as Menu;
-    return { select, sent: () => view.sent.filter((each) => each.type === "setBotModel") };
+    return {
+      select,
+      sent: () => view.sent.filter((each) => each.type === "setBotModel"),
+      effort: () => view.root.findAllByProps({ testId: "effort-select" })[0]!.props as Menu,
+      efforts: () => view.sent.filter((each) => each.type === "setBotEffort"),
+    };
   };
   /** The chat's own menu in its Details, and what it saved. */
   const details = async (state: ClawtrateState) => {
@@ -380,6 +386,24 @@ describe("a model that doesn't count where the bot runs now", () => {
     const select = view.root.findAllByProps({ testId: "task-model-select" })[0]!.props as Menu;
     return { select, sent: () => view.sent.filter((each) => each.type === "setTaskModel") };
   };
+
+  it("#7346: choosing the effort shown saves it only when it replaces an unavailable level", async () => {
+    for (const saved of ["high", "medium", null]) {
+      const state = stateWith({ binding: { ...MADE.binding, effort: saved } });
+      state.accounts.models = [
+        { ...model("bravo/large"), levels: ["low", "medium"], defaultLevel: "medium" },
+      ];
+      const page = await settings(state);
+      const menu = page.effort();
+      expect(menu.value).toBe("medium");
+      await act(async () => menu.onKeep?.());
+      if (saved === "high") {
+        expect(page.efforts()).toMatchObject([
+          { botId: "ada", model: "bravo/large", effort: "medium", shownEffort: "high" },
+        ]);
+      } else expect(page.efforts()).toEqual([]);
+    }
+  });
 
   it("#7557: a chat previews and saves an offered effort when its next model refuses the old one", async () => {
     for (const from of ["chat", "bot", "supported", "unspecified", "unknown levels"]) {

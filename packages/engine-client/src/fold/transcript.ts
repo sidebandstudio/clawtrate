@@ -24,6 +24,7 @@ import {
   isTerminal,
   type MessageReaction,
   type LimitLowered,
+  type MadeInRun,
   type MissedRun,
   type RoutineMade,
   MISSED_WHYS,
@@ -54,6 +55,7 @@ import type {
   Brief,
   BotChangesSaid as WireChangesSaid,
   BotRules,
+  MadeInTurn,
   Message,
   Task,
   TaskFile,
@@ -74,7 +76,14 @@ import {
   settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
-import { earlierFrom, onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
+import {
+  earlierFrom,
+  newestPart,
+  olderPart,
+  onAttempt,
+  type ShownMessage,
+  type TaskRecord,
+} from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
@@ -209,6 +218,12 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
   return { people, others, unknown, ...(device && { device }), changes, more, since, at };
 }
 
+/** The run a bot changed something of itself in, where the engine says it. */
+const madeIn = ({ turnId, setup }: MadeInTurn): MadeInRun => ({
+  ...(isId(turnId) && { turnId }),
+  ...(setup === true && { setup }),
+});
+
 /**
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
@@ -266,7 +281,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;
       const kind = line.kind;
-      return { kind, botId, changeId, name, change, ...(noUndo && { noUndo }), undone };
+      const said = { kind, botId, changeId, name, change, undone, ...madeIn(line) };
+      return { ...said, ...(noUndo && { noUndo }) };
     }
     case "brief-proposed": {
       const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;
@@ -317,14 +333,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     }
     case "bot-setting-changed": {
       const { botId, changeId, setting, undone } = line;
-      const said = { kind: line.kind, botId, changeId, setting, undone };
+      const said = { kind: line.kind, botId, changeId, setting, undone, ...madeIn(line) };
       if (setting === "job" && typeof line.job === "string")
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
     }
     case "mac-view-only": {
       const { botId, changeId, undone } = line;
-      return { kind: line.kind, botId, changeId, undone };
+      return { kind: line.kind, botId, changeId, undone, ...madeIn(line) };
     }
     case "asking-turned-off": {
       const { botId, by, device } = line;
@@ -346,17 +362,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "run-setting-changed": {
       // The words name the level as the engine says it; what Undo puts back stays the engine's.
       const { botId, changeId, setting, undone } = line;
-      if (line.setting === "fast") return { kind: line.kind, botId, changeId, setting, undone };
+      const said = { kind: line.kind, botId, changeId, setting, undone, ...madeIn(line) };
+      if (line.setting === "fast") return said;
       return {
-        kind: line.kind,
-        botId,
-        changeId,
-        setting,
+        ...said,
         // None applies once undone where the model offers no level now.
         ...(line.fromShown === null ? {} : { from: line.fromShown }),
         to: line.to,
         ...(line.from === null ? {} : { back: line.from }),
-        undone,
       };
     }
     case "routine-changed": {
@@ -432,17 +445,22 @@ export const viaOf = ({ via }: Pick<Message, "via">): Pick<TranscriptItem, "via"
 
 /**
  * Who sent a person's message, the service it came through, whether it was brought over and its
- * writer isn't known, and whether it isn't this person's to change, as the engine says.
+ * writer isn't known, and whether it isn't this person's to change or to have sent again at a
+ * plan's reset, as the engine says.
  */
 function whoseOf(
   message: Message,
-): Pick<TranscriptItem, "from" | "via" | "writerUnknown" | "broughtOver" | "cantChange"> {
-  const { from, writerUnknown, broughtOver, cantChange } = message;
+): Pick<
+  TranscriptItem,
+  "from" | "via" | "writerUnknown" | "broughtOver" | "notAtReset" | "cantChange"
+> {
+  const { from, writerUnknown, broughtOver, notAtReset, cantChange } = message;
   return {
     ...(from && { from: personOf(from) }),
     ...viaOf(message),
     ...(writerUnknown === true && { writerUnknown }),
     ...(broughtOver === true && { broughtOver }),
+    ...(notAtReset === true && { notAtReset }),
     ...(cantChange === true && { cantChange }),
   };
 }
@@ -474,13 +492,16 @@ export function briefOf(record: TaskRecord): string | null {
 }
 
 /** A bot's own change to its daily run limit or its weekly limit, as its line is drawn. */
-const loweredOf = ({ kind, botId, changeId, from, to, undone }: Lowered): LimitLowered => ({
-  kind,
-  botId,
-  changeId,
-  ...(from === null ? {} : { from: typeof from === "number" ? from : from.tokens }),
-  to,
-  undone,
+const loweredOf = (line: Lowered): LimitLowered => ({
+  kind: line.kind,
+  botId: line.botId,
+  changeId: line.changeId,
+  ...(line.from !== null && {
+    from: typeof line.from === "number" ? line.from : line.from.tokens,
+  }),
+  to: line.to,
+  undone: line.undone,
+  ...madeIn(line),
 });
 type Lowered = NonNullable<Message["limitLowered"] | Message["weekLowered"]>;
 
@@ -1115,8 +1136,8 @@ function unsentOf(
 /** What became of a message a bot was given, from its call and its run; nothing once just sent. */
 function outcomeOf(item: WorkItem): Pick<Messaged, "outcome"> {
   if (item.status === "running") return { outcome: "waiting" };
-  if (item.targetEnd === "failed" || item.targetEnd === "stopped")
-    return { outcome: item.targetEnd };
+  const end = item.targetEnd;
+  if (end === "failed" || end === "stopped" || end === "no-reply") return { outcome: end };
   if (item.status === "completed") return {};
   return { outcome: item.status === "failed" ? "timed-out" : "cut-off" };
 }
@@ -1472,6 +1493,8 @@ type StaticFold = {
   task: TaskRecord["task"];
   earlier: boolean;
   skipped: TaskRecord["skipped"];
+  gap: TaskRecord["gap"];
+  gapBefore: string | undefined;
   begun: TaskRecord["begun"];
   bots: readonly Named[];
   tasks: Listed;
@@ -1570,6 +1593,7 @@ function staticFoldOf(
     cached.task === held.task &&
     cached.earlier === held.earlier &&
     cached.skipped === held.skipped &&
+    cached.gap === held.gap &&
     cached.begun === held.begun &&
     cached.bots === bots &&
     cached.tasks === tasks &&
@@ -1578,7 +1602,16 @@ function staticFoldOf(
     return cached;
   }
 
-  const record = inTurnOrder(held);
+  // Each part in its own order: a run may have its messages in both.
+  const record =
+    held.gap === undefined
+      ? inTurnOrder(held)
+      : {
+          ...held,
+          messages: [olderPart(held), newestPart(held)].flatMap(
+            (messages) => inTurnOrder({ ...held, messages }).messages,
+          ),
+        };
   const turnIndexes = buildTurnIndexes(record.items, record.requests);
   const botNames = botNameMap(bots);
   const listedIndex = listedIndexOf(tasks);
@@ -1635,8 +1668,11 @@ function staticFoldOf(
   const brief = briefOf(record);
   const running = record.turns.find((turn) => turn.status === "running");
   const handed = handedAnswers(record.messages);
+  // The first item below the gap: none while there is no gap.
+  let belowGap = -1;
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
+    if (belowGap < 0 && record.gap && message.ordinal >= record.gap.before) belowGap = shown.length;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
     if (message.commandId) sentUnder.add(message.commandId.slice(0, SEND_AGAIN_PREFIX_CHARS));
     const passed = passedOver.get(message.id);
@@ -1740,6 +1776,8 @@ function staticFoldOf(
   const sendsWith = (messageId: string): number | undefined => {
     const attempts = startedBy.get(messageId) ?? [];
     const first = record.messages[messageFirstIndex.get(messageId) ?? -1];
+    // What was let go below it may hold more of them, or one that has gone again since.
+    if (first && record.gap && first.ordinal < record.gap.before) return 0;
     if (first === undefined || !attempts.some((id) => saidMore.has(id))) return undefined;
     const went = (id: string) => sentUnder.has(sendAgainPrefix(id));
     const { length } = saidInto(first, new Set(attempts), record.messages, went);
@@ -1821,6 +1859,7 @@ function staticFoldOf(
   }
   const unkept = unkeptAnswers(record);
   const finalItems = unkept.length === 0 ? shown : inTime(shown, unkept);
+  if (unkept.length > 0 && belowGap >= 0) belowGap = finalItems.indexOf(shown[belowGap]!);
   const reactions = reactionsOf(record);
 
   const result: StaticFold = {
@@ -1830,6 +1869,8 @@ function staticFoldOf(
     task: held.task,
     earlier: held.earlier,
     skipped: held.skipped,
+    gap: held.gap,
+    gapBefore: held.gap && (finalItems[belowGap]?.id ?? ""),
     begun: held.begun,
     bots,
     tasks,
@@ -1958,13 +1999,15 @@ export function transcriptOf(
     status: record.task === null ? "error" : "ready",
     items: sf.finalItems,
     error: record.task === null ? NO_SUCH_TASK : null,
-    hasMore: record.earlier,
+    hasMore: record.earlier || held.gap !== undefined,
     // Older messages there are, but no room to keep them, or no way to them: the screen stops
     // asking and says so.
-    ...(record.earlier &&
-    (record.messages.length >= MAX_HISTORY_ITEMS || earlierFrom(record) === null)
+    ...(held.gap !== undefined ||
+    (record.earlier &&
+      (record.messages.length >= MAX_HISTORY_ITEMS || earlierFrom(record) === null))
       ? { earlierLimit: true as const }
       : {}),
+    ...(sf.gapBefore === undefined ? {} : { gapBefore: sf.gapBefore }),
     live: active === undefined ? null : { runId: active.id, text: active.text },
     ...runningOn(record.turns),
     linkedRuns: {},

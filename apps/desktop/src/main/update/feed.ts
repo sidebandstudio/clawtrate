@@ -41,6 +41,8 @@ export interface Feed {
   readonly releaseDate: string;
   /** The file for this system, or null when the feed has none. */
   readonly file: FeedFile | null;
+  /** The schema the version keeps its record in; null when the feed says none that can be one. */
+  readonly record: number | null;
 }
 
 export type FeedRead =
@@ -109,7 +111,9 @@ export function parseFeed(
     }
     if (name === key) file = { url, size: size as number, sha512 };
   }
-  return { ok: true, feed: { version, releaseDate, file } };
+  const schema = raw.record as number;
+  const record = Number.isSafeInteger(schema) && schema > 0 ? schema : null;
+  return { ok: true, feed: { version, releaseDate, file, record } };
 }
 
 /** The feed's key for a Node platform and architecture, or null for a system no build exists for. */

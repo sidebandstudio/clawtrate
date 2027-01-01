@@ -81,7 +81,7 @@ const isTargetState = (value: unknown): value is NonNullable<WorkItem["targetSta
   value === "open" || value === "archived" || value === "gone";
 
 const isTargetEnd = (value: unknown): value is NonNullable<WorkItem["targetEnd"]> =>
-  value === "replied" || value === "failed" || value === "stopped";
+  value === "replied" || value === "failed" || value === "stopped" || value === "no-reply";
 
 const isHandedEnd = (value: unknown): value is NonNullable<HandedTo["end"]> =>
   value === "failed" || value === "stopped" || value === "no-reply";
@@ -378,13 +378,31 @@ function settled(request: AgentRequest): AgentRequest {
 const deliveryIn = ({ payload }: StoredEvent) =>
   payload.delivery as NonNullable<AgentRequest["delivery"]>;
 
-/** The record without the message. What was passed over above it now stands above the one after it. */
+/**
+ * The record without the message. What was passed over above it now stands above the one after it,
+ * or at the gap when it was the last above that.
+ */
 function withoutMessage(record: TaskRecord, messageId: string): TaskRecord {
   const at = record.messages.findIndex(({ id }) => id === messageId);
   if (at === -1) return record;
   const messages = record.messages.filter(({ id }) => id !== messageId);
   const above = record.skipped?.find(({ below }) => below === messageId);
   const next = messages[at]?.id;
+  const { gap } = record;
+  if (
+    above !== undefined &&
+    gap !== undefined &&
+    record.messages[at]!.ordinal <= gap.after &&
+    (messages[at]?.ordinal ?? Infinity) > gap.after
+  ) {
+    const passed = above.tooLarge && above.from;
+    return {
+      ...record,
+      messages,
+      skipped: record.skipped!.filter((each) => each !== above),
+      ...(passed && { gap: { ...gap, passed } }),
+    };
+  }
   if (above === undefined || next === undefined) return { ...record, messages };
   // With something passed over above that one too, the two are one place, from the older on.
   const tooLarge = record.skipped!.some(
@@ -543,6 +561,7 @@ export const PROJECT: Record<string, Projector> = {
       ...handedToOf(payload.handedTo),
       ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
       ...(payload.via != null && { via: payload.via as NonNullable<Message["via"]> }),
+      ...(payload.notAtReset === true && { notAtReset: true as const }),
       ...(payload.cantChange === true && { cantChange: true as const }),
       ...(payload.directInstruction === true && { directInstruction: true as const }),
     };

@@ -26,8 +26,10 @@ const LONG_ASK = [ASK, ...Array.from({ length: 40 }, (_, n) => `Keep cache ${n +
 const NOTES = Array.from({ length: 40 }, (_, n) => `Volume ${n + 1} was checked.`).join("\n\n");
 const OPEN_MESSAGE = "Open this message in Marlow's task";
 type Delivery = "legacy" | "open" | "gone" | "refused";
+/** How Marlow's run for the message ended. */
+type End = "replied" | "stopped" | "no-reply";
 /** Both chats several screens long, and with `end` how Marlow's run for the message ended. */
-type Long = { end?: "replied" | "stopped" } | null;
+type Long = { end?: End } | null;
 
 const task: Task = {
   id: TASK,
@@ -79,7 +81,12 @@ const before = (long: Long) =>
       ];
 
 /** Otto's task as the engine client folds it: the person's ask, Otto's call to Marlow, its reply. */
-function folded(state: ClawtrateState, delivery: Delivery, long: Long = null): Transcript {
+function folded(
+  state: ClawtrateState,
+  delivery: Delivery,
+  long: Long = null,
+  end = long?.end,
+): Transcript {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: TASK,
@@ -119,7 +126,7 @@ function folded(state: ClawtrateState, delivery: Delivery, long: Long = null): T
               startedTurnId: "first",
               messagedBotId: "marlow",
               targetState: delivery,
-              ...(long?.end && { targetEnd: long.end }),
+              ...(end && { targetEnd: end }),
             }),
     }),
     event(4, "bot.message", {
@@ -366,6 +373,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(arrival).toHaveAttribute("open", "");
         }
       });
+
+    test("#6331: Marlow finishes with nothing said: the Sent line turns to Finished, and opened it says that no reply came", async ({
+      page,
+    }) => {
+      await withMessage(page, false, "open");
+      const card = page.getByTestId("messaged-card");
+      const summary = card.locator(":scope > summary");
+      await expect(summary).toHaveAttribute("aria-label", `Messaged Marlow: ${ASK} Sent.`);
+      await summary.focus();
+      const state = await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.getState(),
+      );
+      await holds(page, TASK, folded(state, "open", null, "no-reply"));
+      await expect(summary).toHaveAttribute("aria-label", `Messaged Marlow: ${ASK} Finished.`);
+      await expect(summary).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(card).toHaveAttribute("open", "");
+      await expect(card).toContainText("Marlow's run finished without a reply.");
+      await expect(card.getByRole("button", { name: OPEN_MESSAGE })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-messaged-no-reply-dark-${size.name}.png`);
+    });
 
     // The Mac's keys and the ones elsewhere each take a way of their own back, so each is checked on
     // any system: the page is told which one it is on.

@@ -85,4 +85,6 @@ export const viewKeys = {
   thought: (id: string, revision: number) => `thought:${id}@${revision}`,
   /** The run line. */
   run: (id: string) => `run:${id}`,
+  /** The line of what the bot changed of itself in the run. */
+  changes: (id: string) => `changes:${id}`,
 };

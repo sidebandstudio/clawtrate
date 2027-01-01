@@ -3305,6 +3305,18 @@ button.b-open > .icon {
   scroll-margin-block: 12px;
 }
 
+.memory-sharing {
+  display: grid;
+  flex: 1 1 100%;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.memory-sharing .input {
+  width: 100%;
+  min-width: 0;
+}
+
 /* As tall as its text, from two lines to ten; a longer one scrolls. */
 .memory-item textarea.input {
   min-width: 0;
@@ -4050,6 +4062,162 @@ pre.instructions-text {
 /* The bots others deleted, at the foot of a page of settings: a group's distance from what is above. */
 .b-deleted-bots {
   margin-top: 28px;
+}
+
+.note-import {
+  margin-block: var(--space-3);
+}
+
+.note-import > .b-actions + .b-actions {
+  margin-top: var(--space-3);
+}
+
+/* Keep the other lists mounted so their expanded rows stay open after the review. */
+[data-testid="memory-page"]:has(.note-review) > [data-group]:not([data-group="bot"]),
+[data-group="bot"][data-reviewing] > :not(.note-review) {
+  display: none;
+}
+
+/* Only the notes scroll. The selection and Save stay at the foot of Memory. */
+#work-tabpanel-settings:has(.note-review),
+.b-tab:has(.note-review),
+[data-testid="memory-page"]:has(.note-review) {
+  height: 100%;
+}
+
+[data-testid="memory-page"]:has(.note-review):not([hidden]),
+[data-group="bot"]:has(.note-review),
+.note-review {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+[data-group="bot"]:has(.note-review),
+.note-review,
+.note-scroll {
+  flex: 1;
+}
+
+.note-review > .b-group {
+  margin-top: var(--space-2);
+}
+
+.note-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 84px;
+  scroll-padding-top: 42px;
+  border-radius: var(--radius-lg);
+}
+
+.note-files h5 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-bubble);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin: 0;
+  padding-block: var(--space-3) var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+
+.note-files ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.note-files section + section,
+.note-choice + .note-choice {
+  border-top: 1px solid var(--border);
+}
+
+.note-files > .button {
+  margin-block: var(--space-3);
+}
+
+.note-choice,
+.note-choice label {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.note-choice label {
+  min-width: 0;
+  flex: 1;
+  align-items: flex-start;
+  min-height: 42px;
+  padding-block: 11px;
+  cursor: pointer;
+}
+
+.note-choice input {
+  flex: none;
+  margin: 3px 2px;
+  accent-color: var(--accent);
+}
+
+.note-words {
+  min-width: 0;
+  font-size: var(--text-md);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.note-words > span {
+  display: block;
+}
+
+.note-words > span:not([data-open]) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-choice label:has(input:disabled) {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.note-words small {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.note-choice .icon-button {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 5px;
+}
+
+.note-choice [aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.note-foot {
+  flex: none;
+  justify-content: space-between;
+  padding-top: var(--space-3);
+}
+
+.note-foot > .b-actions:first-child {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  gap: var(--space-3);
+}
+
+.note-foot .link-button {
+  min-height: 32px;
+}
+
+.note-foot > .b-actions:last-child {
+  margin-inline-start: auto;
 }
 
 .b-project {

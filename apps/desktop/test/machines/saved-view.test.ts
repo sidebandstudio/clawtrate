@@ -198,6 +198,15 @@ describe("a chat's kept window", () => {
     expect(chatItems(large, "u5")).toEqual(recentWindow(large));
   });
 
+  it("#5979: keeps the newest part of a chat being read back, never two parts as if they were one", () => {
+    const items = turns(8);
+    const kept = (gapBefore: string) =>
+      visibleItems({ ...chat("t", items), hasMore: true, gapBefore }).map(({ id }) => id);
+    expect(kept("u5")).toEqual(["u5", "a5", "u6", "a6", "u7", "a7"]);
+    // Nothing of the newest part is drawn: the older one isn't kept as the latest.
+    expect(kept("")).toEqual([]);
+  });
+
   it("F-104 keeps completed words only", () => {
     const items: TranscriptItem[] = [
       {

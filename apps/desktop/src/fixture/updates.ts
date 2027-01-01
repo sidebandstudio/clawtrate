@@ -175,6 +175,10 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
         offerId: state.offerId,
         // Only macOS may finish it at a later quit.
         ...(params.get("platform") !== "win32" && { completesOnQuit: true as const }),
+        // `room=short`: this Mac has too little for the copy the update's first start makes.
+        ...(params.get("room") === "short" && {
+          needsRoom: { needed: 2_960_000_000, free: 1_870_000_000 },
+        }),
       };
     return {
       kind: "unavailable-in-this-build",
@@ -330,6 +334,8 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
         return reply("stale");
       if (snapshot.install.kind !== "restart-available" || snapshot.install.offerId !== id)
         return reply("invalid");
+      // Looked again, and there is no more room than before.
+      if (snapshot.install.needsRoom) return reply("accepted");
       publish({ state: { kind: "preparing", version: snapshot.state.version, offerId: id } });
       return reply("accepted");
     },

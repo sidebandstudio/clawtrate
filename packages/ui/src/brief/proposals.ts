@@ -4,6 +4,7 @@
 // stays closed when its chat is opened again, and a new proposal comes open.
 import {
   BRIEF_READS,
+  CLOCK_HOURS,
   gatewayStamp,
   type BridgeSession,
   type BriefRead,
@@ -227,6 +228,7 @@ export function proposedWords({
     timeZone: "UTC",
     hour: "numeric",
     minute: "2-digit",
+    ...CLOCK_HOURS,
   }).format(Date.UTC(2000, 0, 1, hour, minute));
   const sorted = [...days].sort((a, b) => a - b);
   const names = sorted.map((day) => DAY_NAMES[day] ?? "");
@@ -293,6 +295,8 @@ export function useProposal(
   line: Proposed,
   name: string,
   messageId: string | undefined,
+  // The iPhone uses this hint. The desktop card supplies its own explanation.
+  olderEngine = "Update the engine to turn this on from chat.",
 ) {
   const now = useHourClock();
   const key = proposalKey(env.connection.gatewayId, line);
@@ -344,11 +348,7 @@ export function useProposal(
       change ? "Cancelled. The brief stays as it was." : "Cancelled. Nothing was set up.",
     );
   if (env.connection.proposalReceipts !== true)
-    return said(
-      "proposal-older",
-      `${name} proposed ${proposedWords(line)}.`,
-      "Update the engine to turn this on from chat.",
-    );
+    return said("proposal-older", `${name} proposed ${proposedWords(line)}.`, olderEngine);
   if (refused && refused.key === key)
     return said(
       "proposal-taken",
@@ -366,7 +366,18 @@ export function useProposal(
   if (change && routine === null)
     return said("proposal-gone", "The brief this changes was deleted.");
   if (routine !== null && choiceOf(routine, now) === null)
-    return said("proposal-cant", `${name} proposed ${proposedWords(line)}. Change it in Routines.`);
+    return said(
+      "proposal-cant",
+      `${name} proposed ${proposedWords(line)}. This card can't change that schedule.`,
+      undefined,
+      env.connected &&
+        env.connection.canManage &&
+        !env.connection.onlyReads &&
+        routine.id === named &&
+        routine.botId === line.botId
+        ? { id: routine.id, botId: routine.botId }
+        : undefined,
+    );
   if (
     !env.connection.briefRoutines ||
     !env.connection.canManage ||

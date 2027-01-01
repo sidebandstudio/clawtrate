@@ -38,6 +38,7 @@ import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { botOf, checkedLinks } from "./links.ts";
+import { inTask } from "./task-list.ts";
 
 /** The words a screen already shows for a file this host cannot send. */
 export const NO_FILES = "This host does not take files.";
@@ -398,6 +399,13 @@ export async function sendWithFiles(
     return messages.some(({ id, files }) => id !== from && files.some(({ id }) => id === fileId));
   };
   const sent = ids.filter((id) => taken.has(id) && inMessage(id));
+  // One let go while older messages are read counts too, while the engine still has it.
+  for (const { messageId, fileId } of client.record(taskId)?.filesLetGo ?? []) {
+    if (!ids.includes(fileId) || sent.includes(fileId)) continue;
+    const from = taken.get(fileId);
+    if (from && from.from !== messageId && (await inTask(client, taskId, messageId)))
+      sent.push(fileId);
+  }
   if (lost.length > 0 || sent.length > 0) {
     const missing = [
       ...lost.map((id) => ({ id, why: "gone" as const })),

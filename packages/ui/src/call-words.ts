@@ -8,7 +8,7 @@ import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 import { nestingOf } from "./work/artifact.ts";
 
 export type Named = "code" | "table" | "list" | "link";

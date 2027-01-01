@@ -2,8 +2,12 @@
 // here signs in or reads a credential: `claude auth status --json` says only whether it is.
 // Signed out on macOS, `security list-keychains` says only which keychains this session searches.
 
+import { isRefusedFile } from "../name.ts";
+
 export interface ClaudeCommandResult {
   readonly exitCode: number;
+  /** What ended it, when a signal did. */
+  readonly signal?: NodeJS.Signals;
   readonly stdout: string;
 }
 
@@ -19,6 +23,11 @@ export type RunClaudeCommand = (
 
 export interface ClaudeStatus {
   readonly installed: boolean;
+  /**
+   * It is there and doesn't start: the system doesn't start its file (`refused`), or it started
+   * and ended with an error where it only had to say its version (`ended`).
+   */
+  readonly doesntStart?: "refused" | "ended";
   /** What `claude --version` printed first, such as `2.1.111`. */
   readonly version?: string;
   /**
@@ -59,14 +68,29 @@ const NO_PLAN: readonly unknown[] = [null, "free"];
 export const versionIn = (printed: string): string | undefined =>
   printed.trim().split(/\s+/)[0] || undefined;
 
+/** The signals a program ends with by itself. Any other was sent to it, and says nothing of it. */
+const CRASHES = ["SIGABRT", "SIGBUS", "SIGFPE", "SIGILL", "SIGSEGV", "SIGSYS", "SIGTRAP"];
+
+/** Whether it ended with an error of its own. macOS kills one whose signature is broken. */
+const brokeDown = ({ exitCode, signal }: ClaudeCommandResult, platform: NodeJS.Platform): boolean =>
+  signal === undefined
+    ? exitCode !== 0
+    : CRASHES.includes(signal) || (signal === "SIGKILL" && platform === "darwin");
+
 /** Asks the program sessions start, the path `findClaude` gives, so both describe the same one. */
 export async function readClaudeStatus(
   claudePath: string,
   run: RunClaudeCommand,
   platform: NodeJS.Platform = process.platform,
 ): Promise<ClaudeStatus> {
-  const version = await run(claudePath, ["--version"]).catch(() => null);
-  if (version === null || version.exitCode !== 0) return { installed: false, signedIn: null };
+  let doesntStart: ClaudeStatus["doesntStart"];
+  const version = await run(claudePath, ["--version"]).catch((error: unknown) => {
+    if (isRefusedFile(error, platform)) doesntStart = "refused";
+    return null;
+  });
+  if (version !== null && brokeDown(version, platform)) doesntStart = "ended";
+  if (version === null || version.exitCode !== 0)
+    return { installed: false, ...(doesntStart && { doesntStart }), signedIn: null };
   const status = await run(claudePath, ["auth", "status", "--json"]).catch(() => null);
   const number = versionIn(version.stdout);
   const answer = status === null ? null : signedInAs(status);

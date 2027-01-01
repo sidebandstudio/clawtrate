@@ -1035,6 +1035,8 @@ export function createDevices(options: DevicesOptions): Devices {
 
 /** Who sent a call: a device session's id, or none for the owner, and the host it came in by. */
 export interface Caller {
+  /** Effective manage scope at the time of this request. */
+  canManage?: boolean;
   deviceId: string | undefined;
   /** The owner credential on the engine's loopback listener, determined by the server. */
   localOwner?: true;

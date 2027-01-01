@@ -424,3 +424,117 @@ test("F-211: a memory file too large to read says so in its own group, and the o
   await expect(about.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
   await expect(memory.getByRole("button", { name: "Add something about you" })).toBeVisible();
 });
+
+test("#8113: review files, cancel, save only checked notes with their sources and undo once", async ({
+  page,
+}) => {
+  const id = await seedBot(own.url, "Scout");
+  const before = "- Leave early.\n";
+  await seedWriteMemory(own.url, id, "MEMORY.md", before);
+  const otherNotes = (await itemsOf(id)).filter((item) => item.scope !== "bot");
+  const memory = await openMemory(page, "Scout");
+  const pick = async () => {
+    const chooser = page.waitForEvent("filechooser");
+    await memory.getByRole("button", { name: "Add from files" }).click();
+    await (
+      await chooser
+    ).setFiles([
+      {
+        name: "Travel plans.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from(
+          "# Trip\n- Leave early.\n- Pack boots.\n- Meet by the\n  station.\n\n" +
+            "Take a short break. ".repeat(140),
+        ),
+      },
+      {
+        name: "weekend.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Pack boots.\nBring water."),
+      },
+    ]);
+  };
+  await pick();
+  await expect(memory.getByText(/Already in memory/)).toBeVisible();
+  await expect(memory.getByRole("checkbox", { name: /Take a short break/ })).toHaveCount(2);
+  await expect(memory.getByRole("checkbox", { name: /Leave early/ })).toBeDisabled();
+  await expect(memory.getByText(/Also in Travel plans.md/)).toBeVisible();
+  const save = memory.getByRole("button", { name: "Save selected" });
+  await expect(save).toBeDisabled();
+  await memory.getByRole("checkbox", { name: /Meet by the station/ }).check();
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await seedReadMemory(own.url, id, "MEMORY.md")).content).toBe(before);
+  await pick();
+  await expect(save).toBeDisabled();
+  await memory.getByRole("checkbox", { name: /Meet by the station/ }).check();
+  await memory.getByRole("checkbox", { name: /Bring water/ }).check();
+  expect((await seedReadMemory(own.url, id, "MEMORY.md")).content).toBe(before);
+  await save.click();
+  await expect(memory.getByText("Saved 2 notes.")).toBeVisible();
+  const saved = await itemsOf(id);
+  expect(saved.filter((item) => item.scope !== "bot")).toEqual(otherNotes);
+  const items = saved.filter((item) => item.scope === "bot");
+  expect(items.map((item) => item.text)).toEqual([
+    "Leave early.",
+    "Meet by the station.",
+    "Bring water.",
+  ]);
+  expect(items.slice(1).map((item) => item.source)).toEqual(
+    ["Travel plans.md", "weekend.txt"].map((name) => ({
+      by: "person",
+      importedFile: name,
+    })),
+  );
+  await expect(memory.getByText(/· weekend.txt/)).toBeVisible();
+  const undo = memory.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeInViewport();
+  await undo.click();
+  await expect(memory.getByText("Import undone.")).toBeVisible();
+  await expect(memory.getByText("Bring water.")).toHaveCount(0);
+  expect((await seedReadMemory(own.url, id, "MEMORY.md")).content).toBe(before);
+});
+
+test("#8113: Preview context and reconnect keep both checked notes and the import's Undo", async ({
+  page,
+}) => {
+  const id = await seedBot(own.url, "Walker");
+  const memory = await openMemory(page, "Walker");
+  const preview = async () => {
+    await memory.getByRole("button", { name: "Preview context" }).click();
+    await page.getByRole("button", { name: "Back to memory" }).click();
+  };
+  const chooser = page.waitForEvent("filechooser");
+  await memory.getByRole("button", { name: "Add from files" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "packing.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Pack boots.\nBring water."),
+  });
+  const boots = memory.getByRole("checkbox", { name: /Pack boots/ });
+  const save = memory.getByRole("button", { name: "Save selected" });
+  await boots.check();
+  await preview();
+  await expect(boots).toBeChecked();
+  own.drop();
+  await expect(save).toBeDisabled();
+  await expect(boots).toBeChecked();
+  own.redial();
+  await expect(save).toBeEnabled();
+  await save.click();
+  const undo = memory.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
+  await expect(
+    memory.getByRole("listitem").filter({ hasText: "Pack boots." }).locator("small"),
+  ).toContainText("packing.txt");
+  await preview();
+  await expect(undo).toBeEnabled();
+  own.drop();
+  await expect(undo).toBeDisabled();
+  own.redial();
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(memory.getByText("Import undone.")).toBeVisible();
+  expect((await itemsOf(id)).filter((item) => item.scope === "bot")).toEqual([]);
+});

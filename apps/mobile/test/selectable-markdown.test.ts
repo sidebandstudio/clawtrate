@@ -363,6 +363,24 @@ describe("#5845: selectable bot reply alignment", () => {
     }
   });
 
+  it("#9015: a line after a break stands under its list item's words, with no gap above it", () => {
+    const { runs } = oneText("- one<br>two **three**\n- four\n\nEnd");
+    expect(
+      runs.map((run) => [run.text, run.firstLineHeadIndent, run.headIndent, run.paragraphSpacing]),
+    ).toEqual([
+      ["• ", 0, 13, 0],
+      ["one", 0, 13, 0],
+      ["\n", 0, 13, 0],
+      ["two ", 13, 13, 4],
+      ["three", 13, 13, 4],
+      ["\n", 13, 13, 4],
+      ["• ", 0, 13, 8],
+      ["four", 0, 13, 8],
+      ["\n", 0, 13, 8],
+      ["End", 0, 0, 0],
+    ]);
+  });
+
   it("#8942: a link whose words are a picture still opens", () => {
     const { runs, links } = oneText("[![Build](https://a.example/b.png)](https://a.example/ci)");
     expect(links).toEqual([{ kind: "url", url: "https://a.example/ci" }]);

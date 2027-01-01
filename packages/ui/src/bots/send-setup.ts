@@ -36,6 +36,7 @@ export async function sendSetup(
       key,
       text: ask.text,
       stamp,
+      ...(!ask.request && { setup: true as const }),
       ...(ask.id ? { id: ask.id } : {}),
       ...(requestKept(ask.id) && { kept: true as const }),
       ...(ask.unsure && { again: true as const }),

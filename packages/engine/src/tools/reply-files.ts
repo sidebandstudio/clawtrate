@@ -9,7 +9,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "../gfm.ts";
 import { readBotBytes } from "../bots/index.ts";
 import { replyDocument } from "../reply-markup.ts";
 import type { EngineRecord } from "../record.ts";

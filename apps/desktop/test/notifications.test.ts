@@ -496,7 +496,7 @@ describe("a notification clicked while its computer reconnects", () => {
     now(dropped());
     const click = () => app.shown[0]!.events.chosen();
     const wait = () => app.armed().find((each) => each.ms === MAX_CHOICE_WAIT_MS);
-    return { ...app, moved, now, click, wait };
+    return { ...app, clients, moved, now, click, wait };
   }
 
   it("#7103: the window comes forward at once, and the question opens when its computer is back in time", async () => {
@@ -575,12 +575,16 @@ describe("a notification clicked while its computer reconnects", () => {
   it("#7103: a newer choice ends the wait", async () => {
     const app = await lost();
     app.click();
+    app.clients.set("here", {
+      state: { ...state([asking("agent:pip:here")]), botHomeId: "here" },
+      handlingEvent: () => true,
+    });
     app.notifications.choose({
       gatewayId: GATEWAY,
       botId: "pip",
       taskKey: "agent:pip:here",
       sessionId: "s-agent:pip:here",
-      card: null,
+      card: "approval",
     });
     expect(app.moved).toEqual(["here"]);
     expect(app.wait()).toBeUndefined();
@@ -1069,6 +1073,125 @@ it("F-737: choosing the menu bar line brings up the waiting task with system not
     card: "approval",
   });
   expect(app.notifications.take()).toBeNull();
+});
+
+describe("a menu bar row kept open while the task changes", () => {
+  const key = "agent:marlow:a";
+  const clickFor = (row: Task, choose: ReturnType<typeof startNotifications>["choose"]) =>
+    menuBarTemplate(menuBarOf("darwin", state([row]))!, { open() {}, quit() {}, choose })[0]!
+      .click!;
+
+  it("#7232: an answered or replaced question leaves the window on its computer", async () => {
+    const original = askingFor(key, "q1");
+    const there = (row: Task) => ({ ...state([row]), botHomeId: "there" });
+    const client = { state: there(original), handlingEvent: () => true };
+    const useBotHome = vi.fn(() => true);
+    const app = await host({
+      homes: { homeClients: () => new Map([["there", client]]), useBotHome },
+    });
+    app.engineNow({ ...state([original], "other"), botHomeId: "here" });
+    const click = clickFor(original, app.notifications.choose);
+    for (const row of [task(key), askingFor(key, "q2")]) {
+      client.state = there(row);
+      click();
+      expect(useBotHome).not.toHaveBeenCalled();
+      expect(app.chosen()).toBe(0);
+      expect(app.notifications.take()).toBeNull();
+    }
+    client.state = there(original);
+    click();
+    expect(useBotHome).toHaveBeenCalledExactlyOnceWith("there");
+    app.engineNow(client.state);
+    expect(app.notifications.take()).toMatchObject({ taskKey: key, requestId: "q1" });
+  });
+
+  it("#7232: the menu opens a routine's unanswered question while its next run works in the same chat", async () => {
+    const app = await host();
+    const routine = { id: "daily", name: "Read notes", at: 1 };
+    const original = { ...askingFor(key, "q1"), routine };
+    app.engineNow(state([original]));
+    const click = clickFor(original, app.notifications.choose);
+    const next = (status: "queued" | "running", openRequests: string[]) =>
+      state([task(key, { routine: { ...routine, at: 2 }, status, openRequests })]);
+
+    app.engineNow(next("queued", ["q1"]));
+    click();
+    expect(app.chosen()).toBe(1);
+    app.engineNow(next("running", ["q1"]));
+    expect(app.notifications.take()).toMatchObject({
+      taskKey: key,
+      card: "question",
+      requestId: "q1",
+    });
+
+    click();
+    expect(app.chosen()).toBe(2);
+    app.engineNow(next("running", []));
+    expect(app.notifications.take()).toBeNull();
+    click();
+    expect(app.chosen()).toBe(2);
+  });
+
+  it("#7232: a question still open behind another one opens its own card", async () => {
+    const app = await host();
+    const click = clickFor(askingFor(key, "q1"), app.notifications.choose);
+    const other = askingFor(key, "q2");
+    app.engineNow(state([{ ...other, openRequests: ["q2", "q1"] }]));
+    click();
+    expect(app.notifications.take()).toMatchObject({ taskKey: key, requestId: "q1" });
+    app.engineNow(state([{ ...other, openRequests: ["q2"] }]));
+    click();
+    expect(app.chosen()).toBe(1);
+    expect(app.notifications.take()).toBeNull();
+  });
+
+  it("#7232: a question answered while the window opens no longer takes the chat", async () => {
+    const app = await host();
+    const original = askingFor(key, "q1");
+    app.engineNow(state([original]));
+    clickFor(original, app.notifications.choose)();
+    expect(app.chosen()).toBe(1);
+    app.engineNow(state([askingFor(key, "q2")]));
+    expect(app.notifications.take()).toBeNull();
+  });
+
+  it("#7232: on an older engine the same chat must still need the same kind of answer", async () => {
+    const app = await host();
+    const older = clickFor(asking(key), app.notifications.choose);
+    app.engineNow(state([task(key)]));
+    older();
+    app.engineNow(state([task(key, { status: "waiting", waitingFor: "question" })]));
+    older();
+    expect(app.chosen()).toBe(0);
+    app.engineNow(state([asking(key)]));
+    older();
+    expect(app.notifications.take()).toMatchObject({ taskKey: key, card: "approval" });
+  });
+
+  it("#7232: a question the bot still waits on opens when the engine's list of open ones leaves it out", async () => {
+    const app = await host();
+    const row = { ...askingFor(key, "q1"), openRequests: [] };
+    app.engineNow(state([row]));
+    clickFor(row, app.notifications.choose)();
+    expect(app.chosen()).toBe(1);
+    expect(app.notifications.take()).toMatchObject({ taskKey: key, requestId: "q1" });
+  });
+
+  it("#7232: only the reply to Slack that waited when the menu opened can take the chat", async () => {
+    const app = await host();
+    const reply = (seq: number) =>
+      task(key, {
+        status: "done",
+        serviceWaits: [{ seq, stands: "post", service: "slack", place: null, at: 1 }],
+      });
+    const click = clickFor(reply(7), app.notifications.choose);
+    app.engineNow(state([reply(8)]));
+    click();
+    expect(app.chosen()).toBe(0);
+    app.engineNow(state([reply(7)]));
+    click();
+    expect(app.notifications.take()).toMatchObject({ card: "approval", requestId: "service-7" });
+  });
 });
 
 describe("the desktop host's notifications", () => {

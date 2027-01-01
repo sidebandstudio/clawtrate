@@ -620,11 +620,11 @@ describe("a picture you send over what a viewer is handed whole", () => {
       if (read.done) break;
     }
     expect(parts.length).toBeGreaterThan(1);
-    expect(Buffer.concat(parts)).toEqual(hike);
+    expect(Buffer.concat(parts).equals(hike)).toBe(true);
     // The engine keeps the picture as sent: the bot is given these bytes, as before.
     const file = persons(me, key).find((each) => each.id === messageId)!.files[0]!;
     expect(file.size).toBe(hike.byteLength);
-    expect(await served(me, key, file.id)).toEqual(hike);
+    expect((await served(me, key, file.id)).equals(hike)).toBe(true);
   });
 
   it("#7131: is saved whole by the id its message names, which a picture held whole has none of", async () => {
@@ -641,7 +641,7 @@ describe("a picture you send over what a viewer is handed whole", () => {
     expect(file).toMatchObject({ name: "hike.png", size: hike.byteLength });
     const pieces: Uint8Array[] = [];
     for await (const piece of file.pieces()) pieces.push(piece);
-    expect(Buffer.concat(pieces)).toEqual(hike);
+    expect(Buffer.concat(pieces).equals(hike)).toBe(true);
     // Only for a save: no read of the page's takes a file the person gave for a bot's.
     const read = { key, artifactId: large!.fileId!, stamp: stamp(me.client) };
     expect(await session.apply({ type: "readChatPicture", ...read })).toMatchObject({

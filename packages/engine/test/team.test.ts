@@ -1528,6 +1528,26 @@ describe("#3617: what each role may ask for", () => {
     expect((await read(me))[3]).toBeUndefined();
   });
 
+  it("#8812: each app is told which messages it can't have sent again at a plan's reset, as they come and when it opens the chat", async () => {
+    const e = engine();
+    const { kit, me } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    const read = async (peer: Peer) =>
+      (await snapshotOf(peer, taskId)).messages.map((each) => each.notAtReset);
+    await read(me);
+    for (const from of [OWNERS, PHONES]) e.send(taskId, from);
+    const came: unknown[] = [];
+    while (came.length < 2) {
+      const { events } = await until(me, (frame) => frame.t === "task.events");
+      for (const { kind, payload } of events as { kind: string; payload: Frame }[])
+        if (kind === "message.sent") came.push(payload.notAtReset);
+    }
+    expect(came).toEqual([undefined, true]);
+    me.send({ t: "unfollow", stream: "task", taskId });
+    expect(await read(me)).toEqual([undefined, true]);
+    expect(await read(kit)).toEqual([true, true]);
+  });
+
   it("#3617: a search tells each app who sent each message it finds", async () => {
     const e = engine();
     const { sam, me } = await apps(e);
@@ -2643,6 +2663,8 @@ describe("#3617: what each role may ask for", () => {
       "bot.file.write",
       // It answers everyone but the original owner that it can't be told (`kept-always.test.ts`).
       "bot.kept-always",
+      "bot.memory.share",
+      "bot.memory.unshare",
       "bot.memory.item",
       "bot.memory.edit",
       "bot.memory.remove",
@@ -2651,6 +2673,8 @@ describe("#3617: what each role may ask for", () => {
       "bot.memory.restore",
       "bot.memory.revert",
       "bot.memory.add",
+      "bot.memory.import",
+      "bot.memory.undo-import",
       "bot.memory.write",
       "bot.reference.add",
       "bot.reference.remove",
@@ -2957,6 +2981,7 @@ describe("#3617: what each role may ask for", () => {
         "refresh_models",
         "list_bot_teams",
         "propose_bot_team",
+        "connect_google",
         "computer",
       ],
     };
@@ -4041,6 +4066,27 @@ describe("#6968: whose message waits, said before it is sent", () => {
     e.chat(e.ada, OWNERS);
     expect(await waits(kits.taskId)).toEqual([false, false]);
     expect(await sent(peers[1]!, kits.taskId)).toBe(false);
+  });
+
+  it("#8089: a waiting message is said to be kept out of a run while that holds someone else's words, to who may write there", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const mine = e.working(e.ada, OWNERS);
+    const { peers, rows } = await lists(e, ["sam"]);
+    const later = { taskId: mine.taskId, text: "And?", queue: true };
+    const messageId = e.commit("message.send", later, OWNERS).receipt.made[0]!;
+    const apart = async () => (await rows(mine.taskId)).map(({ waitingApart }) => waitingApart);
+    // The run is all the owner's: it can still be told.
+    expect(await apart()).toEqual([undefined, undefined]);
+    e.joins(mine, MEMBERS);
+    expect(await apart()).toEqual([[messageId], undefined]);
+    expect(await request(peers[0]!, "command", "queued.send-now", { messageId })).toMatchObject({
+      ok: false,
+    });
+    // Its own run holds it: nothing waits.
+    e.end(mine.turnId);
+    e.begin(e.record.view((state) => state.turnOfMessage(messageId))!.id);
+    expect(await apart()).toEqual([undefined, undefined]);
   });
 
   it("#6968: only chats with a run under way are looked at, and none with one person and no call", () => {
@@ -5362,4 +5408,42 @@ describe("#4658: the owner's profile read on its own, for Settings", () => {
     expect(CALL_SCOPES["profile.memory.item"]).toBe("manage");
     expect(CALL_SCOPES["profile.memory.add"]).toBe("manage");
   });
+});
+
+it("#8114: a Manager can share and stop sharing bot notes, while operate alone allows neither", async () => {
+  const e = engine();
+  addPerson(e.db, "kit", "manager");
+  addPerson(e.db, "sam", "member");
+  const kit = deviceOf(e, "kit", DEVICES);
+  const sam = deviceOf(e, "sam", ["read", "operate"]);
+  const { port } = await serve(e.record, { readers: botReaders(e), callers: botCallers(e) });
+  const manager = (await welcomed(port, { credential: kit })).peer;
+  const member = (await welcomed(port, { credential: sam })).peer;
+  const teamId = e.commit("botTeam.create", {
+    name: "Trips",
+    leadBotId: e.bo,
+    members: [{ botId: e.bo }, { botId: e.ada }],
+  }).receipt.made[0]!;
+  const list = async (peer: Peer) =>
+    (await request(peer, "read", "bot.memory", { botId: e.ada })).value as {
+      items: MemoryEntry[];
+      shareTeams?: string[];
+    };
+  expect((await list(member)).shareTeams).toBeUndefined();
+  const memory = await list(manager);
+  expect(memory.shareTeams).toEqual([teamId]);
+  const { id, revision, entryId } = memory.items.find((i) => i.text === PLAN)!;
+  const share = { botId: e.ada, teamId, id, revision, entryId };
+  expect(await member.call("bot.memory.share", share)).toMatchObject({
+    ok: false,
+    reason: "not allowed",
+  });
+  expect(await manager.call("bot.memory.share", share)).toMatchObject({ ok: true });
+  expect(await member.call("bot.memory.unshare", { teamId, entryId })).toMatchObject({
+    ok: false,
+    reason: "not allowed",
+  });
+  expect((await list(manager)).items.find((i) => i.id === id)?.sharedWith).toEqual([teamId]);
+  expect(await manager.call("bot.memory.unshare", { teamId, entryId })).toMatchObject({ ok: true });
+  expect((await list(manager)).items.find((i) => i.id === id)?.sharedWith).toBeUndefined();
 });

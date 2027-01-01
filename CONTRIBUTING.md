@@ -33,7 +33,7 @@ Never point a check or a development run at your own agent programs, their homes
 
 ## Checks
 
-Run `pnpm check:changed` while you work. It checks the files on your branch, including edits you haven't committed. Before you hand over your work, all of these must pass:
+Run `pnpm check:changed` while you work. It checks the files on your branch, including edits you haven't committed. Run the affected browser specs by file while you edit. Collect the output and exit status of a running check before starting it again. Before you hand over your work, all of these must pass:
 
 ```bash
 pnpm lint        # oxlint and oxfmt
@@ -49,15 +49,15 @@ Some changes need one more:
 - The iPhone app, on a Mac: `pnpm mobile:build`, then `pnpm mobile:check` ([The iOS app](docs/development/ios.md)).
 - The words or layout of a screen: `pnpm visual:update <spec>` writes its text records. Read them before you commit. The `pictures` label on a pull request makes pictures to look at.
 
-`pnpm ci:plan --committed` shows which GitHub jobs your commits will start and why. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
+`pnpm ci:plan --committed` shows which jobs your commits would select on a ready pull request and why. Check the latest run on GitHub for live results. [Testing](docs/development/testing.md) explains what each check covers and what CI runs.
 
 ## Pull requests
 
 One issue, one pull request. Start the body with `Closes #123`, or `Part of #123` when the issue needs more than one pull request. Smaller pull requests merge sooner. Every pull request gets a `size:` label, from XS to XXL, so you can see how big yours is.
 
-A draft runs only the quick checks: format, lint, types and unit tests. Mark it ready, or add the `full checks` label, to run everything. The label alone does not start Packaged first run on a draft: mark the pull request ready for that.
+On a draft, the main CI workflow runs the quick checks that apply. Other workflows have their own triggers. Mark the pull request ready or add the `full checks` label to run the rest of the CI plan. Packaged first run needs a ready pull request with matching changes.
 
-Maintainers add ready pull requests to the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub checks your change with the latest `main` and the entries ahead of it. Leave your branch alone when only `main` has moved: pushing to catch up restarts the checks. If GitHub reports a conflict, merge `main` into your branch, resolve the conflict and run the checks again. If a queue check fails, open the failed run on the queue commit. The branch can still show green.
+Maintainers add ready pull requests to the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub checks your change with the latest `main` and the entries ahead of it. Leave your branch alone when only `main` has moved. Pushing to catch up restarts the checks. If GitHub reports a conflict, merge `main` into your branch, resolve the conflict and run the checks again. Use a completion notification if your tools offer one. If a queue check fails, open the failed run on the queue commit. The branch can still show green.
 
 `main` gets one squashed commit per pull request, and its whole message is the pull request's title with its number. Write the title for someone reading the history a year from now, who sees nothing else.
 
