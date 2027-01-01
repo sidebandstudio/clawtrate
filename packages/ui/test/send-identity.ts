@@ -9,6 +9,7 @@ import {
   validateAttachmentMeta,
   type BridgeCommand,
   type ClawtrateBridge,
+  type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type FunctionComponent } from "react";
 import { createEngineSession } from "../../engine-client/src/index.ts";
@@ -207,9 +208,17 @@ export async function chat(at: World, who: Peer, open?: string) {
   const { gatewayId } = who.client.state.connection;
   const attachFiles: { current: AttachFiles | null } = { current: null };
   const [notices, said]: [string[], string[]] = [[], []];
+  // As in the app's window: all that is drawn reads by the host's one subscription.
+  const readers = new Set<(state: ClawtrateState) => void>();
+  who.client.store.subscribe((state) => {
+    for (const each of readers) each(state);
+  });
   const bridge = {
     getState: () => who.client.state,
-    subscribe: (listener: never) => who.client.store.subscribe(listener),
+    subscribe: (listener: (state: ClawtrateState) => void) => {
+      readers.add(listener);
+      return () => readers.delete(listener);
+    },
     invoke: apply,
     send: async (command: BridgeCommand) => void (await apply(command)),
     attach: async (file: { name: string; type: string; data: ArrayBuffer }) =>
