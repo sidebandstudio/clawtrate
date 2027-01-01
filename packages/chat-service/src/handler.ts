@@ -28,7 +28,7 @@ import {
   type RoomHost,
 } from "./room.ts";
 import { SlackRoom } from "./slack-room.ts";
-import { NOT_ALLOWED, record, stableId } from "./slack.ts";
+import { DECLINED, NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
 
 export { EngineRoom, type RoomSocket, type SocketState } from "./engine-room.ts";
@@ -224,17 +224,22 @@ export function createHandler(parts: Parts): Handler {
     if (!engineId || !engineIdOf(`/engine/${engineId}`) || !secret || !state || more !== undefined)
       return page(410, PAGES.over);
     const name = `${engineId}.${secret}`;
-    const admin = !given && url.searchParams.get("error") === NOT_ALLOWED;
+    const said = given ? null : url.searchParams.get("error");
+    const no = said === NOT_ALLOWED ? "admin" : said === DECLINED ? "declined" : undefined;
     const taken = await parts.engine(engineId).returned(name, {
       state,
       cookie: cookieOf(request),
       code,
-      admin,
+      ...(no && { no }),
     });
     if (taken === null) return page(410, PAGES.over);
     if (taken === "refused") return page(200, PAGES.refused);
     const link = `clawtrate://chat-link?${new URLSearchParams({ request: name, code: taken.code })}`;
-    return page(200, admin ? PAGES.admin : code === null ? PAGES.refused : PAGES.back, link);
+    return page(
+      200,
+      no === "admin" ? PAGES.admin : code === null ? PAGES.refused : PAGES.back,
+      link,
+    );
   };
 
   /** The raw body when Slack signed it, lately. */

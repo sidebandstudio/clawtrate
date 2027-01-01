@@ -50,6 +50,7 @@ import type {
   HeldRun,
   InstallationPort,
   LinkRequest,
+  NotAllowed,
   Parts,
   Question,
   RoomHost,
@@ -170,14 +171,14 @@ interface Ending extends Link {
 interface Request {
   service: ChatServiceName;
   until: number;
-  stage: "new" | "opened" | "returned" | "finished";
+  /** `over`: given up, and nothing can be made of it. Its installation hasn't let go of it yet. */
+  stage: "new" | "opened" | "returned" | "finished" | "over";
   /** Hashes of the one-use secrets, and Slack's or Discord's own code, sealed. */
   cookie?: string;
   state?: string;
   code?: string;
   sealed?: string;
-  /** Slack said that an admin has to allow the app first. */
-  admin?: boolean;
+  no?: NotAllowed;
   private?: ChatServicePlace;
   /** Begun without a new sign-in: the link that says who it is, and where that is. */
   through?: { linkId: string; installationId: string };
@@ -538,6 +539,10 @@ export class EngineRoom implements EnginePort {
       .toSorted((a, b) => b.at - a.at)
       .slice(0, MAX_LATE)
       .map(({ eventId, linkId }) => ({ linkId, eventId }));
+    const requests = kept.list<Request>("request:");
+    const holding = requests.flatMap(([name, one]) =>
+      (one.private ?? one.through) ? `${this.#id}.${name.slice("request:".length)}` : [],
+    );
     this.#frame(socket, {
       t: "ready",
       engineId: this.#id,
@@ -546,6 +551,7 @@ export class EngineRoom implements EnginePort {
       ended: ended.map(([name, { why }]) => ({ linkId: name.slice("ended:".length), why })),
       stopped: stopped.map(([, { linkId, threadId }]) => ({ linkId, threadId })),
       ...(late.length > 0 && { late }),
+      ...(holding.length > 0 && { requests: holding }),
       ...(this.#parts.settings.slack?.reads && {
         reads: true as const,
         reading: kept
@@ -553,7 +559,7 @@ export class EngineRoom implements EnginePort {
           .flatMap(([name, { reads }]) => (reads ? name.slice("link:".length) : [])),
       }),
     });
-    for (const [name, request] of kept.list<Request>("request:"))
+    for (const [name, request] of requests)
       if (request.shared) this.#sendPlace(name.slice("request:".length), request.shared);
     for (const [, { now, service, workspaceId }] of kept.list<Left>("left:"))
       if (now !== "revoking") this.#frame(socket, { t: now, service, workspaceId });
@@ -1472,7 +1478,9 @@ export class EngineRoom implements EnginePort {
       .installation(installationId)
       .hold({ ...begun, linkId, engineId: this.#id })
       .catch(() => null);
-    if (held) return begun;
+    // It may have been given up meanwhile.
+    const still = kept.get<Request>(`request:${this.#secret(begun.request)}`);
+    if (held && still?.stage === "finished") return begun;
     await this.#drop(this.#secret(begun.request), {
       ...begun,
       service,
@@ -1572,14 +1580,22 @@ export class EngineRoom implements EnginePort {
   }
   #request(request: unknown): Request {
     const found = this.#host.kept.get<Request>(`request:${this.#secret(request)}`);
-    if (!found) throw new Refused("expired");
+    if (!found || found.stage === "over") throw new Refused("expired");
     return found;
   }
-  async #drop(secret: string, request: Request): Promise<void> {
-    this.#host.kept.delete(`request:${secret}`);
+  /**
+   * Over from now on. It is kept until its installation lets go of it, or its own time is over there
+   * too, so the engine is told of it again and asks once more.
+   */
+  async #drop(secret: string, { shared: _, ...request }: Request): Promise<void> {
+    const { kept } = this.#host;
+    const name = `request:${secret}`;
     const { installationId } = request.private ?? request.through ?? {};
-    if (installationId !== undefined)
-      await this.#parts.installation(installationId).release(this.#id, `${this.#id}.${secret}`);
+    if (installationId === undefined || request.until <= this.#parts.now()) kept.delete(name);
+    else kept.put(name, { ...request, stage: "over" } satisfies Request);
+    if (installationId === undefined) return;
+    await this.#parts.installation(installationId).release(this.#id, `${this.#id}.${secret}`);
+    kept.delete(name);
   }
 
   async openLink(name: string, cookie: string | null): Promise<LinkRequest | null> {
@@ -1623,7 +1639,7 @@ export class EngineRoom implements EnginePort {
 
   async returned(
     name: string,
-    given: { state: string; cookie: string | null; code: string | null; admin?: boolean },
+    given: { state: string; cookie: string | null; code: string | null; no?: NotAllowed },
   ): Promise<{ code: string } | "refused" | null> {
     this.#tidy();
     const secret = name.split(".")[1] ?? "";
@@ -1639,16 +1655,17 @@ export class EngineRoom implements EnginePort {
       digest(given.state) !== request.state
     )
       return null;
-    const admin = sealed === false && given.admin === true;
     const code = randomToken();
     this.#host.kept.put(`request:${secret}`, {
       service: request.service,
       until: request.until,
       stage: "returned",
       code: digest(code),
-      ...(sealed === false ? { admin } : { sealed }),
+      ...(sealed === false ? given.no && { no: given.no } : { sealed }),
       ...(request.read && { read: request.read }),
     } satisfies Request);
+    const socket = sealed === false && this.#socket();
+    if (socket) this.#frame(socket, { t: "declined", request: name, why: given.no ?? "refused" });
     return { code };
   }
 
@@ -1660,7 +1677,7 @@ export class EngineRoom implements EnginePort {
       throw new Refused("refused");
     if (request.sealed === undefined) {
       this.#host.kept.delete(`request:${secret}`);
-      throw new Refused(request.admin === true ? "admin" : "refused");
+      throw new Refused(request.no ?? "refused");
     }
     const until = this.#parts.now() + REQUEST_MS;
     const { read, service } = request;

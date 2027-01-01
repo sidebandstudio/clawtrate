@@ -515,6 +515,8 @@ export interface ShellServiceLinks {
   /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
   cannotLink: { botId: string; why: BotAgent | "other" }[];
   linking: ServiceLinking | null;
+  /** Which linking that is, while it is under way: what `serviceLinks.cancel` ends. */
+  linkingId?: string;
   /**
    * What waits for the person this shell is for, or is going out for them, with no word of it:
    * `serviceLinks.waiting` gives those. It changes with each step of one. An engine before this

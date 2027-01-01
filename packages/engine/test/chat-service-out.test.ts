@@ -177,6 +177,7 @@ describe("a post whose answer was lost", () => {
       at: () => now.ms,
       socket: { within: async () => true, ask } as Pick<ChatSocket, "within" | "ask"> as ChatSocket,
       files: { give: async () => "unsent" },
+      head: () => "",
       token: () => now.token,
       alone: () => true,
       failed: () => {},

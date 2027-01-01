@@ -3009,6 +3009,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         why: ENUM,
       }),
     }),
+    linkingId: ID,
   }),
   botTeams: list(
     MAX_BOT_TEAMS,

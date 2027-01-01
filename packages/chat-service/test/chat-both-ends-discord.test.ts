@@ -1,6 +1,6 @@
 // A message at Discord, from what a person types to what they see: `chat-both-ends.ts`.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { soon, underQuestion } from "../../engine/test/chat-service-stand-in.ts";
 import { EngineRoom } from "../src/engine-room.ts";
 import { LINES } from "../src/words.ts";
 import { ANSWER, COMMAND, MINUTE, POSTED, talks, WRITTEN } from "./chat-both-ends.ts";
@@ -35,9 +35,11 @@ it.each(["command", "written"] as const)(
     if (way === "written") gateway.next.push(held.promise);
     const release = way === "written" ? held.resolve : discord.hold(`POST /webhooks/${APP}/T`);
     onTestFinished(() => release());
+    // A command shows nobody else what it asked.
+    const posted = underQuestion(ANSWER, way === "written" ? "" : "Is the light on?");
     const posts = () =>
       (way === "written" ? gateway.asked : discord.calls).filter(
-        ({ call, body }) => call.startsWith("POST ") && body.content === ANSWER,
+        ({ call, body }) => call.startsWith("POST ") && body.content === posted,
       ).length;
     await person.presses("Post", "channel");
     await soon(() => expect(posts()).toBe(1));

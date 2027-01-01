@@ -3399,6 +3399,8 @@ export interface ServiceLinksState {
    * sends it to that device alone: no other device of the person can finish it.
    */
   linking: ServiceLinking | null;
+  /** Which linking that is, while it is under way: a Cancel names the one it stands beside. */
+  linkingId?: string;
 }
 
 /** Where a link answers, by the service's own stable ids and as it names the place. */

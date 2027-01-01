@@ -533,7 +533,8 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     );
   const wordsOf = (body: Record<string, unknown>) => ({
     text: [
-      String(body.content ?? ""),
+      // Less what stands over an answer in a channel, which has checks of its own.
+      String(body.content ?? "").replace(/^\*\*(?:Maple|Cedar)\*\*\n(?:> .*\n)?\n/, ""),
       ...((body.attachments ?? []) as { filename: string }[]).map(
         ({ filename }) => `(${filename})`,
       ),

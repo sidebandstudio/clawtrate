@@ -138,7 +138,7 @@ export async function ask(
   context: ToolContext,
   key: string,
   words: Pick<SettingWords, "card" | "whole">,
-  who?: { ownerOnly: true } | { byOwner: true },
+  who?: { ownerOnly: true } | { byOwner: true } | Record<string, never>,
 ): Promise<number> {
   const { record } = context;
   const turnId = runningTurn(context);
@@ -194,7 +194,8 @@ export async function changeSetting(
   const refused = context.refusal("setting.change.bot", payload);
   if (refused !== undefined) return refuse(refused);
   if (offered || cardFirst(context, before.entry, of, before.from, to)) {
-    await ask(context, settingKey(setting, of), before.words);
+    // Whoever may make the change themselves may allow it, where anyone who manages may ask for it.
+    await ask(context, settingKey(setting, of), before.words, before.entry.managers && {});
     // Allow does what the card showed: a change made meanwhile, or other names, isn't covered.
     const after = now(context, setting, of, to);
     const same =

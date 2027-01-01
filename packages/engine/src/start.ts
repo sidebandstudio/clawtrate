@@ -25,7 +25,7 @@ import { openingWait, prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { readProjectFolder } from "./bots/from-folder.ts";
-import { settingChange } from "./bots/own-settings.ts";
+import { putOtherBack, settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { type CantAskYet, notYetThere } from "./bots/ask-words.ts";
 import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
@@ -1381,6 +1381,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }),
       sessionsChanged: settlePort,
       skills: ownSkills,
+      otherFileBack: (change) => putOtherBack(held, botsRoot, change, clock.now()),
       ...(machines && { machines, diskNames: () => diskNames(botsRoot) }),
       computers,
       appSettings,

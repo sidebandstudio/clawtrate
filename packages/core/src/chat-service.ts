@@ -228,6 +228,11 @@ export interface ChatReady {
    * before it sends anything, as with `stopped`. Not said: there is none.
    */
   late?: { linkId: string; eventId: string }[];
+  /**
+   * The requests that keep what their person writes next in a place for linking it. The engine
+   * cancels each that it isn't at any more, as after it started again. Not said: there is none.
+   */
+  requests?: string[];
   /** This service lets a bot read the last messages of its linked Slack channel, where it may. */
   reads?: true;
   /** With `reads`: the links it holds that for. What only one end has as on is off at both. */
@@ -241,6 +246,17 @@ export interface ChatReady {
 export interface ChatReadOver {
   t: "read-over";
   linkId: string;
+}
+/**
+ * The browser came back from Slack or Discord with nothing allowed: the person cancelled there, or
+ * their admin has to approve the app first. Sent once, so that Clawtrate says so also when nobody
+ * presses the button on that page. An engine that misses it, or is older, hears the same from
+ * `finish`, or the request runs out.
+ */
+export interface ChatDeclined {
+  t: "declined";
+  request: string;
+  why: "declined" | "refused" | "admin";
 }
 /**
  * After the last link of a workspace went: Slack never confirmed the end of the app's sign-in there.
@@ -715,8 +731,9 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: false;
-      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first. */
-      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin";
+      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first.
+       * `declined`, for it too: the person pressed Cancel there. */
+      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin" | "declined";
     };
 
 export type ChatFromService =
@@ -729,5 +746,6 @@ export type ChatFromService =
   | ChatRevoked
   | ChatUnrevoked
   | ChatReadOver
+  | ChatDeclined
   | ChatAnswer;
 export type ChatFromEngine = ChatSignIn | ChatGot | ChatHere | ChatCall;

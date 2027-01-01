@@ -942,6 +942,29 @@ export function pictureUndone(
   }));
 }
 
+/** A bot's name that another bot changed, the same way: `settle` says what became of it. */
+export const BOT_NAME = "bot-name";
+
+/** Puts back the name `was` that the bot had before another bot changed it. */
+export function nameUndone(
+  state: StateView,
+  botId: string,
+  was: unknown,
+  commandId: string,
+): Decision {
+  const undoes = state.settingLinesOpen(settingKey(BOT_NAME, botId))[0]?.changeId;
+  const row = state.bot(botId);
+  if (undoes === undefined || row === undefined || row.pending > 0)
+    return { refused: SETTING_CHANGE_CHANGED_SINCE };
+  const name = String(was);
+  const other = namedOther(state, name, botId);
+  if (other !== undefined) return { refused: nameTaken(other) };
+  return requestWrite(row, ["ready"], ({ id }) => ({
+    kind: "bot.change",
+    payload: { botId: id, name, rename: { id: commandId, by: "undo", undoes } },
+  }));
+}
+
 /** Its settings file can't be opened now, or can be again (`folder-held.ts`). */
 const heldChanged = (botId: string, held: boolean) => ({
   events: [{ kind: "bot.held", payload: { botId, held } }],
@@ -1275,9 +1298,34 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     const marked = { kind: "bot.rename.undone", taskId: undid.taskId, payload };
     return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
   }
+  const setting = settingKey(BOT_NAME, botId);
+  const put =
+    undone && rename.undoes !== undefined ? state.settingChange(rename.undoes) : undefined;
+  if (put !== undefined) {
+    const undoneText = `${row.name} is called ${bot.name} again.`;
+    const payload = { changeId: rename.undoes, messageId: put.messageId, undoneText };
+    const marked = { kind: "setting.undone", taskId: put.taskId, payload };
+    return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
+  }
+  const events = [
+    { kind: "bot.settled", payload: patch },
+    ...settingWritten(state, setting, rename.id),
+  ];
   const { taskId } = rename;
-  const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
-  if (!said) return settled(patch);
+  const task = rename.by === "bot" && taskId !== undefined ? state.task(taskId) : undefined;
+  if (task === undefined) return { events, effects: [] };
+  const by = state.bot(task.botId);
+  if (by !== undefined && by.id !== botId) {
+    const change: SettingChange = {
+      ...{ changeId: rename.id, setting, botId: by.id },
+      ...{ from: row.name, to: bot.name, undone: false },
+    };
+    const said = line(state, task.id, `${by.name} renamed ${row.name} to ${bot.name}.`, newId);
+    return {
+      events: [...events, { ...said, payload: { ...said.payload, change } }],
+      effects: [],
+    };
+  }
   const text = `${row.name} renamed itself ${bot.name}.`;
   const renamed = {
     kind: "bot-renamed",
@@ -1288,7 +1336,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     undone: false,
   };
   return {
-    events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId, renamed)],
+    events: [...events, line(state, task.id, text, newId, renamed)],
     effects: [],
   };
 }
@@ -1373,12 +1421,14 @@ function pictureLines(
   if (!set) return [];
   const setting = settingKey(BOT_PICTURE, botId);
   const replaced = settingWritten(state, setting, requestId);
-  if (asked === undefined || state.task(asked.taskId) === undefined) return replaced;
+  const by = asked && state.bot(state.task(asked.taskId)?.botId ?? "");
+  if (asked === undefined || by === undefined) return replaced;
   const change: SettingChange = {
-    ...{ changeId: requestId, setting, botId },
+    ...{ changeId: requestId, setting, botId: by.id },
     ...{ from: row.picture, to: settled.picture, undone: false },
   };
-  const said = line(state, asked.taskId, `${row.name} changed its picture.`, newId);
+  const whose = by.id === botId ? "its" : `${row.name}'s`;
+  const said = line(state, asked.taskId, `${by.name} changed ${whose} picture.`, newId);
   return [...replaced, { ...said, payload: { ...said.payload, change } }];
 }
 
@@ -2228,6 +2278,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
         events.push(...written("reads-about-you"));
       if ("fast" in change && change.fast !== row.fast) events.push(...written("fast-mode"));
+      if ("effort" in change && change.effort !== row.effort) events.push(...written("bot-effort"));
+      if ("permissions" in change && change.permissions !== row.permissions)
+        events.push(...written("bot-asks"));
       events.push(...recordOnly);
       const effort = "effort" in change ? (change.effort as string | null) : row.effort;
       const to = { agent, subscription: on.subscription, model, effort };
