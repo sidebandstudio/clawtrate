@@ -2661,7 +2661,9 @@ export const Rail = memo(function Rail({
     }
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
-    const write = roster.move(id, before, shown, {
+    // Started now, it holds the bots in sections too, in the order they are shown.
+    const inSections = arranged.sections.flatMap((each) => each.bots.map((bot) => bot.id));
+    const write = roster.move(id, before, restart ? [...shown, ...inSections] : shown, {
       pinned: group === "pinned",
       restart,
       known: [...knownBotIds],
