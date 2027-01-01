@@ -65,6 +65,7 @@ import {
   NOT_THE_APP,
   installs,
   isOff,
+  isWindowsPc,
   onWindows,
   startsSignIn,
   stepLine,
@@ -418,7 +419,7 @@ function UpdateByHand({
     </p>
   );
   // On Windows the command that updates this copy is the one way: Get could put another beside it.
-  if (how?.command !== undefined && onWindows(row.installCommand))
+  if (how?.command !== undefined && isWindowsPc(row))
     return (
       <>
         <p className="fr-line">{how.line}</p>
@@ -1846,7 +1847,7 @@ export function FirstRun({
   const openAgain = (row: EngineAgent) =>
     row.state === "not-found" &&
     missedAgain(row) &&
-    onWindows(row.installCommand) && (
+    isWindowsPc(row) && (
       <p className="fr-line" role="status">
         {foundAgain(row) ? W.oldCopyFirst : W.openAgain(machineName({ computer }))}
       </p>
@@ -1974,10 +1975,7 @@ export function FirstRun({
       : title;
   };
 
-  const shell =
-    computer === "this PC" || agents.some((each) => onWindows(each.installCommand))
-      ? "PowerShell"
-      : "Terminal";
+  const shell = computer === "this PC" || agents.some(isWindowsPc) ? "PowerShell" : "Terminal";
   /** OpenCode's own sign-in, to any provider: its command behind Other ways, with `more` under it. */
   const ownSignIn = (row: EngineAgent, more?: ReactNode) =>
     row.signInCommand && (
