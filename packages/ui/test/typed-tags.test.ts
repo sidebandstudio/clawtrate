@@ -78,6 +78,26 @@ describe("tags in a person's own message", () => {
     expect(same(own(text))).toBe(same(`<div class="bubble">${plain}</div>`));
   });
 
+  it("#9454: a short answer behind brackets shows as typed, and a link's address is still only its link's", () => {
+    expect(seen(own("[Q1]: yes\n[Q2]: no"))).toBe("[Q1]: yes\n[Q2]: no");
+    expect(own("[Q1]: yes\n[Q2]: no").match(/<p/g)).toHaveLength(1);
+    expect(seen(own('Book the table.\n\n[Day]: Friday "late"\n\n[Who]: <Ada>'))).toMatch(
+      /^Book the table\.\s*\[Day\]: Friday "late"\s*\[Who\]: <Ada>$/,
+    );
+    expect(seen(own("> [Day]: Friday"))).toContain("[Day]: Friday");
+    const linked = own("See [the guide][1].\n\n[1]: https://example.com/guide\n[Day]: Friday");
+    expect(linked).toContain('href="https://example.com/guide"');
+    expect(seen(linked)).toMatch(/^See the guide\.\s*\[Day\]: Friday$/);
+    const copied = (text: string) => htmlOfMarkdown(text, typedMarkup(), true);
+    expect(copied("Book it.\n\n[Day]: Friday\n[Time]: 7")).toBe(
+      "<p>Book it.</p><p>[Day]: Friday<br>[Time]: 7</p>",
+    );
+    // A bot's reply and a file leave it out, as before.
+    expect(
+      renderToStaticMarkup(createElement(Markdown, { text: "Hi\n\n[Day]: Friday" })),
+    ).not.toContain("Friday");
+  });
+
   it("#5887: a file's preview still leaves its tags out", () => {
     const file = renderToStaticMarkup(
       createElement(Markdown, { text: "<div>Side</div>\n\nA <kbd>key</kbd>." }),

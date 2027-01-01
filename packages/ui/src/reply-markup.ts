@@ -43,16 +43,44 @@ export function replyMarkup() {
 
 /**
  * A person's own message keeps the tags they typed as words (#5887): one in a line is text in it,
- * and a block of them stands line by line, in plain text rather than as a block of code.
+ * and a block of them stands line by line, in plain text rather than as a block of code. So does a
+ * line such as `[Day]: Friday` (#9454), which Markdown takes for the address of a link and never
+ * draws, unless a link in the message uses it.
  */
 export function typedMarkup() {
-  return (tree: Root) => {
+  return (tree: Root, file: string | { value: string | Uint8Array }) => {
+    const source = String(typeof file === "string" ? file : file.value);
+    const used = new Set<string>();
+    const find = (node: Root | RootContent): void => {
+      if (node.type === "linkReference" || node.type === "imageReference")
+        used.add(node.identifier);
+      if ("children" in node) for (const child of node.children) find(child);
+    };
+    find(tree);
+    const unused = (node: RootContent) =>
+      node.type === "definition" && !used.has(node.identifier) && node.position !== undefined;
     const visit = (parent: Root | RootContent) => {
       if (!("children" in parent)) return;
       const block = HOLDS_BLOCKS.has(parent.type);
       for (let i = 0; i < parent.children.length; i++) {
         const node = parent.children[i]!;
-        if (node.type !== "html") visit(node);
+        if (unused(node)) {
+          const { start } = node.position!;
+          let { end } = node.position!;
+          // Those right under it are one paragraph with it, line by line.
+          for (
+            let next = parent.children[i + 1];
+            next && unused(next);
+            next = parent.children[i + 1]
+          ) {
+            if (!/^\r?\n$/.test(source.slice(end.offset, next.position!.start.offset))) break;
+            end = next.position!.end;
+            parent.children.splice(i + 1, 1);
+          }
+          const value = source.slice(start.offset, end.offset);
+          const children = [{ type: "text" as const, value }];
+          parent.children[i] = { type: "paragraph", children, position: { start, end } };
+        } else if (node.type !== "html") visit(node);
         else if (!block) parent.children[i] = { type: "text", value: node.value };
         else
           parent.children[i] = {
