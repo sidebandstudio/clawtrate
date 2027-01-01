@@ -46,8 +46,8 @@ const measured = (page: Page) =>
 const followsEnd = (page: Page) =>
   expect.poll(async () => (await measured(page)).room).toBeLessThanOrEqual(1);
 
-/** The chat `key`, more than a screen long and at its end, with the later run at work in it. */
-async function working(page: Page, key: string) {
+/** The later run is at work in the chat `key`, under what the chat has and `earlier` before that. */
+async function startRun(page: Page, key: string, earlier: TranscriptItem[]) {
   await page.evaluate(
     ({ key, run, earlier }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -57,29 +57,22 @@ async function working(page: Page, key: string) {
         return { ...state, transcripts: { ...state.transcripts, [key]: next } };
       });
     },
-    { key, run: RUN, earlier: EARLIER },
+    { key, run: RUN, earlier },
   );
   await expect(workingLine(page)).toHaveCount(1);
   await settle(page);
+}
+
+/** The chat `key`, more than a screen long and at its end, with the later run at work in it. */
+async function working(page: Page, key: string) {
+  await startRun(page, key, EARLIER);
   await followsEnd(page);
   expect(await transcript(page).evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
 }
 
-/** Presses `control`, the later run ending and its working line going before the button is up. */
-async function pressAsTheLineGoes(
-  page: Page,
-  key: string,
-  control: Locator,
-  /** Until what the press has said has been heard. */
-  heard = async () => {},
-) {
-  await expect(control).toBeInViewport({ ratio: 1 });
-  const box = (await control.boundingBox())!;
-  const before = await measured(page);
-  await page.mouse.move(box.x + box.width / 2, box.y + 3);
-  await page.mouse.down();
-  await heard();
-  await page.evaluate(
+/** The later run ends. */
+const endRun = (page: Page, key: string) =>
+  page.evaluate(
     ({ key, id }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
@@ -92,11 +85,45 @@ async function pressAsTheLineGoes(
     },
     { key, id: LATER },
   );
+
+/** The later run writes `lines` more lines. */
+const writes = (page: Page, lines: number) =>
+  page.evaluate(
+    ({ key, id, lines }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const chat = state.transcripts[key]!;
+        const more = Array.from({ length: lines }, () => "\n\nAnd another shelf.").join("");
+        const runs = chat.runs.map((run) =>
+          run.id === id ? { ...run, text: run.text + more } : run,
+        );
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, runs } } };
+      });
+    },
+    { key: "agent:otto:disk-space", id: LATER, lines },
+  );
+
+/** Presses `control`, the later run ending and its working line going before the button is up. */
+async function pressAsTheLineGoes(
+  page: Page,
+  key: string,
+  control: Locator,
+  /** Until what the press has said has been heard. */
+  heard = async () => {},
+  letGo = () => page.mouse.up(),
+) {
+  await expect(control).toBeInViewport({ ratio: 1 });
+  const box = (await control.boundingBox())!;
+  const before = await measured(page);
+  await page.mouse.move(box.x + box.width / 2, box.y + 3);
+  await page.mouse.down();
+  await heard();
+  await endRun(page, key);
   await expect(workingLine(page)).toHaveCount(0);
   await settle(page);
   // The line took more room than the control has above the pointer: moved by it, it is missed.
   expect(before.height - (await measured(page)).height).toBeGreaterThan(4);
-  await page.mouse.up();
+  await letGo();
 }
 
 test.describe("a press as the working line goes", () => {
@@ -141,6 +168,145 @@ test.describe("a press as the working line goes", () => {
       await expect.poll(decisions).toEqual(["allow-once"]);
       await followsEnd(page);
     });
+
+  test.describe("a finger that scrolls", () => {
+    test.use(contextFor(SIZES.find(({ name }) => name === "phone")!));
+
+    test("#9220: a finger scrolls the chat back while the bot writes, and the chat stays where it was let go", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=run-queued&${OTTO_DISK}&panel=closed`);
+      await working(page, "agent:otto:disk-space");
+      const top = () => transcript(page).evaluate((element) => element.scrollTop);
+      const grown = async () => {
+        const { height } = await measured(page);
+        await writes(page, 3);
+        await expect.poll(async () => (await measured(page)).height).toBeGreaterThan(height + 40);
+      };
+      const box = (await transcript(page).boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 3;
+      const cdp = await page.context().newCDPSession(page);
+      const finger = (type: "touchStart" | "touchMove", down: number) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: [{ x, y: y + down }] });
+      const end = await top();
+      await finger("touchStart", 0);
+      for (let down = 10; down <= 100; down += 10) await finger("touchMove", down);
+      await expect.poll(top).toBeLessThan(end - 60);
+      await grown();
+      const before = await top();
+      for (let down = 110; down <= 200; down += 10) await finger("touchMove", down);
+      await expect.poll(top).toBeLessThan(before - 80);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      // Its run-out is over once two frames leave it where it is.
+      await expect
+        .poll(async () => {
+          const was = await top();
+          await settle(page);
+          return (await top()) - was;
+        })
+        .toBe(0);
+      const rests = await top();
+      await grown();
+      await settle(page);
+      expect(await top()).toBe(rests);
+    });
+  });
+
+  // With nothing to scroll, the view can't follow what moves up (take-back.spec.ts met it once).
+  test.describe("in a chat that fits the screen", () => {
+    const KEY = "agent:otto:disk-space";
+    const DRAFT = "And the photos folder";
+    const WORDS = "Then send me a summary.";
+    const field = (page: Page) => page.getByTestId("composer-input");
+    const sent = (page: Page) =>
+      page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.flatMap(
+          (command) => (command.type === "sendMessage" ? [command.text] : []),
+        ),
+      );
+    /** A message waits beside the draft, under the working line of a later run. */
+    const waits = async (page: Page, query = "") => {
+      await openFixture(page, `scene=run-queued&${OTTO_DISK}&panel=closed${query}`);
+      await field(page).fill(DRAFT);
+      await page.getByTestId("shelf-row").getByRole("button", { name: "Edit" }).click();
+      await page.getByRole("button", { name: "Stop Otto" }).click();
+      await expect(page.getByTestId("status-line")).toHaveCount(0);
+      await page.getByTestId("editing-waiting").getByRole("button", { name: "Cancel" }).click();
+      const row = page.getByTestId("waiting-send");
+      await expect(row).toContainText(WORDS);
+      await startRun(page, KEY, []);
+      expect(await transcript(page).evaluate((element) => element.scrollTop)).toBe(0);
+      return { row, send: row.getByRole("button", { name: "Send" }) };
+    };
+    /** Nothing is left of the room that the press had, and the draft is as it was. */
+    const asBefore = async (page: Page) => {
+      const room = () =>
+        transcript(page).evaluate(
+          ({ firstElementChild }) => (firstElementChild as HTMLElement).style.marginTop,
+        );
+      await expect.poll(room).toBe("");
+      await expect(field(page)).toHaveValue(DRAFT);
+    };
+
+    test("#9220: Send pressed on a message that waits sends it once as the working line above it goes", async ({
+      page,
+    }) => {
+      const { row, send } = await waits(page);
+      await pressAsTheLineGoes(page, KEY, send);
+      await expect.poll(() => sent(page)).toEqual([WORDS]);
+      await expect(row).toHaveCount(0);
+      await asBefore(page);
+      await expect(field(page)).toBeFocused();
+      await settle(page);
+      expect(await sent(page)).toEqual([WORDS]);
+    });
+
+    test("#9220: let go outside the window, the press sends nothing and the message moves up to its place", async ({
+      page,
+    }) => {
+      const { row, send } = await waits(page);
+      const { y } = (await send.boundingBox())!;
+      await pressAsTheLineGoes(page, KEY, send, undefined, async () => {
+        expect(Math.abs((await send.boundingBox())!.y - y)).toBeLessThan(1);
+        await page.mouse.move(-20, y);
+        await page.mouse.up();
+        await page.mouse.move(20, y);
+      });
+      await asBefore(page);
+      await settle(page);
+      expect((await send.boundingBox())!.y).toBeLessThan(y - 4);
+      await expect(row).toContainText(WORDS);
+      expect(await sent(page)).toEqual([]);
+    });
+
+    test.describe("with a finger", () => {
+      test.use(contextFor(SIZES.find(({ name }) => name === "phone")!));
+
+      for (const [up, messages] of [
+        ["touchEnd", [WORDS]],
+        ["touchCancel", []],
+      ] as const)
+        test(`#9220: Send touched as the working line above it goes sends ${up === "touchEnd" ? "once" : "nothing where the touch is cancelled"}`, async ({
+          page,
+        }) => {
+          // With reduced motion the line goes at once: a finger held for half a second taps nothing.
+          const { send } = await waits(page, "&motion=reduce");
+          const box = (await send.boundingBox())!;
+          const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          const { height } = await measured(page);
+          const cdp = await page.context().newCDPSession(page);
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+          await endRun(page, KEY);
+          const after = await measured(page);
+          await cdp.send("Input.dispatchTouchEvent", { type: up, touchPoints: [] });
+          expect(height - after.height).toBeGreaterThan(box.height);
+          await asBefore(page);
+          await settle(page);
+          await expect.poll(() => sent(page)).toEqual(messages);
+        });
+    });
+  });
 
   test("#5668: a switch on a bot's page pressed as an answer ends is set, and the chat follows its end again", async ({
     page,

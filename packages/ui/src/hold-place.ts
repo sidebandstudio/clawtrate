@@ -13,6 +13,8 @@ const RELEASES = "pointerdown pointerup click pointercancel pointermove contextm
 );
 /** The longest a press in a page's frame holds: only the frame says when it ends. */
 export const FRAME_PRESS_MS = 10_000;
+/** How long the click of a finger that came up may take: the browser first tells a tap from the rest. */
+export const TAP_MS = 300;
 
 export type Caret = { node: Node; offset: number };
 type Timer = ReturnType<typeof setTimeout>;
@@ -416,10 +418,18 @@ export function useHoldPlace(
       record();
     };
     letGoPress.current = release;
-    /** In the next frame, unless a click ends it: that comes with the pointer coming up, or not at all. */
-    const releaseSoon = () => {
-      if (press.holding() && releasing.current === 0)
-        releasing.current = requestAnimationFrame(() => letGoPress.current());
+    /**
+     * In the next frame, or the first one after `wait`, unless a click ends it: a mouse's comes with
+     * the pointer coming up, or not at all.
+     */
+    const releaseSoon = (wait = 0) => {
+      if (!press.holding() || releasing.current !== 0) return;
+      const from = performance.now();
+      const next = () => {
+        if (performance.now() - from < wait) releasing.current = requestAnimationFrame(next);
+        else letGoPress.current();
+      };
+      releasing.current = requestAnimationFrame(next);
     };
     /** Whether a press holds the view. A page's frame that is gone never says that it ended. */
     const pressHolds = () => {
@@ -467,7 +477,10 @@ export function useHoldPlace(
       if (type === "blur" && document.hasFocus()) return;
       // Nothing is drawn while hidden, so no frame would come.
       if (type === "visibilitychange") return document.hidden ? release() : undefined;
-      releaseSoon();
+      const finger = (event as PointerEvent).pointerType === "touch";
+      // It scrolls from here on, which no click follows, and the scroll comes before the next frame.
+      if (finger && type === "pointercancel") return release();
+      releaseSoon(finger && type === "pointerup" ? TAP_MS : 0);
     };
 
     // Watching the content too covers late reflows, such as fonts arriving, and every
@@ -539,8 +552,7 @@ export function useHoldPlace(
       last.current = { node, shown: false };
       forget();
       if (event.type === "pointerdown" && node !== element) {
-        const { button, pointerType } = event as PointerEvent;
-        if (button === 0 && pointerType !== "touch") hold(node, null);
+        if ((event as PointerEvent).button === 0) hold(node, null);
       }
       const [kept] = landed.current;
       if (!kept) {
