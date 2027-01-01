@@ -1710,34 +1710,38 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
   }
 });
 
-test("#9361: quitting while another computer's name can't be found closes the app at once", async () => {
-  test.skip(process.platform !== "darwin", "Mac only");
+test("#9361: the address of another computer is looked up beside the app, so a quit never waits for it", async () => {
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "name-")),
   );
-  await withCopy(
-    dir,
-    [],
-    () => {},
-    async (shown) => {
-      // A setup code for a computer on this network that is off. macOS looks for its name for five
-      // seconds at least, and no answer is waited for here.
-      const text = engineLink("nobody-answers.local:47321", "ABCDEFGHIJKLMNOPQRST", "A".repeat(43));
-      void send({ type: "otherComputerConnect", text }, shown).catch(() => {});
-      // Long enough for the lookup to run.
-      await sleep(500);
-    },
-    undefined,
-    false,
-    // Before the lookup ends.
-    3_500,
-  );
+  const server = createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const reached = new Promise<void>((resolve) => server.once("connection", () => resolve()));
+  try {
+    await withCopy(
+      dir,
+      // Only Electron's own lookup knows this name. Node's, which a quit waits for, finds nothing.
+      ["--host-resolver-rules=MAP studio.test 127.0.0.1"],
+      () => {},
+      async (shown) => {
+        const text = engineLink(`studio.test:${port}`, "ABCDEFGHIJKLMNOPQRST");
+        void send({ type: "otherComputerConnect", text }, shown).catch(() => {});
+        await expect(
+          Promise.race([reached.then(() => "reached"), sleep(10_000)]),
+          "the name leads to this test's server",
+        ).resolves.toBe("reached");
+      },
+    );
+  } finally {
+    server.close();
+  }
 });
 
 /**
  * Another launch, in its own sandbox, recorded and reaped even if the check fails. `check` gets
  * the copy's window and its PID. `starting` gets its debugging port as soon as it has one. It is quit
- * after `check`, within `quitMs`, or ended with no word (`forced`).
+ * after `check`, or ended with no word (`forced`).
  */
 async function withCopy(
   dir: string,
@@ -1746,7 +1750,6 @@ async function withCopy(
   check: (page: Page, pid: number) => Promise<void>,
   starting?: (port: number) => Promise<void>,
   forced = false,
-  quitMs = 15_000,
 ) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
@@ -1832,10 +1835,10 @@ async function withCopy(
         },
         () => exited,
         async () => view?.close(),
-        quitMs,
+        15_000,
       );
       const why = quit || !WINDOWS ? "" : `: ${openQuestion(copy.pid!)}`;
-      expect(quit, `the copy quits within ${quitMs / 1000} seconds${why}`).toBe(true);
+      expect(quit, `the copy quits within 15 seconds${why}`).toBe(true);
       expect(copy.exitCode, "the copy's exit code").toBe(0);
     }
   } finally {
