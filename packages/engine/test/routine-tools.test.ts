@@ -1210,6 +1210,29 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
   });
 });
 
+describe("how a routine's last run went (#9409)", () => {
+  const listed = async (e: Engine) =>
+    JSON.parse((await e.call("list_routines", {})).text).routines[0].last_run;
+
+  it("#9409: list_routines tells a run that is still going or was stopped from one that finished", async () => {
+    const e = await engine();
+    const id = e.routine();
+    const ended = (taskId: string) =>
+      until(e.record, (event) => event.kind === "turn.ended" && event.taskId === taskId);
+    const first = await runNow(e, id);
+    expect(await listed(e)).toMatchObject({ state: "sent", run: "running" });
+    const finished = ended(first);
+    e.letGo(1);
+    await finished;
+    expect(await listed(e)).toMatchObject({ state: "sent", run: "finished" });
+    const second = await runNow(e, id);
+    const stopped = ended(second);
+    e.commit("turn.stop", { turnId: e.record.snapshot(second).turns[0]!.id });
+    await stopped;
+    expect(await listed(e)).toMatchObject({ state: "sent", run: "stopped" });
+  });
+});
+
 describe("a bot's routines over weeks", () => {
   /** Has the bot schedule a one-time reminder ten minutes on, runs it then, and gives its id. */
   const reminder = async (e: Awaited<ReturnType<typeof engine>>, text: string) => {

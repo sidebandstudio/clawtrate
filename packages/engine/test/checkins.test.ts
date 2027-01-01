@@ -2095,6 +2095,21 @@ describe("a check-in's next run, its limits and its pages", () => {
     expect(again.receipt.status).toBe("refused");
   });
 
+  it("#9409: a one-time routine that was skipped isn't said to have run when it is turned on again", () => {
+    const e = engine();
+    const id = create(e, { kind: "once", at: T0 + HOUR });
+    e.clock.set(T0 + HOUR);
+    createCheckInScheduler({
+      record: e.record,
+      clock: e.clock,
+      away: () => ({ away: "Spare laptop" }),
+    }).tick();
+    expect(checkIn(e.record, id)?.lastStatus).toBe("skipped-away");
+    expect(e.command("checkin.enable", { checkInId: id }).receipt.error).toBe(
+      "This routine already ran or skipped that time. Choose another time.",
+    );
+  });
+
   it("a cron back after a long removal runs next from then, with nothing missed", () => {
     const e = engine();
     const id = create(e, { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" });
