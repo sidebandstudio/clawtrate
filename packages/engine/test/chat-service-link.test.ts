@@ -932,6 +932,17 @@ it("#9165: a Slack channel goes by its name as soon as Slack says it, in the que
   const press = { kind: "press", card: "card-1", press: "dont", until: at + 60_000 } as const;
   service.deliver(linkId, { ...press, placeName: "#rota-2027" });
   await called("#rota-2027");
+
+  // Another Owner may not see that channel in Slack.
+  await engine.close();
+  const db = new DatabaseSync(join(engine.home, "record.sqlite"));
+  addPerson(db, "sam", "owner");
+  db.exec("UPDATE chat_links SET person_id = 'sam'");
+  db.exec("UPDATE chat_service_links SET person_id = 'sam'");
+  db.close();
+  const other = await chatEngine(service, { home: engine.home });
+  await soon(() => expect(other.links()?.links).toMatchObject([{ by: "sam", place: null }]));
+  expect(JSON.stringify(other.links())).not.toContain("rota");
 });
 
 it("#4187: a mention that comes with the answer to that request counts", async () => {

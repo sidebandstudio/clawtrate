@@ -180,6 +180,8 @@ describe("a reply others would see", () => {
     check("the channel you linked on Dec 22 at 9:02 AM", "C2");
     await redraw({ ...one, link: { ...other, linkedAt: link.linkedAt } });
     check("the channel you linked at 9:02 AM", "C2");
+    await redraw({ ...one, workspace: "Harbour Press" });
+    check("the channel you linked at 9:02 AM in Harbour Press", "C1");
     await redraw({ ...one, link: { ...link, placeId: "bad address" } });
     expect(anchors()).toEqual([]);
     await redraw({ ...one, gone: true });

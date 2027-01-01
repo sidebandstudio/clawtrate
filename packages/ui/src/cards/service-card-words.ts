@@ -32,10 +32,13 @@ export function postPlace(
   wait: Place & Pick<TaskServiceWait, "channel">,
   now = Date.now(),
 ): string {
-  const { channel, place } = wait;
+  const { channel, place, workspace } = wait;
   if (!channel) return whereOf(wait);
   const { linkedAt, sameName, server } = channel;
-  if (place === null) return placeName({ place, direct: false, linkedAt }, now);
+  if (place === null) {
+    const name = placeName({ place, direct: false, linkedAt }, now);
+    return workspace ? `${name} in ${workspace}` : name;
+  }
   const where = whereOf({ ...wait, ...(server && { workspace: server }) });
   return sameName && !server ? `${where}, linked ${linkedWhen(linkedAt, now)}` : where;
 }
