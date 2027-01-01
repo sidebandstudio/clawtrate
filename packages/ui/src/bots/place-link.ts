@@ -11,6 +11,7 @@ import { notYetOf } from "../background-engine.ts";
 import { engineCard } from "../engine-update.ts";
 import type { SettingsSection } from "../settings-meta.ts";
 import { MARKED_DEVICES } from "../setup/own-mark-words.ts";
+import { INVITE_ROW } from "../settings/people-words.ts";
 import { phoneOffered } from "../ThisMacPhone.tsx";
 import { runsBots } from "../whose.ts";
 import { isAgentsOwn, subscriptionGroups } from "./runs-on-words.ts";
@@ -101,6 +102,11 @@ export function placeDestination(
     case "paired-devices":
       return connection.canManage && !connection.onlyReads
         ? { section: "gateway", row: MARKED_DEVICES }
+        : owner;
+    // Only whoever may invite someone is told of the people here.
+    case "invite":
+      return state.people !== undefined && !connection.onlyReads
+        ? { section: "people", row: INVITE_ROW }
         : owner;
     case "connect": {
       if (!letsPhonesIn(connection) || !connection.canManage) return owner;

@@ -78,6 +78,8 @@ export interface ToolContext {
   readonly checks?: RunChecks;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
+  /** Whether other people can be invited here. */
+  readonly people?: boolean;
   /** What a bot can be made to ask about before each use, as its Rules page offers it. */
   canAsk?(): (bot: AskingBot) => CanAsk;
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */

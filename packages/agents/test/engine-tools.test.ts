@@ -470,6 +470,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   list_computers: {},
   check_for_update: {},
   list_devices: {},
+  invite_someone: {},
   read_app_settings: {},
   change_app_setting: { setting: "appearance", value: "dark" },
   check_app_update: {},

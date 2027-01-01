@@ -20,10 +20,12 @@ import { runServe } from "../src/serve.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingCommand } from "../src/setting-changes.ts";
 import { CHANGED, DECLINED } from "../src/tools/asking.ts";
 import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
-import { DEVICE_WORDS, joinedTimes } from "../src/tools/devices.ts";
+import { DEVICE_WORDS, inviteSomeone, joinedTimes } from "../src/tools/devices.ts";
+import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
-import { addDevice, addPerson, testRecord } from "./helpers.ts";
+import type { From } from "../src/turns/speaker.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import {
   connect,
   freePort,
@@ -693,5 +695,39 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
       expect(await send(e.peer, "command", kind, { ...forged, deviceId: id }), kind).toMatchObject({
         ...{ ok: false, reason: "unknown command" },
       });
+  });
+});
+
+it("#9115: asked to let someone use the bots, a bot shows the button for Invite, a Member is told who can, and a build without it says so", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const from = { allowed: "owner", owner: true } as const;
+  let n = 0;
+  const commit = (kind: string, payload: Frame, by: From = from) =>
+    record.commit({ id: `i-${++n}`, kind, payload, at: 1000 + n, from: by });
+  const taskId = String(commit("task.create", { botId: "bot-1" }).events[0]?.taskId);
+  const asked = (people: boolean, by?: From) => {
+    commit("message.send", { taskId, text: "Let my wife use you" }, by);
+    const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+    commit("turn.begin", { turnId });
+    const signal = new AbortController().signal;
+    const bot = { record, taskId, botId: "bot-1", turnId };
+    const context = { ...bot, people, signal } as unknown as ToolContext;
+    try {
+      return inviteSomeone.run({}, context);
+    } catch (error) {
+      if (!(error instanceof ToolRefusal)) throw error;
+      return { refused: error.message };
+    } finally {
+      commit("turn.end", { turnId, status: "finished" });
+    }
+  };
+  expect(asked(true)).toEqual({ text: DEVICE_WORDS.invite, setting: { place: "invite" } });
+  expect(asked(false)).toBe(DEVICE_WORDS.noPeople);
+  const db = new DatabaseSync(path);
+  addPerson(db);
+  db.close();
+  expect(asked(true, { allowed: "operate", owner: false, person: "sam" })).toEqual({
+    refused: DEVICE_WORDS.noInvite,
   });
 });

@@ -266,6 +266,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "list_devices",
     ["list your paired devices", "Listing your paired devices", "Listed your paired devices"],
   ],
+  ["invite_someone", ["offer to open Invite", "Offering to open Invite", "Offered to open Invite"]],
   ["rename_device", ["rename a device", "Renaming a device", "Renamed a device"]],
   ["remove_device", ["remove a device", "Removing a device", "Removed a device"]],
   ["turn_sharing_off", ["turn off sharing", "Turning off sharing", "Turned off sharing"]],

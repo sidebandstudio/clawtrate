@@ -118,6 +118,7 @@ import type { CopiedState, Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
+import { PEOPLE } from "./devices/people-on.ts";
 import {
   copiedPhones,
   copiedState,
@@ -1059,6 +1060,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      people: options.people ?? PEOPLE,
       canAsk: canAskOf,
       ...(t3Code && { t3Code }),
       offered: (word) => (machines || undefined)?.offered(word),

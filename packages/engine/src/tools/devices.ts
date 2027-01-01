@@ -17,6 +17,7 @@ import {
 } from "../device-changes.ts";
 import { PAIRED_LINES } from "../devices/paired-words.ts";
 import { settingKey } from "../setting-written.ts";
+import { wordsMayManage } from "../turns/speaker.ts";
 import { DEVICE_NAME_MAX_CHARS, isDeviceName } from "../wire/frames.ts";
 import { callScope } from "../wire/scopes.ts";
 import { CHANGED } from "./asking.ts";
@@ -42,6 +43,15 @@ export const DEVICE_WORDS = {
     `A bot can't turn off sharing on ${computer}. ${UNCHANGED} To turn it off and remove every ` +
     `phone and app at once, run this in Terminal on ${computer}:\n${command}`,
   moreInSettings: "Settings › Computers has others, which only the person can change there.",
+  invite:
+    "Nobody is invited yet. Say in one sentence that they choose there who it is and what that " +
+    "person may do. Add no steps and no warnings.",
+  noInvite:
+    "Only an Owner or a Manager can invite someone here. Nothing was opened. Tell the person to ask one of them.",
+  noPeople:
+    "This version of Clawtrate can't add another person yet. Nothing was opened. Say only that, in " +
+    "one sentence, and never offer a code for a phone instead: whoever joins with one is there as " +
+    "the person themselves.",
   badName: `That name can't be used. Use one line of up to ${DEVICE_NAME_MAX_CHARS} characters. ${UNCHANGED}`,
   sameName: (name: string) => `It is called ${name} already. ${UNCHANGED}`,
   gone: (name: string) => `${name} isn't paired any more. ${UNCHANGED}`,
@@ -315,4 +325,23 @@ export const turnSharingOff = defineTool({
 });
 
 /** The tools for the devices paired with the engine. */
+export const inviteSomeone = defineTool({
+  name: "invite_someone",
+  description:
+    "Shows the person the button that opens Invite, where another person gets to use the bots here. " +
+    'Call it at once, and nothing before it, for "let my wife use you", "share you with Sam" or ' +
+    '"add someone to the team". It invites nobody: the person names them there, chooses what they ' +
+    "may do and gives them the code. Never make, show or ask for a code in the chat. It isn't for a " +
+    "phone or computer of the person's own. Returns what to say.",
+  input: {},
+  run(_input, context) {
+    heldToRun(context);
+    if (!context.people) return DEVICE_WORDS.noPeople;
+    const { record, turnId } = context;
+    if (!record.view((state) => wordsMayManage(state, turnId)))
+      return refuse(DEVICE_WORDS.noInvite);
+    return { text: DEVICE_WORDS.invite, setting: { place: "invite" } };
+  },
+});
+
 export const DEVICE_TOOLS = [listDevices, renameDevice, removeDevice, turnSharingOff] as const;

@@ -54,6 +54,7 @@ export const ENGINE_INSIDE = [
   "delete_bot",
   "forget",
   "install_agent",
+  "invite_someone",
   "list_bot_teams",
   "list_computers",
   "list_devices",

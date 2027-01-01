@@ -53,6 +53,7 @@ const ENGINE_QUIET = [
   "check_bot",
   "check_for_update",
   "forget",
+  "invite_someone",
   "list_apps",
   "list_bot_teams",
   "list_computers",
