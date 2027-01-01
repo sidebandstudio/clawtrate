@@ -90,7 +90,8 @@ export const SETTINGS_RULES = settingsRules(
     "check_for_update looks for a newer Clawtrate for the computer you run on, update_clawtrate " +
     "updates it there once no bot is at work, or at once after a card, and cancel_update calls off " +
     "one that still waits. " +
-    "list_devices lists the phones and computers paired with the computer you run on, and " +
+    "list_devices lists the phones and computers paired with the computer you run on and says who can " +
+    "see this chat, and " +
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
     "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +

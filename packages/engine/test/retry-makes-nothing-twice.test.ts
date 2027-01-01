@@ -411,7 +411,7 @@ describe("a routine a retried turn made before (#4233)", () => {
     const first = await e.send(steps, { limit: MINUTE });
     await e.retry(first, steps);
     const [one, two] = await e.told(first.taskId);
-    expect(one).toMatch(/^Scheduled the check-in \S+\. Its first run is at .+\.$/);
+    expect(one).toMatch(/^Scheduled the check-in \S+\. Its first run is at .+\.\n/);
     expect(two).toBe(one);
     expect(await e.lines(first.taskId)).toHaveLength(1);
   });

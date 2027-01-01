@@ -97,7 +97,8 @@ export const APP_SETTINGS_TOOL_WORDS = {
   staysBeta: (version: string, device: string | undefined) =>
     `Clawtrate ${version} keeps running on ${at(device)} until a newer Stable build is out.`,
   newest: (version: string | undefined, device: string | undefined) =>
-    `No newer build was offered. ${on(device)} is on ${version}.`,
+    `No newer build was offered. ${on(device)} is on ${version}. That is the whole answer: say it in ` +
+    "one sentence and call no other update tool.",
   offered: (version: string | undefined, device: string | undefined) =>
     `Clawtrate ${version} is out for ${at(device)}. Nothing was downloaded. When the person asks ` +
     "for it, check_app_update with download true downloads it.",
