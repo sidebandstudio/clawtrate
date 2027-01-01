@@ -4,7 +4,7 @@
 import type { ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { transcriptInSync } from "../../ui/src/live-flags.ts";
-import { createEngineClient, type EngineSocket } from "../src/index.ts";
+import { createEngineClient, createEngineSession, type EngineSocket } from "../src/index.ts";
 
 const task = {
   id: "t1",
@@ -486,6 +486,82 @@ describe("a followed task after the engine connection comes back", () => {
     expect(chat().items[0]).toMatchObject({ id: "m1", links: [{ key: "old", state: "gone" }] });
     expect(chat().live?.text).toBe("Still writing");
   });
+
+  it.each(["found", "refused", "gap", "between pages"] as const)(
+    "#6995: an older routine reads its own conversation without moving the chat (%s)",
+    async (answer) => {
+      const { client, connect, welcome, give, sent } = setUp();
+      await connect();
+      welcome("engine-1");
+      give(shell);
+      client.follow("t1");
+      const prompt = { ...makeMessage("m1", null), text: "Check the beds", checkInId: "garden" };
+      const reply = {
+        ...makeMessage("m2", null),
+        ordinal: 2,
+        role: "bot",
+        text: "All clear",
+        turnId: "r",
+      };
+      const later = { ...prompt, id: "m3", ordinal: 3, createdAt: 8, text: "Another day" };
+      give({ ...latest, messages: [later] });
+      const held = client.record("t1")!;
+      if (answer === "between pages") {
+        // The start is visible but the two messages from this run are not.
+        Object.assign(held, {
+          earlier: false,
+          gap: { after: 0, before: 3 },
+          messages: [{ ...makeMessage("m0", null), ordinal: 0 }, ...held.messages],
+        });
+      }
+      const read = createEngineSession(client).apply({
+        type: "readRunConversation",
+        id: "garden",
+        runId: null,
+        runAt: 5,
+        sessionKey: "t1",
+      });
+      const next = async (before: string) => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const request = sent.filter((frame) => frame.kind === "task.history").at(-1);
+        expect(request?.payload).toMatchObject({ taskId: "t1", before });
+        return request!.id;
+      };
+      const id = await next("m3");
+      if (answer === "refused") {
+        give({ t: "answer", id, ok: false, reason: "Unknown read" });
+      } else if (answer === "gap") {
+        give({ t: "answer", id, ok: true, value: { ...previous, earlier: true, messages: [] } });
+      } else {
+        give({
+          t: "answer",
+          id,
+          ok: true,
+          value: { ...previous, earlier: true, messages: [reply] },
+        });
+        const turn = {
+          id: "r",
+          messageId: "m1",
+          status: "finished",
+          startedAt: 5,
+          endedAt: 7,
+          taskId: "t1",
+        };
+        give({
+          t: "answer",
+          id: await next("m2"),
+          ok: true,
+          value: { ...previous, messages: [prompt], turns: [turn] },
+        });
+      }
+      expect(await read).toMatchObject(
+        answer === "found" || answer === "between pages"
+          ? { status: "kept", message: prompt.text, items: [{ id: reply.id, role: "assistant" }] }
+          : { status: "none", reason: "too-long" },
+      );
+      expect(client.record("t1")).toBe(held);
+    },
+  );
 
   for (const change of ["reload", "cached reopen", "invalidation"]) {
     it(`#6505: a delayed page cannot join the same first message after ${change}`, async () => {

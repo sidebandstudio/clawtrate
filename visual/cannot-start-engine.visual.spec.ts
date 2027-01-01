@@ -1,6 +1,7 @@
 // A Claude Code and a Codex launcher on a Windows PC that Clawtrate doesn't start (#5684), against
 // approved baselines, dark, at 1440 and at phone width: setup, Providers and the card of a run that
-// found no program. The agents' rows are as the engine's client folds them.
+// found no program; and a Claude Code that starts and ends with an error (#8989), in setup and
+// Providers. The agents' rows are as the engine's client folds them.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
 import { signedOutRun } from "./engine-subscriptions.ts";
@@ -13,7 +14,7 @@ import {
   settingsPage,
   SIZES,
 } from "./fixture.ts";
-import { agentRow, agents, answers, calls, firstRun, row } from "./first-run-helpers.ts";
+import { agentRow, agents, answers, calls, firstRun, release, row } from "./first-run-helpers.ts";
 
 const PC = "this PC";
 const LINES = {
@@ -28,6 +29,16 @@ const there = (agent: "claude" | "codex", refused = true): EngineAgent =>
     canSignIn: false,
     installCommand: LINES[agent],
     ...(refused && { launcherRefused: true }),
+  });
+
+/** Claude Code on that PC, there and not starting; `same`: Check again found that very copy. */
+const broken = (same = false): EngineAgent =>
+  row("claude", "unchecked", {
+    canInstall: false,
+    canSignIn: false,
+    installCommand: LINES.claude,
+    doesntStart: true,
+    ...(same && { sameCopy: true }),
   });
 
 /** The next look at `agent` there runs: its row says so alone, and its account keeps what it had. */
@@ -53,12 +64,14 @@ async function openProviders(page: Page, rows: EngineAgent[]) {
       accounts: {
         ...state.accounts,
         ...{ status: "ready", error: null },
-        accounts: rows.map(({ agent, state: found, launcherRefused }) => ({
+        accounts: rows.map(({ agent, state: found, launcherRefused, doesntStart }) => ({
           ...{ id: `${agent}:${agent}`, provider: agent, label: "Default", type: null },
-          ...{ status: found === "ready" ? "ok" : "not-found", expiresAt: null },
+          status: found === "ready" ? "ok" : found === "unchecked" ? found : "not-found",
+          expiresAt: null,
           kind: "subscription" as const,
           ...{ made: null, keptBy: null, logoutSupported: false, subscription: agent },
           ...(launcherRefused && { launcherRefused }),
+          ...(doesntStart && { doesntStart }),
         })),
       },
     }));
@@ -132,6 +145,97 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(lines).toHaveText(says);
       await looking(page, rows, "codex");
       await expect(lines).toHaveText(says);
+    });
+
+    test("#8989: setup says that Claude Code doesn't start, above the command that installs it again, and Check again that finds the same copy says so", async ({
+      page,
+    }) => {
+      await firstRun(page, [broken(), row("codex", "ready")], PC);
+      const shown = agentRow(page, "claude");
+      await expect(shown.locator(".fr-line")).toHaveText([
+        "Claude Code is installed, but it doesn't start.",
+        "Run this in PowerShell to install it again, then press Check again.",
+      ]);
+      await expect(shown.locator("code")).toHaveText(LINES.claude);
+      await expect(shown.getByRole("button")).toHaveText(["Copy", "Check again", "Get help"]);
+      await picture(page, `does-not-start-setup-dark-${size.name}.png`);
+      // As the engine answers it: the row says that a look runs before it says what it found.
+      await answers(page, { refreshAccounts: "hold" });
+      await shown.getByRole("button", { name: "Check again" }).click();
+      expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
+      await looking(page, [broken(), row("codex", "ready")], "claude");
+      await release(page, "refreshAccounts", undefined);
+      await agents(page, [broken(true), row("codex", "ready")], PC);
+      await expect(shown.getByRole("status")).toHaveText(
+        "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.",
+      );
+    });
+
+    test("#8989: Providers says that Claude Code doesn't start, and Set up opens its command there", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, [broken(), row("codex", "ready")]);
+      const line = settings.getByText("Claude Code is installed, but it doesn't start.");
+      await expect(line).toBeVisible();
+      // Whole, on a phone too: its end is what it says.
+      expect(
+        await line.evaluate((at) => at.parentElement!.scrollWidth <= at.parentElement!.clientWidth),
+      ).toBe(true);
+      await picture(page, `does-not-start-providers-dark-${size.name}.png`);
+      await settings.getByRole("button", { name: "Set up Claude Code" }).click();
+      await expect(agentRow(page, "claude").locator("code")).toHaveText(LINES.claude);
+    });
+
+    for (const [says, found, buttons, name] of [
+      [
+        "Claude Code is installed, but it doesn't start.",
+        broken(),
+        ["Copy", "Check again", "Get help"],
+        "does-not-start",
+      ],
+      [
+        "Couldn't check Claude Code.",
+        { ...broken(), doesntStart: undefined },
+        ["Check again", "Get help"],
+        "not-checked",
+      ],
+    ] as const)
+      test(`#8989: Sign in under a failed run says "${says}", with what a person can do`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+        await expect(page.getByTestId("turn-error")).toBeVisible();
+        await answers(page, { refreshAccounts: undefined });
+        await signedOutRun(page, [row("claude", "not-signed-in")], "not-signed-in");
+        await page.getByTestId("agent-missing").getByRole("button", { name: "Sign in" }).click();
+        await agents(page, [found as EngineAgent], PC);
+        const shown = page.getByTestId("run-sign-in").locator(".fr-card");
+        await expect(shown.getByRole("status")).toHaveText(says);
+        await expect(shown.getByRole("button")).toHaveText([...buttons]);
+        await picture(page, `${name}-run-dark-${size.name}.png`);
+      });
+
+    test("#8989: Sign in under a failed run says the old copy is still found only after a check that was answered", async ({
+      page,
+    }) => {
+      const still =
+        "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await answers(page, { refreshAccounts: undefined });
+      await signedOutRun(page, [row("claude", "not-signed-in")], "not-signed-in");
+      await page.getByTestId("agent-missing").getByRole("button", { name: "Sign in" }).click();
+      await agents(page, [broken(true)], PC);
+      const shown = page.getByTestId("run-sign-in").locator(".fr-card");
+      const again = shown.getByRole("button", { name: "Check again" });
+      await answers(page, { refreshAccounts: "refuse" });
+      await again.click();
+      await expect.poll(() => calls(page)).toHaveLength(1);
+      await expect(again).toBeVisible();
+      await expect(shown).not.toContainText(still);
+      await answers(page, { refreshAccounts: undefined });
+      await again.click();
+      await expect(shown).toContainText(still);
     });
 
     test("#5684: the card of a run that found no program says it, and Set up opens setup there", async ({

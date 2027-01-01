@@ -103,7 +103,7 @@ import { broughtLaterNote } from "../src/situation.ts";
 import { notGivenLine, READ_NOTE } from "../src/turns/brought.ts";
 import { broughtIntro, HANDOFF_INTRO, taskHandoff } from "../src/turns/handoff.ts";
 import { openTestRecord } from "./helpers.ts";
-import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, serve, until, type Frame, type Peer } from "./socket.ts";
 
 // One import waits for more than a hundred flushes to the disk, one after another, and a CI runner's
 // disk can stall for seconds. On Linux the homes here are kept in memory, where a flush returns at
@@ -2907,12 +2907,6 @@ describe("a bot's main chat", () => {
   ];
   const mainTask = (e: Engine, botId: string) =>
     e.record.shell().tasks.find((task) => task.botId === botId && task.isMain) as ShellTask;
-  const until = async (peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> => {
-    for (;;) {
-      const frame = await peer.next();
-      if (match(frame)) return frame;
-    }
-  };
   const FRESH = { kind: "fresh-start", product: "openclaw", at: expect.any(Number) as number };
 
   it("is written into the bot's main task, which stays the bot's live conversation", async () => {

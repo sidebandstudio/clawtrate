@@ -128,6 +128,9 @@ function own(
   };
 }
 
+/** What a bot is told where its model's list doesn't say it has fast mode, and the models that have it. */
+const NO_FAST = "Clawtrate can't turn on fast mode for the model you run on. Nothing was changed.";
+const HAS_FAST = " It can for opus: set_bot_model moves you to one, if the person wants.";
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
 
 describe("the effort saved in a bot's settings", () => {
@@ -368,12 +371,8 @@ describe("a bot's own fast mode", () => {
     ]);
   });
 
-  it("#3873: set_fast_mode never turns fast mode on, and says when it is off already", async () => {
-    const onlyPerson = {
-      refused: "Only the person can turn fast mode on. Nothing was changed.",
-    };
+  it("#3873: set_fast_mode says when fast mode is as asked already, and #9107 what has it when the model doesn't", async () => {
     const off = own();
-    expect(await off.run(setFastMode, { on: true })).toEqual(onlyPerson);
     expect(await off.run(setFastMode, { on: false })).toBe(
       "Fast mode is already off. Nothing was changed.",
     );
@@ -383,7 +382,7 @@ describe("a bot's own fast mode", () => {
     );
     // On a model with none, it doesn't run fast, whatever the bot's setting says.
     const slow = own({ model: "sonnet", fast: true });
-    expect(await slow.run(setFastMode, { on: true })).toEqual(onlyPerson);
+    expect(await slow.run(setFastMode, { on: true })).toEqual({ refused: `${NO_FAST}${HAS_FAST}` });
     for (const t of [off, on, slow]) {
       expect(t.committed).toEqual([]);
       expect(t.lines()).toEqual([]);
@@ -543,9 +542,6 @@ describe("Undo of a bot's own effort and fast mode", () => {
   it("#4240: on another computer, set_fast_mode says fast mode is on only when its model there runs fast, or that computer hasn't said", async () => {
     const runs = (fast: boolean) => [model("opus", { isDefault: true, fast })];
     const on = "Fast mode is already on. Nothing was changed.";
-    const refused = {
-      refused: "Only the person can turn fast mode on. Nothing was changed.",
-    };
     // This computer's list says the opposite of each: opus runs fast here, and sonnet doesn't.
     const can = away([model("sonnet", { isDefault: true, fast: true })], {
       model: "sonnet",
@@ -553,10 +549,12 @@ describe("Undo of a bot's own effort and fast mode", () => {
     });
     expect(await can.run(setFastMode, { on: true })).toBe(on);
     const cannot = away(runs(false), { fast: true });
-    expect(await cannot.run(setFastMode, { on: true })).toEqual(refused);
+    expect(await cannot.run(setFastMode, { on: true })).toEqual({ refused: NO_FAST });
     // Nor when the list there doesn't have the bot's model.
     const unlisted = away(runs(true), { model: "sonnet", fast: true });
-    expect(await unlisted.run(setFastMode, { on: true })).toEqual(refused);
+    expect(await unlisted.run(setFastMode, { on: true })).toEqual({
+      refused: `${NO_FAST}${HAS_FAST}`,
+    });
     const unsaid = away(undefined, { model: "sonnet", fast: true });
     expect(await unsaid.run(setFastMode, { on: true })).toBe(on);
     for (const s of [can, cannot, unlisted, unsaid]) expect(s.lines()).toEqual([]);

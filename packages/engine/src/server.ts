@@ -1464,7 +1464,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const shellFrame = (
     connection: Connection,
-    apart: readonly string[] = [],
+    apart: ReturnType<typeof apartFor> = [],
     { shell, teamChats } = readShell(connection.apps, needsWidgets(connection)),
   ): ShellFrame => {
     if (isUnclaimed(connection))
@@ -1498,6 +1498,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       );
     const joins = devices.joins();
     const viewer = viewerOf(connection);
+    const words = new Map(apart);
     const speakers =
       connection.botTeams && botTeams?.length
         ? record.view((state) =>
@@ -1597,7 +1598,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             }) => ({
               ...task,
               ...(managing && machine !== undefined && { waitsFor: machine }),
-              ...(apart.includes(task.id) && { sendsApart: true as const }),
+              ...words.get(task.id),
               ...(managing && runningOn !== undefined && { runningOn }),
               ...(connection.botTeams && askedFromChat && { askedFromChat }),
               ...(connection.botTeams && teamChat && { teamChat }),
@@ -2670,8 +2671,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? ""
       : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
-  /** The chats whose running turn doesn't take the connection's words, by whose it holds. */
-  const apartFor = (connection: Connection): string[] => {
+  /** The chats whose running turn doesn't take the connection's words, or some that wait there. */
+  const apartFor = (connection: Connection): ReturnType<typeof waitsForWords> => {
     const { scopes = [], deviceId } = connection;
     const from = fromOf(scopes, deviceId);
     if (from === undefined) return [];
@@ -2679,7 +2680,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return record.view((state) => waitsForWords(state, { from, isTheirs }));
   };
   /** All that decides what of the list of chats a connection is sent, a part on each line. */
-  const shellKey = (connection: Connection, apart: readonly string[]): string =>
+  const shellKey = (connection: Connection, apart: ReturnType<typeof apartFor>): string =>
     [
       seesAccounts(connection),
       seesFolders(connection),
@@ -2708,7 +2709,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       whoseLinks(connection),
       connection.needsPlan,
       connection.holds !== undefined,
-      apart,
+      JSON.stringify(apart),
       [...connection.kinds].sort(),
     ]
       .map(String)
@@ -4813,6 +4814,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...{ id: each.id, name: each.name, connected: each.connected },
         ...{ createdAt: each.createdAt, lastSeenAt: each.lastSeenAt },
         settingsOnly: devices.person(each.id) !== null,
+        ...(isOwners([], each.id) && { mine: true as const }),
         ...(devices.showsWidgets(each.id) && {
           widgets: isOwners([], each.id) ? ("shown" as const) : ("unmarked" as const),
         }),
