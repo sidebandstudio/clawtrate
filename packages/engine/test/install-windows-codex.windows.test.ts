@@ -372,8 +372,10 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       for (const name of ["PSEXECUTIONPOLICYPREFERENCE", "CLAWTRATE_"])
         expect(child).not.toContain(name);
       // Variables of Windows' own that a PATH can hold, and that aren't filled in there.
-      for (const name of ["PROGRAMFILES", "PROGRAMDATA", "PUBLIC", "ONEDRIVE", "USERNAME"])
+      for (const name of ["PROGRAMFILES", "PROGRAMDATA", "PUBLIC", "ONEDRIVE"])
         expect(child).not.toMatch(new RegExp(`^${name}=`, "mu"));
+      // Named and empty, so that libuv doesn't give it the engine's own value (`windowsPlaces`).
+      expect(child).not.toMatch(/^USERNAME=[^\r\n]/mu);
     },
     SLOW,
   );
@@ -575,6 +577,10 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       const filled = own.replace("%USERPROFILE%", without.home);
       const X = "ExpandString";
       const edit = (text: string, kind: string) => `\n$own.SetValue('Path',${text},'${kind}')`;
+      /** The installer's good end with a PATH that had variables and is plain text by then. */
+      const LEFT: { how: string; last: [string, number] } = {
+        ...{ how: "ran, PATH left", last: ["", 0x43540000 + 79] },
+      };
       const cases: Record<
         string,
         {
@@ -611,9 +617,8 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
           ...{
             was: [own, X],
             more: `${REWRITES}$clawtrate.Read={throw 'a stand-in'}`,
-            how: "ran, PATH left",
+            ...LEFT,
           },
-          last: ["", 0x43540000 + 79],
           ends: `String|${bin};${filled}`,
         },
         "can't be put right, and failed": {
@@ -626,7 +631,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "changed before the second try": {
           was: [own, X],
           more: `${edit("'E:\\new'", "String")}\n$clawtrate.Key.Close()`,
-          how: "ran, PATH left",
+          ...LEFT,
           ends: "String|E:\\new",
         },
         plain: { was: ["C:\\a;%B%", "String"], ends: `String|${bin};C:\\a;%B%` },
@@ -635,7 +640,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "changed in between": {
           was: [own, X],
           more: edit(`${STORED}+';E:\\new'`, "String"),
-          how: "ran, PATH left",
+          ...LEFT,
           ends: `String|${bin};${own};E:\\new`,
         },
         "put right in between": {
@@ -668,7 +673,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
           ends: `${X}|${bin};${own}`,
         },
         "written anew as plain text": {
-          ...{ was: [own, X], more: edit("'C:\\a'", "String"), how: "ran, PATH left" },
+          ...{ was: [own, X], more: edit("'C:\\a'", "String"), ...LEFT },
           ends: "String|C:\\a",
         },
         "failed, and was written anew as plain text": {
