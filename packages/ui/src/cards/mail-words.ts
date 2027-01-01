@@ -1,7 +1,11 @@
 // The words of an email a bot asks to send (`send_gmail`), on the desktop and the iPhone: its
 // state as the engine recorded it, each state's title and line, and who may send it.
 
-import type { ApprovalCard as Approval, ApprovalMail } from "@clawtrate/core";
+import {
+  noDeviceMarkWords,
+  type ApprovalCard as Approval,
+  type ApprovalMail,
+} from "@clawtrate/core";
 
 /** What the engine says of this device on an open email: whether it may send it, and who can. */
 type Whose = Pick<Approval, "you" | "canAnswer">;
@@ -38,8 +42,16 @@ const knownMachine = (machine: string | undefined): string | undefined =>
     : machine;
 
 /** Who can send an email that waits, to a device that can't. */
-function whoSends(from: string, machine: string, { you, canAnswer }: Whose): string {
+function whoSends(
+  from: string,
+  computer: string | undefined,
+  { you, canAnswer }: Whose,
+  noDeviceMark: boolean,
+): string {
   const who = canAnswer?.[0];
+  if (noDeviceMark && !who)
+    return `Only the person who connected ${from} can send this email. ${noDeviceMarkWords(computer)}`;
+  const machine = computer ?? "this bot's computer";
   // An engine that doesn't say, or this person's own device and an account from before the engine
   // kept who connected it.
   if (you === undefined || who?.you)
@@ -82,6 +94,7 @@ export function mailWords(
   mine: boolean,
   machine?: string,
   card: Whose = {},
+  noDeviceMark = false,
 ): { title: string; line: string } {
   const { from } = mail;
   switch (shown) {
@@ -90,7 +103,7 @@ export function mailWords(
         ? { title: "Send this email?", line: `${bot} asks to send it from ${from}.` }
         : {
             title: "Waiting for approval",
-            line: whoSends(from, knownMachine(machine) ?? "this bot's computer", card),
+            line: whoSends(from, knownMachine(machine), card, noDeviceMark),
           };
     case "sending":
       return { title: MAIL_TITLES.sending, line: "Waiting for Gmail to confirm it." };

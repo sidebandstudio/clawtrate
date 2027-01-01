@@ -286,6 +286,13 @@ describe("another person's chat on a shared engine", () => {
     expect(badge({ cantWrite: true }, connection)).toBe("span");
   });
 
+  it("#9081: a read-only chat explains why there is no way to mark the device", () => {
+    const html = drawn({ cantWrite: true }, { noDeviceMark: true });
+    expect(html).toContain("No device can be marked as yours on Studio yet.");
+    expect(html).not.toContain("Mark it in Settings");
+    expect(html).not.toContain(BOX);
+  });
+
   it("#3617: on a device nobody marked it says how to mark it, with no New chat", () => {
     const html = drawn({ cantWrite: true });
     expect(html).toContain(NOT_MARKED);

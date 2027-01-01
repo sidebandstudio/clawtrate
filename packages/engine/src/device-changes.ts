@@ -24,6 +24,8 @@ export interface PairedDevice {
 /** The paired devices and sharing, as the engine server has them (`server.ts`). */
 export interface PairedDevices {
   list(): PairedDevice[];
+  /** No way to mark devices here. With an id, only for a device that could otherwise be marked. */
+  noDeviceMark?(id?: string): boolean;
   /** The engine's own computer, as a sentence names it. */
   computer(): string;
   /** The computers that joined to run its bots, by name: turning sharing off ends them too. */

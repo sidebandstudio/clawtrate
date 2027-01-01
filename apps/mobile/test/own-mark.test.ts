@@ -299,6 +299,24 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
     expect(view().sheet).toBeNull();
   });
 
+  it("#9081: the iPhone explains a missing mark only when the engine says why", () => {
+    const state: OwnMarkState = {
+      connected: true,
+      mark: { kind: "none" },
+      pending: null,
+      failed: null,
+      sheet: null,
+    };
+    const unread = { ...state, mark: { kind: "none", unread: true } } as const;
+    expect(ownMarkView(unread, THERE, true).row).toBeNull();
+    expect(ownMarkView(state, THERE).row).toBeNull();
+    expect(ownMarkView(state, THERE, true).row).toEqual({
+      ...OFFERED,
+      line: "No device can be marked as yours on Studio yet.",
+      button: null,
+    });
+  });
+
   it("#4146: once marked, the row says This iPhone, Yours, with Not mine", async () => {
     const at = await computer();
     const { code } = fieldsOf(await at.phone.call("device.owner.ask", {}));

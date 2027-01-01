@@ -10,6 +10,7 @@ import {
   createStore,
   isDeviceName,
   isMarkCode,
+  noDeviceMarkWords,
   type OwnMark,
   type OwnMarkEnd,
   type Store,
@@ -70,7 +71,7 @@ export type OwnMarkModel = {
   stop(): void;
 };
 
-const NONE: OwnMark = { kind: "none" };
+const NONE: OwnMark = { kind: "none", unread: true };
 
 /** What `device.owner.get` said. An engine from before it refuses it: nothing is offered. */
 function markOf(value: unknown): OwnMark {
@@ -81,7 +82,7 @@ function markOf(value: unknown): OwnMark {
   if (app === true) return { kind: "offered", by: "app" };
   return terminal === "unconfirmable" || terminal === "not-administrator"
     ? { kind: terminal }
-    : NONE;
+    : { kind: "none" };
 }
 
 /** Whether this device's row in Settings can show the code it is marked with. */
@@ -261,7 +262,7 @@ const button = (label: string, press: MarkButton["press"], busy = false): MarkBu
 });
 
 /** Everything the row and the sheet say. `there`: the computer, as a sentence names it. */
-export function ownMarkView(state: OwnMarkState, there: string): OwnMarkView {
+export function ownMarkView(state: OwnMarkState, there: string, noDeviceMark = false): OwnMarkView {
   const { mark, pending, failed, sheet, connected } = state;
   const failure =
     failed === "code"
@@ -273,7 +274,7 @@ export function ownMarkView(state: OwnMarkState, there: string): OwnMarkView {
           : null;
   const mine = mark.kind === "mine";
   const row =
-    !connected || mark.kind === "none"
+    !connected || (mark.kind === "none" && (!noDeviceMark || mark.unread))
       ? null
       : {
           title: mine ? W.mine(HERE) : W.title(HERE),
@@ -283,7 +284,9 @@ export function ownMarkView(state: OwnMarkState, there: string): OwnMarkView {
               ? W.unconfirmable(there)
               : mark.kind === "not-administrator"
                 ? W.notAdministrator(there)
-                : W.line(HERE, there),
+                : mark.kind === "none"
+                  ? noDeviceMarkWords(there)
+                  : W.line(HERE, there),
           button: mine
             ? button(pending === "drop" ? W.unmarking : W.unmark, "drop", pending !== null)
             : mark.kind === "offered"

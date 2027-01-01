@@ -4,7 +4,12 @@
 // builds the line for Terminal (`host/owner-mark.ts`): this screen only shows it, or asks by the
 // computer's id for it to be opened. The code is held here while its sheet is open, and nowhere
 // else. Closing the sheet lets the code run out.
-import type { OwnMark as Mark, OwnMarkCode, OwnMarkEnd } from "@clawtrate/core";
+import {
+  noDeviceMarkWords,
+  type OwnMark as Mark,
+  type OwnMarkCode,
+  type OwnMarkEnd,
+} from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge } from "../bridge.tsx";
@@ -37,6 +42,7 @@ export function OwnMark({
   network,
   homeId,
   connectedOn,
+  noDeviceMark = false,
   told,
   opened = false,
   announce,
@@ -46,12 +52,13 @@ export function OwnMark({
   network?: string | undefined;
   homeId: string | undefined;
   connectedOn: string | null;
+  noDeviceMark?: boolean;
   told?: number | undefined;
   opened?: boolean;
   announce: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
-  const [mark, setMark] = useState<Mark>({ kind: "none" });
+  const [mark, setMark] = useState<Mark>({ kind: "none", unread: true });
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [pending, setPending] = useState<"code" | "drop" | null>(null);
@@ -61,7 +68,7 @@ export function OwnMark({
   const [shownFor, setShownFor] = useState(connectedOn);
   if (shownFor !== connectedOn) {
     setShownFor(connectedOn);
-    setMark({ kind: "none" });
+    setMark({ kind: "none", unread: true });
     setNote(null);
     setPending(null);
   }
@@ -78,7 +85,9 @@ export function OwnMark({
     async (keep = false): Promise<Mark> => {
       const lived = life.current;
       const mine = ++asked.current;
-      const read = await bridge.invoke({ type: "ownMark" }).catch((): Mark => ({ kind: "none" }));
+      const read = await bridge
+        .invoke({ type: "ownMark" })
+        .catch((): Mark => ({ kind: "none", unread: true }));
       if (lived !== life.current || mine !== asked.current) return read;
       if (!keep || read.kind !== "none") setMark(read);
       // Marked while nothing could be heard of it: an open sheet says so all the same.
@@ -89,7 +98,7 @@ export function OwnMark({
   );
   useEffect(() => {
     if (connectedOn !== null) void load();
-  }, [connectedOn, told, load]);
+  }, [connectedOn, told, noDeviceMark, load]);
 
   /** The code waiting now, whose end is still heard with its sheet closed. */
   const waiting = useRef<string | null>(null);
@@ -151,7 +160,7 @@ export function OwnMark({
   };
 
   const mine = mark.kind === "mine";
-  const listed = connectedOn !== null && mark.kind !== "none";
+  const listed = connectedOn !== null && (mark.kind !== "none" || (noDeviceMark && !mark.unread));
   const toRow = useRef(opened);
   useEffect(() => {
     if (!listed || !toRow.current) return;
@@ -173,7 +182,9 @@ export function OwnMark({
                     ? W.unconfirmable(there)
                     : mark.kind === "not-administrator"
                       ? W.notAdministrator(there)
-                      : W.line(here, there)}
+                      : mark.kind === "none"
+                        ? noDeviceMarkWords(there)
+                        : W.line(here, there)}
               </small>
               {note !== null && sheet === null && (
                 <small role={note.alert ? "alert" : "status"}>{note.text}</small>

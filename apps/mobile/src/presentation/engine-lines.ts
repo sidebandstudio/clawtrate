@@ -50,6 +50,7 @@ export const shownEngineLine = (
   line: EngineLine,
   bot: string,
   machine?: string,
+  noDeviceMark = false,
 ): ShownEngineLine | null => {
   if (line.kind === "branched-from") {
     const { before, title, after } = branchWords(line);
@@ -76,6 +77,6 @@ export const shownEngineLine = (
     line.kind === "accounts-ended" ||
     line.kind === "run-stopped" ||
     line.kind === "bot-moved"
-    ? engineLineWords(line, bot, false, undefined, machine)
+    ? engineLineWords(line, bot, false, undefined, machine, noDeviceMark)
     : null;
 };

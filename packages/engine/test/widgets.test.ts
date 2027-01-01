@@ -1,11 +1,34 @@
 import { expect, it } from "vitest";
+import type { PairedDevice } from "../src/device-changes.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { widgetGuide } from "../src/tools/widgets.ts";
-import { addPerson } from "./helpers.ts";
+import { addPerson, testRecord } from "./helpers.ts";
 import { appSetUp } from "./app-record.ts";
 
 const design = { name: "Pages", sizes: { small: { type: "meter", value: "{read}", max: 100 } } };
 const data = { values: { read: 5 }, later: [{ at: 2e12, values: { read: 20 } }] };
+
+it("#9081: the widget guide explains an unmarked phone and still works with a marked phone", () => {
+  const phones: Pick<PairedDevice, "id" | "widgets">[] = [{ id: "phone", widgets: "unmarked" }];
+  const context = {
+    botId: "bot-1",
+    record: testRecord(),
+    computerName: () => "Studio",
+    devices: {
+      list: () => phones,
+      noDeviceMark: (id?: string): boolean => id === undefined || id === "phone",
+    },
+  } as ToolContext;
+  expect(() => widgetGuide.run({}, context)).toThrow(
+    "Only an iPhone marked as yours can show a widget. No device can be marked as yours on Studio yet.",
+  );
+  phones[0]!.id = "member";
+  expect(() => widgetGuide.run({}, context)).toThrow(
+    /^Only an iPhone marked as yours can show a widget\.$/,
+  );
+  phones.push({ id: "other", widgets: "shown" });
+  expect(widgetGuide.run({}, context)).toContain("Your widgets:");
+});
 
 it("#7457: widgets belong to one bot, survive undo and leave with it for good", async () => {
   const s = await appSetUp();

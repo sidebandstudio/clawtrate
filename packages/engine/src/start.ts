@@ -139,7 +139,12 @@ import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
-import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "./tools/index.ts";
+import {
+  TOOLS_RULES,
+  TOOLS_RULES_ELSEWHERE,
+  TOOLS_RULES_SENDING,
+  TOOLS_RULES_NO_MARK,
+} from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
@@ -951,7 +956,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const elsewhereRules = (machine: string) =>
       `${ENGINE_RULES}\n${sendsFiles(machine) ? TOOLS_RULES_SENDING : TOOLS_RULES_ELSEWHERE}`;
     const profile = join(folder, PROFILE_FOLDER);
-    const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
+    const resolveBot = createBotResolver({
+      record,
+      botsRoot,
+      get rules() {
+        return server?.pairedDevices.noDeviceMark?.()
+          ? `${ENGINE_RULES}\n${TOOLS_RULES_NO_MARK}`
+          : rules;
+      },
+      elsewhereRules,
+      profile,
+    });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
     watchMemory({ record, botsRoot, profile }, clock.now, later);
     namer = createNamer({ record, agents, resolveBot, env, now: clock.now });
@@ -1392,6 +1407,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.sharingOffCommand !== undefined && {
         sharingOffCommand: options.sharingOffCommand,
       }),
+      ...(options.control && { platform: options.control.platform }),
       ...(options.markTerminal && { markTerminal: options.markTerminal }),
       ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
       ...(options.markProgram !== undefined && { markProgram: options.markProgram }),

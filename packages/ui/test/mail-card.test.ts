@@ -44,6 +44,14 @@ const MAIL: Omit<ApprovalMail, "files"> = {
   state: "waiting",
 };
 
+it("#9081: waiting for Send names the person who can send without pointing to a missing app", () => {
+  const card = { you: { answer: false, decline: true } };
+  const words = mailWords("waiting", MAIL, "Ada", false, "Studio", card, true);
+  expect(words.line).toBe(
+    "Only the person who connected desk@example.com can send this email. No device can be marked as yours on Studio yet.",
+  );
+});
+
 /** The card on the owner's own app, where every press fails with `error`. */
 const pressing = (error: Error) => {
   const env = {

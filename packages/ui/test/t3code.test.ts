@@ -468,6 +468,17 @@ describe("T3 Code's row in Settings › Connections", () => {
   const WHY = "Only the owner can turn this on or off.";
   const OFFERED: OwnMark = { kind: "offered", by: "terminal" };
 
+  it("#9081: T3 Code keeps the owner reminder and explains when no device can be marked", async () => {
+    const shown = await row({ found: true, why: WHY }, {}, undefined, {
+      ...on("this Mac"),
+      noDeviceMark: true,
+    });
+    expect(shown.text()).toBe(
+      `${T3_WORDS.name}${WHY} No device can be marked as yours on Studio yet.${T3_WORDS.off}`,
+    );
+    expect(shown.marks()).toEqual([]);
+  });
+
   it("#4146: on a device that can be marked as the owner's, the row says so and Mark as yours opens that computer's own row", async () => {
     for (const here of ["this Mac", "this PC"]) {
       const shown = await row({ found: true, why: WHY }, {}, undefined, on(here), OFFERED);

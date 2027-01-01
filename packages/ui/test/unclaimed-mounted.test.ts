@@ -367,6 +367,22 @@ it("#3617: a code that ended gets a new one with its button alone, one at a time
   stop();
 });
 
+it("#9081: a joined device isn't told to open an app that isn't there", async () => {
+  const { join } = await shared(true);
+  const { laptop, id } = await join();
+  const stop = await show(laptop, id, {
+    ownMarkCode: () => ({ kind: "failed" }),
+    ownMark: () => ({ kind: "none" }),
+  });
+  await act(async () => {
+    now = { ...now, connection: { ...now.connection, noDeviceMark: true } };
+    tell();
+  });
+  expect(text()).toContain("No device can be marked as yours on Studio yet.");
+  expect(text()).not.toContain("Open Clawtrate");
+  stop();
+});
+
 it("#3617: where no code can be typed the page says why, and tries again only when it is pressed", async () => {
   const { join } = await shared(true);
   const { laptop, id } = await join();

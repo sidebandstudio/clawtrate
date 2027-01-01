@@ -48,7 +48,6 @@ const HERE_ACTIONS = [
 ];
 /** What it says to an engine on another computer. */
 const ACTIONS = [...HERE_ACTIONS, "ask-add", "ask-remove"];
-const platform = process.platform;
 
 const SIGNED_IN: AgentLook = {
   found: true,
@@ -124,6 +123,7 @@ async function engineWith(
   plays: Record<string, ScriptStep[]>,
   permissions = "full",
   before?: (record: EngineRecord, db: DatabaseSync) => void,
+  platform: NodeJS.Platform = process.platform,
 ) {
   const home = join(tempDir("computers-"), "h");
   if (before !== undefined) {
@@ -138,11 +138,13 @@ async function engineWith(
   const capabilities = { canSteer: true };
   /** Each turn's text, as the bot's program was given it. */
   const given: string[] = [];
+  const instructions: string[] = [];
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [], capabilities }).capabilities(),
     look: async () => SIGNED_IN,
     async openSession(input) {
+      instructions.push(input.instructions);
       const turns: ScriptStep[][] = [];
       const session = await new ScriptedAgent({ turns, capabilities }).openSession(input);
       return {
@@ -193,7 +195,7 @@ async function engineWith(
     return { device, id: String((welcome.device as Frame).id) };
   };
   return {
-    ...{ engine, home, peer, botId, taskId, say, pairDevice, given },
+    ...{ engine, home, peer, botId, taskId, say, pairDevice, given, instructions },
     ended: (count: number) => snapshotWhen(peer, taskId, turnsEnded(count)),
   };
 }
@@ -350,6 +352,29 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
       "Only the owner can ask for this. If that's you, use Clawtrate on Studio, or mark this device as yours there.",
     ]);
     expect(askedEver(app)).toBe(false);
+  });
+
+  it("#9081: on Linux with no way to mark a device, the bot and the device get the same answer", async () => {
+    const e = await engineWith(
+      { [LIST]: [tool("list", "list_computers")] },
+      "full",
+      undefined,
+      "linux",
+    );
+    const { device } = await e.pairDevice();
+    device.send({ t: "follow", stream: "shell" });
+    expect((await until(device, (frame) => frame.t === "shell")).noDeviceMark).toBeUndefined();
+    e.peer.socket.close();
+    await e.peer.closed;
+    await until(device, (frame) => frame.t === "shell" && frame.noDeviceMark === true);
+    await e.say(LIST, device);
+    expect(replies(await snapshotWhen(device, e.taskId, turnsEnded(1)))).toEqual([
+      "Only the owner can ask for this, from a device marked as theirs. No device can be marked as yours on Studio yet.",
+    ]);
+    const guide = e.instructions.at(-1);
+    expect(guide).toContain("No device can be marked as the owner's on this computer yet.");
+    expect(guide).toContain("Never show a code in the chat or ask for one there.");
+    expect(guide).not.toContain("This is mine");
   });
 
   it("#4146: with no app open on the engine's computer, the refusal says where this device gets a code", async () => {

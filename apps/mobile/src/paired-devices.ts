@@ -15,10 +15,11 @@ type Action = "rename" | "remove";
 
 export function usePairedDevices(
   host: Runtime["pairedDevices"],
-  { status, gatewayId, target, hello, canManage, cantRunComputer, onlyReads }: ConnectionState,
+  connection: ConnectionState,
   machine: string,
   redact: Runtime["redact"],
 ) {
+  const { status, gatewayId, target, hello, canManage, cantRunComputer, onlyReads } = connection;
   const [read, setRead] = useState<PairedDevicesRead | null>(null);
   const [note, setNote] = useState<Note | null>(null);
   const [busy, setBusy] = useState(false);
@@ -136,7 +137,7 @@ export function usePairedDevices(
       : !read.notAllowed
         ? W.readFailed
         : onlyReads
-          ? unmarkedListWords({ computer: machine })
+          ? unmarkedListWords({ ...connection, computer: machine })
           : W.notAllowed(machine);
   const retry = () => {
     if (here() && list === held.request) return load();

@@ -57,6 +57,7 @@ export function MailCard({
   opened,
   enabled,
   canApprove,
+  noDeviceMark = false,
 }: {
   card: Approval;
   mail: ApprovalMail;
@@ -65,6 +66,7 @@ export function MailCard({
   opened: GatewayStamp;
   enabled: boolean;
   canApprove: boolean;
+  noDeviceMark?: boolean;
 }) {
   const { client, send, redact } = useRuntime();
   const machine = useMachine();
@@ -73,11 +75,11 @@ export function MailCard({
   const [error, setError] = useState<string | null>(null);
   const shown = mailShown(card, mail);
   useSpoken(shown === "waiting" && error);
-  // This phone offers no Send, so it takes the engine's words only where they name somebody else:
-  // the line that says to mark this device as yours wouldn't help here.
+  // This phone offers no Send. Say who can send or why no device can be marked,
+  // without asking the person to mark this phone.
   const who = card.canAnswer?.[0];
-  const whose = card.you?.answer === false && who && !who.you ? card : {};
-  const words = mailWords(shown, mail, bot.name, false, machine, whose);
+  const whose = noDeviceMark || (card.you?.answer === false && who && !who.you) ? card : {};
+  const words = mailWords(shown, mail, bot.name, false, machine, whose, noDeviceMark);
   const decline = async () => {
     const state = client.store.get();
     if (!enabled || pending.current || !state.connection.canApprove) return;

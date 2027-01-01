@@ -639,6 +639,7 @@ function rowsOf(
   botId: string,
   machine: string | undefined,
   mac: string | undefined,
+  noDeviceMark: boolean | undefined,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
@@ -656,7 +657,7 @@ function rowsOf(
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
-    const words = shownEngineLine(line, botName, machine);
+    const words = shownEngineLine(line, botName, machine, noDeviceMark);
     if (words)
       rows.push({ kind: "engine-line", id: item.id, ...(words.branch && { botId }), ...words });
     return rows;
@@ -787,6 +788,7 @@ export type Ends = {
   bots?: readonly Pick<Bot, "id" | "name">[];
   /** On the engine, its machine's name: its failed turn's card follows the engine's rule. */
   on?: string | undefined;
+  noDeviceMark?: true | undefined;
   /** On the engine, the machines bots work on: a card of a run on one names it (`endingRows`). */
   machines?: readonly WorkMachine[] | undefined;
   /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
@@ -1019,6 +1021,7 @@ export function chatRows(
       task.botId,
       ends.on,
       ends.mac,
+      ends.noDeviceMark,
       ...steps,
     ];
     rows.push(
@@ -1037,6 +1040,7 @@ export function chatRows(
           task.botId,
           ends.on,
           ends.mac,
+          ends.noDeviceMark,
         ),
       ),
     );

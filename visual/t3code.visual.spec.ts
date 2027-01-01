@@ -154,6 +154,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page.getByTestId("settings"), `t3-code-row-elsewhere-dark-${size.name}.png`);
     });
 
+    test("#9081: T3 Code says when no device can be marked on the computer", async ({ page }) => {
+      await connections(page, "elsewhere");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => ({
+          ...state,
+          connection: { ...state.connection, computer: "Studio", noDeviceMark: true },
+        }));
+      });
+      await expect(page.getByTestId("t3-code")).toContainText(
+        `${OWNER_ONLY} No device can be marked as yours on Studio yet.`,
+      );
+      await picture(page.getByTestId("settings"), `t3-code-row-unavailable-dark-${size.name}.png`);
+    });
+
     test("#4146: a device that can be marked as the owner's has the way there, and back, by the keyboard", async ({
       page,
     }) => {
