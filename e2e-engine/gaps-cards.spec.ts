@@ -840,7 +840,8 @@ test("#8638: a reply with no tool call opens the bot's main chat without sending
 test("#9108: a bot asked for a new bot in another of its tasks makes it there, with its line and Undo", async ({
   page,
 }) => {
-  await seedBot(own.url, "Chiffchaff");
+  // One that asks before changes puts its card up first, in any chat.
+  await seedBot(own.url, "Chiffchaff", "full");
   await openMain(page, "Chiffchaff");
   await page.getByRole("button", { name: "New task with Chiffchaff", exact: true }).click();
   const current = page

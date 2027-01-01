@@ -160,7 +160,7 @@ async function turnIs(page: Page, held: TaskRecord) {
   );
 }
 
-const REFUSED = "Otto makes new bots only from its main chat.";
+const REFUSED = "You have already made a bot in this turn; one turn makes at most one.";
 
 /** A command Otto asks to run, exactly as it would run it. */
 const EXACT = {
