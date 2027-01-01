@@ -59,7 +59,8 @@ test("#9152: asked for a deleted bot, any bot puts it back at once with no card,
 
     await open("Kit");
     await ask(["put_back_bot", { bot: "moss" }]);
-    await expect(status("Kit put Moss back.")).toBeVisible();
+    const line = page.getByTestId("engine-line").filter({ hasText: "Kit put Moss back." });
+    await expect(line).toBeVisible();
     await expect(row("Moss")).toHaveCount(1);
     await expect(card).toHaveCount(0);
     await expect(said("Moss is back, with its chats, memory and files.")).toBeVisible();
