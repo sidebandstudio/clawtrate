@@ -609,6 +609,22 @@ describe("the engine's process, from the main process", () => {
     expect(pending()).toEqual([]);
   });
 
+  it("#9301: says in the app's log why the engine couldn't start, then with which exit code it stopped", async () => {
+    const said = consoleLines();
+    const { engine, children, channels, pending } = supervised();
+    channels[0]!.port2.postMessage({ type: "failed", code: "ERROR", message: "no room at 7f3a" });
+    await settle();
+    expect(said).toEqual(["error: [engine] no room at 7f3a"]);
+    // The engine's process waits for this to end.
+    expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+    children[0]!.emit("exit", 3221225477);
+    await expect(engine.ready).rejects.toThrow(
+      "The engine stopped before it listened. Its exit code was 3221225477.",
+    );
+    expect(children).toHaveLength(1);
+    expect(pending()).toEqual([]);
+  });
+
   it("fails its start with the port when the engine says its port is taken, and stops its process", async () => {
     const { engine, children, channels } = supervised();
     channels[0]!.port2.postMessage({ type: "failed", code: "PORT_TAKEN", port: 4100 });

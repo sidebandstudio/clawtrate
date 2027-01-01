@@ -453,7 +453,7 @@ If the app loses the directory watch, it ends the session. An open app watches a
 
 ### In the desktop app
 
-The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows.
+The desktop app runs its engine in an Electron utility process of its own, so an agent's work never stalls its windows. When it can't start, it sends the app the reason over their private port, and the app writes that and the process's exit code to its log. On Windows the process has no standard error of the app's to write to.
 
 On macOS the packaged desktop app starts the computer driver and talks to it over a private socket. The app’s engine reaches the driver through its existing connection to the app. A Mac engine without a host reports that computer use is unavailable.
 

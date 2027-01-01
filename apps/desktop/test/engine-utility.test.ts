@@ -39,6 +39,7 @@ import { connect } from "../../../packages/engine/test/socket.ts";
 import {
   correct,
   fileNotRemovedTo,
+  SentError,
   serveEngine,
   type EngineFileNotRemoved,
   type EnginePortTaken,
@@ -267,6 +268,24 @@ describe("the engine's process", () => {
       await expect(closed).rejects.toMatchObject({ code: "PORT_TAKEN", port });
       expect(main.sent).toHaveLength(1);
     }
+  });
+
+  it("#9301: sends why it couldn't start for any other reason, and ends on the main process's stop", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    const { main, closed } = serve({ home: where, secret: secret() });
+    const message = `Another engine is running in ${where}.`;
+    // An end with nothing sent fails here at once.
+    expect(await Promise.race([main.answer(), closed])).toEqual({
+      type: "failed",
+      code: "ERROR",
+      message,
+    });
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toThrow(SentError);
+    first.main.emit("close");
+    await first.closed;
   });
 
   it("gives the engine the tunnel starter it is given", async () => {
