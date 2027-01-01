@@ -2196,13 +2196,16 @@ describe("a bot's profile on the engine", () => {
 describe("a job saved as its page closes", () => {
   const field = (view: ReactTestRenderer, id: string) =>
     view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const open = async (view: ReactTestRenderer, words: string) => {
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    await pressButton(view, "bot-job-change");
+    await act(async () => field(view, "bot-job-field").props.onChangeText(words));
+  };
   /** The profile closed right after Save of `mine`, and opened again once the job is `saved`. */
   const reopened = async (mine: string, saved: string) => {
     const chosen = await pip();
     const first = await profile(chosen);
-    await waitFor(() => ids(first).includes("bot-job-change"));
-    await pressButton(first, "bot-job-change");
-    await act(async () => field(first, "bot-job-field").props.onChangeText(mine));
+    await open(first, mine);
     const save = field(first, "bot-job-save");
     const { botId, session, stamp } = chosen;
     if (mine !== saved) {
@@ -2229,6 +2232,29 @@ describe("a job saved as its page closes", () => {
     const { view } = await reopened("Tends the orchard.", "Tends the orchard.");
     await waitFor(() => ids(view).includes("bot-job-change"));
     expect(ids(view)).not.toContain("bot-job-field");
+    expect(tree(view)).not.toContain("The saved job changed.");
+  });
+
+  it("#9453: opened again before its Save lands, it closes as saved once that does", async () => {
+    const chosen = await pip();
+    const { botId, session, stamp } = chosen;
+    const first = await profile(chosen);
+    await open(first, "Tends the orchard.");
+    await act(async () => first.unmount());
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-job-field"));
+    await waitFor(() => !field(view, "bot-job-save").props.disabled);
+    const { job } = await session.apply({ type: "readBotJob", botId });
+    await act(() =>
+      session.apply({
+        ...{ type: "setBotJob", botId, job: "Tends the orchard.", stamp },
+        expected: jobDigest(job),
+      } as BridgeCommand & { type: "setBotJob" }),
+    );
+    await pressButton(view, "bot-job-save");
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    expect(ids(view)).not.toContain("bot-job-field");
+    expect(tree(view)).toContain("Tends the orchard.");
     expect(tree(view)).not.toContain("The saved job changed.");
   });
 

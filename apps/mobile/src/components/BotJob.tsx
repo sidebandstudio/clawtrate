@@ -108,10 +108,12 @@ export function BotJob({
     setDraft(null);
     setProblem(JOB_CHANGED);
     if (draft.text.trim() && jobDigest(draft.text) !== draft.original) setKept(draft.text);
+  } else if (draft && loaded && draft.original !== expected && cleanJob(draft.text) === job) {
+    // Its Save landed after the page closed or the connection went: the job is the draft.
+    setDraft(null);
+    setProblem(null);
   } else if (draft && loaded && scope && draft.at !== connection.connectedAt) {
-    // Its Save may have landed after the page closed or the connection went: the job is the draft.
-    const landed = draft.original !== expected && cleanJob(draft.text) === job;
-    setDraft(landed ? null : { ...draft, at: connection.connectedAt, scope });
+    setDraft({ ...draft, at: connection.connectedAt, scope });
   }
 
   // An event from a field that closed, or a late reply to its Save, belongs to that field.
