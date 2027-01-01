@@ -14,6 +14,7 @@ import {
   type Bot,
   type BridgeCommand,
   gatewayStamp,
+  jobDigest,
   type MemoryEntry,
   type MemoryItems,
   type Task,
@@ -2189,5 +2190,51 @@ describe("a bot's profile on the engine", () => {
     expect(chosen.client.state.bots.some((bot) => bot.id === chosen.botId)).toBe(false);
     expect(ids(view)).not.toContain("profile-delete");
     expect(tree(view)).toContain("didn't confirm the delete: The connection dropped.");
+  });
+});
+
+describe("a job saved as its page closes", () => {
+  const field = (view: ReactTestRenderer, id: string) =>
+    view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  /** The profile closed right after Save of `mine`, and opened again once the job is `saved`. */
+  const reopened = async (mine: string, saved: string) => {
+    const chosen = await pip();
+    const first = await profile(chosen);
+    await waitFor(() => ids(first).includes("bot-job-change"));
+    await pressButton(first, "bot-job-change");
+    await act(async () => field(first, "bot-job-field").props.onChangeText(mine));
+    const save = field(first, "bot-job-save");
+    const { botId, session, stamp } = chosen;
+    if (mine !== saved) {
+      await act(async () => first.unmount());
+      const { job } = await session.apply({ type: "readBotJob", botId });
+      await session.apply({
+        ...{ type: "setBotJob", botId, job: saved, stamp, expected: jobDigest(job) },
+      } as BridgeCommand & { type: "setBotJob" });
+    } else {
+      await act(async () => {
+        save.props.onPress({ nativeEvent: {} });
+        first.unmount();
+      });
+      await vi.waitFor(async () =>
+        expect((await session.apply({ type: "readBotJob", botId })).job).toBe(saved),
+      );
+    }
+    const view = await profile(chosen);
+    await waitFor(() => tree(view).includes(saved));
+    return { view, chosen };
+  };
+
+  it("#9453: it shows as saved when the profile opens again, and isn't called changed", async () => {
+    const { view } = await reopened("Tends the orchard.", "Tends the orchard.");
+    await waitFor(() => ids(view).includes("bot-job-change"));
+    expect(ids(view)).not.toContain("bot-job-field");
+    expect(tree(view)).not.toContain("The saved job changed.");
+  });
+
+  it("#9453: a draft another device's job differs from stays, and says so", async () => {
+    const { view } = await reopened("Tends the orchard.", "Mows the lawn.");
+    await waitFor(() => tree(view).includes("The saved job changed."));
+    expect(field(view, "bot-job-field").props.value).toBe("Tends the orchard.");
   });
 });
