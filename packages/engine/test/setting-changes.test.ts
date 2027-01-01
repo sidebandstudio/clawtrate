@@ -2294,6 +2294,14 @@ describe("#9109: a model for one chat", () => {
     expect(s.record.view((state) => state.bot("ada"))!.effort).toBeNull();
     expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
     expect(effort()).toBe("low");
+    // A model that has no levels any more has no highest one either.
+    s.write(
+      `UPDATE subscription_state SET models_json = replace(models_json, '"low","medium"', '')`,
+    );
+    expect(await s.call(setEffort, { effort: "higher" })).toMatchObject({
+      refused: "This chat's model doesn't offer a choice of effort. Nothing was changed.",
+    });
+    expect(effort()).toBe("low");
   });
 
   it("#9109: where replies can be billed by use, another model for the chat asks on a card that says so first", async () => {

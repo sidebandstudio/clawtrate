@@ -60,13 +60,13 @@ function chatEffort(asked: string, context: ToolContext) {
     modelOf(state, { ...bot, model: task.model ?? bot.model }),
   );
   const offered = model?.efforts ?? [];
+  if (offered.length === 0)
+    return refuse("This chat's model doesn't offer a choice of effort. Nothing was changed.");
   const found = levelFrom(asked, offered, effortOn(model, task.effort));
   if (found.level === undefined) return { unchanged: found.unchanged };
   if (!offered.includes(found.level))
     return refuse(
-      offered.length === 0
-        ? "This chat's model doesn't offer a choice of effort. Nothing was changed."
-        : `This chat's model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.`,
+      `This chat's model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.`,
     );
   return { to: { model: task.model, effort: found.level } };
 }
