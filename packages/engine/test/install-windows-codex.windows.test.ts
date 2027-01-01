@@ -204,7 +204,8 @@ async function install(script: string, options: Options = {}) {
   const kind = "$(if ($own.GetValueNames() -contains 'Path') {$own.GetValueKind('Path')})";
   const other =
     "$(if ($own.GetValue('CLAWTRATE_PATH_CHANGED') -ne 'keep') {'another setting gone, '})";
-  const says = `[IO.File]::WriteAllText(${ps(path)},[string]${other}+${kind}+'|'+${STORED})`;
+  // It begins with a text: PowerShell makes `[string]` of nothing null, and null and a kind no text.
+  const says = `[IO.File]::WriteAllText(${ps(path)},''+${other}+${kind}+'|'+${STORED})`;
   swap(/\n\} catch \{(?=if \(\$clawtrate\.Done\))/u, `\n${says}\n} catch {${says}; `);
   await enters();
   const child = setUpStarter()({
@@ -219,14 +220,19 @@ async function install(script: string, options: Options = {}) {
   });
   children.push(child);
   void child.exited.then(leaves);
+  let ended: number | null = null;
   return {
     end: () => child.end(),
     /** How it ended: `ran`, or the reason, and whether the PATH was left. */
-    result: child.exited.then((end) =>
-      end.started ? (ready.failed(end) ?? "ran") + left : "no start",
-    ),
+    result: child.exited.then((end) => {
+      ended = end.code;
+      return end.started ? (ready.failed(end) ?? "ran") + left : "no start";
+    }),
     /** The PATH's kind and text, once it has ended but for a script that ended the process. */
-    path: () => readFileSync(path, "utf8"),
+    path: () =>
+      existsSync(path)
+        ? readFileSync(path, "utf8")
+        : `no word of the PATH: PowerShell ended with ${ended} before it was noted`,
   };
 }
 
