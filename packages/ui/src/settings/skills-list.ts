@@ -2,6 +2,7 @@
 // own, in order, and what each row says. Nothing here guesses: what the engine doesn't know isn't
 // said.
 import {
+  fold,
   isSkillName,
   type Bot,
   type OwnSkill,
@@ -11,7 +12,6 @@ import {
 } from "@clawtrate/core";
 import { SKILLS_WORDS as W } from "./skills-words.ts";
 import { joinNames } from "../format.ts";
-import { folded } from "../menu-rows.ts";
 
 export type SkillRow =
   | { key: string; kind: "shared"; skill: SharedSkill }
@@ -146,7 +146,7 @@ export function foundBy(row: SkillRow, bots: readonly Bot[], query: string): boo
   const { skill } = row;
   const ids = row.kind === "shared" ? onIds(row.skill) : [row.skill.botId];
   const names = bots.filter((bot) => ids.includes(bot.id)).map((bot) => bot.name);
-  return folded([skill.name, skill.description ?? "", ...names].join("\n")).includes(
-    folded(query.trim()),
+  return fold([skill.name, skill.description ?? "", ...names].join("\n")).includes(
+    fold(query.trim()),
   );
 }

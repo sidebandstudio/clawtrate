@@ -330,7 +330,7 @@ describe("the rail's structure", () => {
     storage.clear();
     const { address } = await engine([]);
     const me = await peer(address);
-    const names = ["Ada", "Bram", "Cleo", "Dov’s helper"];
+    const names = ["Ada", "Bram", "Cléo", "Dov’s helper"];
     const ids: string[] = [];
     for (const name of names) ids.push(await bot(me, name));
     await until(me.client, (state) => state.bots.length === names.length);
@@ -364,6 +364,10 @@ describe("the rail's structure", () => {
       (filter.props.onChange as (event: unknown) => void)({ currentTarget: { value: "dov's" } });
     });
     expect(shown()).toEqual([ids[3]]);
+    await act(async () => {
+      (filter.props.onChange as (event: unknown) => void)({ currentTarget: { value: "cleo" } });
+    });
+    expect(shown()).toEqual([ids[2]]);
     await act(async () => {
       (filter.props.onChange as (event: unknown) => void)({ currentTarget: { value: "ev" } });
     });

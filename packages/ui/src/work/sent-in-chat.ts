@@ -6,12 +6,12 @@
 // what the conversation doesn't hold yet, older than all of it, with no time.
 
 import {
+  fold,
   MAX_HANDED_FILES,
   type ChatFile,
   type HandedFileList,
   type Transcript,
 } from "@clawtrate/core";
-import { folded } from "../menu-rows.ts";
 import { isKind, type LibraryFilter } from "./library.ts";
 import { isDocument, sentEntries, type SentDocumentOf } from "./sent-documents.ts";
 import { opens, pictureFile, placeIn, type Handed } from "./reader-steps.ts";
@@ -124,8 +124,8 @@ export const entryName = (entry: SentEntry) => (isDocument(entry) ? entry.name :
  * the document's, with only those formats shown.
  */
 export function shownSent(entries: readonly SentEntry[], filter: LibraryFilter): SentEntry[] {
-  const query = folded(filter.query.trim());
-  const holds = (text: string) => !query || folded(text).includes(query);
+  const query = fold(filter.query.trim());
+  const holds = (text: string) => !query || fold(text).includes(query);
   const kept = entries.flatMap((entry): SentEntry[] => {
     if (!isDocument(entry))
       return holds(entry.file.name) && isKind(entry.file.name, filter.kind) ? [entry] : [];

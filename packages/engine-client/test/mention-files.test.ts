@@ -110,6 +110,13 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     expect(await atMenu(me, key, "mom's")).toEqual([file("reports/Mom’s list.md")]);
   });
 
+  it("#9465: finds a file without the accents in its name", async () => {
+    const { me, folder, key } = await rosemary();
+    writeFileSync(join(folder, "Zürich résumé.md"), "");
+    expect(await atMenu(me, key, "zurich")).toEqual([file("Zürich résumé.md")]);
+    expect(await atMenu(me, key, "résumé")).toEqual([file("Zürich résumé.md")]);
+  });
+
   it("#8857: counts no file in a hidden folder, so 100 of them leave the one that is offered", async () => {
     const { me, folder, key } = await rosemary();
     mkdirSync(join(folder, ".cache"));

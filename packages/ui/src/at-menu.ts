@@ -4,8 +4,13 @@
 // taken for "no tasks". Typed, the rows that match go exact first, then those that start with what
 // was typed, then the rest, before the menu is cut to the rows it shows; within each, and for a
 // bare "@", the order is as the menu put them (`atMenuRows`).
-import { MAX_SHOWN, type ClawtrateBridge, type LinkedThread, type MenuRow } from "@clawtrate/core";
-import { folded } from "./menu-rows.ts";
+import {
+  fold,
+  MAX_SHOWN,
+  type ClawtrateBridge,
+  type LinkedThread,
+  type MenuRow,
+} from "@clawtrate/core";
 
 /** The most keys one `linkTasks` takes (the bridge's own bound). */
 export const LINK_BATCH = 200;
@@ -84,7 +89,7 @@ function closeness(row: MenuRow, typed: string): number {
   // The same words `matches` reads: a thread and a file by their name, anything else by its
   // insert too.
   const words = [row.name, ...(row.kind === "thread" || row.kind === "file" ? [] : [row.insert])];
-  const lower = words.map(folded);
+  const lower = words.map(fold);
   if (lower.includes(typed)) return 0;
   if (lower.some((word) => word.startsWith(typed))) return 1;
   return 2;
@@ -95,7 +100,7 @@ function closeness(row: MenuRow, typed: string): number {
  * across bots, routines, files and tasks, each in the order given. Nothing typed: as given.
  */
 export function closestFirst(rows: readonly MenuRow[], query: string): MenuRow[] {
-  const typed = folded(query);
+  const typed = fold(query);
   if (!typed) return [...rows];
   return rows
     .map((row, at) => ({ row, at, rank: closeness(row, typed) }))
