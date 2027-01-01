@@ -624,6 +624,8 @@ export interface EngineClient extends HostClient {
    */
   offers(value: unknown): value is BotAgent;
   widgetVersion(): { startedAt: number; revision: number } | undefined;
+  /** Ask for a fresh shell and wait for it, even when the list hasn't changed. */
+  refreshShell(signal: AbortSignal): Promise<void>;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -2898,6 +2900,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
     widgetVersion: () => widgetVersion,
+    async refreshShell(signal) {
+      if (signal.aborted || !client.sendsNow()) throw new OutcomeUnknownError();
+      const answer = Promise.withResolvers<void>();
+      const stop = client.onShell(() => answer.resolve());
+      const dropped = () => answer.reject(new OutcomeUnknownError());
+      signal.addEventListener("abort", dropped);
+      try {
+        send(shellFollow);
+        await answer.promise;
+      } finally {
+        signal.removeEventListener("abort", dropped);
+        stop();
+      }
+    },
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

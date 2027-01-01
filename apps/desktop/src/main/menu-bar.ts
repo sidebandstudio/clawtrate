@@ -9,6 +9,7 @@ import {
   noticeName,
   RECORDING_DRAFT,
   openServiceWaits,
+  serviceWaitId,
   waitsForPerson,
   type ClawtrateState,
   type NoticeTarget,
@@ -502,6 +503,9 @@ export function menuBarOf(
   const lines: MenuBarLine[] = [];
   if (first?.gatewayId && first.task.sessionId) {
     const { bot, task, gatewayId } = first;
+    // A reply to Slack or Discord can wait alongside a question. Name the card this row opens.
+    const reply = task.waitingFor ? undefined : openServiceWaits(task)[0];
+    const requestId = reply ? serviceWaitId(reply.seq) : task.asking?.requestId;
     lines.push({
       kind: "action",
       label:
@@ -513,8 +517,8 @@ export function menuBarOf(
         botId: bot.id,
         taskKey: task.key,
         sessionId: first.task.sessionId,
-        // What waits from Slack or Discord is a yes or a no too (#4187).
-        card: task.waitingFor ?? (openServiceWaits(task).length > 0 ? "approval" : null),
+        card: reply ? "approval" : (task.waitingFor ?? null),
+        ...(requestId !== undefined && { requestId }),
       },
     });
   }

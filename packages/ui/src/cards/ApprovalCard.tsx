@@ -5,6 +5,7 @@
 
 import {
   allowedActionOf,
+  CLOCK_HOURS,
   decisionRefusal,
   type AllowedAction,
   type ApprovalCard as Approval,
@@ -612,7 +613,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           </span>
           <time className="request-when">
             {when
-              ? new Date(when).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+              ? new Date(when).toLocaleTimeString("en-US", {
+                  hour: "numeric",
+                  minute: "2-digit",
+                  ...CLOCK_HOURS,
+                })
               : ""}
           </time>
           <ChevronIcon className="chevron" />

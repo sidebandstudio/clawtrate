@@ -59,6 +59,7 @@ function ended(answer: Answer): UpdateResult {
   if (!isWhole(answer) || answer.code === 255) return { state: "no-answer" };
   const said = lastJsonObject(answer.stdout);
   const { updated, from, to, current, refused, missing } = said ?? {};
+  const { needed, free } = (said?.room ?? {}) as { needed?: unknown; free?: unknown };
   if (answer.code === 0) {
     if (updated === true && isVersionText(from) && isVersionText(to))
       return { state: "updated", from, to };
@@ -68,9 +69,13 @@ function ended(answer: Answer): UpdateResult {
       state: "refused",
       reason: refused,
       ...(typeof missing === "number" && missing > 0 && { missing }),
+      ...(isBytes(needed) && isBytes(free) && free < needed && { room: { needed, free } }),
     };
   return { state: "cut-off" };
 }
+
+const isBytes = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0;
 
 const isVersionText = (value: unknown): value is string =>
   typeof value === "string" && isVersion(value);

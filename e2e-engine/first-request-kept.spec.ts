@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { BridgeServerMessage } from "../packages/core/src/index.ts";
 import { REPLY, startAccountsEngine } from "./accounts-engine.ts";
+import { choiceFromPicture } from "../packages/core/src/avatar.ts";
 import { command } from "./seed.ts";
 
 const ASKED = "Count the seed trays by the north window.";
@@ -15,7 +16,14 @@ type Held = "list" | "request" | "answer" | "create" | "made" | null;
 
 /** The page's line to its host, holding one thing back once Create and ask was pressed. */
 async function line(page: Page, holds: Held) {
-  const at = { asks: 0, made: false, pressed: false, list: () => {}, chat: () => {} };
+  const at = {
+    pictures: [] as (string | null)[],
+    asks: 0,
+    made: false,
+    pressed: false,
+    list: () => {},
+    chat: () => {},
+  };
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     const [creates, asks] = [new Set<string>(), new Set<string>()];
@@ -42,6 +50,7 @@ async function line(page: Page, holds: Held) {
       const { id, command: sent } = JSON.parse(String(message));
       if (sent?.type === "createBot") {
         creates.add(id);
+        at.pictures.push(sent.avatar);
         at.pressed = true;
         if (holds === "create") return;
       }
@@ -265,6 +274,64 @@ async function filledBeside(page: Page, url: string) {
   await dialog.getByRole("textbox", { name: "First request" }).fill(ASKED);
   return dialog;
 }
+
+for (const fails of [false, true])
+  test(`#7992: first setup creates a saved bot with ${fails ? "the default picture after drawing fails" : "its chosen picture"} and sends its request once`, async ({
+    page,
+  }) => {
+    const engine = await startAccountsEngine({ claude: true, codex: true });
+    try {
+      const at = await line(page, null);
+      const url = await engine.openAsOwner(page);
+      const dialog = await filledBeside(page, url);
+      await dialog.getByRole("button", { name: "Back to the picture" }).click();
+      await dialog.getByRole("radio", { name: "Lanterns" }).click();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      const botId = engine.owner.state.bots[0]!.id;
+      const reviewed = await command<{ confirm: { text: string } }>(url, () => ({
+        type: "readBotDelete",
+        botId,
+      }));
+      await command(url, ({ connection }) => ({
+        type: "deleteBot",
+        botId,
+        deleteFiles: false,
+        reviewed,
+        typed: reviewed.confirm.text,
+        stamp: { gatewayId: connection.gatewayId, target: connection.target },
+      }));
+      await page.goto(url);
+      await page
+        .getByTestId("first-run")
+        .getByRole("button", { name: "Set up your first bot" })
+        .click();
+      const preview = dialog.getByRole("img", { name: "Wrenna's picture" });
+      await expect(preview.locator("svg")).toHaveAttribute("data-family", "lantern");
+      if (fails) {
+        await page.evaluate(() => {
+          HTMLImageElement.prototype.decode = () => Promise.reject(new Error("Cannot draw"));
+        });
+        await dialog.getByTestId("create").click();
+        const fallback = dialog.getByRole("button", { name: "Use the default picture" });
+        await expect(fallback).toBeFocused();
+        await fallback.click();
+        await expect(preview).toHaveCount(0);
+        expect(engine.owner.state.bots).toHaveLength(0);
+      }
+      await expect(dialog.getByRole("textbox", { name: "First request" })).toHaveValue(ASKED);
+      await dialog.getByTestId("create").click();
+      await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
+      await expect(own(page)).toHaveText([ASKED]);
+      const [made] = engine.owner.state.bots;
+      expect(made?.name).toBe("Wrenna");
+      expect(at.pictures).toHaveLength(1);
+      if (fails) expect(at.pictures[0]).toBeNull();
+      else expect(choiceFromPicture(at.pictures[0]!)).toMatchObject({ family: "lantern" });
+    } finally {
+      await engine.remove();
+    }
+  });
 
 for (const first of [true, false])
   test(`#6639: from Create and ask ${first ? "in first setup" : "beside another bot"} to the answer every frame shows the new bot's chat with the request in it once`, async ({

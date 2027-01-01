@@ -809,14 +809,20 @@ export type PhoneCodeResult =
 
 /**
  * `update`, as the engine's own `update --json` answered: `updated`; `current`, nothing newer is out;
- * or `refused`, for one of its words, `missing` how many bytes more have to be free. `cut-off`: it
- * ended before it answered. `no-answer`: it began, and the connection ended first, so it may go on
- * there. `not-reached`: `ssh` never got in, and nothing was started.
+ * or `refused`, for one of its words, `missing` how many bytes more have to be free, and `room` how
+ * many have to be and are. `cut-off`: it ended before it answered. `no-answer`: it began, and the
+ * connection ended first, so it may go on there. `not-reached`: `ssh` never got in, and nothing was
+ * started.
  */
 export type UpdateResult =
   | { readonly state: "updated"; readonly from: string; readonly to: string }
   | { readonly state: "current"; readonly version: string }
-  | { readonly state: "refused"; readonly reason: string; readonly missing?: number }
+  | {
+      readonly state: "refused";
+      readonly reason: string;
+      readonly missing?: number;
+      readonly room?: { readonly needed: number; readonly free: number };
+    }
   | { readonly state: "cut-off" | "no-answer" | "not-reached" | "not-installed" | "bad-name" };
 
 /** Where a removal stopped: at `reach`, `ssh` never got in, and nothing was removed. */

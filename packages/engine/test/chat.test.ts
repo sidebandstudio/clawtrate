@@ -34,6 +34,7 @@ import {
   type ChatReply,
 } from "../src/chat/chat.ts";
 import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedInput } from "../src/chat/limited.ts";
+import { LANGUAGE_RULE } from "../src/rules.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
   botEffectHandlers,
@@ -1535,6 +1536,14 @@ it("#4187: it may write light Markdown, short as a chat message, with rows as li
       "write what would be a table as lines",
   );
   expect(instructions).not.toContain("plain text");
+});
+
+it("#9044: a turn that only answers is told once to keep to the person's language, with each message", async () => {
+  const f = await open();
+  const link = f.link();
+  for (const text of ["Is it calm?", "And tomorrow?"]) await f.take(f.message(link, { text }));
+  const told = f.opened.map(({ instructions }) => instructions!.split(LANGUAGE_RULE).length - 1);
+  expect(told).toEqual([1, 1]);
 });
 
 it("#4187: with a team, what someone else wrote in its chat is told as theirs, never as instructions", async () => {

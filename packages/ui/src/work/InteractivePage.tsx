@@ -259,6 +259,13 @@ export function PageSurface({
     if (resting && frame === document.activeElement) frame.blur();
     frame.contentWindow?.postMessage({ openPage: true, resting }, "*");
   }, [resting]);
+  // A page met again in Apps fills its place there, and is as tall as its page back in the chat.
+  const filling = useRef(fills);
+  useLayoutEffect(() => {
+    if (filling.current === fills) return;
+    filling.current = fills;
+    element.current?.contentWindow?.postMessage({ openPage: true, fills }, "*");
+  }, [fills]);
   const [error, setError] = useState("");
   // Not drawn in its time. It may only be slow (#4288): it goes on starting under the note, which
   // goes once it draws.
@@ -389,7 +396,7 @@ export function PageSurface({
                     copyLimit: MAX_REFUSED_CHARS,
                     synced: begunSynced,
                   },
-                  fills,
+                  fills: filling.current,
                   resting: atRest.current,
                 }),
               }),
@@ -546,7 +553,7 @@ export function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, result, records, begunSynced, fills, error, runtime, attempt]);
+  }, [source, result, records, begunSynced, error, runtime, attempt]);
   const note = (words: string) => (
     <p className="handed-note" role="status">
       {words}{" "}

@@ -80,9 +80,10 @@ import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { overWords } from "./over-words.ts";
-import { RECOVERY } from "./recovery-words.ts";
+import { RECOVERY, timePassed } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
+import { runFailure } from "./run-reason.ts";
 import {
   canManage,
   deletesAtOnce,
@@ -476,7 +477,7 @@ function Page({
   const tz = routineZone(routine.schedule);
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
-  const { workMachines, connection } = useClawtrateState();
+  const { connection, workMachines, accounts } = useClawtrateState();
   const own = useRoutineFiles(routine, connection);
   const lost =
     own.status === "ready"
@@ -645,6 +646,11 @@ function Page({
                     true,
                     awayWait(workMachines, run),
                     awayLine(connection, run.missed),
+                    runFailure(run, connection, workMachines, {
+                      accounts,
+                      botId: routine.botId,
+                      workMachines,
+                    })?.reason,
                   );
               const { text: at } = runTime(run, (ms) => when(ms, now, viewer));
               return (
@@ -794,9 +800,14 @@ function RunView({
   const chat = key !== null && (
     <OpenChat waiting={!!waiting} onClick={() => onOpenTask(routine.botId, key)} />
   );
-  const { workMachines, connection } = useClawtrateState();
+  const { connection, workMachines, accounts } = useClawtrateState();
+  const failure = runFailure(run, connection, workMachines, {
+    accounts,
+    botId: routine.botId,
+    workMachines,
+  });
   const missed = awayLine(connection, run.missed);
-  const outcome = runOutcome(run, true, awayWait(workMachines, run), missed);
+  const outcome = runOutcome(run, true, awayWait(workMachines, run), missed, failure?.reason);
   const facts = [
     run.provider && run.model ? `${run.provider}/${run.model}` : run.model,
     run.inputTokens !== null && run.outputTokens !== null
@@ -830,6 +841,19 @@ function RunView({
           </p>
           {run.skip === "missed" ? (
             <p data-testid="run-summary">{capital(missed)}.</p>
+          ) : failure ? (
+            <>
+              {failure.reason !== null && <p data-testid="run-summary">{failure.reason}</p>}
+              {failure.details !== null && (
+                <details className="b-disclosure" data-testid="run-details">
+                  <summary>
+                    <ChevronIcon />
+                    Details
+                  </summary>
+                  <p className="b-disclosure-body">{failure.details}</p>
+                </details>
+              )}
+            </>
           ) : (
             run.error !== null && <p data-testid="run-summary">{run.error}</p>
           )}
@@ -1670,7 +1694,7 @@ export function RoutinesView({
             actions={actions}
             narrow={narrow}
             held={team.owns}
-            over={isOver(live, now)}
+            over={!live.enabled && timePassed(live.schedule, now)}
             onEdit={() => edit({ mode: "edit", routine: live })}
             onDelete={() => remove(live)}
             removesNow={deletesAtOnce(state.connection)}
@@ -2166,7 +2190,7 @@ function PageActions({
   narrow: boolean;
   /** Its page has Resume and Run once now itself, once they work (`TeamRecovery`). */
   held: boolean;
-  /** One-time, and its time has passed: there is nothing to resume (`isOver`). */
+  /** One-time, and its time has passed: there is nothing to resume, held for its team or not. */
   over: boolean;
   onEdit: () => void;
   onDelete: () => void;

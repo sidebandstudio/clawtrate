@@ -3,7 +3,7 @@
 // deleted with its folder, which goes for good (the web host's engine has no Trash), and one deleted
 // while its task is running, whose turn is stopped first. Each is read back from the engine's bots root, and from a fresh page.
 
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { botsRoot, keptBot, removedFolders } from "./bot-folder.ts";
@@ -103,6 +103,38 @@ test("F-050 F-276: deleting with the folder kept takes the bot off the engine an
   expect(existsSync(join(botsRoot(), botId))).toBe(false);
   expect(removedFolders(botId)).toHaveLength(1);
   await goneFromRail(page, "Fig");
+});
+
+test("#8068: when Undo cannot bring a deleted bot back, its unsent words go too", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Bayberry");
+  await openBot(page, "Bayberry");
+  const words = "Check the watering schedule";
+  await page.getByTestId("composer-input").fill(words);
+  const kept = () =>
+    page.evaluate(
+      (words) =>
+        Object.keys(localStorage).some(
+          (key) =>
+            key.startsWith("clawtrate.draft-entry.") && localStorage.getItem(key)?.endsWith(words),
+        ),
+      words,
+    );
+  await expect.poll(kept).toBe(true);
+  const dialog = await openDelete(page, "Bayberry");
+  await dialog.getByTestId("delete-type").fill("Bayberry");
+  await dialog.getByRole("button", { name: "Delete Bayberry" }).click();
+  const notice = page.getByTestId("rail-notice");
+  await expect(notice).toContainText("Bayberry was deleted");
+  await notice.hover();
+  expect(await kept()).toBe(true);
+  const folders = removedFolders(botId);
+  expect(folders).toHaveLength(1);
+  rmSync(join(botsRoot(), ".removed", folders[0]!), { recursive: true });
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(notice).toContainText("Its folder is gone.");
+  await expect.poll(kept).toBe(false);
 });
 
 test("#4726: Undo brings a deleted bot back with its folder, open again, and it answers a message", async ({
