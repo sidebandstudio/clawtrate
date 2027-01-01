@@ -6,7 +6,9 @@ import {
   type ClawtrateState,
   type DesktopUpdateSnapshot,
   type DesktopUpdateState,
+  type EngineUpdateState,
   type ThisMacUpdate,
+  type UpdateComputer,
 } from "@clawtrate/core";
 import { afterEach, expect, it, vi } from "vitest";
 import type { RestartAnswer, RestartQuestion } from "../../src/main/update/service.ts";
@@ -58,6 +60,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
   };
   let busy = false;
   let quits = false;
+  let separate: { row: UpdateComputer; state: ClawtrateState } | null = null;
   const seen: ThisMacUpdate[] = [];
   const set = (state: DesktopUpdateState, more: Partial<DesktopUpdateSnapshot> = {}) => {
     snapshot = {
@@ -90,6 +93,11 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     set({ kind: "handed-to-system", version: "0.2.258", offerId: "a" });
     return taken();
   });
+  // As the engine client does, it says at once that it began.
+  const engineUpdate = {
+    update: vi.fn((_now: boolean) => engineAt({ phase: "updating" })),
+    dismiss: vi.fn(),
+  };
   const notes = thisMacNotes(dir.path);
   const mac = thisMacUpdate({
     updates: {
@@ -101,6 +109,8 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
         return quits;
       },
     },
+    rows: () => (separate ? [separate.row] : []),
+    clients: () => new Map(separate ? [["home", { state: separate.state, engineUpdate }]] : []),
     own: () => own,
     busy: () => busy,
     question: () => (asking) => {
@@ -113,8 +123,57 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     changed: (now) => seen.push(now),
     answerMs: 30,
   });
+  const engineAt = (phase: EngineUpdateState | undefined, running = "0.2.256") => {
+    const { engineUpdate: _, ...rest } = separate!.state;
+    separate = {
+      row: {
+        ...separate!.row,
+        running,
+        engineVersion: running,
+        ...(running !== "0.2.256" && { offered: null, reason: "current" as const }),
+      },
+      state: {
+        ...rest,
+        connection: { ...rest.connection, serverVersion: running },
+        ...(phase && { engineUpdate: phase }),
+      },
+    };
+    mac.changed();
+  };
   return {
-    ...{ mac, dir, notes, seen, set, download, check, askRestart, answers, shown },
+    ...{
+      mac,
+      dir,
+      notes,
+      seen,
+      set,
+      download,
+      check,
+      askRestart,
+      answers,
+      shown,
+      engineUpdate,
+    },
+    engineAt,
+    addEngine(offered = "0.2.258") {
+      separate = {
+        row: {
+          ...{ kind: "engine", thisMac: true, name: "This Mac", homeId: "home", engineId: "e" },
+          ...{ engineStartId: "s", running: "0.2.256", engineVersion: "0.2.256", lastSeen: null },
+          ...{ offered, checkedAt: 1, work: [], reason: null },
+        },
+        state: {
+          ...initialState,
+          connection: {
+            ...initialState.connection,
+            status: "connected",
+            gatewayId: "e",
+            serverVersion: "0.2.256",
+          },
+        },
+      };
+      mac.changed();
+    },
     bot(status: "running" | "idle") {
       own = {
         ...own,
@@ -132,14 +191,14 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     at: (kind: string) => vi.waitFor(() => expect(mac.get().step.kind).toBe(kind)),
   };
 }
-const id = "0.2.258";
+const id = "0.2.258|";
 
 it("#9097: looking starts nothing, and two presses download and restart once", async () => {
   const s = stand();
   await s.mac.open();
   expect(s.mac.get()).toMatchObject({
-    running: { app: "0.2.257" },
-    ready: { id, version: "0.2.258", downloaded: false },
+    running: { app: "0.2.257", engine: null },
+    ready: { id, version: "0.2.258", app: "0.2.258", engine: null, downloaded: false },
     step: { kind: "idle" },
     last: null,
   });
@@ -158,7 +217,7 @@ it("#9097: looking starts nothing, and two presses download and restart once", a
 it("#9097: a press on a version that is no longer the one ready starts nothing", async () => {
   const s = stand();
   await s.mac.open();
-  expect(s.mac.update("0.2.250").outcome).toBe("changed");
+  expect(s.mac.update("0.2.250|").outcome).toBe("changed");
   expect(s.mac.update(undefined).outcome).toBe("refused");
   expect(s.mac.get().step.kind).toBe("idle");
   expect(s.download).not.toHaveBeenCalled();
@@ -202,6 +261,73 @@ it("#9097: Update now asks about the bot, and Cancel goes back to waiting for it
   s.mac.update(id);
   await s.at("restarting");
   expect(s.download).toHaveBeenCalledOnce();
+});
+
+it("#9097: a separate engine goes first, and its failure leaves the app as it is", async () => {
+  const s = stand();
+  s.addEngine();
+  await s.mac.open();
+  const both = "0.2.258|0.2.258";
+  expect(s.mac.get()).toMatchObject({
+    running: { app: "0.2.257", engine: "0.2.256" },
+    ready: { id: both, engine: "0.2.258" },
+  });
+  s.mac.update(both);
+  await vi.waitFor(() => expect(s.engineUpdate.update).toHaveBeenCalledWith(false));
+  s.engineAt({ phase: "waiting" });
+  expect(s.mac.get().step).toEqual({ kind: "waiting", for: "engine-bots" });
+  s.engineAt({ phase: "restarting", long: true });
+  expect(s.mac.get().step).toMatchObject({ kind: "engine", restarting: true, long: true });
+  expect(s.download).not.toHaveBeenCalled();
+  s.engineAt({ phase: "rolled-back", version: "0.2.256" });
+  await s.at("idle");
+  expect(s.mac.get()).toMatchObject({
+    ready: { id: both },
+    last: { kind: "failed", at: "engine", reason: "rolled-back", again: true },
+  });
+  expect(s.download).not.toHaveBeenCalled();
+
+  // It can't keep the app on its old version: refused again, the app goes on without it.
+  s.engineUpdate.update.mockImplementation(() => s.engineAt({ phase: "failed", reason: "busy" }));
+  s.mac.update(both);
+  await s.at("restarting");
+  expect(s.engineUpdate.update).toHaveBeenCalledTimes(2);
+  const note = await s.notes.read();
+  expect(note === null || note.engineLeft).toBeTruthy();
+});
+
+it("#9097: a separate engine without room for its update says how much it needs", async () => {
+  const s = stand();
+  s.addEngine();
+  await s.mac.open();
+  const room = { needed: 9, free: 4 };
+  s.engineUpdate.update.mockImplementation(() =>
+    s.engineAt({ phase: "failed", reason: "failed", detail: "no-room", missing: 5, room }),
+  );
+  s.mac.update("0.2.258|0.2.258");
+  await vi.waitFor(() =>
+    expect(s.mac.get().last).toMatchObject({ at: "engine", reason: "no-room", missing: 5, room }),
+  );
+  expect(s.download).not.toHaveBeenCalled();
+});
+
+it("#9097: a separate engine that is on its new version lets the app follow", async () => {
+  const s = stand();
+  s.addEngine();
+  await s.mac.open();
+  s.mac.update("0.2.258|0.2.258");
+  await vi.waitFor(() => expect(s.engineUpdate.update).toHaveBeenCalled());
+  s.engineAt({ phase: "updated", from: "0.2.256", to: "0.2.258" }, "0.2.258");
+  await s.at("restarting");
+  expect(s.engineUpdate.update).toHaveBeenCalledOnce();
+  expect(s.download).toHaveBeenCalledOnce();
+});
+
+it("#9097: a separate engine whose update is later than the app's doesn't come along", async () => {
+  const s = stand();
+  s.addEngine("0.2.260");
+  await s.mac.open();
+  expect(s.mac.get().ready).toMatchObject({ id, engine: null });
 });
 
 it("#9097: a failed download says why and keeps the offer, and the next press looks again", async () => {
@@ -267,7 +393,7 @@ it("#9097: the new version counts as done only once its engine has answered", as
   s.connected(true);
   expect(s.mac.get()).toMatchObject({
     step: { kind: "idle" },
-    last: { kind: "done", from: "0.2.257", version: "0.2.258" },
+    last: { kind: "done", from: "0.2.257", version: "0.2.258", engineLeft: false },
   });
   s.mac.seen();
   expect(s.mac.get().last).toBeNull();
@@ -320,6 +446,23 @@ it("#9097: the app killed halfway says so at its next start, and a person's own 
   expect(quiet.mac.get()).toMatchObject({ step: { kind: "idle" }, last: null });
 });
 
+it("#9097: an update of the engine alone ends with the version that engine says", async () => {
+  const s = stand();
+  s.set({ kind: "nothing-newer" });
+  s.addEngine("0.2.257");
+  await s.mac.open();
+  expect(s.mac.get().ready).toMatchObject({ id: "|0.2.257", app: null, engine: "0.2.257" });
+  s.mac.update("|0.2.257");
+  await vi.waitFor(() => expect(s.engineUpdate.update).toHaveBeenCalled());
+  s.engineAt({ phase: "updated", from: "0.2.256", to: "0.2.257" }, "0.2.257");
+  await s.at("idle");
+  expect(s.mac.get()).toMatchObject({
+    ready: null,
+    last: { kind: "done", from: "0.2.256", version: "0.2.257" },
+  });
+  expect(s.askRestart).not.toHaveBeenCalled();
+});
+
 it("#9097: a note that is broken or from elsewhere says nothing", async () => {
   for (const text of ["", "{", '{"from":"x"}', JSON.stringify({ from: "0.2.1", app: null })]) {
     const s = stand();
@@ -328,7 +471,7 @@ it("#9097: a note that is broken or from elsewhere says nothing", async () => {
     expect(s.mac.get()).toMatchObject({ step: { kind: "idle" }, last: null });
   }
   const s = stand();
-  const note: ThisMacNote = { from: "0.2.257", app: "0.2.258", at: "restart" };
+  const note: ThisMacNote = { from: "0.2.257", app: "0.2.258", engine: null, at: "restart" };
   await s.notes.write(note);
   expect(await s.notes.read()).toEqual(note);
 });

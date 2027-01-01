@@ -1328,7 +1328,7 @@ test.describe("saved work across an update's restart", () => {
   });
 });
 
-// The host's side of one press for this Mac's app, through the same bridge its panel uses.
+// The host's side of one press for this Mac's app and engine, through the same bridge its panel uses.
 const thisMac = (page: Page) =>
   page.evaluate(
     () => (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac?.get() ?? null,
@@ -1355,7 +1355,7 @@ const thisMacFlow = () => {
     await expect
       .poll(() => thisMac(page))
       .toMatchObject({
-        running: { app: "0.1.0" },
+        running: { app: "0.1.0", engine: null },
         ready: { version: "1.1.0", downloaded: false, blocked: null },
         step: { kind: "idle" },
         last: null,

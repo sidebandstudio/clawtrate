@@ -1,10 +1,15 @@
 import type { UpdateInstallRefusal, UpdateRoom } from "./desktop-updates.ts";
 
-/** What one press on this Mac brings: the app with the engine inside it. */
+/** What one press on this Mac brings: the app with the engine inside it, and a separate engine. */
 export interface ThisMacReady {
   /** The same for the same versions, also after a try that failed. */
   id: string;
+  /** For a headline: the app's, or the separate engine's where only that has one. */
   version: string;
+  /** Null when only the separate engine has an update. The app then stays open. */
+  app: string | null;
+  /** The separate engine's new version. Null: there is none, or it doesn't come along. */
+  engine: string | null;
   /** The app's file is here and checked. */
   downloaded: boolean;
   /** Why this copy can't install it. */
@@ -18,9 +23,10 @@ export type ThisMacStep =
   | { kind: "downloading"; version: string; received: number; expected: number }
   /**
    * It goes on by itself. `other`: a message on its way, a call, a sign-in, an import or a computer
-   * being added.
+   * being added. `engine-bots`: the separate engine waits for its own bots.
    */
-  | { kind: "waiting"; for: "bots" | "other" }
+  | { kind: "waiting"; for: "bots" | "other" | "engine-bots" }
+  | { kind: "engine"; version: string; restarting: boolean; long: boolean }
   /** The restart's question is open in front of the window. */
   | { kind: "asking" }
   | { kind: "restarting"; version: string }
@@ -34,18 +40,23 @@ export type ThisMacLast =
       kind: "done";
       from: string;
       version: string;
+      /** The separate engine refused twice and still has its old version. */
+      engineLeft: boolean;
     }
   | {
       kind: "failed";
-      at: "check" | "download" | "restart" | "after-restart";
+      at: "check" | "download" | "engine" | "restart" | "after-restart";
       version: string;
       /**
-       * The updater's own code, or `interrupted`, `old-version`, `no-answer`, `no-room` or
-       * `unconfirmed`.
+       * The updater's or the engine's own code or detail, or `interrupted`, `old-version`,
+       * `no-answer`, `rolled-back` or `unconfirmed`.
        */
       reason: string;
-      /** With `no-room`: what has to be free and what is. */
+      /** With `no-room`: what has to be free and what is, or how many bytes more, as far as known. */
       room?: UpdateRoom;
+      missing?: number;
+      /** The separate engine's new version, where it has it though the app didn't get there. */
+      engineUpdated: string | null;
       /** Whether another press can help. */
       again: boolean;
     };
@@ -53,7 +64,8 @@ export type ThisMacLast =
 /** This Mac's update as the host recorded it. The page adds nothing to it. */
 export interface ThisMacUpdate {
   revision: number;
-  running: { app: string | null };
+  /** `engine`: a separate one on this Mac, null where the app's own is the only one. */
+  running: { app: string | null; engine: string | null };
   ready: ThisMacReady | null;
   /** The bots a restart would stop now. `asks`: it waits for the person. */
   working: { bot: string; title: string; asks: boolean }[];
@@ -67,7 +79,7 @@ export interface ThisMacUpdateReply {
   now: ThisMacUpdate;
 }
 
-/** The app of this Mac, updated with one press. */
+/** The app and the engine of this Mac, updated with one press. */
 export interface ThisMacUpdates {
   /** Null while the host has nothing to say. */
   get(): Promise<ThisMacUpdate | null>;

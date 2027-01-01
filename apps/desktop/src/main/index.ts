@@ -1930,6 +1930,8 @@ async function startInterface(): Promise<void> {
       (pageHere()?.lost ?? []).filter((key) => key.startsWith(RECORDING_DRAFT));
     const mac = thisMacUpdate({
       updates,
+      rows: list.read,
+      clients: engine!.homeClients,
       own: () => thisMac?.state ?? null,
       busy: () =>
         (thisMac !== null && engineBusy(thisMac.state)) ||
@@ -1976,6 +1978,7 @@ async function startInterface(): Promise<void> {
         mac.changed();
       });
     };
+    client.store.subscribe(look);
     thisMac?.store.subscribe(look);
     await mac.open();
     thisMacUpdates = mac;
