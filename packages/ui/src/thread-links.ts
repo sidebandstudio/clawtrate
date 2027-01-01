@@ -59,8 +59,8 @@ export function toldApart(
   const own = same.filter((each) => each.botId === task.botId);
   const bot = own.length < same.length;
   if (!own.length) return { bot, detail: null };
-  const minute = fullDate(task.updatedAt);
-  const close = own.filter((each) => fullDate(each.updatedAt) === minute);
+  const minute = fullDate(task.updatedAt, now);
+  const close = own.filter((each) => fullDate(each.updatedAt, now) === minute);
   if (close.length) {
     const at = exactDate(task.updatedAt);
     if (close.every((each) => exactDate(each.updatedAt) !== at))
