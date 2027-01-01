@@ -440,6 +440,9 @@ export const keptDraft = (key: string): string => keptEntry(key).words;
 /** Whether the browser keeps anything of the draft of `key`: words, or a chip, a chat or a file. */
 export const holdsKept = (key: string): boolean =>
   PARTS.some((part) => storage().getItem(partAt(part, key)) !== null);
+/** The same of what it holds besides words. */
+export const holdsBeside = (key: string): boolean =>
+  PARTS.slice(2).some((part) => storage().getItem(partAt(part, key)) !== null);
 /** Whether the words at `key` are for this page alone (`secret`). */
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** Whether this window wrote the words of `key` or only drew them from storage. */
@@ -520,6 +523,76 @@ export function moveKept(
   }
   finishMove(from, to);
   return true;
+}
+
+/** All a chat's box holds, in the order an older build has to find it. */
+const WHOLE = new Set([...COPY_ORDER, "-quotes"] as const);
+const wholeAt = (part: "-quotes" | (typeof MOVED)[number], key: string) =>
+  `clawtrate.draft${part}.${key}`;
+/** What this window holds of a draft besides its words, told that it goes with them. */
+const carriers = new Set<(from: string, to: string) => void>();
+export function onCarried(listener: (from: string, to: string) => void): void {
+  carriers.add(listener);
+}
+/** What `held` has for `from` is for `to` from now on, in place of what was there. */
+export function carry<T>(held: Map<string, T>, from: string, to: string): void {
+  const value = held.get(from);
+  held.delete(from);
+  if (value === undefined) held.delete(to);
+  else held.set(to, value);
+}
+/** What this window alone holds of the draft `from` is that of `to`. */
+export function carried(from: string, to: string): void {
+  for (const held of [drafts, ours, mine, choices]) carry<unknown>(held, from, to);
+  const counts = unkept.has(from) || unkept.has(to);
+  carry(unkept, from, to);
+  for (const tell of carriers) tell(from, to);
+  if (counts) for (const tell of unkeptReaders) tell();
+}
+/**
+ * The whole draft of `from` goes to `to`, a secret answer in this window alone. One part after the
+ * other, so wherever the app ends, the two hold all of it between them, and a full storage needs no
+ * room for it twice. False where the storage refuses: all of it is at `from` still.
+ */
+export function moveDraft(from: string, to: string): boolean {
+  const moved: Parameters<typeof wholeAt>[0][] = [];
+  const move = (part: Parameters<typeof wholeAt>[0], here: string, there: string) => {
+    const [was, now] = [wholeAt(part, here), wholeAt(part, there)];
+    const value = storage().getItem(was);
+    if (value === null) return;
+    try {
+      storage().setItem(now, value);
+    } catch {
+      storage().removeItem(was);
+      try {
+        storage().setItem(now, value);
+      } catch (error) {
+        storage().setItem(was, value);
+        throw error;
+      }
+    }
+    storage().removeItem(was);
+  };
+  try {
+    beforeWrite?.(from);
+    for (const part of WHOLE) {
+      move(part, from, to);
+      moved.push(part);
+    }
+  } catch {
+    for (const part of moved) move(part, to, from);
+    return false;
+  }
+  carried(from, to);
+  return true;
+}
+/** Removes what the browser keeps of the draft of `key`. */
+export function clearKept(key: string): void {
+  try {
+    for (const part of WHOLE) storage().removeItem(wholeAt(part, key));
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+  }
 }
 
 /** Told which drafts were dropped, and what the browser kept of them, by its name there. */

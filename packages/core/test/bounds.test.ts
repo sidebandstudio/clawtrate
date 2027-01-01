@@ -410,6 +410,22 @@ it("#2990: the line of a bot that moved here keeps the name of the agent that de
   expect(kept.items[0]?.engineLine).toEqual(engineLine);
 });
 
+it("#9035: what a bot changed of itself keeps the run it did that in, and that it set the bot up", () => {
+  const change = { botId: "ada", changeId: "change", undone: false, turnId: "turn-1", setup: true };
+  const lines = [
+    { kind: "bot-setting-changed", setting: "instructions", ...change },
+    { kind: "run-setting-changed", setting: "fast", ...change },
+    { kind: "mac-view-only", ...change },
+    { kind: "skill-learned", name: "water", change: "made", ...change },
+  ];
+  const kept = enforce(TRANSCRIPT, { items: lines.map((engineLine) => ({ engineLine })) });
+  expect(kept.items.map((item) => item.engineLine)).toEqual(lines);
+  const limitLowered = { kind: "run-limit-lowered", to: 5, ...change };
+  expect(enforce(TRANSCRIPT, { items: [{ limitLowered }] }).items[0]?.limitLowered).toEqual(
+    limitLowered,
+  );
+});
+
 it("#4657: a bot's level on its Mac, and its line, card and request that name it, are kept", () => {
   const engineLine = { kind: "mac-view-only", botId: "ada", changeId: "change", undone: false };
   expect(enforce(TRANSCRIPT, { items: [{ engineLine }] }).items[0]?.engineLine).toEqual(engineLine);

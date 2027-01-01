@@ -2,6 +2,7 @@ import {
   emptyActivity,
   initialState,
   LIVE_UPDATES_NOT_STARTED,
+  type BotHome,
   type ClawtrateState,
   type ConnectionStatus,
   type Transcript,
@@ -20,6 +21,7 @@ import {
   stripFor,
   taskInSync,
 } from "../src/StatusStrip.tsx";
+import { waitStage } from "../src/OtherComputer.tsx";
 
 function state(
   status: ConnectionStatus,
@@ -136,6 +138,44 @@ describe("the status strip (visual-language.md, section 11)", () => {
         action: "restart",
         countdown: false,
       });
+    });
+
+    it("#8836: a full disk is said at once, with what helps and Try again, and names this computer only beside others", () => {
+      const here = state("reconnecting");
+      const home = (name: string, current: boolean): BotHome => ({
+        ...{ id: name, name, kind: "here", current, connected: false },
+        ...{ gatewayId: name, bots: [], tasksByBot: {} },
+      });
+      const said = (botHomes?: BotHome[], status = here.connection.status) => {
+        const connection = {
+          ...{ ...here.connection, status, engine: true as const },
+          ...{ computer: "this Mac", diskFull: true as const },
+        };
+        return stripFor(
+          { ...here, ...(botHomes && { botHomes }), connection },
+          ...(["dropped", null, waitStage(connection, 0)] as const),
+        );
+      };
+      const strip = {
+        tone: "danger",
+        text: "The disk is full",
+        more: "Make some room and your bots come back by themselves.",
+        action: "tryAgain",
+        countdown: false,
+        whole: true,
+      };
+      expect(said()).toEqual(strip);
+      expect(said([home("This Mac", true)])).toEqual(strip);
+      const studio: BotHome = { ...home("Studio", false), kind: "code" };
+      expect(said([home("This Mac", true), studio])).toEqual({
+        ...strip,
+        text: "The disk is full on this Mac",
+      });
+      // A name the person gave this one.
+      const called = { ...home("This Old Mac", true), called: "This Old Mac" };
+      expect(said([called, studio])?.text).toBe("The disk is full on This Old Mac");
+      // Back: nothing of it stays.
+      expect(said([home("This Mac", true), studio], "connected")?.text).toBe("Connected");
     });
 
     it("says it can't reach the machine only once the host gave up, with what to check and Try again", () => {

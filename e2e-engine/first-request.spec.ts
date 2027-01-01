@@ -27,7 +27,6 @@ import { join } from "node:path";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { AgentModel } from "../packages/agents/src/index.ts";
 import {
-  setupMessage,
   type BridgeClientMessage,
   type BridgeCommand,
   type BridgeServerMessage,
@@ -47,6 +46,7 @@ import {
   requestLine,
   unconfirmedWords,
 } from "../packages/ui/src/bots/first-request.ts";
+import { QUIET_SETUP_ASK } from "../packages/ui/src/bots/setup-ask.ts";
 import { REPLY, startAccountsEngine } from "./accounts-engine.ts";
 import { command } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
@@ -1632,7 +1632,7 @@ test("#3933: a refused first request stays offered to its bot after another bot 
       .getByRole("button", { name: "Ask Bramwick to set up" })
       .click();
     await expect.poll(() => engine.turns.map((each) => each.agent)).toEqual(["codex"]);
-    expect(attempts.map((each) => each.text)).toEqual([ASKED, setupMessage(JOB)]);
+    expect(attempts.map((each) => each.text)).toEqual([ASKED, QUIET_SETUP_ASK]);
 
     // Pellucid still offers its request, and it goes once, to it.
     await listed(page, "Pellucid").click();
@@ -1694,7 +1694,7 @@ for (const refused of [false, true])
     try {
       const attempts = await refuseFirstSetup(page, refused ? 2 : 1);
       await askedToSetUpAfterRefusal(page, engine);
-      const setUp = setupMessage(NEW_JOB);
+      const setUp = QUIET_SETUP_ASK;
       await expect.poll(() => attempts.map((each) => each.text)).toEqual([ASKED, setUp]);
       const transcript = page.getByTestId("transcript");
       const line = page.getByTestId("request-line");
@@ -1741,7 +1741,7 @@ test("#4436: a first request kept after its bot is asked to set up goes for good
     await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toHaveCount(1);
     await expect(line).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Ask Pellucid", exact: true })).toHaveCount(0);
-    expect(attempts.map((each) => each.text)).toEqual([ASKED, setupMessage(NEW_JOB)]);
+    expect(attempts.map((each) => each.text)).toEqual([ASKED, QUIET_SETUP_ASK]);
   } finally {
     await engine.remove();
   }

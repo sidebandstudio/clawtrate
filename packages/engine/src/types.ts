@@ -93,6 +93,8 @@ export interface Command {
   payload: Payload;
   /** The last sequence its app had as the person pressed, on a press sent again (`changed-since.ts`). */
   since?: number;
+  /** The turn whose tool call made it, supplied by the engine (`bots/own-changes.ts`). */
+  turnId?: string;
   /** Milliseconds since the epoch. */
   at: number;
 }
@@ -452,6 +454,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** Whether the message asked the bot to set itself up, as the app that sent it said. */
+  asksSetup(messageId: string): boolean;
   /** The message a command that names none sends again, by its own id (`turns/again-kept.ts`). */
   againById(taskId: string, commandId: string): string | undefined;
   /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
@@ -929,7 +933,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string; oldest?: string };
+) => { value: unknown } | { refused: string; oldest?: string; through?: number };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

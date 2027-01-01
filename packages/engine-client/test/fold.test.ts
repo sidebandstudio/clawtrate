@@ -1716,6 +1716,13 @@ describe("the shell and the connection", () => {
   });
   const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
 
+  it("#8669: the original owner's app knows when the engine gains or loses a team even with People hidden", () => {
+    const alone = foldShell(initialState, shell("Garden"), read);
+    const shared = foldShell(alone, { ...shell("Garden"), you: { owner: true, you: true } }, read);
+    expect(shared.hasTeam).toBe(true);
+    expect(foldShell(shared, shell("Garden"), read).hasTeam).toBe(false);
+  });
+
   it("#4315: carries when each action was allowed beside the actions, and nothing from an engine that keeps no times", () => {
     const frame = shell("Garden");
     const allowed = [{ kind: "command" as const, command: "git status" }];

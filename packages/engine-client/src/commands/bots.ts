@@ -41,11 +41,9 @@ import {
   type SharedSkill,
   type DeletedSkill,
   MEMORY_FORMAT_UPDATE,
-  type MemoryEntry,
   type MemoryItems,
   type MemoryItemSource,
   type MemoryCut,
-  type MemoryUnread,
   type MemoryFile,
   type TurnContext,
 } from "@clawtrate/core";
@@ -611,11 +609,48 @@ export const BOT_COMMANDS = {
     return { files: memory, notesError: null, truncated: false };
   },
   async listMemoryItems(command, { client }) {
-    const { items, unread = [] } = (await client.read("bot.memory", { botId: command.botId })) as {
-      items: MemoryEntry[];
-      unread?: MemoryUnread[];
+    const {
+      items,
+      unread = [],
+      importNotes,
+      shareTeams,
+      missingShares,
+    } = (await client.read("bot.memory", {
+      botId: command.botId,
+      importNotes: true,
+    })) as MemoryItems;
+    return {
+      items,
+      unread,
+      ...(importNotes && { importNotes }),
+      ...(shareTeams && { shareTeams }),
+      ...(missingShares && { missingShares }),
     };
-    return { items, unread };
+  },
+  async importMemoryNotes({ botId, notes, stamp }, { client }) {
+    heldTo(client, stamp);
+    return (await client.call("bot.memory.import", { botId, notes })) as {
+      undo: string;
+      count: number;
+    };
+  },
+  async undoMemoryImport({ botId, undo, stamp }, { client }) {
+    heldTo(client, stamp);
+    return (await client.call("bot.memory.undo-import", { botId, undo })) as { removed: number };
+  },
+  async shareMemoryItem(command, { client }) {
+    heldTo(client, command.stamp);
+    await client
+      .call("bot.memory.share", {
+        botId: command.botId,
+        teamId: command.teamId,
+        ...listedAs(command),
+      })
+      .catch(asChanged);
+  },
+  async unshareMemoryItem({ teamId, entryId, stamp }, { client }) {
+    heldTo(client, stamp);
+    await client.call("bot.memory.unshare", { teamId, entryId });
   },
   async readTurnContext(command, { client }) {
     return (await client.read("task.context", { botId: command.botId })) as TurnContext;

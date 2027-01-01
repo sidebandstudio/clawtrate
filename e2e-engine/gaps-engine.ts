@@ -206,6 +206,8 @@ export function gapScript(text: string): ScriptStep[] {
       { type: "ask", id: "key", kind: "question", prompt: "What is the gate key?", secret: true },
       say("The gate is open."),
     ];
+  if (text.includes("new bot without a tool call"))
+    return [say("I can make a bot only in my main chat. [Open main chat](clawtrate-chat:main)")];
   // Asked outside the bot's main conversation, where the engine refuses it.
   if (/\bnew bot from this task\b/i.test(text))
     return [

@@ -32,7 +32,7 @@ export const JOIN_WORDS = {
     }),
   },
   /** Under each on the setup code's sheet: the code was given, so it is used up. */
-  codeUsed: "That code is used up. Make a new one on that computer.",
+  codeUsed: "That code is used up.",
 } as const;
 
 /** The words of the question on a connected device: whether to let a device in that waits there. */

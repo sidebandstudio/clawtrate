@@ -99,7 +99,7 @@ describe("#4854: a bot that asked two others, in the run the first answer starte
   });
 
   it("#4854: the line is back once the second fails, is stopped or ends with nothing said", () => {
-    for (const targetEnd of ["failed", "stopped"])
+    for (const targetEnd of ["failed", "stopped", "no-reply"])
       expect(
         both(
           [...round(), event("handoff.target", { taskId: "o1", targetState: "open", targetEnd })],

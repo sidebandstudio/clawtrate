@@ -102,6 +102,88 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page).toHaveScreenshot(`memory-items-${size.name}.png`);
     });
 
+    test("#8113: review groups notes by file, selects only new notes and keeps actions in reach", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate(() => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & {
+          invoke(command: { type: string }): Promise<unknown>;
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const reply = await invoke(command);
+          return command.type === "listMemoryItems"
+            ? { ...(reply as object), importNotes: true }
+            : reply;
+        };
+      });
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      const open = memory.getByRole("button", { name: "Add from files" });
+      await expect(open).toBeVisible();
+      const picker = page.waitForEvent("filechooser");
+      await open.click();
+      await (
+        await picker
+      ).setFiles([
+        {
+          name: "weekly.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(`- ${OLD_ITEM}\n- Keep Friday free.\n- Leave early.`),
+        },
+        {
+          name: "plans.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from(
+            "Leave early.\nMeet by the station.\nTake the morning train so there is enough time to walk from the station to the museum before lunch.",
+          ),
+        },
+      ]);
+      const friday = memory.getByRole("checkbox", { name: /Keep Friday free/ });
+      await expect(memory.getByRole("button", { name: "Save selected" })).toBeDisabled();
+      await expect(memory.getByRole("heading", { name: "weekly.md" })).toBeVisible();
+      await expect(memory.getByRole("heading", { name: "plans.txt" })).toBeVisible();
+      await memory.getByRole("button", { name: "Select all" }).press("Enter");
+      await expect(memory.getByRole("checkbox", { checked: true })).toHaveCount(4);
+      await expect(memory.getByText("4 selected")).toBeVisible();
+      await memory.getByRole("button", { name: "Clear selection" }).press("Enter");
+      await expect(memory.getByRole("checkbox", { checked: true })).toHaveCount(0);
+      const arrow = memory.getByRole("button", { name: /Show full note/ }).last();
+      await arrow.press("Enter");
+      await expect(memory.getByRole("button", { name: /Collapse note/ })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+      await memory.getByRole("button", { name: /Collapse note/ }).press("Enter");
+      await friday.press("Space");
+      await expect(friday).toBeChecked();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-import-${size.name}.png`);
+      await memory.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+      await expect(open).toBeFocused();
+
+      const again = page.waitForEvent("filechooser");
+      await open.click();
+      await (
+        await again
+      ).setFiles({
+        name: "long.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from(Array.from({ length: 40 }, (_, i) => "Stop " + (i + 1)).join("\n")),
+      });
+      const save = memory.getByRole("button", { name: "Save selected" });
+      await memory.getByRole("button", { name: "Select all" }).click();
+      await expect(memory.getByText("40 selected")).toBeInViewport();
+      await expect(save).toBeInViewport();
+      const top = await save.evaluate((el) => el.getBoundingClientRect().top);
+      await memory.getByRole("checkbox", { name: /^Stop 40\b/ }).focus();
+      await expect(memory.getByRole("checkbox", { name: /^Stop 1\b/ })).not.toBeInViewport();
+      await expect(memory.getByText("40 selected")).toBeInViewport();
+      expect(await save.evaluate((el) => el.getBoundingClientRect().top)).toBe(top);
+    });
+
     test("#5249: last are the notes the bot wrote for itself, newest first, and one opens to be read", async ({
       page,
     }) => {

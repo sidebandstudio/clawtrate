@@ -86,6 +86,8 @@ import { ENGINE_VERSION } from "./version.ts";
 import {
   cleanAsides,
   EXPIRED_LOOK_MS,
+  DISK_FULL_LINE,
+  endedByFullDisk,
   freeBytes,
   isFull,
   noSpaceOr,
@@ -1690,6 +1692,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // What is blocked is the record itself, so nothing holds it: said all the same.
     if (error instanceof HeldStart)
       throw new EngineHeldError(error.why, 0, error.message, undefined, false, error.record);
+    // Said the same way of a full disk (`record`: no update need be under way), at any start.
+    if (endedByFullDisk(error, folder))
+      throw new EngineHeldError("blocked", 0, DISK_FULL_LINE, undefined, false, true);
     throw error;
   }
 

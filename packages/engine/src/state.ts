@@ -56,9 +56,11 @@ import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
   againById,
+  asksSetup,
   forgetAgain,
   keepAgain,
   keepInstruction,
+  keepSetup,
   sentAgain,
 } from "./turns/again-kept.ts";
 import type { AwakeTime } from "./turns/awake.ts";
@@ -1071,6 +1073,7 @@ export function stateView(
       );
     },
     sentAgain: (messageId) => sentAgain(db, messageId),
+    asksSetup: (messageId) => asksSetup(db, messageId),
     againById: (taskId, commandId) => againById(db, taskId, commandId),
     repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
@@ -1404,6 +1407,7 @@ export const PROJECTORS: Record<string, Projector> = {
       keepAgain(db, text(event, "messageId"), event.payload.again);
     if (typeof event.payload.instruction === "boolean")
       keepInstruction(db, text(event, "messageId"), event.payload.instruction);
+    if (event.payload.setup === true) keepSetup(db, text(event, "messageId"));
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

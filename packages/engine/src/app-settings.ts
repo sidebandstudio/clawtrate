@@ -518,18 +518,17 @@ export const APP_SETTING_WORDS = {
   },
   /** Why an Undo is refused, said after "Undo didn't go through:". */
   noApp: (device: string | undefined) =>
-    `Open Clawtrate on ${device ?? "that device"} to change this back.`,
+    `Clawtrate needs to be open on ${device ?? "that device"} for Undo to work.`,
   olderApp: (device: string | undefined) =>
-    `Update Clawtrate on ${device ?? "that device"} to change this back.`,
-  notPaired: "That app isn't paired here any more. Change it in its own Settings.",
+    `This version of Clawtrate on ${device ?? "that device"} can't undo this change.`,
+  notPaired: "That app isn't paired here any more.",
   /** Said by itself (`undo-unknown`): the app may have put it back before it closed. */
   gone: (device: string | undefined) =>
-    `Clawtrate on ${device ?? "that device"} closed before it answered, so Undo may not have gone ` +
-    "through. Open it there, then try again.",
+    `Clawtrate on ${device ?? "that device"} didn't answer, so Undo may not have gone through.`,
   busy: (device: string | undefined) =>
     `A theme is being edited on ${device ?? "that device"}. Try again once that's done.`,
   notificationsOff: (device: string | undefined) =>
-    `Notifications are off on ${device ?? "that device"}. Turn them on there first.`,
+    `Notifications are off on ${device ?? "that device"}.`,
   passed: "That time has passed, so nothing was changed.",
   notSaved: (device: string | undefined) =>
     `Clawtrate on ${device ?? "that device"} couldn't save it. Try again.`,

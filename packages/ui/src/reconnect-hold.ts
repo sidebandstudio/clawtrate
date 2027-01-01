@@ -37,10 +37,11 @@ export function confirmedNow(
  * `restarting`: the engine is known to restart on its update (`engineRestart`).
  */
 export function awayReason(
-  connection: Pick<ConnectionState, "engine" | "status">,
+  connection: Pick<ConnectionState, "engine" | "status" | "diskFull">,
   restarting: boolean,
 ): string | null {
   if (connection.engine !== true || connection.status === "connected") return null;
+  if (connection.diskFull) return OTHER_WORDS.awayDiskFull;
   return restarting ? OTHER_WORDS.awayRestarting : OTHER_WORDS.away;
 }
 
@@ -57,7 +58,15 @@ export function awayReason(
 export function reconnectHold(at: {
   connection: Pick<
     ConnectionState,
-    "engine" | "status" | "gatewayId" | "saved" | "connectedAt" | "error" | "target" | "hello"
+    | "engine"
+    | "status"
+    | "gatewayId"
+    | "saved"
+    | "connectedAt"
+    | "error"
+    | "target"
+    | "hello"
+    | "diskFull"
   >;
   interactive: boolean;
   confirmed: Confirmed | null | undefined;

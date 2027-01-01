@@ -6,11 +6,13 @@
 // The answer to a question that asks for a secret isn't kept here but in `secret-draft.ts`.
 import { useCallback, useSyncExternalStore } from "react";
 import {
+  carry,
   drawnFor,
   drawnNoMore,
   drawnWith,
   keepAnswers,
   keptEntry,
+  onCarried,
   onDropped,
   typedHere,
 } from "./kept-drafts.ts";
@@ -35,6 +37,11 @@ const tell = () => {
 onDropped((which) => {
   for (const held of [here, empty])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
+});
+
+onCarried((from, to) => {
+  carry(here, from, to);
+  for (const key of [from, to]) empty.delete(key);
 });
 
 /** The question the draft of `key` answers, by id; null for a message. */

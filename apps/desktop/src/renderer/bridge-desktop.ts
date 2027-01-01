@@ -284,6 +284,10 @@ export async function createDesktopBridge(
     ...(api.joinWork && { joinWork: plainly(api.joinWork) }),
     chooseFolder: () => api.chooseFolder(),
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
+    onConnectDevice: (listener) =>
+      api.onConnectDevice((origin) => {
+        if (origin === originOf(state!)) listener();
+      }),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
     ...(api.openTailscaleApp && { openTailscaleApp: api.openTailscaleApp }),

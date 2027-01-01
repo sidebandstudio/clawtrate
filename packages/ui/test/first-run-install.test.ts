@@ -501,3 +501,52 @@ describe("#8989: Check again under a program that doesn't start", () => {
     }
   });
 });
+
+describe("Set up both on the first-run page", () => {
+  /** The page opened with a row for each of these, or its rows as the engine gives them next. */
+  const rows = (...agents: EngineAgent[]) =>
+    act(() =>
+      tree!.update(
+        createElement(FirstRun, {
+          key: "both",
+          agents,
+          accounts: [],
+          computer: "Fixture",
+          onClose: () => {},
+          onStart: () => {},
+        }),
+      ),
+    );
+
+  it("#7983: Set up both shows both downloads, then opens the remaining sign-in", async () => {
+    const claude = row({ agent: "claude" });
+    const page = await mount();
+    await rows(claude, row());
+    await page.press(W.setUpBoth);
+    expect(page.calls).toEqual(["installAgent", "installAgent"]);
+    expect(text(tree!.root)).toContain("Checking Codex…");
+    expect(page.offers(W.setUp)).toBe(false);
+    await rows(
+      { ...claude, installing: true },
+      row({ installStep: "download", installSize: "187 MB" }),
+    );
+    expect(text(tree!.root)).toContain("Installing Claude Code…");
+    expect(text(tree!.root)).toContain("Downloading Codex (187 MB)…");
+    expect(page.offers(W.setUp)).toBe(false);
+    await rows({ ...claude, state: "ready" }, row({ state: "not-signed-in" }));
+    expect(page.says()[0]).toBe(W.signIn);
+    expect(page.calls).toHaveLength(2);
+  });
+
+  it("#7983: reopening Welcome shows both running installers without offering Set up again", async () => {
+    const page = await mount();
+    await rows(
+      row({ agent: "claude", installStep: "fetch" }),
+      row({ installing: true, installStep: "download" }),
+    );
+    expect(text(tree!.root)).toContain("Downloading Codex…");
+    expect(page.offers(W.setUp)).toBe(false);
+    expect(page.offers(W.setUpBoth)).toBe(false);
+    expect(page.calls).toEqual([]);
+  });
+});

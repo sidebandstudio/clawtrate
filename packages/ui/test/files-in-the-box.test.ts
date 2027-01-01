@@ -194,6 +194,11 @@ async function box(
     tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!.props as unknown as {
       onKeyDown(event: unknown): void;
     };
+  const keyDown = (key: string) => {
+    const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
+    const at = { preventDefault: none, stopPropagation: none, currentTarget };
+    field().onKeyDown({ ...at, key, nativeEvent: {} });
+  };
   const chips = () =>
     tree.root.findAll(({ type, props }) => type === "li" && props.className === "chip").map(textOf);
   /** The buttons that offer to choose a file again, by what a screen reader calls them. */
@@ -247,9 +252,12 @@ async function box(
       await settled();
     },
     async press(key = "Enter") {
-      const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
-      const at = { preventDefault: none, stopPropagation: none, currentTarget };
-      await act(async () => field().onKeyDown({ ...at, key, nativeEvent: {} }));
+      await act(async () => keyDown(key));
+      await settled();
+    },
+    /** Enter as a browser takes it: the box is drawn anew before anything that waits goes on. */
+    async pressDrawn() {
+      await act(() => keyDown("Enter"));
       await settled();
     },
     async takeOff(name: string) {
@@ -260,6 +268,24 @@ async function box(
     close: () => act(() => tree.unmount()),
   };
 }
+
+it("#8099: sending words leaves the file another window added for the next message", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const key = `engine:${engine}|t1`;
+  writeDraft(key, "Send just these words.");
+  const at = await box(engine, host);
+  const list = `clawtrate.draft-engine-files.${key}`;
+  const file = { id: "elsewhere", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+  kept.set(list, JSON.stringify([file]));
+  await at.pressDrawn();
+  expect(host.messages()).toMatchObject([{ text: "Send just these words.", attachmentIds: [] }]);
+  expect(JSON.parse(kept.get(list) ?? "[]")).toMatchObject([{ id: file.id }]);
+  expect(at.chips()).toEqual([expect.stringContaining(file.fileName)]);
+  await at.close();
+  const back = await box(engine, host);
+  expect(back.chips()).toEqual([expect.stringContaining(file.fileName)]);
+  await back.close();
+});
 
 it.each([3, null])(
   "#8066: adding a missing PDF again keeps its page choice (%s) and sends no other open file",

@@ -15,6 +15,7 @@ import {
   type ClockStyle,
   type HandedFilesSaveResult,
   type HandedSaveResult,
+  offersDeviceCode,
   type HostInfo,
   MAX_HANDED_FILES,
   NOT_OPEN_IN_VIEW,
@@ -168,6 +169,7 @@ import {
   waitingUpdates,
   worksWithoutWindow,
 } from "./menu-bar.ts";
+import { deviceMenuRequest } from "./device-menu.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { followAsks } from "./computer-ask-notice.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -1359,6 +1361,7 @@ async function startOnEngine(): Promise<boolean> {
     },
     dialog,
     () => quitting,
+    () => app.relaunch(),
     (url) => shell.openExternal(url),
   );
   if (started === null) {
@@ -2717,20 +2720,42 @@ async function startInterface(): Promise<void> {
   }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac || backgroundEngine?.engine) {
+    const device = deviceMenuRequest(
+      () =>
+        !quitting &&
+        (process.platform === "darwin" || process.platform === "win32") &&
+        thisMac &&
+        thisMacPhone &&
+        devicesInUse()?.client === thisMac &&
+        offersDeviceCode(client.state)
+          ? originOf(client.state)
+          : null,
+      openWindow,
+      () => appWindow()?.webContents.send("clawtrate:device-menu"),
+    );
+    ipcMain.on("clawtrate:device-menu:take", (event) => {
+      if (!fromAppPage(event)) return;
+      const origin = device.take();
+      if (origin !== null) event.sender.send("clawtrate:device-menu:show", origin);
+    });
     const refresh = () =>
-      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground()), {
-        open: openWindow,
-        quit: () => app.quit(),
-        choose: notifications.choose,
-        // What the computer view's button sends. The menu then says what the engine answers.
-        control: (take) => {
-          const own = thisMac as (HostClient & Partial<Pick<EngineClient, "call">>) | null;
-          void own?.call?.("computer.control", { take }).catch(() => {});
+      menuItem.show(
+        menuBarOf(process.platform, thisMac?.state ?? null, inBackground()),
+        {
+          open: openWindow,
+          quit: () => app.quit(),
+          choose: notifications.choose,
+          // What the computer view's button sends. The menu then says what the engine answers.
+          control: (take) => {
+            const own = thisMac as (HostClient & Partial<Pick<EngineClient, "call">>) | null;
+            void own?.call?.("computer.control", { take }).catch(() => {});
+          },
         },
-      });
+        device.choice(),
+      );
     refreshMenuBar = refresh;
     if (thisMac) batchSnapshots(thisMac.store.subscribe, refresh);
-    if (backgroundEngine) batchSnapshots(client.store.subscribe, refresh);
+    batchSnapshots(client.store.subscribe, refresh);
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
@@ -2774,6 +2799,7 @@ function menuState(): ClawtrateState | null {
 }
 
 const menuItem = createMenuBarItem(
+  join(RESOURCES, "icon.png"),
   () => !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
   () => {
     if (!started || window || quitting || app.dock?.isVisible()) return;

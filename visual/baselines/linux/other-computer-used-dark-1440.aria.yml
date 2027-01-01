@@ -39,6 +39,6 @@
   - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
   - status
   - alert:
-    - paragraph: This code couldn't be used. It may have expired or been used already. Make a new one on that computer.
+    - paragraph: This code couldn't be used. It may have expired or been used already. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.
   - button "Where do I get one?"
   - button "Connect"

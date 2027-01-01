@@ -427,15 +427,31 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     const words = "Print the watering list before Friday.";
     expect(native.copied).toEqual([words, words]);
     // A selection that starts inside the link's words and goes on past it.
-    const text = `Print ${link} before Friday.`;
     await act(async () =>
       one(drawn, "select-text-field").props.onSelectionChange({
-        nativeEvent: { selection: { start: text.indexOf("list]"), end: text.length } },
+        nativeEvent: { selection: { start: words.indexOf("list"), end: words.length } },
       }),
     );
     await press(one(drawn, "select-copy"));
     await settle(() => native.copied.length === 3);
     expect(native.copied[2]).toBe("list before Friday.");
+  });
+
+  it("#9016: Select Text shows a linked file's words and not its address, and quotes what is selected there", async () => {
+    const link = "[the watering list](clawtrate://file/engine-1/task-1/file-1)";
+    const drawn = await drawEngine(await onEngine({ reply: `Print ${link} before Friday.` }));
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    const field = one(drawn, "select-text-field").props;
+    const words = "Print the watering list before Friday.";
+    expect(field.value).toBe(words);
+    await act(async () =>
+      field.onSelectionChange({
+        nativeEvent: { selection: { start: words.indexOf("list"), end: words.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    expect(one(drawn, "quote-excerpt").props.accessibilityLabel).toContain(": list before Friday.");
   });
 
   it("F-243: a deleted message can't be copied from an open menu", async () => {

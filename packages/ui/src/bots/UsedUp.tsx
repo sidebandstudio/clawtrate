@@ -129,7 +129,7 @@ export function SendsAll({
   /** What the button says. */
   press?: string;
 }) {
-  if (count === undefined) return null;
+  if (!count) return null;
   return (
     <p className={className} data-testid="sends-all">
       {press} sends {count === 2 ? "both" : `all ${count}`} messages from this run.

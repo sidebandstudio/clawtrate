@@ -574,10 +574,12 @@ export function BotProfile({
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
   // The bot's own effort, null for none: read again when it changes, here or on another device, so
-  // the menu shows it and a choice is held to it (#1707).
+  // the menu shows it and a choice is held to it (#1707). On another plan the same choice, such as
+  // the agent's own, is another model.
   const own = state.accounts.bindings.find((each) => each.botId === bot.id);
   const ownEffort = own?.effort ?? null;
-  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model, ownEffort]);
+  const settingsKey =
+    scope === null ? null : JSON.stringify([scope, bot.model, own?.account, ownEffort]);
   const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
     ask(
       "settings",

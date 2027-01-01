@@ -10,7 +10,14 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { skillLineWords } from "../engine-lines.ts";
 import { canChangeBots, skillLineShows, UNDO, UNDO_REFUSED, type LineUndo } from "./line-words.ts";
 
-export function SkillLine({ line }: { line: Extract<EngineLine, { kind: "skill-learned" }> }) {
+export function SkillLine({
+  line,
+  row = false,
+}: {
+  line: Extract<EngineLine, { kind: "skill-learned" }>;
+  /** One of the rows a run's changes open to (`OwnChanges`): no mark, and the same Undo as theirs. */
+  row?: boolean;
+}) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
@@ -42,13 +49,18 @@ export function SkillLine({ line }: { line: Extract<EngineLine, { kind: "skill-l
   const words = skillLineWords(line, shows.undoing);
   return (
     <div className="event-line tool-fold skill-line" data-single="" data-testid="engine-line">
-      <ClawtrateMark hidden />
+      {!row && <ClawtrateMark hidden />}
       <span className="run-single" role="status">
         {words}
         {shows.refused !== null && ` · ${UNDO_REFUSED} ${shows.refused}`}
       </span>
       {shows.undo && (
-        <button type="button" className="tool-pill" aria-label={`${UNDO}: ${words}`} onClick={undo}>
+        <button
+          type="button"
+          {...(row ? { className: "button", "data-size": "sm" } : { className: "tool-pill" })}
+          aria-label={`${UNDO}: ${words}`}
+          onClick={undo}
+        >
           {UNDO}
         </button>
       )}

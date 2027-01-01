@@ -1188,6 +1188,12 @@ export function BotTeamSheet({
   );
   const members = picked.flatMap((botId) => offered.find((each) => each.id === botId) ?? []);
   const mayLead = members.filter((each) => each.bot !== null);
+  const addingBots = kept && mayLead.some((bot) => !kept.members.some((m) => m.botId === bot.id));
+  const sharedNotes = addingBots && (
+    <p className="b-hint" role="status">
+      Bots you add get any notes shared with this team.
+    </p>
+  );
   // Who led and was removed is asked for again, and so is a suggested lead the person took out; else
   // a lead left out of the team gives way to its first.
   const [leadId, setLeadId] = useState<string | null>(
@@ -1489,6 +1495,7 @@ export function BotTeamSheet({
                     </button>
                   )}
                 </div>
+                {sharedNotes}
                 {problem("bots")}
                 <div className="sp-card">
                   {offered.map((each) => {
@@ -1545,6 +1552,7 @@ export function BotTeamSheet({
               ) : (
                 <p className="b-hint">{TEAM_PAGE_WORDS.leadHint}</p>
               )}
+              {sharedNotes}
               <div className="sp-team-lead">
                 {review && <span aria-hidden="true">Lead bot</span>}
                 <Select

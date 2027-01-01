@@ -1112,6 +1112,20 @@ it("F-252: a long routine name wraps whole at its own size, while the Routines t
   expect(title().props.adjustsFontSizeToFit).toBe(true);
 });
 
+it("#9018: away from its computer, Routines doesn't say it is loading them", async () => {
+  const state = fixture();
+  await render(
+    {
+      ...state,
+      connection: { ...state.connection, status: "reconnecting", connectedAt: null },
+      routines: initialRoutinesState,
+    },
+    null,
+  );
+  expect(tree()).toContain("Routines show here once this iPhone connects.");
+  expect(tree()).not.toContain("Loading routines");
+});
+
 it("on the engine, Routines and a routine's run history say in one quiet line they aren't available yet", async () => {
   onEngine = true;
   send.mockRejectedValue(new NotAvailable());

@@ -3,13 +3,14 @@
 // own group, each through the engine's items, saved as the person's. `useMemoryItems` holds the list
 // and what is done in it; Settings' page about the person (`AboutYouPage`) shows the profile with it.
 
-import { MEMORY_FORMAT_UPDATE } from "@clawtrate/core";
-import type {
-  ConnectionState,
-  MemoryEntry,
-  MemoryFile,
-  MemoryItems,
-  MemoryUnread,
+import {
+  gatewayStamp,
+  MEMORY_FORMAT_UPDATE,
+  type ConnectionState,
+  type MemoryEntry,
+  type MemoryFile,
+  type MemoryItems,
+  type MemoryUnread,
 } from "@clawtrate/core";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
@@ -23,6 +24,8 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
+import { EMPTY_IMPORT, ImportNotes } from "./ImportNotes.tsx";
+import { NoteSharing, type ShareFocus } from "./NoteSharing.tsx";
 import { PREVIEW_CONTEXT } from "./context-preview.ts";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
@@ -138,7 +141,13 @@ export function useMemoryItems({
   const state = useClawtrateState();
   const notices = useActionRunner(announce);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const [missingShares, setMissingShares] = useState<MemoryItems["missingShares"]>();
+  const [shareTeams, setShareTeams] = useState<string[]>([]);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
+  const [canImport, setCanImport] = useState(false);
+  // Preview context replaces the list. Keep the selection and Undo here for this bot and machine.
+  const [noteImport, setNoteImport] = useState(EMPTY_IMPORT);
+  const importing = noteImport.notes.length > 0 || noteImport.receipt !== null;
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -163,6 +172,20 @@ export function useMemoryItems({
   const { profileRev } = connection;
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
+  // Re-read shares after a roster change or a visit to another window.
+  const roster =
+    botId === null
+      ? ""
+      : state.botTeams
+          ?.filter((team) => team.members.some((m) => m.botId === botId))
+          .map((team) => team.id + ":" + team.revision)
+          .join(",");
+  useEffect(() => {
+    if (!visible || !online || !roster) return;
+    const refresh = () => setRevision((v) => v + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [visible, online, roster]);
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
   const botNames = useMemo(
@@ -267,6 +290,9 @@ export function useMemoryItems({
       (list) => {
         if (!active) return;
         setItems(list.items);
+        setCanImport(list.importNotes === true);
+        setShareTeams(list.shareTeams ?? []);
+        setMissingShares(list.missingShares);
         setUnread(list.unread);
         setLoadError(null);
         onList?.(list);
@@ -293,6 +319,8 @@ export function useMemoryItems({
     profileRev,
     visible,
     connection.connectedAt,
+    connection.canManage,
+    roster,
     missingFolder,
     onList,
   ]);
@@ -305,17 +333,27 @@ export function useMemoryItems({
     [bridge, botId, online, revision, changes, visible, connection.connectedAt, missingFolder],
   );
 
+  // Undo re-creates the row. Match the lasting entry id on the next list, never a later refresh.
+  const shareFocus = useRef<ShareFocus | null>(null);
+  useEffect(() => {
+    // Sharing may have stopped while the note was missing. Undo still restored the note.
+    const pending = shareFocus.current;
+    shareFocus.current = null;
+    if (pending && !pending.teamId && visible && !loadError) announce("Memory saved");
+  }, [items, loadError, visible, announce]);
+
   /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
   async function write(
     run: () => Promise<void>,
-    said: string,
+    said: string | ShareFocus,
     failed: (error: string) => void = setActionError,
   ): Promise<boolean> {
     setBusy(true);
     setActionError(null);
     try {
       await run();
-      announce(said);
+      if (typeof said === "string") announce(said);
+      else shareFocus.current = said;
       return true;
     } catch (error) {
       failed(errorText(error));
@@ -384,7 +422,7 @@ export function useMemoryItems({
         onSelect: () =>
           void write(
             () => edits.putBack(receipt),
-            "Memory saved",
+            item.entryId && item.sharedWith?.length ? { entryId: item.entryId } : "Memory saved",
             (error) => setLost({ text: receipt.words, error: notPutBack(error, whose) }),
           ),
       },
@@ -474,11 +512,20 @@ export function useMemoryItems({
           chat
         )}
         {after}
+        {item.source.by === "person" &&
+          item.source.importedFile &&
+          ` · ${item.source.importedFile}`}
         {item.source.by === "bot" && chat === null && ` · ${SOURCE_CHAT_GONE}`}
         {opening && ` · ${OPENING_CHAT}`}
       </>
     );
   };
+  const repeated = new Set<string>();
+  const seen = new Set<string>();
+  for (const item of items ?? []) {
+    if (seen.has(item.id)) repeated.add(item.id);
+    seen.add(item.id);
+  }
   const row = (item: MemoryEntry) =>
     draft && "item" in draft && sameItem(draft.item, item) ? (
       <li key={keyOf(item)}>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
@@ -491,6 +538,11 @@ export function useMemoryItems({
             {trip.line}
           </p>
         )}
+        {!canEdit &&
+          item.sharedWith?.map((teamId) => {
+            const team = state.botTeams?.find((t) => t.id === teamId);
+            return team && <small key={teamId}>Shared with {team.name}</small>;
+          })}
         {canEdit && !item.cantChange && item.tooLarge && (
           <small>
             {TOO_LARGE_TO_FORGET} <code>{item.file}</code>
@@ -518,6 +570,33 @@ export function useMemoryItems({
                 Forget
               </button>
             )}
+            {botId !== null &&
+              item.scope === "bot" &&
+              item.entryId &&
+              item.revision &&
+              state.botTeams &&
+              (shareTeams.length > 0 || item.sharedWith?.length) && (
+                <NoteSharing
+                  botId={botId}
+                  id={item.id}
+                  entryId={item.entryId}
+                  revision={item.revision}
+                  bots={state.bots}
+                  teams={state.botTeams}
+                  available={item.text.length <= 2000 && !repeated.has(item.id) ? shareTeams : []}
+                  sharedWith={item.sharedWith ?? []}
+                  connection={connection}
+                  locked={locked || draft !== null}
+                  write={write}
+                  stopButton={(teamId, button) => {
+                    const pending = shareFocus.current;
+                    if (!visible || !pending || pending.entryId !== item.entryId) return;
+                    if (pending.teamId !== undefined && pending.teamId !== teamId) return;
+                    shareFocus.current = null;
+                    button.focus();
+                  }}
+                />
+              )}
           </div>
         )}
         {unopened && unopenedAt === item && (
@@ -579,8 +658,26 @@ export function useMemoryItems({
         Add
       </button>
     );
+    const addFromFiles = key === "bot" &&
+      botId !== null &&
+      items &&
+      canImport &&
+      (canEdit || (!online && importing)) &&
+      !failed.length && (
+        <ImportNotes
+          add={addButton}
+          value={noteImport}
+          onChange={setNoteImport}
+          botId={botId}
+          stamp={gatewayStamp(connection)}
+          items={items}
+          locked={locked || !!draft || !canEdit || connection.gatewayId === null}
+          write={write}
+        />
+      );
+    const reviewing = !adding && addFromFiles && noteImport.notes.length > 0;
     return (
-      <section key={key} data-group={key}>
+      <section key={key} data-group={key} data-reviewing={reviewing ? "" : undefined}>
         {scope?.atTitle && canEdit && failed.length === 0 && (
           <PageAction>
             <button
@@ -599,6 +696,43 @@ export function useMemoryItems({
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
+        {key === "bot" &&
+          canEdit &&
+          missingShares?.map(({ teamId, entryId }) => {
+            const team = state.botTeams?.find((t) => t.id === teamId);
+            return (
+              team && (
+                <div className="b-note memory-item" key={teamId + ":" + entryId}>
+                  <p>
+                    A note shared with {team.name} is missing. If it comes back, sharing resumes.
+                  </p>
+                  <div className="b-actions">
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      disabled={locked || draft !== null}
+                      aria-label={`Stop sharing the missing note with ${team.name}`}
+                      onClick={() =>
+                        void write(
+                          () =>
+                            bridge.invoke({
+                              type: "unshareMemoryItem",
+                              teamId,
+                              entryId,
+                              stamp: gatewayStamp(connection),
+                            }),
+                          `Stopped sharing with ${team.name}.`,
+                        )
+                      }
+                    >
+                      Stop sharing
+                    </button>
+                  </div>
+                </div>
+              )
+            );
+          })}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
           <MemoryList items={list} row={rowOf} />
@@ -608,12 +742,12 @@ export function useMemoryItems({
             <div className="facts m-empty">
               <div>
                 <span>{NOTHING_SAVED}</span>
-                {addButton}
+                {!addFromFiles && addButton}
               </div>
             </div>
           )
         )}
-        {adding ? form(draft) : list.length > 0 && addButton}
+        {adding ? form(draft) : addFromFiles || (list.length > 0 && addButton)}
       </section>
     );
   };

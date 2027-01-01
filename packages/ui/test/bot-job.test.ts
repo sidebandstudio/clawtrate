@@ -71,7 +71,13 @@ describe("F-627: the new bot's first message", () => {
     );
     expect(next).toBeNull();
     expect(sent).toEqual([
-      { type: "sendSetupMessage", key: "agent:pip:main", text: setupMessage(JOB), stamp: STAMP },
+      {
+        type: "sendSetupMessage",
+        key: "agent:pip:main",
+        text: setupMessage(JOB),
+        stamp: STAMP,
+        setup: true,
+      },
     ]);
     // One already going sends nothing more.
     expect(
