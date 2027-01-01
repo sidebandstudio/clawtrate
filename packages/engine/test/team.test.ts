@@ -2961,6 +2961,7 @@ describe("#3617: what each role may ask for", () => {
         "refresh_models",
         "list_bot_teams",
         "propose_bot_team",
+        "connect_google",
         "computer",
       ],
     };

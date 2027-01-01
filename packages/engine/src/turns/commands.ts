@@ -271,7 +271,7 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
     case "tool-server-failed":
       return `The tool server "${line.name}" didn't start.`;
     case "google-access":
-      return `${bot} can't use a Google account yet.`;
+      return `${bot} needs access to Google for this.`;
     case "tools-shadowed":
       return toolsShadowedText(bot, AGENT_NAMES[line.agent]);
     case "folder-tools-off":

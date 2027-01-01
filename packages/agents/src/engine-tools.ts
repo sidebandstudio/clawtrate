@@ -137,6 +137,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "propose_brief",
   // Lists the person's bots and bot teams; it changes nothing.
   "list_bot_teams",
+  // Shows the person the card whose button opens the bot's Google access; only they connect and choose.
+  "connect_google",
   // Shows the person a card proposing a bot team; only their own save makes or changes one.
   "propose_bot_team",
   // Save to, remove from and correct in place the bot's own memory, its task's notes or the

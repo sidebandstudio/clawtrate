@@ -31,6 +31,7 @@ import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { zonedTime } from "./schedule-check-in.ts";
 import {
+  ACCESS_CARD,
   askable,
   showGoogleAccess,
   elsewhere,
@@ -45,6 +46,7 @@ import {
   readRefused,
   sendGmail,
   within,
+  withAccessCard,
   wordsMay,
   written,
 } from "./google-send.ts";
@@ -183,11 +185,10 @@ const told = (
   began = false,
 ): string => {
   if (why === "model") return modelRefused(context);
-  if (why === "stale" || why === "missing-scope" || why === "disconnected")
-    showGoogleAccess(context);
-  return why === "off" || (why === "someone-else" && !began)
-    ? usable(context, ability)
-    : refusal(why, ability, named);
+  if (why === "off" || (why === "someone-else" && !began)) return usable(context, ability);
+  const words = refusal(why, ability, named);
+  const chooses = why === "stale" || why === "missing-scope" || why === "disconnected";
+  return chooses ? withAccessCard(context, words) : words;
 };
 
 /**
@@ -422,10 +423,8 @@ async function using(
       if (!wordsMay(context, connectionId)) return refuse(refusal("someone-else", ability, named));
     }
     const lost = record.view((state) => state.grantUse(connectionId, botId, ability, true));
-    if ((status === -1 || status === 401) && lost === "disconnected") {
-      showGoogleAccess(context);
-      return refuse(`${named} is not connected.`);
-    }
+    if ((status === -1 || status === 401) && lost === "disconnected")
+      return refuse(withAccessCard(context, `${named} is not connected.`));
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
     if (status === 429 && ability === "calendar-read")
       return refuse("Google is limiting calendar requests right now.");
@@ -988,6 +987,54 @@ const heldToReads = (tool: Tool, capability: ConnectionCapability): Tool => ({
   },
 });
 
+/** What a bot may do on a Google account, in the order its access shows it. */
+const CAN_DO = { ...ABILITY, send: "ask to send Gmail" } as const;
+
+/**
+ * Shows the person the card whose button opens this bot's Google access, before anything was tried.
+ * It connects nothing and gives nothing: the person signs in and chooses there.
+ */
+const connectGoogle = (use: GoogleUse): Tool => {
+  const mail = use.groups.includes("mail");
+  const calendar = use.groups.includes("calendar");
+  const what = [...(calendar ? ["Google Calendar"] : []), ...(mail ? ["Gmail"] : [])].join(" and ");
+  const said = [
+    ...(calendar ? ['"connect my calendar"'] : []),
+    ...(mail ? ['"you may read my email"', '"let you send mail"'] : []),
+  ].join(", ");
+  return defineTool({
+    name: "connect_google",
+    description:
+      `Shows the person a card in this chat to connect ${what} and choose what you may do there. ` +
+      `Call it at once when they say something like ${said} or "use my Google account", or when a ` +
+      "task needs an account you have no access to: don't ask for an address first. It works for a " +
+      "first account, another one, or more access on one you have. You can't sign in or give " +
+      "yourself access: the person does both from the card. Never ask for a password or a code. " +
+      "Returns whether the card is there and what you may do already.",
+    input: {},
+    run(_, context) {
+      if (modelRefuses(context) !== undefined) return refuse(modelRefused(context));
+      if (ranWithout(context)) return refuse(ACCOUNTS_HELD);
+      if (!showGoogleAccess(context)) {
+        return refuse(
+          "The card shows only in a run that the person's own message began. Nothing was shown. " +
+            'Tell them to write "connect Google" to you in a chat.',
+        );
+      }
+      const may = (Object.keys(CAN_DO) as (keyof typeof CAN_DO)[])
+        .filter((each) => within(context, each).usable.length > 0)
+        .map((each) => CAN_DO[each]);
+      return (
+        `${ACCESS_CARD} Nothing is connected or changed yet. ` +
+        (may.length === 0
+          ? "You may use no Google account now."
+          : `You may already ${may.join(", ")}.`) +
+        " End this reply there: you can go on once they have chosen and written to you again."
+      );
+    },
+  });
+};
+
 /** The tools for the groups sign-in is configured for; none without configuration. */
 export function googleTools(use: GoogleUse | undefined): Tool[] {
   if (!use) return [];
@@ -1000,5 +1047,6 @@ export function googleTools(use: GoogleUse | undefined): Tool[] {
           heldToReads(sendGmail(use), "send"),
         ]
       : []),
+    ...(use.groups.length > 0 ? [connectGoogle(use)] : []),
   ];
 }

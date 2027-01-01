@@ -184,19 +184,30 @@ export function elsewhere(
   if (usable.length > 0)
     return readRefused(context) ?? where(usable.map(({ address }) => address).join(", "));
   if (theirs.length < held.length) return notTheirs(what);
-  showGoogleAccess(context);
-  return none;
+  return withAccessCard(context, none);
 }
 
-/** One account-free notice per run, even if several tools or guessed addresses fail. */
-export function showGoogleAccess(context: ToolContext) {
+/** What the bot is told of the card `showGoogleAccess` puts in the chat. */
+export const ACCESS_CARD =
+  "The chat shows the person a card for it: they press Choose account there. Say so, and never send them anywhere else for it.";
+
+/** `words`, a refusal the owner can mend on that card, with the card where the chat can show it. */
+export const withAccessCard = (context: ToolContext, words: string): string =>
+  showGoogleAccess(context) ? `${words} ${ACCESS_CARD}` : words;
+
+/**
+ * One account-free card per run, even if several tools or guessed addresses fail. Whether the chat
+ * shows it: only a run that a person's own message began does.
+ */
+export function showGoogleAccess(context: ToolContext): boolean {
   const { turnId, taskId } = context;
-  if (!turnId || context.work || context.signal.aborted) return;
-  context.commit(
+  if (!turnId || context.work || context.signal.aborted) return false;
+  const { events } = context.commit(
     "turn.notice",
     { taskId, turnId, googleAccess: true },
     `${REPORT_ID_PREFIX}tool:google-access:${turnId}`,
   );
+  return events.length > 0;
 }
 
 /** What the bot is told where the words may not use an account it has access to, and the way out. */
@@ -624,7 +635,7 @@ export function sendGmail(use: GoogleUse) {
         if (why === "off") return refuse(askable(context));
         if (why === "model") return refuse(modelRefused(context));
         if (why === "stale" || why === "missing-scope" || why === "disconnected")
-          showGoogleAccess(context);
+          return refuse(withAccessCard(context, refusal(why, from)));
         if (why !== "ask") return refuse(refusal(why, from));
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
         if (files.length) {

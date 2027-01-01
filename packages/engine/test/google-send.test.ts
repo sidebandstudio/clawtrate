@@ -33,7 +33,7 @@ import {
 } from "../src/index.ts";
 import { ANSWER_REFUSED } from "../src/devices/roles.ts";
 import { olderMailPrompt, viewEvent, viewHeld } from "../src/older-view.ts";
-import { COPIES_GONE, RULED_OUT, sendGmail } from "../src/tools/google-send.ts";
+import { ACCESS_CARD, COPIES_GONE, RULED_OUT, sendGmail } from "../src/tools/google-send.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import {
   MAX_TASK_FILE_BYTES,
@@ -1898,7 +1898,7 @@ it("#4108: Send is Off or Ask, never Allow: Off refuses before Gmail, Off while 
   const { taskId, call } = await s.working();
   const email = { to: ["ferry@example.com"], subject: "Harbour supper", body: "lighthouse-key" };
   expect(await call(email)).toEqual({
-    text: "No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.",
+    text: `No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval. ${ACCESS_CARD}`,
     error: true,
   });
   expect(s.fake.api).toEqual([]);
