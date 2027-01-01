@@ -11,9 +11,20 @@ import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
-/** A record with only the latest migration undone: no change kept that its check had no answer. */
-export const BEFORE_LAST_MIGRATION = "ALTER TABLE task_changes DROP COLUMN unchecked;";
-const BEFORE_APP_WIDGETS = `${BEFORE_LAST_MIGRATION}
+/** A record with only the latest migration undone: a chat from Slack or Discord had one thread. */
+export const BEFORE_LAST_MIGRATION = `ALTER TABLE chat_threads RENAME TO chat_threads_since;
+  CREATE TABLE chat_threads (
+    link_id TEXT NOT NULL REFERENCES chat_links (id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL,
+    task_id TEXT NOT NULL UNIQUE REFERENCES tasks (id) ON DELETE CASCADE,
+    last_at INTEGER NOT NULL,
+    PRIMARY KEY (link_id, thread_id)
+  );
+  INSERT INTO chat_threads SELECT * FROM chat_threads_since;
+  DROP TABLE chat_threads_since;`;
+/** No change kept that its check had no answer. */
+export const BEFORE_UNCHECKED = `${BEFORE_LAST_MIGRATION} ALTER TABLE task_changes DROP COLUMN unchecked;`;
+const BEFORE_APP_WIDGETS = `${BEFORE_UNCHECKED}
   DROP INDEX app_records_by_collection; ALTER TABLE widgets DROP COLUMN app_json;`;
 const BEFORE_WIDGETS = `${BEFORE_APP_WIDGETS} DROP TABLE widgets; ALTER TABLE devices DROP COLUMN shows_widgets;`;
 const BEFORE_SKIP = `${BEFORE_WIDGETS} ALTER TABLE check_ins DROP COLUMN skip_at;

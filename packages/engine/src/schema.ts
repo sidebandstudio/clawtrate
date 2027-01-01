@@ -80,6 +80,8 @@ export const ROUTINE_FILES_MIGRATION = 131;
 export const ROUTINE_SKIP_MIGRATION = 132;
 /** The migration that goes with `earlier-answers.ts`. Its number is given here alone. */
 export const EARLIER_ANSWERS_MIGRATION = 135;
+/** From here on a chat from Slack can have several threads. */
+export const CHAT_THREADS_MIGRATION = 137;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2763,6 +2765,24 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // Which file a report saw when its check had no answer (`TaskChange.unchecked`); null once a
     // check found that file there, and for every change from before.
     sql: "ALTER TABLE task_changes ADD COLUMN unchecked TEXT;",
+  },
+  {
+    version: CHAT_THREADS_MIGRATION,
+    // Several threads of a private Slack conversation can go on in one task (`chat/chat.ts`), which
+    // was of one thread alone before. `task_id` is null once that task was deleted.
+    sql: `
+      CREATE TABLE chat_threads_of_tasks (
+        link_id TEXT NOT NULL REFERENCES chat_links (id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL,
+        task_id TEXT REFERENCES tasks (id) ON DELETE SET NULL,
+        last_at INTEGER NOT NULL,
+        PRIMARY KEY (link_id, thread_id)
+      );
+      INSERT INTO chat_threads_of_tasks SELECT link_id, thread_id, task_id, last_at FROM chat_threads;
+      DROP TABLE chat_threads;
+      ALTER TABLE chat_threads_of_tasks RENAME TO chat_threads;
+      CREATE INDEX chat_threads_by_task ON chat_threads (task_id);
+    `,
   },
 ];
 

@@ -585,8 +585,8 @@ export interface EngineServerOptions {
    * an account known not to be an administrator (`markAdministrator`), whose `sudo` runs nothing.
    */
   administratorCommand?: string;
-  /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
-  sharingOffCommand?: string;
+  /** False where no app holds the owner's credential, which turning sharing off needs. */
+  sharingOffByApp?: boolean;
   /**
    * Whether the administrator's Terminal can confirm a device as the owner's own here, asked anew
    * each time (`pair --mine`); with none, it can't. `markProgram` is the program they run then, by
@@ -4829,7 +4829,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     machines: () =>
       devices.list(deviceConnected, "machines").map(({ id, name }) => names.machine(id) ?? name),
     sharing: () => devices.sharing().on,
-    sharingOffCommand: options.sharingOffCommand,
+    sharingOffByApp: options.sharingOffByApp ?? true,
     // As Paired devices works it out for the app it is open in, where one on the engine's own
     // computer needs a yes from another device to join.
     lastWayBack: (id, app) =>
