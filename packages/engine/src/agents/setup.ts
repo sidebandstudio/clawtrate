@@ -2154,6 +2154,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       ...{ agent, home, start, stop, stopped, startTalk: startAway, get: fetch },
       ...{ install: onWindows[agent]!, windows: places!, limitMs: INSTALL_LIMIT_MS },
       after: (ms, fn) => clock.after(ms, fn),
+      now: () => clock.now(),
       closing: closing.signal,
       step: (step, size) => atStep(agent, step, size),
       isThere: async (over) => {
