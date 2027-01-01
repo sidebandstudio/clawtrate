@@ -4,6 +4,7 @@
 import type * as fsModule from "node:fs";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -14,6 +15,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { madeNotes } from "../src/agents/install-left.ts";
 import { INSTALL_WORDS } from "../src/agents/install-line.ts";
 import type { InstallerGet } from "../src/agents/install.ts";
 import {
@@ -862,6 +864,52 @@ describe("an install on Windows", () => {
     expect(readdirSync(folder)).toEqual([found.startsWith("a file") ? "theirs.txt" : SETUP]);
     expect(again.started).toEqual([]);
   });
+
+  it.each(["the engine closes", "two seconds have passed"])(
+    "#2109: the clear-up of what six installs left, all of it held by Windows, is over once %s, and a later start goes on with it",
+    async (ends) => {
+      const pc = windowsComputer({ installs: madeUp().installs });
+      await pc.work.close();
+      const notes = madeNotes(join(pc.engine, "installs", "left"));
+      for (let i = 0; i < 6; i += 1) {
+        let folder = pc.home;
+        const folders = ["AppData", "Local", "Temp", `clawtrate-install-left${i}`].map((name) => {
+          folder = join(folder, name);
+          mkdirSync(folder, { recursive: true });
+          const { dev, ino } = lstatSync(folder, { bigint: true });
+          return `${dev}:${ino}`;
+        });
+        writeFileSync(join(folder, SETUP), "made up");
+        notes.keep("claude", { folder, folders: folders.join(" ") });
+      }
+      disk.holds = [SETUP];
+      const again = startsAgain(pc);
+      await vi.waitFor(() => expect(disk.tries).toBe(1));
+      if (ends === "the engine closes") {
+        // No time passes meanwhile.
+        const closed = again.work.close().then(() => "closed");
+        expect(await Promise.race([closed, aWhile().then(() => "waits")])).toBe("closed");
+      } else {
+        // A press waits for it, and then goes on.
+        const answer = again.install("claude");
+        for (let tries = 0; tries < REMOVE_TRIES; tries += 1) {
+          expect(again.started).toEqual([]);
+          again.clock.advance(REMOVE_AGAIN_MS);
+          await aWhile();
+        }
+        const setup = await again.begun(SETUP);
+        disk.holds = [];
+        setup.exit(1);
+        await answer;
+      }
+      expect(pc.left()).toHaveLength(6);
+      disk.holds = [];
+      await startsAgain(pc).work.close();
+      expect(pc.left().length).toBeLessThan(6);
+      startsAgain(pc);
+      await vi.waitFor(() => expect(pc.left()).toEqual([]));
+    },
+  );
 
   it("#2109: while another copy of Clawtrate installs the agent, what was left waits for a later start", async () => {
     const { pc, folder } = await leftBehind();

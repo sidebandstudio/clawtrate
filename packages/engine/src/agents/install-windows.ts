@@ -292,8 +292,8 @@ function isStill(home: string, { folder, folders }: Made): boolean {
  * Removes the attempt: the files its install may put there, then the folder, which goes only empty.
  * The folder was new and only the person can write to it, so a file there with such a name counts as
  * the install's. Anything else stays, and so does a folder that isn't the one that was made. While
- * Windows holds one it is tried again, `REMOVE_TRIES` times in all. Its note goes then too, unless
- * Windows still held something.
+ * Windows holds one it is tried again, as often as `budget` still has it, and no more once `stop` has
+ * fired. Its note goes then too, unless Windows still held something.
  */
 async function removeMade(
   home: string,
@@ -301,9 +301,10 @@ async function removeMade(
   files: readonly string[],
   after: After,
   notes: MadeNotes,
+  budget = { tries: REMOVE_TRIES },
+  stop?: AbortSignal,
 ): Promise<void> {
   let held = false;
-  let tries = REMOVE_TRIES;
   const removed = async (remove: () => void): Promise<void> => {
     for (;;) {
       try {
@@ -312,13 +313,20 @@ async function removeMade(
         return;
       } catch (error) {
         if (!["EBUSY", "EPERM", "EACCES"].includes(String(codeOf(error)))) return;
-        if (tries === 0) {
+        if (budget.tries === 0 || stop?.aborted === true) {
           held = true;
           return;
         }
-        tries -= 1;
+        budget.tries -= 1;
       }
-      await new Promise<void>((resolve) => after(REMOVE_AGAIN_MS, resolve));
+      await new Promise<void>((resolve) => {
+        const cancel = after(REMOVE_AGAIN_MS, resolve);
+        const stopped = (): void => {
+          cancel();
+          resolve();
+        };
+        stop?.addEventListener("abort", stopped, { once: true });
+      });
     }
   };
   for (const name of files) {
@@ -334,21 +342,25 @@ async function removeMade(
 /**
  * Clears what earlier installs left, as an engine starts: the folders `notes` names, each only while
  * it is still the very one that was made. Those of an agent whose install runs now, in another copy
- * of Clawtrate too, are left for the next start.
+ * of Clawtrate too, are left for the next start, and so is what Windows still holds after
+ * `REMOVE_TRIES` for all of them together, or as the engine closes.
  */
 export async function clearLeft(
   home: string,
   notes: MadeNotes,
   installs: WindowsInstalls,
   after: After,
+  closing: AbortSignal,
 ): Promise<void> {
+  const budget = { tries: REMOVE_TRIES };
   for (const { agent, ...made } of notes.all()) {
+    if (closing.aborted) return;
     const files = installs[agent as BotAgent]?.files;
     if (files === undefined) continue;
     let lock: HomeLock | undefined;
     try {
       lock = takeLock(home, agent as BotAgent);
-      await removeMade(home, made, files, after, notes);
+      await removeMade(home, made, files, after, notes, budget, closing);
     } catch {
       // What couldn't be cleared now stays noted.
     } finally {

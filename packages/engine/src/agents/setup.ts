@@ -1263,8 +1263,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const cleared =
     windows === undefined || setUp === undefined
       ? undefined
-      : clearLeft(setUp.home, notes, { ...WINDOWS_INSTALLS, ...mine }, (ms, fn) =>
-          clock.after(ms, fn),
+      : clearLeft(
+          ...([setUp.home, notes, { ...WINDOWS_INSTALLS, ...mine }] as const),
+          (ms, fn) => clock.after(ms, fn),
+          closing.signal,
         );
   /** On Windows, why each agent's last install wasn't allowed to run, kept until `allowed`. */
   const refusedFiles = keptRefusals(installRoot);
