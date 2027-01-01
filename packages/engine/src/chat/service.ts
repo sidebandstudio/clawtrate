@@ -36,6 +36,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Caller } from "../devices/devices.ts";
 import type { EngineRecord } from "../record.ts";
+import { readMeta } from "../schema.ts";
 import type { DirectCall, ServerClock } from "../server.ts";
 import { stateView } from "../state.ts";
 import { SERVICE_NAMES, type From } from "../turns/speaker.ts";
@@ -51,6 +52,7 @@ import type {
   Turn,
 } from "../wire/frames.ts";
 import {
+  calledAt,
   Chat,
   EVENTS_KEPT_MS,
   isRead,
@@ -670,8 +672,9 @@ export class ChatServices {
     }
   }
 
-  #nameOf(botId: string): string {
-    const name = this.#state.bot(botId)?.name ?? "";
+  /** `then`: what it was called, where that is kept. */
+  #nameOf(botId: string, then?: string): string {
+    const name = then ?? this.#state.bot(botId)?.name ?? "";
     return (
       name
         .replace(/[\p{Cc}\p{Cf}<>&]/gu, "")
@@ -1050,7 +1053,10 @@ export class ChatServices {
     if (task === undefined) return "";
     // A mention stands there itself, and what someone else wrote is not what was asked.
     const unseen = this.#alone(seq) && row!.others === 0;
-    return headOf(this.#nameOf(task.botId), unseen ? message!.text : "");
+    return headOf(
+      this.#nameOf(task.botId, readMeta(this.#db, calledAt(seq))),
+      unseen ? message!.text : "",
+    );
   }
 
   /** Takes back each card that is settled, and each whose copy ran out with no answer. */

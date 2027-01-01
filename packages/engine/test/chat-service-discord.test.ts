@@ -215,6 +215,39 @@ it("#9202: an answer too long for one post has the bot's name over its first one
   expect(Math.max(...service.texts().map((text) => text.length))).toBeLessThanOrEqual(1_900);
 });
 
+it("#9202: what is posted is what the card said, also when its bot got another name since", async () => {
+  const service = await chatService();
+  const at = discord();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: at.key },
+    answer: () => "The light is on. ".repeat(200),
+  });
+  const linkId = await engine.link(DISCORD_CHANNEL.placeId);
+  const called = (name: string) =>
+    expect(engine.ask("command", "bot.rename", { botId: "maple", name })).resolves.toMatchObject({
+      ok: true,
+    });
+  service.deliver(linkId, at.interaction());
+  await soon(async () => expect(await engine.waiting()).toHaveLength(1));
+  const [waits] = await engine.waiting();
+  await called("The bot that looks after every light in the harbor");
+  expect((await engine.waiting())[0]!.reply!.text).toBe(waits!.reply!.text);
+  // Its first part goes, and its second one only after yet another name.
+  service.sending = ({ what }) =>
+    what.as === "post" && !what.text.includes("**")
+      ? { outcome: "failed", why: "slow-down" }
+      : { outcome: "posted" };
+  const { digest } = waits!.reply!;
+  await engine.call("post", { seq: waits!.seq, digest });
+  await called("Birch");
+  service.sending = () => ({ outcome: "posted" });
+  expect(await engine.call("again", { seq: waits!.seq })).toEqual({ outcome: "posted" });
+  const [first, second, ...more] = service.texts();
+  expect(more).toEqual([]);
+  expect(first).toMatch(/^\*\*Maple\*\*\n> Is the light on\?\n\n/);
+  expect(`${first} ${second}`).toBe(waits!.reply!.text.trim());
+});
+
 describe("an answer at a command's own address, whose press may have come too late", () => {
   /** The service gave the press up while the line was cut, and this is how the post ended here. */
   const pressed = async (ended: "uncertain" | "failed") => {
