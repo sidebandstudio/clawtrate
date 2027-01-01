@@ -410,6 +410,12 @@ it("#9333: on the engine a routine is found by its name, the one named by the wo
   expect(opened).toEqual([{ kind: "routine", botId: "otto", id: "r2" }]);
 });
 
+it("#9332: a routine is found by words that stand apart in its name", async () => {
+  await search("tidings evening", [], onEngine({}));
+  const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-routines" });
+  expect(text(group!)).toContain("Evening tidings");
+});
+
 it("#9333: routines that couldn't be read are said to be missing, and one that is still being read isn't", async () => {
   const lines = () => {
     const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-routines" });

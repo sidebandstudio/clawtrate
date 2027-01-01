@@ -2177,7 +2177,7 @@ export function SearchPalette({
     function keptRoutinesGroup(): Group {
       const { status, routines: kept, omitted } = state.routines;
       const rows = ordered(kept.filter((routine) => botsById.has(routine.botId)))
-        .filter((routine) => findIn(routine.name, query))
+        .filter((routine) => findNamed(routine.name, query))
         .map((routine) => ({ ...routineRow(routine), ...nameRank(routine.name, query) }));
       const failed = status === "error";
       return {
