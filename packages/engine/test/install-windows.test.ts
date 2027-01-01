@@ -640,6 +640,74 @@ describe("an install on Windows", () => {
     }
   });
 
+  /** A computer whose engine closed while Windows held the installer's file: the folder is left. */
+  const leftBehind = async () => {
+    const pc = windowsComputer({ installs: madeUp().installs });
+    void pc.install("claude");
+    await pc.begun(SETUP);
+    disk.holds = [SETUP];
+    const closed = pc.work.close().then(() => true);
+    await vi.waitFor(async () => {
+      pc.clock.advance(REMOVE_AGAIN_MS);
+      expect(await Promise.race([closed, false])).toBe(true);
+    });
+    disk.holds = [];
+    const [name] = pc.left();
+    return { pc, folder: join(pc.temp, name!) };
+  };
+  const startsAgain = ({ home, engine }: { home: string; engine: string }) =>
+    windowsComputer({ installs: madeUp().installs, home, engine });
+
+  it("#2109: what an earlier install left goes at the next start, also where a press comes at once, and a folder that only has such a name stays", async () => {
+    const { pc, folder } = await leftBehind();
+    expect(readdirSync(folder)).toEqual([SETUP]);
+    const other = join(pc.temp, "clawtrate-install-Other1");
+    mkdirSync(other);
+    writeFileSync(join(other, SETUP), "the person's");
+    const again = startsAgain(pc);
+    const answer = again.install("claude");
+    const setup = await again.begun(SETUP);
+    expect(existsSync(folder)).toBe(false);
+    again.there.add("claude");
+    setup.exit(0);
+    expect(await answer).toEqual({ result: "installed" });
+    expect(readFileSync(join(other, SETUP), "utf8")).toBe("the person's");
+    expect(again.left()).toEqual([basename(other)]);
+    expect(readdirSync(join(pc.engine, "installs", "left"))).toEqual([]);
+  });
+
+  it.each([
+    "another folder in its place",
+    "a link in its place",
+    "a file of somebody else's in it",
+  ])("#2109: at the next start %s stays", async (found) => {
+    const { pc, folder } = await leftBehind();
+    const mine = `${folder}-mine`;
+    if (found.startsWith("a file")) writeFileSync(join(folder, "theirs.txt"), "theirs");
+    else renameSync(folder, mine);
+    if (found.startsWith("another")) mkdirSync(folder);
+    if (found.startsWith("a link")) symlinkSync(mine, folder);
+    if (!found.startsWith("a file")) writeFileSync(join(folder, SETUP), "theirs");
+    const again = startsAgain(pc);
+    await vi.waitFor(() => expect(readdirSync(join(pc.engine, "installs", "left"))).toEqual([]));
+    await aWhile();
+    expect(readdirSync(folder)).toEqual([found.startsWith("a file") ? "theirs.txt" : SETUP]);
+    expect(again.started).toEqual([]);
+  });
+
+  it("#2109: while another copy of Clawtrate installs the agent, what was left waits for a later start", async () => {
+    const { pc, folder } = await leftBehind();
+    const other = windowsComputer({ installs: madeUp().installs, home: pc.home });
+    const answer = other.install("claude");
+    const setup = await other.begun(SETUP);
+    await startsAgain(pc).work.close();
+    expect(existsSync(folder)).toBe(true);
+    setup.exit(1);
+    await answer;
+    await startsAgain(pc).work.close();
+    expect(existsSync(folder)).toBe(false);
+  });
+
   it("#2109: the engine's close waits no longer than a few seconds for one that doesn't end", async () => {
     const pc = windowsComputer({ installs: madeUp().installs });
     pc.computer.stubborn = [SETUP];

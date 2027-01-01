@@ -108,8 +108,11 @@ export interface EngineProcess {
 export const PAUSE_WAIT_MS = 2_000;
 /** A local read or Leave only needs a reply from this process's own engine. */
 const LOCAL_WORK_WAIT_MS = 10_000;
-/** How long a stop waits for the engine to close itself; past it, the process is ended. */
-export const STOP_WAIT_MS = 5_000;
+/**
+ * How long a stop waits for the engine to close itself; past it, the process is ended. An install on
+ * Windows takes up to seven seconds of it (`END_MS`, then `REMOVE_TRIES`).
+ */
+export const STOP_WAIT_MS = 10_000;
 /** How long the end of the process is waited for after that. */
 export const KILL_WAIT_MS = 2_000;
 /** How long the engine stays up before an exit counts as a fresh one, its wait from the start. */

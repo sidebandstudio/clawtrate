@@ -16,6 +16,7 @@ import { variable } from "./installers.ts";
 import type { AwayChild, InstallAnswer, SetUpChild, SetUpEnd } from "./setup.ts";
 import { installClaude } from "./install-windows-claude.ts";
 import { installCodex } from "./install-windows-codex.ts";
+import type { Made, MadeNotes } from "./install-left.ts";
 
 /** Off until the screens say what an install does here: then every row on Windows offers none. */
 const WINDOWS_INSTALLS_ON: boolean = false;
@@ -255,16 +256,7 @@ function takeLock(home: string, agent: BotAgent): HomeLock {
   return takeHomeLock(folder, name);
 }
 
-/** An attempt's folder, and the folders that led to it as it was made (`foldersTo`). */
-interface Made {
-  readonly folder: string;
-  readonly folders: string;
-}
-
-/**
- * A new folder with a random name in the person's temporary one. If the engine crashes, it stays
- * there until they or Windows clear it.
- */
+/** A new folder with a random name in the person's temporary one. */
 function makeAttempt(home: string, temp: string): Made {
   foldersTo(home, temp, true);
   const folder = mkdtempSync(join(temp, "clawtrate-install-"));
@@ -284,14 +276,17 @@ function isStill(home: string, { folder, folders }: Made): boolean {
  * Removes the attempt: the files its install may put there, then the folder, which goes only empty.
  * The folder was new and only the person can write to it, so a file there with such a name counts as
  * the install's. Anything else stays, and so does a folder that isn't the one that was made. While
- * Windows holds one it is tried again, `REMOVE_TRIES` times in all.
+ * Windows holds one it is tried again, `REMOVE_TRIES` times in all. Its note goes then too, unless
+ * Windows still held something.
  */
 async function removeMade(
   home: string,
   made: Made,
   files: readonly string[],
   after: After,
+  notes: MadeNotes,
 ): Promise<void> {
+  let held = false;
   let tries = REMOVE_TRIES;
   const removed = async (remove: () => void): Promise<void> => {
     for (;;) {
@@ -301,7 +296,10 @@ async function removeMade(
         return;
       } catch (error) {
         if (!["EBUSY", "EPERM", "EACCES"].includes(String(codeOf(error)))) return;
-        if (tries === 0) return;
+        if (tries === 0) {
+          held = true;
+          return;
+        }
         tries -= 1;
       }
       await new Promise<void>((resolve) => after(REMOVE_AGAIN_MS, resolve));
@@ -314,6 +312,33 @@ async function removeMade(
     });
   }
   await removed(() => rmdirSync(made.folder));
+  if (!held) notes.drop(made);
+}
+
+/**
+ * Clears what earlier installs left, as an engine starts: the folders `notes` names, each only while
+ * it is still the very one that was made. Those of an agent whose install runs now, in another copy
+ * of Clawtrate too, are left for the next start.
+ */
+export async function clearLeft(
+  home: string,
+  notes: MadeNotes,
+  installs: WindowsInstalls,
+  after: After,
+): Promise<void> {
+  for (const { agent, ...made } of notes.all()) {
+    const files = installs[agent as BotAgent]?.files;
+    if (files === undefined) continue;
+    let lock: HomeLock | undefined;
+    try {
+      lock = takeLock(home, agent as BotAgent);
+      await removeMade(home, made, files, after, notes);
+    } catch {
+      // What couldn't be cleared now stays noted.
+    } finally {
+      lock?.release();
+    }
+  }
 }
 
 /** What an install takes from the engine. */
@@ -324,6 +349,8 @@ export interface WindowsInstalling extends Pick<
   readonly agent: BotAgent;
   readonly install: WindowsInstall;
   readonly home: string;
+  /** Where its folder is noted while it is there. */
+  readonly notes: MadeNotes;
   /** Aborts as the engine closes. */
   readonly closing: AbortSignal;
   /** Aborts at a Stop of the bot's run that asked for it, which counts while `stopped` says so. */
@@ -358,7 +385,7 @@ export interface WindowsInstalling extends Pick<
 export async function installOnWindows(
   engine: WindowsInstalling,
 ): Promise<"ran" | "already" | Reason> {
-  const { agent, windows, home, install, closing, after, now } = engine;
+  const { agent, windows, home, install, notes, closing, after, now } = engine;
   /** Fires once, when the install is over: every wait, look and start here ends with it. */
   const over = new AbortController();
   const { signal } = over;
@@ -423,6 +450,8 @@ export async function installOnWindows(
     engine.step("fetch");
     const attempt = makeAttempt(home, windows.env.TEMP);
     made = attempt;
+    // Before anything is in it.
+    notes.keep(agent, attempt);
     const { folder } = attempt;
     for (const launch of closeFolder(windows, folder)) {
       const closes = started(() => engine.start(launch));
@@ -493,7 +522,7 @@ export async function installOnWindows(
       void installer.exited.then(() => engine.endedLate());
     const tidy = async (): Promise<void> => {
       try {
-        if (made !== undefined) await removeMade(home, made, install.files, after);
+        if (made !== undefined) await removeMade(home, made, install.files, after, notes);
       } finally {
         lock?.release();
       }

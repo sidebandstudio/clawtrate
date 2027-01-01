@@ -110,8 +110,10 @@ import {
   type Reservation,
 } from "./install.ts";
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
+import { madeNotes } from "./install-left.ts";
 import { isRefusal, keptRefusals } from "./install-refused.ts";
 import {
+  clearLeft,
   installOnWindows,
   WINDOWS_INSTALLS,
   windowsInstallsNow,
@@ -1249,6 +1251,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /** Where each install's attempt folder is made: the engine's own. */
   const installRoot = join(cwd, "installs");
+  /** On Windows, the folders its installs were given, and what an earlier engine left of them. */
+  const notes = madeNotes(join(installRoot, "left"));
+  const cleared =
+    windows === undefined || setUp === undefined
+      ? undefined
+      : clearLeft(setUp.home, notes, { ...WINDOWS_INSTALLS, ...mine }, (ms, fn) =>
+          clock.after(ms, fn),
+        );
   /** On Windows, why each agent's last install wasn't allowed to run, kept until `allowed`. */
   const refusedFiles = keptRefusals(installRoot);
   const notAllowed = new Map<BotAgent, InstallRefusal>();
@@ -2260,10 +2270,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   ): Promise<InstallAnswer> => {
     if (runsOn.has(agent)) return failed("busy");
     const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
+    await cleared;
     let ran = false;
     let pathLeft = {};
     const end = await installOnWindows({
-      ...{ agent, home, start, stop, stopped, startTalk: startAway, get: fetch },
+      ...{ agent, home, notes, start, stop, stopped, startTalk: startAway, get: fetch },
       ...{ install: onWindows[agent]!, windows: places!, limitMs: INSTALL_LIMIT_MS },
       after: (ms, fn) => clock.after(ms, fn),
       now: () => clock.now(),
@@ -3316,7 +3327,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       // Only the tries of a lock and the waits for one: the installs themselves go on.
       for (const each of [...trying, ...following.values()]) ending.push(each.end());
       // On Windows an install ends with the engine.
-      ending.push(...installing);
+      ending.push(cleared, ...installing);
       await Promise.all(ending);
     },
   };

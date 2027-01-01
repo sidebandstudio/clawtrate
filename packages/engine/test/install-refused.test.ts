@@ -284,7 +284,7 @@ describe("the command on a row on Windows", () => {
       expect(said(pc)).toEqual(OPEN);
       expect(await pc.install("claude")).toEqual(failed(reason));
       expect(said(pc)).toEqual(away);
-      expect(existsSync(join(pc.engine, "installs"))).toBe(false);
+      expect(existsSync(join(pc.engine, "installs", "claude-refused"))).toBe(false);
       expect(said(await restarted(pc))).toEqual(OPEN);
     },
   );

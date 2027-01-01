@@ -19,6 +19,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { InstallerGet } from "../src/agents/install.ts";
 import { claudeInstall, PUBLISHER } from "../src/agents/install-windows-claude.ts";
+import { madeNotes } from "../src/agents/install-left.ts";
 import {
   installOnWindows,
   windowsPlaces,
@@ -92,7 +93,7 @@ async function installed({
     return maker(program, checksum)(url, signal);
   };
   const result = await installOnWindows({
-    ...{ agent: "claude", windows, home, install, get },
+    ...{ agent: "claude", windows, home, install, get, notes: madeNotes(join(home, "left")) },
     start: (launch) => spawnSetUpProgram(launch),
     startTalk: spawnAwayProgram,
     after(ms, fn) {

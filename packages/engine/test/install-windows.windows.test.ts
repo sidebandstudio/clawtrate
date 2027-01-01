@@ -17,6 +17,7 @@ import {
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { madeNotes } from "../src/agents/install-left.ts";
 import {
   installOnWindows,
   windowsPlaces,
@@ -39,7 +40,7 @@ function computer() {
   )!;
   const run = (install: WindowsInstall) =>
     installOnWindows({
-      ...{ agent: "codex", install, windows, home },
+      ...{ agent: "codex", install, windows, home, notes: madeNotes(join(home, "left")) },
       start: (launch) => spawnSetUpProgram(launch),
       startTalk: spawnAwayProgram,
       after(ms, fn) {
