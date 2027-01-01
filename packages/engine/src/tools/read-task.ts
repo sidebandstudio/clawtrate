@@ -66,7 +66,8 @@ export const readTask = defineTool({
     "with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
     "bot's id and name (null once it is removed); one you sent yourself with message_task from " +
-    "another task of yours has your own. One with from was written by who from names, not by the " +
+    "another task of yours has your own. One with files carried or handed over those, by name; the " +
+    "files themselves are not here. One with from was written by who from names, not by the " +
     "person. A run of a check-in you scheduled has the role " +
     "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
     "did not fit. earlier is a mark for the messages before the first one given, null when there " +
@@ -173,7 +174,7 @@ export const readTask = defineTool({
       const { fromTask } = message;
       if (notGiven?.has(message.id)) {
         const { quotes: _, ...rest } = message;
-        return { ...rest, text: NOT_GIVEN_TEXT };
+        return { ...rest, text: NOT_GIVEN_TEXT, files: [], file: null };
       }
       // What was said in the bot team's open chat it was asked from, as this bot was given it.
       if (message.chatGiven !== undefined && task.botId === botId) {
@@ -204,11 +205,15 @@ export const readTask = defineTool({
       });
       return reply.length === 0 ? message : { ...message, text: replyWords(reply) };
     });
-    const show = (message: Message, room: number) => ({
-      ...whose(message),
-      ...piece(message, offset ?? 0, room),
-      at: message.createdAt,
-    });
+    const show = (message: Message, room: number) => {
+      const files = [...message.files, ...(message.file === null ? [] : [message.file])];
+      return {
+        ...whose(message),
+        ...piece(message, offset ?? 0, room),
+        ...(files.length > 0 && !offset && { files: files.map(({ name }) => guardMarks(name)) }),
+        at: message.createdAt,
+      };
+    };
     const last = messages.length - 1;
     let room = MAX_TOOL_RESULT_CHARS;
     const shown = messages.map((message, index) =>

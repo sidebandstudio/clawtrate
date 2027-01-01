@@ -1456,7 +1456,7 @@ A message that comes into a running turn, a bot's or a person's steer, keeps whe
 
 A message removed by either of them, or by `queued.cancel`, leaves its `message.sent` event with no text, files or links.
 
-`read_task` shows a bot only what its program was given: a message with the person role that was not imported and has no mark (still waiting, or one that could not be started; a check-in's run and another bot's message included) is left out, in a bot's own tasks, those it started and linked ones alike. The messages it gives, up to 20, and `left_out` count only the others.
+`read_task` shows a bot only what its program was given: a message with the person role that was not imported and has no mark (still waiting, or one that could not be started; a check-in's run and another bot's message included) is left out, in a bot's own tasks, those it started and linked ones alike. The messages it gives, up to 20, and `left_out` count only the others. A message that carried files, or handed one over, has their names as `files`, since it may have no words of its own.
 
 ### Starting a task from a reply
 
