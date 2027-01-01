@@ -834,4 +834,27 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
     },
     SLOW,
   );
+
+  it(
+    "#2109: where what holds the job is ended in place of counting, as the engine's close does when it hangs, Windows ends the script and what it started",
+    async () => {
+      const ping = ps(system("PING.EXE"));
+      const job = await newJob();
+      const at = await install(
+        `$p=Start-Process -FilePath ${ping} -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru\n` +
+          `[IO.File]::WriteAllText("$env:USERPROFILE\\held.txt", [string]$p.Id)\n` +
+          "[Threading.Thread]::Sleep(600000)",
+        { job },
+      );
+      const pid = () => Number(readFileSync(join(shared.home, "held.txt"), "utf8"));
+      await until(() => expect(pid()).toBeGreaterThan(0));
+      expect(alive(pid())).toBe(true);
+      await job.holder.end();
+      expect((await job.holder.exited).code).not.toBe(JOB_EMPTY);
+      await until(() => expect(alive(pid())).toBe(false));
+      // The script too, which would have gone on for ten minutes. Windows gives its end no code of its own.
+      await at.result;
+    },
+    SLOW,
+  );
 });
