@@ -247,7 +247,11 @@ export type StartSetUpProgram = (
 ) => SetUpChild;
 
 /** An away sign-in's program: the address it printed, and its standard input, once. */
-export type AwayChild = SetUpChild & Required<Pick<SetUpChild, "address" | "write">>;
+export type AwayChild = SetUpChild &
+  Required<Pick<SetUpChild, "address" | "write">> & {
+    /** Whether its process runs now, asked of the system: false before `exited`, which waits for its output. */
+    isRunning?(): boolean;
+  };
 
 /** Starts an away sign-in's program; `pick` gives a line's address, or none. It may throw. */
 export type StartAwayProgram = (
@@ -470,7 +474,15 @@ export const awayStarter =
       if (end.started) await within(closed, STOP_GRACE_MS);
       return end;
     });
-    return { exited, end: handle.end, address, write: writeOnce(child, handle) };
+    let ended = false;
+    void handle.exited.then(() => (ended = true));
+    return {
+      exited,
+      end: handle.end,
+      address,
+      isRunning: () => !ended && child.kill(0),
+      write: writeOnce(child, handle),
+    };
   };
 
 export const spawnAwayProgram: StartAwayProgram = awayStarter();

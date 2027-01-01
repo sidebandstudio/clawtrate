@@ -21,7 +21,8 @@ import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
 import { mount } from "./fixtures/render.ts";
-import { deferred, until } from "./fixtures/waits.ts";
+import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
+import { createDrafts } from "../src/drafts.ts";
 import { task } from "./fixtures/run-model.ts";
 import { profileTasks } from "../src/lists.ts";
 import { createSecrets } from "../src/host/secrets.ts";
@@ -89,7 +90,13 @@ vi.mock("../src/components/icons.tsx", () => ({
 }));
 vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
 const runtime = vi.hoisted(() => vi.fn());
-vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+vi.mock("../src/runtime.ts", () => ({
+  useRuntime: () => {
+    const value = runtime();
+    value.drafts ??= createDrafts(memoryStorage());
+    return value;
+  },
+}));
 
 /** A row a person presses: React Native's, or the form's system button. */
 const pressable = (node: ReactTestInstance) =>

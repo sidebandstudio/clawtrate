@@ -70,8 +70,12 @@ let engines = 0;
 const engineId = () => `files-${++engines}`;
 
 /** The host: what it holds, with the time limit a browser's page has, and what it was asked. */
-function hostOf(write?: Promise<void>) {
-  const store = new AttachmentStore({ newId: () => `file-${++ids}`, ...ENGINE_ATTACHMENTS });
+function hostOf(write?: Promise<void>, maxTotalBytes = ENGINE_ATTACHMENTS.maxTotalBytes) {
+  const store = new AttachmentStore({
+    newId: () => `file-${++ids}`,
+    ...ENGINE_ATTACHMENTS,
+    maxTotalBytes,
+  });
   const held: string[] = [];
   const sent: BridgeCommand[] = [];
   const host = {
@@ -268,6 +272,33 @@ async function box(
     close: () => act(() => tree.unmount()),
   };
 }
+
+it("#9137: removing a held file retries only a file refused for space, once per release", async () => {
+  const host = hostOf(undefined, 3);
+  const at = await box(engineId(), host);
+  const attach = vi.spyOn(host.store, "add");
+  await at.add("one.txt", "1");
+  await at.add("two.txt", "22");
+  attach.mockImplementationOnce(() => {
+    throw new Error("Other refusal");
+  });
+  await at.drop("bad.txt");
+  await settled();
+  await at.drop("three.txt", "333");
+  await settled();
+  expect(host.handed).toBe(4);
+  expect(at.chips().join(" ")).toContain(ENGINE_ATTACHMENTS.noRoom);
+  await at.takeOff("one.txt");
+  expect(host.handed).toBe(5);
+  expect(at.chips().join(" ")).toContain(ENGINE_ATTACHMENTS.noRoom);
+  await at.takeOff("two.txt");
+  expect(host.handed).toBe(6);
+  expect(host.keptOn.at(-1)?.[0]).toBe("three.txt");
+  await at.takeOff("bad.txt");
+  await at.press();
+  expect(host.messages()).toMatchObject([{ attachmentIds: host.holds() }]);
+  await at.close();
+});
 
 it("#8099: sending words leaves the file another window added for the next message", async () => {
   const [engine, host] = [engineId(), hostOf()];
