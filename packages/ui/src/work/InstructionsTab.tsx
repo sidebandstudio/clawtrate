@@ -241,7 +241,7 @@ function Sheet({
     tooLong: read.tooLong,
     unsaved,
     saving,
-    saved: outcome?.kind === "written",
+    saved: outcome?.kind === "written" && outcome.hash === read.hash,
     preview,
   });
   // Save can lose the keyboard when it disables itself, as can the choice it replaces.
@@ -378,7 +378,12 @@ function Sheet({
               : `Describe ${name}'s tone and style…`
           }
           onChange={(event) => {
-            editor.setDraft(read.name, { text: event.target.value, base: draft.base });
+            const text = event.target.value;
+            // Nothing of theirs is left: the file as it is now, which may have changed meanwhile. A
+            // save nobody could read back keeps its Check again.
+            if (text === draft.base.text && outcome?.kind !== "unknown")
+              return editor.discard(read.name);
+            editor.setDraft(read.name, { text, base: draft.base });
             if (outcome?.kind === "written" || outcome?.kind === "failed")
               editor.setOutcomes((current) => ({ ...current, [read.name]: undefined }));
           }}

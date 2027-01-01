@@ -16,7 +16,7 @@ type Instance = {
   props: Record<string, unknown> & { children?: unknown };
   findAll(test: (node: Instance) => boolean): Instance[];
 };
-type Renderer = { root: Instance; unmount(): void };
+type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
@@ -27,7 +27,8 @@ const GUIDE = "<!-- clawtrate:guides -->\nKeep keys out of files.\n<!-- /clawtra
 const read = (name: InstructionRead["name"], text: string, guide = ""): InstructionRead => ({
   name,
   missing: false,
-  hash: "0".repeat(64),
+  // Enough to tell two of these texts apart.
+  hash: text.length.toString(16).padStart(64, "0"),
   guide,
   text,
   tooLong: false,
@@ -658,6 +659,62 @@ describe("F-772: the sheet's status line", () => {
     expect(sheetStatus({ ...base, saved: true })).toBe("Saved");
     expect(sheetStatus({ ...base, preview: true })).toBe("Preview");
     expect(sheetStatus(base)).toBe("Type to edit");
+  });
+});
+
+describe("#9397: AGENTS.md saved on another device while its page is open", () => {
+  /** The bot's list says the file changed, and the page reads it again. */
+  async function elsewhere(tab: Awaited<ReturnType<typeof open>>, words: string) {
+    instructions = words;
+    state.bots[0]!.instructionsRev += 1;
+    await act(async () =>
+      tree!.update(
+        createElement(tab.InstructionsTab, {
+          botId: "pip",
+          name: "Pip",
+          file: "AGENTS.md",
+          connection: connection as never,
+          visible: true,
+          announce: () => {},
+          onBack: () => {},
+        }),
+      ),
+    );
+  }
+  const status = () =>
+    all((node) => node.props.role === "status" && node.type === "span")
+      .map(text)
+      .join("");
+
+  it("the page no longer says Saved", async () => {
+    const tab = await open();
+    await type("Plans my week.");
+    await press("Save");
+    expect(status()).toBe("Saved");
+    await elsewhere(tab, "Feeds the two cats.");
+    expect(field().props.value).toBe("Feeds the two cats.");
+    expect(status()).toBe("Type to edit");
+  });
+
+  it("undoing what was typed shows the file as it is now", async () => {
+    const tab = await open();
+    await type("Waters the beds. ");
+    await elsewhere(tab, "Feeds the two cats.");
+    expect(field().props.value).toBe("Waters the beds. ");
+    await type("Waters the beds.");
+    expect(field().props.value).toBe("Feeds the two cats.");
+  });
+
+  it("undoing what was typed takes the warning of a refused save away", async () => {
+    await open();
+    await type("Waters the beds. ");
+    changedTo = read("AGENTS.md", "Feeds the two cats.");
+    await press("Save");
+    expect(button("Save mine over it")).toBeDefined();
+    await type("Waters the beds.");
+    expect(button("Save mine over it")).toBeUndefined();
+    expect(field().props.value).toBe("Feeds the two cats.");
+    expect(button("Cancel")!.props.disabled).toBe(true);
   });
 });
 
