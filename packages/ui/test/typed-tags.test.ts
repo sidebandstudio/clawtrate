@@ -92,6 +92,24 @@ describe("tags in a person's own message", () => {
     expect(copied("Book it.\n\n[Day]: Friday\n[Time]: 7")).toBe(
       "<p>Book it.</p><p>[Day]: Friday<br>[Time]: 7</p>",
     );
+    // A mention of the label doesn't make the answer an address, and a second answer stays too.
+    const mentioned = "My answers to [Q1] and [the **second**][Q2]:\n\n[Q1]: yes\n[Q2]: no";
+    expect(seen(own(mentioned)).replace(/\n+/g, "\n")).toBe(mentioned.replace("\n\n", "\n"));
+    expect(copied("[Day] is free\n\n[Day]: Friday\n[Day]: Saturday")).toBe(
+      "<p>[Day] is free</p><p>[Day]: Friday<br>[Day]: Saturday</p>",
+    );
+    const twice = own("[Site]\n\n[Site]: https://example.com/a\n[Site]: https://example.com/b");
+    expect(twice).toContain('href="https://example.com/a"');
+    expect(seen(twice)).toMatch(/^Site\s*\[Site\]: https:\/\/example\.com\/b$/);
+    // Each keeps its line in a list, in a quote and after two spaces.
+    for (const text of [
+      "- [Q1]: yes\n  [Q2]: no",
+      "> [Q1]: yes\n> [Q2]: no",
+      "[Q1]: yes  \n[Q2]: no",
+      "[Q1]: yes\r\n[Q2]: no",
+    ])
+      expect(copied(text), text).toMatch(/\[Q1\]: yes(?:<br>|\n)\[Q2\]: no/);
+    expect(seen(own("[^1]: yes\n[^2]: no"))).toBe("[^1]: yes\n[^2]: no");
     // A bot's reply and a file leave it out, as before.
     expect(
       renderToStaticMarkup(createElement(Markdown, { text: "Hi\n\n[Day]: Friday" })),
