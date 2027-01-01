@@ -16,7 +16,9 @@
     - switch "Let Otto use its tools and accounts"
   - group "What a linked bot can do":
     - heading "What a linked bot can do" [level=4]
-    - text: Answer from its memory and Knowledge Ask my bot On a Slack message, open “…”, then Connect to apps. Link the channel or your direct messages in that workspace first. Only you see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Slack carry the bot's name. Who sees the answers Only you
+    - text: Answer from its memory and Knowledge It knows the files in its Knowledge, not files from your chats in Clawtrate. In a channel, check for anything private before you post.
+    - button "Open Knowledge"
+    - text: Ask my bot On a Slack message, open “…”, then Connect to apps. Link the channel or your direct messages in that workspace first. Only you see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Slack carry the bot's name. Who sees the answers Only you
     - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - dialog "Which bot answers your Slack messages?":
     - heading "Which bot answers your Slack messages?" [level=2]
