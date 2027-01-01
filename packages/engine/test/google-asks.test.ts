@@ -1150,11 +1150,14 @@ it("#9106: on an iPhone, and where the engine can't tell the app, the bot says t
 });
 
 it("#9106: asked by anyone but the owner, the bot says that the owner gives this, and names no button", async () => {
-  const s = await setup(writingFrom({ phone: false }));
-  addPerson(s.db);
-  const there = [await s.chat(SAMS), await s.chat(UNKNOWN), await s.chat()];
-  s.join(there[2]!.taskId, SAMS);
-  for (const { call } of there) {
+  const [team, alone] = [
+    await setup(writingFrom({ phone: false })),
+    await setup(writingFrom({ phone: false })),
+  ];
+  addPerson(team.db);
+  const joined = await alone.chat();
+  alone.join(joined.taskId, UNKNOWN);
+  for (const { call } of [await team.chat(SAMS), await team.chat(UNKNOWN), joined]) {
     const shown = await call("connect_google");
     expect(shown).toEqual({
       refused: false,
