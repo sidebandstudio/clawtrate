@@ -956,8 +956,8 @@ export class Chat {
     const over =
       (follows || (via === "discord" && link.audience === "private")) &&
       now - Number(chat?.last_at) >= PRIVATE_CHAT_MS;
-    const taskId = over ? undefined : chat?.task_id;
-    const lost = inSlack && !over ? this.#lost(link.id, from, taskId, follows) : undefined;
+    const taskId = over ? undefined : (chat?.task_id ?? undefined);
+    const lost = inSlack && !over && chat ? this.#lost(taskId) : undefined;
     // Its files come before its turn, and so does what it follows in its chat.
     const later = !waits && (files.length > 0 || this.#bringing(link.id, thread, taskId));
     const held = waits || later;
@@ -1024,33 +1024,11 @@ export class Chat {
     return { result: waits ? "waiting" : "running", seq: kept.seq, ...(lost && { lost }) };
   }
 
-  /** What became in Clawtrate of a thread's chat, `taskId`, where it can't go on. */
-  #lost(
-    linkId: string,
-    threadId: string | undefined,
-    taskId: SQLOutputValue | undefined,
-    follows: boolean,
-  ) {
-    if (taskId !== undefined) {
-      const task = this.#db
-        .prepare("SELECT archived_at FROM tasks WHERE id = ?")
-        .get(String(taskId));
-      return task?.archived_at === null ? undefined : ("archived" as const);
-    }
-    // Its messages went with it. After "New chat" they are still there. One that never ran, or that
-    // ended because its link changed, went alone and tells nothing of the chat.
-    const last = this.#db
-      .prepare(
-        `SELECT received_at, EXISTS (SELECT 1 FROM messages WHERE id = message_id) AS there
-         FROM chat_events WHERE link_id = ? AND thread_id = ? AND turn_id IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM receipts
-             WHERE command_id IN ('${CHANGED}' || seq, '${HELD}' || seq))
-         ORDER BY seq DESC LIMIT 1`,
-      )
-      .get(linkId, threadId ?? null);
-    const late = this.#options.clock.now() - PRIVATE_CHAT_MS;
-    const gone = last?.there === 0 && !(follows && Number(last.received_at) <= late);
-    return gone ? ("deleted" as const) : undefined;
+  /** What became in Clawtrate of a thread's chat, where it can't go on: with no task, it was deleted. */
+  #lost(taskId: SQLOutputValue | undefined): "archived" | "deleted" | undefined {
+    if (taskId === undefined) return "deleted";
+    const task = this.#db.prepare("SELECT archived_at FROM tasks WHERE id = ?").get(String(taskId));
+    return task?.archived_at === null ? undefined : "archived";
   }
 
   /** Whether a link has had all it may in an hour: its messages, and each "new chat" typed there. */
@@ -1980,8 +1958,19 @@ export class Chat {
     if (row === undefined) return;
     const settle = () => this.#settle(seq, "ended");
     const id = why && `${why}${seq}`;
+    const dismissed = () => {
+      settle();
+      // Its task goes with it, and nobody deleted a chat.
+      if (!alone) return;
+      this.#db
+        .prepare(
+          `DELETE FROM chat_threads WHERE task_id IS NULL AND (link_id, thread_id) IN
+             (SELECT link_id, IFNULL(thread_id, '') FROM chat_events WHERE seq = ?)`,
+        )
+        .run(seq);
+    };
     if (row.state === "waiting")
-      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle, id);
+      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, dismissed, id);
     else if (row.state === "running") {
       const turnId = String(row.turn_id);
       const as = this.#state.turn(turnId)?.stopRequested === true ? undefined : id;
