@@ -116,6 +116,15 @@ it("#9332: a search for the words of a message finds them apart and in any order
   expect(search("cost 900", true)).toHaveLength(1);
 });
 
+it("#9332: words that bold or italics split are found apart too", () => {
+  const marked = "On Friday: the dent**ist** and R&amp;_D_.";
+  const search = chat([marked, "Friday only."]);
+  expect(search("dentist friday", true)).toEqual(["On Friday: the dentist and R&D."]);
+  // Too long to be drawn for its excerpt, which is then cut from the plain words.
+  const long = chat([`${marked} ${"Nothing else. ".repeat(3_000)}`]);
+  expect(long("dentist friday", true)[0]).toContain("the dentist and");
+});
+
 it("#9332: a file is found by words that its name, or its path, holds apart", async () => {
   const root = tempDir("engine-fold-");
   const { id } = createBot(root, { name: "Moss", job: "", agent: "codex" });
@@ -127,6 +136,60 @@ it("#9332: a file is found by words that its name, or its path, holds apart", as
   expect(await names("report q3")).toEqual(["q3-budget-report.pdf"]);
   expect(await names("hotels lisbon")).toEqual(["Hotels.md"]);
   expect(await names("report lisbon")).toEqual([]);
+});
+
+it("#9332: files that only hold the words apart hide no file that has them as typed", async () => {
+  const root = tempDir("engine-fold-");
+  const { id } = createBot(root, { name: "Moss", job: "", agent: "codex" });
+  mkdirSync(join(root, id, "z", "budget report"), { recursive: true });
+  for (let n = 0; n < 4; n += 1) writeFileSync(join(root, id, `report-budget-${n}.md`), "x");
+  writeFileSync(join(root, id, "z", "budget report", "notes.md"), "x");
+  writeFileSync(join(root, id, "z", "My budget report.md"), "x");
+  const { hits, complete } = await searchBotFolder(root, id, "budget report", 3);
+  expect(hits.map(({ name }) => name)).toEqual([
+    "My budget report.md",
+    "notes.md",
+    "report-budget-0.md",
+  ]);
+  expect(complete).toBe(false);
+});
+
+it("#9332: a settled chat named as typed comes before newer ones that hold the words apart", () => {
+  const record = testRecord();
+  const settle = (title: string, at: number) => {
+    const made = record.commit({
+      id: `make-${at}`,
+      kind: "task.create",
+      payload: { botId: "bot-1", title } as never,
+      at,
+    });
+    const taskId = String(made.events[0]!.taskId);
+    record.commit({
+      id: `settle-${at}`,
+      kind: "task.archive",
+      payload: { taskId, archived: true } as never,
+      at,
+    });
+  };
+  settle("The dentist Friday", 1);
+  for (let at = 2; at < 7; at += 1) settle(`Friday ${at}: dentist`, at);
+  const page = (after?: object) =>
+    (
+      record.readers()["tasks.archived"]!({ text: "dentist friday", limit: 2, after }) as {
+        value: { tasks: { title: string }[]; next: object | null };
+      }
+    ).value;
+  const titles: string[] = [];
+  let next: object | null | undefined;
+  do {
+    const read = page(next ?? undefined);
+    titles.push(...read.tasks.map((task) => task.title));
+    next = read.next;
+  } while (next);
+  expect(titles).toEqual([
+    "The dentist Friday",
+    ...[6, 5, 4, 3, 2].map((at) => `Friday ${at}: dentist`),
+  ]);
 });
 
 it("#9332: a settled chat is found by words its name holds apart", () => {

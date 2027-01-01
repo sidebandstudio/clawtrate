@@ -1911,7 +1911,8 @@ const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
  * The plain files in the bot's folder whose names, or whose paths in it, hold `query`, case and
  * accents aside, each its file's only name (one with a name elsewhere too is listed as another kind and never
  * read): at most `limit`, each with its exact `path` and the `name` that is shown. Those whose names
- * hold it come first, so a full folder of that name hides none of them; both go folder by folder
+ * hold it come first, then those whose paths do, then the names and the paths that only hold its
+ * words apart, so a full folder hides no closer match; each goes folder by folder
  * from the top, each folder's names in order of their exact names. It walks as `listBotFolder`
  * reads, a batch at a time, skipping known links and going into no folder of
  * `WORKSPACE_SEARCH_SKIPPED` nor one more than `WORKSPACE_SEARCH_MAX_DEPTH` folders below the
@@ -1940,11 +1941,18 @@ export async function searchBotFolder(
   const top = guard(label(id), () => openBot(root, id, "read").folders[0] as Folder);
   const folded = fold(query) || query;
   type Hit = { path: string; name: string };
-  const named: Hit[] = [];
-  const located: Hit[] = [];
+  /** The closest matches first: see `closeness`. */
+  const ranked: Hit[][] = [[], [], [], []];
+  const closeness = (name: string, path: string) =>
+    [
+      fold(name).includes(folded),
+      !mention && fold(path).includes(folded),
+      holdsWords(name, folded),
+      !mention && holdsWords(path, folded),
+    ].indexOf(true);
   const answer = (complete: boolean) => ({
-    hits: [...named, ...located].slice(0, limit),
-    complete: complete && named.length + located.length <= limit,
+    hits: ranked.flat().slice(0, limit),
+    complete: complete && ranked.flat().length <= limit,
   });
   let until: number | undefined;
   let timer: NodeJS.Timeout | undefined;
@@ -1974,8 +1982,7 @@ export async function searchBotFolder(
     for (let parts = waiting.shift(); parts !== undefined; parts = waiting.shift()) {
       if (expired()) return answer(false);
       const entries: Dirent[] = [];
-      const found: Hit[] = [];
-      const foundIn: Hit[] = [];
+      const found: Hit[][] = ranked.map(() => []);
       let release: (() => Promise<void>) | undefined;
       let full = false;
       try {
@@ -2017,11 +2024,11 @@ export async function searchBotFolder(
           }
           const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
           if (!entry.isFile() || engine) continue;
-          const holds = (text: string) => fold(text).includes(folded) || holdsWords(text, folded);
-          const byName = holds(entry.name);
-          if (!byName && (mention || !holds(path.join("/")))) continue;
-          // Past the most it can give, a file found by its folder isn't looked at.
-          if (!byName && located.length + foundIn.length === limit) {
+          const rank = closeness(entry.name, path.join("/"));
+          if (rank === -1) continue;
+          const most = ranked[rank]!.length + found[rank]!.length === limit;
+          // Past the most it can give, only a file of the closest kind is looked at.
+          if (rank > 0 && most) {
             complete = false;
             continue;
           }
@@ -2038,11 +2045,11 @@ export async function searchBotFolder(
             complete = false;
             continue;
           }
-          if (byName && named.length + found.length === limit) {
+          if (most) {
             full = true;
             break;
           }
-          (byName ? found : foundIn).push({ path: path.join("/"), name: shownName(entry.name) });
+          found[rank]!.push({ path: path.join("/"), name: shownName(entry.name) });
         }
       } catch {
         // An unreadable or changed folder contributes neither hits nor subfolders.
@@ -2051,8 +2058,7 @@ export async function searchBotFolder(
         if (release) await release().catch(stop);
       }
       if (expired()) return answer(false);
-      named.push(...found);
-      located.push(...foundIn);
+      found.forEach((hits, rank) => ranked[rank]!.push(...hits));
       if (full) return answer(false);
     }
     return answer(complete && !expired());

@@ -138,8 +138,10 @@ const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
     tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
-    CASE WHEN ?3 = 1 THEN CASE WHEN holds_words(${shown("messages")}, ?1)
-        THEN ${shown("messages")} END
+    CASE WHEN ?3 = 1 THEN CASE
+        WHEN holds_words(${shown("messages")}, ?1) THEN ${shown("messages")}
+        WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
+          AND holds_plain(messages.text, ?1) THEN '' END
       WHEN instr(fold(${shown("messages")}), ?1) > 0 THEN ${shown("messages")}
       WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
         AND matches_phrase(messages.text, ?2, ?1) THEN '' END AS hit`;
@@ -968,6 +970,9 @@ export function paging(payload: Payload): { limit: number; after: Cursor | null 
 export const afterValues = (after: Cursor | null) =>
   after === null ? [null, null, null, null] : [after.at, after.at, after.at, after.id];
 
+/** Puts a name that has a query as typed before every other, whenever each was archived. */
+const AS_TYPED = 2 ** 52;
+
 /** Where the first page of a search starts: after every message. */
 const NEWEST: Cursor = { at: Number.MAX_SAFE_INTEGER, id: "" };
 
@@ -1060,6 +1065,15 @@ function matchingWords(text: string, phrase: string, literal: string): string | 
   return !literal.includes("\n") && folded.includes(literal) ? visible : null;
 }
 
+/** The same for the words of a query that stand apart, which inline marks can split as well. */
+function plainHolding(text: string, query: string): string | null {
+  const words = plainPhrase(text);
+  if (holdsWords(words, query)) return words;
+  if (!text.includes("\\") && !text.includes("&")) return null;
+  const visible = plainPhrase(text, true);
+  return holdsWords(visible, query) ? visible : null;
+}
+
 /**
  * `EXCERPT_CHARS` characters of `text` around the first match of `folded` (already folded), cut
  * between whole characters; a match longer than that from its start.
@@ -1102,6 +1116,9 @@ function withFold(db: DatabaseSync): DatabaseSync {
     );
     db.function("holds_words", { deterministic: true }, (text, query) =>
       holdsWords(String(text), String(query)) ? 1 : 0,
+    );
+    db.function("holds_plain", { deterministic: true }, (text, query) =>
+      plainHolding(String(text), String(query)) === null ? 0 : 1,
     );
     folding.add(db);
   }
@@ -1146,7 +1163,10 @@ export const TASK_READERS: Record<string, Reader> = {
     const task = stmt(db, "SELECT 1 FROM tasks WHERE id = ?");
     return { value: { missing: taskIds.filter((id) => !task.get(id)) } };
   },
-  /** One bot's archived tasks, the last archived first, or with `text` those named so of any bot. */
+  /**
+   * One bot's archived tasks, the last archived first, or with `text` those named so of any bot:
+   * first those whose name has it as typed, then those that hold its words apart.
+   */
   "tasks.archived"(db, payload) {
     const botId = optionalText(payload, "botId");
     const text = optionalText(payload, "text");
@@ -1156,19 +1176,26 @@ export const TASK_READERS: Record<string, Reader> = {
     }
     // An accent by itself folds to nothing, which every name holds: it is looked for as typed.
     const named = text === null ? null : fold(text) || text;
+    // In the cursor too, so each page goes on in the same order.
+    const place =
+      named === null
+        ? "archived_at"
+        : `archived_at + iif(instr(fold(title), ?2) > 0, ${AS_TYPED}, 0)`;
     const rows = withFold(db)
       .prepare(
-        `SELECT * FROM tasks WHERE archived_at IS NOT NULL
+        `SELECT *, ${place} AS place FROM tasks WHERE archived_at IS NOT NULL
            AND (?1 IS NULL OR bot_id = ?1)
            AND (?2 IS NULL OR instr(fold(title), ?2) > 0 OR holds_words(title, ?2))
-           AND (? IS NULL OR archived_at < ? OR (archived_at = ? AND id < ?))
-         ORDER BY archived_at DESC, id DESC LIMIT ?`,
+           AND (? IS NULL OR ${place} < ? OR (${place} = ? AND id < ?))
+         ORDER BY place DESC, id DESC LIMIT ?`,
       )
       .all(botId, named, ...afterValues(pages.after), pages.limit + 1);
     const tasks = rows.slice(0, pages.limit).map(toTask);
-    const last = tasks.at(-1);
+    const last = rows[tasks.length - 1];
     const more = rows.length > pages.limit && last !== undefined;
-    return { value: { tasks, next: more ? { at: last.archivedAt, id: last.id } : null } };
+    return {
+      value: { tasks, next: more ? { at: Number(last.place), id: String(last.id) } : null },
+    };
   },
 
   "messages.search"(db, payload) {
@@ -1214,19 +1241,23 @@ export const TASK_READERS: Record<string, Reader> = {
         row.role === "person" &&
         row.brief !== 1 &&
         (row.from_bot == null || row.check_in_id != null);
-      const words = markdown.length <= most ? drawnWords(markdown, typed) : null;
-      if (words === null) {
+      const drawn = markdown.length <= most ? drawnWords(markdown, typed) : null;
+      if (drawn === null) {
         // An empty hit came only from the second comparison. Cut from the same words so a
         // phrase beyond the Markdown budget still appears in the excerpt.
         if (row.hit === "")
           return {
-            excerpt: excerpt(matchingWords(markdown, phrase, folded)!, folded, phrase),
+            excerpt: excerpt(
+              (words ? plainHolding(markdown, folded) : matchingWords(markdown, phrase, folded))!,
+              folded,
+              phrase,
+            ),
             excerptPlain: true as const,
           };
         return { excerpt: excerpt(String(row.hit), folded) };
       }
       unread -= markdown.length;
-      const plain = oneLine(`${words} ${String(found.file_names)}`);
+      const plain = oneLine(`${drawn} ${String(found.file_names)}`);
       return { excerpt: excerpt(plain, line, phrase), excerptPlain: true as const };
     };
     const hits = rows.slice(0, pages.limit).map((row) => ({
