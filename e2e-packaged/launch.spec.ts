@@ -1719,26 +1719,25 @@ test("#9361: quitting while another computer's name can't be found closes the ap
     dir,
     [],
     () => {},
-    async (shown, pid) => {
+    async (shown) => {
       // A setup code for a computer on this network that is off. macOS looks for its name for five
       // seconds at least, and no answer is waited for here.
       const text = engineLink("nobody-answers.local:47321", "ABCDEFGHIJKLMNOPQRST", "A".repeat(43));
-      const asked = Date.now();
       void send({ type: "otherComputerConnect", text }, shown).catch(() => {});
       // Long enough for the lookup to run.
       await sleep(500);
-      process.kill(pid, "SIGTERM");
-      const gone = () => processIdentity(pid).state !== "alive";
-      while (!gone() && Date.now() - asked < 4_000) await sleep(50);
-      expect(gone(), "the app is gone before the lookup ends").toBe(true);
     },
+    undefined,
+    false,
+    // Before the lookup ends.
+    3_500,
   );
 });
 
 /**
  * Another launch, in its own sandbox, recorded and reaped even if the check fails. `check` gets
  * the copy's window and its PID. `starting` gets its debugging port as soon as it has one. It is quit
- * after `check`, or ended with no word (`forced`).
+ * after `check`, within `quitMs`, or ended with no word (`forced`).
  */
 async function withCopy(
   dir: string,
@@ -1747,6 +1746,7 @@ async function withCopy(
   check: (page: Page, pid: number) => Promise<void>,
   starting?: (port: number) => Promise<void>,
   forced = false,
+  quitMs = 15_000,
 ) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
@@ -1832,10 +1832,10 @@ async function withCopy(
         },
         () => exited,
         async () => view?.close(),
-        15_000,
+        quitMs,
       );
       const why = quit || !WINDOWS ? "" : `: ${openQuestion(copy.pid!)}`;
-      expect(quit, `the copy quits within 15 seconds${why}`).toBe(true);
+      expect(quit, `the copy quits within ${quitMs / 1000} seconds${why}`).toBe(true);
       expect(copy.exitCode, "the copy's exit code").toBe(0);
     }
   } finally {

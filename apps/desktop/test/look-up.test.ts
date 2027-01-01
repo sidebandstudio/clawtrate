@@ -7,7 +7,7 @@ import { dialSameComputer } from "../src/host/same-computer.ts";
 import { lookUpBy } from "../src/main/look-up.ts";
 
 const both = [
-  { address: "fe80::1", family: "ipv6" as const },
+  { address: "2001:db8::1", family: "ipv6" as const },
   { address: "192.0.2.7", family: "ipv4" as const },
 ];
 /** What a connection is told, as `dns.lookup` tells it. */
@@ -20,11 +20,11 @@ it("#9361: a name is looked up by the system beside the quit, and answered as No
   expect(await told(lookup, { all: true })).toEqual([
     null,
     [
-      { address: "fe80::1", family: 6 },
+      { address: "2001:db8::1", family: 6 },
       { address: "192.0.2.7", family: 4 },
     ],
   ]);
-  expect(await told(lookup, {})).toEqual([null, "fe80::1", 6]);
+  expect(await told(lookup, {})).toEqual([null, "2001:db8::1", 6]);
   await told(lookup, { family: 4 });
   await told(lookup, { family: "IPv6" });
   const system = { source: "system", cacheUsage: "disallowed" };
