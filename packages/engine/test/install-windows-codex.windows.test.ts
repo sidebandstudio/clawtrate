@@ -567,7 +567,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
   );
 
   it(
-    "#2109: the person's PATH has Codex's folder in front before OpenAI's own lines look at it, in the kind it was stored, so they write nothing; after a failed install that left no such folder it is as it was; one that a script writes back as plain text is put right, also where the script changed every variable it could; it stays as it is wherever anything else changed it; no other setting of the person's is touched, and one that had variables and is plain text in any other way is left, and that, as well as one that can't be put right at the second try either, is said beside how it ended",
+    "#2109: the person's PATH has Codex's folder in front before OpenAI's own lines look at it, in the kind it was stored, so they write nothing; after a failed install that left no such folder it is as it was; one that a script writes back as plain text is put right, also where the script changed every variable it could; no other setting of the person's is touched, and one that is anything else by then, also where the script wrote over somebody's change, stays as it is, and that, as well as one that can't be put right at the second try either, is said beside how it ended",
     async () => {
       // The folder is there in one of them alone.
       const [without, having] = [profile(), profile()];
@@ -577,7 +577,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       const filled = own.replace("%USERPROFILE%", without.home);
       const X = "ExpandString";
       const edit = (text: string, kind: string) => `\n$own.SetValue('Path',${text},'${kind}')`;
-      /** The installer's good end with a PATH that had variables and is plain text by then. */
+      /** The installer's good end with a PATH that is neither what was written nor what the script makes of it. */
       const LEFT: { how: string; last: [string, number] } = {
         ...{ how: "ran, PATH left", last: ["", 0x43540000 + 79] },
       };
@@ -585,6 +585,8 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         string,
         {
           was: [text: string, kind: string];
+          /** What somebody does before OpenAI's own lines read the PATH, which then write it. */
+          before?: string;
           /** The script's lines after OpenAI's own, and whether Codex's folder is there then. */
           more?: string;
           there?: true;
@@ -643,9 +645,10 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
           ...LEFT,
           ends: `String|${bin};${own};E:\\new`,
         },
-        "put right in between": {
+        "changed in between, in its kind": {
           was: [own, X],
           more: edit("'%NEW%\\x'", X),
+          ...LEFT,
           ends: `${X}|%NEW%\\x`,
         },
         "written back as plain text": {
@@ -682,18 +685,31 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
           ends: "String|C:\\a",
         },
         "had no variables, and was written anew as plain text": {
-          ...{ was: ["C:\\b", X], more: edit("'C:\\a'", "String") },
+          ...{ was: ["C:\\b", X], more: edit("'C:\\a'", "String"), ...LEFT },
           ends: "String|C:\\a",
         },
         "failed, and was changed in between": {
           ...{ was: [own, X], more: edit("'%NEW%\\x'", X) },
-          ...{ last: ["exit 7", 7], how: "installer-failed" },
+          ...{ last: ["exit 7", 0x43540000 + 84], how: "installer-failed, PATH left" },
+          ends: `${X}|%NEW%\\x`,
+        },
+        // Theirs had the folder no more, and its variables are text from then on.
+        "the script wrote over somebody's change": {
+          ...{ was: ["C:\\tool", "String"], before: edit("'%MY_SDK%\\bin;C:\\tool'", X), ...LEFT },
+          ends: `String|${bin};%MY_SDK%\\bin;C:\\tool`,
+        },
+        "the script read nothing": {
+          ...{ was: ["C:\\tool", "String"], before: "\n$own.DeleteValue('Path')\n", ...LEFT },
+          ends: `String|${bin}`,
+        },
+        "there, and changed in between": {
+          ...{ was: [`${own};${bin}`, X], more: edit("'%NEW%\\x'", X), ...LEFT },
           ends: `${X}|%NEW%\\x`,
         },
       };
       const ends = await Promise.all(
-        Object.entries(cases).map(async ([name, { was, more = "", there, last }]) => {
-          const at = await install(CODEX_PATH + more, {
+        Object.entries(cases).map(async ([name, { was, before = "", more = "", there, last }]) => {
+          const at = await install(before + CODEX_PATH + more, {
             in: there ? having : without,
             has: was[1] && `$own.SetValue('Path',${ps(was[0])},'${was[1]}')`,
             last: last?.[0] ?? "",
@@ -704,9 +720,9 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       );
       expect(Object.fromEntries(ends)).toEqual(
         Object.fromEntries(
-          Object.entries(cases).map(([name, { ends, how = "ran", last }]) => [
+          Object.entries(cases).map(([name, { before, ends, how = "ran", last }]) => [
             name,
-            [`${how} ${ends}`, last?.[1] ?? 0x43540000 + 76, false],
+            [`${how} ${ends}`, last?.[1] ?? 0x43540000 + 76, before !== undefined],
           ]),
         ),
       );

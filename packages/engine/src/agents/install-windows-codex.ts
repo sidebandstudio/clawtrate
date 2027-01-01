@@ -172,8 +172,9 @@ const holder = (path: string, sum: string, job: string, checked: string) =>
     "$bin=Join-Path $env:LOCALAPPDATA 'Programs\\OpenAI\\Codex\\bin'",
     "$filled=if ($was.Kind -eq 'ExpandString') {[Environment]::ExpandEnvironmentVariables($was.Text)} else {$was.Text}",
     "$theirs=if ([string]::IsNullOrWhiteSpace($filled)) {$bin} else {$bin+';'+$filled}",
-    "$ours=if ($was.Text -eq '') {$bin} else {$bin+';'+$was.Text}",
     "$adds=@($filled.Split(';') | ForEach-Object {$_.TrimEnd('\\')}) -notcontains $bin",
+    // What it is from here on, unless somebody else changes it.
+    "$ours=if (!$adds) {$was.Text} elseif ($was.Text -eq '') {$bin} else {$bin+';'+$was.Text}",
     `if ($adds -and ($ours.Length -gt ${MAX_PATH_TEXT} -or $theirs.Length -gt ${MAX_PATH_TEXT})) {throw 'too long'}`,
     "Set-Variable clawtrate @{Text=$text;Key=$key;Read=$read;Write=$write;Was=$was;Kind=$(if ($was.Kind) {$was.Kind} else {'String'});Theirs=$theirs;Ours=$ours;Bin=$bin;Adds=$adds;Native=$k;Done=$false} -Option Constant",
     "if ($adds) {& $write $key $read $was $ours $clawtrate.Kind}",
@@ -187,8 +188,7 @@ const holder = (path: string, sum: string, job: string, checked: string) =>
     "} finally {",
     "$ErrorActionPreference='Stop'",
     "try {",
-    // Any text or kind but these is somebody's own change, and stays. What fails is tried once more a
-    // second later, with the key opened anew.
+    // What fails is tried once more a second later, with the key opened anew.
     "foreach ($ctTry in 1,2) {try {",
     "$ctKey=if ($ctTry -eq 1) {$clawtrate.Key} else {[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)}",
     "$ctNow=& $clawtrate.Read $ctKey",
@@ -197,14 +197,13 @@ const holder = (path: string, sum: string, job: string, checked: string) =>
     "& $clawtrate.Write $ctKey $clawtrate.Read $ctNow $clawtrate.Ours $clawtrate.Kind",
     "$ctNow=@{Text=$clawtrate.Ours;Kind=$clawtrate.Kind}",
     "}",
-    "$ctOurs=$ctNow.Kind -eq $clawtrate.Kind -and [string]::Equals($ctNow.Text,$clawtrate.Ours,'Ordinal')",
-    // A PATH that had variables and is plain text in any other way: whose text that is can't be told,
-    // so it stays, and that is said.
-    "if ($clawtrate.Kind -eq 'ExpandString' -and $clawtrate.Was.Text.Contains('%') -and $ctNow.Kind -eq 'String') {throw 'plain text'}",
+    // Any other text or kind: whether somebody changed it, or the script wrote over what it didn't read
+    // right, can't be told. So it stays, and that is said.
+    "if ($ctNow.Kind -ne $clawtrate.Kind -or ![string]::Equals($ctNow.Text,$clawtrate.Ours,'Ordinal')) {throw 'not explained'}",
     // After a failed install that left no such folder, the PATH is as it was.
-    "if ($clawtrate.Adds -and $ctOurs -and !$clawtrate.Done -and ![IO.Directory]::Exists($clawtrate.Bin)) {",
+    "if ($clawtrate.Adds -and !$clawtrate.Done -and ![IO.Directory]::Exists($clawtrate.Bin)) {",
     "& $clawtrate.Write $ctKey $clawtrate.Read $ctNow $clawtrate.Was.Text $clawtrate.Was.Kind",
-    "} elseif ($ctOurs) {",
+    "} elseif ($clawtrate.Adds) {",
     // Tells every window that the environment changed, as a script's own write does:
     // WM_SETTINGCHANGE to HWND_BROADCAST, a second at most for each that doesn't answer.
     "[void]$clawtrate.Native::SendMessageTimeoutW([IntPtr]::new(0xffff),0x1A,[IntPtr]::Zero,'Environment',0,1000,[IntPtr]::Zero)",
