@@ -11,7 +11,7 @@ import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
  * Raised with every change that one side alone would misread. An engine signs in with its own, also
  * at a newer service, which decides. At an older one it doesn't.
  */
-export const CHAT_PROTOCOL = 6;
+export const CHAT_PROTOCOL = 7;
 /** The close code for an engine whose version is too old. It stays the same in every version. */
 export const CHAT_OUTDATED = 4426;
 /** A frame is refused above this, and `text` above its own bound. */
@@ -516,27 +516,32 @@ export interface ChatHere {
 
 // A file travels over HTTPS beside the socket, streamed through and never kept. Each request is
 // signed with the engine's key: `x-clawtrate-key`, `x-clawtrate-at` and `x-clawtrate-signature`
-// over `chatFileText`. A GET of `chatFilePath(linkId, id)` reads one a delivery named. A POST to
-// `chatFilePath(linkId)` hands one over, with its name in `x-clawtrate-name`, percent-encoded, and
-// its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
-// send then posts. Discord takes a file only with its post, so there the request is the send:
-// `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its
-// `eventId` counts as that of any other send, also for what was given up.
+// over `chatFileText`, with the engine's own version in `x-clawtrate-protocol`. A GET of
+// `chatFilePath(linkId, id)` reads one a delivery named. A POST to `chatFilePath(linkId)` hands one
+// over, with its name in `x-clawtrate-name`, percent-encoded, and its size in `x-clawtrate-size`.
+// For Slack it answers `ChatFileHandedOver`, whose id a `files` send then posts. Discord takes a
+// file only with its post, so there the request is the send: `x-clawtrate-send` holds a
+// `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its `eventId` counts as that of
+// any other send, also for what was given up.
 
 export const chatFilePath = (linkId: string, fileId?: string): string =>
   fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
-export const chatFileText = (given: {
-  origin: string;
-  method: "GET" | "POST";
-  path: string;
-  at: number;
-  /** The three headers of a POST as they are sent, empty where there is none. */
-  name?: string;
-  size?: string;
-  send?: string;
-}): string =>
+/** `protocol` is the engine's own version. */
+export const chatFileText = (
+  given: {
+    origin: string;
+    method: "GET" | "POST";
+    path: string;
+    at: number;
+    /** The three headers of a POST as they are sent, empty where there is none. */
+    name?: string;
+    size?: string;
+    send?: string;
+  },
+  protocol = CHAT_PROTOCOL,
+): string =>
   [
-    `clawtrate chat file ${CHAT_PROTOCOL}`,
+    `clawtrate chat file ${protocol}`,
     given.origin,
     `${given.method} ${given.path}`,
     given.at,
