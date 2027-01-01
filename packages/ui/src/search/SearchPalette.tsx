@@ -78,7 +78,7 @@ import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { shortcutKeys } from "../shortcut-keys.ts";
-import { findIn, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
+import { findIn, findNamed, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   itemOf,
   MISSING,
@@ -266,7 +266,7 @@ const SAVED_NOTE: Partial<Record<SavedMark["state"], NonNullable<Row["note"]>>> 
 
 /** A name with the characters the device found drawn in medium weight. */
 function Marked({ text, query }: { text: string; query: string }) {
-  const at = findIn(text, query);
+  const at = findNamed(text, query);
   if (!at) return <bdi>{text}</bdi>;
   return (
     <bdi>
@@ -1500,7 +1500,7 @@ export function SearchPalette({
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
       const rows = [...appearance.saved, ...THEMES]
-        .filter((theme) => !filter || findIn(theme.name, filter))
+        .filter((theme) => !filter || findNamed(theme.name, filter))
         .map((theme): Row => ({
           key: `theme:${theme.id}`,
           kind: "theme",
@@ -1629,11 +1629,11 @@ export function SearchPalette({
       };
     };
     const botRows = listedBotsNow
-      .filter((bot) => findIn(bot.name, query))
+      .filter((bot) => findNamed(bot.name, query))
       .map((bot) => botRow(bot, botName(bot.id)));
     for (const home of elsewhere)
       for (const bot of home.bots)
-        if (findIn(bot.name, query))
+        if (findNamed(bot.name, query))
           botRows.push(botRow(bot, home.names.get(bot.id) ?? bot.name, home));
     out.push({
       id: "bots",
@@ -1649,7 +1649,7 @@ export function SearchPalette({
     });
 
     const appRows: Row[] = keptApps(state.apps ?? [])
-      .filter((app) => findIn(app.name, query))
+      .filter((app) => findNamed(app.name, query))
       .map((app) => ({
         key: `app:${app.id}`,
         kind: "app",
@@ -1672,7 +1672,7 @@ export function SearchPalette({
     });
 
     const taskRows: Row[] = tasks
-      .filter((task) => findIn(task.title, query))
+      .filter((task) => findNamed(task.title, query))
       .map((task: Task) => {
         // No title: a drop reads only the key, and a drag can leave the app.
         const link = taskLinkMarkdown({ key: task.key, title: "" }, linkGateway);
@@ -1698,7 +1698,7 @@ export function SearchPalette({
     for (const { id: homeId, on, bots, names, tasks: theirs } of elsewhere)
       for (const task of theirs) {
         const bot = bots.find((each) => each.id === task.botId);
-        if (!bot || !findIn(task.title, query)) continue;
+        if (!bot || !findNamed(task.title, query)) continue;
         const name = names.get(bot.id) ?? bot.name;
         taskRows.push({
           key: `task:${homeId}:${task.key}`,

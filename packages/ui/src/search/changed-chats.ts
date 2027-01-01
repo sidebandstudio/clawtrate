@@ -9,7 +9,7 @@ import type {
   TranscriptItem,
 } from "@clawtrate/core";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { findIn } from "./match.ts";
+import { findNamed } from "./match.ts";
 import { PAUSE_MS, withDeadline, SEARCH_PARTS, type MessagesState } from "./rules.ts";
 
 // Live pieces belong to runs. Only a whole message lands in the transcript's items.
@@ -96,7 +96,7 @@ function checkedResults(raw: MessagesState, checked: Findings, query: string): M
   });
   for (const item of checked.values()) {
     const chat = item && "hint" in item ? item.previous : item;
-    if (chat && findIn(chat.title, query)) settled.push(chat);
+    if (chat && findNamed(chat.title, query)) settled.push(chat);
   }
   return {
     ...raw,
@@ -193,7 +193,7 @@ export function useChangedChats(
     const byBot = new Map<string, Map<string, Current>>();
     for (const [key, item] of watched) {
       const { botId, title } = item.chat;
-      if (item.pending || (!matches.has(key) && !findIn(title, query))) continue;
+      if (item.pending || (!matches.has(key) && !findNamed(title, query))) continue;
       item.pending = true;
       reset.add(key);
       if (!bots.has(botId)) continue;

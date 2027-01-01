@@ -33,7 +33,13 @@ import {
   stampTime,
 } from "../../../../packages/ui/src/format.ts";
 import { railTaskTitles } from "../../../../packages/ui/src/rail-task-title.ts";
-import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
+import {
+  findIn,
+  findNamed,
+  indexLinks,
+  nameRank,
+  rankRows,
+} from "../../../../packages/ui/src/search/match.ts";
 import {
   announcement,
   botRowName,
@@ -403,10 +409,14 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     });
   };
 
+  // Named by the query itself first, then with its words, so "See all" never hides that one.
+  const ranked = (rows: readonly SearchRow[]) =>
+    rankRows(rows.map((row) => ({ row, ...nameRank(row.first, query) }))).map(({ row }) => row);
+
   if (shows.includes("bots")) {
     const rows = listed.flatMap((bot): SearchRow[] => {
       const name = botName(bot.id);
-      const mark = findIn(name, query);
+      const mark = findNamed(name, query);
       if (!mark) return [];
       const label = bot.theme ? redact(bot.theme) : null;
       return [
@@ -428,7 +438,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       for (const bot of listedBots(away.state, null)) {
         const { generation: machine, on, redact } = away;
         const name = names.get(bot.id)!;
-        const mark = findIn(name, query);
+        const mark = findNamed(name, query);
         if (!mark) continue;
         const label = bot.theme ? redact(bot.theme) : null;
         rows.push({
@@ -450,7 +460,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       lines: discoveryFailed
         ? [engine === undefined ? SEARCH_WORDS.botsStale : SEARCH_WORDS.botsStaleOn(engine)]
         : [],
-      sections: [{ line: null, rows }],
+      sections: [{ line: null, rows: ranked(rows) }],
       actions: [],
     });
   }
@@ -459,7 +469,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     const rows = (state.apps ?? []).flatMap((app): SearchRow[] => {
       if (!app.saved) return [];
       const name = redact(app.name);
-      const mark = findIn(name, query);
+      const mark = findNamed(name, query);
       if (!mark) return [];
       const second = botNames.get(app.botId) ?? null;
       return [
@@ -477,7 +487,12 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
         },
       ];
     });
-    facts("apps", { count: rows.length, lines: [], sections: [{ line: null, rows }], actions: [] });
+    facts("apps", {
+      count: rows.length,
+      lines: [],
+      sections: [{ line: null, rows: ranked(rows) }],
+      actions: [],
+    });
   }
 
   if (shows.includes("tasks")) {
@@ -498,16 +513,16 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
           ? titledTasks(away.state).get(task.key)!
           : task;
       // Scrubbing every title there on each key would be slow, so only those that may match are.
-      if (away && !unread && !findIn(teamTitle(away.state.botTeams, named), query)) return [];
+      if (away && !unread && !findNamed(teamTitle(away.state.botTeams, named), query)) return [];
       // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
       const title = away
         ? away.redactExcerpt(teamTitle(away.state.botTeams, named))
         : titles(named, generation, [redactExcerpt, state.botTeams], () =>
             redactExcerpt(teamTitle(state.botTeams, named)),
           );
-      const mark = findIn(title, query);
+      const mark = findNamed(title, query);
       const bot = there?.names.get(task.botId) ?? botName(task.botId);
-      if (query && !mark && (scope !== "unread" || !findIn(bot, query))) return [];
+      if (query && !mark && (scope !== "unread" || !findNamed(bot, query))) return [];
       const when =
         unread && task.routine ? stampTime(task.routine.at, now) : rowTime(task.updatedAt, now);
       const draft = away ? undefined : input.drafts?.get(task.key);
@@ -543,7 +558,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       .flatMap(({ key, botId, title: named, updatedAt }): SearchRow[] => {
         const title = redactExcerpt(named);
         // The engine matched the title before it was scrubbed.
-        const mark = findIn(title, query);
+        const mark = findNamed(title, query);
         if (!mark) return [];
         const when = rowTime(updatedAt, now);
         const second = `${botName(botId)} · ${SEARCH_WORDS.settled}`;
@@ -574,7 +589,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
         ...(discoveryFailed ? [SEARCH_WORDS.tasksStale] : []),
         ...(answer?.settledMore === "failed" ? [SEARCH_WORDS.settledFailed] : []),
       ],
-      sections: [{ line: null, rows: [...rows, ...settled] }],
+      sections: [{ line: null, rows: [...(unread ? rows : ranked(rows)), ...ranked(settled)] }],
       actions: more
         ? [action("tasks:more", SEARCH_WORDS.moreSettled, { kind: "more-settled" })]
         : [],
@@ -793,7 +808,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     const rows = ready
       ? list.rows.flatMap(({ id, botId, name, enabled }): SearchRow[] => {
           const first = redactExcerpt(name);
-          const mark = findIn(first, query);
+          const mark = findNamed(first, query);
           if (!mark) return [];
           const bot = owner(botId);
           const status = enabled ? "On" : "Off";

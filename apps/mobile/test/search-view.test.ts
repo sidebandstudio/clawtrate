@@ -476,6 +476,26 @@ describe("the groups", () => {
     expect(ids("bots")).toEqual(["bots"]);
   });
 
+  it("#9335: show a bot, an app and a chat named by the query first, so See all never hides them", () => {
+    const names = ["Mail sorter", "Gmail watcher", "Mail drafts", "Mail"];
+    const bots = names.map((name, n) => bot(`b${n}`, name));
+    const over = {
+      bots,
+      tasksByBot: { b0: names.map((name, n) => task(`t${n}`, "b0", name)) },
+      apps: names.map((name, n) => ({ id: `a${n}`, name, botId: "b0", saved: true })),
+    } as unknown as Partial<ClawtrateState>;
+    const { groups } = view({ query: "mail", state: state(over) });
+    for (const id of ["bots", "apps", "tasks"]) {
+      const group = groups.find((each) => each.id === id)!;
+      expect(
+        rows(group)
+          .map((row) => row.first)
+          .slice(0, 3),
+        id,
+      ).toEqual(["Mail", "Mail sorter", "Mail drafts"]);
+    }
+  });
+
   it("in All show 3 rows each, then See all, which chooses that group's scope", () => {
     const hits = [1, 2, 3, 4, 5, 6, 7].map((n) => hit(n));
     const messages = view({ messages: done({ hits }) }).groups.find((g) => g.id === "messages")!;

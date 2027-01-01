@@ -24,7 +24,7 @@ import { connected, plainBot, plainClient, type PlainClient } from "./fixtures/p
 import { said, task, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
-import { findIn } from "../../../packages/ui/src/search/match.ts";
+import { findNamed } from "../../../packages/ui/src/search/match.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import { createAttached } from "../src/attached.ts";
 import { Composer } from "../src/components/Composer.tsx";
@@ -493,7 +493,7 @@ it("#8288: one title scan per key, scrubbing 1,500 chats only when needed", asyn
   // The typing pause draws Search again, so a slow machine would count its scan with the key's.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const scrub = vi.spyOn(runtime, "redactExcerpt");
-  const scan = vi.mocked(findIn);
+  const scan = vi.mocked(findNamed);
   const key = async (text: string, scrubs: number) => {
     scan.mockClear();
     scrub.mockClear();

@@ -3,12 +3,13 @@
 // conversation. Nothing here touches the draft or focus.
 
 import type { Transcript } from "@clawtrate/core";
+import { wordsIn } from "@clawtrate/engine/fold";
 import { createContext, useContext } from "react";
 import { flushSync } from "react-dom";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
 import { markJump, openTeamAnswer } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
-import { foldCase } from "../work/fold-case.ts";
+import { foldAccents } from "../work/fold-case.ts";
 import { itemOf } from "./rules.ts";
 
 /**
@@ -130,12 +131,21 @@ function unreadIn(item: Element, part: Element): boolean {
   return unread !== null && item.contains(unread);
 }
 
-/** Where `term` is said in the item's own words, in order, letter case ignored as Search does. */
-export function foundWords(item: Element, term: string): Range[] {
+/** Where `term` is said as typed in the item's own words, in order, compared as Search does. */
+function saidWords(item: Element, term: string): Range[] {
   const parts = [...item.querySelectorAll(OWN_WORDS)].filter((part) => !unreadIn(item, part));
   return parts
     .filter((part) => !parts.some((other) => other !== part && other.contains(part)))
-    .flatMap((part) => findRanges(part, term, GENERATED));
+    .flatMap((part) => findRanges(part, term, GENERATED, foldAccents));
+}
+
+/** The same, or where its words are when the item holds each of them but not side by side. */
+export function foundWords(item: Element, term: string): Range[] {
+  const said = saidWords(item, term);
+  if (said.length > 0) return said;
+  const apart = wordsIn(term).map((word) => saidWords(item, word));
+  if (apart.some((ranges) => ranges.length === 0)) return [];
+  return apart.flat().sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
 }
 
 /** Whether `words` are drawn in full on `line`: one too long for its room ends in a "…". */
@@ -168,7 +178,7 @@ export function openForWords(item: HTMLElement, term: string): void {
   if (!(item instanceof HTMLDetailsElement) || item.open || !item.matches("[data-received]"))
     return;
   const line = item.querySelector(".peer-line-first");
-  if (line && foundWords(item, term).some((words) => inFull(words, line))) return;
+  if (line && saidWords(item, term).some((words) => inFull(words, line))) return;
   item.open = true;
   // Its words are drawn as a reply now, not when the browser says it opened: the landing measures them.
   flushSync(() => item.dispatchEvent(new Event("toggle")));
@@ -237,10 +247,11 @@ function recordOrder(transcript: Transcript | undefined): (element: HTMLElement)
 
 /** Whether the item's own words say `term`, drawn or in a block's end behind Show all. */
 const says = (item: Element, term: string): boolean =>
-  foundWords(item, term).length > 0 ||
+  saidWords(item, term).length > 0 ||
   [...item.querySelectorAll("[data-markdown] pre")].some(
     (block) =>
-      foldCase(cutBlocks.get(block)?.text ?? "").includes(foldCase(term)) && !unreadIn(item, block),
+      foldAccents(cutBlocks.get(block)?.text ?? "").includes(foldAccents(term)) &&
+      !unreadIn(item, block),
   );
 
 /**

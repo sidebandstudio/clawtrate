@@ -4617,8 +4617,12 @@ function searchQuery(value: unknown): string {
 }
 
 function searchedTo(value: unknown): SearchedTo {
-  const { at, id: message } = record(value, "search");
-  return { at: count(at, Number.MAX_SAFE_INTEGER, "search"), id: id(message, "search") };
+  const { at, id: message, words } = record(value, "search");
+  return {
+    at: count(at, Number.MAX_SAFE_INTEGER, "search"),
+    id: id(message, "search"),
+    ...(words === true && { words: true }),
+  };
 }
 
 /** Refused, never dropped: a command that names anything else is not the one it says it is. */

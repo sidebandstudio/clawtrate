@@ -434,3 +434,23 @@ test("#4560: the same result opened twice is said twice, however late the page i
   await land(page, "KESTREL");
   await expect.poll(said).toEqual([opened, opened]);
 });
+
+test("#9332 #9334: words typed without accents, or that stand apart, are found and marked in the message a result opens", async ({
+  page,
+}) => {
+  const bot = await seedBot(own.url, "Bayberry");
+  await seedTask(own.url, bot, "Alder log");
+  await openBot(page, own.url, "Bayberry", "Alder log");
+  await say(page, "The dentist at Café Müller moved my appointment to Friday");
+  await expect(transcript(page).getByText("moved my appointment")).toBeVisible();
+  for (const { width, height } of SIZES) {
+    await page.setViewportSize({ width, height });
+    await land(page, "cafe muller");
+    await expect.poll(() => marked(page)).toEqual([expect.stringMatching(/: Café Müller$/)]);
+    await land(page, "friday dentist");
+    await expect
+      .poll(() => marked(page))
+      .toEqual([expect.stringMatching(/: dentist$/), expect.stringMatching(/: Friday$/)]);
+    expect(await inView(page, 0)).toBe(true);
+  }
+});

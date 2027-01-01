@@ -91,7 +91,7 @@ import {
   type LeftSkill,
   type SkillCalls,
 } from "./skills.ts";
-import { fold } from "../fold.ts";
+import { fold, holdsWords } from "../fold.ts";
 import {
   BOT_FILE_MAX_BYTES,
   FILE_GONE,
@@ -2015,8 +2015,9 @@ export async function searchBotFolder(
           }
           const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
           if (!entry.isFile() || engine) continue;
-          const byName = fold(entry.name).includes(folded);
-          if (!byName && (mention || !fold(path.join("/")).includes(folded))) continue;
+          const holds = (text: string) => fold(text).includes(folded) || holdsWords(text, folded);
+          const byName = holds(entry.name);
+          if (!byName && (mention || !holds(path.join("/")))) continue;
           // Past the most it can give, a file found by its folder isn't looked at.
           if (!byName && located.length + foundIn.length === limit) {
             complete = false;

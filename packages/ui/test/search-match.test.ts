@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   exactFirst,
   findIn,
+  findNamed,
   hasWords,
   indexLinks,
   isExactName,
@@ -39,6 +40,14 @@ describe("findIn", () => {
         expect(isExactName(name, query)).toBe(true);
       }
     }
+  });
+
+  it("#9332: finds a name that holds the words apart, and marks the longest", () => {
+    expect(findNamed("Friday with the dentist", "dentist friday")).toEqual([16, 23]);
+    expect(findNamed("Friday with the dentist", "dentist, monday")).toBeNull();
+    expect(findIn("Friday with the dentist", "dentist friday")).toBeNull();
+    // Side by side is what is marked when they stand so.
+    expect(findNamed("the dentist, a dentist friday", "dentist friday")).toEqual([15, 29]);
   });
 
   it("ignores case and accents", () => {

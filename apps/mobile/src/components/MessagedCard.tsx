@@ -25,6 +25,7 @@ import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { callRaw } from "../../../../packages/ui/src/cards/model.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import { copiedWords, rawPlace, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
+import { findIn } from "../../../../packages/ui/src/search/match.ts";
 import { useExchange } from "../exchange.ts";
 import { rawShown, scrubText } from "../presentation/action-details.ts";
 import {
@@ -260,8 +261,7 @@ export function MessagedCard({
   const { fontScale } = useWindowDimensions();
   const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, view.back?.kind === "requests");
   const [clipped, setClipped] = useState<FoundCard | null>(null);
-  const matches = (text: string) =>
-    found?.query && text.toLowerCase().includes(found.query.toLowerCase());
+  const matches = (text: string) => found?.query && findIn(text, found.query);
   const open = keptOpen || !!(found && (clipped === found || !matches(view.first)));
   const [rawOpen, setRawOpen] = useView<boolean>(taskKey, `raw:${viewKey}`, false);
   // This card's Raw, while it stays open: what it asked for by itself is asked once.
