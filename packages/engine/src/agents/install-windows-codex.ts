@@ -1,7 +1,250 @@
-// Codex's install on Windows.
-import type { WindowsInstall } from "./install-windows.ts";
+// Codex's install on Windows: OpenAI's own PowerShell script, fetched whole, put in the install's
+// closed folder and run from there as text, as the line OpenAI gives runs it (`irm ... | iex`). A
+// fixed piece of Windows PowerShell (`holder`) reads the file once, compares it with what was
+// fetched and runs what it read, so a file changed in between is never run. It runs only where Windows
+// finds OpenAI's valid signature on it. What the script itself downloads is its own affair.
+//
+// PowerShell's own policy covers script files only, so the holder asks first what PowerShell won't:
+// where a policy for the whole PC, or from whoever manages it, keeps scripts from running, nothing
+// runs, and neither where one can't be read or says what isn't known. A manager's `RemoteSigned`
+// counts as that too: it asks for a signer trusted on that PC for what was downloaded, and that isn't
+// asked here. The PC's own `RemoteSigned` doesn't, and a setting of the person's own isn't
+// asked. Software restriction policies may say no to this one file, which isn't asked here, so a PC
+// that has any gets no install. An administrator's session is refused. The holder passes no
+// execution policy, and changes none that is stored.
+//
+// The holder puts itself in a job that Windows closes when it ends, however it ends, and the
+// processes the script started end with it: at its end, at the time limit and as the engine closes.
+//
+// The script puts its folder in front on the person's PATH where it isn't on it, and writes the
+// whole of it back as plain text with the %VARIABLES% in it filled in. So the holder reads the PATH
+// as it is stored before, and afterwards, only where it is exactly what the script writes, puts the
+// old text back with that folder in front, stored as it was. An edit in the moment between that
+// read and that write is lost, as it is between the script's own. A PATH it can't read ends it with
+// nothing run. One ended before it has put the PATH right leaves it as the script wrote it.
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fetchInstaller, INSTALLERS, type InstallerSpec } from "./install.ts";
+import type { WindowsInstall, WindowsReady } from "./install-windows.ts";
 
-export const installCodex: WindowsInstall = {
-  files: [],
-  prepare: async () => "not-supported",
+/** The script: where the one for a Mac is, with the same variables. */
+const CODEX: InstallerSpec = {
+  ...INSTALLERS.codex!,
+  url: "https://chatgpt.com/codex/install.ps1",
 };
+
+// The holder's own ends, far from any that a script or Windows has. Only the two `FINISHED` are good
+// ones, said as the last thing, once the script has run to its end: with the PATH right, or left as it
+// is. So 0 is none: a script that ends PowerShell itself says it too.
+const OWN = 0x43540000;
+const FINISHED = OWN + 76;
+const POLICY = OWN + 77;
+const NOT_HELD = OWN + 78;
+const FINISHED_PATH_LEFT = OWN + 79;
+const ADMINISTRATOR = OWN + 80;
+const PATH_UNREADABLE = OWN + 81;
+const NOT_GENUINE = OWN + 82;
+const NOT_CHECKED = OWN + 83;
+const FAILED_PATH_LEFT = OWN + 84;
+const ENDS: Readonly<Record<number, ReturnType<WindowsReady["failed"]>>> = {
+  [FINISHED]: undefined,
+  [POLICY]: "blocked-by-policy",
+  [NOT_HELD]: "cannot-start",
+  [FINISHED_PATH_LEFT]: undefined,
+  [ADMINISTRATOR]: "as-administrator",
+  [PATH_UNREADABLE]: "path-unreadable",
+  [NOT_GENUINE]: "not-genuine",
+  [NOT_CHECKED]: "could-not-check",
+};
+
+const native = (dll: string, name: string, returns: string, takes: string) =>
+  `$t.DefinePInvokeMethod('${name}','${dll}.dll','Public, Static, PinvokeImpl','Standard',${returns},[Type[]]@(${takes}),'Winapi','Unicode').SetImplementationFlags('PreserveSig')`;
+
+const GROUP_POLICY = "Software\\Policies\\Microsoft\\Windows\\PowerShell";
+const PC_POLICY = "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
+const RESTRICTIONS = "Software\\Policies\\Microsoft\\Windows\\Safer\\CodeIdentifiers";
+
+/** Who signs the script. The certificate is another with nearly every version, so it isn't named. */
+const SIGNER = "OpenAI OpCo, LLC";
+
+/** `text` as a string in PowerShell's own text, where a typographic quote ends one as well. */
+const quoted = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
+
+/**
+ * The holder's code for the script at `path`, whose SHA-256 is `sum`: fixed but for those two, with
+ * single quotes only. The script runs in PowerShell's outermost scope, as it does for a person, and
+ * could set any variable there. So what the holder needs after it is in one that can't be changed.
+ */
+const holder = (path: string, sum: string) =>
+  [
+    "$ErrorActionPreference='Stop'",
+    // A 32-bit PowerShell reads another place for the PC's own policy.
+    `if ([IntPtr]::Size -ne 8) {exit ${NOT_HELD}}`,
+    // Where application control limits scripts, PowerShell limits the session.
+    `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit ${POLICY}}`,
+    "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
+    `if ([Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit ${ADMINISTRATOR}}`,
+    "try {",
+    "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Job','Public, Class')",
+    native("kernel32", "CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
+    native(
+      "kernel32",
+      "SetInformationJobObject",
+      "[Boolean]",
+      "[IntPtr],[Int32],[IntPtr],[UInt32]",
+    ),
+    native("kernel32", "AssignProcessToJobObject", "[Boolean]", "[IntPtr],[IntPtr]"),
+    native("kernel32", "GetCurrentProcess", "[IntPtr]", ""),
+    native(
+      "advapi32",
+      "RegOpenKeyExW",
+      "[Int32]",
+      "[IntPtr],[String],[UInt32],[UInt32],[IntPtr].MakeByRefType()",
+    ),
+    native(
+      "user32",
+      "SendMessageTimeoutW",
+      "[IntPtr]",
+      "[IntPtr],[UInt32],[IntPtr],[String],[UInt32],[UInt32],[IntPtr]",
+    ),
+    "$k=$t.CreateType()",
+    "$m=[Runtime.InteropServices.Marshal]",
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its LimitFlags at offset 16: kill on job close.
+    "$size=144",
+    "$limits=$m::AllocHGlobal($size)",
+    "for ($i=0; $i -lt $size; $i++) {$m::WriteByte($limits,$i,0)}",
+    "$m::WriteInt32($limits,16,0x2000)",
+    "$job=$k::CreateJobObjectW([IntPtr]::Zero,[IntPtr]::Zero)",
+    `if ($job -eq [IntPtr]::Zero -or !$k::SetInformationJobObject($job,9,$limits,$size) -or !$k::AssignProcessToJobObject($job,$k::GetCurrentProcess())) {exit ${NOT_HELD}}`,
+    `} catch {exit ${NOT_HELD}}`,
+    "try {",
+    // HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER. Only "no such key" (2, 3) is none there.
+    "$open={param($root,$path)",
+    "$key=[IntPtr]::Zero",
+    "$opened=$k::RegOpenKeyExW([IntPtr]::new($root),$path,0,0x20019,[ref]$key)",
+    "if (2,3 -contains $opened) {return}",
+    `if ($opened -ne 0) {exit ${NOT_CHECKED}}`,
+    "[Microsoft.Win32.RegistryKey]::FromHandle([Microsoft.Win32.SafeHandles.SafeRegistryHandle]::new($key,$true))",
+    "}",
+    // On a PC that has none, Windows keeps one switch of these there, off.
+    "foreach ($root in -2147483646,-2147483647) {",
+    `$rules=& $open $root '${RESTRICTIONS}'`,
+    `if ($rules -and ($rules.SubKeyCount -gt 0 -or $rules.GetValue('AuthenticodeEnabled') -eq 1 -or @($rules.GetValueNames() | Where-Object {$_ -ne 'AuthenticodeEnabled'}).Count -gt 0)) {exit ${NOT_CHECKED}}`,
+    "}",
+    // Each place a policy for the whole PC or from its managers is kept. PowerShell calls one it
+    // can't read unset and one it doesn't know restricted, so each place is read here too, and a no
+    // is a no only where a value says so.
+    `foreach ($at in @('MachinePolicy',-2147483646,'${GROUP_POLICY}'),@('UserPolicy',-2147483647,'${GROUP_POLICY}'),@('LocalMachine',-2147483646,'${PC_POLICY}')) {`,
+    "$says=[string](Get-ExecutionPolicy -Scope $at[0])",
+    `if ($says -eq 'AllSigned' -or ($says -eq 'RemoteSigned' -and $at[0] -ne 'LocalMachine')) {exit ${POLICY}}`,
+    "$policy=& $open $at[1] $at[2]",
+    "if (!$policy -and $says -eq 'Undefined') {continue}",
+    `if (!$policy) {exit ${NOT_CHECKED}}`,
+    "$on=[string]$policy.GetValue('EnableScripts')",
+    "$named=[string]$policy.GetValue('ExecutionPolicy')",
+    // .NET names the same value either way.
+    `if ('Restricted','Default' -contains $says -and ($on -eq '0' -or $named -eq 'Restricted')) {exit ${POLICY}}`,
+    `if ('Undefined','Unrestricted','Bypass','RemoteSigned' -notcontains $says) {exit ${NOT_CHECKED}}`,
+    `if ($says -eq 'Undefined' -and @($policy.GetValueNames() | Where-Object {'EnableScripts','ExecutionPolicy' -contains $_}).Count -gt 0) {exit ${NOT_CHECKED}}`,
+    "}",
+    `} catch {exit ${NOT_CHECKED}}`,
+    // Read once, from a file nobody can change until its signature is checked: what is compared is
+    // what runs, whatever becomes of the file.
+    "try {",
+    `$path=${quoted(path)}`,
+    "$file=[IO.File]::Open($path,'Open','Read','Read')",
+    "$bytes=[IO.File]::ReadAllBytes($path)",
+    "$sum=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($bytes)).Replace('-','')",
+    `if ($sum -ne '${sum}') {exit ${NOT_GENUINE}}`,
+    "$text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xFEFF)",
+    `} catch {exit ${NOT_HELD}}`,
+    // Its status alone: the message beside it names the folder. Any but these is no clear answer.
+    "try {",
+    "$signed=Get-AuthenticodeSignature -LiteralPath $path",
+    `if ('NotSigned','HashMismatch','NotTrusted' -contains $signed.Status) {exit ${NOT_GENUINE}}`,
+    `if ($signed.Status -ne 'Valid') {exit ${NOT_CHECKED}}`,
+    `if (![string]::Equals($signed.SignerCertificate.GetNameInfo('SimpleName',$false),'${SIGNER}','Ordinal')) {exit ${NOT_GENUINE}}`,
+    "$file.Close()",
+    `} catch {exit ${NOT_CHECKED}}`,
+    // The script's own variables, for it alone.
+    ...Object.entries(CODEX.env).map(([name, value]) => `$env:${name}='${value}'`),
+    // The person's own PATH as it is stored, never the PC's, and what the script makes of it: the
+    // same .NET fills in the variables of the same process.
+    "try {",
+    "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
+    "$read={param($key)",
+    "if ($key.GetValueNames() -notcontains 'Path') {return @{Text='';Kind=''}}",
+    "@{Text=[string]$key.GetValue('Path','','DoNotExpandEnvironmentNames');Kind=[string]$key.GetValueKind('Path')}",
+    "}",
+    "$was=& $read $key",
+    "if ('','String','ExpandString' -notcontains $was.Kind) {throw 'not text'}",
+    "$bin=Join-Path $env:LOCALAPPDATA 'Programs\\OpenAI\\Codex\\bin'",
+    "$filled=[Environment]::ExpandEnvironmentVariables($was.Text)",
+    "$theirs=if ([string]::IsNullOrWhiteSpace($filled)) {$bin} else {$bin+';'+$filled}",
+    "$ours=if ($was.Text -eq '') {$bin} else {$bin+';'+$was.Text}",
+    "Set-Variable clawtrate @{Text=$text;Key=$key;Read=$read;Kind=$was.Kind;Theirs=$theirs;Ours=$ours;Native=$k;Done=$false} -Option Constant",
+    `} catch {exit ${PATH_UNREADABLE}}`,
+    "try {try {",
+    // As in a person's own PowerShell: an error the script doesn't stop on doesn't stop it.
+    "$ErrorActionPreference='Continue'",
+    "Invoke-Expression $clawtrate.Text",
+    "$clawtrate.Done=$true",
+    // Also where the script fails, or ends PowerShell with `exit`.
+    "} finally {",
+    "$ErrorActionPreference='Stop'",
+    "try {",
+    // One stored as plain text before is right as the script wrote it. Any other text or kind now is
+    // somebody's own change, and stays. Nothing comes between this read and the write. One that
+    // fails is tried once more a second later, with the key opened anew.
+    "if ($clawtrate.Kind -eq 'ExpandString') {",
+    "foreach ($ctTry in 1,2) {try {",
+    "$ctKey=if ($ctTry -eq 1) {$clawtrate.Key} else {[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)}",
+    "$ctNow=& $clawtrate.Read $ctKey",
+    "if ($ctNow.Kind -eq 'String' -and [string]::Equals($ctNow.Text,$clawtrate.Theirs,'Ordinal')) {",
+    "$ctKey.SetValue('Path',$clawtrate.Ours,'ExpandString')",
+    // Tells every window that the environment changed, as the script's own write did:
+    // WM_SETTINGCHANGE to HWND_BROADCAST, a second at most for each that doesn't answer.
+    "[void]$clawtrate.Native::SendMessageTimeoutW([IntPtr]::new(0xffff),0x1A,[IntPtr]::Zero,'Environment',0,1000,[IntPtr]::Zero)",
+    "}",
+    "break",
+    "} catch {if ($ctTry -eq 2) {throw}; Start-Sleep 1}}}",
+    `} catch {if ($clawtrate.Done) {exit ${FINISHED_PATH_LEFT}}; exit ${FAILED_PATH_LEFT}}`,
+    "}} catch {exit 1}",
+    `exit ${FINISHED}`,
+  ].join("\n");
+
+const FILE = "install.ps1";
+
+/** The script fetched and kept, and the holder to start. */
+const prepare: WindowsInstall["prepare"] = async (attempt) => {
+  const { folder, windows, get, after, over } = attempt;
+  const { powershell, env } = windows;
+  // On a PATH that holds variables it would be read as one.
+  if (env.LOCALAPPDATA!.includes("%")) return "cannot-start";
+  let bytes: Uint8Array;
+  try {
+    bytes = await fetchInstaller(CODEX, after, get, undefined, over);
+    // Bytes that aren't text are refused, not guessed at.
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return "download-failed";
+  }
+  // A full disk's error is the frame's to answer.
+  const path = join(folder, FILE);
+  await writeFile(path, bytes, { flag: "wx", signal: over });
+  const sum = createHash("sha256").update(bytes).digest("hex");
+  return {
+    launch: {
+      command: powershell,
+      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", holder(path, sum)],
+    },
+    failed({ code }) {
+      if (code === FINISHED_PATH_LEFT || code === FAILED_PATH_LEFT) attempt.pathLeft();
+      return code !== null && code in ENDS ? ENDS[code] : "installer-failed";
+    },
+  };
+};
+
+/** Codex's install (`WINDOWS_INSTALLS`). */
+export const installCodex: WindowsInstall = { files: [FILE], prepare };

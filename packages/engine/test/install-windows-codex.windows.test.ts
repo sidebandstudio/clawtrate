@@ -1,0 +1,536 @@
+// Codex's install on a real Windows PC, in its own Windows PowerShell, with made-up scripts in
+// temporary profiles. OpenAI's script is never fetched or run, and neither is a Codex. Nothing of the
+// PC's or the person's is read or written: each PowerShell finds registry hives of the test's own
+// where the machine's and the person's registry are (`RegOverridePredefKey`), the machine's only while
+// the policies are read. A hosted runner has administrator rights, which the install refuses, so
+// there the one line that does is left out of all but its own case. Made-up scripts carry no
+// signature, so a stand-in says OpenAI's is on them, but where the signature is what a case is about:
+// that one asks Windows, with a file Microsoft signed. A PowerShell takes many seconds
+// to start there, so the cases run side by side, four PowerShells at a time. Elsewhere they are
+// skipped; the engine's side is checked in install-windows-codex.test.ts.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { installCodex } from "../src/agents/install-windows-codex.ts";
+import { windowsPlaces } from "../src/agents/install-windows.ts";
+import { setUpStarter, type SetUpChild } from "../src/agents/setup.ts";
+
+const SLOW = 600_000;
+const until = (check: () => void) => vi.waitFor(check, { timeout: 180_000, interval: 50 });
+
+const GROUP_POLICY = "Software\\Policies\\Microsoft\\Windows\\PowerShell";
+const RESTRICTIONS = "Software\\Policies\\Microsoft\\Windows\\Safer\\CodeIdentifiers";
+const OWN_POLICY = "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
+/** The holder's refusal of administrator rights, its own line. */
+const NO_ADMINISTRATOR = /^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu;
+
+/** `text` as a string in PowerShell's own text. */
+const ps = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
+/** A script line that leaves a file named `name` in the profile: proof that the script ran. */
+const leave = (name: string) => `[IO.File]::WriteAllText("$env:USERPROFILE\\${name}", 'ran')`;
+const system = (program: string) => join(process.env.SystemRoot!, "System32", program);
+/** Whether the tests run with administrator rights, as a hosted runner's do: at the high level. */
+const asAdministrator = () =>
+  /S-1-16-(?:12288|16384)\b/u.test(
+    spawnSync(system("whoami.exe"), ["/groups", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout,
+  );
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The session limits itself, as Windows does where application control limits scripts. */
+const LIMITED = "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'";
+
+/** Lines that set `policy` in one of the stand-in hives, as Windows keeps it there. */
+const set = (hive: "$machine" | "$person", key: string, policy: string, on = true) =>
+  `$at=${hive}.CreateSubKey('${key}'); $at.SetValue('ExecutionPolicy','${policy}')` +
+  // A group policy says beside it that it is on; PowerShell passes over one that doesn't.
+  (key === GROUP_POLICY && on ? "; $at.SetValue('EnableScripts',1)" : "");
+
+/** What runs before the holder's first line: the hives in the registry's place, `lines` in them. */
+const standIn = (machine: string, person: string, lines: string) => `
+$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Hives'),'Run').DefineDynamicModule('Hives').DefineType('Hives','Public, Class')
+$t.DefinePInvokeMethod('RegLoadAppKeyW','advapi32.dll','Public, Static, PinvokeImpl','Standard',[Int32],[Type[]]@([String],[IntPtr].MakeByRefType(),[Int32],[Int32],[Int32]),'Winapi','Unicode').SetImplementationFlags('PreserveSig')
+$t.DefinePInvokeMethod('RegOverridePredefKey','advapi32.dll','Public, Static, PinvokeImpl','Standard',[Int32],[Type[]]@([IntPtr],[IntPtr]),'Winapi','Unicode').SetImplementationFlags('PreserveSig')
+$hives=$t.CreateType()
+function Open-Hive($file) {
+  $key=[IntPtr]::Zero
+  $code=$hives::RegLoadAppKeyW($file,[ref]$key,0xF003F,0,0)
+  if ($code -ne 0) {throw "no hive: $code"}
+  [Microsoft.Win32.RegistryKey]::FromHandle([Microsoft.Win32.SafeHandles.SafeRegistryHandle]::new($key,$true))
+}
+function Use-Hive([int]$root,$handle) {
+  $code=$hives::RegOverridePredefKey([IntPtr]::new($root),$handle)
+  if ($code -ne 0) {throw "no stand-in: $code"}
+}
+Import-Module Microsoft.PowerShell.Management,Microsoft.PowerShell.Security,Microsoft.PowerShell.Utility
+# PowerShell remembers a group policy it read as it started; its own switch for tests makes it read again.
+[Management.Automation.Internal.InternalTestHooks]::SetTestHook('BypassGroupPolicyCaching',$true)
+$machine=Open-Hive ${ps(machine)}
+$person=Open-Hive ${ps(person)}
+$own=$person.CreateSubKey('Environment')
+$own.SetValue('STAND_IN','yes')
+$own.SetValue('CLAWTRATE_PATH_CHANGED','keep')
+$at=$machine.CreateSubKey('${OWN_POLICY}'); $at.SetValue('Path','powershell.exe')
+$at=$machine.CreateSubKey('${RESTRICTIONS}'); $at.SetValue('AuthenticodeEnabled',0)
+${lines}
+Use-Hive -2147483647 $person.Handle.DangerousGetHandle()
+if ([Environment]::GetEnvironmentVariable('STAND_IN','User') -ne 'yes') {throw 'no stand-in'}
+Use-Hive -2147483646 $machine.Handle.DangerousGetHandle()
+`;
+
+/** The person's PATH as it is stored, in the stand-in. */
+const STORED = "$own.GetValue('Path','','DoNotExpandEnvironmentNames')";
+const ENV = { SystemRoot: process.env.SystemRoot ?? "", CLAWTRATE_TEST_MARKER: "the engine's" };
+
+/** What says in Windows' place how a file is signed: `status`, and by `signer`. */
+const signs = (status = "Valid", signer = "OpenAI OpCo, LLC") => `
+function Get-AuthenticodeSignature($LiteralPath) {
+  $by=[pscustomobject]@{} | Add-Member ScriptMethod GetNameInfo {'${signer}'} -PassThru
+  [pscustomobject]@{Status='${status}';SignerCertificate=$by}
+}
+`;
+
+/** What the cases started, ended with the file. */
+const children: SetUpChild[] = [];
+let made = 0;
+
+let free = 4;
+const waiting: (() => void)[] = [];
+/** Waits for its turn to run a PowerShell; `leaves` gives it to the next. */
+const enters = async () => {
+  if (free > 0) free -= 1;
+  else await new Promise<void>((go) => waiting.push(go));
+};
+const leaves = () => {
+  const next = waiting.shift();
+  if (next) next();
+  else free += 1;
+};
+
+/** A profile of the file's own, its name with both apostrophes and letters of another script. */
+let place: ReturnType<typeof profile>;
+function profile() {
+  const home = join(realpathSync.native(tempDir("codex-win-")), "o'brien\u2019\u65e5");
+  const local = join(home, "AppData", "Local");
+  mkdirSync(join(local, "Temp"), { recursive: true });
+  return {
+    home,
+    bin: join(local, "Programs", "OpenAI", "Codex", "bin"),
+    env: { USERPROFILE: home, LOCALAPPDATA: local },
+  };
+}
+
+interface Options {
+  /** PowerShell lines that fill the stand-in registry (`$machine`, `$person`, `$own`). */
+  has?: string;
+  /** More to run before the holder's first line. */
+  first?: string;
+  /** The refusal of administrator rights stays in. */
+  whole?: true;
+  /** What `signs` says; `windows`, and Windows itself is asked. */
+  signed?: string | "windows";
+  /** The signer that counts, in OpenAI's place. */
+  signer?: string;
+  /** Windows' 32-bit PowerShell runs it. */
+  narrow?: true;
+  /** What is in the file once it was fetched, instead of `script`. */
+  swapped?: string;
+}
+
+/** Codex's install, with `script` for what the network answers, started as the engine starts it. */
+async function install(script: string, options: Options = {}) {
+  const at = ++made;
+  const own = (name: string) => join(place.home, `${name}-${at}`);
+  const before = own("before.txt");
+  writeFileSync(
+    before,
+    standIn(own("machine.dat"), own("person.dat"), options.has ?? "") +
+      (options.signed === "windows" ? "" : (options.signed ?? signs())) +
+      (options.first ?? ""),
+  );
+  const folder = own("installs");
+  mkdirSync(folder);
+  const path = own("path.txt");
+  const { home } = place;
+  const windows = windowsPlaces({ ...ENV, ...place.env }, home, existsSync);
+  expect(windows, "a temporary profile on a drive, and PowerShell").toBeDefined();
+  const never = () => {
+    throw new Error("Codex's install starts no program that helps.");
+  };
+  let left = "";
+  const ready = await installCodex.prepare({
+    now: () => 0,
+    pathLeft: () => void (left = ", PATH left"),
+    ...{ folder, windows: windows!, step: never, help: never, talk: never },
+    after: () => () => {},
+    over: new AbortController().signal,
+    get: async () => ({
+      status: 200,
+      location: null,
+      body: (async function* () {
+        yield new TextEncoder().encode(script);
+      })(),
+      close: () => {},
+    }),
+  });
+  if (typeof ready === "string") throw new Error(ready);
+  if (options.swapped !== undefined) writeFileSync(join(folder, "install.ps1"), options.swapped);
+  let code = ready.launch.args.at(-1)!;
+  const swap = (from: string | RegExp, to: string) => {
+    expect(code.split(from), String(from)).toHaveLength(2);
+    code = code.replace(from, () => to);
+  };
+  if (options.whole !== true && asAdministrator()) swap(NO_ADMINISTRATOR, "");
+  // The machine's own registry is back once the policies are read.
+  swap("\n$bytes=", "\nUse-Hive -2147483646 ([IntPtr]::Zero)\n$bytes=");
+  if (options.signer !== undefined) swap("'OpenAI OpCo, LLC'", ps(options.signer));
+  // The person's PATH as it is when the holder ends.
+  const kind = "$(if ($own.GetValueNames() -contains 'Path') {$own.GetValueKind('Path')})";
+  const other =
+    "$(if ($own.GetValue('CLAWTRATE_PATH_CHANGED') -ne 'keep') {'another setting gone, '})";
+  const says = `[IO.File]::WriteAllText(${ps(path)},[string]${other}+${kind}+'|'+${STORED})`;
+  swap(/\n\} catch \{(?=if \(\$clawtrate\.Done\))/u, `\n${says}\n} catch {${says}; `);
+  await enters();
+  const child = setUpStarter()({
+    command: options.narrow
+      ? ready.launch.command.replace(/System32/iu, "SysWOW64")
+      : ready.launch.command,
+    ...{ env: { ...windows!.env }, cwd: home },
+    args: [
+      ...ready.launch.args.slice(0, -1),
+      `. ([scriptblock]::Create([IO.File]::ReadAllText(${ps(before)})))\n${code}`,
+    ],
+  });
+  children.push(child);
+  void child.exited.then(leaves);
+  return {
+    end: () => child.end(),
+    /** How it ended: `ran`, or the reason, and whether the PATH was left. */
+    result: child.exited.then((end) =>
+      end.started ? (ready.failed(end) ?? "ran") + left : "no start",
+    ),
+    /** The PATH's kind and text, once it has ended but for a script that ended the process. */
+    path: () => readFileSync(path, "utf8"),
+  };
+}
+
+/**
+ * What Codex's script does with the person's PATH, in the same .NET calls: read with its variables
+ * filled in, and written back whole as plain text unless its folder is on it.
+ */
+const CODEX_PATH = `
+if ([Environment]::GetEnvironmentVariable('STAND_IN','User') -ne 'yes') {throw 'no stand-in'}
+$bin=Join-Path $env:LOCALAPPDATA "Programs\\OpenAI\\Codex\\bin"
+$userPath=[Environment]::GetEnvironmentVariable("Path","User")
+$on=@("$userPath".Split(';') | Where-Object {$_.TrimEnd('\\') -ieq $bin}).Count -gt 0
+if (!$on) {[Environment]::SetEnvironmentVariable("Path",$(if ([string]::IsNullOrWhiteSpace($userPath)) {$bin} else {"$bin;$userPath"}),"User")}
+`;
+
+const onWindows = describe.runIf(process.platform === "win32");
+
+onWindows.concurrent("Codex's install in Windows PowerShell", () => {
+  beforeAll(() => {
+    place = profile();
+  });
+  afterAll(() => Promise.all(children.map((child) => child.end())));
+
+  it(
+    "#2109: the text that was fetched runs whole and as it is, with nothing of the engine's environment and no policy given to it or to what it starts",
+    async () => {
+      const script = [
+        "\ufeffparam([string]$Release = 'latest')",
+        "Set-StrictMode -Version Latest",
+        '$ErrorActionPreference = "Stop"',
+        `# ${"\u00e4".repeat(100_000)}`,
+        `[IO.File]::WriteAllText("$env:USERPROFILE\\ran.txt", "$Release \u65e5\u672c $PSScriptRoot|")`,
+        `& "$env:COMSPEC" /d /c "set > %USERPROFILE%\\child.txt"`,
+      ].join("\r\n");
+      expect(await (await install(script)).result).toBe("ran");
+      expect(readFileSync(join(place.home, "ran.txt"), "utf8")).toBe("latest \u65e5\u672c |");
+      const child = readFileSync(join(place.home, "child.txt"), "utf8").toUpperCase();
+      expect(child).toContain("CODEX_NON_INTERACTIVE=1");
+      for (const name of ["PSEXECUTIONPOLICYPREFERENCE", "CLAWTRATE_"])
+        expect(child).not.toContain(name);
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: a policy for the whole PC or from its managers that keeps scripts from running ends it with nothing run, also a manager's that asks for signed downloads, and one that says what isn't known is told apart from those, and so are software restriction policies, whatever they say; one that lets them run doesn't, and neither does the PC's own that asks for those, or the person's",
+    async () => {
+      const cases: Record<string, [has: string, end: string]> = {
+        machine: [set("$machine", GROUP_POLICY, "AllSigned"), "blocked-by-policy"],
+        person: [set("$person", GROUP_POLICY, "Restricted"), "blocked-by-policy"],
+        off: [
+          `$at=$machine.CreateSubKey('${GROUP_POLICY}'); $at.SetValue('EnableScripts',0)`,
+          "blocked-by-policy",
+        ],
+        pc: [set("$machine", OWN_POLICY, "Restricted"), "blocked-by-policy"],
+        unknown: [set("$machine", OWN_POLICY, "Sometimes"), "could-not-check"],
+        unsaid: [set("$machine", GROUP_POLICY, "AllSigned", false), "could-not-check"],
+        "person-unknown": [set("$person", GROUP_POLICY, "Sometimes"), "could-not-check"],
+        "machine-signed": [set("$machine", GROUP_POLICY, "RemoteSigned"), "blocked-by-policy"],
+        "person-signed": [set("$person", GROUP_POLICY, "RemoteSigned"), "blocked-by-policy"],
+        "rules-level": [
+          `$at=$person.CreateSubKey('${RESTRICTIONS}'); $at.SetValue('DefaultLevel',262144)`,
+          "could-not-check",
+        ],
+        "rules-of-files": [
+          `[void]$machine.CreateSubKey('${RESTRICTIONS}\\0\\Hashes')`,
+          "could-not-check",
+        ],
+        "rules-of-signers": [
+          `$at=$machine.CreateSubKey('${RESTRICTIONS}'); $at.SetValue('AuthenticodeEnabled',1)`,
+          "could-not-check",
+        ],
+        "pc-signed": [set("$machine", OWN_POLICY, "RemoteSigned"), "ran"],
+        lets: [set("$machine", GROUP_POLICY, "Unrestricted"), "ran"],
+        own: [set("$person", OWN_POLICY, "Restricted"), "ran"],
+      };
+      const ends = await Promise.all(
+        Object.entries(cases).map(
+          async ([name, [has]]) =>
+            [name, await (await install(leave(`${name}.txt`), { has })).result] as const,
+        ),
+      );
+      expect(Object.fromEntries(ends)).toEqual(
+        Object.fromEntries(Object.entries(cases).map(([name, [, end]]) => [name, end])),
+      );
+      for (const [name, [, end]] of Object.entries(cases))
+        expect(existsSync(join(place.home, `${name}.txt`)), name).toBe(end === "ran");
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: a limited PowerShell session, administrator rights, a 32-bit PowerShell and a text other than the one fetched each end it with nothing run",
+    async () => {
+      const cases = [
+        [leave("limited.txt"), { first: LIMITED }],
+        [leave("whole.txt"), { whole: true }],
+        [leave("other.txt"), { swapped: `${leave("other.txt")} ` }],
+        [leave("narrow.txt"), { narrow: true }],
+      ] as const;
+      const [limited, whole, other, narrow] = await Promise.all(
+        cases.map(async ([script, options]) => (await install(script, options)).result),
+      );
+      const admin = asAdministrator();
+      expect([limited, whole, other, narrow]).toEqual([
+        "blocked-by-policy",
+        admin ? "as-administrator" : "ran",
+        "not-genuine",
+        "cannot-start",
+      ]);
+      expect(existsSync(join(place.home, "limited.txt"))).toBe(false);
+      expect(existsSync(join(place.home, "whole.txt"))).toBe(!admin);
+      expect(existsSync(join(place.home, "other.txt"))).toBe(false);
+      expect(existsSync(join(place.home, "narrow.txt"))).toBe(false);
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: only a script with OpenAI's valid signature runs: none, another signer's and a changed text aren't OpenAI's, and where Windows gives no clear answer that is said",
+    async () => {
+      // A list of a module's commands, which does nothing when it is run.
+      const theirs = readFileSync(
+        join(
+          ...[process.env.ProgramFiles!, "PowerShell", "7", "Modules"],
+          ...["Microsoft.PowerShell.Utility", "Microsoft.PowerShell.Utility.psd1"],
+        ),
+        "utf8",
+      );
+      const signer = "Microsoft Corporation";
+      const windows = { signed: "windows", signer };
+      const cases: Record<string, [script: string, options: Options, end: string]> = {
+        "as that maker signed it": [theirs, windows, "ran"],
+        "another signer": [theirs, { signed: "windows" }, "not-genuine"],
+        "a changed text": [theirs.replace("GUID", "Guid"), windows, "not-genuine"],
+        "no signature": [leave("unsigned.txt"), windows, "not-genuine"],
+        "nearly the name": [
+          leave("nearly.txt"),
+          { signed: signs("Valid", "OpenAI OpCo, LLc") },
+          "not-genuine",
+        ],
+        "not known": [leave("not-known.txt"), { signed: signs("UnknownError") }, "could-not-check"],
+        "an error": [
+          leave("error.txt"),
+          { signed: "\nfunction Get-AuthenticodeSignature {throw 'a stand-in'}\n" },
+          "could-not-check",
+        ],
+      };
+      expect(cases["a changed text"]![0]).not.toBe(theirs);
+      const ends = await Promise.all(
+        Object.entries(cases).map(
+          async ([name, [script, options]]) =>
+            [name, await (await install(script, options)).result] as const,
+        ),
+      );
+      expect(Object.fromEntries(ends)).toEqual(
+        Object.fromEntries(Object.entries(cases).map(([name, [, , end]]) => [name, end])),
+      );
+      for (const name of ["unsigned", "nearly", "not-known", "error"])
+        expect(existsSync(join(place.home, `${name}.txt`)), name).toBe(false);
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: a script that ends PowerShell itself never counts as installed, whatever it says as it ends",
+    async () => {
+      const [left, ended] = await Promise.all([
+        install(`${CODEX_PATH}\nexit 0`, {
+          has: "$own.SetValue('Path','%NOPE%\\x','ExpandString')",
+        }),
+        install("[Environment]::Exit(0)"),
+      ]);
+      expect([await left.result, await ended.result]).toEqual([
+        "installer-failed",
+        "installer-failed",
+      ]);
+      expect(left.path()).toBe(`ExpandString|${place.bin};%NOPE%\\x`);
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: the person's PATH comes out as it was stored with Codex's folder in front, also after a failed install that wrote it or one that changed every variable it could, and stays as it is wherever anything else changed it; no other setting of the person's is touched, and a PATH that can't be put right at the second try either is said beside how it ended",
+    async () => {
+      const { bin } = place;
+      const own = "%USERPROFILE%\\bin;%NOPE%\\x;;D:\\Zubeh\u00f6r\\\u65e5\u672c";
+      const filled = own.replace("%USERPROFILE%", place.home);
+      const X = "ExpandString";
+      const edit = (text: string, kind: string) => `\n$own.SetValue('Path',${text},'${kind}')`;
+      const cases: Record<
+        string,
+        { was: [text: string, kind: string]; more?: string; ends: string; how?: string }
+      > = {
+        variables: { was: [own, X], ends: `${X}|${bin};${own}` },
+        "the script's own variable": {
+          was: ["%USERPROFILE%\\bin;D:\\%CODEX_NON_INTERACTIVE%\\tools", X],
+          ends: `${X}|${bin};%USERPROFILE%\\bin;D:\\%CODEX_NON_INTERACTIVE%\\tools`,
+        },
+        "no PATH": { was: ["", ""], ends: `String|${bin}` },
+        "every variable changed": {
+          was: [own, X],
+          more:
+            "\nGet-Variable | Where-Object {$_.Name -like 'c[tl]*' -or 'was','ours','theirs','read','key','k' -contains $_.Name} |" +
+            " ForEach-Object {Set-Variable $_.Name 0 -Force -ErrorAction SilentlyContinue}",
+          ends: `${X}|${bin};${own}`,
+        },
+        "put right at the second try": {
+          was: [own, X],
+          more: "\n$clawtrate.Key.Close()",
+          ends: `${X}|${bin};${own}`,
+        },
+        "can't be put right": {
+          ...{
+            was: [own, X],
+            more: "\n$clawtrate.Read={throw 'a stand-in'}",
+            how: "ran, PATH left",
+          },
+          ends: `String|${bin};${filled}`,
+        },
+        "can't be put right, and failed": {
+          ...{ was: [own, X], how: "installer-failed, PATH left" },
+          more: "\nSet-StrictMode -Version Latest; $clawtrate.Read={throw 'a stand-in'}; exit 1",
+          ends: `String|${bin};${filled}`,
+        },
+        "changed before the second try": {
+          was: [own, X],
+          more: `${edit("'E:\\new'", "String")}\n$clawtrate.Key.Close()`,
+          ends: "String|E:\\new",
+        },
+        plain: { was: ["C:\\a;%B%", "String"], ends: `String|${bin};C:\\a;%B%` },
+        empty: { was: ["", X], ends: `${X}|${bin}` },
+        there: { was: [`${own};${bin}`, X], ends: `${X}|${own};${bin}` },
+        "changed in between": {
+          was: [own, X],
+          more: edit(`${STORED}+';E:\\new'`, "String"),
+          ends: `String|${bin};${filled};E:\\new`,
+        },
+        "put right in between": {
+          was: [own, X],
+          more: edit("'%NEW%\\x'", X),
+          ends: `${X}|%NEW%\\x`,
+        },
+        "failed after the write": {
+          ...{ was: [own, X], more: "\nthrow 'a stand-in'", how: "installer-failed" },
+          ends: `${X}|${bin};${own}`,
+        },
+        "ended itself after the write": {
+          ...{ was: [own, X], more: "\nexit 1", how: "installer-failed" },
+          ends: `${X}|${bin};${own}`,
+        },
+      };
+      const ends = await Promise.all(
+        Object.entries(cases).map(async ([name, { was, more = "" }]) => {
+          const at = await install(CODEX_PATH + more, {
+            has: was[1] && `$own.SetValue('Path',${ps(was[0])},'${was[1]}')`,
+          });
+          return [name, `${await at.result} ${at.path()}`];
+        }),
+      );
+      expect(Object.fromEntries(ends)).toEqual(
+        Object.fromEntries(
+          Object.entries(cases).map(([name, { ends, how = "ran" }]) => [name, `${how} ${ends}`]),
+        ),
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: with a PATH that can't be read as text nothing runs, and an install that fails before it writes leaves the PATH alone",
+    async () => {
+      const [number, failed] = await Promise.all([
+        install(leave("number.txt"), { has: "$own.SetValue('Path',5,'DWord')" }),
+        install("throw 'a stand-in'", {
+          has: "$own.SetValue('Path','%NOPE%\\x','ExpandString')",
+        }),
+      ]);
+      expect(await number.result).toBe("path-unreadable");
+      expect(existsSync(join(place.home, "number.txt"))).toBe(false);
+      expect(await failed.result).toBe("installer-failed");
+      expect(failed.path()).toBe("ExpandString|%NOPE%\\x");
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: everything the script started ends with it, at its own end and where the engine ends it, and nothing else does",
+    async () => {
+      const ping = system("PING.EXE");
+      const args = ["-n", "600", "127.0.0.1"];
+      const starts = (name: string) =>
+        `$p=Start-Process -FilePath ${ps(ping)} -ArgumentList ${args.map(ps).join(",")} -WindowStyle Hidden -PassThru\n` +
+        `[IO.File]::WriteAllText("$env:USERPROFILE\\${name}", [string]$p.Id)\n`;
+      const pid = (name: string) => Number(readFileSync(join(place.home, name), "utf8"));
+      // A program of the test's own, started outside the install: it must outlive it.
+      const other = setUpStarter()({ command: ping, args, env: {}, cwd: place.home });
+      children.push(other);
+      const [ended, done] = await Promise.all([
+        install(`${starts("ended.txt")}[Threading.Thread]::Sleep(600000)`),
+        install(starts("done.txt")),
+      ]);
+      await until(() => expect(pid("ended.txt")).toBeGreaterThan(0));
+      expect(alive(pid("ended.txt"))).toBe(true);
+      await ended.end();
+      expect(await done.result).toBe("ran");
+      await until(() =>
+        expect([pid("ended.txt"), pid("done.txt")].map(alive)).toEqual([false, false]),
+      );
+      const still = new Promise((wake) => setTimeout(wake, 1_000, "running"));
+      expect(await Promise.race([other.exited, still])).toBe("running");
+    },
+    SLOW,
+  );
+});
