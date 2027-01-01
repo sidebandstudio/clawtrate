@@ -15,7 +15,14 @@ import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
-import { contrast, readPptx, readable, type Deck, type Shape } from "../src/work/pptx/pptx.ts";
+import {
+  contrast,
+  readPptx,
+  readable,
+  type Deck,
+  type Shape,
+  type Slide,
+} from "../src/work/pptx/pptx.ts";
 import { readPptxPhase } from "../src/work/pptx/PptxBody.tsx";
 import { PPTX_WORDS } from "../src/work/pptx/words.ts";
 import { zip } from "./docx-fixtures.ts";
@@ -26,10 +33,12 @@ import {
   launchPptx,
   longPptx,
   p,
+  ph,
   pic,
   picturesPptx,
   r,
   talkPptx,
+  tbl,
   xfrm,
 } from "./pptx-fixtures.ts";
 
@@ -461,4 +470,66 @@ describe("what a presentation's worker hands the page", () => {
     );
     expect(deck.pictures.map((each) => each?.type ?? null)).toEqual(["image/png", null, null]);
   }, 60_000);
+});
+
+const PLACE = xfrm(838200, 1825625, 10515600, 4351338);
+const numbered = (type: string, start?: number) =>
+  `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${type}"${start ? ` startAt="${start}"` : ""}/>`;
+const readSlides = async (...shapes: string[]) =>
+  (
+    await readPptx(
+      zip(deckFiles({ slides: shapes.map((each) => ({ layout: 1 as const, shapes: each })) })),
+    )
+  ).slides;
+const bulletsOf = (slide: Slide) =>
+  slide.shapes.flatMap((shape) =>
+    shape.kind === "text" ? shape.paras.map((para) => para.bullet) : [],
+  );
+const cellsOf = (slide: Slide) =>
+  slide.shapes.flatMap((shape) => (shape.kind === "table" ? shape.rows : []));
+
+describe("a numbered list on a slide", () => {
+  it("#9417: a list that starts at 1 is numbered 1, 2", async () => {
+    const list = ["Pack", "Load"].map((each) => p(r(each), 0, numbered("arabicPeriod"))).join("");
+    const [slide] = await readSlides(ph(null, 1, list));
+    expect(bulletsOf(slide!)).toEqual(["1.", "2."]);
+  });
+
+  it("#9417: a list that goes on from the slide before keeps its numbers", async () => {
+    const list = ["Drive", "Unload"]
+      .map((each) => p(r(each), 0, numbered("arabicPeriod", 3)))
+      .join("");
+    const [slide] = await readSlides(ph(null, 1, list));
+    expect(bulletsOf(slide!)).toEqual(["3.", "4."]);
+  });
+
+  it("#9417: a list in Roman numerals shows them", async () => {
+    const list = ["Scope", "Cost"].map((each) => p(r(each), 0, numbered("romanUcPeriod"))).join("");
+    const [slide] = await readSlides(ph(null, 1, list));
+    expect(bulletsOf(slide!)).toEqual(["I.", "II."]);
+  });
+});
+
+describe("a line break in a slide's table or notes", () => {
+  it("#9417: two paragraphs in one cell stay two lines", async () => {
+    const table = tbl(PLACE, [["Team"]]).replace("</a:p>", `</a:p><a:p>${r("Lead")}</a:p>`);
+    const [slide] = await readSlides(table);
+    expect(cellsOf(slide!)).toEqual([["Team\nLead"]]);
+  });
+
+  it("#9417: a line break in a cell does not run its words together", async () => {
+    const table = tbl(PLACE, [["Monday"]]).replace("</a:p>", `<a:br/>${r("Closed")}</a:p>`);
+    const [slide] = await readSlides(table);
+    expect(cellsOf(slide!)).toEqual([["Monday\nClosed"]]);
+  });
+
+  it("#9417: nor does one in the speaker's notes", async () => {
+    const files = deckFiles({ slides: [{ layout: 1, shapes: "", notes: ["Pause"] }] });
+    const notes = files.find((file) => file.name.includes("notesSlides/notesSlide1.xml"))!;
+    notes.data = String(notes.data).replace(
+      "</a:r></a:p>",
+      `</a:r><a:br/>${r("Then go on")}</a:p>`,
+    );
+    expect((await readPptx(zip(files))).slides[0]!.notes).toEqual(["Pause\nThen go on"]);
+  });
 });

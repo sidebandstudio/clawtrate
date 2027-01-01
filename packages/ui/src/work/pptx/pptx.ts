@@ -20,7 +20,7 @@ import {
   MAX_PPTX_SLIDES,
   pictureTypeOf,
 } from "@clawtrate/core";
-import { intIn, resolveTarget, type DocxPicture } from "../docx/docx.ts";
+import { formatNumber, intIn, resolveTarget, type DocxPicture } from "../docx/docx.ts";
 import { elements, parseXml, xmlText, XmlRefused, type XmlNode } from "../docx/xml.ts";
 import { openZip, ZipRefused, type Zip } from "../docx/zip.ts";
 
@@ -98,6 +98,16 @@ const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(
 const textOfRun = (run: XmlNode) =>
   kids(run, "t")
     .map((t) => t.children.filter((c): c is string => typeof c === "string").join(""))
+    .join("");
+
+/** A paragraph's text where only its words are drawn: its runs, fields and line breaks. */
+const textOfParagraph = (p: XmlNode) =>
+  elements(p)
+    .map((each) => {
+      const name = local(each.name);
+      if (name === "br") return "\n";
+      return name === "r" || name === "fld" ? textOfRun(each) : "";
+    })
     .join("");
 
 /** The first element named `name` at any depth under `node`. */
@@ -241,17 +251,9 @@ const BULLETS = ["•", "–", "•", "–", "•", "–", "•", "–", "•"];
 
 /** A number in an auto-numbered list's scheme. */
 function autoNumber(n: number, scheme: string): string {
-  const letters = (k: number) => {
-    let out = "";
-    for (let rest = k; rest > 0; rest = Math.floor((rest - 1) / 26))
-      out = String.fromCharCode(97 + ((rest - 1) % 26)) + out;
-    return out;
-  };
-  const base = scheme.startsWith("alphaLc")
-    ? letters(n)
-    : scheme.startsWith("alphaUc")
-      ? letters(n).toUpperCase()
-      : String(n);
+  const [, kind, letter] = /^(alpha|roman)([LU])c/.exec(scheme) ?? [];
+  const format = `${letter === "U" ? "upper" : "lower"}${kind === "roman" ? "Roman" : "Letter"}`;
+  const base = formatNumber(n, kind ? format : "decimal");
   return scheme.endsWith("ParenR")
     ? `${base})`
     : scheme.endsWith("ParenBoth")
@@ -393,6 +395,7 @@ class Reader {
       .find((value) => value !== undefined);
     const scale = (intIn(scaleAttr ?? "100000", 1_000, 100_000) ?? 100_000) / 100_000;
     const counters: number[] = [];
+    const lists: string[] = [];
     const out: Para[] = [];
     for (const p of kids(txBody, "p")) {
       // Each paragraph is something drawn, empty or not: it counts as one character.
@@ -457,12 +460,17 @@ class Reader {
       let bullet: string | null = null;
       const none = first((node) => (kid(node, "buNone") ? true : undefined));
       const char = first((node) => kid(node, "buChar")?.attrs.char);
-      const auto = first((node) => kid(node, "buAutoNum")?.attrs.type);
+      const auto = first((node) => kid(node, "buAutoNum")?.attrs);
       for (let deeper = level + 1; deeper < 9; deeper += 1) counters[deeper] = 0;
       if (!none && runs.length) {
-        if (auto) {
-          counters[level] = (counters[level] ?? 0) + 1;
-          bullet = autoNumber(counters[level]!, auto);
+        if (auto?.type) {
+          const start = intIn(auto.startAt, 1, 32_767) ?? 1;
+          // Another start or kind of number is another list.
+          const list = `${auto.type} ${start}`;
+          if (lists[level] !== list) counters[level] = 0;
+          lists[level] = list;
+          counters[level] = (counters[level] || start - 1) + 1;
+          bullet = autoNumber(counters[level]!, auto.type);
         } else if (char !== undefined || (from.kind === "body" && from.ph)) {
           // A symbol font's private characters draw as nothing here: a plain bullet stands in.
           const code = char?.codePointAt(0) ?? 0;
@@ -585,13 +593,7 @@ class Reader {
           if (uri.endsWith("/table") && box) {
             if (!this.count(1)) return;
             const cellText = (tc: XmlNode) =>
-              kids(kid(tc, "txBody"), "p")
-                .map((p) =>
-                  kids(p, "r")
-                    .map((r) => textOfRun(r))
-                    .join(""),
-                )
-                .join("\n");
+              kids(kid(tc, "txBody"), "p").map(textOfParagraph).join("\n");
             // Each row and each cell counts as one, empty or not, then a cell's text; past the
             // bound the table ends there.
             const rows: string[][] = [];
@@ -813,13 +815,7 @@ async function read(bytes: Uint8Array): Promise<Deck> {
       const ph = find(sp, "ph");
       if (ph?.attrs.type !== "body") continue;
       for (const p of kids(kid(sp, "txBody"), "p")) {
-        const text = kids(p, "r")
-          .map((r) =>
-            kids(r, "t")
-              .map((t) => t.children.filter((c): c is string => typeof c === "string").join(""))
-              .join(""),
-          )
-          .join("");
+        const text = textOfParagraph(p);
         // Notes are text drawn too: counted against the deck's budget, each note one more.
         const kept = reader.charge(text);
         if (kept.trim() && reader.count(1)) notes.push(kept);
