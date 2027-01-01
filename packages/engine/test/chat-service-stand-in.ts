@@ -794,6 +794,8 @@ export async function chatEngine(
     },
     links: () => shell().serviceLinks as ShellServiceLinks | undefined,
     waiting: () => call<ServiceWaiting[]>("waiting"),
+    /** Cancel, pressed beside the linking this app shows. */
+    cancel: () => call("cancel", { linkingId: f.links()?.linkingId }),
     /** Links the bot to `placeId`, step by step as a person does, and gives the link's id. */
     async link(placeId = DIRECT.placeId, botId = "maple", replaces: string | null = null) {
       const place = [CHANNEL, OTHER_CHANNEL, DISCORD_DIRECT, DISCORD_CHANNEL].find(

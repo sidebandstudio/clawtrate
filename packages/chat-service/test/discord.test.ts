@@ -374,7 +374,7 @@ describe("Discord", () => {
       expect(await uses()).toBe(LINES.chosen());
       expect(await engine.seen("place")).toMatchObject({ request: second.value.request });
       expect(places(engine)).toHaveLength(1);
-      expect(await engine.call(linking(first.value.request))).toMatchObject({ why: "expired" });
+      expect(first).toMatchObject({ ok: false });
       expect(await engine.call(linking(second.value.request))).toMatchObject({ ok: true });
     });
 

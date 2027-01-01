@@ -288,7 +288,7 @@ export function LinkingDialog({
   /** What the last press on this card was refused with. */
   answer: string | null;
   onChoose: (botId: string) => void;
-  /** Closes the card here at once, whatever the engine answers. */
+  /** Closes the card here at once, whatever the engine answers. Never once Link is pressed. */
   onCancel: () => void;
   onConfirm: (botId: string, replaces: string | null) => void;
   /** Starts what ran out of time once more. */

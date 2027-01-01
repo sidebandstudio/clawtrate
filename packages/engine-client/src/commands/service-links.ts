@@ -102,9 +102,9 @@ export const SERVICE_LINK_COMMANDS = {
       await begin(session, "start", service, { service }, linkingOf(service));
     }
   },
-  async cancelServiceLink({ stamp }, { client }) {
+  async cancelServiceLink({ linkingId, stamp }, { client }) {
     offered(client, stamp);
-    await call(client, "cancel");
+    await call(client, "cancel", { linkingId });
   },
   async confirmServiceLink({ botId, placeId, replaces, request, reviewed, stamp }, { client }) {
     if (offered(client, stamp).reviewed > reviewed) throw new Error(LINK_CHANGED);

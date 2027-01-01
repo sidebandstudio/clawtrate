@@ -2236,8 +2236,11 @@ export type BridgeCommand =
    * service can't do that yet, the service opens in the browser, as `startServiceLink` opens it.
    */
   | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
-  /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
-  | { type: "cancelServiceLink"; stamp: HelloStamp }
+  /**
+   * Ends the linking under way that the person sees, by its `linkingId`. Nothing is linked and
+   * nothing else changes. One that is being made goes on.
+   */
+  | { type: "cancelServiceLink"; linkingId: string; stamp: HelloStamp }
   /**
    * Links the bot to the place the service verified for `request`, as the person saw it at
    * `reviewed`. `replaces`: the person's own link that still stands in that place, which this one
@@ -7734,8 +7737,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "cancelServiceLink":
-      only(command, ["type", "stamp"]);
-      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+      only(command, ["type", "linkingId", "stamp"]);
+      return {
+        type: command.type,
+        linkingId: id(command.linkingId, "linking"),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "confirmServiceLink": {
       only(command, ["type", "request", "placeId", "botId", "replaces", "reviewed", "stamp"]);
       return {

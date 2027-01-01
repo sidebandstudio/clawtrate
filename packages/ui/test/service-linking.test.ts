@@ -156,20 +156,15 @@ async function shows(
     },
     invoke,
   } as unknown as ClawtrateBridge;
+  let on!: ReturnType<typeof useServiceLinks>;
   const List = () => {
-    const { card, refused, page } = useServiceLinks({
+    on = useServiceLinks({
       bots: BOTS,
       announce: () => {},
       shown: true,
       ...from,
     });
-    return createElement(
-      Fragment,
-      null,
-      refused(true),
-      card,
-      from.asked?.service ? page?.body : null,
-    );
+    return createElement(Fragment, null, on.refused(true), on.card, on.page?.body);
   };
   await act(() => {
     tree = create(createElement(BridgeProvider, { bridge, children: createElement(List) }), {
@@ -178,6 +173,10 @@ async function shows(
   });
   return {
     invoke,
+    /** What the section has for its list and its dialogs. */
+    on: () => on,
+    /** Its page, opened from Add app. */
+    opens: (service: string) => act(() => on.apps.find((each) => each.service === service)!.open()),
     /** Null: the connection is gone, with everything the engine said. */
     says: (next: Partial<ServiceLinksState> | null) =>
       act(() => {
@@ -224,6 +223,50 @@ it("#6401: a device that first sees a link being made cannot cancel it", async (
   expect(at.invoke).not.toHaveBeenCalled();
 });
 
+const button = (name: string) =>
+  tree!.root.findAllByType("button").find((each) => words(each) === name);
+
+it("#6401: Cancel names the linking it stands beside, and closes that one alone", async () => {
+  const slack = { asked: { service: "slack" as const }, first: null };
+  const browser: ServiceLinking = { step: "browser", service: "slack" };
+  const at = await shows({ linking: browser, linkingId: "l1" }, slack);
+  await act(() => (button("Cancel")!.props.onClick as () => void)());
+  const { invoke } = at;
+  expect(invoke.mock.calls).toMatchObject([[{ type: "cancelServiceLink", linkingId: "l1" }]]);
+  expect(button("Cancel")).toBeUndefined();
+  // The next one is at the same step, and is another.
+  await at.says({ linking: browser, linkingId: "l2" });
+  await act(() => (button("Cancel")!.props.onClick as () => void)());
+  expect(invoke.mock.calls.at(-1)).toMatchObject([{ linkingId: "l2" }]);
+});
+
+it("#6401: once Link is pressed, Cancel and Escape do nothing until its answer is there", async () => {
+  const at = await shows({ linking: asks(DIRECT), linkingId: "l1" });
+  const { promise, reject } = Promise.withResolvers<never>();
+  at.invoke.mockReturnValueOnce(promise);
+  await press({ "data-link": "" });
+  const kinds = () => at.invoke.mock.calls.map(([{ type }]) => type);
+  const stays = async () => {
+    expect(button("Cancel")!.props.disabled).toBe(true);
+    await escape();
+    expect(tree!.root.findAllByType("dialog")).toHaveLength(1);
+    expect(kinds()).toEqual(["confirmServiceLink"]);
+  };
+  await stays();
+  await at.says({
+    linking: { step: "linking", service: "slack", botId: "otto" },
+    linkingId: "l1",
+  });
+  await stays();
+  await at.says({ linking: asks(DIRECT), linkingId: "l1" });
+  await act(async () => reject(new Error("Slack can't be reached.")));
+  expect(alerts()).toContain("Slack can't be reached.");
+  expect(button("Cancel")!.props.disabled).toBe(false);
+  await escape();
+  expect(tree!.root.findAllByType("dialog")).toEqual([]);
+  expect(kinds()).toEqual(["confirmServiceLink", "cancelServiceLink"]);
+});
+
 it("#4187: the bot that answers in a place already is offered there before the one the person came from", async () => {
   const from = { asked: null, first: "pip" };
   const at = await shows({ links: [linkIn(DIRECT)], linking: asks(DIRECT) }, from);
@@ -246,14 +289,88 @@ it("#4187: the bot chosen is still chosen when the connection drops and the same
   expect(titles()).toEqual(["Let Otto answer you in Slack?"]);
 });
 
-it("#4187: a way back that came too late is said also while the engine still waits for the browser", async () => {
-  const late = { asked: { service: null }, first: null };
-  const at = await shows({ linking: { step: "browser", service: "slack" } }, late);
+const LATE = { asked: { service: null }, first: null };
+
+it("#4187: a way back that came too late says so where nothing waits for it", async () => {
+  await shows({ links: [linkIn(DIRECT)] }, LATE);
   expect(alerts()).toEqual([SERVICE_WORDS.lateReturn]);
-  // The question it goes on to has nothing of it.
-  await at.says({ linking: asks(DIRECT) });
-  expect(titles()).toEqual(["Let Otto answer you in Slack?"]);
-  expect(alerts()).toEqual([]);
+});
+
+it.each([
+  ["slack", "Adding Slack didn't finish. Press Cancel, then add Slack again."],
+  ["discord", "Adding Discord didn't finish. Press Cancel, then add Discord again."],
+] as const)(
+  "#6401: one the engine still waits for says how to start over, until that linking goes on (%s)",
+  async (service, unfinished) => {
+    const linking: ServiceLinking = { step: "browser", service };
+    const at = await shows({ linking, linkingId: `${service}-1` }, LATE);
+    expect(alerts()).toEqual([unfinished]);
+    const note = () => at.on().apps.find((each) => each.service === service)!.note;
+    expect(note()).toBe(unfinished);
+    // Its page says it beside Cancel, in place of what to press in the browser.
+    await at.opens(service);
+    expect(alerts()).toEqual([]);
+    expect(words(tree!.root)).toContain(unfinished);
+    expect(words(tree!.root)).not.toContain(SERVICE_WORDS.waitBrowser[service]);
+    expect(button("Cancel")).toBeDefined();
+    await at.says({ linking, linkingId: `${service}-2` });
+    expect(note()).toBe(SERVICE_WORDS.waitBrowser[service]);
+    expect(words(tree!.root)).not.toContain(unfinished);
+    // The question a linking goes on to has nothing of it.
+    await at.says({ linking: asks({ ...DIRECT, service }), linkingId: `${service}-2` });
+    expect(titles()[0]).toMatch(/^Let Otto answer/);
+    expect(words(tree!.root)).not.toContain(unfinished);
+  },
+);
+
+it("#6401: the row of a service that is linked already doesn't say it a second time", async () => {
+  const linking: ServiceLinking = { step: "browser", service: "slack" };
+  const at = await shows({ links: [linkIn(DIRECT)], linking, linkingId: "again-1" }, LATE);
+  expect(alerts()).toEqual([SERVICE_WORDS.unfinished.slack]);
+  const row = async () => {
+    let made!: Renderer;
+    await act(() => {
+      made = create(createElement("ul", null, at.on().rows));
+    });
+    return words(made.root);
+  };
+  expect(await row()).toContain("Harbour Press");
+  expect(await row()).not.toContain(SERVICE_WORDS.unfinished.slack);
+  // Once that is gone from under the list, the row says it.
+  await at.opens("slack");
+  expect(await row()).toContain(SERVICE_WORDS.unfinished.slack);
+});
+
+it("#6401: an older way back says nothing of a page that opened since this app started", async () => {
+  const linking: ServiceLinking = { step: "browser", service: "slack" };
+  const first = await shows({}, { asked: { service: "slack" }, first: null });
+  first.invoke.mockImplementationOnce(async () => {
+    await first.says({ linking, linkingId: "here-1" });
+  });
+  await act(async () => {
+    (tree!.root.findAllByProps({ "data-add": "slack" })[0]!.props.onClick as () => void)();
+  });
+  await act(() => tree!.unmount());
+  const at = await shows({ linking, linkingId: "here-1" }, LATE);
+  expect(alerts()).toEqual([SERVICE_WORDS.lateReturn]);
+  expect(at.on().apps[0]!.note).toBe(SERVICE_WORDS.waitBrowser.slack);
+});
+
+it("#6401: Done shows the workspace that was just linked, also from another one's page", async () => {
+  const first = linkIn(DIRECT);
+  const added = linkIn({ ...DIRECT, workspaceId: "T1OTHER", placeId: "D1OTHER" }, { id: "link-2" });
+  const linking: ServiceLinking = { step: "browser", service: "slack" };
+  const linked: ServiceLinking = { step: "linked", service: "slack", linkId: "link-2" };
+  const slack = { asked: { service: "slack" as const }, first: null };
+  const at = await shows({ links: [first], linking, linkingId: "l1" }, slack);
+  const linkChannel = async () => {
+    await press({ "data-link-channel": "" });
+    return at.invoke.mock.calls.at(-1);
+  };
+  await at.says({ links: [first, added], linking: linked });
+  await act(() => (button("Done")!.props.onClick as () => void)());
+  expect(tree!.root.findAllByType("dialog")).toEqual([]);
+  expect(await linkChannel()).toMatchObject([{ type: "linkServiceChannel", linkId: "link-2" }]);
 });
 
 it("#4187: moving a channel by linking it again names it as the question does, else as its link does", async () => {

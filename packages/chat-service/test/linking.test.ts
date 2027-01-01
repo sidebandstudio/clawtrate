@@ -1,7 +1,8 @@
 import type { ChatBegun, ChatStarted } from "@clawtrate/core";
 import { CHAT_FRAME_MAX_BYTES, CHAT_PROTOCOL } from "@clawtrate/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
+import { InstallationRoom } from "../src/installation-room.ts";
 import { LINES, PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest, type StandInEngine } from "./stand-ins.ts";
 import { ANA, createWorld, declined, FACE, ORIGIN, TEAM, TEAM_NAME, type World } from "./world.ts";
@@ -238,6 +239,7 @@ describe("linking", () => {
     const page = await back.text();
     expect(page).toContain(PAGES.admin.title);
     const code = /code=([A-Za-z0-9_-]+)"/.exec(page)![1]!;
+    expect(await engine.seen("declined")).toMatchObject({ request: early.request, why: "admin" });
     const why = { ok: false, why: "admin" };
     const finish = { kind: "finish", request: early.request, code };
     expect(await engine.call(finish)).toMatchObject(why);
@@ -388,6 +390,71 @@ describe("linking", () => {
       expect(world.slack.of("auth.revoke")).toEqual([]);
     });
 
+    it("#6401: an engine is told which requests hold what is written next, until each is let go", async () => {
+      const own = engineKey();
+      const engine = await world.engine({}, own);
+      await world.link(engine);
+      // One that still waits for its browser holds nothing.
+      await started(engine);
+      expect((await world.engine({}, own)).ready).not.toHaveProperty("requests");
+      const again = await world.engine({}, own);
+      const { request } = (await begin(again)).value;
+      await world.post(world.event(world.mention("here")));
+      await again.seen("place");
+      const back = await world.engine({}, own);
+      expect(back.ready.requests).toEqual([request]);
+      expect(await back.seen("place")).toMatchObject({ request });
+      // Over at once, also while its installation can't be reached.
+      world.host.lost.add("release");
+      expect(await back.call({ kind: "cancel", request })).toMatchObject({ ok: false });
+      expect(await back.call(channel(request))).toMatchObject({ ok: false, why: "expired" });
+      const later = await world.engine({}, own);
+      expect(later.ready.requests).toEqual([request]);
+      world.host.lost.delete("release");
+      expect(await later.call({ kind: "cancel", request })).toMatchObject({ ok: true });
+      expect(later.frames).not.toContainEqual(expect.objectContaining({ t: "place" }));
+      expect(world.host.everything()).not.toContain("hold:");
+      expect((await world.engine({}, own)).ready).not.toHaveProperty("requests");
+      expect(world.slack.of("auth.revoke")).toEqual([]);
+    });
+
+    it("#6401: one that could not be let go is over with its time", async () => {
+      const own = engineKey();
+      const engine = await world.engine({}, own);
+      await world.link(engine);
+      const { request } = (await begin(engine)).value;
+      world.host.lost.add("release");
+      await engine.call({ kind: "cancel", request });
+      world.pass(11 * 60_000);
+      await world.host.tick();
+      await world.host.settled();
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+      expect((await world.engine({}, own)).ready).not.toHaveProperty("requests");
+    });
+
+    it("#6401: given up before its installation has it, it holds nothing there after", async () => {
+      const own = engineKey();
+      const engine = await world.engine({}, own);
+      await world.link(engine);
+      const { hold } = InstallationRoom.prototype;
+      const { promise: gate, resolve: goes } = Promise.withResolvers<void>();
+      const holds = vi
+        .spyOn(InstallationRoom.prototype, "hold")
+        .mockImplementationOnce(async function (this: InstallationRoom, given) {
+          await gate;
+          return hold.call(this, given);
+        });
+      onTestFinished(() => (goes(), holds.mockRestore()));
+      engine.send({ t: "call", id: "begins", kind: "channel", linkId: "link-1" });
+      await vi.waitFor(() => expect(holds).toHaveBeenCalled());
+      const back = await world.engine({}, own);
+      const [request] = back.ready.requests!;
+      expect(await back.call({ kind: "cancel", request })).toMatchObject({ ok: true });
+      goes();
+      await world.host.settled();
+      expect(world.host.everything()).not.toMatch(/hold:|request:/);
+    });
+
     it("#4187: begun twice, the mention is for the newest, also from another engine", async () => {
       const engine = await world.engine();
       const other = await world.engine();
@@ -433,7 +500,7 @@ describe("linking", () => {
     });
   });
 
-  it("#4187: refusing at Slack links nothing", async () => {
+  it("#9167: refusing at Slack links nothing, and the engine hears of it at once", async () => {
     const engine = await world.engine();
     const { request, url } = await started(engine);
     const browser = await world.open(url);
@@ -444,6 +511,7 @@ describe("linking", () => {
     );
     const finish = { kind: "finish", ...(await declined(back)) };
     expect(finish.request).toBe(request);
+    expect(await engine.seen("declined")).toEqual({ t: "declined", request, why: "refused" });
     expect(world.host.everything()).not.toContain(finish.code);
     expect(await engine.call({ ...finish, code: "wrong" })).toMatchObject({
       ok: false,
@@ -474,6 +542,7 @@ describe("linking", () => {
         expect(invalid.status).toBe(410);
         expect(await invalid.text()).not.toContain("clawtrate://");
       }
+      expect(engine.frames.filter(({ t }) => t === "declined")).toEqual([]);
       const finish = { kind: "finish", ...(await declined(await back(state, cookie))) };
       expect(finish.request).toBe(value.request);
       expect((await back(state, cookie)).status).toBe(410);

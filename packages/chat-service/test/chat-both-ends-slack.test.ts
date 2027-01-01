@@ -224,6 +224,61 @@ it("#9164: in Slack the next message goes on with the chat, and says so when tha
   expect(await ends.chats()).toEqual([["person: And the red one?", "bot: The blue one."]]);
 });
 
+describe("another channel is being linked", () => {
+  /** Their own messages and a channel are linked, and Link a channel was pressed since. */
+  const asking = async () => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const linkId = await ends.link(person, "own");
+    await ends.link(person, "channel");
+    const { request } = await ends.engine.call<{ request: string }>("channel", { linkId });
+    return { ends, person, request };
+  };
+  const answered = async (ends: Ends, person: ReturnType<typeof atSlack>) => {
+    const told = () => person.sees("channel").filter((line) => line.includes("finish linking"));
+    // As that channel was linked.
+    const before = told();
+    await person.types("Is the light on?", "channel");
+    await soon(() => expect(ends.given).toHaveLength(1));
+    await soon(() => expect(person.sees("channel").join("\n")).toContain(ANSWER));
+    expect(told()).toEqual(before);
+  };
+
+  it("#6401: a question in a linked channel goes to its bot once the engine started again", async () => {
+    const { ends, person } = await asking();
+    await ends.start(await ends.cutOff());
+    await ends.quiet();
+    expect(ends.engine.links()?.linking).toBeNull();
+    await answered(ends, person);
+  });
+
+  it("#6401: so it does when only a later sign-in could let go of that linking", async () => {
+    const { ends, person } = await asking();
+    const home = await ends.cutOff();
+    ends.world.host.lost.add("release");
+    await ends.start(home);
+    await ends.quiet();
+    expect(ends.world.host.everything()).toContain("hold:");
+    ends.world.host.lost.delete("release");
+    await ends.blinks();
+    await ends.quiet();
+    await answered(ends, person);
+  });
+
+  it("#6401: that goes on over a line that was only cut, before and after the channel was chosen", async () => {
+    const { ends, person, request } = await asking();
+    await ends.blinks();
+    await ends.quiet();
+    await person.chooses("other");
+    const { placeId } = await chosen(ends, request, "C0OTHER");
+    await ends.blinks();
+    await ends.quiet();
+    await ends.engine.call("confirm", { request, placeId, botId: "maple", replaces: null });
+    await soon(() => expect(ends.engine.links()?.links).toHaveLength(3));
+    expect(ends.given).toEqual([]);
+  });
+});
+
 it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
   const ends = await bothEnds();
   const { engine, world } = ends;

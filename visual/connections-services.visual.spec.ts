@@ -944,11 +944,46 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("rail-notice")).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Add app" })).toBeEnabled();
         await picture(page, name("late"));
+      });
 
-        // The same while the engine still waits for the browser, as after the app was opened again.
-        await connections(page, "browser", theme);
+      test("#6401: one that comes back after Clawtrate was opened again says how to start over, beside Cancel", async ({
+        page,
+      }) => {
+        const unfinished = "Adding Slack didn't finish. Press Cancel, then add Slack again.";
+        await connections(page, "browser", theme, { says: "wait" });
         await openLink(page, OTHER_BACK);
-        await expect(late).toHaveText(words);
+        const list = page.getByRole("region", { name: "Connections" });
+        await expect(list.getByRole("alert")).toHaveText(unfinished);
+        await service(page, "slack", "Slack");
+        const card = page.getByTestId("service-slack");
+        await expect(card).toContainText(unfinished);
+        await expect(card).not.toContainText(PRESS_ALLOW);
+        await picture(page, name("unfinished"));
+        await card.getByRole("button", { name: "Cancel" }).click();
+        await expect(card).not.toContainText(unfinished);
+        await card.getByRole("button", { name: "Add to Slack" }).click();
+        await expect(card).toContainText(PRESS_ALLOW);
+        await expect(card).not.toContainText(unfinished);
+      });
+
+      test("#6401: another engine's services open on their list, with nothing open over it", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await page.getByRole("button", { name: "Manage Slack" }).click();
+        await expect(page.getByTestId("service-more")).toBeVisible();
+        const on = (gatewayId: string) =>
+          page.evaluate((id) => {
+            (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, gatewayId: id },
+            }));
+          }, gatewayId);
+        await on("another-engine");
+        await expect(title(page)).toHaveText("Connections");
+        await expect(row(page, "slack:T0HARBOUR")).toBeVisible();
+        await expect(page.getByTestId("service-more")).toHaveCount(0);
       });
 
       test("#4187: with a line under Settings' list in a low window, its last entry can still be reached and pressed", async ({

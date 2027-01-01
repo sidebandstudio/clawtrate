@@ -3,7 +3,7 @@
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { stableWorkspace } from "../src/chat/chat.ts";
 import type { ShellServiceLinks } from "../src/wire/frames.ts";
 import {
@@ -27,7 +27,7 @@ it("#4187: linking ends with nothing linked when it is cancelled, refused or tak
   const engine = await chatEngine(service);
   await start(engine);
   await soon(() => expect(engine.links()?.linking).toEqual({ step: "browser", service: "slack" }));
-  await engine.call("cancel");
+  await engine.cancel();
   await soon(() => expect(engine.links()?.linking).toBeNull());
   await soon(() => expect(service.calls.at(-1)).toMatchObject({ kind: "cancel" }));
 
@@ -62,6 +62,29 @@ it("#4187: linking ends with nothing linked when it is cancelled, refused or tak
   );
   expect(engine.links()?.links).toEqual([]);
   expect(service.links.size).toBe(0);
+});
+
+it("#9167: linking ends here as soon as the person cancels in the browser, and no later word of it ends the next one", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const ended = (why: string) =>
+    soon(() => expect(engine.links()?.linking).toMatchObject({ step: "ended", why }));
+  const first = await start(engine);
+  const over = { t: "declined", request: first.request };
+  service.frame({ ...over, why: "refused" });
+  await ended("refused");
+  const second = await start(engine);
+  service.frame({ ...over, why: "refused" });
+  service.frame({ t: "declined", request: second.request, why: "admin" });
+  await ended("admin");
+
+  // Allowed after all, in the same browser: what came back first says nothing of that.
+  const third = await start(engine);
+  await engine.call("finish", { request: third.request, code: "good" });
+  service.frame({ t: "declined", request: third.request, why: "refused" });
+  service.mention(third.request, CHANNEL);
+  const chosen = { step: "confirm", placeId: CHANNEL.placeId };
+  await soon(() => expect(engine.links()?.linking).toMatchObject(chosen));
 });
 
 it("#4187: once direct messages in Slack are linked, the card has the app's id where the service gave it, and a channel's has none", async () => {
@@ -282,7 +305,7 @@ it("#4187: a link in the same place is replaced only when the person saw it ther
   const engine = await chatEngine(service);
   const first = await engine.link(CHANNEL.placeId);
   await expect(engine.link(CHANNEL.placeId, "cedar")).rejects.toThrow("has changed");
-  await engine.call("cancel");
+  await engine.cancel();
   expect(engine.links()?.links).toMatchObject([{ id: first, botId: "maple" }]);
   // Seen there, it goes, though the service says that it is over before it says yes to the new one.
   const second = await engine.link(CHANNEL.placeId, "cedar", first);
@@ -380,6 +403,103 @@ async function phone(engine: Awaited<ReturnType<typeof chatEngine>>) {
   await soon(() => expect(links()).toBeDefined());
   return { ...device, links };
 }
+
+it("#6401: Cancel ends the linking it was pressed beside, and none that began since", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const other = await phone(engine);
+  const under = async (not?: string) => {
+    await soon(() => {
+      expect(engine.links()).toMatchObject({ linking: { step: "browser" } });
+      expect(engine.links()!.linkingId).not.toBe(not);
+    });
+    return engine.links()!.linkingId;
+  };
+  await start(engine);
+  const first = await under();
+  expect(first).toEqual(expect.any(String));
+  const { request } = await start(engine);
+  const linkingId = await under(first);
+  // The first one's end is said to the service, and nothing of the second.
+  await soon(() => expect(service.calls.map(({ kind }) => kind)).toContain("cancel"));
+  const before = service.calls.length;
+  for (const payload of [{ linkingId: first }, {}, { linkingId: null }])
+    await expect(engine.call("cancel", payload)).rejects.toThrow("can't be finished");
+  // It is said on its own device alone, and ends there alone.
+  expect(other.links()).not.toHaveProperty("linkingId");
+  expect((await other.ask("call", "serviceLinks.cancel", { linkingId })).ok).toBe(false);
+  expect(service.calls).toHaveLength(before);
+  expect(engine.links()).toMatchObject({ linking: { step: "browser" }, linkingId });
+
+  // The same one until it ends, whatever its step.
+  await engine.call("finish", { request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
+  expect(engine.links()!.linkingId).toBe(linkingId);
+  await engine.call("cancel", { linkingId });
+  await soon(() => expect(engine.links()?.linking).toBeNull());
+  expect(engine.links()).not.toHaveProperty("linkingId");
+  await expect(engine.call("cancel", { linkingId })).rejects.toThrow("can't be finished");
+});
+
+it("#6401: an engine lets go of the linkings the service names that it isn't at", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  const { request } = await start(engine);
+  const signsInAgain = async (ready: Record<string, unknown>) => {
+    const times = service.signedIn.length;
+    service.ready = ready;
+    service.cut();
+    await soon(() => expect(engine.links()?.reachable).toBe(false));
+    await engine.call("retry");
+    await soon(() => expect(service.signedIn).toHaveLength(times + 1));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+  };
+  await signsInAgain({ requests: [request, "gone.r1", null, "gone.r2"] });
+  const cancels = () => service.calls.filter(({ kind }) => kind === "cancel");
+  await soon(() =>
+    expect(cancels()).toMatchObject([{ request: "gone.r1" }, { request: "gone.r2" }]),
+  );
+  // A service that names none has nothing taken away.
+  await signsInAgain({});
+  await engine.call("finish", { request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "command" }));
+  expect(cancels()).toHaveLength(2);
+});
+
+it("#6401: a late Cancel leaves how the linking after it ended", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await start(engine);
+  await soon(() => expect(engine.links()?.linkingId).toBeDefined());
+  const { linkingId } = engine.links()!;
+  const { request } = await start(engine);
+  await expect(engine.call("finish", { request, code: "bad" })).rejects.toThrow("Nothing was");
+  const ended = { step: "ended", service: "slack", why: "refused" };
+  await soon(() => expect(engine.links()?.linking).toEqual(ended));
+  await expect(engine.call("cancel", { linkingId })).rejects.toThrow("can't be finished");
+  expect(engine.links()?.linking).toEqual(ended);
+});
+
+it("#6401: a link that is being made is made, whatever Cancel says meanwhile", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
+  const held = Promise.withResolvers<undefined>();
+  onTestFinished(() => held.resolve(undefined));
+  service.calling = ({ kind }) => (kind === "link" ? held.promise : undefined);
+  const { placeId } = DIRECT;
+  const made = engine.call("confirm", { request, placeId, botId: "maple", replaces: null });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linking" }));
+  expect(await engine.cancel()).toBeNull();
+  held.resolve(undefined);
+  await made;
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked" }));
+  expect(engine.links()?.links).toMatchObject([{ placeId, botId: "maple", trouble: null }]);
+  expect(service.calls.map(({ kind }) => kind)).not.toContain("cancel");
+});
 
 it("#4187: a linking is shown and finished on the device it began on, and the links on each", async () => {
   const service = await chatService();
