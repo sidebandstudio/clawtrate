@@ -24,7 +24,6 @@
     - paragraph: It leads to homelab.example.com, a Tailscale name. Expires at 5:45 PM.
     - paragraph: For another computer, press Copy code and paste it in Clawtrate there.
     - button "Copy code"
-    - status
     - button "Make a new code"
     - text: Don't have the app?
     - link "Get it on TestFlight":

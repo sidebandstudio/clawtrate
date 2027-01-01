@@ -172,6 +172,13 @@ textarea {
   }
 }
 
+/* Under a boxed command it is a line of its own; in a row it stands beside the button. */
+.copy-said {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .icon-button:disabled {
   background: var(--bg-bubble);
   box-shadow: none;

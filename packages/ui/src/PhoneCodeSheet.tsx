@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toQR } from "toqr";
 import { Dialog } from "./bots/Dialog.tsx";
-import { CopyFace, useCopied } from "./copied.tsx";
+import { CopyFace, CopySaid, useCopied } from "./copied.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
@@ -97,7 +97,6 @@ export const PHONE_SHEET_WORDS = {
     } Expires at ${clock(expiresAtMs)}.`,
   copy: "Copy code",
   elsewhere: "For another computer, press Copy code and paste it in Clawtrate there.",
-  copied: "Copied.",
   newCode: "Make a new code",
   making: "Making a code…",
   expired: "This code has expired.",
@@ -168,15 +167,13 @@ export function useExpired(expiresAtMs: number): boolean {
 
 /** Copy code, with a check while it has just copied. */
 function CopyCode({ link }: { link: string }) {
-  const { copied, copy } = useCopied();
+  const { copied, said, copy } = useCopied();
   return (
     <>
       <button type="button" className="button" onClick={() => void copy(link)}>
         <CopyFace copied={copied}>{W.copy}</CopyFace>
       </button>
-      <span className="visually-hidden" role="status" aria-live="polite">
-        {copied ? W.copied : ""}
-      </span>
+      <CopySaid said={said} />
     </>
   );
 }
@@ -264,7 +261,7 @@ export function PhoneCodeSheet({
             </p>
           )}
           <div className="b-actions phone-sheet-foot">
-            <CopyCode link={code.link} />
+            <CopyCode key={code.link} link={code.link} />
             {newCode(false)}
           </div>
         </>

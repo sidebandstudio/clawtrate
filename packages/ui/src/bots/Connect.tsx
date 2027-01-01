@@ -35,7 +35,7 @@ import { flushSync } from "react-dom";
 import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { CopyFace, useCopied } from "../copied.tsx";
+import { CopyFace, CopySaid, useCopied } from "../copied.tsx";
 import { ChevronIcon, CopyIcon, LockIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { recall, remember } from "./memory.ts";
@@ -113,6 +113,37 @@ type Where =
   | { view: "same"; provider: string }
   /** A key the gateway took whose account the read after it didn't show. */
   | { view: "key-check"; provider: string; known: string[] };
+
+/** Copy for one sign-in's link. Its own part, so what it says of a copy goes with the sign-in. */
+function CopySignInLink({
+  url,
+  onPress,
+}: {
+  url: string;
+  onPress: (control: HTMLElement) => void;
+}) {
+  const { copied, said, copy } = useCopied();
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-button copy"
+        data-variant="quiet"
+        aria-label="Copy the sign-in link"
+        title="Copy the link, to open it on another device"
+        onClick={(event) => {
+          onPress(event.currentTarget);
+          void copy(url);
+        }}
+      >
+        <CopyFace copied={copied}>
+          <CopyIcon />
+        </CopyFace>
+      </button>
+      <CopySaid said={said} />
+    </>
+  );
+}
 
 /**
  * The connect component's state and views. The caller draws its head and
@@ -288,7 +319,6 @@ export function useConnect({
   const firstMoreWayRef = useRef<HTMLButtonElement>(null);
   // Why the last Disconnect of a sign-in's account was refused, said under it.
   const [dropError, setDropError] = useState<string | null>(null);
-  const { copied: linkCopied, copy: copyLink } = useCopied();
   // Put back of the model a setup sign-in gave the bot (#932).
   const [putBack, setPutBack] = useState<{
     signInId: string;
@@ -1468,23 +1498,13 @@ export function useConnect({
             >
               Open browser
             </a>
-            <button
-              type="button"
-              className="icon-button copy"
-              data-variant="quiet"
-              aria-label="Copy the sign-in link"
-              title="Copy the link, to open it on another device"
-              onClick={(event) => {
-                toBrowser.current = { signInId: sign.id, control: event.currentTarget };
-                void copyLink(url).then((done) => {
-                  if (done === "copied") announce("Link copied");
-                });
+            <CopySignInLink
+              key={sign.id}
+              url={url}
+              onPress={(control) => {
+                toBrowser.current = { signInId: sign.id, control };
               }}
-            >
-              <CopyFace copied={linkCopied}>
-                <CopyIcon />
-              </CopyFace>
-            </button>
+            />
             <span className="spacer" />
             {cancelButton}
           </div>

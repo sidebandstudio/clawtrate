@@ -128,7 +128,6 @@ export const PEOPLE_WORDS = {
   waiting: (name: string) => `Waiting for ${name}`,
   waitingOwn: "Waiting for your device",
   copy: "Copy code",
-  copied: "Copied",
   cancelCode: "Cancel code",
   cancelFailed: "Couldn't cancel this code. It may still work. Press Cancel code again.",
   expired: "This code has expired.",

@@ -1,5 +1,6 @@
 import type { ConnectionState } from "@clawtrate/core";
-import { CopyFace, useCopied } from "./copied.tsx";
+import type { RefObject } from "react";
+import { CopyFace, CopySaid, useCopied } from "./copied.tsx";
 import { CopyIcon, EyeIcon } from "./icons.tsx";
 
 /**
@@ -35,22 +36,33 @@ export function AccessBar({ bot, connection }: { bot: string; connection: Connec
   );
 }
 
-/** A small copy button for one value, named for exactly what it copies. */
-export function CopyValue({ value, label }: { value: string; label: string }) {
-  const { copied, copy } = useCopied();
+/** A small copy button for one value on the screen, named for exactly what it copies. */
+export function CopyValue({
+  value,
+  label,
+  shown,
+}: {
+  value: string;
+  label: string;
+  shown: RefObject<Element | null>;
+}) {
+  const { copied, said, copy } = useCopied(shown);
   return (
-    <button
-      type="button"
-      className="icon-button copy"
-      data-variant="quiet"
-      aria-label={label}
-      title={copied ? "Copied" : label}
-      data-copied={copied || undefined}
-      onClick={() => void copy(value)}
-    >
-      <CopyFace copied={copied}>
-        <CopyIcon />
-      </CopyFace>
-    </button>
+    <>
+      <CopySaid said={said} />
+      <button
+        type="button"
+        className="icon-button copy"
+        data-variant="quiet"
+        aria-label={label}
+        title={copied ? "Copied" : label}
+        data-copied={copied || undefined}
+        onClick={() => void copy(value)}
+      >
+        <CopyFace copied={copied}>
+          <CopyIcon />
+        </CopyFace>
+      </button>
+    </>
   );
 }

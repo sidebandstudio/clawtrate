@@ -22,7 +22,6 @@
     - paragraph: Scan this with Clawtrate on your iPhone
     - paragraph: It leads to homelab on your Wi-Fi. Expires at 5:45 PM.
     - button "Copy code"
-    - status
     - button "Make a new code"
     - text: Don't have the app?
     - link "Get it on TestFlight":

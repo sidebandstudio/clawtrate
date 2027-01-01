@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge } from "../bridge.tsx";
 import { CommandLine } from "../ConnectScreen.tsx";
-import { CopyFace, useCopied } from "../copied.tsx";
+import { CopyFace, CopySaid, useCopied } from "../copied.tsx";
 import { CheckIcon } from "../icons.tsx";
 import { clock, PhoneSheetHead } from "../PhoneCodeSheet.tsx";
 import { OWN_MARK_ROW, OWN_MARK_WORDS as W } from "./own-mark-words.ts";
@@ -323,7 +323,7 @@ export function CodePanel({
   homeId: string | undefined;
 }) {
   const bridge = useBridge();
-  const { copied, copy } = useCopied();
+  const { copied, said, copy } = useCopied();
   const [opening, setOpening] = useState(false);
   const [notOpened, setNotOpened] = useState(false);
   const open = async (id: string) => {
@@ -359,9 +359,7 @@ export function CodePanel({
               <button type="button" className="button" onClick={() => void copy(command.line)}>
                 <CopyFace copied={copied}>{W.copy}</CopyFace>
               </button>
-              <span className="visually-hidden" role="status" aria-live="polite">
-                {copied ? W.copied : ""}
-              </span>
+              <CopySaid said={said} />
               <button
                 type="button"
                 className="button"
