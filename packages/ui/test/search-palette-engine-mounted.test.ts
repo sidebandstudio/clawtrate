@@ -139,8 +139,8 @@ function holdPauses() {
  * A real engine with two bots, each with "garden-plan.txt" in its folder, and the palette open over
  * a viewer of its own: the file search and its end through the real parser and session.
  */
-async function open() {
-  const started = await engine([]);
+async function open(script: Parameters<typeof engine>[0] = []) {
+  const started = await engine(script);
   const me = await peer(started.address);
   for (const name of ["Clover", "Daisy"]) {
     const botId = await bot(me, name);
@@ -244,6 +244,29 @@ function texts(node: Instance | string | unknown): string[] {
   const out = all.flatMap((child) => texts(child));
   return out.length > 0 && typeof children !== "object" ? [out.join("")] : out;
 }
+
+it("#9378: a link in an open chat is not found once the chat is settled, when nothing could open it", async () => {
+  const at = await open([[{ type: "say", pieces: ["See https://example.com/beds for it."] }]]);
+  const { me } = at;
+  const botId = me.client.state.bots[0]!.id;
+  const { key } = await me.apply({ type: "newTask", botId, label: "Beds" });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, (s) => s.transcripts[key]?.status === "ready");
+  await me.apply({ type: "sendMessage", key, text: "Go", mode: "auto", attachmentIds: [] });
+  await until(me.client, (s) => s.transcripts[key]!.items.some((i) => i.role === "assistant"));
+  await at.refresh();
+  await at.type("example.com");
+  await at.finishSearch();
+  const links = () => at.results().filter((each) => each.startsWith("Link"));
+  expect(links()).toEqual([expect.stringContaining("Beds")]);
+  const { connection } = me.client.state;
+  const stamp = { gatewayId: connection.gatewayId, target: connection.target };
+  await me.apply({ type: "archiveTask", key, stop: false, stamp });
+  await until(me.client, (s) => !s.tasksByBot[botId]!.some((t) => t.key === key));
+  await at.refresh();
+  expect(links()).toEqual([]);
+  at.viewer.dispose();
+});
 
 describe("a file search that stopped early", () => {
   it("#7327: says whose files weren't all searched, beside those it found and beside No results", async () => {

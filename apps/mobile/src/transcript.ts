@@ -405,11 +405,10 @@ export function runningWords(
   // A task update can follow the end of its run. Use the run's reported start before
   // falling back to when the task row changed.
   if (transcript && endedSince(transcript, task.runStartedAt ?? task.updatedAt)) return null;
-  // The gateway's row says it runs before this client has seen the run. That is
-  // news only while connected; a row kept from before is what was last seen.
+  // The task list says it runs before this client has seen the run.
   if (link.connected)
     return {
-      text: `The gateway reports a run for ${botName}.`,
+      text: "Working",
       name: botName,
       tone,
       state: "working",

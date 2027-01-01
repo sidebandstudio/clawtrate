@@ -9,6 +9,7 @@ import {
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 
@@ -74,7 +75,11 @@ it("#7750: a word in the open chat makes Search read no message and match no nam
     ...initialState.connection,
     ...{ status: "connected" as const, engine: true as const, gatewayId: "e", target: 1, hello: 1 },
   };
-  const base: ClawtrateState = { ...initialState, connection, bots };
+  const listed = { key: "beans-0", botId: "bot-0", title: "Soup" } as Task;
+  const base: ClawtrateState = {
+    ...{ ...initialState, connection, bots },
+    tasksByBot: { "bot-0": [listed] },
+  };
   const view = (transcript: Transcript) =>
     createElement(SearchPalette, {
       state: { ...base, transcripts: { "beans-0": transcript } },

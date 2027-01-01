@@ -1792,11 +1792,13 @@ export function SearchPalette({
     out.push(filesGroup());
 
     const linkRows: Row[] = links
-      .filter((link) => findIn(link.address, query))
-      .map((link) => {
+      .flatMap((link) => {
         const task = taskByKey.get(link.sessionKey);
-        const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
-        const title = task?.title ?? link.sessionKey;
+        // A chat settled while it is open has left the list, and can't be opened from here.
+        return task && findIn(link.address, query) ? [{ link, task }] : [];
+      })
+      .map(({ link, task }) => {
+        const { botId, title } = task;
         const rowKey = `link:${link.sessionKey}:${link.messageId}:${link.address}`;
         return {
           key: rowKey,
@@ -1818,12 +1820,12 @@ export function SearchPalette({
               {
                 botId,
                 sessionKey: link.sessionKey,
-                sessionId: task?.sessionId ?? null,
+                sessionId: task.sessionId,
                 messageId: link.messageId,
                 timestamp: null,
                 role: link.role,
               },
-              task !== undefined,
+              true,
               title,
             ),
         };
