@@ -763,7 +763,7 @@ describe("Undo of a delete that kept the bot's folder", () => {
     const { home, me, botId, undo, sent } = await deleted();
     const place = join(home, "bots", botId);
     mkdirSync(place);
-    const message = "Another folder is in its place.";
+    const message = `Another folder called ${botId} is in its place. Move or rename that folder, then try again.`;
     const taken = { kind: "refused", message, again: true, answered: true };
     expect(await undo()).toEqual(taken);
     // The same reason again is this try's own answer.

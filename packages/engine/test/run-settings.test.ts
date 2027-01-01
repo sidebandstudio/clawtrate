@@ -348,6 +348,11 @@ describe("a bot's own effort", () => {
     });
   });
 
+  it("#9348: what a bot hears about more effort is true with a plan and with an API key", () => {
+    expect(setEffort.description).toContain("Higher uses more tokens.");
+    expect(setEffort.description).not.toMatch(/\bplan\b/);
+  });
+
   it("#9118: think harder and think less go one level from what runs now, also from the model's own level", async () => {
     const s = own({ effort: null });
     expect(await s.run(setEffort, { effort: "higher" })).toBe(

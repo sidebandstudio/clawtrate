@@ -6,7 +6,6 @@
 import { test, type Page } from "@playwright/test";
 import type {
   ClawtrateState,
-  DeletedBot,
   PeopleRead,
   Person,
   PersonCode,
@@ -66,10 +65,6 @@ const listed = (people: Person[], more: Partial<Listed> = {}): Listed => ({
   may: { invites: ["owner", "manager", "member"], change: true },
   ...more,
 });
-const DELETED: DeletedBot[] = [
-  { id: 2, name: "Marlow", at: AT - 60 * MINUTES, forGood: true, by: "Kit", told: true },
-  { id: 1, name: "Ada", at: AT - 3 * 1440 * MINUTES, folderKept: true, by: "Noor", told: true },
-];
 const every = (minutes: number): UnclaimedRoutine["schedule"] => ({
   kind: "every",
   everyMs: minutes * MINUTES,
@@ -95,7 +90,6 @@ const code = (personId: string, more: Partial<PersonCode> = {}): PersonCode =>
 type Answers = {
   listPeople: PeopleRead;
   personCode?: PersonCode;
-  listDeletedBots?: { bots: DeletedBot[] };
   listUnclaimedRoutines?: { kind: "listed"; routines: UnclaimedRoutine[] };
   removePerson?: { kind: "done" | "failed" };
   cancelPersonCode?: { kind: "done" };
@@ -115,7 +109,6 @@ const says = (page: Page, answers: Partial<Answers>) =>
     const fixture = scene.clawtrateFixture;
     if (scene.engineSays === undefined) {
       const told: Record<string, unknown> = {
-        listDeletedBots: { bots: [] },
         listUnclaimedRoutines: { kind: "listed", routines: [] },
         claimRoutine: { kind: "done" },
         setOwnerName: { kind: "done" },
@@ -184,13 +177,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await expect(opener).toBeFocused();
       });
 
-      test("#3617: everyone is listed with their role and devices, a long name whole, with the bots others deleted at the foot", async ({
+      test("#3617: everyone is listed with their role and devices, a long name whole", async ({
         page,
       }) => {
-        const settings = await open(page, theme, {
-          listPeople: listed(PEOPLE),
-          listDeletedBots: { bots: DELETED },
-        });
+        const settings = await open(page, theme, { listPeople: listed(PEOPLE) });
         const rows = settings.getByTestId("person");
         await expect(rows).toHaveCount(PEOPLE.length);
         await expect(rows.first()).toContainText("You");
@@ -199,10 +189,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         for (const row of await rows.all())
           expect(await row.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
         await shot(page, "several");
-        const foot = settings.getByRole("group", { name: "Deleted bots" });
-        await expect(foot.locator(".sp-row")).toHaveCount(DELETED.length);
-        await foot.scrollIntoViewIfNeeded();
-        await shot(page, "deleted");
       });
 
       test("#3617: a code is shown until someone joins with it, and its sheet then says who and on what", async ({

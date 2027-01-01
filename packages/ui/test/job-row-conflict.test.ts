@@ -97,7 +97,7 @@ describe("F-627: a job saved over one changed elsewhere, on the desktop", () => 
           visible: true,
           announce: () => {},
         }),
-        { createNodeMock: () => ({ focus() {}, select() {} }) },
+        { createNodeMock: () => ({ focus() {}, select() {}, querySelector: () => null }) },
       );
     });
     await act(async () => (changeButton()[0]!.props.onClick as () => void)());
@@ -183,7 +183,7 @@ it("#8490: a job too long for its row stays whole in the field and is said, and 
         visible: true,
         announce: () => {},
       }),
-      { createNodeMock: () => ({ focus() {}, select() {} }) },
+      { createNodeMock: () => ({ focus() {}, select() {}, querySelector: () => null }) },
     );
   });
   await act(async () => (changeButton()[0]!.props.onClick as () => void)());
@@ -232,7 +232,9 @@ describe("#1718: the job's field open as the person's access goes", () => {
       },
     } as unknown as ClawtrateBridge;
     await act(async () => {
-      tree = create(row(ON), { createNodeMock: () => ({ focus() {}, select() {} }) });
+      tree = create(row(ON), {
+        createNodeMock: () => ({ focus() {}, select() {}, querySelector: () => null }),
+      });
     });
     await act(async () => (changeButton()[0]!.props.onClick as () => void)());
     await act(async () =>
@@ -311,7 +313,9 @@ describe("#1718: the job's field open as the person's access goes", () => {
     const open = async () => {
       await act(async () => tree?.unmount());
       await act(async () => {
-        tree = create(row(ON), { createNodeMock: () => ({ focus() {}, select() {} }) });
+        tree = create(row(ON), {
+          createNodeMock: () => ({ focus() {}, select() {}, querySelector: () => null }),
+        });
       });
       await change();
     };

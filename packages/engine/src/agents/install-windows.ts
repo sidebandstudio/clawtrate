@@ -49,6 +49,8 @@ export interface WindowsReady {
   readonly launch: WindowsLaunch;
   /** Why it failed, from how it ended; undefined when it ended well. */
   failed(end: SetUpEnd): Reason | undefined;
+  /** Whether it is still protected as it was checked: asked right before its start. */
+  isHeld?(): boolean;
   /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
   readonly notStarted?: Reason;
   /**
@@ -82,6 +84,8 @@ export interface WindowsAttempt {
   talk(launch: WindowsLaunch, pick: (line: string) => string | undefined): AwayChild;
   /** Shows what it does now; `size` is of its download. */
   step(step: InstallStep, size?: string): void;
+  /** Says that the installer may have changed the person's PATH, and it couldn't be put back. */
+  pathLeft(): void;
 }
 
 /** Windows' own programs and the fixed variables an install runs with. */
@@ -107,9 +111,9 @@ function isBelow(folder: string, path: string): boolean {
 /**
  * Those of this PC; none where Windows' own folder, the profile, the local application data or `home`
  * is not a plain path on a drive, the temporary folder, where installs have theirs, isn't in `home`,
- * which others can't write to, or Windows' programs can't be run. libuv gives a child the engine's own
- * value of each logon variable that its environment lacks, and Node does with
- * `NODE_V8_COVERAGE`, so every one of them is named here, the unused ones empty.
+ * which others can't write to, Windows' programs can't be run, or its processor is another kind.
+ * libuv gives a child the engine's own value of each logon variable that its environment lacks, and
+ * Node does with `NODE_V8_COVERAGE`, so every one of them is named here, the unused ones empty.
  */
 export function windowsPlaces(
   env: Readonly<Record<string, string>>,
@@ -118,6 +122,7 @@ export function windowsPlaces(
   isPlain: (path: string) => boolean = isPlainPath,
   arch: string = process.arch,
 ): WindowsPlaces | undefined {
+  if (arch !== "x64" && arch !== "arm64") return undefined;
   const root = variable(env, "SYSTEMROOT", true) ?? "C:\\Windows";
   const profile = variable(env, "USERPROFILE", true) ?? home;
   const local = variable(env, "LOCALAPPDATA", true) ?? win32.join(profile, "AppData", "Local");
@@ -314,7 +319,7 @@ async function removeMade(
 /** What an install takes from the engine. */
 export interface WindowsInstalling extends Pick<
   WindowsAttempt,
-  "windows" | "get" | "after" | "now" | "step"
+  "windows" | "get" | "after" | "now" | "step" | "pathLeft"
 > {
   readonly agent: BotAgent;
   readonly install: WindowsInstall;
@@ -426,7 +431,15 @@ export async function installOnWindows(
     });
     const preparing = async () => {
       const got = await install.prepare({
-        ...{ folder, windows, after, now, over: signal, get: engine.get },
+        ...{
+          folder,
+          windows,
+          after,
+          now,
+          over: signal,
+          get: engine.get,
+          pathLeft: engine.pathLeft,
+        },
         step: (step, size) => {
           if (!signal.aborted) engine.step(step, size);
         },
@@ -446,7 +459,7 @@ export async function installOnWindows(
     const still = await isThere();
     if (still !== false) return still ? "already" : "cannot-start";
     // With no wait from here to the start.
-    if (!isStill(home, attempt)) return "cannot-start";
+    if (!isStill(home, attempt) || got.isHeld?.() === false) return "cannot-start";
     const notStarted = got.notStarted ?? "cannot-start";
     let child: SetUpChild;
     try {

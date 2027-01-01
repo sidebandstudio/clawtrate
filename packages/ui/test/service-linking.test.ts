@@ -99,7 +99,10 @@ const linkIn = (place: ServiceLinkPlace, over: Partial<ServiceLink> = {}): Servi
   trouble: null,
   ...over,
 });
-const asks = (place: ServiceLinkPlace, request = "r1"): ServiceLinking => ({
+const asks = (
+  place: ServiceLinkPlace,
+  request = "r1",
+): Extract<ServiceLinking, { step: "confirm" }> => ({
   step: "confirm",
   request,
   chosenAt: place.direct ? null : 0,
@@ -122,7 +125,7 @@ async function shows(
   from: Pick<
     Parameters<typeof useServiceLinks>[0],
     "asked" | "first" | "engine" | "openUpdates"
-  > = {
+  > & { announce?: (words: string) => void } = {
     asked: null,
     first: null,
   },
@@ -162,6 +165,7 @@ async function shows(
       bots: BOTS,
       announce: () => {},
       shown: true,
+      openBot: null,
       ...from,
     });
     return createElement(Fragment, null, on.refused(true), on.card, on.page?.body);
@@ -240,6 +244,25 @@ it("#6401: Cancel names the linking it stands beside, and closes that one alone"
   expect(invoke.mock.calls.at(-1)).toMatchObject([{ linkingId: "l2" }]);
 });
 
+it("#6414: a place on another computer says so, and Link here instead is the yes to that", async () => {
+  const at = await shows({ linking: asks(DIRECT), linkingId: "l1" });
+  const pressed = () => at.invoke.mock.calls.at(-1)![0];
+  const { promise, resolve } = Promise.withResolvers<null>();
+  at.invoke.mockReturnValueOnce(promise);
+  expect(alerts()).toEqual([]);
+  await press({ "data-link": "" });
+  expect(pressed()).toMatchObject({ type: "confirmServiceLink" });
+  expect(pressed()).not.toHaveProperty("instead");
+  await at.says({ linking: { ...asks(DIRECT), elsewhere: true }, linkingId: "l1" });
+  await act(async () => resolve(null));
+  expect(alerts()).toEqual([
+    "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+  ]);
+  expect(button("Link")).toBeUndefined();
+  await act(() => (button("Link here instead")!.props.onClick as () => void)());
+  expect(pressed()).toMatchObject({ type: "confirmServiceLink", request: "r1", instead: true });
+});
+
 it("#6401: once Link is pressed, Cancel and Escape do nothing until its answer is there", async () => {
   const at = await shows({ linking: asks(DIRECT), linkingId: "l1" });
   const { promise, reject } = Promise.withResolvers<never>();
@@ -265,6 +288,65 @@ it("#6401: once Link is pressed, Cancel and Escape do nothing until its answer i
   await escape();
   expect(tree!.root.findAllByType("dialog")).toEqual([]);
   expect(kinds()).toEqual(["confirmServiceLink", "cancelServiceLink"]);
+});
+
+it("#5898: Link and Move identify the signed-in account and only Discord explains switching it", async () => {
+  const direct = { ...DIRECT, service: "discord" as const, workspaceId: "@me", workspace: null };
+  const channel = { ...DESK, service: "discord" as const };
+  const person = "Sky";
+  const hint = "Wrong account? Cancel, and switch accounts in your browser.";
+  const at = await shows({ linking: { ...asks(direct), person } });
+  const signed = () => {
+    expect(tree!.root.findAllByType("dt").map(words).at(-1)).toBe("Signed in as");
+    expect(tree!.root.findAllByType("dd").map(words).at(-1)).toBe(person);
+  };
+  /** What is read with the button that the keyboard starts on. */
+  const described = () => {
+    const [button] = tree!.root.findAllByProps({ "data-link": "" });
+    const ids = String(button!.props["aria-describedby"] ?? "").split(" ");
+    return ids.filter(Boolean).map((id) => words(tree!.root.findAllByProps({ id })[0]!));
+  };
+  signed();
+  expect(described()).toEqual([`Signed in as${person}`, hint]);
+  expect(words(tree!.root)).toContain(hint);
+  await at.says({ links: [linkIn(channel)], linking: { ...asks(channel, "r2"), person } });
+  await choosePip();
+  expect(titles()[0]).toMatch(/^Move /);
+  signed();
+  expect(described()).toEqual([`Signed in as${person}`, hint]);
+  expect(words(tree!.root)).toContain(hint);
+  await at.says({ linking: asks(direct, "r3") });
+  expect(words(tree!.root)).not.toContain("Signed in as");
+  expect(words(tree!.root)).not.toContain(hint);
+  expect(described()).toEqual([]);
+  await at.says({ linking: { ...asks(DIRECT, "r4"), person } });
+  signed();
+  expect(words(tree!.root)).not.toContain(hint);
+  expect(described()).toEqual([`Signed in as${person}`]);
+});
+
+it.each<ServiceLinking>([
+  { step: "linked", service: "slack", linkId: "link-1" },
+  { step: "ended", service: "slack", why: "expired" },
+  { step: "ended", service: "slack", why: "refused" },
+])("#5898: a new link says nothing of how the one before it came out (%o)", async (before) => {
+  const announce = vi.fn();
+  const at = await shows(
+    { links: [linkIn(DIRECT)], linking: before },
+    { asked: { service: "discord" }, first: null, announce },
+  );
+  const dialogs = () => tree!.root.findAllByType("dialog");
+  const { promise, reject } = Promise.withResolvers<never>();
+  at.invoke.mockReturnValueOnce(promise);
+  await press({ "data-add": "discord" });
+  expect(dialogs()).toEqual([]);
+  await act(async () => reject(new Error("Discord can't be reached.")));
+  expect(dialogs()).toEqual([]);
+  expect(alerts()).toEqual(["Discord can't be reached."]);
+  expect(announce).not.toHaveBeenCalled();
+  await at.says({ linking: { step: "browser", service: "discord" } });
+  await at.says({ linking: { step: "ended", service: "discord", why: "expired" } });
+  expect(dialogs()).toHaveLength(1);
 });
 
 it("#4187: the bot that answers in a place already is offered there before the one the person came from", async () => {
@@ -381,6 +463,16 @@ it("#4187: moving a channel by linking it again names it as the question does, e
   expect(titles()).toEqual(["Move #desk in Slack from Otto to Pip?"]);
 });
 
+it("#9166: before a channel is linked, its question says that an answer can hold something private", async () => {
+  const card = () => words(tree!.root.findAllByType("dialog")[0]!);
+  const warns = "so an answer can hold something private. You see each one before you post it.";
+  const at = await shows({ linking: asks(DESK) });
+  expect(card()).toContain(`Otto answers from its memory and Knowledge, ${warns}`);
+  await at.says({ linking: asks(DIRECT, "r2") });
+  expect(card()).toContain("Otto answers from its memory and Knowledge.");
+  expect(card()).not.toContain("private");
+});
+
 it("#4187: once a channel in Discord is linked, the card says to use its command there, and in Slack to mention Clawtrate", async () => {
   const ROTA: ServiceLinkPlace = {
     ...DESK,
@@ -441,6 +533,130 @@ it("#9201: Add to server stands beside a Discord channel alone, and only where t
   };
   expect(await linked(ROTA)).toContain("To ask with @Clawtrate too, add it to the server.");
   expect(await linked(DESK)).not.toContain("server");
+});
+
+it("#5898: Ask my bot works in every Slack channel only with your own live direct link in this workspace", async () => {
+  const room = linkIn(DESK, { id: "desk" });
+  const direct = linkIn(DIRECT);
+  const at = await shows({ links: [room, direct] }, { asked: { service: "slack" }, first: null });
+  const line = () => words(tree!.root);
+  const linked =
+    "On any message in Slack, open “…”, then Connect to apps. It works in the channels you linked, and only you see the answer.";
+  expect(line()).toContain(SERVICE_WORDS.askLine.slack);
+  for (const rest of [
+    [],
+    [{ ...direct, workspaceId: "T0OTHER" }],
+    [{ ...direct, by: "Sky" }],
+    [{ ...direct, trouble: "cleanup" as const }],
+    [{ ...direct, trouble: "sign-in-ended" as const }],
+  ]) {
+    await at.says({ links: [room, ...rest] });
+    expect(line()).toContain(linked);
+    expect(line()).not.toContain(SERVICE_WORDS.askLine.slack);
+  }
+  await at.says({ links: [room, direct] });
+  expect(line()).toContain(SERVICE_WORDS.askLine.slack);
+  expect(line()).not.toContain(linked);
+  await at.says({ links: [{ ...room, trouble: "place-gone" }] });
+  expect(line()).not.toContain(SERVICE_WORDS.askName);
+  await act(() => tree!.unmount());
+  await shows(
+    { links: [linkIn({ ...DESK, service: "discord" })] },
+    { asked: { service: "discord" }, first: null },
+  );
+  expect(line()).toContain(SERVICE_WORDS.askLine.discord);
+});
+
+it.each(["slack", "discord"] as const)(
+  "#5898: the first %s link offers the computer update once and clears it on the next attempt",
+  async (service) => {
+    const computer = "Devbox";
+    const engine = { computer, version: "0.0.9", app: "0.1.0" };
+    const browser = { step: "browser", service } as const;
+    const ended = { step: "ended", service, why: "outdated" } as const;
+    const at = await shows(
+      { linking: browser },
+      { asked: { service }, first: null, engine },
+      {
+        connection: { ...initialState.connection, status: "connected", engine: true, computer },
+        engineUpdate: { phase: "available", current: "0.0.9", newest: "0.1.0" },
+      },
+    );
+    await at.says({ linking: ended, reachable: false });
+    const name = service === "slack" ? "Slack" : "Discord";
+    const line = `Clawtrate on Devbox needs an update before you can link ${name}.`;
+    expect(words(tree!.root).split(line)).toHaveLength(2);
+    expect(words(tree!.root)).not.toMatch(/again|Nothing was linked|Couldn't link|Try again/);
+    expect(alerts()).toEqual([]);
+    const update = tree!.root
+      .findAllByType("button")
+      .find((each) => words(each) === "Update Clawtrate on Devbox")!;
+    await act(() => (update.props.onClick as (event: object) => void)({}));
+    expect(at.invoke.mock.calls).toEqual([[{ type: "updateEngine" }]]);
+    await at.says({ linking: browser });
+    expect(words(tree!.root)).not.toContain(line);
+    await at.says({ linking: { ...ended, why: "refused" } });
+    expect(words(tree!.root)).not.toContain("Update Clawtrate");
+    await at.says({ linking: { ...ended, service: service === "slack" ? "discord" : "slack" } });
+    expect(words(tree!.root)).not.toContain("needs an update");
+    await at.says({ linking: null });
+    expect(words(tree!.root)).not.toContain("needs an update");
+  },
+);
+
+it("#5898: the first link can lead to Updates even when the browser step and refusal arrive together", async () => {
+  const openUpdates = vi.fn();
+  const ended = { step: "ended", service: "slack", why: "outdated" } as const;
+  const at = await shows(
+    { linking: ended },
+    { asked: { service: "slack" }, first: null, openUpdates },
+    {
+      connection: {
+        ...initialState.connection,
+        status: "connected",
+        engine: true,
+        computer: "this Mac",
+      },
+    },
+  );
+  expect(words(tree!.root)).not.toContain("Open Updates");
+  at.invoke.mockRejectedValueOnce(new Error("Nothing was linked."));
+  await press({ "data-add": "slack" });
+  await at.says({ linking: ended, reachable: false });
+  expect(alerts()).toEqual([]);
+  const button = tree!.root.findAllByType("button").find((each) => words(each) === "Open Updates")!;
+  await act(() => (button.props.onClick as () => void)());
+  expect(openUpdates).toHaveBeenCalledTimes(1);
+});
+
+it("#5898: a first link offers no update action while checking or to someone who cannot update the computer", async () => {
+  const computer = "Devbox";
+  for (const checking of [true, false]) {
+    const engine = { computer, version: "0.0.9", app: "0.1.0" };
+    const at = await shows(
+      { linking: { step: "browser", service: "slack" } },
+      { asked: { service: "slack" }, first: null, engine },
+      {
+        connection: {
+          ...initialState.connection,
+          status: "connected",
+          engine: true,
+          computer,
+          ...(!checking && { cantRunComputer: true }),
+        },
+        engineUpdate: checking
+          ? { phase: "checking" }
+          : { phase: "available", current: "0.0.9", newest: "0.1.0" },
+      },
+    );
+    await at.says({ linking: { step: "ended", service: "slack", why: "outdated" } });
+    expect(words(tree!.root)).toContain("before you can link Slack.");
+    expect(tree!.root.findAllByType("button").map(words)).not.toContainEqual(
+      expect.stringMatching(/Update|Try again/),
+    );
+    await act(() => tree!.unmount());
+    tree = null;
+  }
 });
 
 /** The page of Slack or Discord, with the engine too old for the channel service. */

@@ -1,6 +1,7 @@
 // Discord through the channel service (#4187): what Discord signed is what counts, whatever the
 // service says beside it. Its key and signatures are made for the test; nothing is Discord's.
-import { describe, expect, it } from "vitest";
+import type { ChatServiceFile } from "@clawtrate/core/chat-service";
+import { describe, expect, it, onTestFinished } from "vitest";
 import type { ServiceWaiting } from "../src/wire/frames.ts";
 import {
   chatEngine,
@@ -145,6 +146,28 @@ it("#4187: a file on the message that the asked one answers is only named", asyn
   );
 });
 
+it("#5898: a signed Discord question names the missing attachment in the private answer", async () => {
+  const { at, linkId, service } = await linked(DISCORD_DIRECT.placeId);
+  const asked = at.interaction({
+    data: {
+      name: "ask",
+      options: [
+        { name: "question", value: "Read it" },
+        { name: "file", value: "71" },
+      ],
+      resolved: {
+        attachments: { "71": { id: "71", filename: "notes.txt", size: 64 * 1024 * 1024 } },
+      },
+    },
+  });
+  service.deliver(linkId, asked);
+  await soon(() =>
+    expect(service.texts()).toEqual([
+      `The light is on.\n\nClawtrate couldn't get "notes.txt" from Discord.`,
+    ]),
+  );
+});
+
 it("#4187: in a server's channel the card is pressed with Discord's own signature on it", async () => {
   const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
   service.deliver(linkId, at.interaction());
@@ -247,6 +270,83 @@ it("#9202: what is posted is what the card said, also when its bot got another n
   expect(more).toEqual([]);
   expect(first).toMatch(/^\*\*Maple\*\*\n\n/);
   expect(`${first} ${second}`).toBe(waits!.reply!.text.trim());
+});
+
+describe("an answer to a command that wasn't posted whole", () => {
+  /** Its first post is there and its second isn't. `count`: how many posts Discord takes before that. */
+  const missed = async (count = 1) => {
+    const service = await chatService();
+    const at = discord();
+    const engine = await chatEngine(service, {
+      config: { origin: service.origin, discordKey: at.key },
+      answer: () => "The light is on. ".repeat(200),
+    });
+    const linkId = await engine.link(DISCORD_CHANNEL.placeId);
+    const asked = at.interaction();
+    service.deliver(linkId, asked);
+    await soon(async () => expect(await engine.waiting()).toHaveLength(1));
+    const [waits] = await engine.waiting();
+    const { reply, seq, taskId } = waits!;
+    let taken = 0;
+    service.sending = ({ what }) =>
+      what.as === "post" && ++taken > count
+        ? { outcome: "failed", why: "slow-down" }
+        : { outcome: "posted" };
+    expect(await engine.call("post", { seq, digest: reply!.digest })).toEqual({
+      outcome: "failed",
+    });
+    service.sending = () => ({ outcome: "posted" });
+    const now = async () => (await engine.call<ServiceWaiting[]>("waiting", { taskId }))[0]!;
+    /** What would forget the address in time: it is held for as long as there is one. */
+    const held = () =>
+      engine.clock.due().filter((each) => Math.abs(each - asked.reply.until) < 1_000).length > 0;
+    return { asked, engine, held, linkId, now, seq, service, text: reply!.text };
+  };
+
+  it("#9300: Try again posts what is missing at the command's own address, and nothing twice", async () => {
+    const { asked, engine, held, now, seq, service, text } = await missed();
+    expect(await now()).toMatchObject({ stands: "failed", reply: { part: true, again: true } });
+    expect((await now()).reply!.againMs).toBeGreaterThan(14 * 60_000);
+    expect((await now()).reply!.againMs).toBeLessThanOrEqual(15 * 60_000);
+    expect(held()).toBe(true);
+    expect(await engine.call("again", { seq })).toEqual({ outcome: "posted" });
+    expect(service.texts().join(" ")).toBe(text.trim());
+    expect(service.texts()).toHaveLength(2);
+    for (const { reply, what } of service.posted)
+      if (what.as === "post") expect(reply).toBe(asked.reply.token);
+    // Nothing more goes there, so the address is gone.
+    expect(held()).toBe(false);
+    expect((await now()).reply).not.toHaveProperty("againMs");
+    await expect(engine.call("again", { seq })).rejects.toThrow("already settled");
+  });
+
+  it.each([0, 1])(
+    "#9300: once Discord takes nothing there any more, it says so and can't go again (%i there)",
+    async (count) => {
+      const { engine, held, now, seq, service } = await missed(count);
+      engine.clock.advance(16 * 60_000);
+      const { reply, stands } = await now();
+      expect(stands).toBe("expired");
+      expect(reply?.part).toBe(count === 1 ? true : undefined);
+      for (const gone of ["again", "againMs"]) expect(reply).not.toHaveProperty(gone);
+      expect(held()).toBe(false);
+      await expect(engine.call("again", { seq })).rejects.toThrow("already settled");
+      expect(service.texts()).toHaveLength(count);
+    },
+  );
+
+  it.each(["the link ends", "another bot gets the place"])(
+    "#9300: its address is gone as soon as %s",
+    async (what) => {
+      const { engine, held, linkId, seq, service } = await missed();
+      expect(held()).toBe(true);
+      if (what === "the link ends") await engine.call("unlink", { linkId });
+      else await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+      await soon(() => expect(held()).toBe(false));
+      await expect(engine.call("again", { seq })).rejects.toThrow("already settled");
+      expect(service.texts()).toHaveLength(1);
+    },
+  );
 });
 
 describe("an answer at a command's own address, whose press may have come too late", () => {
@@ -378,9 +478,9 @@ describe("an answer in a server whose address went with a restart", () => {
     );
     service.sending = () => ({ outcome: "posted" });
     const { again, stands } = await startsAgain();
-    const [failed] = await stands();
-    expect(failed).toMatchObject({ stands: "failed" });
-    expect(failed!.reply).not.toHaveProperty("again");
+    const [over] = await stands();
+    expect(over).toMatchObject({ stands: "expired" });
+    expect(over!.reply).not.toHaveProperty("again");
     await expect(again.call("again", { seq })).rejects.toThrow("already settled");
     expect(service.texts()).toEqual([]);
   });
@@ -532,10 +632,10 @@ it("#4187: a press in a thread of the linked channel counts, and in one of anoth
 });
 
 /** A mention in a server that is answered, and its person's presses of "See it". */
-async function mentioned() {
+async function mentioned(files: ChatServiceFile[] = []) {
   const f = await linked(DISCORD_CHANNEL.placeId);
   const asked = written();
-  f.service.deliver(f.linkId, asked);
+  f.service.deliver(f.linkId, { ...asked, files });
   await soon(() => expect(f.service.cards()).toHaveLength(1));
   const { card } = f.service.cards()[0]!;
   const press = (which: "see" | "post" | "dont", over: Record<string, unknown> = {}) => {
@@ -547,6 +647,22 @@ async function mentioned() {
   const sent = (as: string) => f.service.posted.filter(({ what }) => what.as === as);
   return { ...f, asked, card, press, sent };
 }
+
+it("#5898: each See it copy and the approved Discord post name the same unreadable file", async () => {
+  const { card, press, service } = await mentioned([
+    { id: "71", name: "notes.txt", type: "", size: 0, unreadable: true },
+  ]);
+  const text = underQuestion(
+    `The light is on.\n\nClawtrate couldn't get "notes.txt" from Discord.`,
+    "",
+  );
+  for (let i = 0; i < 2; i++) expect(await service.got(press("see").eventId)).toBe("running");
+  await soon(() =>
+    expect(service.cards()).toMatchObject(Array.from({ length: 3 }, () => ({ card, text }))),
+  );
+  press("post");
+  await soon(() => expect(service.texts()).toEqual([text]));
+});
 
 it('#4187: "See it" shows the waiting answer at the address the press brought, each time it is pressed', async () => {
   const { asked, card, press, sent, service } = await mentioned();
@@ -699,3 +815,61 @@ it("#4187: the working line is ended once at most, and by the card itself where 
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(sent("status")).toEqual([]);
 });
+
+it("#5897: a server command begins a new chat with one private confirmation for its event", async () => {
+  const { at, linkId, service, seen } = await linked(DISCORD_CHANNEL.placeId);
+  const asked = at.interaction({
+    data: { name: "ask", options: [{ name: "question", value: "new chat" }] },
+  });
+  service.deliver(linkId, asked);
+  expect(await service.got(asked.eventId)).toBe("duplicate");
+  await soon(() =>
+    expect(service.sends).toMatchObject([
+      {
+        eventId: asked.eventId,
+        reply: asked.reply.token,
+        what: { as: "offer", card: asked.eventId, text: "New chat. What should Maple do?" },
+      },
+    ]),
+  );
+  expect(seen).toEqual([]);
+});
+
+it.each([14, 16])(
+  "#5897: a command's last frame carries its address only while live (%i minutes)",
+  async (minutes) => {
+    const at = discord();
+    const service = await chatService();
+    const held = Promise.withResolvers<string>();
+    onTestFinished(() => held.resolve("Ready."));
+    const engine = await chatEngine(service, {
+      config: { origin: service.origin, discordKey: at.key },
+      answer: () => held.promise,
+    });
+    const linkId = await engine.link(DISCORD_DIRECT.placeId);
+    const asked = at.interaction();
+    service.deliver(linkId, asked);
+    expect(await service.got(asked.eventId)).toBe("running");
+    await soon(() => expect(engine.opened).toHaveLength(1));
+    service.ahead += minutes * 60_000;
+    engine.clock.advance(minutes * 60_000);
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    held.resolve("Ready.");
+    await soon(() =>
+      expect(service.sends.at(-1)).toMatchObject({
+        eventId: asked.eventId,
+        what: { as: "status", status: "done" },
+      }),
+    );
+    if (minutes === 14) {
+      expect(service.texts()).toEqual(["Ready."]);
+      expect(service.sends.at(-1)?.reply).toBe(asked.reply.token);
+    } else {
+      expect(service.sends).toHaveLength(1);
+      expect(service.sends[0]?.what).toMatchObject({ alone: asked.eventId });
+      expect(service.sends[0]).not.toHaveProperty("reply");
+      expect(JSON.stringify(service.sends)).not.toContain(asked.reply.token);
+    }
+  },
+);

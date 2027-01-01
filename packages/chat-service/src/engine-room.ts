@@ -1225,8 +1225,11 @@ export class EngineRoom implements EnginePort {
     // It has it from before a cut, and the word of that was lost. What came of it follows, as the
     // engine says the last of each message until it knows that this arrived.
     const before = open?.before ?? true;
-    const again = said === "duplicate" && before && "text" in delivery && !asksNew(delivery);
-    const result = again ? "running" : said;
+    const typed = "text" in delivery;
+    const again = said === "duplicate" && before && typed && !asksNew(delivery);
+    // Nothing runs for a typed "new chat", also when the line that says it began comes first.
+    const began = said === "running" && typed && asksNew(delivery);
+    const result = again ? "running" : began ? "duplicate" : said;
     if (open) open.settle(result);
     else this.#has(delivery, result);
   }
@@ -1280,7 +1283,11 @@ export class EngineRoom implements EnginePort {
     for (const open of this.#open.values())
       if (open.linkId === linkId && open.press) open.over = "ended";
     const held = this.#letGo((one) => one.linkId === linkId, "ended");
-    if (why === "moved" && held.length > 0) this.#moved.set(linkId, held);
+    if (why === "moved") {
+      // What runs there is answered nowhere any more, so its sign goes as well.
+      held.push(...this.#runs().filter((run) => run.linkId === linkId && !run.whole));
+      if (held.length > 0) this.#moved.set(linkId, held);
+    }
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
     // Until the engine says it has it: `ready` tells one that is away now. With no reason that is
     // said by the links it names.
@@ -1302,20 +1309,21 @@ export class EngineRoom implements EnginePort {
       case "finish":
         return this.#finish(frame.request, frame.code);
       case "link": {
-        const { linkId, place, shown } = this.#toLink(frame);
+        const { keeps, linkId, place, shown } = this.#toLink(frame);
         if (!this.#count("calls")) throw new Refused("full");
         // Here first: an "end" finds it, and once the installation has it a message can come. So the
-        // name is asked for before that, as a message could be there before the answer to this.
+        // name is asked for before that, as a message could be there before the answer to this. One
+        // it keeps stands all the while, whatever comes of this.
         const link: Link = { installationId: place.installationId };
-        kept.put(`link:${linkId}`, link);
+        if (!keeps) kept.put(`link:${linkId}`, link);
         const server = await this.#serverName(place);
-        const stood = kept.get(`link:${linkId}`) !== undefined;
-        this.#unlink(linkId);
+        const stood = keeps || kept.get(`link:${linkId}`) !== undefined;
+        if (!keeps) this.#unlink(linkId);
         if (!stood) throw new Refused("expired");
         // What it is made of may have been given up meanwhile too.
         this.#toLink(frame);
-        kept.put(`link:${linkId}`, link);
-        const linked: boolean | null = await this.#parts
+        if (!keeps) kept.put(`link:${linkId}`, link);
+        const linked = await this.#parts
           .installation(place.installationId)
           .link({
             linkId,
@@ -1323,16 +1331,19 @@ export class EngineRoom implements EnginePort {
             request: frame.request as string,
             placeId: place.placeId,
             face: shown,
+            ...(keeps && { keeps: true as const }),
+            ...(frame.instead === true && { instead: true as const }),
           })
           .catch(() => null);
-        if (!linked) {
-          this.#unlink(linkId);
+        if (linked !== true) {
+          if (!keeps) this.#unlink(linkId);
           // It may have it and only the answer was lost: then it ends there too.
-          if (linked === null) {
+          if (!keeps && linked === null) {
             kept.put(`ending:${linkId}`, link);
             this.#wake(this.#parts.now() + MINUTE);
           }
-          throw new Refused("refused");
+          if (linked === null && frame.instead === true) throw new Refused("unsure");
+          throw new Refused(linked || "refused");
         }
         kept.delete(`request:${this.#secret(frame.request)}`);
         // That was of the sign-in before this one.
@@ -1394,8 +1405,9 @@ export class EngineRoom implements EnginePort {
   }
 
   /** What a `link` names, while it can still be linked. */
-  #toLink({ face: given, linkId, placeId, request: name }: Record<string, unknown>) {
+  #toLink({ face: given, linkId, placeId, request: name, ...asked }: Record<string, unknown>) {
     const { kept } = this.#host;
+    const keeps = asked.keeps === true;
     const shown = face(given);
     const request = this.#request(name);
     if (!token(linkId) || !shown) throw new Refused("refused");
@@ -1403,8 +1415,9 @@ export class EngineRoom implements EnginePort {
       throw new Refused("expired");
     const place = [request.private, request.shared?.place].find((one) => one?.placeId === placeId);
     if (request.stage !== "finished" || !place) throw new Refused("refused");
-    if (kept.get(`link:${linkId}`)) throw new Refused("used");
-    return { linkId, place, shown };
+    const there = kept.get(`link:${linkId}`) !== undefined;
+    if (there !== keeps) throw new Refused(there ? "used" : "refused");
+    return { keeps, linkId, place, shown };
   }
   /** What a Discord server is called, where the app was added to it. Passed on and kept nowhere here. */
   async #serverName({ audience, service, workspaceId: server }: ChatServicePlace): Promise<string> {
@@ -1833,6 +1846,8 @@ export class EngineRoom implements EnginePort {
     const secret = name.split(".")[1] ?? "";
     const request = this.#host.kept.get<Request>(`request:${secret}`);
     if (request?.stage !== "finished") return;
+    if (request.shared && called && !later && request.shared.place.placeId === place.placeId)
+      return this.#sendPlace(secret, request.shared, called);
     if (request.shared && (request.shared.later || !later)) return;
     const shared: NonNullable<Request["shared"]> = { place, at, ...(later && { later }) };
     this.#host.kept.put(`request:${secret}`, { ...request, shared } satisfies Request);

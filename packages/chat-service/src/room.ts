@@ -137,8 +137,8 @@ export type NotAllowed = "admin" | "declined";
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /**
-   * The link is over at its installation. What still waited for its computer, which won't run. Told
-   * again later, it comes with its reason alone.
+   * The link is over at its installation. What still waited for its computer, which won't run, and
+   * what runs there where it `moved`. Told again later, it comes with its reason alone.
    */
   ended(removed: ChatRemoved | Pick<ChatRemoved, "linkId" | "why">): Promise<HeldRun[]>;
   /**
@@ -201,13 +201,20 @@ export interface InstallationPort {
     request: string;
     until: number;
   }): Promise<boolean>;
+  /**
+   * Makes the link that `request` is for. With `keeps` it is there already and stays as it is.
+   * `elsewhere`: another engine has that place, and keeps it without `instead`. Neither that nor
+   * false changes anything, and the request can still be used.
+   */
   link(given: {
     linkId: string;
     engineId: string;
     request: string;
     placeId: string;
     face: ChatFace;
-  }): Promise<boolean>;
+    keeps?: true;
+    instead?: true;
+  }): Promise<boolean | "elsewhere">;
   face(engineId: string, linkId: string, face: ChatFace): Promise<boolean>;
   /** Null while this link is there. Else why it is over, where that is known. */
   gone(engineId: string, linkId: string): Promise<{ why?: ChatEnded } | null>;

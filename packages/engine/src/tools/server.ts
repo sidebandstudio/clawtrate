@@ -86,7 +86,7 @@ import { createRunChecks } from "./run-checks.ts";
 import { connectApp } from "./connect-app.ts";
 import { offeredServices, type ChatServiceConfig } from "../chat/service-config.ts";
 import { installAgent } from "./install-agent.ts";
-import { DEVICE_TOOLS, listDevices } from "./devices.ts";
+import { DEVICE_TOOLS, inviteSomeone, listDevices } from "./devices.ts";
 import { checkForUpdate, UPDATE_TOOLS, updateClawtrate } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
 import type { OwnSkills } from "../bots/own-skills.ts";
@@ -194,6 +194,7 @@ export const TOOLS: readonly Tool[] = [
   ...SETTING_CHANGE_TOOLS,
   ...ASKED_BOT_TOOLS,
   ...DEVICE_TOOLS,
+  inviteSomeone,
   ...UPDATE_TOOLS,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
@@ -218,6 +219,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== readUsage &&
       tool !== installAgent &&
       tool !== signInAgent &&
+      tool !== inviteSomeone &&
       tool !== removeOwnSkill &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
       !ASKED_BOT_TOOLS.includes(tool) &&
@@ -348,6 +350,8 @@ export interface ToolEndpointOptions {
   computerHost?: ComputerHost | null;
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
+  /** Whether other people can be invited here (`PEOPLE`). */
+  people?: boolean;
   /** What a bot can be made to ask about before each use (`bots/can-ask.ts`). */
   canAsk?: () => (bot: AskingBot) => CanAsk;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
@@ -847,6 +851,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ownWords: (turnId) => record.view((state) => ownWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.people && { people: true }),
     ...(options.canAsk && { canAsk: options.canAsk }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,

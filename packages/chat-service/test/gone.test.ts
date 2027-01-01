@@ -243,6 +243,23 @@ describe("an engine that is gone while something runs", () => {
     expect(texts()).toEqual(["Closed.", AWAY]);
   });
 
+  it("#5897: nothing is said of a typed new chat whose line came before the engine's word of it", async () => {
+    const engine = await start({ got: () => null });
+    await world.link(engine);
+    await world.post(world.event(world.direct("new chat"), { event_id: "Ev.new-chat" }));
+    const delivery = await engine.seen("event");
+    const line = "New chat. What should Otto do?";
+    // As after a cut: the engine says the line again by itself, and is then handed the message again.
+    await send(engine, delivery, { as: "post", text: line });
+    const { eventId, linkId } = delivery;
+    engine.send({ t: "got", linkId, eventId, result: "duplicate" });
+    await send(engine, delivery, { as: "post", text: "The next." }, { eventId: undefined });
+    expect(world.host.running()).toEqual([]);
+    await leaves(engine);
+    await later(AWAY_MS);
+    expect(texts()).toEqual([line, "The next."]);
+  });
+
   it("#4187: a link that another engine took over leaves no line that promises an answer", async () => {
     const engine = await start();
     await world.link(engine);

@@ -33,6 +33,7 @@ import {
   type BotChange,
   type BotChanger,
   type DeletedBots,
+  type RemovedBots,
   type BotReferences,
   type BotRuns,
   type BotWeek,
@@ -821,6 +822,9 @@ export const BOT_COMMANDS = {
       if (error instanceof NotAvailable) return { bots: [] };
       throw error;
     }
+  },
+  async listRemovedBots(_command, { client }) {
+    return (await client.read("bots.removed", {})) as RemovedBots;
   },
   async deletedBotsSaid({ ids }, { client }) {
     await client.call("bots.deleted.said", { ids });

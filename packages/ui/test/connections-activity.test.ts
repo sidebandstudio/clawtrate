@@ -76,8 +76,7 @@ it.each([
       info: { kind: "desktop", version: "1.0.0" },
       getState: () => state,
       subscribe: () => () => {},
-      invoke: async (command: BridgeCommand) =>
-        command.type === "listDeletedBots" ? { bots: [], wait: false } : [],
+      invoke: async () => [],
     } as unknown as ClawtrateBridge;
     function Section() {
       const { title, back, actions, body } = useConnectionsSection({

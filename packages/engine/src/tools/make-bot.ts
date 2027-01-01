@@ -59,6 +59,11 @@ export const makeBot = defineTool({
     if (settled === undefined) return titled(`The bot ${id} is being made.`);
     if (settled.payload.status !== "ready") return refuse(`The bot ${id} could not be made.`);
     const madeName = (settled.payload.bot as { name: string }).name;
-    return { text: `Made ${madeName}, id ${id}.`, title: madeName };
+    return {
+      text:
+        `Made ${madeName}, id ${id}. Tell the person its name and what it is for, in one or two ` +
+        "short sentences.",
+      title: madeName,
+    };
   },
 });

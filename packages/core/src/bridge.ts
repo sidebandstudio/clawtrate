@@ -230,6 +230,7 @@ import type {
   ImportResult,
   ClawtrateState,
   DeletedBots,
+  RemovedBots,
   GatewayStamp,
   MacLevel,
   PhoneStamp,
@@ -1854,6 +1855,8 @@ export type BridgeCommand =
   | { type: "listBotChangers" }
   /** On the engine, to its owner: the bots others deleted. None to anyone else, or from before. */
   | { type: "listDeletedBots" }
+  /** On the engine, to whoever may delete a bot: the deleted ones that can be put back. */
+  | { type: "listRemovedBots" }
   /** The owner was told of these deleted bots, by their ids. */
   | { type: "deletedBotsSaid"; ids: number[] }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
@@ -2253,7 +2256,8 @@ export type BridgeCommand =
   /**
    * Links the bot to the place the service verified for `request`, as the person saw it at
    * `reviewed`. `replaces`: the person's own link that still stands in that place, which this one
-   * takes over from; null where none does, also after one that ended.
+   * takes over from; null where none does, also after one that ended. `instead`: their yes that the
+   * bot on another of their computers stops answering there (`elsewhere`).
    */
   | {
       type: "confirmServiceLink";
@@ -2261,6 +2265,7 @@ export type BridgeCommand =
       placeId: string;
       botId: string;
       replaces: string | null;
+      instead?: true;
       reviewed: number;
       stamp: HelloStamp;
     }
@@ -2490,8 +2495,11 @@ export type BridgeCommand =
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
-  /** Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. */
-  | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
+  /**
+   * Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. With
+   * `later`, Put back in Settings: its routines stay paused, and another bot's name is never shared.
+   */
+  | { type: "restoreBot"; botId: string; stamp: GatewayStamp; later?: true }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string; source?: CopyOrigin }
@@ -2902,6 +2910,7 @@ export type BridgeResultByType = {
   readBotChanges: BotChange[];
   listBotChangers: BotChanger[];
   listDeletedBots: DeletedBots;
+  listRemovedBots: RemovedBots;
   deletedBotsSaid: void;
   listBotSkills: BotSkills;
   listUnusedSkills: { names: string[] };
@@ -5769,6 +5778,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, botId: botId(command.botId) };
     case "listBotChangers":
     case "listDeletedBots":
+    case "listRemovedBots":
       return { type: command.type };
     case "deletedBotsSaid":
       if (!Array.isArray(command.ids) || !command.ids.every(Number.isSafeInteger))
@@ -7762,13 +7772,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "confirmServiceLink": {
-      only(command, ["type", "request", "placeId", "botId", "replaces", "reviewed", "stamp"]);
+      only(command, [
+        "type",
+        "request",
+        "placeId",
+        "botId",
+        "replaces",
+        "instead",
+        "reviewed",
+        "stamp",
+      ]);
       return {
         type: command.type,
         request: id(command.request, "request"),
         placeId: id(command.placeId, "place"),
         botId: botId(command.botId),
         replaces: command.replaces === null ? null : id(command.replaces, "link"),
+        ...(command.instead === true && { instead: true as const }),
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
@@ -7987,6 +8007,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.later === true && { later: true as const }),
       };
     default:
       throw new Error("unknown command");

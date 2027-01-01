@@ -2644,6 +2644,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.picture",
       "bot.remove",
       "bot.restore",
+      "bots.removed",
       "bot.purge",
       "checkin.create",
       "checkin.team.create",
@@ -2896,6 +2897,7 @@ describe("#3617: what each role may ask for", () => {
         "set_run_time_limit",
         "copy_bot",
         "delete_bot",
+        "put_back_bot",
         "rename_device",
         "remove_device",
         "turn_sharing_off",
@@ -2990,6 +2992,8 @@ describe("#3617: what each role may ask for", () => {
         "connect_google",
         "computer",
         "connect_app",
+        // Opens nothing for a Member, and says who can.
+        "invite_someone",
       ],
     };
     const google = googleTools({ groups: ["calendar", "mail"] } as unknown as GoogleUse);

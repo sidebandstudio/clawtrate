@@ -247,7 +247,11 @@ export type StartSetUpProgram = (
 ) => SetUpChild;
 
 /** An away sign-in's program: the address it printed, and its standard input, once. */
-export type AwayChild = SetUpChild & Required<Pick<SetUpChild, "address" | "write">>;
+export type AwayChild = SetUpChild &
+  Required<Pick<SetUpChild, "address" | "write">> & {
+    /** Whether its process runs now, asked of the system: false before `exited`, which waits for its output. */
+    isRunning?(): boolean;
+  };
 
 /** Starts an away sign-in's program; `pick` gives a line's address, or none. It may throw. */
 export type StartAwayProgram = (
@@ -470,12 +474,20 @@ export const awayStarter =
       if (end.started) await within(closed, STOP_GRACE_MS);
       return end;
     });
-    return { exited, end: handle.end, address, write: writeOnce(child, handle) };
+    let ended = false;
+    void handle.exited.then(() => (ended = true));
+    return {
+      exited,
+      end: handle.end,
+      address,
+      isRunning: () => !ended && child.kill(0),
+      write: writeOnce(child, handle),
+    };
   };
 
 export const spawnAwayProgram: StartAwayProgram = awayStarter();
 
-export type InstallAnswer =
+export type InstallAnswer = (
   | { result: "already" | "installed" }
   | {
       result: "failed";
@@ -508,7 +520,14 @@ export type InstallAnswer =
         | "cannot-start";
       /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
       during?: InstallStep;
-    };
+    }
+) & {
+  /**
+   * On Windows only, beside any result: the installer may have changed the person's `PATH`, and it
+   * couldn't be put back (`INSTALL_WORDS.pathLeft`). Nothing keeps it after this answer.
+   */
+  pathLeft?: true;
+};
 
 export type SignInAnswer =
   | { result: "already" }
@@ -2271,6 +2290,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   ): Promise<InstallAnswer> => {
     const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
     let ran = false;
+    let pathLeft = {};
     const end = await installOnWindows({
       ...{ agent, home, start, stop, stopped, startTalk: startAway, get: fetch },
       ...{ install: onWindows[agent]!, windows: places!, limitMs: INSTALL_LIMIT_MS },
@@ -2278,6 +2298,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       now: () => clock.now(),
       closing: closing.signal,
       step: (step, size) => atStep(agent, step, size),
+      pathLeft: () => void (pathLeft = { pathLeft: true }),
       isThere: async (over) => {
         // Never the answer of a look already under way: the program can have come since it began.
         await looks.get(lookKey(defaultTarget(agent)));
@@ -2305,11 +2326,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (end !== "ran" && !(ran && ["installer-failed", "too-long", "timed-out"].includes(end)))
       return failed(end);
     let after = await Promise.race([lookAfterInstaller(agent, end === "ran"), shut]);
-    if (end !== "ran") return failed(end);
+    if (end !== "ran") return { ...failed(end), ...pathLeft };
     if (after !== "closed" && after.state === "not-found")
       after = await Promise.race([lookOnceMore(agent), shut]);
     if (closed || after === "closed") return failed("cannot-start");
-    return after.state === "not-found" ? failed("still-not-found") : { result: "installed" };
+    return {
+      ...(after.state === "not-found" ? failed("still-not-found") : { result: "installed" }),
+      ...pathLeft,
+    };
   };
 
   /**

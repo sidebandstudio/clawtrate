@@ -14,6 +14,7 @@ import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { ANOTHER_BOT, isOtherFileKey, otherFileBack, otherFileUndone } from "./bots/another-bot.ts";
 import { FAST_MODE } from "./bots/fast-mode.ts";
+import { LIMIT_SETTINGS } from "./bots/limit-settings.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import {
   BOT_DECIDERS,
@@ -87,6 +88,8 @@ export function ownerChangeRefusal(setting: string) {
     return settingRefusal(refused, { place: "subscriptions" });
   if (setting === "messages-from") return settingRefusal(refused, { part: "messages" });
   if (setting === "asks-first") return settingRefusal(refused, { part: "rules" });
+  if (setting === "run-limit" || setting === "week-limit")
+    return settingRefusal(refused, { part: setting });
   if (setting === "fast-mode") return settingRefusal(refused, { part: "fast-mode" });
   if (setting === "uses-mac") return settingRefusal(refused, { part: "mac-level" });
   return { refused };
@@ -315,6 +318,7 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
   },
   ...ACCESS_SETTINGS,
+  ...LIMIT_SETTINGS,
   ...ANOTHER_BOT,
   /** Its fast mode, which a bot turns on here: `of` is the bot. */
   "fast-mode": FAST_MODE,

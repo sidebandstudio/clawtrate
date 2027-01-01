@@ -1,5 +1,6 @@
 // Delete bot… on the engine (docs/parity.md F-050, F-276): a bot deleted from its settings with its
-// folder kept, which the engine moves under `bots/.removed`, one put back with Undo (#4726), one
+// folder kept, which the engine moves under `bots/.removed`, one put back with Undo (#4726) or
+// from Settings later (#9152), one
 // deleted with its folder, which goes for good (the web host's engine has no Trash), and one deleted
 // while its task is running, whose turn is stopped first. Each is read back from the engine's bots root, and from a fresh page.
 
@@ -168,6 +169,34 @@ test("#4726: Undo brings a deleted bot back with its folder, open again, and it 
   await expect(
     page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
   ).toBeVisible();
+});
+
+test("#9152: once Undo is gone, a deleted bot is put back from Settings with its folder, and its row goes", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Loquat");
+  await openBot(page, "Loquat");
+  const dialog = await openDelete(page, "Loquat");
+  await expect(dialog.getByTestId("delete-final")).toHaveText(
+    "After that, you can still put Loquat back in Settings.",
+  );
+  await dialog.getByTestId("delete-type").fill("Loquat");
+  await dialog.getByRole("button", { name: "Delete Loquat" }).click();
+  await expect(page.getByTestId("rail-notice")).toContainText("Loquat was deleted");
+  await goneFromRail(page, "Loquat");
+  await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page
+    .getByRole("navigation", { name: "Settings" })
+    .or(page.getByTestId("settings"));
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  const back = page.getByRole("button", { name: "Put back Loquat", exact: true });
+  await back.click();
+  await expect(back).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to chats" }).click();
+  await expect(botRow(page, "Loquat")).toHaveCount(1);
+  expect(keptBot(botId)?.name).toBe("Loquat");
+  expect(removedFolders(botId)).toEqual([]);
 });
 
 test("F-276: deleting with the folder ticked removes the bot's folder too", async ({ page }) => {

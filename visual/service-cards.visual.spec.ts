@@ -54,6 +54,7 @@ const CARDS = [
   "late",
   "again",
   "part",
+  "partly",
   "uncertain",
   "posted",
 ] as const;
@@ -64,7 +65,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const theme of ["dark", "light"] as const) {
       for (const name of CARDS)
-        test(`${name === "workspace" ? "#6454" : "#4187"}: the card ${name}, in ${theme}`, async ({
+        test(`${name === "workspace" ? "#6454" : name === "partly" ? "#9300" : "#4187"}: the card ${name}, in ${theme}`, async ({
           page,
         }) => {
           const card = await open(page, name, theme);
@@ -92,7 +93,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(bar).toContainText("Answer this now?");
       await open(page, "unnamed");
       await expect(asked.getByTestId("message-via")).toHaveText("Your Discord account");
-      await expect(bar).toContainText("Post this in Discord?");
+      await expect(bar).toContainText("Post this in the channel you linked on Dec 22 at 9:02 AM?");
     });
 
     test("#4187: a chat names the account each message from Slack came from, and none over one from Clawtrate", async ({

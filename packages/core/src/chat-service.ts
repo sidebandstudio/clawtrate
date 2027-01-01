@@ -304,7 +304,11 @@ export type ChatCall =
   | { t: "call"; id: string; kind: "finish"; request: string; code: string }
   /**
    * The person confirmed one bot for one place. From now on it is delivered. Answered with
-   * `ChatLinked` where a server's name is known, else with null.
+   * `ChatLinked` where a server's name is known, else with null. `keeps`: this engine has that
+   * place of theirs already, as `linkId`. It stays that link's, and only `request` is over: which
+   * bot answers there is for the engine to change. A place they have on another engine is answered
+   * `elsewhere`, and nothing has changed. With `instead`, once they said yes to that, the link
+   * there ends.
    */
   | {
       t: "call";
@@ -314,6 +318,8 @@ export type ChatCall =
       request: string;
       placeId: string;
       face: ChatFace;
+      keeps?: true;
+      instead?: true;
     }
   | { t: "call"; id: string; kind: "face"; linkId: string; face: ChatFace }
   /**
@@ -425,7 +431,8 @@ export interface ChatLinked {
  * stays the first one until `link` or `cancel`. Sent again after each `ready` until then, with no
  * name: the service keeps none. Once the person mentioned the app in another place since, it is
  * sent once more with `later`: still the first place, and nothing of the other. The engine then says
- * that a later mention was ignored.
+ * that a later mention was ignored. It is also sent again with the channel's `name`, once a press
+ * there gave it: Slack names none with a mention.
  */
 export interface ChatPlaceSeen {
   t: "place";
@@ -474,6 +481,11 @@ export type ChatDelivery = ChatServicePlace & {
    * a thread under it, and it goes on with what was said there last. Not said by an older service.
    */
   follows?: true;
+  /**
+   * From Slack: what the linked channel is called, with its `#`, where Slack said so with a press.
+   * It says it with no message. The service keeps it nowhere.
+   */
+  placeName?: string;
 } & (
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
@@ -619,7 +631,8 @@ export interface ChatSend {
     | { as: "card"; card: string; text: string; note?: string }
     /**
      * One line with one button, "Start a new chat", for the linked person alone. In a private
-     * conversation it is an ordinary post that stays.
+     * conversation it is an ordinary post that stays. One whose card is its own `eventId` says that
+     * the new chat has begun: a shared Discord place shows it with no button.
      */
     | { as: "offer"; card: string; text: string }
     /**
@@ -731,9 +744,22 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: false;
-      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first.
-       * `declined`, for it too: the person pressed Cancel there. */
-      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin" | "declined";
+      /**
+       * `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app
+       * first. `declined`, for it too: the person pressed Cancel there. `elsewhere`, for `link`
+       * alone: another engine has that place of theirs. `unsure`, for one with `instead`: whether the
+       * link there ended isn't known. This one isn't made.
+       */
+      why:
+        | "expired"
+        | "used"
+        | "not-yours"
+        | "full"
+        | "refused"
+        | "admin"
+        | "declined"
+        | "elsewhere"
+        | "unsure";
     };
 
 export type ChatFromService =

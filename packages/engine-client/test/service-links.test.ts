@@ -46,8 +46,8 @@ async function linking({
     return opened.at(-1)!;
   };
   const at = (step: string) => until(me.client, () => links().linking?.step === step);
-  /** Links the bot to the place asked about, and gives that link. */
-  const confirm = async (placeId: string, botId: string) => {
+  /** Links the bot to the place asked about, and gives that link. `replaces`: the one there. */
+  const confirm = async (placeId: string, botId: string, replaces: string | null = null) => {
     const asked = await until(me.client, () => {
       const { linking: now } = links();
       return now?.step === "confirm" && now;
@@ -61,7 +61,7 @@ async function linking({
       request,
       placeId,
       botId,
-      replaces: null,
+      replaces,
       reviewed,
       stamp,
     });
@@ -204,6 +204,48 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       },
     });
     expect(links().cannotLink).toEqual(cannotLink);
+  });
+
+  it("#6414: a linked channel goes to another bot, and stays the same link", async () => {
+    const { ada, bea, channel, confirm, links, me, service } = await linking();
+    const linkChannel = await channel();
+    const chosen = async (request: string) => {
+      await linkChannel();
+      await until(me.client, () => links().linking?.step === "command");
+      service.mention(`${service.signedIn.at(-1)}.${request}`, CHANNEL);
+    };
+    await chosen("r2");
+    const { id } = await confirm(CHANNEL.placeId, ada);
+    await chosen("r3");
+    await confirm(CHANNEL.placeId, bea, id);
+    await until(me.client, () =>
+      links().links.some((each) => each.id === id && each.botId === bea),
+    );
+    expect(links().links).toHaveLength(2);
+  });
+
+  it("#6414: what another computer has is asked about once more, and linked after the yes", async () => {
+    const { ada, at, links, me, service, start } = await linking();
+    const { placeId } = DIRECT;
+    service.elsewhere.add(placeId);
+    const { finish, request } = await start();
+    await finish("good");
+    await at("confirm");
+    const confirming = (more: { instead?: true } = {}) =>
+      me.apply({
+        ...{ type: "confirmServiceLink", request, placeId, botId: ada, replaces: null },
+        ...{ reviewed: links().reviewed, stamp: stampOf(me), ...more },
+      });
+    expect(links().linking).not.toHaveProperty("elsewhere");
+    await confirming();
+    await until(me.client, () => {
+      const { linking: now } = links();
+      return now?.step === "confirm" && now.elsewhere;
+    });
+    expect(links().links).toEqual([]);
+    await confirming({ instead: true });
+    const link = await until(me.client, () => links().links[0]);
+    expect(link).toMatchObject({ placeId, botId: ada, trouble: null });
   });
 
   it("#4187: a page says whether its linking still waits for the browser, went on, or is over", async () => {
@@ -386,6 +428,20 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
   });
 
+  it("#5898: the confirmation carries the signed-in Discord name only when the service gives one", async () => {
+    const { start, at, links, service, confirm, ada, me } = await linking({ both: true });
+    const { finish } = await start("discord");
+    await finish("good");
+    await at("confirm");
+    expect(links().linking).toMatchObject({ person: service.discordAccount.person });
+    const { id: linkId } = await confirm(DISCORD_DIRECT.placeId, ada);
+    await me.apply({ type: "linkServiceChannel", linkId, stamp: stampOf(me) });
+    await at("command");
+    service.mention(`${service.signedIn.at(-1)}.r2`, DISCORD_CHANNEL);
+    await at("confirm");
+    expect(links().linking).not.toHaveProperty("person");
+  });
+
   it("#5460: a channel in Discord is linked by the command there, with no page opened", async () => {
     const { at, bea, channel, confirm, links, me, opened, service } = await linking({ both: true });
     const linkChannel = await channel("discord");
@@ -426,6 +482,23 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       expect(made).toMatchObject({ botId: bea, direct: false });
     },
   );
+
+  it("#5898: the first Discord link ends with an update reason and opens no browser until a compatible attempt", async () => {
+    const { at, e, links, me, opened, service, start } = await linking({ both: true });
+    service.protocol++;
+    const attempt = start("discord");
+    await until(me.client, () => links().outdated === true);
+    e.clock.advance(11_000);
+    await expect(attempt).rejects.toThrow("Nothing was linked.");
+    await at("ended");
+    expect(links().linking).toEqual({ step: "ended", service: "discord", why: "outdated" });
+    expect(links()).not.toHaveProperty("outdated");
+    expect(opened).toEqual([]);
+    service.protocol--;
+    await start("discord");
+    await at("browser");
+    expect(opened).toHaveLength(1);
+  });
 
   it("#5859: says that the engine is too old for the channel service, until that takes it again", async () => {
     const { ada, confirm, e, links, me, service, start } = await linking();

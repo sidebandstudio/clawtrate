@@ -49,6 +49,7 @@ function computer() {
       now: Date.now,
       closing: new AbortController().signal,
       step: () => {},
+      pathLeft: () => {},
       isThere: async () => false,
       stopped: () => false,
       began: () => {},

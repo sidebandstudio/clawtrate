@@ -781,6 +781,10 @@ describe("a bot's own change to its daily run limit", () => {
       return { refused: (error as Error).message };
     }
   };
+  /** Why Otto's command alone, with no card before it, can't set `runsADay`. */
+  const raises = (e: Engine, from: Started, runsADay: number) =>
+    e.send("bot.run-setting.change", { botId: "otto", ...from, setting: "runs", runsADay }).receipt
+      .error;
   /** Otto's limit now. */
   const now = (e: Engine) => e.record().view((state) => state.bot("otto"))!.runsADay;
   /** The lines in Otto's main chat that say it changed its limit. */
@@ -829,31 +833,29 @@ describe("a bot's own change to its daily run limit", () => {
     expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
   });
 
-  it("#4319: it never raises its limit, its own lowering included, and the same number changes nothing", async () => {
+  it("#4319: its own command never raises its limit, its own lowering included, and the same number changes nothing", async () => {
     const e = engine();
     e.limit(20);
     const from = e.asked();
-    expect(await lowers(e, from, 21)).toEqual({ refused: ONLY_LOWER(20) });
+    expect(raises(e, from, 21)).toBe(ONLY_LOWER(20));
     expect(await lowers(e, from, 20)).toBe(
       "Your daily run limit is already 20. Nothing was changed.",
     );
     expect(lines(e)).toEqual([]);
     await lowers(e, from, 10);
-    expect(await lowers(e, from, 20)).toEqual({ refused: ONLY_LOWER(10) });
+    expect(raises(e, from, 20)).toBe(ONLY_LOWER(10));
     expect(now(e)).toBe(10);
     expect(lines(e)).toHaveLength(1);
     expect(commandScope("bot.run-setting.change")).toBeUndefined();
   });
 
-  it("#4319: asked to turn its limit off, it is told only the person can", async () => {
+  it("#4319: asked to turn its limit off with none there, it says so and changes nothing", async () => {
     const e = engine();
     const from = e.asked();
     expect(await lowers(e, from, 0)).toBe(
       "Your daily run limit is already off. Nothing was changed.",
     );
-    e.limit(20);
-    expect(await lowers(e, from, 0)).toEqual({ refused: ONLY_LOWER(20) });
-    expect(now(e)).toBe(20);
+    expect(lines(e)).toEqual([]);
   });
 
   it("#4319: a late call of a routine's run doesn't change it in the person's run that follows", async () => {

@@ -657,9 +657,13 @@ function pointLink(root: string, name: string, target: string): void {
  * answered by pointing `current` at the newer version that opened it; otherwise refused as it
  * always was (`RecordTooNewError`). A full disk while it changes the record or puts it back fails the
  * start with `NoSpaceError`, the record whole. A note or a copy something else blocks holds it as it is.
+ * `lock` is the home's, for a start that waited for it (`lockOnceFree` in `start.ts`).
  */
-export function openForStart(home: string, options: StartOpen): Opened {
-  const lock = lockForStart(home, HOME_LOCK);
+export function openForStart(
+  home: string,
+  options: StartOpen,
+  lock = lockForStart(home, HOME_LOCK),
+): Opened {
   try {
     // After taking the home, before reading the links. A stopped updater holds nothing.
     if (unlessBlocked(home, () => unlessGone(() => lstatSync(join(home, RETURN_LOCK)))))
@@ -672,7 +676,7 @@ export function openForStart(home: string, options: StartOpen): Opened {
 }
 
 /** `takeHomeLock` for a start, which says so when a program that is no engine has the lock's file. */
-function lockForStart(home: string, name: string): HomeLock {
+export function lockForStart(home: string, name: string): HomeLock {
   try {
     return takeHomeLock(home, name);
   } catch (error) {

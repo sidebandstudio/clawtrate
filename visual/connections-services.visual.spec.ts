@@ -48,7 +48,7 @@ async function connections(
     says,
     google = true,
   }: {
-    says?: "refuse" | "wait" | "late" | "not";
+    says?: "refuse" | "wait" | "late" | "not" | "held";
     google?: boolean | "offered" | "mixed" | "off";
   } = {},
 ) {
@@ -354,7 +354,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           link.getByRole("button", { name: "Unlink, Your direct messages with Clawtrate" }),
         ).toBeVisible();
         const canDo = page.getByTestId("service-can-do");
-        await expect(canDo).toContainText("Answer from its own files");
+        await expect(canDo).toContainText("Answer from its memory and Knowledge");
         await expect(canDo).not.toContainText("Its answers go to");
         await expect(canDo).toContainText("Who sees the answers");
         await expect(canDo).toContainText("Only you");
@@ -382,6 +382,18 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         );
         await expect(page.getByRole("switch")).toHaveCount(0);
         await picture(page, name("discord"));
+      });
+
+      test("#9166: the page says which files a bot knows in Slack, and opens its Knowledge", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(page.getByTestId("service-can-do")).toContainText(
+          "It knows the files in its Knowledge, not files from your chats in Clawtrate. In a channel, check for anything private before you post.",
+        );
+        await page.getByRole("button", { name: "Open Knowledge" }).click();
+        await expect(page.getByTestId("knowledge-page")).toBeVisible();
       });
 
       test("#4187: a bot uses its tools and accounts from Slack only once the person has said yes to what that means", async ({
@@ -476,7 +488,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #desk?");
         // The title has the place, and the time only where it has no name.
         await expect(confirm).not.toContainText(/Place|Where you mentioned|Its answers go to/);
-        await expect(confirm).toContainText("Otto can answer from its own files.");
+        await expect(confirm).toContainText(
+          "Otto answers from its memory and Knowledge, so an answer can hold something private. You see each one before you post it.",
+        );
         await expect(confirm).toContainText("Slack workspaceHarbour Press");
         await expect(confirm).toContainText("Only you, until you post one");
         await picture(page, name("mention"));
@@ -1013,7 +1027,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "Pip answers now",
         );
         await expect(pick.getByRole("radio", { name: /^Marlow/ })).toHaveAccessibleName(
-          "Marlow Runs on Codex. Not available here yet.",
+          "Marlow Runs on Codex. Only Claude Code bots can answer here for now.",
         );
       });
 
@@ -1068,7 +1082,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "true",
         );
         await expect(pick.getByRole("radio", { name: /Marlow/ })).toBeDisabled();
-        await expect(pick).toContainText("Runs on Codex. Not available here yet.");
+        await expect(pick).toContainText(
+          "Runs on Codex. Only Claude Code bots can answer here for now.",
+        );
         await picture(page, name("pick"));
         await pick.getByRole("radio", { name: /^Pip/ }).click();
         const move = page.getByTestId("link-move");
@@ -1266,6 +1282,44 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "discord", "Discord");
         await onlyAnswers(page, 1);
         await picture(page, name("rooms-discord"));
+      });
+
+      test("#9205: with only channels linked, the person's own Slack messages can be linked again", async ({
+        page,
+      }) => {
+        await connections(page, "channels", theme, { says: "wait" });
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const again = page.getByRole("button", { name: "Link direct messages" });
+        await expect(again).toHaveCount(0);
+        await page
+          .getByTestId("link-link-slack")
+          .getByRole("button", { name: /^Unlink/ })
+          .click();
+        const ask = page.getByTestId("confirm");
+        await ask.getByRole("button", { name: "Unlink", exact: true }).click();
+        await expect(page.getByTestId("link-link-slack")).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Link a channel" })).toHaveCount(0);
+        await again.click();
+        await expect(page.getByTestId("service-linking")).toContainText(
+          "Press Allow in your browser",
+        );
+
+        // While they are listed and only lack a permission, that has its own button.
+        await connections(page, "channels", theme);
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+            ...state,
+            serviceLinks: {
+              ...state.serviceLinks!,
+              links: state.serviceLinks!.links.map((each) =>
+                each.id === "link-slack" ? { ...each, trouble: "permission-missing" } : each,
+              ),
+            },
+          })),
+        );
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(page.getByRole("button", { name: "Allow in Slack" })).toBeVisible();
+        await expect(again).toHaveCount(0);
       });
 
       test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({
@@ -1545,7 +1599,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(confirm).toContainText(
           "Only you, in your direct messages with Clawtrate in Harbour Press",
         );
-        await expect(confirm).toContainText("Otto can answer from its own files.");
+        await expect(confirm).toContainText("Otto answers from its memory and Knowledge.");
         await expect(confirm).not.toContainText("Its answers go to");
         await picture(page, name("confirm"));
         await confirm.getByRole("button", { name: "Link", exact: true }).click();
@@ -1586,6 +1640,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await engineStep(page, "made");
         await expect(page.getByTestId("service-links")).toContainText("Goes to Otto.");
         await expect(page.getByTestId("link-done")).toHaveCount(0);
+      });
+
+      test("#6414: a conversation on another computer says what linking it here ends, and Link here instead links it", async ({
+        page,
+      }) => {
+        await connections(page, "confirm", theme, { says: "held" });
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("alert")).toHaveCount(0);
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await expect(confirm.getByRole("alert")).toHaveText(
+          "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+        );
+        const instead = confirm.getByRole("button", { name: "Link here instead" });
+        await expect(instead).toBeFocused();
+        await expect(confirm.getByRole("button", { name: "Link", exact: true })).toHaveCount(0);
+        await picture(page, name("elsewhere"));
+        await page.keyboard.press("Enter");
+        await expect(page.getByTestId("link-done")).toBeVisible();
       });
 
       test("#4187: what the engine refuses is said on the card, and Cancel and Escape close it all the same", async ({
@@ -2004,7 +2076,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "codex", theme);
         await service(page, "slack", "Slack");
         const card = page.getByTestId("service-slack");
-        await expect(card).toContainText("Your bots run on Codex. Not available here yet.");
+        await expect(card).toContainText(
+          "This works with Claude Code bots for now. Yours run on Codex.",
+        );
         await expect(card.getByRole("button", { name: "Add to Slack" })).toBeDisabled();
         await picture(page, name("codex"));
       });
