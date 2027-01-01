@@ -5,6 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
+import dns from "node:dns";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { createServer, type Server } from "node:https";
@@ -108,6 +109,22 @@ interface Proxy {
   open(): number;
 }
 
+/** Listens until the test ends: its port, and how many of its connections are still open. */
+async function listening(server: Pick<Server, "on" | "listen" | "address" | "close">) {
+  const open = new Set<Socket>();
+  server.on("connection", (socket: Socket) => {
+    open.add(socket);
+    socket.on("error", () => {});
+    socket.on("close", () => open.delete(socket));
+  });
+  const port = await listen(server);
+  cleanups.push(() => {
+    for (const socket of open) socket.destroy();
+    server.close();
+  });
+  return { port, open: () => open.size };
+}
+
 /**
  * A proxy that answers each request for a tunnel with `answer`: one of the words, or raw bytes.
  * `secure`: over TLS, with that certificate. `ends`: it closes the connection after the answer.
@@ -119,18 +136,14 @@ async function proxyThat(
     secure = undefined as keyof typeof pairs | undefined,
     host = "127.0.0.1",
     ends = false,
+    maxVersion = undefined as Tls.SecureVersion | undefined,
   } = {},
 ): Promise<Proxy> {
-  const open = new Set<Socket>();
   const tunnels: Proxy["asked"] = [];
   const names: unknown[] = [];
   const server = secure
-    ? createServer({ ...pairs[secure] })
+    ? createServer({ ...pairs[secure], maxVersion })
     : (createHttpServer() as unknown as Server);
-  server.on("connection", (socket: Socket) => {
-    open.add(socket);
-    socket.on("close", () => open.delete(socket));
-  });
   server.on("secureConnection", (socket) => names.push(socket.servername));
   server.on("connect", (request, client: Socket) => {
     tunnels.push({ to: request.url!, headers: request.headers });
@@ -153,17 +166,49 @@ async function proxyThat(
     far.on("data", (bytes: Buffer) => client.write(bytes));
     far.on("close", () => client.end());
   });
-  const port = await listen(server);
-  cleanups.push(() => {
-    for (const socket of open) socket.destroy();
-    server.close();
-  });
+  const { port, open } = await listening(server);
   return {
     way: `${secure ? "HTTPS" : "PROXY"} ${host}:${port}`,
     asked: tunnels,
     named: names,
-    open: () => open.size,
+    open,
   };
+}
+
+/**
+ * What the system names as a proxy with TLS, but answers a connection's first bytes with `bytes` as
+ * they are. Without any it sends nothing. `ends`: it closes the connection after that.
+ */
+async function rawTlsProxy(bytes?: string | Buffer, ends = false) {
+  const { port, open } = await listening(
+    createTcpServer((client) =>
+      client.once("data", () => {
+        if (bytes) client.write(bytes);
+        if (ends) client.end();
+      }),
+    ) as unknown as Server,
+  );
+  return { way: `HTTPS 127.0.0.1:${port}`, open };
+}
+
+/** A proxy with TLS whose refusal lacks its last byte: the connection closes before it. */
+async function cutTlsProxy() {
+  const refusal = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
+  // With 1.2 the handshake is over before the refusal, so what follows the request is the refusal.
+  const proxy = await proxyThat(refusal, { secure: "address", maxVersion: "TLSv1.2" });
+  const { port, open } = await listening(
+    createTcpServer((client) => {
+      const far = connect(Number(proxy.way.split(":")[1]), "127.0.0.1");
+      far.on("error", () => client.destroy());
+      client.on("close", () => far.destroy());
+      client.on("data", (bytes) => far.write(bytes));
+      far.on("data", (bytes: Buffer) => {
+        if (proxy.asked.length === 0) client.write(bytes);
+        else client.end(bytes.subarray(0, -1));
+      });
+    }) as unknown as Server,
+  );
+  return { way: `HTTPS 127.0.0.1:${port}`, open };
 }
 
 /** A port on which nothing listens. */
@@ -263,6 +308,19 @@ const shortWait = () =>
     setTimeout(() => late.abort(), 100);
     return late.signal;
   });
+/** The name `localhost` has an IPv6 address, where no proxy listens, and 127.0.0.1: `when` says so. */
+function lookUpLocalhost(when: (answer: () => void) => void) {
+  const real = dns.lookup as (...asked: unknown[]) => void;
+  vi.spyOn(dns, "lookup").mockImplementation(((...asked: unknown[]) => {
+    if (asked[0] !== "localhost") return real(...asked);
+    const answer = asked.at(-1) as (error: null, addresses: object[]) => void;
+    const both = [
+      { address: "::1", family: 6 },
+      { address: "127.0.0.1", family: 4 },
+    ];
+    when(() => answer(null, both));
+  }) as typeof dns.lookup);
+}
 const failed = (cause: string, stage = "check"): UpdateState =>
   ({ kind: "failed", stage, cause }) as UpdateState;
 
@@ -311,6 +369,28 @@ describe("updates through the system's proxy", () => {
       expect(named).toEqual(["feed.test"]);
     },
   );
+
+  it("#8656: a proxy reached over TLS whose name has two addresses is reached by the one that answers", async () => {
+    lookUpLocalhost((answer) => setImmediate(answer));
+    const proxy = await proxyThat("tunnel", { secure: "localhost", host: "localhost" });
+    expect((await engineWith(by(proxy.way)).check()).kind).toBe("available");
+    expect(proxy.named).toEqual(["localhost"]);
+  });
+
+  it("#8656: one whose name is found only after its time is left alone, and the next way is taken", async () => {
+    let found = () => {};
+    lookUpLocalhost((answer) => (found = answer));
+    shortWait();
+    const [late, next] = [
+      await proxyThat("tunnel", { secure: "localhost", host: "localhost" }),
+      await proxyThat("tunnel"),
+    ];
+    const engine = engineWith(by(`${late.way};${next.way}`));
+    expect(await soon(engine.check())).toMatchObject({ kind: "available" });
+    found();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([late.open(), late.named]).toEqual([0, []]);
+  });
 
   it("#8656: a proxy reached over TLS that shows the server's certificate, or another one, is refused before it is asked", async () => {
     for (const [host, secure] of [
@@ -401,6 +481,43 @@ describe("updates through the system's proxy", () => {
     });
     expect(await engine.check()).toEqual(failed("proxy-refused"));
     expect(asked).toEqual([]);
+  });
+
+  it.each<[string, () => Promise<Pick<Proxy, "way" | "open">>]>([
+    ["sends four bytes and closes", () => rawTlsProxy("HTTP", true)],
+    ["sends four bytes and stays open", () => rawTlsProxy("HTTP")],
+    [
+      "closes in the middle of a TLS record",
+      () => rawTlsProxy(Buffer.from([22, 3, 3, 0, 80, 2, 0]), true),
+    ],
+    ["closes one byte before its refusal is whole", cutTlsProxy],
+    [
+      "finishes the handshake and then says nothing",
+      () => proxyThat("silent", { secure: "address" }),
+    ],
+  ])("#8656: no other way is tried after a proxy with TLS that %s", async (_what, start) => {
+    shortWait();
+    const [proxy, other] = [await start(), await proxyThat("tunnel", { to: "direct" })];
+    // Each way after it leads to the server.
+    for (const next of [`${other.way};DIRECT`, "DIRECT"]) {
+      const engine = engineWith(by(`${proxy.way};${next}`), { feedAddress: directly("direct") });
+      expect(await soon(engine.check())).toEqual(failed("proxy-refused"));
+    }
+    expect([other.asked, asked]).toEqual([[], []]);
+    await vi.waitFor(() => expect(proxy.open()).toBe(0));
+  });
+
+  it("#8656: the next way is taken after a proxy with TLS that never sends a byte", async () => {
+    const [silent, closes] = [await rawTlsProxy(), await rawTlsProxy(undefined, true)];
+    const gone = (await goneWay()).replace("PROXY", "HTTPS");
+    shortWait();
+    for (const way of [silent.way, closes.way, gone]) {
+      const proxy = await proxyThat("tunnel");
+      const engine = engineWith(by(`${way};${proxy.way}`));
+      expect(await soon(engine.check())).toMatchObject({ kind: "available" });
+      expect(proxy.asked).toHaveLength(1);
+    }
+    await vi.waitFor(() => expect([silent.open(), closes.open()]).toEqual([0, 0]));
   });
 
   it("#8656: a SOCKS proxy, or one with no address, can't be used", async () => {

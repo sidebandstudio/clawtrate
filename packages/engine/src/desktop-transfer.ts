@@ -3,9 +3,10 @@
 // `follow` rule, and then at most one. The caller has already checked the
 // address and decides which origins are permitted.
 
+import { once } from "node:events";
 import { get as httpGet, request as httpRequest, type IncomingMessage } from "node:http";
 import { get as httpsGet, request as httpsRequest } from "node:https";
-import { isIP, type Socket } from "node:net";
+import { connect, isIP, type Socket } from "node:net";
 import { getCACertificates, rootCertificates, TLSSocket } from "node:tls";
 
 export const MAX_FEED_BYTES = 64 * 1024;
@@ -117,30 +118,59 @@ export type FindProxy = (url: URL) => Promise<string>;
  * A connection to `target` that `proxy` opened, before any TLS on it. The proxy learns the server's
  * name and port and nothing else. It is given no sign-in.
  */
-function tunnel(
+async function tunnel(
   target: URL,
   proxy: URL,
   transfer: Transfer,
   limitMs: number | undefined,
   ca: string[],
 ): Promise<Socket> {
+  const to = `${target.hostname}:${target.port || 443}`;
+  const secure = proxy.protocol === "https:";
+  const host = proxy.hostname.replace(/^\[|\]$/g, "");
+  const port = Number(proxy.port) || (secure ? 443 : 80);
+  const signal =
+    limitMs === undefined
+      ? transfer.signal
+      : AbortSignal.any([transfer.signal, AbortSignal.timeout(limitMs)]);
+  // The connection below the proxy's own TLS. It counts every byte the proxy sent, the handshake
+  // too, where the TLS socket counts only what it could read.
+  const below = secure ? connect({ host, port }) : undefined;
+  const refusal = (socket?: Socket | null): FetchRefused => {
+    if (certificateRefused(socket)) return new FetchRefused("certificate-refused");
+    const cause = transfer.cause("proxy-unreachable");
+    if (cause !== "proxy-unreachable" && cause !== "timed-out") return new FetchRefused(cause);
+    // Anything the proxy sent is an answer, also one that breaks off or can't be read. Without a
+    // byte, our own limit ran out or there was no connection: the proxy is what didn't answer.
+    const answered = ((below ?? socket)?.bytesRead ?? 0) > 0;
+    return new FetchRefused(answered ? "proxy-refused" : "proxy-unreachable");
+  };
+  // TLS waits until it stands. A name can have several addresses, and Node changes the connection's
+  // handle for each one it tries: TLS that already holds the first one crashes the whole process.
+  if (below)
+    try {
+      await once(below, "connect", { signal });
+    } catch {
+      below.destroy();
+      throw refusal();
+    }
   return new Promise((resolve, reject) => {
-    const to = `${target.hostname}:${target.port || 443}`;
-    const { signal } = transfer;
-    const secure = proxy.protocol === "https:";
-    const host = proxy.hostname.replace(/^\[|\]$/g, "");
     const request = (secure ? httpsRequest : httpRequest)({
       host,
-      port: proxy.port || (secure ? 443 : 80),
+      port,
       method: "CONNECT",
       path: to,
       headers: { host: to },
       agent: false,
-      signal:
-        limitMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(limitMs)]),
+      signal,
       // Its certificate is for its own name, where Node would go by the Host header. An address isn't
       // sent as a name, and is then what the certificate is held to.
-      ...(secure && { servername: isIP(host) ? "" : host, rejectUnauthorized: true, ca }),
+      ...(below && {
+        socket: below,
+        servername: isIP(host) ? "" : host,
+        rejectUnauthorized: true,
+        ca,
+      }),
     });
     request.on("connect", ({ statusCode }, socket, early) => {
       // A server says nothing before the client does, so early bytes are the proxy's own page.
@@ -148,17 +178,7 @@ function tunnel(
       socket.destroy();
       reject(new FetchRefused(statusCode === 407 ? "proxy-sign-in" : "proxy-refused"));
     });
-    request.on("error", (error: NodeJS.ErrnoException) => {
-      const { socket } = request;
-      if (certificateRefused(socket)) return reject(new FetchRefused("certificate-refused"));
-      const cause = transfer.cause("proxy-unreachable");
-      if (cause !== "proxy-unreachable" && cause !== "timed-out")
-        return reject(new FetchRefused(cause));
-      // An answer that breaks off or can't be read is an answer, also one that isn't TLS. Without
-      // any, our own limit ran out or there was no connection: the proxy is what didn't answer.
-      const answered = (socket?.bytesRead ?? 0) > 0 || /^(EPROTO|ERR_SSL_)/.test(error.code ?? "");
-      reject(new FetchRefused(answered ? "proxy-refused" : "proxy-unreachable"));
-    });
+    request.on("error", () => reject(refusal(request.socket)));
     request.end();
   });
 }
@@ -169,9 +189,10 @@ const certificateRefused = (socket: Socket | null | undefined): boolean =>
 
 /**
  * The tunnel to `target` by the first way that answers, or none for a direct connection. A proxy
- * that answers with a refusal ends it: another way is only for one that doesn't answer, or that the
- * app can't use or read. `proxied`: the system named a proxy, also when the direct way after it is
- * the one taken.
+ * that sends anything but a tunnel ends it, and one reached over TLS also when it sent no more than
+ * its part of the handshake. Another way is only for one that can't be reached or never sends a
+ * byte, or that the app can't use or read. `proxied`: the system named a proxy, also when the
+ * direct way after it is the one taken.
  */
 async function throughProxy(
   target: URL,
