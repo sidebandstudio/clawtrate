@@ -270,7 +270,11 @@ export function createHandler(parts: Parts): Handler {
     if (workspace) {
       const room = parts.installation(`slack:${workspace}`);
       const full = await parts.day.full();
-      await (kind === "events" ? room.slackEvent(sent, full) : room.slackAction(sent, full));
+      if (kind === "events") await room.slackEvent(sent, full);
+      else {
+        const said = await room.slackAction(sent, full);
+        if (said) return Response.json(said);
+      }
     }
     return answer(200);
   };

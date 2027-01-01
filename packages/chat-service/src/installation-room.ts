@@ -142,7 +142,9 @@ export abstract class InstallationRoom implements InstallationPort {
 
   // One service's own; the other one has nothing to say to it.
   async slackEvent(..._: Parameters<InstallationPort["slackEvent"]>): Promise<void> {}
-  async slackAction(..._: Parameters<InstallationPort["slackAction"]>): Promise<void> {}
+  async slackAction(
+    ..._: Parameters<InstallationPort["slackAction"]>
+  ): ReturnType<InstallationPort["slackAction"]> {}
   async fileTarget(
     ..._: Parameters<InstallationPort["fileTarget"]>
   ): Promise<null | { url: string; id: string }> {

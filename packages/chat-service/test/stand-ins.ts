@@ -169,9 +169,9 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
   const held = new Map<string, Promise<void>>();
   const carried: Carried[] = [];
   const served = new Map<string, () => Response>();
-  /** Called with all it has read of an upload so far. Slack reads on once this is done. */
   /** Whether a window opens. Where it doesn't, a message is asked about as it is. */
   const windows = { open: false };
+  /** Called with all it has read of an upload so far. Slack reads on once this is done. */
   const reading: { each?: (size: number) => unknown } = {};
   let uploads = 0;
   let ts = 1_800_000_000;

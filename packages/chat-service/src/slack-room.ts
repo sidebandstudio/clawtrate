@@ -561,11 +561,12 @@ export class SlackRoom extends InstallationRoom {
    * service keeps none. One too long for that, or a window that doesn't open, is asked as it is.
    */
   async #asksWhat(link: Link, spot: Spot, trigger: string, asked: Asked): Promise<void> {
-    const view = askView(link.face.name, asked);
+    const view = askView(asked);
     if (view.private_metadata.length <= METADATA_MAX) {
       const answer = await this.#call("views.open", { trigger_id: trigger, view }, TRIGGER_MS);
       // With no word of it the window may stand there, and then the question comes from it.
-      if (answer.ok !== false) return;
+      if (answer.ok === null) return this.#say(spot, LINES.askUnsure(), link);
+      if (answer.ok) return;
     }
     await this.#asks(link, spot, asked, "");
   }
@@ -582,21 +583,29 @@ export class SlackRoom extends InstallationRoom {
       ...{ kind: "ask", text, files, own, question },
     });
   }
-  /** They wrote what they want and pressed Ask. Slack hands back what the window was given. */
-  #askedFor(user: string, view: Record<string, unknown> | null): void {
+  /**
+   * They wrote what they want and pressed Ask. Slack hands back what the window was given. Gives what
+   * is wrong, which Slack shows in the window, over the words that else would be lost.
+   */
+  #askedFor(user: string, view: Record<string, unknown> | null): object | void {
     const asked = askedIn(view);
     if (!asked) return;
     const { channel, response } = asked;
     const spot: Spot = { channel, user, audience: "private", response };
     const link = this.at(channel, user) ?? this.at(user, user);
-    // Unlinked while they wrote, or Slack takes nothing at that address any more.
-    if (!link) return this.#sayUnkept(spot, () => this.#sayNotLinked(spot, LINES.askNotLinked()));
+    const isSame = link?.linkId === asked.linkId && link.face.name === asked.bot;
+    // A minute before Slack takes no answer there any more, so that a first word still goes.
+    const isLate = this.parts.now() >= asked.at + RESPONSE_MS - MINUTE;
+    if (!isSame || isLate) {
+      const wrong = isSame ? LINES.askLate() : LINES.askChanged();
+      return { response_action: "errors", errors: { [ASK_CALLBACK]: wrong } };
+    }
     if (!this.first(`${asked.eventId}-said`)) return;
     if (!this.#isGiven(link, response)) this.#given(link, response);
     this.host.background(this.#asks(link, spot, asked, wroteIn(view)));
   }
 
-  override async slackAction(payload: unknown, full: boolean): Promise<void> {
+  override async slackAction(payload: unknown, full: boolean): Promise<object | void> {
     const action = record(payload);
     const user = stableId(record(action?.user)?.id);
     if (action?.type === "view_submission" && user)
@@ -635,7 +644,7 @@ export class SlackRoom extends InstallationRoom {
       if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
       this.#given(link, response);
       const asked: Asked = {
-        ...{ channel, eventId, response },
+        ...{ channel, eventId, response, linkId: link.linkId, bot: link.face.name },
         at: now,
         thread: stableId(message.thread_ts) ?? ts,
         outside: sharedOutside(action, action.channel),
@@ -1531,16 +1540,19 @@ const textAt = (spot: Spot, text: string, link?: Link): [SlackMethod, Record<str
 /** A message someone wants to ask about, from their choosing it until they said what they want. */
 interface Asked {
   at: number;
+  /** The link it was chosen for, and its bot's name as the window shows it. */
+  bot: string;
   channel: string;
   eventId: string;
   files: ChatServiceFile[];
+  linkId: string;
   outside: boolean;
   own: boolean;
   response: string;
   text: string;
   thread: string;
 }
-const askView = (bot: string, asked: Asked) => ({
+const askView = (asked: Asked) => ({
   type: "modal",
   callback_id: ASK_CALLBACK,
   private_metadata: JSON.stringify(asked),
@@ -1552,8 +1564,8 @@ const askView = (bot: string, asked: Asked) => ({
       type: "input",
       block_id: ASK_CALLBACK,
       optional: true,
-      label: { type: "plain_text", text: LINES.askWhat(bot) },
-      hint: { type: "plain_text", text: LINES.askHint(bot) },
+      label: { type: "plain_text", text: LINES.askWhat(asked.bot) },
+      hint: { type: "plain_text", text: LINES.askHint(asked.bot) },
       element: {
         type: "plain_text_input",
         action_id: ASK_CALLBACK,
