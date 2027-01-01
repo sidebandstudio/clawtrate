@@ -1,11 +1,14 @@
 // The bots someone besides the original owner deleted, for the owner to be told of once and to read
 // again (`bots.deleted`): the bot's name then, who deleted it or else the device it came from, when,
 // and whether its folder went too. Kept from the first other person on, never of what the owner
-// deleted, and never while nobody else uses the engine.
+// deleted, and never while nobody else uses the engine. And the deleted bots that can be put back,
+// whoever deleted them (`bots.removed`): each whose folder is still there.
 import type { DatabaseSync } from "node:sqlite";
 import type { Command, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import { nobodysDevice, type NobodysDevice } from "../turns/sender.ts";
-import type { DeletedBots } from "../wire/frames.ts";
+import type { DeletedBots, RemovedBots } from "../wire/frames.ts";
+import { isOffered } from "../wire/frames.ts";
+import { removedThere } from "./index.ts";
 
 /** The most that stay kept once the owner was told of them, the newest. */
 const KEPT_MAX = 50;
@@ -62,10 +65,44 @@ interface DeletedRow {
   told: boolean;
 }
 
+/** A deleted bot with a folder, and what of it stays off when it is put back. */
+export interface RemovedRow {
+  botId: string;
+  name: string;
+  entry: string;
+  at: number;
+  /** How many routines its delete paused. */
+  routines: number;
+  /** It had access to an account, or a Slack or Discord link, which its delete ended. */
+  accounts: boolean;
+  links: boolean;
+}
+
 export interface DeletedView {
   /** Each kept delete, newest first. */
   deletedBots(): DeletedRow[];
+  /** Each deleted bot whose folder was kept and has no work waiting, newest first. */
+  removedBots(): RemovedRow[];
 }
+
+/** What a bot's delete ended that putting it back doesn't bring, under this and its id. */
+const ENDED = "removed-access:";
+
+/** Called in the delete's own commit, before its access and links go. */
+export function keepEnded(db: DatabaseSync, botId: string): void {
+  const had = (table: string) =>
+    db.prepare(`SELECT 1 FROM ${table} WHERE bot_id = ? LIMIT 1`).get(botId) !== undefined;
+  const ended = [
+    ...(had("connection_grants") ? ["accounts"] : []),
+    ...(had("chat_links") ? ["links"] : []),
+  ];
+  forgetEnded(db, botId);
+  if (ended.length > 0)
+    db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(ENDED + botId, ended.join(" "));
+}
+
+export const forgetEnded = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(ENDED + botId);
 
 export const deletedView = (db: DatabaseSync): DeletedView => ({
   deletedBots: () =>
@@ -85,7 +122,51 @@ export const deletedView = (db: DatabaseSync): DeletedView => ({
         at: Number(row.deleted_at),
         told: row.told === 1,
       })),
+  removedBots: () =>
+    db
+      .prepare(
+        `SELECT id, name, agent, removed_entry,
+           (SELECT COUNT(*) FROM check_ins WHERE bot_id = bots.id
+              AND paused_reason = 'bot-removed' AND removed_at IS NULL) AS routines,
+           (SELECT value FROM meta WHERE key = '${ENDED}' || bots.id) AS ended
+         FROM bots WHERE status = 'removed' AND removed_entry IS NOT NULL AND pending = 0`,
+      )
+      .all()
+      .filter((row) => isOffered(String(row.agent)))
+      .map((row) => {
+        const entry = String(row.removed_entry);
+        const ended = String(row.ended ?? "").split(" ");
+        return {
+          ...{ botId: String(row.id), name: String(row.name), entry },
+          at: Number(entry.split("-").at(-1)),
+          routines: Number(row.routines),
+          ...{ accounts: ended.includes("accounts"), links: ended.includes("links") },
+        };
+      })
+      .sort((a, b) => b.at - a.at),
 });
+
+/** The deleted bots that can be put back now: the folder of each is still there. */
+export const canPutBack = (state: StateView, botsRoot: string): RemovedRow[] =>
+  state.removedBots().filter(({ entry }) => removedThere(botsRoot, entry));
+
+/** `bots.removed`. What a bot had of the owner's accounts and links is for the owner alone. */
+export function removedBots(
+  state: StateView,
+  botsRoot: string,
+  now: number,
+  owner: boolean,
+): RemovedBots {
+  const bots = canPutBack(state, botsRoot).map(
+    ({ botId, name, at, routines, accounts, links }) => ({
+      ...{ botId, name, at, routines },
+      ...(owner && accounts && { accounts: true as const }),
+      ...(owner && links && { links: true as const }),
+    }),
+  );
+  // One deleted for good is among them until its folder has gone too.
+  return { bots, ...(bots.some(({ at }) => at > now - SETTLES_MS) && { wait: true as const }) };
+}
 
 /** `bots.deleted`, for the owner alone. A device goes by its name now, or once gone by the one then. */
 export function deletedBots(state: StateView, now: number): DeletedBots {
@@ -94,11 +175,12 @@ export function deletedBots(state: StateView, now: number): DeletedBots {
     ({ folder, at, botId }) =>
       folder !== "kept" || (at <= now - SETTLES_MS && !state.botWorkWaiting(botId)),
   );
-  const bots = settled.map(({ id, name, person, device, folder, at, told }) => {
+  const bots = settled.map(({ id, botId, name, person, device, folder, at, told }) => {
     const by = person === null ? undefined : state.person(person)?.name;
     const from = device === null ? undefined : (state.deviceName(device.id) ?? device.name);
     return {
       id,
+      botId,
       name,
       at,
       ...(folder === "gone" && { forGood: true as const }),

@@ -149,6 +149,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bots.changers": "read",
   // The bots others deleted, to the owner alone.
   "bots.deleted": "read",
+  // Whoever may delete a bot may put one back.
+  "bots.removed": "manage",
   // What the bot's program was told to always allow before the engine kept the list.
   "bot.kept-always": "manage",
   "bot.reference": "read",

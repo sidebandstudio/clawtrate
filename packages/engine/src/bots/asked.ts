@@ -1,16 +1,17 @@
 // What a bot does to the person's bots when they ask it to in its chat (#3873), each what the person's
-// own button does: a copy of a bot, with `copy_bot`, and a delete that keeps the bot's folder, with
-// `delete_bot`. Only the engine's tool endpoint commits these. Only the original owner's words lead
+// own button does: a copy of a bot, with `copy_bot`, a delete that keeps the bot's folder, with
+// `delete_bot`, and a deleted bot put back, with `put_back_bot`. Only the engine's tool endpoint commits these. Only the original owner's words lead
 // to one, in a run a person or a routine began.
 import { settingRefusal } from "../setting-refusal.ts";
 import { notBegun, runOf, settingNotTheOwner } from "../setting-changes.ts";
 import { unseenMessages } from "../tasks/new-messages.ts";
 import { personBegan } from "../turns/run-limit.ts";
 import { ownersTurn } from "../turns/speaker.ts";
-import type { Decider } from "../types.ts";
+import type { Decider, StateView, Turn } from "../types.ts";
 import { BUSY, madeBy, makesNoMore, nameInLine } from "./make.ts";
 import {
   duplicateBot,
+  putBack,
   removal,
   stoppingRemoval,
   whyNotReady,
@@ -27,8 +28,16 @@ const elsewhere = (name: string, done: "copied" | "deleted") =>
   `${nameInLine(name)} works on another computer, so it can't be ${done} from here.`;
 const ITSELF_NOT_ASKED =
   "You can be deleted only when the person asks for it in a message of their own in this chat. Nothing was deleted.";
+const BACK_NOT_ASKED =
+  "You can put a bot back only when the person asks for it in a message of their own in this chat. Nothing was changed.";
 const ITSELF_BUSY =
   "You have more work going or waiting. Nothing was deleted. Ask the person to stop it or let it finish, then to ask again.";
+
+/** Why the run `turn` puts no bot back: only the owner's own message in the chat may ask for it. */
+export function backNotAsked(state: StateView, turn: Turn): { refused: string } | undefined {
+  if (!ownersTurn(state, turn.id)) return { refused: settingNotTheOwner(PLACE) };
+  return personBegan(state, turn) ? undefined : { refused: BACK_NOT_ASKED };
+}
 
 export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
   /**
@@ -105,5 +114,21 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
     return itself
       ? stoppingRemoval(state, target, command.at, remove)
       : removal(target, command.at, remove);
+  },
+
+  /**
+   * `put_back_bot`'s, for the run `turnId` of the task `taskId` of the bot `botId`, which the
+   * person's own message began: the deleted bot `targetId` comes back as Put back in Settings
+   * brings it, and the task says so once it is there.
+   */
+  "bot.put-back"(state, command) {
+    const { targetId } = command.payload;
+    const run = runOf(state, command.payload);
+    if ("refused" in run) return run;
+    const { bot, task, turn } = run;
+    const unasked = backNotAsked(state, turn);
+    if (unasked !== undefined) return unasked;
+    const back = putBack(state, String(targetId), { botId: bot.id, taskId: task.id });
+    return "refused" in back ? back : { ...back, made: [String(targetId)] };
   },
 };

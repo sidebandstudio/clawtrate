@@ -1,5 +1,6 @@
 // What deleting a bot with its folder kept takes away and leaves, in the words the delete dialog and
-// the card of a bot's `delete_bot` share, so the two can't come to say different things.
+// the card of a bot's `delete_bot` share, so the two can't come to say different things. And what
+// stays off when one is put back, which Settings and a bot's `put_back_bot` say.
 
 export const botGoesLine = (name: string): string =>
   `${name}, with its settings and its place in your sidebar`;
@@ -35,6 +36,25 @@ export function appsGoLine({ count, names }: { count: number; names: string[] })
   if (names.length === 0) return goes + ".";
   const more = count > names.length ? ` and ${count - names.length} more` : "";
   return `${goes}: ${names.map(appName).join(", ")}${more}.`;
+}
+
+/** Of a bot put back later: what the person has to turn on or give again. None for one with neither. */
+export function staysOffLine(bot: {
+  routines: number;
+  accounts?: boolean;
+  links?: boolean;
+}): string {
+  const { routines, accounts, links } = bot;
+  const again = [
+    ...(accounts ? ["access to your accounts"] : []),
+    ...(links ? ["a Slack or Discord link"] : []),
+  ];
+  return [
+    ...(routines > 0
+      ? [routines === 1 ? "Its routine stays paused." : "Its routines stay paused."]
+      : []),
+    ...(again.length > 0 ? [`You have to give it ${again.join(" and ")} again.`] : []),
+  ].join(" ");
 }
 
 export const saidElsewhereLine = (name: string): string => `What ${name} said in other bots' tasks`;

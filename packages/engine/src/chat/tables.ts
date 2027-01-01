@@ -67,6 +67,7 @@ export const ENGINE_INSIDE = [
   "preview_page",
   "propose_bot_team",
   "propose_brief",
+  "put_back_bot",
   "read_app_settings",
   "read_calendar",
   "read_gmail",

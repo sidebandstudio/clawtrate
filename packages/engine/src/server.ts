@@ -4972,6 +4972,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {}, branchTask: true }),
       botTeams: { proposals: true, open: true, pause: true },
+      putsBack: true as const,
       ...(APPS_OFF === undefined && {
         apps: true as const,
         appsStay: true as const,

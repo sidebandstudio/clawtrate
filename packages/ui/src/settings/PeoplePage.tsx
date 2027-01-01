@@ -1,12 +1,10 @@
 // Settings › People: who uses the bots of the engine in use, with the devices of each, and Invite
-// someone; and, for whoever may, another device for someone, what they can do, and Remove. The bots
-// others deleted stand at its foot. All of it is what the engine answered (`listPeople`), read
+// someone; and, for whoever may, another device for someone, what they can do, and Remove. All of it is what the engine answered (`listPeople`), read
 // again whenever it says the list may read otherwise (`ClawtrateState.people`).
 import type { CodeFor, PeopleRead, Person, PersonRole } from "@clawtrate/core";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { inside } from "../computer-title.ts";
 import { askedAgain } from "../EngineKey.tsx";
 import { hereOf } from "../format.ts";
@@ -405,7 +403,6 @@ export function PeoplePage({
           </SettingsCard>
         )}
       </SettingsPage>
-      <DeletedBots />
       {menu && (
         <PersonMenu
           name={menu.person.name}

@@ -1787,6 +1787,7 @@ const connection = object<ConnectionState>()({
   pushActivities: FLAG,
   apps: FLAG,
   appsStay: FLAG,
+  putsBack: FLAG,
   widgets: FLAG,
   pageEdits: FLAG,
   engineStartId: ID,

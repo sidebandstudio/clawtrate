@@ -2248,6 +2248,15 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
   return { from, id };
 }
 
+/** Whether the folder of a removed bot is still there to be put back. */
+export function removedThere(root: string, entry: string): boolean {
+  try {
+    return removedEntry(root, entry).from !== "";
+  } catch {
+    return false;
+  }
+}
+
 function readRemoved(root: string, entry: string) {
   const { from, id } = removedEntry(root, entry);
   const folders = walk(from, [], false) as Folder[];

@@ -120,6 +120,8 @@ export function placeDestination(
     }
     case "subscriptions":
       return { section: "accounts" };
+    case "deleted-bots":
+      return connection.canManage ? { section: "general", row: "deleted-bots" } : owner;
   }
 
   if (!connection.canManage || !runsComputer(connection)) return owner;

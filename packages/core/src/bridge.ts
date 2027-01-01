@@ -230,6 +230,7 @@ import type {
   ImportResult,
   ClawtrateState,
   DeletedBots,
+  RemovedBots,
   GatewayStamp,
   MacLevel,
   PhoneStamp,
@@ -1845,6 +1846,8 @@ export type BridgeCommand =
   | { type: "listBotChangers" }
   /** On the engine, to its owner: the bots others deleted. None to anyone else, or from before. */
   | { type: "listDeletedBots" }
+  /** On the engine, to whoever may delete a bot: the deleted ones that can be put back. */
+  | { type: "listRemovedBots" }
   /** The owner was told of these deleted bots, by their ids. */
   | { type: "deletedBotsSaid"; ids: number[] }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
@@ -2478,8 +2481,11 @@ export type BridgeCommand =
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
-  /** Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. */
-  | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
+  /**
+   * Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. With
+   * `later`, Put back in Settings: its routines stay paused, and another bot's name is never shared.
+   */
+  | { type: "restoreBot"; botId: string; stamp: GatewayStamp; later?: true }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string; source?: CopyOrigin }
@@ -2890,6 +2896,7 @@ export type BridgeResultByType = {
   readBotChanges: BotChange[];
   listBotChangers: BotChanger[];
   listDeletedBots: DeletedBots;
+  listRemovedBots: RemovedBots;
   deletedBotsSaid: void;
   listBotSkills: BotSkills;
   listUnusedSkills: { names: string[] };
@@ -5748,6 +5755,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, botId: botId(command.botId) };
     case "listBotChangers":
     case "listDeletedBots":
+    case "listRemovedBots":
       return { type: command.type };
     case "deletedBotsSaid":
       if (!Array.isArray(command.ids) || !command.ids.every(Number.isSafeInteger))
@@ -7962,6 +7970,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.later === true && { later: true as const }),
       };
     default:
       throw new Error("unknown command");

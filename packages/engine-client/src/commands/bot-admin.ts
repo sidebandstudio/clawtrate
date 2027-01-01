@@ -315,7 +315,7 @@ export const BOT_ADMIN_COMMANDS = {
     }
   },
 
-  async restoreBot({ botId, stamp }, { client }) {
+  async restoreBot({ botId, stamp, later }, { client }) {
     const refused = (message: string, again = false) =>
       ({ kind: "refused", message, again }) as const;
     // The engine alone: a reconnect to the same one, as after its restart, changes nothing here.
@@ -346,7 +346,8 @@ export const BOT_ADMIN_COMMANDS = {
     try {
       // Sent once: held for a later connection, it would bring the bot back long after the press.
       // The engine clears the reason of an earlier try as it takes this one.
-      await client.commandOnce("bot.restore", { botId }, `restore:${randomId()}`, over.signal);
+      const payload = { botId, ...(later && { later }) };
+      await client.commandOnce("bot.restore", payload, `restore:${randomId()}`, over.signal);
       const bot = await untilBot(
         client,
         botId,

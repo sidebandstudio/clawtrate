@@ -1,5 +1,5 @@
-// Settings › General: what the bots remember about the person, and how long a reply may run before
-// Clawtrate stops it.
+// Settings › General: what the bots remember about the person, how long a reply may run before
+// Clawtrate stops it, and the deleted bots, each with Put back.
 
 import {
   CHANGED_WHILE_CHOOSING,
@@ -12,6 +12,7 @@ import { useRef, useState } from "react";
 import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { machineName } from "../format.ts";
 import { ABOUT_YOU, ABOUT_YOU_ROW_LINE, factsWord } from "../memory/memory-groups.ts";
 import { useNewestChange } from "../newest-change.ts";
@@ -61,6 +62,7 @@ export function GeneralPage({
           <TurnLimitRow announce={announce} />
         </SettingsCard>
       </SettingsGroup>
+      <DeletedBots announce={announce} />
     </SettingsPage>
   );
 }
