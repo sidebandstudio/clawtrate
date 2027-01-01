@@ -66,7 +66,7 @@ export const INSTALL_WORDS = {
     "as-administrator": () =>
       "Clawtrate doesn't run an installer as administrator. Quit Clawtrate and open it normally.",
     "path-unreadable": (program) =>
-      "Clawtrate couldn't read a Windows setting it needs (PATH) on this PC, so it didn't " +
+      "Clawtrate couldn't read or change a Windows setting it needs (PATH), so it didn't " +
       `install ${program}.`,
     "disk-full": () => `${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`,
     "too-long": (program) =>

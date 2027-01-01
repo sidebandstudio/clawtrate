@@ -449,7 +449,7 @@ export type InstallAnswer = (
        * `blocked-by-policy`, a setting of the PC doesn't let it run; `could-not-check`, whether it
        * may run here can't be told, so it didn't; `check-too-long`, that only took too long;
        * `as-administrator`, the engine has administrator
-       * rights, which it isn't given; `path-unreadable`, the person's stored `PATH` can't be read,
+       * rights, which it isn't given; `path-unreadable`, the person's stored `PATH` can't be read or written,
        * so nothing was installed; `disk-full`, no room to get it ready; `too-long`, the engine
        * ended it.
        */

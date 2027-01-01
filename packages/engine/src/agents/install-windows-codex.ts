@@ -20,9 +20,10 @@
 // whole of it back as plain text with the %VARIABLES% in it filled in. So the holder puts that folder
 // there first, with the PATH as it is stored, and the script then has nothing to write. One that
 // writes it back all the same has its text replaced by the holder's. After a failed install the
-// folder is taken off again, unless it's there or the PATH has changed since. An edit in the moment
-// between the holder's read and its write is lost, as it is between the script's own. A PATH it can't
-// read or write ends it with nothing run. One ended before it's done leaves the folder on the PATH.
+// folder is taken off again, unless it's there or the PATH has changed since. Right before each write
+// the holder reads the PATH again, and writes nothing over one that isn't as it was. Only an edit
+// between that read and the write is lost. A PATH it can't read or write, or that would be too long with
+// the folder, ends it with nothing run. One ended before it's done leaves the folder on the PATH.
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -71,6 +72,8 @@ const ENDS: Readonly<Record<number, ReturnType<WindowsReady["failed"]>>> = {
 
 const GROUP_POLICY = "Software\\Policies\\Microsoft\\Windows\\PowerShell";
 const PC_POLICY = "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
+/** How long Windows lets a person's variable be: 32,767 characters, with the one that ends it. */
+const MAX_PATH_TEXT = 32_766;
 const RESTRICTIONS = "Software\\Policies\\Microsoft\\Windows\\Safer\\CodeIdentifiers";
 
 /** Who signs the script. The certificate is another with nearly every version, so it isn't named. */
@@ -158,24 +161,36 @@ const holder = (path: string, sum: string, job: string) =>
     // The script's own variables, for it alone.
     ...Object.entries(CODEX.env).map(([name, value]) => `$env:${name}='${value}'`),
     // The person's own PATH as it is stored, never the PC's. With the script's folder in front where it
-    // isn't on it yet, in the kind it has, the script finds it there and writes nothing. `Theirs` is
-    // the same text as a script would write it back: the same .NET fills in the variables of the same
-    // process.
+    // isn't on it yet, in the kind it has, the script finds it there and writes nothing. As for the
+    // script, only an expandable text has variables to fill in. `Theirs` is the same text as a script
+    // would write it back: the same .NET fills in the variables of the same process.
     "try {",
     "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
+    // None there, an empty one and one that can't be read are three things: .NET brings the last as
+    // what is given for it, here nothing, or with characters that no PATH has.
     "$read={param($key)",
     "if ($key.GetValueNames() -notcontains 'Path') {return @{Text='';Kind=''}}",
-    "@{Text=[string]$key.GetValue('Path','','DoNotExpandEnvironmentNames');Kind=[string]$key.GetValueKind('Path')}",
+    "$kind=[string]$key.GetValueKind('Path')",
+    "if ('String','ExpandString' -notcontains $kind) {throw 'not text'}",
+    "$text=$key.GetValue('Path',$null,'DoNotExpandEnvironmentNames')",
+    "if ($text -isnot [string] -or $text.Contains([string][char]0)) {throw 'not read'}",
+    "@{Text=$text;Kind=$kind}",
+    "}",
+    // Only over the very PATH `$was`, read again right before.
+    "$write={param($key,$read,$was,$text,$kind)",
+    "$now=& $read $key",
+    "if ($now.Kind -ne $was.Kind -or ![string]::Equals($now.Text,$was.Text,'Ordinal')) {throw 'changed'}",
+    "if ($kind) {$key.SetValue('Path',$text,$kind)} else {$key.DeleteValue('Path')}",
     "}",
     "$was=& $read $key",
-    "if ('','String','ExpandString' -notcontains $was.Kind) {throw 'not text'}",
     "$bin=Join-Path $env:LOCALAPPDATA 'Programs\\OpenAI\\Codex\\bin'",
-    "$filled=[Environment]::ExpandEnvironmentVariables($was.Text)",
+    "$filled=if ($was.Kind -eq 'ExpandString') {[Environment]::ExpandEnvironmentVariables($was.Text)} else {$was.Text}",
     "$theirs=if ([string]::IsNullOrWhiteSpace($filled)) {$bin} else {$bin+';'+$filled}",
     "$ours=if ($was.Text -eq '') {$bin} else {$bin+';'+$was.Text}",
     "$adds=@($filled.Split(';') | ForEach-Object {$_.TrimEnd('\\')}) -notcontains $bin",
-    "Set-Variable clawtrate @{Text=$text;Key=$key;Read=$read;Was=$was;Kind=$(if ($was.Kind) {$was.Kind} else {'String'});Theirs=$theirs;Ours=$ours;Bin=$bin;Adds=$adds;Native=$k;Done=$false} -Option Constant",
-    "if ($adds) {$key.SetValue('Path',$clawtrate.Ours,$clawtrate.Kind)}",
+    `if ($adds -and ($ours.Length -gt ${MAX_PATH_TEXT} -or $theirs.Length -gt ${MAX_PATH_TEXT})) {throw 'too long'}`,
+    "Set-Variable clawtrate @{Text=$text;Key=$key;Read=$read;Write=$write;Was=$was;Kind=$(if ($was.Kind) {$was.Kind} else {'String'});Theirs=$theirs;Ours=$ours;Bin=$bin;Adds=$adds;Native=$k;Done=$false} -Option Constant",
+    "if ($adds) {& $write $key $read $was $ours $clawtrate.Kind}",
     `} catch {exit ${PATH_UNREADABLE}}`,
     "try {try {",
     // As in a person's own PowerShell: an error the script doesn't stop on doesn't stop it.
@@ -186,15 +201,15 @@ const holder = (path: string, sum: string, job: string) =>
     "} finally {",
     "$ErrorActionPreference='Stop'",
     "try {",
-    // Any text or kind but these is somebody's own change, and stays. Nothing comes between this read
-    // and a write. One that fails is tried once more a second later, with the key opened anew.
+    // Any text or kind but these is somebody's own change, and stays. What fails is tried once more a
+    // second later, with the key opened anew.
     "foreach ($ctTry in 1,2) {try {",
     "$ctKey=if ($ctTry -eq 1) {$clawtrate.Key} else {[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)}",
     "$ctNow=& $clawtrate.Read $ctKey",
     // A script that wrote it back as plain text, with its variables filled in, all the same.
     "if ($clawtrate.Kind -eq 'ExpandString' -and $ctNow.Kind -eq 'String' -and [string]::Equals($ctNow.Text,$clawtrate.Theirs,'Ordinal')) {",
+    "& $clawtrate.Write $ctKey $clawtrate.Read $ctNow $clawtrate.Ours $clawtrate.Kind",
     "$ctNow=@{Text=$clawtrate.Ours;Kind=$clawtrate.Kind}",
-    "$ctKey.SetValue('Path',$ctNow.Text,$ctNow.Kind)",
     "}",
     "$ctOurs=$ctNow.Kind -eq $clawtrate.Kind -and [string]::Equals($ctNow.Text,$clawtrate.Ours,'Ordinal')",
     // A PATH that had variables and is plain text in any other way: whose text that is can't be told,
@@ -202,7 +217,7 @@ const holder = (path: string, sum: string, job: string) =>
     "if ($clawtrate.Kind -eq 'ExpandString' -and $clawtrate.Was.Text.Contains('%') -and $ctNow.Kind -eq 'String') {throw 'plain text'}",
     // After a failed install that left no such folder, the PATH is as it was.
     "if ($clawtrate.Adds -and $ctOurs -and !$clawtrate.Done -and ![IO.Directory]::Exists($clawtrate.Bin)) {",
-    "if ($clawtrate.Was.Kind) {$ctKey.SetValue('Path',$clawtrate.Was.Text,$clawtrate.Was.Kind)} else {$ctKey.DeleteValue('Path')}",
+    "& $clawtrate.Write $ctKey $clawtrate.Read $ctNow $clawtrate.Was.Text $clawtrate.Was.Kind",
     "} elseif ($ctOurs) {",
     // Tells every window that the environment changed, as a script's own write does:
     // WM_SETTINGCHANGE to HWND_BROADCAST, a second at most for each that doesn't answer.

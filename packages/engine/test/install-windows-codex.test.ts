@@ -88,7 +88,7 @@ describe("Codex's install on Windows", () => {
     expect(code).toContain("$k::CloseHandle($job)");
     expect(code).not.toContain("CreateJobObjectW");
     // The script's folder is on the person's PATH before it runs, in the kind that PATH has.
-    const added = code.indexOf("$key.SetValue('Path',$clawtrate.Ours,$clawtrate.Kind)");
+    const added = code.indexOf("& $write $key $read $was $ours $clawtrate.Kind");
     expect(added).toBeGreaterThan(0);
     expect(added).toBeLessThan(code.indexOf("Invoke-Expression $clawtrate.Text"));
     expect(code).not.toContain("SetEnvironmentVariable");

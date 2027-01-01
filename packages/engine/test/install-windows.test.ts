@@ -229,7 +229,7 @@ describe("an install on Windows", () => {
     ],
     [
       "path-unreadable",
-      "Clawtrate couldn't read a Windows setting it needs (PATH) on this PC, so it didn't install Codex.",
+      "Clawtrate couldn't read or change a Windows setting it needs (PATH), so it didn't install Codex.",
     ],
     [
       "could-not-check",

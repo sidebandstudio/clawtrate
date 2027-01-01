@@ -87,8 +87,18 @@ if ([Environment]::GetEnvironmentVariable('STAND_IN','User') -ne 'yes') {throw '
 Use-Hive -2147483646 $machine.Handle.DangerousGetHandle()
 `;
 
-/** The person's PATH as it is stored, in the stand-in. */
-const STORED = "$own.GetValue('Path','','DoNotExpandEnvironmentNames')";
+/** The person's PATH as it is stored, in the stand-in, whatever `pathReads` has changed. */
+const STORED = "$own.psbase.GetValue('Path','','DoNotExpandEnvironmentNames')";
+/**
+ * From here on each read of a value named `Path` runs `line`: `$read` is how many there were with it,
+ * `$else` what .NET brings for one it can't read, and `$stored` what is there.
+ */
+const pathReads = (line: string) =>
+  `$global:reads=0; Update-TypeData -TypeName Microsoft.Win32.RegistryKey -MemberType ScriptMethod -MemberName GetValue -Force -Value {param($name,$else,$how)
+if ($name -ne 'Path') {return $this.psbase.GetValue($name,$else)}
+$global:reads++; $read=$global:reads; $stored=$this.psbase.GetValue('Path','','DoNotExpandEnvironmentNames')
+${line}
+$stored}`;
 const ENV = { SystemRoot: process.env.SystemRoot ?? "", CLAWTRATE_TEST_MARKER: "the engine's" };
 
 /** What says in Windows' place how a file is signed: `status`, and by `signer`. */
@@ -247,6 +257,7 @@ async function install(script: string, options: Options = {}) {
   // It begins with a text: PowerShell makes `[string]` of nothing null, and null and a kind no text.
   const says = `[IO.File]::WriteAllText(${ps(path)},''+${other}+${kind}+'|'+${STORED})`;
   swap(/\n\} catch \{(?=if \(\$clawtrate\.Done\))/u, `\n${says}\n} catch {${says}; `);
+  swap(/\} catch \{(?=exit 1129578577\})/u, `} catch {${says}; `);
   await enters();
   const child = setUpStarter()({
     command: options.narrow
@@ -673,6 +684,57 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
             [`${how} ${ends}`, last?.[1] ?? 0x43540000 + 76, false],
           ]),
         ),
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "#2109: a PATH that can't be read, changes before the write or would be too long stays as it is, and nothing runs; one in plain text has no variables to fill in, as for the script",
+    async () => {
+      const long = "C:\\tool;".repeat(4_093);
+      const named = "%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin;C:\\tool";
+      const expands = "$own.SetValue('Path','C:\\tool','ExpandString')";
+      const cases: Record<string, [has: string, ends: string, last?: string]> = {
+        "a read that fails": [
+          `${expands}; ${pathReads("return $else")}`,
+          "path-unreadable ExpandString|C:\\tool",
+        ],
+        "a change before the write": [
+          `${expands}; ${pathReads("if ($read -eq 1) {$this.SetValue('Path','C:\\tool;C:\\new','ExpandString')}")}`,
+          "path-unreadable ExpandString|C:\\tool;C:\\new",
+        ],
+        "too long with the folder": [
+          `$own.SetValue('Path',${ps(long)},'String')`,
+          `path-unreadable String|${long}`,
+        ],
+        "the folder by a variable, in plain text": [
+          `$own.SetValue('Path',${ps(named)},'String')`,
+          `ran String|${shared.bin};${named}`,
+        ],
+        "the same, and failed": [
+          `$own.SetValue('Path',${ps(named)},'String')`,
+          `installer-failed String|${named}`,
+          "exit 7",
+        ],
+        "the folder by a variable that is filled in": [
+          `$own.SetValue('Path',${ps(named)},'ExpandString')`,
+          `ran ExpandString|${named}`,
+        ],
+      };
+      const ends = await Promise.all(
+        Object.entries(cases).map(async ([name, [has, , last = ""]]) => {
+          const at = await install(CODEX_PATH, { has, last });
+          const ended = await at.result;
+          // Where nothing ran, the script came to no line of its own.
+          const ran = ended !== "path-unreadable";
+          expect(typeof at.meant(), name).toBe(ran ? "number" : "string");
+          if (ran) expect(at.wrote(), name).toBe(false);
+          return [name, `${ended} ${at.path()}`];
+        }),
+      );
+      expect(Object.fromEntries(ends)).toEqual(
+        Object.fromEntries(Object.entries(cases).map(([name, [, end]]) => [name, end])),
       );
     },
     SLOW,
