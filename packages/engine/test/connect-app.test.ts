@@ -107,7 +107,11 @@ describe("#9120: a bot asked to connect an app says what Clawtrate connects, and
     expect(await at("codex", [], ["claude", "kiro"])).toBe(
       "I run on Codex. Only Claude Code and Kiro bots can answer in Slack for now.",
     );
-    expect(await at("other", ["cedar"])).toBe(`I can't answer in Slack right now. ${other}`);
+    const away = "I work on another computer. Only bots on Studio can answer in Slack for now.";
+    expect(await at("other", ["cedar"])).toBe(`${away} ${other}`);
+    expect(await at("other", [])).toBe(away);
+    for (const why of ["codex", "other"] as const)
+      expect(await at(why, [], [])).toBe("I can't answer in Slack right now.");
   });
 
   it("#9120: a bot is sent to the Google card only in a build that has it", async () => {

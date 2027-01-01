@@ -30,6 +30,9 @@ export const CONNECT_WORDS = {
   /** Why this bot can't be linked there: its own program, and the ones whose bots can. */
   program: (own: string, can: string, app: string) =>
     `I run on ${own}. Only ${can} bots can answer in ${app} for now.`,
+  elsewhere: (computer: string, app: string) =>
+    `I work on another computer. Only bots on ${computer} can answer in ${app} for now.`,
+  /** No program's bots can. */
   notNow: (app: string) => `I can't answer in ${app} right now.`,
   /** Another of the person's bots that can. */
   another: (bot: string) => `${bot} can. The person links it under Connections.`,
@@ -76,9 +79,12 @@ function linking(services: readonly ChatServiceName[], context: ToolContext): st
   if (why === undefined) return `${CONNECT_WORDS.theirs(app)} ${link}`;
   const can = chats!.programs().map((agent) => AGENT_NAMES[agent]);
   const reason =
-    why === "other" || can.length === 0
+    can.length === 0
       ? CONNECT_WORDS.notNow(app)
-      : CONNECT_WORDS.program(AGENT_NAMES[why], listed(can), app);
+      : why === "other"
+        ? // One that is asked is ready, so only where it works keeps it from being linked.
+          CONNECT_WORDS.elsewhere(context.computerName?.()?.trim() || "Clawtrate's computer", app)
+        : CONNECT_WORDS.program(AGENT_NAMES[why], listed(can), app);
   const other = record.view((state) => state.bots().find(({ id }) => chats!.linkable(id)));
   return other ? `${reason} ${CONNECT_WORDS.another(nameInLine(other.name))} ${link}` : reason;
 }
