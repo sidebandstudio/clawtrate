@@ -36,6 +36,7 @@ import {
   Menu,
   MessageChannelMain,
   nativeTheme,
+  net,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -74,6 +75,7 @@ import { pathToFileURL } from "node:url";
 import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { dockCount, type DockCount } from "./dock-count.ts";
+import { lookUpBy } from "./look-up.ts";
 import { lostWords } from "./lost-words.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
@@ -1223,6 +1225,8 @@ const keyboard = heldKeyboard(
 
 /** The signed helpers beside the app, on a Mac. */
 const helpers = () => join(process.resourcesPath, "..", "Helpers");
+/** How a name is looked up for every connection of this process: a quit never waits for one. */
+const lookup = lookUpBy((host, options) => net.resolveHost(host, options));
 /** `false`: a look, never macOS's own question. */
 const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
 
@@ -1281,7 +1285,7 @@ async function startOnEngine(): Promise<boolean> {
   const home = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
   // This computer's background engine, which `open` asks before it dials this computer's own address.
   const background = backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home"));
-  const open = dialSameComputer({ home: background });
+  const open = dialSameComputer({ home: background, lookup });
   // Where this app runs, for every engine it reaches: whether or not the app looks for its own.
   const runsHere = runsBeside({ home: background });
   // Looked for and joined only by a person's own launch, and by none while `JOINS_THIS_MAC` is off.

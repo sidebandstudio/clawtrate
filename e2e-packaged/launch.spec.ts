@@ -40,6 +40,7 @@ import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
+import { engineLink } from "../packages/engine-client/src/link.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
 import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
@@ -1707,6 +1708,31 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
     );
     await withCopy(dir, [...flags], () => {}, check);
   }
+});
+
+test("#0000: quitting while another computer's name can't be found closes the app at once", async () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "name-")),
+  );
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown, pid) => {
+      // A setup code for a computer on this network that is off. macOS looks for its name for five
+      // seconds at least, and no answer is waited for here.
+      const text = engineLink("nobody-answers.local:47321", "ABCDEFGHIJKLMNOPQRST", "A".repeat(43));
+      const asked = Date.now();
+      void send({ type: "otherComputerConnect", text }, shown).catch(() => {});
+      // Long enough for the lookup to run.
+      await sleep(500);
+      process.kill(pid, "SIGTERM");
+      const gone = () => processIdentity(pid).state !== "alive";
+      while (!gone() && Date.now() - asked < 4_000) await sleep(50);
+      expect(gone(), "the app is gone before the lookup ends").toBe(true);
+    },
+  );
 });
 
 /**

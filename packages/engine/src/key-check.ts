@@ -4,7 +4,7 @@
 // a computer that works for another engine checks that one.
 
 import type { X509Certificate } from "node:crypto";
-import { isIP } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 import type { Duplex } from "node:stream";
 import { connect } from "node:tls";
 import { createWebSocketStream, WebSocket, type ClientOptions } from "ws";
@@ -101,7 +101,8 @@ export function keyedSocket(
  * A socket to an engine whose connection shows its key itself, as on the local network. The
  * certificate is the engine's own, so its key alone decides, once the encryption stands and before
  * even the request for the socket goes: for any key but `pin` it closes, with nothing said, after
- * `other`. `failed`: told why a connection wasn't made, by the system's own code.
+ * `other`. `failed`: told why a connection wasn't made, by the system's own code. `lookup`: how a
+ * name is looked up, where Node's own way won't do.
  */
 export function pinnedSocket(
   url: string,
@@ -109,6 +110,7 @@ export function pinnedSocket(
   other: () => void = () => {},
   options: ClientOptions = {},
   failed: (code: string | undefined) => void = () => {},
+  lookup?: LookupFunction,
 ): WebSocket {
   const { hostname, port } = new URL(url);
   const host = hostname.replace(/^\[|\]$/g, "");
@@ -116,6 +118,7 @@ export function pinnedSocket(
     host,
     port: Number(port || 443),
     ...(isIP(host) === 0 && { servername: host }),
+    ...(lookup && { lookup }),
     rejectUnauthorized: false,
     minVersion: "TLSv1.3",
   });
