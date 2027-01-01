@@ -958,6 +958,7 @@ export const EFFORT_SAVED = "Saved how hard it thinks";
 /** A level as shown: "Low". */
 export function levelWord(level: string | null): string {
   if (!level) return "Not offered";
+  if (level === "xhigh") return "Extra high";
   return level.charAt(0).toUpperCase() + level.slice(1);
 }
 
