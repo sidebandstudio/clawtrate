@@ -947,6 +947,23 @@ describe("Task details", () => {
     expect(texts(renderer).filter((text) => /\bitems$/.test(text))).toEqual([]);
   });
 
+  it("#9481: a folder of the workspace lists photo 2 before photo 10", async () => {
+    const row = { kind: "file", size: 1, updatedAt: 1 };
+    const entries = ["photo 10.jpg", "photo 2.jpg"].map((name) => ({ ...row, name, path: name }));
+    const page = { path: "", entries, missing: false, nextOffset: 2, totalEntries: 2 };
+    const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
+    renderer.send.mockImplementation(async () => ({ ...page, checkedAt: 2 }));
+    const root = renderer.root.find(
+      (node) =>
+        String(node.type) === "Pressable" &&
+        String(node.props.accessibilityLabel).startsWith("Ada's workspace"),
+    );
+    await act(async () => root.props.onPress({ nativeEvent: {} }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    const photos = buttons(renderer).filter((label) => label?.startsWith("photo"));
+    expect(photos.map((label) => label!.split(".")[0])).toEqual(["photo 2", "photo 10"]);
+  });
+
   it("#8861: a folder read on with Show more is as long after a file in it is opened and closed", async () => {
     const at = (n: number) => ({
       kind: "file",

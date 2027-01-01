@@ -1533,9 +1533,8 @@ function FolderLevel({
     () =>
       [...folder.entries].sort((a, b) => {
         if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
-        if (sort === "modified")
-          return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
-        return a.name.localeCompare(b.name);
+        const named = a.name.localeCompare(b.name, undefined, { numeric: true });
+        return sort === "modified" ? (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || named : named;
       }),
     [folder.entries, sort],
   );

@@ -32,14 +32,14 @@ const NAMES = [
   "invoice-june.md",
 ];
 
-async function files(taskKey: string) {
+async function files(taskKey: string, names = NAMES) {
   const live = { status: "connected" as const, gatewayId: "engine-a", engine: true as const };
   const state = { ...initialState, connection: { ...initialState.connection, ...live } };
   const answer = (command: { type: string }) => {
     if (command.type === "listTaskFiles")
       return {
         ...{ key: taskKey, root: null, omitted: 0, checkedAt: NOW, gitCheckout: null },
-        files: NAMES.map((path) => ({
+        files: names.map((path) => ({
           ...{ path, workspacePath: path, name: path, kind: "modified", missing: false },
           ...{ size: 9, updatedAt: NOW },
         })),
@@ -47,11 +47,11 @@ async function files(taskKey: string) {
       };
     if (command.type === "listWorkspace")
       return {
-        ...{ botId: "otto", path: "", totalEntries: NAMES.length, offset: 0 },
-        entries: NAMES.map((name) => ({
+        ...{ botId: "otto", path: "", totalEntries: names.length, offset: 0 },
+        entries: names.map((name) => ({
           ...{ path: name, name, kind: "file", size: 9, updatedAt: NOW },
         })),
-        ...{ nextOffset: NAMES.length, checkedAt: NOW, missing: false },
+        ...{ nextOffset: names.length, checkedAt: NOW, missing: false },
       };
     return new Promise(() => {});
   };
@@ -140,4 +140,10 @@ it("#9446: a filter cleared after Back stays cleared when you come back to the c
   const again = await files("return");
   expect(again.typed()).toBe("");
   expect(again.listed()).toHaveLength(NAMES.length);
+});
+
+it("#9481: a workspace folder lists photo 2 before photo 10", async () => {
+  const pane = await files("numbers", ["photo 10.jpg", "photo 2.jpg", "photo 1.jpg"]);
+  await pane.press(/^Otto's workspace/);
+  expect(pane.listed()).toEqual(["photo 1.jpg", "photo 2.jpg", "photo 10.jpg"]);
 });
