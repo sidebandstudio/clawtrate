@@ -56,6 +56,11 @@ it("#9097: while the separate engine waits for its bots the panel offers what th
   expect(buttons({ kind: "waiting", for: "other" })).toEqual(["Updating…"]);
 });
 
+it("#9443: an update that goes in at the next quit says so on its button, not that it is updating", () => {
+  expect(buttons({ kind: "next-quit", version: "0.2.255" })).toEqual(["Installs when you quit"]);
+  expect(buttons({ kind: "restarting", version: "0.2.255" })).toEqual(["Updating…"]);
+});
+
 const FAILED: ThisMacUpdate["last"] = {
   kind: "failed",
   at: "download",

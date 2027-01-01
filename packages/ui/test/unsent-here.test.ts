@@ -575,12 +575,12 @@ it("#7988: Restart checks a replacement file, a different page and a later edit 
     first(true);
     holdFilesOf(key, [file("private-first"), file("private-other")]);
     const shown: QuitDialog[] = [];
-    const answers = [1, 1, 0];
+    const answers = ["Quit anyway", "Quit anyway", "Cancel"];
     const ask = quitAsker({
       now: () => ({ own: null, background: null }),
       show(dialog) {
         shown.push(dialog);
-        return answers.shift() ?? 2;
+        return dialog.buttons.indexOf(answers.shift() ?? "Cancel");
       },
       caughtUp: async () => {},
       quit: vi.fn(),

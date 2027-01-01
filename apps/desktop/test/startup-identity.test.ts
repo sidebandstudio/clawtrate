@@ -2927,13 +2927,14 @@ describe("quitting with bots on this Mac", () => {
       }));
     change({ phase: "waiting" });
     expect(handoff()).toBe("keep");
+    recorded.ask.mockReturnValue(1);
     expect(quit()).toBe(true);
     expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "Quitting cancels the update waiting for Office. Quit anyway?",
-        buttons: ["Cancel", "Quit anyway"],
-        defaultId: 0,
-        cancelId: 0,
+        buttons: ["Quit anyway", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
       }),
     );
     expect(recorded.runtimeUse).not.toContain("engine.stop");
@@ -3286,6 +3287,7 @@ describe("quitting with bots on this Mac", () => {
     );
   it("#7988: Quit asks once for the current window's edited pages and attachments and Cancel keeps the window", async () => {
     recorded.tasks = { a: [{ ...open, status: "done" }] };
+    recorded.ask.mockReturnValue(1);
     const window = await startWith("darwin", []);
     const { webContents } = window;
     recorded.handlers.get("clawtrate:unsent")!(
@@ -3299,9 +3301,9 @@ describe("quitting with bots on this Mac", () => {
     expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "Quit and lose 1 unsent attachment and changes on 2 pages?",
-        buttons: ["Cancel", "Quit anyway"],
-        defaultId: 0,
-        cancelId: 0,
+        buttons: ["Quit anyway", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
       }),
     );
     expect([window.closed, recorded.quits]).toEqual([false, 0]);
@@ -3315,13 +3317,14 @@ describe("quitting with bots on this Mac", () => {
 
   it("#6988: Quit asks about words that can't be kept, and Cancel, its default, leaves the app as it is", async () => {
     recorded.tasks = { a: [{ ...open, status: "done" }] };
+    recorded.ask.mockReturnValue(1);
     const window = await startWith("darwin", []);
     loses(window);
     expect(quit()).toBe(true);
     expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         ...{ message: LOSES, detail: expect.stringMatching(/^They're in /) },
-        ...{ buttons: ["Cancel", "Quit anyway"], defaultId: 0, cancelId: 0 },
+        ...{ buttons: ["Quit anyway", "Cancel"], defaultId: 1, cancelId: 1 },
       }),
     );
     expect([window.closed, recorded.quits]).toEqual([false, 0]);
@@ -3334,8 +3337,34 @@ describe("quitting with bots on this Mac", () => {
     expect(recorded.ask).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["shutdown", (_window: FakeWindow) => emit("shutdown"), true],
+    ["its window closing", (window: FakeWindow) => window.destroy(), false],
+  ] as const)(
+    "#9443: a question of two buttons on the window, ended by %s, answers as one of three does",
+    async (_, ends, goes) => {
+      const window = await startWith("darwin", []);
+      window.show();
+      loses(window);
+      recorded.sheet.mockImplementation(
+        (_window, { signal, cancelId }) =>
+          new Promise((resolve) =>
+            signal?.addEventListener("abort", () => resolve({ response: cancelId! })),
+          ),
+      );
+      expect(quit()).toBe(true);
+      expect(recorded.sheet).toHaveBeenCalledOnce();
+      ends(window);
+      // The held quit goes on by itself, or not at all.
+      if (goes) await vi.waitFor(() => expect(recorded.quits).toBe(1));
+      for (let turns = 0; turns < 3; turns += 1) await turn();
+      expect(recorded.quits).toBe(goes ? 1 : 0);
+      expect(recorded.ask).not.toHaveBeenCalled();
+    },
+  );
+
   it("#6988: Quit anyway quits, asked once", async () => {
-    recorded.ask.mockReturnValue(1);
+    recorded.ask.mockReturnValue(0);
     loses(await startWith("darwin", []));
     expect(quit()).toBe(true);
     await vi.waitFor(() => expect(recorded.quits).toBe(1));

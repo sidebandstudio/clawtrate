@@ -36,7 +36,7 @@ import {
   vi,
 } from "vitest";
 import { UpdateEngine } from "../../src/main/update/engine.ts";
-import { DesktopUpdateService } from "../../src/main/update/service.ts";
+import { DesktopUpdateService, TAKES_MS } from "../../src/main/update/service.ts";
 import { windowsInstaller, type RunScript } from "../../src/main/windows-install.ts";
 import { bytes, feedFor, feedServer, json, payload, tempDir, type FeedServer } from "./harness.ts";
 
@@ -2647,6 +2647,137 @@ it("a later quit after an unconfirmed handoff records no quit time", async () =>
   const attempt = (await start()).get().lastAttempt;
   expect(attempt).toMatchObject({ kind: "old-version-running", quit: "finished" });
   expect(attempt).not.toHaveProperty("quitMs");
+});
+
+/** An update handed to macOS, which has it `submitted` or not, and hasn't taken it in yet. */
+async function takenIn(submitted: boolean) {
+  const handing = Promise.withResolvers<void>();
+  const installer: UpdateInstaller = {
+    unavailable: null,
+    completesOnQuit: true,
+    inspect: async () => null,
+    launch: (_file, signal, _handed, tell) => {
+      if (submitted) tell?.();
+      handing.resolve();
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error())));
+    },
+  };
+  const service = await start({ installer });
+  const id = await offer(service);
+  await service.download(id);
+  void service.restart(id);
+  await handing.promise;
+  expect(service.get().state.kind).toBe("handing-off");
+  return service;
+}
+
+it.each([
+  ["has the file", true],
+  ["hasn't read the file yet", false],
+])(
+  "#9443: after the person's own quit while macOS %s, the next start only offers the update",
+  async (_, submitted) => {
+    const service = await takenIn(submitted);
+    service.quitting();
+    service.shutdown();
+    const next = await start();
+    expect(next.get()).toMatchObject({ lastAttempt: null, preferenceIssue: null });
+    await offer(next);
+    // Nothing of it is left for a later start either.
+    expect(await store().get("attempt")).toBeNull();
+    expect(existsSync(join(dir.path, "preferences.json.quit"))).toBe(false);
+  },
+);
+
+it("#9443: an update that macOS put in after such a quit is reported as in", async () => {
+  const service = await takenIn(true);
+  service.quitting();
+  service.shutdown();
+  expect((await start({ version: "1.1.0" })).get().lastAttempt).toMatchObject({
+    kind: "target-running",
+  });
+});
+
+it("#9443: an update macOS didn't take in for minutes is reported as not in, and so is an app that was stopped", async () => {
+  const slow = await takenIn(true);
+  slow.quitting(Date.now() + TAKES_MS + 1_000);
+  slow.shutdown();
+  expect((await start()).get().lastAttempt).toMatchObject({
+    kind: "old-version-running",
+    quit: "finished",
+  });
+  rmSync(join(dir.path, "preferences.json.quit"));
+  // Stopped: it never came to its quit.
+  (await takenIn(true)).shutdown();
+  expect((await start()).get().lastAttempt).toMatchObject({
+    kind: "old-version-running",
+    quit: "not-finished",
+  });
+});
+
+it.each([
+  ["the update's own restart", "stop"],
+  ["a later quit", "keep"],
+] as const)(
+  "#9443: once macOS has the update, %s that doesn't put it in is reported",
+  async (_, choice) => {
+    const installer: UpdateInstaller = {
+      ...{ unavailable: null, completesOnQuit: true, inspect: async () => null },
+      // The app quits before macOS's updater is done with it.
+      launch: async (_file, signal, handed, submitted) => {
+        submitted?.();
+        await handed();
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error())));
+      },
+    };
+    const service = await start({ installer });
+    const id = await offer(service);
+    await service.download(id);
+    void service.restart(id, () => choice);
+    await vi.waitFor(() => expect(service.get().state.kind).toBe("handed-to-system"));
+    service.quitting();
+    service.shutdown();
+    expect((await start()).get().lastAttempt).toMatchObject({
+      kind: "old-version-running",
+      quit: "finished",
+    });
+  },
+);
+
+it("#9443: a quit after the restart failed before macOS was asked isn't called the person's own", async () => {
+  const prefs = { ...store(), markQuit: vi.fn() };
+  const service = await start({
+    installer: { ...installStandIn(), completesOnQuit: true },
+    store: {
+      ...prefs,
+      set: (key, value) => (key === "attempt" ? Promise.reject(Error()) : prefs.set(key, value)),
+    },
+  });
+  const id = await offer(service);
+  await service.download(id);
+  expect((await service.restart(id)).snapshot.state.kind).toBe("handoff-failed");
+  service.quitting();
+  service.shutdown();
+  expect(prefs.markQuit).not.toHaveBeenCalled();
+});
+
+it("#9443: a quit after macOS refused the update, or never answered, still reports it", async () => {
+  for (const [launch, kind] of [
+    [async () => "mac-updater-refused", "handoff-failed"],
+    [async (_f, _s, _h, submitted) => (submitted?.(), null), "handoff-unconfirmed"],
+  ] as [UpdateInstaller["launch"], string][]) {
+    const installer: UpdateInstaller = {
+      ...{ unavailable: null, completesOnQuit: true, inspect: async () => null, launch },
+    };
+    const service = await start({ installer });
+    const id = await offer(service);
+    await service.download(id);
+    await service.restart(id);
+    expect(service.get().state.kind).toBe(kind);
+    service.quitting();
+    service.shutdown();
+    expect((await start()).get().lastAttempt).toMatchObject({ kind: "old-version-running" });
+  }
 });
 
 it("forgets the attempt once the attempted version runs, so a later downgrade by hand reports none", async () => {

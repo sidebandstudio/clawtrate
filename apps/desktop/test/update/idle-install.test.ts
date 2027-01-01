@@ -749,7 +749,7 @@ describe("#4317: the update service", () => {
           }),
           show({ message }) {
             shown.push(message);
-            return choice === "stop" ? 1 : 0;
+            return choice === "stop" ? 0 : 1;
           },
           caughtUp: async () => {},
           quit: () => {},

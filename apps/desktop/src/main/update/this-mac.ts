@@ -678,7 +678,10 @@ export function thisMacUpdate(options: ThisMacOptions) {
       if (closed) return;
       closed = true;
       const began = run?.at === "engine" && engineState(run.engine!.home)?.phase !== "waiting";
-      if (run && !began && (run.at !== "restart" || updates.get().state.kind === "verified"))
+      // Until macOS has the update no restart can have failed. What takes too long is in the
+      // service's own record (`quitting`).
+      const before = ["verified", "preparing", "handing-off"].includes(updates.get().state.kind);
+      if (run && !began && (run.at !== "restart" || (before && !updates.quitsForUpdate)))
         notes.clearNow();
       wake.resolve();
     },
