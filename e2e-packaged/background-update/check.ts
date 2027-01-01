@@ -11,7 +11,9 @@
 // yes to it. In both, a bot and a chat with words are made, the app updates itself through its own
 // Update button, and check.ts looks for everything `problems` (verdict.ts) names: the same device,
 // bot and chat, no question on the screen, the window open, one app, and an engine that never
-// stopped. `rehearse` does the update and the presses alone, and never passes.
+// stopped. An app that updates with one press takes that engine along, which then has to come back
+// as itself on the new version. `rehearse` does the update and the presses alone, and never passes:
+// its app isn't connected to that engine, which never stops.
 //
 // It writes <out>/result.json, and <out>/details when a round failed at something it checked.
 // It exits 1 only for `failed`.
@@ -39,6 +41,7 @@ import {
   CHAT_TITLE,
   chatChanges,
   makeChat,
+  openSession,
   otherDevices,
   pairSecond,
   REPLY,
@@ -52,9 +55,11 @@ import {
   appWindow,
   asksWhere,
   AUTOMATED,
+  failedIn,
   mainProcesses,
   notChecked,
   ownEngines,
+  panelIn,
   problems,
   questionsIn,
   readScreen,
@@ -422,6 +427,36 @@ const codesign = (...args: string[]) => {
 const codeOf = (target: string) =>
   /^CDHash=([0-9a-f]+)$/m.exec(codesign("-dvvv", target).text)?.[1] ?? null;
 
+/** Opens the panel of an app that updates with one press, once it offers all that should go. */
+const openPanel = (pid: number, opener: string) =>
+  onScreen(pid, "the panel to offer the update", 300_000, async (read) => {
+    const panel = panelIn(read);
+    if (panel === null) {
+      await pressed(pid, opener);
+      return null;
+    }
+    if (panel.version !== to) {
+      throw new Unchecked(
+        `The app was offered v${panel.version}, not v${to}. Nothing was checked.`,
+      );
+    }
+    // The engine is looked up on its own, and can come a moment after the app.
+    return panel.engine || rehearsal ? panel : null;
+  });
+
+/**
+ * Waits for the app to quit. With one press, the engine's update and the download come first, and
+ * the wait ends at once when the app says that it couldn't update.
+ */
+const quits = (pid: number, onePress: boolean) =>
+  until("the app from before to quit", onePress ? 1_200_000 : 180_000, async () => {
+    if (!processes().some((process) => process.pid === pid)) return true;
+    if (!onePress) return null;
+    const read = await screen(pid, "update");
+    if (read !== null && failedIn(read)) throw new Error("the app said that it couldn't update");
+    return null;
+  });
+
 async function update(pid: number) {
   const offered = (step: "download" | "restart", what: string, ms: number) =>
     onScreen(pid, what, ms, async (read) => {
@@ -432,6 +467,7 @@ async function update(pid: number) {
         if (await pressed(pid, SKIP)) log(`pressed "${SKIP}"`);
         return null;
       }
+      if (offer.step === "panel") return offer;
       if (offer.version !== to) {
         throw new Unchecked(
           `The app was offered v${offer.version}, not v${to}. Nothing was checked.`,
@@ -440,18 +476,23 @@ async function update(pid: number) {
       return offer.step === step || offer.step === "restart" ? offer : null;
     });
   const first = await offered("download", "the app to offer the update", 300_000);
-  log(`offered v${first.version}`);
-  if (first.step === "download") {
-    await press(pid, "Download", first.name);
+  let label = "Restart";
+  let opener: string | undefined;
+  if (first.step === "panel") {
+    label = (await openPanel(pid, first.name)).press;
+    log(`offered v${to}, with one press`);
+  } else {
+    log(`offered v${first.version}`);
+    if (first.step === "download") {
+      await press(pid, "Download", first.name);
+    }
+    opener = (await offered("restart", "the download and its check", 600_000)).name;
   }
-  const ready = await offered("restart", "the download and its check", 600_000);
   const requirement = /designated => (.+)/.exec(codesign("-d", "-r-", app).text)?.[1];
   const before = processes().map((process) => process.pid);
   const windowBefore = appWindow(await windows(), pid);
-  await press(pid, "Restart", ready.name);
-  await until("the app from before to quit", 180_000, () =>
-    processes().some((process) => process.pid === pid) ? null : true,
-  );
+  await press(pid, label, opener);
+  await quits(pid, first.step === "panel");
   await until("the new version to be installed", 180_000, () => {
     try {
       return appVersion() === from ? null : true;
@@ -461,7 +502,8 @@ async function update(pid: number) {
   });
   const reopened = await until("the app to open again", 120_000, mainPid);
   log(`the app opened again as v${appVersion()}`);
-  return { requirement, before, windowBefore, reopened };
+  const engineTo = first.step === "panel" && !rehearsal ? to : null;
+  return { requirement, before, windowBefore, reopened, engineTo };
 }
 
 async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why: string }> {
@@ -480,7 +522,7 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
 
   // The second device: it makes the bot and the chat, and reads the engine's record throughout.
   const made = code(true);
-  const second = await pairSecond(made.port, made.code);
+  let second = await pairSecond(made.port, made.code);
   let device = rehearsal ? "" : await appDevice(second);
   if (!rehearsal) log("the app is connected to the engine");
   const chat = await makeChat(second.session);
@@ -501,7 +543,7 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
   const engineBefore = await engineIs();
   if (engineBefore === null) throw new Error("the engine didn't answer before the update");
 
-  const { requirement, before, windowBefore, reopened } = await update(pid);
+  const { requirement, before, windowBefore, reopened, engineTo } = await update(pid);
 
   // The window first, by the window server, before anything reads or presses the app.
   const windowAfter = await until("the app's window", 60_000, async () =>
@@ -527,6 +569,11 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
   }).catch(() => {});
   asked.push(...systemQuestions(await windows()));
   const questions = new Set([...asked, ...(read === null ? [] : questionsIn(read, !rehearsal))]);
+  if (engineTo !== null) {
+    // The engine restarted, which ended the second device's connection.
+    const { port } = await until("the engine after its update", 60_000, () => askStatus(HOME));
+    second = { ...second, session: await openSession(port, { credential: second.token }) };
+  }
   const shown = rehearsal ? null : await openChat(reopened);
   if (!rehearsal) await appDevice(second).catch(() => "");
   const devicesAfter = await otherDevices(second.session, second.id);
@@ -547,6 +594,7 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
     stayedOpen: mains.some((process) => process.pid === reopened),
     engineBefore,
     engineAfter: await until("the engine", 15_000, engineIs).catch(() => null),
+    engineTo,
     readable: read !== null,
     questions: [...questions],
     chatChanges: await chatChanges(second.session, chat),
@@ -568,7 +616,7 @@ async function main(): Promise<{ verdict: "passed" | "failed" | "rehearsed"; why
   if (rehearsal) return { verdict: "rehearsed", why: REHEARSED };
   return {
     verdict: "passed",
-    why: `The app updated itself from v${from} to v${to} and came back on the same engine, with the same bot and chat and no question.`,
+    why: `The app updated itself${engineTo === null ? "" : " and its engine"} from v${from} to v${to} and came back on the same engine, with the same bot and chat and no question.`,
   };
 }
 

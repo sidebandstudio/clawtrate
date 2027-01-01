@@ -9,8 +9,9 @@ name: Background update
 # with a stand-in agent, and `from`'s app is opened beside it. The app connects to that engine,
 # updates itself to `to` with its own Update button, and has to come back on the same engine as the
 # same device, with the same bot and chat and no question on the screen, while the engine never
-# stops (check.ts). In the `first` round the app is the engine's first device; in `let-in` it is
-# let back in by a second device. The run passes only when both rounds do.
+# stops (check.ts). An app that updates with one press takes that engine along, which then has to
+# come back as itself on `to`. In the `first` round the app is the engine's first device; in `let-in`
+# it is let back in by a second device. The run passes only when both rounds do.
 #
 # `rehearse` tries only the update and the presses, in one round of its own. It never passes: its
 # verdict is `rehearsed`, and its name, its notice and its summary say that nothing else was checked.

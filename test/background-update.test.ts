@@ -23,10 +23,12 @@ import {
   appWindow,
   asksWhere,
   AUTOMATED,
+  failedIn,
   mainProcesses,
   notChecked,
   offerIn,
   ownEngines,
+  panelIn,
   problems,
   questionsIn,
   readScreen,
@@ -44,11 +46,13 @@ import {
 import { CodexAdapter } from "../packages/agents/src/index.ts";
 import { askControl } from "../packages/engine/src/control.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../packages/engine/src/index.ts";
+import type { ThisMacUpdate } from "../packages/core/src/this-mac-update.ts";
 import { connect, type Frame } from "../packages/engine/test/socket.ts";
 import { BACKGROUND_WORDS } from "../packages/ui/src/background-engine.ts";
 import { JOIN_WORDS, LET_IN_WORDS } from "../packages/ui/src/join-words.ts";
 import { FIRST_RUN_WORDS } from "../packages/ui/src/setup/first-run-words.ts";
 import { MACHINE_WORDS } from "../packages/ui/src/setup/machine-words.ts";
+import { partsOf, thisMacWords } from "../packages/ui/src/this-mac-update.ts";
 import { tempDir } from "./temp-dir.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -69,6 +73,7 @@ const good: Seen = {
   stayedOpen: true,
   engineBefore: engineIs,
   engineAfter: engineIs,
+  engineTo: null,
   readable: true,
   questions: [],
   chatChanges: [],
@@ -101,6 +106,37 @@ const WELCOME_READ = [
   "AXButton\tAXFullScreenButton\t",
   "AXButton\tAXMinimizeButton\t",
   "",
+].join("\n");
+
+/** The top of the window of an app that updates in steps, and of one that updates with one press. */
+const IN_STEPS = [
+  "AXWindow\tAXStandardWindow\tClawtrate",
+  "AXWebArea\t\tClawtrate",
+  "AXButton\t\tUpdate available: Clawtrate 1.0.1",
+  "AXButton\t\tSettings",
+].join("\n");
+const ONE_PRESS = [
+  "AXWindow\tAXStandardWindow\tClawtrate",
+  "AXWebArea\t\tClawtrate",
+  "AXButton\t\tUpdate available",
+  "AXButton\t\tSettings",
+].join("\n");
+/** The second one with its panel open (visual/baselines/linux/9097-ready-light-1440.aria.yml). */
+const PANEL = [
+  "AXWindow\tAXStandardWindow\tClawtrate",
+  "AXWebArea\t\tClawtrate",
+  "AXButton\t\tUpdate available",
+  "AXGroup\tAXApplicationDialog\tAn update is ready",
+  "AXHeading\t\tAn update is ready",
+  "AXStaticText\t\tAn update is ready",
+  "AXStaticText\t\tClawtrate 1.0.1",
+  "AXStaticText\t\tThis Mac",
+  "AXStaticText\t\tApp and engine",
+  "AXStaticText\t\tClawtrate restarts, then opens this chat again with your draft.",
+  "AXHeading\t\tWhat's new",
+  "AXStaticText\t\tClawtrate 1.0.0 had this already",
+  "AXButton\t\tUpdate",
+  "AXButton\t\tSettings",
 ].join("\n");
 
 describe("the welcome page", () => {
@@ -207,6 +243,24 @@ describe("what a round passes on", () => {
     }
   });
 
+  it("#9359: after an update with one press, the engine has to be itself on the new version", () => {
+    const moved = { ...engineIs, pid: 41, start: "b", version: "1.0.1" };
+    const both: Seen = { ...good, engineTo: "1.0.1", engineAfter: moved };
+    expect(problems(both)).toEqual([]);
+    for (const [engineAfter, words] of [
+      [engineIs, "the engine is v1.0.0, not v1.0.1 like the app"],
+      [{ ...moved, engineId: "f" }, "another engine"],
+      [{ ...moved, pid: null }, "doesn't run as its service"],
+      [null, "didn't answer"],
+    ] as const) {
+      const said = problems({ ...both, engineAfter });
+      expect(said, words).toHaveLength(1);
+      expect(said[0]).toContain(words);
+    }
+    // In steps, the same engine would have stopped.
+    expect(problems({ ...both, engineTo: null })).toHaveLength(2);
+  });
+
   it("#4124: every screen that asks about the background engine, or stands in place of its bots, counts as a question", () => {
     const W = BACKGROUND_WORDS;
     const titles = [
@@ -266,6 +320,66 @@ describe("what a round passes on", () => {
     for (const engine of ["Update Clawtrate", "Update Devbox"]) expect(named(engine)).toBeNull();
     // The words read aloud for the same offer are no button to press.
     expect(offerIn(readScreen("AXStaticText\t\tRestart to Update: Clawtrate 1.0.1"))).toBeNull();
+  });
+
+  it("#9359: an app that updates in steps and one that updates with one press are told apart, each with its version", () => {
+    expect(towardOffer(readScreen(IN_STEPS), "first")).toMatchObject({
+      step: "download",
+      version: "1.0.1",
+    });
+    expect(panelIn(readScreen(IN_STEPS))).toBeNull();
+    expect(towardOffer(readScreen(ONE_PRESS), "first")).toEqual({
+      step: "panel",
+      name: "Update available",
+    });
+    // Closed, the panel has nothing to read or press yet.
+    expect(panelIn(readScreen(ONE_PRESS))).toBeNull();
+    expect(panelIn(readScreen(PANEL))).toEqual({ version: "1.0.1", engine: true, press: "Update" });
+    const changed = (from: string, to: string) => panelIn(readScreen(PANEL.replace(from, to)));
+    expect(changed("App and engine", "App")).toMatchObject({ engine: false });
+    expect(changed("AXButton\t\tUpdate\n", "AXButton\t\tUpdate this Mac\n")).toMatchObject({
+      press: "Update this Mac",
+    });
+    // Once it goes, and when it can't be installed, there is no such button.
+    expect(changed("AXButton\t\tUpdate\n", "AXButton\t\tUpdating…\n")).toBeNull();
+    expect(changed("AXButton\t\tUpdate\n", "AXButton\t\tOpen Updates\n")).toBeNull();
+    expect(failedIn(readScreen(PANEL))).toBe(false);
+    expect(failedIn(readScreen("AXHeading\t\tCouldn't update"))).toBe(true);
+  });
+
+  it("#9359: the check's words for the panel are the app's own", () => {
+    const update: ThisMacUpdate = {
+      revision: 1,
+      running: { app: "1.0.0", engine: "1.0.0" },
+      ready: {
+        ...{ id: "1.0.1", version: "1.0.1", app: "1.0.1", engine: "1.0.1" },
+        ...{ downloaded: false, blocked: null },
+      },
+      working: [],
+      step: { kind: "idle" },
+      last: null,
+    };
+    expect(PANEL).toContain(`AXApplicationDialog\t${thisMacWords(update).title}\n`);
+    expect(PANEL).toContain(`AXStaticText\t\t${partsOf(update)}\n`);
+    expect(partsOf({ ...update, ready: { ...update.ready!, engine: null } })).toBe("App");
+    const failed = {
+      ...{ kind: "failed" as const, at: "download" as const, version: "1.0.1", reason: "failed" },
+      ...{ engineUpdated: null, again: true },
+    };
+    const title = thisMacWords({ ...update, last: failed }).title;
+    expect(failedIn(readScreen(`AXHeading\t\t${title}`))).toBe(true);
+    const shown = readFileSync(
+      join(ROOT, "visual/baselines/linux/9097-ready-light-1440.aria.yml"),
+      "utf8",
+    );
+    for (const line of [
+      'button "Update available"\n',
+      'dialog "An update is ready":\n',
+      "paragraph: Clawtrate 0.2.0\n",
+      "text: This Mac App and engine\n",
+      'button "Update"\n',
+    ])
+      expect(shown).toContain(`- ${line}`);
   });
 
   it("#4124: the app is never opened as an automated launch: every variable that makes it one is looked for", () => {

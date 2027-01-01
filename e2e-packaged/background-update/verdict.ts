@@ -154,16 +154,19 @@ export const mainProcesses = (processes: readonly AppProcess[], app: string): Ap
 export const ownEngines = (processes: readonly AppProcess[]): AppProcess[] =>
   processes.filter(({ command }) => command.includes("--utility-sub-type=node.mojom.NodeService"));
 
-export interface Offer {
-  step: "download" | "restart";
-  version: string;
-  name: string;
-}
+export type Offer =
+  | { step: "download" | "restart"; version: string; name: string }
+  /** One press does both (#9097). The version is in the panel this button opens. */
+  | { step: "panel"; name: string };
 
-/** What the update button's name offers: "Update available: Clawtrate 1.2.3", or the restart. */
+/**
+ * What the update button's name offers: "Update available: Clawtrate 1.2.3", or the restart. An app
+ * that updates with one press says "Update available" alone.
+ */
 export function offerIn(screen: readonly Element[]): Offer | null {
   for (const { role, text } of screen) {
     if (role !== "AXButton") continue;
+    if (text === "Update available") return { step: "panel", name: text };
     const match = /^(Update available|Restart to Update): Clawtrate (\S+)$/.exec(text);
     if (match) {
       const step = match[1] === "Update available" ? "download" : "restart";
@@ -172,6 +175,37 @@ export function offerIn(screen: readonly Element[]): Offer | null {
   }
   return null;
 }
+
+/** The open panel of an app that updates with one press. */
+export interface Panel {
+  version: string;
+  /** The engine that runs on its own comes along. */
+  engine: boolean;
+  /** The button that starts it. */
+  press: string;
+}
+
+const BUTTONS = ["Update", "Update this Mac"];
+
+/** That panel, once it is open and ready to start. */
+export function panelIn(screen: readonly Element[]): Panel | null {
+  const at = screen.findIndex(
+    (element) => isDialog(element) && element.text === "An update is ready",
+  );
+  if (at < 0) return null;
+  const panel = screen.slice(at);
+  const version = panel.flatMap(({ role, text }) =>
+    role === "AXStaticText" ? (/^Clawtrate (\d\S*)$/.exec(text)?.[1] ?? []) : [],
+  )[0];
+  const press = panel.find(({ role, text }) => role === "AXButton" && BUTTONS.includes(text));
+  if (version === undefined || press === undefined) return null;
+  const engine = panel.some(({ text }) => text === "App and engine");
+  return { version, engine, press: press.text };
+}
+
+/** Whether the update ended without the new version. */
+export const failedIn = (screen: readonly Element[]): boolean =>
+  screen.some(({ role, text }) => role === "AXHeading" && text === "Couldn't update");
 
 /**
  * What to do with a read while the update is waited for. The welcome page hides the Update button:
@@ -185,7 +219,7 @@ export function towardOffer(
   return offerIn(screen);
 }
 
-/** The engine's service: the same process and the same start, all along. */
+/** The engine's service. */
 export interface EngineIs {
   pid: number | null;
   start: string;
@@ -211,6 +245,8 @@ export interface Seen {
   stayedOpen: boolean;
   engineBefore: EngineIs;
   engineAfter: EngineIs | null;
+  /** The version the update brings the engine to; null when the engine never stops. */
+  engineTo: string | null;
   readable: boolean;
   questions: readonly string[];
   /** What of the chat the engine's record no longer holds as it was. */
@@ -243,13 +279,21 @@ export function problems(seen: Seen): string[] {
   ];
   if (after === null) wrong.push("the engine didn't answer after the update");
   else {
-    wrong.push(
-      (before.pid === null || after.pid !== before.pid || after.start !== before.start) &&
-        "the engine's process stopped during the update",
-      after.engineId !== before.engineId && "another engine answers",
-      after.version !== before.version &&
-        `the engine is v${after.version}, not v${before.version} as before`,
-    );
+    const stopped = before.pid === null || after.pid !== before.pid || after.start !== before.start;
+    wrong.push(after.engineId !== before.engineId && "another engine answers");
+    if (seen.engineTo === null) {
+      wrong.push(
+        stopped && "the engine's process stopped during the update",
+        after.version !== before.version &&
+          `the engine is v${after.version}, not v${before.version} as before`,
+      );
+    } else {
+      wrong.push(
+        after.pid === null && "the engine doesn't run as its service",
+        after.version !== seen.engineTo &&
+          `the engine is v${after.version}, not v${seen.engineTo} like the app`,
+      );
+    }
   }
   if (joined !== null) {
     const [device, ...more] = joined.devicesAfter;
