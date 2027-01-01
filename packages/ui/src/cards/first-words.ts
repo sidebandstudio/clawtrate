@@ -1,6 +1,5 @@
 // The words a folded message shows, read from its Markdown as the chat reads it. Not
-// `plainPreview`: that takes out every asterisk, underscore and tilde, and `2 * 3` or a
-// `snake_case_name` would lose its own.
+// `plainPreview`: that goes by the marks alone, and `*.txt` or `_drafts` would lose its own.
 
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";

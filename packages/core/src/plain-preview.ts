@@ -14,15 +14,20 @@ export function plainPreview(text: string | null): string | null {
   const plain = stripChannelMetadata(text)
     .split("\n")
     // A rule or table separator row, keeping words an engine preview flattened onto its line.
-    .map((line) => line.replace(/^\s*\|?\s*:?-{3,}[\s|:-]*/, ""))
+    // A list's or a quote's mark is one only where a line starts: the engine's preview is one line,
+    // and "10 - 3" or "5 > 3" in it is the writer's. Numbers stay: "in 1990. Then" ends with a year.
+    .map((line) => line.replace(/^\s*\|?\s*:?-{3,}[\s|:-]*/, "").replace(/^\s*(?:[-+>]\s+)+/, ""))
     .join(" ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // links and images
     .replace(/!?\[([^\][]*)(?:\]\([^)\s]*)?…$/, "$1…") // one the engine cut in the middle
     // The tags a chat draws, a raised one left as it is: 10<sup>3</sup> is not 103.
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<\/?(?:mark|kbd|sub|strong|em|b|i|u|s|del)>/gi, "")
-    .replace(/[*_~`]+/g, "") // emphasis and code marks
-    .replace(/(^|\s)(#{1,6}|>|[-+]|\d+\.)\s+/g, "$1") // headings, quotes, list markers
+    // Emphasis and code marks, but not in "3 * 4", "my_file" or "~20 minutes".
+    .replace(/`+|~{2,}/g, "")
+    .replace(/(\d)( ?)\*(?=\2\d)|\*+/g, (mark, digit?: string) => (digit ? mark : ""))
+    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "$1")
+    .replace(/(^|\s)#{1,6}\s+/g, "$1") // headings
     .replace(/\s*\|\s*/g, " · ") // table cells
     .replace(/(\s*·\s*)+/g, " · ")
     .replace(/^\s*·\s*|\s*·\s*$/g, "")
