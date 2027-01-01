@@ -194,9 +194,12 @@ export const END_MS = 5_000;
  * ends all that is in the job, and nobody has counted. And how often Windows is then asked for the job.
  */
 export const COUNT_MS = 60_000;
+/** How long the engine's close waits, after `END_MS`, for what holds the job once it ends that. */
+export const HOLDER_END_MS = 2_000;
 /**
  * How often what Windows holds for a moment after its program's end is tried again, for all of an
- * attempt together. With `END_MS` that is the longest the engine's close waits: about 7 seconds.
+ * attempt together. With `END_MS` that is the longest the engine's close waits: about 7 seconds, as
+ * with `HOLDER_END_MS`, after which nothing is removed.
  */
 export const REMOVE_TRIES = 10;
 export const REMOVE_AGAIN_MS = 200;
@@ -354,7 +357,8 @@ async function removeMade(
  * Clears what earlier installs left, as an engine starts: the folders `notes` names, each only while
  * it is still the very one that was made. Those of an agent whose install runs now, in another copy
  * of Clawtrate too, are left for the next start, and so is what Windows still holds after
- * `REMOVE_TRIES` for all of them together, or as the engine closes.
+ * `REMOVE_TRIES` for all of them together, or as the engine closes. One noted with its job waits
+ * until Windows has that no more (`askForJob`).
  */
 export async function clearLeft(
   home: string,
@@ -366,7 +370,7 @@ export async function clearLeft(
   const budget = { tries: REMOVE_TRIES };
   for (const { agent, ...made } of notes.all()) {
     const files = installs[agent as BotAgent]?.files;
-    if (files === undefined) continue;
+    if (files === undefined || made.job !== undefined) continue;
     let lock: HomeLock | undefined;
     try {
       lock = takeLock(home, agent as BotAgent);
@@ -417,6 +421,48 @@ export interface WindowsInstalling extends Pick<
   owns(work: Promise<void>): void;
   /** How long the installer may run. */
   readonly limitMs: number;
+}
+
+/**
+ * Asks Windows for the job `name` at each `ask` and every `COUNT_MS` from then on, one question at a
+ * time, until Windows has it no more, and `gone` then follows; or until `stop`, or the engine's close.
+ */
+export function askForJob(
+  engine: Pick<
+    WindowsInstalling,
+    "windows" | "home" | "now" | "after" | "closing" | "startTalk" | "owns"
+  >,
+  name: string,
+  gone: () => Promise<void>,
+): { ask(): void; stop(): void } {
+  const { windows, home, now, after, closing } = engine;
+  let over = closing.aborted;
+  let cancel = (): void => {};
+  /** What asks for the job, until it has ended. */
+  let asks: AwayChild | undefined;
+  const stop = (): void => {
+    over = true;
+    cancel();
+  };
+  closing.addEventListener("abort", stop, { once: true });
+  const talk: WindowsAttempt["talk"] = ({ command, args }, pick) => {
+    const child = engine.startTalk({ command, args, env: { ...windows.env }, cwd: home }, pick);
+    asks = child;
+    void child.exited.then(() => (asks = undefined));
+    return child;
+  };
+  const askOn = async (): Promise<void> => {
+    cancel();
+    if (over) return;
+    cancel = after(COUNT_MS, ask);
+    if (asks !== undefined) return;
+    const at = { windows, now, after, over: closing, talk };
+    if (!(await isJobGone(at, name, END_MS).catch(() => false))) return;
+    stop();
+    await gone();
+  };
+  const ask = (): void => engine.owns(askOn());
+  return { ask, stop };
 }
 
 /**
@@ -589,41 +635,41 @@ export async function installOnWindows(
       })());
     if (running.size === 0 && !left) await tidy();
     else {
-      /** What asks for the job, until it has ended: one at a time. */
-      let asks: AwayChild | undefined;
-      const talk: WindowsAttempt["talk"] = (launch, pick) => {
-        const child = (asks = engine.startTalk(fixed(launch, home), pick));
-        void child.exited.then(() => (asks = undefined));
-        return child;
-      };
-      let cancel = (): void => {};
-      closing.addEventListener("abort", () => cancel(), { once: true });
-      /** Asks for the job by its name, now and every `COUNT_MS`, until Windows has it no more. */
-      const askOn = async (): Promise<void> => {
-        cancel();
-        if (closing.aborted || tidied !== undefined) return;
-        cancel = after(COUNT_MS, () => engine.owns(askOn()));
-        if (asks !== undefined) return;
-        const at = { windows, now, after, over: closing, talk };
-        if (!(await isJobGone(at, job!.name, END_MS).catch(() => false))) return;
-        cancel();
-        await tidy();
-        freed();
-      };
-      // One that hangs is ended after a while, and then the job's name says whether it is: also where
-      // what holds it, or the installer, won't end. As the engine closes they end with it.
-      if (left && !closing.aborted)
-        cancel = after(COUNT_MS, () => {
-          void job!.holder.end().catch(() => {});
-          engine.owns(askOn());
+      const asking =
+        job &&
+        askForJob(engine, job.name, async () => {
+          await tidy();
+          freed();
         });
+      // One that hangs is ended after a while, and then the job's name says whether it is: also where
+      // what holds it, or the installer, won't end.
+      const cancel = after(COUNT_MS, () => {
+        if (!left) return;
+        void job!.holder.end().catch(() => {});
+        asking!.ask();
+      });
+      /**
+       * The engine's close doesn't wait that long. What holds the job is ended by its own handle, so it
+       * is never another program, and Windows then ends the rest. Nobody has counted, so the next start
+       * asks for the job before it installs the agent again.
+       */
+      const endHolder = async (): Promise<void> => {
+        cancel();
+        if (!runsOn) return;
+        notes.keep(agent, { ...made!, job: job!.name });
+        void job!.holder.end().catch(() => {});
+        await inTime(job!.holder.exited, after, HOLDER_END_MS, new AbortController());
+      };
       // The program can be there from then on, whatever else still runs.
       void empty.then((all) => void (all && freed()));
       void allEnded().then((all) => {
-        if (!all) return engine.owns(askOn());
         cancel();
+        if (!all) return asking!.ask();
+        asking?.stop();
         return tidy();
       });
+      if (closing.aborted) await endHolder();
+      else closing.addEventListener("abort", () => engine.owns(endHolder()), { once: true });
     }
   }
 }

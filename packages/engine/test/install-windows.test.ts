@@ -22,6 +22,7 @@ import {
   CLOSE_FOLDER_MS,
   COUNT_MS,
   END_MS,
+  HOLDER_END_MS,
   isPlainPath,
   LOOK_LIMIT_MS,
   PREPARE_LIMIT_MS,
@@ -783,11 +784,12 @@ describe("an install on Windows", () => {
     pc.clock.advance(COUNT_MS);
     await vi.waitFor(() => expect(pc.left()).toEqual([]));
     pc.computer.jobIs = "there";
-    await left(2);
+    const second = await left(2);
     first.exit(JOB_EMPTY);
     await aWhile();
     expect(await unlessStarted(pc.install("claude"), pc, 3)).toEqual(failed("busy"));
     expect(pc.left()).toHaveLength(1);
+    second.exit(1);
   });
 
   it("#2109: what asks for the job is ended once it has answered, and until it has the answer doesn't count", async () => {
@@ -1016,8 +1018,8 @@ describe("an install on Windows", () => {
     const [name] = pc.left();
     return { pc, folder: join(pc.temp, name!) };
   };
-  const startsAgain = ({ home, engine }: { home: string; engine: string }) =>
-    windowsComputer({ installs: madeUp().installs, home, engine });
+  const startsAgain = ({ home, engine }: { home: string; engine: string }, jobIs?: string) =>
+    windowsComputer({ installs: madeUp().installs, home, engine, ...(jobIs && { jobIs }) });
 
   it("#2109: what an earlier install left goes at the next start, also where a press comes at once, and a folder that only has such a name stays", async () => {
     const { pc, folder } = await leftBehind();
@@ -1035,6 +1037,82 @@ describe("an install on Windows", () => {
     expect(readFileSync(join(other, SETUP), "utf8")).toBe("the person's");
     expect(again.left()).toEqual([basename(other)]);
     expect(readdirSync(join(pc.engine, "installs", "left"))).toEqual([]);
+  });
+
+  it.each([
+    ["while the installer runs", "ends"],
+    ["while the installer runs", "doesn't end even then"],
+    ["after the answer", "ends"],
+    ["after the answer", "doesn't end even then"],
+  ])(
+    "#2109: the engine's close %s ends what holds the job too when that hangs, which %s, waits two seconds at most for it, and notes the job for the next start",
+    async (when, how) => {
+      const { pc, answer, setup, job } = await inJob();
+      if (how === "ends") job.end.mockImplementation(async () => job.exit(1));
+      if (when === "after the answer") {
+        setup.exit(0);
+        await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+        await aWhile();
+        pc.clock.advance(END_MS);
+        expect(await answer).toEqual(failed("timed-out"));
+      }
+      let closed = false;
+      const closing = pc.work.close().then(() => (closed = true));
+      if (when === "while the installer runs") {
+        await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+        await aWhile();
+        expect(job.end).not.toHaveBeenCalled();
+        pc.clock.advance(END_MS);
+      }
+      await vi.waitFor(() => expect(job.end).toHaveBeenCalledOnce());
+      if (how !== "ends") {
+        await aWhile();
+        pc.clock.advance(HOLDER_END_MS - 1);
+        await aWhile();
+        expect(closed).toBe(false);
+        pc.clock.advance(1);
+      }
+      await closing;
+      expect(END_MS + HOLDER_END_MS).toBe(7_000);
+      expect(pc.left()).toHaveLength(1);
+      const notes = madeNotes(join(pc.engine, "installs", "left")).all();
+      expect(notes).toEqual([expect.objectContaining({ agent: "claude", job: JOB })]);
+      // Nothing asks or starts any more.
+      const count = pc.started.length;
+      pc.clock.advance(COUNT_MS * 3);
+      await aWhile();
+      expect(pc.started).toHaveLength(count);
+    },
+  );
+
+  it("#2109: an install whose job the engine's close noted stays one in the next start's row, and none starts beside it, until Windows has that job no more", async () => {
+    const { pc, folder } = await leftBehind();
+    const notes = madeNotes(join(pc.engine, "installs", "left"));
+    const [{ agent, ...made }] = notes.all() as [ReturnType<typeof notes.all>[number]];
+    notes.keep(agent, { ...made, job: JOB });
+    const again = startsAgain(pc, "there");
+    await vi.waitFor(() => expect(asked(again)).toHaveLength(1));
+    expect(asked(again)[0]!.launch.args.at(-1)).toContain(`'${JOB}'`);
+    const waits = async () => {
+      await aWhile();
+      expect(again.row("claude")).toMatchObject({ installing: true, installCommand: null });
+      expect(await again.install("claude")).toEqual(failed("busy"));
+      expect(names(again)).not.toContain(SETUP);
+      expect(readdirSync(folder)).toEqual([SETUP]);
+    };
+    await waits();
+    // An engine that closes meanwhile leaves it to the one after.
+    await again.work.close();
+    expect(notes.all()).toEqual([{ agent, ...made, job: JOB }]);
+    const last = startsAgain(pc, "there");
+    await vi.waitFor(() => expect(asked(last)).toHaveLength(1));
+    await aWhile();
+    last.computer.jobIs = "gone";
+    last.clock.advance(COUNT_MS);
+    await vi.waitFor(() => expect(last.row("claude").installing).toBe(false));
+    expect(existsSync(folder)).toBe(false);
+    expect(notes.all()).toEqual([]);
+    expect(await unlessStarted(last.install("claude"), last)).toBe("started");
   });
 
   it.each([

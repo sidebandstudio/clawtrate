@@ -86,6 +86,7 @@ export function windowsComputer({
   arch = "x64",
   emulates = false,
   engine: cwd = tempDir("engine-"),
+  jobIs = "gone",
 }: {
   installs?: WindowsInstalls;
   get?: InstallerGet;
@@ -101,6 +102,8 @@ export function windowsComputer({
   emulates?: boolean;
   /** The engine's own folder, as the one before a restart left it. */
   engine?: string;
+  /** What PowerShell says from the start to the question whether a job is still there. */
+  jobIs?: string;
 }) {
   const there = new Set<string>();
   const started: Started[] = [];
@@ -110,7 +113,7 @@ export function windowsComputer({
     /** What PowerShell says at once to the question before any download; undefined, and a test does. */
     may: undefined as string | undefined,
     /** What PowerShell says to the question whether a job is still there. */
-    jobIs: "gone" as string | undefined,
+    jobIs: jobIs as string | undefined,
     /** Whether it then counts nothing in the job at once when it is asked to end it. */
     counts: true,
     /** What a start throws at once, if anything, as Node does for some that Windows refuses. */

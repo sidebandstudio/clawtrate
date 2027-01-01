@@ -7,6 +7,8 @@ import { basename, join } from "node:path";
 export interface Made {
   readonly folder: string;
   readonly folders: string;
+  /** The job of its installer, when the engine closed before Windows said that all in it had ended. */
+  readonly job?: string;
 }
 
 /** The notes kept in `folder`, a small file for each. */
@@ -25,7 +27,10 @@ export const madeNotes = (folder: string) => {
         try {
           const { agent, ...made } = JSON.parse(readFileSync(join(folder, name), "utf8"));
           const isNote = [agent, made.folder, made.folders].every((at) => typeof at === "string");
-          return isNote ? [{ agent, folder: made.folder, folders: made.folders }] : [];
+          const { folder: at, folders, job } = made;
+          return isNote
+            ? [{ agent, folder: at, folders, ...(typeof job === "string" && { job }) }]
+            : [];
         } catch {
           return [];
         }

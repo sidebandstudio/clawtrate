@@ -113,6 +113,7 @@ import { installLine, signedInBy, signInCommand } from "./installers.ts";
 import { madeNotes } from "./install-left.ts";
 import { isRefusal, keptRefusals } from "./install-refused.ts";
 import {
+  askForJob,
   clearLeft,
   installOnWindows,
   isArm,
@@ -1268,14 +1269,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const installRoot = join(cwd, "installs");
   /** On Windows, the folders its installs were given, and what an earlier engine left of them. */
   const notes = madeNotes(join(installRoot, "left"));
-  const cleared =
-    windows === undefined || setUp === undefined
-      ? undefined
-      : clearLeft(
-          ...([setUp.home, notes, { ...WINDOWS_INSTALLS, ...mine }] as const),
-          (ms, fn) => clock.after(ms, fn),
-          closing.signal,
-        );
+  const clear = async (): Promise<void> => {
+    if (windows === undefined || setUp === undefined) return;
+    await clearLeft(
+      ...([setUp.home, notes, { ...WINDOWS_INSTALLS, ...mine }] as const),
+      (ms, fn) => clock.after(ms, fn),
+      closing.signal,
+    );
+  };
+  const cleared = clear();
   /** On Windows, why each agent's last install wasn't allowed to run, kept until `allowed`. */
   const refusedFiles = keptRefusals(installRoot);
   const notAllowed = new Map<BotAgent, InstallRefusal>();
@@ -2284,6 +2286,33 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return lookAfterInstaller(agent, false);
   };
 
+  /** An installer of `agent` that could still run has ended: a look says what is there. */
+  const endedLate = (agent: BotAgent): void => {
+    if (closed) return;
+    void lookAfterInstaller(agent, false).finally(() => {
+      runsOn.delete(agent);
+      changed();
+    });
+  };
+  // What an earlier engine closed on before all of it was known to have ended may still run.
+  for (const { agent, job, ...made } of places === undefined ? [] : notes.all()) {
+    const kind = kinds.find((each) => each === agent && onWindows[each] !== undefined);
+    if (job === undefined || kind === undefined) continue;
+    runsOn.add(kind);
+    const { home, startAway: startTalk = spawnAwayProgram } = setUp!;
+    const engine = {
+      ...{ windows: places!, home, startTalk, closing: closing.signal, owns: untilOver },
+      after: (ms: number, fn: () => void) => clock.after(ms, fn),
+      now: () => clock.now(),
+    };
+    askForJob(engine, job, async () => {
+      notes.keep(kind, made);
+      await cleared;
+      await clear();
+      endedLate(kind);
+    }).ask();
+  }
+
   /** The install of `agent` on Windows (`installOnWindows`), and the look after it. */
   const installThere = async (
     agent: BotAgent,
@@ -2322,13 +2351,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         changed();
       },
       owns: untilOver,
-      endedLate: () => {
-        if (closed) return;
-        void lookAfterInstaller(agent, false).finally(() => {
-          runsOn.delete(agent);
-          changed();
-        });
-      },
+      endedLate: () => endedLate(agent),
     });
     // Each of them says that the check had passed.
     const letRun = ["ran", "installer-failed", "too-long", "timed-out"].includes(end);

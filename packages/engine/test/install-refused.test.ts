@@ -175,7 +175,12 @@ describe("an install on Windows that wasn't allowed to run", () => {
       }
       expect(await answer).toEqual(failed(reason));
       expect(said(pc)).toEqual(over ? { ...OPEN, command: reason !== "timed-out" } : REFUSED);
-      expect(said(await restarted(pc))).toEqual(over ? OPEN : REFUSED);
+      const again = await restarted(pc);
+      // An installer that could still run as the engine closed: Windows is asked for its job first.
+      if (reason === "timed-out") {
+        expect(said(again)).toEqual({ ...OPEN, command: false });
+        await vi.waitFor(() => expect(said(again)).toEqual(OPEN));
+      } else expect(said(again)).toEqual(over ? OPEN : REFUSED);
     },
   );
 
