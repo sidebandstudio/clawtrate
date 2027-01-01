@@ -154,6 +154,7 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
       scopes: [],
     },
     discovery: { status: "ready" },
+    routines: { status: "ready", routines: [], omitted: 0 },
     bots: [{ id: "ada", name: "Ada" }],
     tasksByBot: {},
     transcripts: {},

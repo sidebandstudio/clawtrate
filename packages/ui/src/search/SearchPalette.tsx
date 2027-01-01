@@ -130,6 +130,7 @@ import {
   type FilesState,
 } from "./files.ts";
 import { AppTile } from "../apps/AppTile.tsx";
+import { ordered, omittedWords } from "../routines/words.ts";
 import { keptApps } from "../apps/nav.ts";
 import { useChangedChats, useNewMessages } from "./changed-chats.ts";
 import "./search.css";
@@ -1837,7 +1838,7 @@ export function SearchPalette({
       searching: false,
     });
 
-    if (routinesAsked) out.push(routinesGroup());
+    out.push(routinesAsked ? routinesGroup() : keptRoutinesGroup());
 
     const engineHere = state.connection.engine === true;
     // Text size is no page of Settings: its keys are in the list of shortcuts.
@@ -2153,6 +2154,48 @@ export function SearchPalette({
       };
     }
 
+    function routineRow(routine: Pick<RoutineHit, "id" | "name" | "botId" | "enabled">, why = "") {
+      const owner = botName(routine.botId);
+      const state = routine.enabled ? "On" : "Off";
+      return {
+        key: `routine:${routine.id}`,
+        kind: "routine",
+        name: `Routine ${routine.name}, ${owner}, ${state.toLowerCase()}. Opens routine.`,
+        lead: (
+          <span className="s-icon">
+            <ClockIcon />
+          </span>
+        ),
+        first: <Marked text={routine.name} query={query} />,
+        second: `${owner} · ${state}${why}`,
+        hint: "Open routine",
+        open: () => onOpen({ kind: "routine", botId: routine.botId, id: routine.id }),
+      } satisfies Row;
+    }
+
+    /** On the engine: the routines held here, found by name. */
+    function keptRoutinesGroup(): Group {
+      const { status, routines: kept, omitted } = state.routines;
+      const rows = ordered(kept.filter((routine) => botsById.has(routine.botId)))
+        .filter((routine) => findIn(routine.name, query))
+        .map((routine) => ({ ...routineRow(routine), ...nameRank(routine.name, query) }));
+      const failed = status === "error";
+      return {
+        id: "routines",
+        name: "Routines",
+        count: rows.length,
+        lines: failed
+          ? [kept.length > 0 ? SEARCH_WORDS.routinesStale : SEARCH_WORDS.routinesFailed]
+          : [],
+        ...(failed && { tone: "danger" as const }),
+        sections: [
+          { line: omitted > 0 ? omittedWords(omitted, where) : null, rows: rankRows(rows) },
+        ],
+        actions: [],
+        searching: connected && kept.length === 0 && (status === "idle" || status === "loading"),
+      };
+    }
+
     function routinesGroup(): Group {
       const base = { id: "routines" as const, name: "Routines" };
       if (routines.status === "offline") return notDrawn(base);
@@ -2170,28 +2213,13 @@ export function SearchPalette({
       const { last, more } = routines;
       const total = last.total ?? routines.routines.length;
       const rows: Row[] = routines.routines.map((routine) => {
-        const owner = botName(routine.botId);
         const onlyId =
           findIn(routine.id, query) !== null &&
           !findIn(routine.name, query) &&
           !findIn(routine.description, query) &&
           !findIn(routine.botId, query) &&
-          !findIn(owner, query);
-        const state = routine.enabled ? "On" : "Off";
-        return {
-          key: `routine:${routine.id}`,
-          kind: "routine",
-          name: `Routine ${routine.name}, ${owner}, ${state.toLowerCase()}. Opens routine.`,
-          lead: (
-            <span className="s-icon">
-              <ClockIcon />
-            </span>
-          ),
-          first: <Marked text={routine.name} query={query} />,
-          second: `${owner} · ${state}${onlyId ? ` · Matched its id, ${routine.id}` : ""}`,
-          hint: "Open routine",
-          open: () => onOpen({ kind: "routine", botId: routine.botId, id: routine.id }),
-        };
+          !findIn(botName(routine.botId), query);
+        return routineRow(routine, onlyId ? ` · Matched its id, ${routine.id}` : "");
       });
       // Only what a person acts on, or a paging that stopped, has a line.
       const lines: string[] = [];
@@ -2388,6 +2416,8 @@ export function SearchPalette({
     where,
     gatewayName,
     routinesAsked,
+    state.routines,
+    connected,
     tasks,
     linkGateway,
     taskByKey,
@@ -2871,11 +2901,9 @@ export function SearchPalette({
             placeholder={
               choosing
                 ? "Filter themes"
-                : routinesAsked
-                  ? SEARCH_WORDS.placeholder
-                  : state.connection.apps
-                    ? SEARCH_WORDS.placeholderWithApps
-                    : SEARCH_WORDS.placeholderOnEngine
+                : state.connection.apps && !routinesAsked
+                  ? SEARCH_WORDS.placeholderWithApps
+                  : SEARCH_WORDS.placeholder
             }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"
