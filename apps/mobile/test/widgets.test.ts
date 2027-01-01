@@ -228,6 +228,21 @@ it("#108: a second turn in the same task gets its own Live Activity", async () =
   expect(JSON.parse(phone.publish.mock.calls[0]![1]).tasks).toEqual({ garden: "Garden" });
 });
 
+it("#9462: a run that finished isn't called stopped while the next message waits for its own run", async () => {
+  const { phone, update, task } = setup();
+  Object.assign(task, { running: { turnId: "first", startedAt: NOW } });
+  await update("running");
+  Object.assign(task, { running: undefined });
+  await update("queued");
+  Object.assign(task, { running: { turnId: "second", startedAt: NOW + 3000 } });
+  await update("running");
+  expect(phone.activity.mock.calls.map((call) => [call[3], call[4]])).toEqual([
+    ["first", "working"],
+    ["first", "replaced"],
+    ["second", "working"],
+  ]);
+});
+
 it("#7457: the phone dates a changed board without redating it on unrelated events", async () => {
   const { phone, update } = setup();
   vi.setSystemTime(NOW);

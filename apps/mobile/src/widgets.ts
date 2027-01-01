@@ -16,7 +16,7 @@ type Working = Omit<Tap, "engineId"> & {
   state: "working" | "needsYou";
   since: number;
 };
-/** `replaced`: another run of its task began, and nothing says how this one ended. */
+/** `replaced`: another run of its task began or waits to, and nothing says how this one ended. */
 type Status = Working["state"] | "done" | "failed" | "stopped" | "replaced";
 
 export type Widgets = {
@@ -198,9 +198,8 @@ export function followWidgets(
     for (const item of active.values()) {
       if (ended()) return;
       if (next.get(item.taskId)?.turnId === item.turnId) continue;
-      const status = next.has(item.taskId)
-        ? "replaced"
-        : tasks.find((task) => task.key === item.taskId)?.status;
+      const now = tasks.find((task) => task.key === item.taskId)?.status;
+      const status = next.has(item.taskId) || now === "queued" ? "replaced" : now;
       await activity(
         item,
         status === "done" || status === "failed" || status === "replaced" ? status : "stopped",
