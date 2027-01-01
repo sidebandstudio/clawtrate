@@ -2900,6 +2900,7 @@ describe("quitting with bots on this Mac", () => {
     const { DesktopUpdateService } = await import("../src/main/update/service.ts");
     const install = vi.spyOn(DesktopUpdateService.prototype, "installWhenIdle");
     const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+    const lists = vi.spyOn(await import("../src/main/update/computers.ts"), "startUpdateList");
     const { powerMonitor } = await import("electron");
     Object.assign(powerMonitor, { getSystemIdleTime: () => 3600 });
     onTestFinished(() => {
@@ -2910,6 +2911,7 @@ describe("quitting with bots on this Mac", () => {
     emit("lock-screen");
     const store: Store<ClawtrateState> = (await machines.mock.results[0]!.value).client.store;
     const [, handoff] = install.mock.calls[0]!;
+    const list = await vi.waitFor(() => lists.mock.results[0]!.value);
     const home = {
       id: "desk",
       name: "Office",
@@ -2943,6 +2945,8 @@ describe("quitting with bots on this Mac", () => {
     expect(handoff()).toBeUndefined();
     change({ phase: "waiting" }, true);
     expect(handoff()).toBeUndefined();
+    // Each change can write the computers' versions to the folder that is removed next.
+    await list.close();
   });
 
   it("F-749: Keep working closes the window and leaves the open task running", async () => {
