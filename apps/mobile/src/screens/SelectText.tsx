@@ -75,6 +75,8 @@ export function SelectText({
     onAdd: (passage: Passage, comment: string) => string | null;
     /** Where an unsent comment and its passage wait once the sheet goes. */
     keep: (passage: Passage, comment: string) => void;
+    /** The comment as it stands, for when iOS closes the app; "" once it is added or sent. */
+    typed: (passage: Passage, comment: string) => void;
     /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
     onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
@@ -101,6 +103,12 @@ export function SelectText({
   useEffect(() => () => unsent.current?.(), []);
   // As Copy gives it: a link that opens only in Clawtrate is its words alone.
   const shown = useMemo(() => result && wordsToCopy(result.text), [result]);
+  const hold = (text: string) => {
+    if (!quoting || !quote) return;
+    const { passage } = quoting;
+    unsent.current = text.trim() ? () => quote.keep(passage, text) : null;
+    quote.typed(passage, text);
+  };
   // Only a whole reply's words can be checked against the engine's.
   const passage =
     quote && result && result.failure === undefined && selection
@@ -178,7 +186,7 @@ export function SelectText({
                 accessibilityLabel="Comment"
                 onChangeText={(text) => {
                   setComment(text);
-                  unsent.current = text.trim() ? () => quote.keep(quoting.passage, text) : null;
+                  hold(text);
                 }}
                 style={{
                   maxHeight: 120,
@@ -204,7 +212,7 @@ export function SelectText({
                     if (canUse?.() === false) return;
                     const refused = quote.onAdd(quoting.passage, comment);
                     if (refused !== null) return setQuoteNote(refused);
-                    unsent.current = null;
+                    hold("");
                     onClose();
                   }}
                 />
@@ -218,15 +226,14 @@ export function SelectText({
                       if (canUse?.() === false) return;
                       setQuoteSending(true);
                       setQuoteNote(null);
-                      const kept = unsent.current;
-                      unsent.current = null;
+                      hold("");
                       void quote
                         .onSend(quoting.passage, comment, () => mounted.current)
                         .then((refused) => {
                           if (!mounted.current) return;
                           setQuoteSending(false);
                           if (refused === null) return onClose();
-                          unsent.current = kept;
+                          hold(comment);
                           setQuoteNote(refused);
                         });
                     }}

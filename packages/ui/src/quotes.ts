@@ -39,7 +39,9 @@ export type QuotePlace = {
   taskKey: string;
   sessionId?: string | undefined;
 };
-type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment" | "tags"> };
+export type DraftQuote = Quote & {
+  reply?: Pick<ReplyQuote, "at" | "messageId" | "comment" | "tags">;
+};
 export type HeldQuote = DraftQuote & { id: string };
 
 /** A passage and what was said about it, as words to copy. */
@@ -294,6 +296,25 @@ export const quotePlaces = (): { gatewayId: string; taskKey: string }[] =>
     const at = key.indexOf("\n");
     return { gatewayId: key.slice(0, at), taskKey: key.slice(at + 1) };
   });
+
+/** Each of `quotePlaces` with what waits there, for a host that stores them itself (iPhone). */
+export type PlacedQuotes = { gatewayId: string; taskKey: string } & Held;
+export const placedQuotes = (): PlacedQuotes[] =>
+  quotePlaces().map((place) => ({ ...place, ...held.get(keyOf(place)!)! }));
+/** What that host stored of them, back before any chosen since. */
+export function putBackQuotes({ gatewayId, taskKey, session, quotes }: PlacedQuotes): void {
+  const key = keyOf({ gatewayId, taskKey })!;
+  const now = held.get(key);
+  const kept = quotes.filter(
+    (each) => isPassage(each) && !now?.quotes.some(({ id }) => id === each.id),
+  );
+  if (kept.length === 0) return;
+  held.set(key, { session: now?.session ?? session, quotes: [...kept, ...(now?.quotes ?? [])] });
+  looked.add(key);
+  unkept.add(key);
+  bound();
+  tell(null);
+}
 
 /** The tasks of `gatewayId` that passages wait in, another window's too. */
 export const tasksWithQuotes = (gatewayId: string): string[] => {

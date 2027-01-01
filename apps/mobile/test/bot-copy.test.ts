@@ -38,6 +38,7 @@ type Sheet = {
 };
 const native = vi.hoisted(() => ({
   sheets: [] as Sheet[],
+  alert: vi.fn<(title: string, line?: string, choices?: { onPress?: () => void }[]) => void>(),
   /** Each picture drawn again: what it was, and its side in pixels. */
   drawn: [] as Array<{ href: string; px: number }>,
   /** The base64 PNG a drawing `px` pixels a side gives. */
@@ -83,7 +84,7 @@ vi.mock("react-native", async () => {
         native.sheets.push({ options, choose }),
       dismissActionSheet: () => {},
     },
-    Alert: { alert: () => {} },
+    Alert: { alert: native.alert },
     StyleSheet: { hairlineWidth: 0.5 },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: () => {},
@@ -753,5 +754,38 @@ describe("a Clawtrate bot file added on iPhone", () => {
     await press(one(renderer, "import-send"));
     await settle(() => closed.length > 0);
     expect(named(chat, "Wren")).toBeDefined();
+  });
+
+  it("#9340: Cancel asks before it gives up a name or a job changed in a chosen bot's file", async () => {
+    const chat = await engineChat([]);
+    const bytes = Buffer.from(writeBotFile(WREN));
+    const pickers = { read: async () => bytes.toString("base64"), remove: () => {} };
+    const opened = {
+      ...{ uri: "file:///app/Documents/Inbox/wren.json", name: "wren.json" },
+      ...{ mimeType: "application/json", bytes: bytes.length },
+    };
+    const onClose = vi.fn();
+    const renderer = await drawOver(
+      chat,
+      (state) => createElement(ImportSheet, { state, opened, onClose }),
+      { runtime: chat.runtime({ pickers } as never) },
+    );
+    await settle(() => all(renderer, "import-job").length > 0);
+    native.alert.mockClear();
+    for (const [id, text] of [
+      ["import-name", "Robin"],
+      ["import-job", "Keeps the orchard."],
+    ] as const) {
+      const was = one(renderer, id).props.value as string;
+      await act(async () => one(renderer, id).props.onChangeText(text));
+      await press(one(renderer, "import-cancel"));
+      expect(native.alert.mock.lastCall![0]).toBe("Discard changes?");
+      expect(one(renderer, id).props.value).toBe(text);
+      if (id === "import-name") await act(async () => one(renderer, id).props.onChangeText(was));
+    }
+    expect(native.alert).toHaveBeenCalledTimes(2);
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => native.alert.mock.lastCall![2]!.at(-1)!.onPress!());
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(null);
   });
 });

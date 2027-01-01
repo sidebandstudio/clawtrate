@@ -311,7 +311,12 @@ function createRuntime(
   const scope = joined ? sessionScope(joined) : undefined;
   // A session can end during a failed replacement while its drafts still belong to this scope.
   let kept = joined?.kept ?? (joined && { id: joined.id, legacy: !joined.engineId });
-  const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
+  const drafts = createDrafts(
+    joined ? ios.keychain : NOTHING_KEPT,
+    client.store,
+    scope,
+    secrets.redact,
+  );
   // Files chosen for a draft go with it: kept with it across launches where it is, their copies in
   // a folder of this session's own.
   const attached = createAttached(

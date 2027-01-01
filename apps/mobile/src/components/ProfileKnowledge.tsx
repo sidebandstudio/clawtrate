@@ -53,6 +53,7 @@ import {
   type ShownStamp,
 } from "../../../../packages/ui/src/stamp.ts";
 import { confirmDiscard, profileDraftKey, profileDrafts } from "../profile-drafts.ts";
+import { pageKey } from "../drafts.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { profileWords } from "../profile-read.ts";
 import { useRuntime } from "../runtime.ts";
@@ -88,7 +89,7 @@ export function ProfileKnowledge({
   /** Said in place of the list while its computer is away. */
   away: string | null;
 }) {
-  const { client } = useRuntime();
+  const { client, drafts, redact } = useRuntime();
   const active = useInFront(shown !== null);
   // Files loses its presenter if Home or the phone's reconnect unmounts the sheet.
   const [giving, setGiving] = useState<ShownStamp | null>(null);
@@ -98,8 +99,16 @@ export function ProfileKnowledge({
   const key = profileDraftKey(opened, props.bot);
   const kept = edits(client);
   let edit = kept.get(key);
-  if (!edit)
-    kept.set(key, (edit = createStore<Edit>({ draft: blank, saving: false, answered: 0 })));
+  if (!edit) {
+    const place = pageKey("knowledge", client.store.get().connection, props.bot);
+    let draft = (place && drafts.page<Draft>(place)) || blank;
+    kept.set(key, (edit = createStore<Edit>({ draft, saving: false, answered: 0 })));
+    edit.subscribe((now) => {
+      if (!place || now.draft === draft) return;
+      draft = now.draft;
+      drafts.setPage(place, typed(draft) ? draft : null, redact);
+    });
+  }
   return (
     <Knowledge
       key={opened.connectedAt}

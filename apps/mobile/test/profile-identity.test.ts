@@ -27,6 +27,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import type * as Picker from "../src/components/CreaturePicker.tsx";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
+import { createDrafts } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
 import type * as MobileRuntime from "../src/runtime.ts";
 import type { ProfilePictureSave } from "../src/runtime.ts";
@@ -111,6 +113,7 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
     send,
     redactExcerpt: (s: string) => s,
     redact: (s: string) => s.replaceAll("sensitive", "•••"),
+    drafts: createDrafts(memoryStorage()),
   });
   capture.mockReset().mockResolvedValue(creaturePng);
   const otherProfileReads = new Promise<never>(() => {});
