@@ -35,6 +35,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ZodType } from "zod";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { NotInFront } from "../src/mac/driver.ts";
@@ -93,6 +94,7 @@ import {
 import { EXAMPLE } from "../src/tools/app-guide.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
 import { setMessagesFrom } from "../src/tools/access-settings.ts";
+import { scheduleCheckIn } from "../src/tools/schedule-check-in.ts";
 import {
   CALL_TURN_HEADER,
   MAX_CALLS_HELD,
@@ -4299,6 +4301,24 @@ if (process.argv[2] === "serve") {
     });
   });
 
+  it("#9140: a bot that scheduled something is told not to try it out first, and to answer shortly", async () => {
+    const e = await engine();
+    const { token } = await e.working("ada");
+    const { call } = await e.client(token);
+    const { text } = await call("schedule_check_in", {
+      text: "Say the weather.",
+      every_minutes: 60,
+    });
+    expect(text.split("\n").slice(1)).toEqual([
+      "Don't try it out or look anything up for it now. Say what comes and when, and that Clawtrate " +
+        "has to be running then, in one or two short sentences.",
+    ]);
+    // An address it only remembers would have to be tried first.
+    expect((scheduleCheckIn.input.text as ZodType).description).toContain(
+      "give no web address or command you haven't used already",
+    );
+  });
+
   it("schedules check-ins of its own bot, on, each kind with its line in the task", async () => {
     const e = await engine();
     const { taskId, token } = await e.working("ada");
@@ -4306,7 +4326,7 @@ if (process.argv[2] === "serve") {
     const scheduled = async (args: Frame) => {
       const answer = await call("schedule_check_in", args);
       expect(answer.error, answer.text).toBe(false);
-      const [, id, first] = /^Scheduled the check-in (\S+)\. Its first run is at (.+)\.$/.exec(
+      const [, id, first] = /^Scheduled the check-in (\S+)\. Its first run is at (.+)\.\n/.exec(
         answer.text,
       ) ?? ["", "", ""];
       return { checkIn: e.record.view((state) => state.checkIn(id)), first };

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import {
   cancelEdit,
-  command,
   draftHome,
   EDIT_WORDS,
   fieldEscape,
@@ -15,6 +14,7 @@ import {
   storeAgain,
   waitsItsTurn,
 } from "./Composer.tsx";
+import { command } from "./shortcut-keys.ts";
 import { NO_ROOM_TO_SETTLE } from "./edit-waiting.ts";
 import { draftBelow, holdsDraft, useEditing } from "./editing.ts";
 import { EyeIcon } from "./icons.tsx";
