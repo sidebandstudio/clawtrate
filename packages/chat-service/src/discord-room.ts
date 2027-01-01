@@ -133,8 +133,6 @@ export class DiscordRoom extends InstallationRoom {
     await this.leave();
   }
 
-  // --- In --------------------------------------------------------------------------------------
-
   override async discordInteraction(
     given: unknown,
     signed: { body: string; signature: string; timestamp: string },
@@ -390,8 +388,6 @@ export class DiscordRoom extends InstallationRoom {
     return this.#discord(call, { answers: { applicationId, token }, ...(json && { json }) });
   }
 
-  // --- Out -------------------------------------------------------------------------------------
-
   protected async post(link: Link, send: ChatSend): Promise<ChatSendOutcome> {
     const { what } = send;
     if (send.reply === undefined) return this.#mentions.post(link, send);
@@ -477,8 +473,6 @@ export class DiscordRoom extends InstallationRoom {
         return { outcome: "failed", why: "refused" };
     }
   }
-
-  // --- Files -----------------------------------------------------------------------------------
 
   async fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null> {
     if (!this.find(engineId, linkId)) return null;

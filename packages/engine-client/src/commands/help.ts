@@ -147,7 +147,7 @@ export const engineCheck = (reached: "answered" | "not-connected" | "no-answer")
 
 /** A program on the engine's computer; `account`, the subscription its sign-in or install is for. */
 function programCheck(
-  { agent, state, version, launcherRefused }: HelpProgram,
+  { agent, state, version, doesntStart, launcherRefused }: HelpProgram,
   viewer: HelpViewer,
   account: string,
 ): HelpCheck {
@@ -156,6 +156,17 @@ function programCheck(
   const repairs = manage && viewer.cantRunComputer !== true;
   const instead = manage ? fixOn(computer) : NOT_YOURS;
   const found = version === undefined ? "" : ` The engine found version ${version}.`;
+  if (doesntStart)
+    return {
+      ...check(
+        "program",
+        "problem",
+        `${name} is installed on ${computer}, but it doesn't start.`,
+        "Bots on it can't answer until it's installed again.",
+        LOOK_SOURCE,
+      ),
+      ...repair("install", repairs, instead, account),
+    };
   switch (state) {
     case "ready":
       return check(

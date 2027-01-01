@@ -117,6 +117,8 @@ export const copyBot = defineTool({
 export function deleteCard(
   { record }: Pick<ToolContext, "record">,
   { id, name, arriving }: BotRow,
+  /** It is the bot that asks: this chat goes with it. */
+  itself = false,
 ): Pick<SettingWords, "card" | "whole"> {
   const bot = nameInLine(name);
   const read = record.readers()["bot.teams"]!({ botId: id }) as { value: { teams: BotTeamLeft[] } };
@@ -135,7 +137,9 @@ export function deleteCard(
   return {
     card:
       `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
-      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer." +
+      (itself
+        ? "It leaves your sidebar with this chat, its other tasks and its routines. Its folder stays on this computer. You can undo this only right after, on your computer with this chat open."
+        : "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.") +
       (appsStay ? ` ${appsStay}` : ""),
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
@@ -148,13 +152,19 @@ export function deleteCard(
 export const deleteBot = defineTool({
   name: "delete_bot",
   description:
-    "Deletes one of the person's bots, never you. Its folder stays on the computer. " +
-    "Use it only when the person asks, with the bot named as they named it. It always asks " +
-    "them first with a card, and waits for their answer, so don't ask them yourself. " +
+    "Deletes one of the person's bots, you included. Its folder stays on the computer. Call it at " +
+    'once when the person asks, for "delete yourself" too, with the bot named as they named it. It ' +
+    "always asks them first with a card that says what goes, and waits for their answer, so don't " +
+    "ask or warn them yourself. Deleting yourself ends this run, and the person can undo it only " +
+    "right after, on their computer with this chat open. " +
     "A bot that is working isn't deleted until that is done or stopped. The task shows a line " +
     "the person can undo from this chat on their computer. Returns what was deleted, or why nothing was.",
   input: {
-    bot: z.string().describe("The name of the bot to delete, as the person gave it."),
+    bot: z
+      .string()
+      .describe(
+        "The name of the bot to delete, as the person gave it; your own name for yourself.",
+      ),
   },
   ownCard: true,
   async run({ bot }, context) {
@@ -163,17 +173,23 @@ export const deleteBot = defineTool({
     const { botId, taskId, turnId } = context;
     const payload = { botId, taskId, turnId, targetId: target.id };
     heldTo(context, "bot.delete", payload);
-    const words = deleteCard(context, target);
+    const itself = target.id === botId;
+    const words = deleteCard(context, target, itself);
     const seen = await ask(context, settingKey(BOT_DELETED, target.id), words);
     // Allow does what the card showed: another name, team or count of apps since isn't covered, nor
     // is a new bot that has the name and id of one deleted for good.
     const now = context.record.view((state) => state.bot(target.id));
-    if (now?.createdAt !== target.createdAt || !isDeepStrictEqual(deleteCard(context, now), words))
+    if (
+      now?.createdAt !== target.createdAt ||
+      !isDeepStrictEqual(deleteCard(context, now, itself), words)
+    )
       refuse(CHANGED);
     // Nor what was said to the bot since: the delete is refused in its own write.
     const { receipt } = context.commit("bot.delete", { ...payload, seen });
     if (receipt.refusedKind === "new-messages") return refuse(CHANGED);
     if (receipt.status === "refused") throw receiptRefusal(receipt, NOT_DELETED);
+    // Its own run stops with it, so nobody waits for what came of it here.
+    if (itself) return "You are being deleted, and this run ends now. Say nothing more.";
     const settled = await context.nextEvent(
       (event) => event.kind === "bot.settled" && event.payload.requestId === receipt.commandId,
     );

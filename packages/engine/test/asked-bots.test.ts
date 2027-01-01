@@ -658,13 +658,9 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.bot("writer")?.status).toBe("removed");
   });
 
-  it("#3873: a bot never deletes itself, one at work, one whose folder is missing or one of another computer, and asks nothing", async () => {
+  it("#3873: a bot never deletes one at work, one whose folder is missing or one of another computer, and asks nothing", async () => {
     const e = await bots();
     e.asked();
-    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
-      refused:
-        "You can't delete yourself: this chat would go with you. Only the person can delete you.",
-    });
     e.asked("writer");
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
       refused: "That bot is working on a task. Stop it first.",
@@ -683,6 +679,54 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     });
     expect(e.cards).toEqual([]);
     expect(e.ids().map((id) => e.bot(id)?.status)).toEqual(["ready", "ready", "ready"]);
+  });
+
+  it("#9117: asked by the person, a bot deletes itself after one card that says what goes, its run stops, and it comes back", async () => {
+    const e = await bots();
+    const turnId = e.asked();
+    e.answers.push(DECLINE, ALLOW);
+    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({ refused: DECLINED });
+    expect(e.cards[0]!.prompt).toBe(
+      "Delete Ana? It leaves your sidebar with this chat, its other tasks and its routines. Its " +
+        "folder stays on this computer. You can undo this only right after, on your computer " +
+        "with this chat open.",
+    );
+    expect(e.bot("ana")?.status).toBe("ready");
+    expect(await e.call(deleteBot, { bot: "Ana" })).toBe(
+      "You are being deleted, and this run ends now. Say nothing more.",
+    );
+    expect(e.record.view((state) => state.turn(turnId))?.stopRequested).toBe(true);
+    await e.worker.drain();
+    expect(e.cards).toHaveLength(2);
+    expect(e.bot("ana")?.status).toBe("removed");
+    expect(readdirSync(join(e.root, ".removed"))).toHaveLength(1);
+    e.ok("bot.restore", { botId: "ana" });
+    await e.worker.drain();
+    expect(e.bot("ana")?.status).toBe("ready");
+    expect(existsSync(join(e.root, "ana"))).toBe(true);
+    expect(e.said().at(-1)).toMatchObject({ text: "Ana was deleted.", change: { undone: true } });
+  });
+
+  it("#9117: no routine or other bot can bring up the card that deletes a bot itself, nor can a run while it has more work", async () => {
+    const e = await bots();
+    e.routine();
+    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
+      refused: expect.stringContaining("only when the person asks for it"),
+    });
+    const f = await bots();
+    await f.messaged();
+    expect(await f.call(deleteBot, { bot: "Ana" })).toEqual({ refused: expect.any(String) });
+    const g = await bots();
+    g.asked();
+    const other = String(g.ok("task.create", { botId: "ana" }).events[0]?.taskId);
+    g.ok("message.send", { taskId: other, text: "Count the birds." });
+    expect(await g.call(deleteBot, { bot: "Ana" })).toEqual({
+      refused: expect.stringContaining("You have more work going or waiting."),
+    });
+    for (const each of [e, f, g]) {
+      expect(each.cards).toEqual([]);
+      expect(each.bot("ana")?.status).toBe("ready");
+    }
   });
 
   it("#3873: a run another bot began deletes nothing, with no card, and a bot renamed or at work by the yes stays", async () => {

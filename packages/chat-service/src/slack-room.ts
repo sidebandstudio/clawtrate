@@ -162,8 +162,6 @@ export class SlackRoom extends InstallationRoom {
     for (const [key, card] of this.#cards) if (card.until <= now) this.#cards.delete(key);
   }
 
-  // --- The sign-in ---------------------------------------------------------------------------
-
   async install(
     given: Parameters<InstallationPort["install"]>[0],
   ): Promise<ChatServicePlace | null> {
@@ -385,8 +383,6 @@ export class SlackRoom extends InstallationRoom {
       this.#over("sign-in-ended");
     return answer;
   }
-
-  // --- In ------------------------------------------------------------------------------------
 
   override async slackEvent(envelope: unknown, full: boolean): Promise<void> {
     const { event_id, event_time, event: raw } = record(envelope) ?? {};
@@ -772,8 +768,6 @@ export class SlackRoom extends InstallationRoom {
     await this.#say(spot, line(bot), link);
   }
 
-  // --- Signs and lines -------------------------------------------------------------------------
-
   /** Slack's own working line with Stop, or the service's line where Slack doesn't take it. */
   async #showWorking(
     link: Link,
@@ -1051,8 +1045,6 @@ export class SlackRoom extends InstallationRoom {
     }
   }
 
-  // --- Out -------------------------------------------------------------------------------------
-
   protected async post(link: Link, send: ChatSend): Promise<ChatSendOutcome> {
     const { what, threadId } = send;
     const thread = stableId(threadId);
@@ -1243,8 +1235,6 @@ export class SlackRoom extends InstallationRoom {
     }
   }
 
-  // --- Reading a channel -------------------------------------------------------------------------
-
   override async readOn(
     engineId: string,
     linkId: string,
@@ -1358,8 +1348,6 @@ export class SlackRoom extends InstallationRoom {
       more: thread !== null && has_more === true,
     });
   }
-
-  // --- Files -------------------------------------------------------------------------------------
 
   async fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null> {
     if (!this.find(engineId, linkId)) return null;

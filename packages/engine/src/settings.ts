@@ -90,11 +90,11 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
       ...(resetFreeModels === true && now.freeModels === true && { resetFreeModels }),
     };
     if (Object.keys(changed).length === 0) return { events: [], effects: [] };
-    // A bot's line of an earlier change of the limit loses its Undo.
-    const replaced =
-      changed.turnLimitMinutes === undefined
-        ? []
-        : settingWritten(state, settingKey("turn-limit", "every-bot"), command.id);
+    // A bot's line of an earlier change of the same setting loses its Undo.
+    const replaced = [
+      ...(changed.turnLimitMinutes === undefined ? [] : ["turn-limit"]),
+      ...(changed.t3Code === undefined ? [] : ["t3-code"]),
+    ].flatMap((setting) => settingWritten(state, settingKey(setting, "every-bot"), command.id));
     // Off, nothing sent there is asked about any more, also once it is on again.
     const watched = changed.t3Code === false ? state.t3Watched() : [];
     return {

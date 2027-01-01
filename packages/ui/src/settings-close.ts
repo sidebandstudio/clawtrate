@@ -2,8 +2,13 @@
 // there; null outside Settings. And the window's way into Settings on a section, for what a chat
 // offers that leads there; null where there is none. The bot whose chat Settings covers. And where
 // focus goes as Settings closes.
-import { createContext } from "react";
+import type { BotHome, EngineMove } from "@clawtrate/core";
+import { createContext, type RefObject } from "react";
 import type { SettingsSection } from "./Settings.tsx";
+
+/** The sidebar opens the copy on the computer the move named, as for a press on its row. */
+export type OpenCopy = (home: BotHome, copy: NonNullable<EngineMove["unfinished"]>) => void;
+export const OpenUnfinished = createContext<RefObject<OpenCopy | null> | null>(null);
 
 export const CloseSettings = createContext<(() => void) | null>(null);
 

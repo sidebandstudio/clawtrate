@@ -105,11 +105,13 @@ A builder may change this layout when it has a reason. Record the reason in `doc
 
 ## Before you hand over
 
+While editing, run `pnpm check:changed` and the affected browser specs. Keep the running process and collect its exit status. Avoid fixed sleeps and restarting a slow check to see how far it got.
+
 Run the [checks](CONTRIBUTING.md#checks). `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e:engine` and `pnpm visual` must pass, and `pnpm check:packaged` too when you change packaging or the main process. Read the visual records that `pnpm visual:update <spec>` writes before you commit them.
 
 A check that fails only sometimes is a defect. Find out whether the app or the check is wrong before you touch the check. A test that passed only on CI's retry still needs fixing.
 
-Follow [Pull requests](CONTRIBUTING.md#pull-requests) for the issue, the title, the body, pictures and review. When asked to merge, use the merge queue, and leave the branch alone when only `main` has moved. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and pull request titles.
+Follow [Pull requests](CONTRIBUTING.md#pull-requests) for the issue, the title, the body, pictures and review. When asked to merge, use the merge queue, and leave the branch alone when only `main` has moved. Use completion notifications when available. Verify the latest run on the queue commit before reporting a pass. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and pull request titles.
 
 ## Documentation
 
