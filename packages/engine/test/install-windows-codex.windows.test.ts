@@ -498,7 +498,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
   );
 
   it(
-    "#2109: the person's PATH has Codex's folder in front before OpenAI's own lines look at it, in the kind it was stored, so they write nothing; after a failed install that left no such folder it is as it was; one that a script writes back as plain text is put right, also where the script changed every variable it could; it stays as it is wherever anything else changed it; no other setting of the person's is touched, and a PATH that can't be put right at the second try either is said beside how it ended",
+    "#2109: the person's PATH has Codex's folder in front before OpenAI's own lines look at it, in the kind it was stored, so they write nothing; after a failed install that left no such folder it is as it was; one that a script writes back as plain text is put right, also where the script changed every variable it could; it stays as it is wherever anything else changed it; no other setting of the person's is touched, and one that had variables and is plain text in any other way is left, and that, as well as one that can't be put right at the second try either, is said beside how it ended",
     async () => {
       // The folder is there in one of them alone.
       const [without, having] = [profile(), profile()];
@@ -559,6 +559,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "changed before the second try": {
           was: [own, X],
           more: `${edit("'E:\\new'", "String")}\n$clawtrate.Key.Close()`,
+          how: "ran, PATH left",
           ends: "String|E:\\new",
         },
         plain: { was: ["C:\\a;%B%", "String"], ends: `String|${bin};C:\\a;%B%` },
@@ -567,6 +568,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "changed in between": {
           was: [own, X],
           more: edit(`${STORED}+';E:\\new'`, "String"),
+          how: "ran, PATH left",
           ends: `String|${bin};${own};E:\\new`,
         },
         "put right in between": {
@@ -597,6 +599,19 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         "failed, and the folder was on it before": {
           ...{ was: [`${bin};${own}`, X], last: ["exit 7", 7], how: "installer-failed" },
           ends: `${X}|${bin};${own}`,
+        },
+        "written anew as plain text": {
+          ...{ was: [own, X], more: edit("'C:\\a'", "String"), how: "ran, PATH left" },
+          ends: "String|C:\\a",
+        },
+        "failed, and was written anew as plain text": {
+          ...{ was: [own, X], more: edit("'C:\\a'", "String") },
+          ...{ last: ["exit 7", 0x43540000 + 84], how: "installer-failed, PATH left" },
+          ends: "String|C:\\a",
+        },
+        "had no variables, and was written anew as plain text": {
+          ...{ was: ["C:\\b", X], more: edit("'C:\\a'", "String") },
+          ends: "String|C:\\a",
         },
         "failed, and was changed in between": {
           ...{ was: [own, X], more: edit("'%NEW%\\x'", X) },

@@ -204,6 +204,9 @@ const holder = (path: string, sum: string) =>
     "$ctKey.SetValue('Path',$ctNow.Text,$ctNow.Kind)",
     "}",
     "$ctOurs=$ctNow.Kind -eq $clawtrate.Kind -and [string]::Equals($ctNow.Text,$clawtrate.Ours,'Ordinal')",
+    // A PATH that had variables and is plain text in any other way: whose text that is can't be told,
+    // so it stays, and that is said.
+    "if ($clawtrate.Kind -eq 'ExpandString' -and $clawtrate.Was.Text.Contains('%') -and $ctNow.Kind -eq 'String') {throw 'plain text'}",
     // After a failed install that left no such folder, the PATH is as it was.
     "if ($clawtrate.Adds -and $ctOurs -and !$clawtrate.Done -and ![IO.Directory]::Exists($clawtrate.Bin)) {",
     "if ($clawtrate.Was.Kind) {$ctKey.SetValue('Path',$clawtrate.Was.Text,$clawtrate.Was.Kind)} else {$ctKey.DeleteValue('Path')}",
