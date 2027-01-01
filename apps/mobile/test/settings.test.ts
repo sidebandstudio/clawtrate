@@ -3437,8 +3437,22 @@ describe("Limits on iPhone", () => {
     native.announce.mockClear();
     await act(async () => pending.resolve());
     expect(native.announce).not.toHaveBeenCalled();
-    expect(screen.byId("week-tokens").props.value).toBe("2,000");
+    expect(screen.byId("week-tokens").props.value).toBe("2000");
     expect(() => screen.byId("week-undo")).toThrow();
+  });
+
+  // The number pad has digits and delete, no comma.
+  it.each([
+    ["a 0 added at the end", (shown: string) => `${shown}0`, 50_000_000],
+    ["its last 0 deleted", (shown: string) => shown.slice(0, -1), 500_000],
+    ["a 1 put in front", (shown: string) => `1${shown}`, 15_000_000],
+  ])("#9408: a weekly limit with %s saves that number", async (_, change, tokens) => {
+    const screen = await open({ bot: fern({ tokens: 5_000_000, pause: true, held: true }) });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", change(screen.byId("week-tokens").props.value as string));
+    await screen.button("week-save");
+    expect(screen.writes()[0]).toMatchObject({ limit: { tokens } });
   });
 
   it("#8203: a failed read retries without making up a count and an unmarked phone loses the controls and counts", async () => {

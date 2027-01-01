@@ -360,7 +360,8 @@ export function WeeklyLimit({
     if (draft) setDraft({ ...draft, ...change });
     else if (week)
       setDraft({
-        typed: was ? local.format(was.tokens) : "",
+        // Without separators: the number pad has none, so one digit more would be refused.
+        typed: was ? String(was.tokens) : "",
         pause: was?.pause ?? true,
         once: was?.until !== undefined,
         seen: bot.weekLimit ?? null,

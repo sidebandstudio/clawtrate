@@ -76,10 +76,13 @@ const choose = (name: string) =>
 
 export const TOKENS_REFUSED = `Use a whole number from ${fullCount(WEEK_TOKENS_MIN)} to ${fullCount(WEEK_TOKENS_MAX)}.`;
 
-/** The tokens typed, with commas between thousands or without; null for anything the engine refuses. */
+/**
+ * The tokens typed; null for anything the engine refuses. Commas count wherever they are: a digit
+ * added to "5,000,000" or taken from it leaves them in the wrong places.
+ */
 export function tokensTyped(text: string): number | null {
   const typed = text.trim();
-  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(typed)) return null;
+  if (!/^\d[\d,]*$/.test(typed)) return null;
   const tokens = Number(typed.replaceAll(",", ""));
   return isWeekTokens(tokens) ? tokens : null;
 }
