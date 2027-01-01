@@ -1111,9 +1111,13 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) =>
-        copy(
-          wordsToCopy(text),
+      (text) => {
+        const words = wordsToCopy(text);
+        // Comments are shown as typed, so with them it goes as plain text alone.
+        if (of.comments?.length)
+          return copy([...of.comments, ...(words.trim() ? [words] : [])].join("\n\n"), "text");
+        return copy(
+          words,
           "text",
           htmlOfMarkdown(
             text,
@@ -1121,7 +1125,8 @@ export function MessageActions({
             of.role === "user",
             true,
           ),
-        ),
+        );
+      },
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );
@@ -1186,7 +1191,9 @@ export function MessageActions({
           ...(env.replies?.has(messageId)
             ? [more(BRANCH_TASK, () => void env.branch?.(messageId))]
             : []),
-          more("Copy text", () => void copyWhole(message)),
+          ...(message.text.trim() || message.comments?.length || message.cut
+            ? [more("Copy text", () => void copyWhole(message))]
+            : []),
           ...saved,
           ...(forRoutine !== undefined && makeRoutine
             ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine, filesOf))]

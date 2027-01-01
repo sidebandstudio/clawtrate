@@ -9,6 +9,7 @@ import {
   MAX_TRANSFER_BYTES,
   sameStamp,
   sha256Hex,
+  typedMarks,
   utf8Strict,
   type FileFacts,
   type FileKind,
@@ -582,7 +583,7 @@ export async function fileMentionRows(
   room: number,
 ): Promise<{ rows: MenuRow[]; partial: boolean }> {
   const hold = holdHere(client);
-  const folded = (text: string) => text.normalize("NFC").toLowerCase();
+  const folded = (text: string) => typedMarks(text).normalize("NFC").toLowerCase();
   const needle = folded(query);
   const rows: MenuRow[] = [];
   const offered = new Set<string>();

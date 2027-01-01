@@ -172,6 +172,8 @@ export function shapeOf(id: number, code: string | undefined): Shape {
     .replace(/;@$/, "")
     .split(";");
   const [positive = "", negative, zero] = sections;
+  // A loss told from a profit by its colour alone: the colour isn't drawn, so its minus sign is.
+  const byColour = negative === positive && /^\[[a-z]/i.test(short.split(";")[1] ?? "");
   if (sections.length === 1 && code.length <= 200 && /^0[0-]*0$/.test(positive))
     return { kind: "digits", mask: positive };
   const number = /^(?:\p{Sc}|"\p{Sc}")?((#,##)?0(?:\.(0*#*))?)(?: ?[%\p{Sc}]| ?"[^"]*")?$/u.exec(
@@ -196,7 +198,7 @@ export function shapeOf(id: number, code: string | undefined): Shape {
         ...(fraction.includes("#") && { minimum: fraction.indexOf("#") }),
         ...(group && { grouped: true }),
         ...(positive !== digits + (percent ? "%" : "") && { positive: pattern(positive) }),
-        ...(negative && { negative: pattern(negative) }),
+        ...(negative && !byColour && { negative: pattern(negative) }),
         ...(dash && { zero: zero.replace(/["?]/g, "") }),
       };
   }

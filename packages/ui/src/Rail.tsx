@@ -87,6 +87,7 @@ import { homeInside, homeName, namesHomes } from "./computer-title.ts";
 import { haptic } from "./haptics.ts";
 import { inPlace, useAtList, useHeldRows } from "./held-order.ts";
 import { mouseWasLast } from "./kept-focus.ts";
+import { folded } from "./menu-rows.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
@@ -1523,7 +1524,7 @@ export const Rail = memo(function Rail({
   const focusAfter = useRef<"search" | "search-button" | "selected" | null>(null);
   /** A bot whose row gets focus once the rail has rendered, after a menu action moved it. */
   const [refocus, setRefocus] = useState<{ bot: string } | null>(null);
-  const needle = query?.trim().toLowerCase() ?? "";
+  const needle = folded(query?.trim() ?? "");
   const botTeams = useClawtrateSelector((state) => state.botTeams);
   // "All N bots": the bot list takes the rail. Not in the rail of pictures, Settings or the search.
   const allBots = useAllBots(pictures || settings || query !== null);
@@ -1635,7 +1636,7 @@ export const Rail = memo(function Rail({
             ...combined.list,
             ...combined.sections.flatMap((section) => section.bots),
             ...combined.hidden,
-          ].filter((bot) => bot.name.toLowerCase().includes(needle))
+          ].filter((bot) => folded(bot.name).includes(needle))
         : null,
     [combined, needle],
   );

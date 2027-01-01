@@ -39,6 +39,7 @@ import {
   TrashIcon,
 } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
+import { folded } from "../menu-rows.ts";
 import { RailDialog, RailNoticeLine, useActionRunner, type DialogSpec } from "../RailActions.tsx";
 import { startsChats } from "../whose.ts";
 import { AppAccessSheet } from "./AppAccessSheet.tsx";
@@ -474,8 +475,8 @@ export function AppsView({
             )}
             <Library
               apps={kept.filter((each) => {
-                const words = query.trim().toLowerCase();
-                return `${each.name}\n${botOf(each)?.name ?? ""}`.toLowerCase().includes(words);
+                const words = folded(query.trim());
+                return folded(`${each.name}\n${botOf(each)?.name ?? ""}`).includes(words);
               })}
               botOf={botOf}
               openMenuOf={menu?.app ?? null}

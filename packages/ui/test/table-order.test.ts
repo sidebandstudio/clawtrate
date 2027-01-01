@@ -357,3 +357,13 @@ describe("#9427: a column of amounts where some are said to be missing", () => {
     ]);
   });
 });
+
+it("#9396: the filter finds a cell with either kind of apostrophe and dash, and accents written apart", () => {
+  const cells = [
+    ["McDonald’s", "2024–2025"],
+    ["Cafe\u0301", "2026"],
+  ];
+  expect(filterRows(cells, "mcdonald's")).toEqual([cells[0]]);
+  expect(filterRows(cells, "2024-2025")).toEqual([cells[0]]);
+  expect(filterRows(cells, "caf\u00e9")).toEqual([cells[1]]);
+});

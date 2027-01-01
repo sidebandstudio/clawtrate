@@ -643,7 +643,10 @@ class Builder {
   private inFrame = false;
   /** The page field whose stored result is being read. */
   private pageField: Extract<Inline, { kind: "page-field" }> | null = null;
-  private counters = new Map<string, Array<number | undefined>>();
+  /** Each list definition's counts: every list made from one goes on from the last. */
+  private counters = new Map<readonly Level[], Array<number | undefined>>();
+  /** The lists met so far: one that says where it starts does so at its first item only. */
+  private met = new Set<string>();
   /** Reading the body's own blocks: not a table's, a note's or a comment's. */
   inBody = false;
   /** Each section's settings that ended in the body so far, in order. */
@@ -969,12 +972,22 @@ class Builder {
         }
       : (chain.find((style) => style.num)?.num ?? null);
     if (num && (num.id === "0" || num.id === "")) num = null;
+
+    const pieces: Inline[][] = [[]];
+    this.inlines(p, {}, pieces);
+    // A paragraph deleted or moved away by a tracked change is read as accepted: gone, and its
+    // number with it.
+    const mark = child(pPr, "w:rPr");
+    if (
+      (child(mark, "w:del") ?? child(mark, "w:moveFrom")) &&
+      pieces.length === 1 &&
+      pieces[0]!.every((each) => each.kind === "text" && each.text.trim() === "")
+    )
+      return [];
     const label = num ? this.label(num.id, Math.min(8, num.level)) : null;
     // A list's number is text drawn too: counted against the document's characters.
     if (label) label.text = this.charge(label.text);
 
-    const pieces: Inline[][] = [[]];
-    this.inlines(p, {}, pieces);
     const out: ReturnType<Builder["paragraph"]> = [];
     // A paragraph set to start a page starts one, after what came before it: by its own setting,
     // else its style's, nearest first. Each page is charged once, where it is added
@@ -1081,8 +1094,12 @@ class Builder {
   ): { text: string; ordered: boolean; indent?: ListIndent } | null {
     const levels = this.levels(numId);
     if (!levels) return null;
-    const counts = this.counters.get(numId) ?? [];
-    this.counters.set(numId, counts);
+    const counts = this.counters.get(levels) ?? [];
+    this.counters.set(levels, counts);
+    if (!this.met.has(numId)) {
+      this.met.add(numId);
+      for (let at = 0; at < 9; at += 1) if (this.starts(numId, at) !== null) counts[at] = undefined;
+    }
     const startOf = (at: number) => this.starts(numId, at) ?? levels[at]?.start ?? 1;
     counts[level] = (counts[level] ?? startOf(level) - 1) + 1;
     for (let deeper = level + 1; deeper < 9; deeper += 1) counts[deeper] = undefined;

@@ -913,16 +913,15 @@ export function useHostedTaskActions({
           await drafts.ready;
           // The key is another session's now: its words and its chat are that one's, and stay.
           if (replacedSince(held, listedNow())) return;
-          // Its draft, the words held from it, its question cards' answers and its chosen files,
+          // Its draft, the words held from it, its question cards' answers, its quotes and its files,
           // on the gateway it was deleted from, go with it.
           const kept = { drafts, questions, attached };
-          const place = draftKey(at, task.key);
           // A draft the store didn't let go of is said, tried once more, then offered again; its
           // line stays when the deleted task's chat closes. Once the key is another session's, the
           // words kept there are that one's, and nothing goes.
           const clear = async () => {
             if (replacedSince(held, listedNow())) return true;
-            return forgetDeletedTask(kept, place).then(
+            return forgetDeletedTask(kept, at, task.key).then(
               () => true,
               () => false,
             );

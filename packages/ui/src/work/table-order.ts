@@ -1,6 +1,8 @@
 // Sorting and filtering a table open in the reader (F-631): on the rows the reader drew, in
 // memory, for the open item only. The file is never changed: Copy and Download give it as it is.
 
+import { folded } from "../menu-rows.ts";
+
 /** Which way a column is sorted. */
 export type Direction = "ascending" | "descending";
 
@@ -136,14 +138,14 @@ export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): 
   });
 }
 
-/** Text with letter case ignored: lower case, and a word-final sigma as any other. */
-const folded = (text: string) => text.toLowerCase().replaceAll("ς", "σ");
+/** `folded`, with a word-final sigma as any other. */
+const cellFolded = (text: string) => folded(text).replaceAll("ς", "σ");
 
-/** The rows with `query` in any cell, letter case ignored; the query is plain text. */
+/** The rows with `query` in any cell, compared as `cellFolded` has them; the query is plain text. */
 export function filterRows(rows: string[][], query: string): string[][] {
-  const words = folded(query);
+  const words = cellFolded(query);
   if (!words) return rows;
-  return rows.filter((row) => row.some((cell) => folded(cell).includes(words)));
+  return rows.filter((row) => row.some((cell) => cellFolded(cell).includes(words)));
 }
 
 const count = (value: number) => value.toLocaleString("en-US");

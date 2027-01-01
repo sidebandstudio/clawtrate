@@ -918,3 +918,43 @@ describe("a spreadsheet in the reader", () => {
     expect(terminated).toBe(1);
   });
 });
+
+async function shown(code: string) {
+  const files = workbookFiles({
+    strings: [],
+    sheets: [
+      {
+        name: "Profit",
+        xml: sheetXml([
+          [
+            { n: "1234.5", style: 1 },
+            { n: "-1234.5", style: 1 },
+          ],
+        ]),
+      },
+    ],
+  });
+  const styles = files.find((file) => file.name === "xl/styles.xml")!;
+  styles.data = `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="${code.replaceAll('"', "&quot;")}"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`;
+  return (await readXlsx(zip(files))).sheets[0]!.table.rows[0];
+}
+
+// Excel's Number, Currency and Percentage lists each offer a loss in red with no minus sign.
+describe("a loss in a spreadsheet's preview", () => {
+  it("#9416: a loss whose format writes a minus sign or brackets shows it", async () => {
+    expect(await shown("#,##0.00;[Red]-#,##0.00")).toEqual(["1,234.50", "-1,234.50"]);
+    expect(await shown("#,##0.00_);[Red]\\(#,##0.00\\)")).toEqual(["1,234.50", "(1,234.50)"]);
+  });
+
+  it("#9416: a loss that Excel shows only in red is not shown as a profit", async () => {
+    expect(await shown("#,##0.00;[Red]#,##0.00")).toEqual(["1,234.50", "-1,234.50"]);
+  });
+
+  it("#9416: the same in dollars", async () => {
+    expect(await shown('"$"#,##0.00;[Red]"$"#,##0.00')).toEqual(["$1,234.50", "-$1,234.50"]);
+  });
+
+  it("#9416: a format that hides the sign without a colour shows what Excel shows", async () => {
+    expect(await shown("#,##0.00;#,##0.00")).toEqual(["1,234.50", "1,234.50"]);
+  });
+});
