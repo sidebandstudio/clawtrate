@@ -53,7 +53,7 @@ import {
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setBotModel } from "../src/tools/subscriptions.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
-import { setFastMode } from "../src/tools/run-settings.ts";
+import { setEffort, setFastMode } from "../src/tools/run-settings.ts";
 import { notGivenTo } from "../src/tools/server.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -2266,6 +2266,34 @@ describe("#9109: a model for one chat", () => {
       refused: expect.stringContaining("Only your own chat"),
     });
     expect([s.own(), s.bots()]).toEqual([null, null]);
+  });
+
+  it("#9118: asked only to be faster in a chat with an effort of its own, that one goes one level down", async () => {
+    const s = chats();
+    const effort = () => s.record.view((state) => state.task(s.taskId()))!.effort;
+    s.ok("task.model.set", { taskId: s.taskId(), effort: "medium" });
+    s.asked();
+    expect(await s.call(setFastMode, {})).toContain(
+      "This chat's effort went down from medium to low, from your next run.",
+    );
+    expect(effort()).toBe("low");
+    expect(s.cards).toEqual([]);
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect(effort()).toBe("medium");
+  });
+
+  it("#9118: think harder in a chat with an effort of its own changes that one, with a line and Undo", async () => {
+    const s = chats();
+    const effort = () => s.record.view((state) => state.task(s.taskId()))!.effort;
+    s.ok("task.model.set", { taskId: s.taskId(), effort: "low" });
+    s.asked();
+    expect(await s.call(setEffort, { effort: "higher" })).toBe(
+      `Ada now thinks at Medium, in this chat only.${TOLD}`,
+    );
+    expect(effort()).toBe("medium");
+    expect(s.record.view((state) => state.bot("ada"))!.effort).toBeNull();
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect(effort()).toBe("low");
   });
 
   it("#9109: where replies can be billed by use, another model for the chat asks on a card that says so first", async () => {

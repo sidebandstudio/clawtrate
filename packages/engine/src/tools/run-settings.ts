@@ -19,6 +19,7 @@ import {
   type BotWeek,
 } from "../wire/frames.ts";
 import { changeSetting, runAsks } from "./change-setting.ts";
+import { ofPerson } from "./subscriptions.ts";
 import {
   defineTool,
   refuse,
@@ -34,6 +35,40 @@ const NOT_ASKED =
 const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
 /** When a change takes hold: a run keeps the effort and speed it started with. */
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
+
+/** The level `asked` names from `now`, the one that runs: itself, or one up or down in `offered`. */
+function levelFrom(asked: string, offered: readonly string[], now: string | null) {
+  if (asked !== "higher" && asked !== "lower") return { level: asked };
+  const at = now === null ? -1 : offered.indexOf(now);
+  const level = at < 0 ? undefined : offered[at + (asked === "higher" ? 1 : -1)];
+  if (level !== undefined) return { level };
+  const end = asked === "higher" ? "highest" : "lowest";
+  return {
+    unchanged: `Your effort is already ${now ?? "your model's own"}, the ${end} your model offers. Nothing was changed.`,
+  };
+}
+
+/**
+ * What the calling chat has with its own effort changed to `asked`, where it has one and the person
+ * asked there: the bot's would change nothing in it. Undefined in any other chat or run.
+ */
+function chatEffort(asked: string, context: ToolContext) {
+  const { bot, task } = own(context);
+  if (task.effort === null || !ofPerson(context)) return undefined;
+  const model = context.record.view((state) =>
+    modelOf(state, { ...bot, model: task.model ?? bot.model }),
+  );
+  const offered = model?.efforts ?? [];
+  const found = levelFrom(asked, offered, effortOn(model, task.effort));
+  if (found.level === undefined) return { unchanged: found.unchanged };
+  if (!offered.includes(found.level))
+    return refuse(
+      offered.length === 0
+        ? "This chat's model doesn't offer a choice of effort. Nothing was changed."
+        : `This chat's model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.`,
+    );
+  return { to: { model: task.model, effort: found.level } };
+}
 
 /**
  * The bot, its model as its list has it, whether the other computer it works on has sent that list,
@@ -62,7 +97,7 @@ function commit(context: ToolContext, payload: Record<string, unknown>) {
  * What a change of the bot's effort to `effort` is made from, or what to say when it would change
  * nothing; refused when it can't be made. It only reads.
  */
-function effortChange(effort: string, context: ToolContext) {
+function effortChange(asked: string, context: ToolContext) {
   const { bot, task, model } = own(context);
   const offered = model?.efforts ?? [];
   // A level its model dropped is still what its runs are sent (`choiceFor` in `turns/runner.ts`),
@@ -79,6 +114,9 @@ function effortChange(effort: string, context: ToolContext) {
   if (offered.length === 0) {
     return refuse(`Your model doesn't offer a choice of effort. Nothing was changed.${still}`);
   }
+  const found = levelFrom(asked, offered, effortOn(model, bot.effort));
+  if (found.level === undefined) return { unchanged: found.unchanged };
+  const effort = found.level;
   if (!offered.includes(effort)) {
     return refuse(
       `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.${still}`,
@@ -94,33 +132,50 @@ function effortChange(effort: string, context: ToolContext) {
         `as ${effort}. Nothing was changed.`,
     };
   }
-  return { bot, dropped, shown, kept };
+  return { bot, effort, dropped, shown, kept };
 }
 
 export const setEffort = defineTool({
   name: "set_effort",
   description:
-    "Changes your own effort, how hard you think, as the effort menu in your settings does: up " +
-    "or down, to one of the levels your model offers. Higher uses the person's plan faster. The " +
-    "task shows a line saying you changed it, and the person can undo it. It holds from your next " +
-    "run, and not in a task that has its own effort. Returns your effort as it is saved now, read " +
+    "Changes your own effort, how hard you think, as the effort menu in your settings does. Call " +
+    'it at once with higher for "think harder" or "think more", and with lower for "think less" or ' +
+    '"don\'t overthink": that is one level from what runs now, whatever it is set to. Or name a ' +
+    "level your model offers. Higher uses the person's plan faster. The task shows a line saying " +
+    "you changed it, and the person can undo it. It holds from your next run. In a task that has " +
+    "its own effort, the person's own message changes that one. Returns your effort as it is saved now, read " +
     "back after the change, or why nothing was changed.",
   input: {
     effort: z
       .string()
       .max(MODEL_TEXT_MAX_CHARS)
-      .describe("One of the levels your model offers, such as low, medium or high."),
+      .describe(
+        "higher or lower for one level up or down, or a level your model offers, such as medium.",
+      ),
   },
-  refusal({ effort }, context) {
-    if ("unchanged" in effortChange(effort, context)) return undefined;
-    const { botId, taskId } = context;
-    const payload = { botId, taskId, setting: "effort", effort };
+  refusal({ effort: asked }, context) {
+    const { botId, taskId, turnId } = context;
+    const chat = chatEffort(asked, context);
+    if (chat !== undefined) {
+      if (chat.to === undefined) return undefined;
+      const change = { botId, taskId, turnId, setting: "chat-model", of: taskId, to: chat.to };
+      return context.refusal("setting.change.bot", change);
+    }
+    const change = effortChange(asked, context);
+    if ("unchanged" in change) return undefined;
+    const payload = { botId, taskId, setting: "effort", effort: change.effort };
     return context.refusal("bot.run-setting.change", payload);
   },
-  run({ effort }, context) {
-    const change = effortChange(effort, context);
+  async run({ effort: asked }, context) {
+    const chat = chatEffort(asked, context);
+    if (chat !== undefined) {
+      if (chat.to === undefined) return chat.unchanged;
+      const already = `This chat's effort is already ${chat.to.effort}. Nothing was changed.`;
+      return changeSetting(context, "chat-model", context.taskId, chat.to, already);
+    }
+    const change = effortChange(asked, context);
     if ("unchanged" in change) return change.unchanged;
-    const { bot, dropped, shown, kept } = change;
+    const { bot, effort, dropped, shown, kept } = change;
     commit(context, { setting: "effort", effort });
     const now = context.record.view((state) => state.bot(context.botId)?.effort ?? null);
     if (now !== effort) return `Your effort is ${now ?? "not set"} now, not ${effort}.`;
@@ -136,14 +191,22 @@ export const setEffort = defineTool({
   },
 });
 
-/** Lowers the bot's own effort by one level, with its line; undefined where there is none lower. */
-function oneLower(context: ToolContext): string | undefined {
+/**
+ * Lowers by one level the effort that runs here, the chat's own or else the bot's, with its line;
+ * undefined where there is none lower.
+ */
+async function oneLower(context: ToolContext): Promise<string | undefined> {
   const { bot, task, model } = own(context);
+  const chat = chatEffort("lower", context);
+  if (chat !== undefined) {
+    if (chat.to === undefined) return undefined;
+    await changeSetting(context, "chat-model", context.taskId, chat.to, "");
+    return `This chat's effort went down from ${task.effort} to ${chat.to.effort}`;
+  }
   const offered = model?.efforts ?? [];
   const now = effortOn(model, bot.effort);
   const lower = now === null ? undefined : offered[offered.indexOf(now) - 1];
-  // A chat with its own effort would keep it.
-  if (lower === undefined || task.effort !== null) return undefined;
+  if (lower === undefined) return undefined;
   commit(context, { setting: "effort", effort: lower });
   return `Your effort went down from ${now} to ${lower}`;
 }
@@ -157,7 +220,7 @@ const SAY_SHORT = "Tell the person in one short sentence.";
 async function quicker(context: ToolContext): Promise<string> {
   const { bot, task, model } = own(context);
   if (runAsks(context, "manage", false)) return refuse(NOT_ASKED);
-  const lowered = oneLower(context);
+  const lowered = await oneLower(context);
   const shown = " The task shows it with Undo.";
   if (model?.fast !== true || bot.fast || task.fast !== null)
     return lowered === undefined

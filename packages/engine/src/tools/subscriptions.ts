@@ -400,8 +400,8 @@ const chatOf = ({ record, taskId }: ToolContext, botId: string) =>
     return task?.botId === botId ? task : undefined;
   });
 
-/** Whether a person's own message began the run: only then does a chat's own model change with it. */
-const ofPerson = ({ record, turnId }: ToolContext): boolean =>
+/** Whether a person's own message began the run: only then does a chat's own model or effort change. */
+export const ofPerson = ({ record, turnId }: ToolContext): boolean =>
   turnId !== undefined && record.view((state) => personBegan(state, state.turn(turnId)));
 
 /** Sets the calling chat's own model, said in a line with Undo. */

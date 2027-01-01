@@ -332,6 +332,25 @@ describe("a bot's own effort", () => {
     });
   });
 
+  it("#9118: think harder and think less go one level from what runs now, also from the model's own level", async () => {
+    const s = own({ effort: null });
+    expect(await s.run(setEffort, { effort: "higher" })).toBe(
+      `Your effort is now high. ${NEXT_RUN}`,
+    );
+    expect(s.pip().effort).toBe("high");
+    expect(await s.run(setEffort, { effort: "higher" })).toBe(
+      "Your effort is already high, the highest your model offers. Nothing was changed.",
+    );
+    expect(s.said()).toHaveLength(1);
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect(s.pip().effort).toBeNull();
+    expect(await s.run(setEffort, { effort: "lower" })).toBe(`Your effort is now low. ${NEXT_RUN}`);
+    expect(await s.run(setEffort, { effort: "lower" })).toBe(
+      "Your effort is already low, the lowest your model offers. Nothing was changed.",
+    );
+    expect(s.pip().effort).toBe("low");
+  });
+
   it("#3873: a task with its own effort keeps it, and the answer says the change holds in the bot's other tasks", async () => {
     const s = own();
     s.commit("task.model.set", { taskId: s.taskId, effort: "low" });
