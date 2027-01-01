@@ -2912,17 +2912,18 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         // A person's press looks afresh; a look the app asks for by itself may be answered with
         // one from a moment ago.
         const held = (target: Target) => (payload.fresh === true ? undefined : recent(target));
-        // They may have signed in elsewhere since a run was refused, so its program is believed again.
-        if (payload.fresh === true) {
-          if (payload.subscription === undefined) refusals.clear();
-          else refusals.delete(String(payload.subscription));
-        }
+        // Check again trusts the program for each subscription checked. Opening Sign in
+        // needs a current answer too, but a run the program refused still counts.
+        const check = (target: Target) => {
+          if (payload.fresh === true && payload.keepRefusals !== true) refusals.delete(target.id);
+          return look(target, true, true);
+        };
         if (payload.subscription === undefined) {
           // A target looked at a moment ago is answered as it is, with nothing started.
           await Promise.all(
             whole()
               .filter((agent) => held(defaultTarget(agent)) === undefined)
-              .map((agent) => look(defaultTarget(agent), true, true)),
+              .map((agent) => check(defaultTarget(agent))),
           );
           if (closed) return CLOSING;
           // Each row as the shell shows it to the one who asks.
@@ -2935,7 +2936,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           ? (lastSeen(target) ?? { state: "unchecked" as const })
           : held(target);
         if (kept !== undefined) return { value: subscriptionLook(target, kept) };
-        const looked = await look(target, true, true);
+        const looked = await check(target);
         if (closed) return CLOSING;
         // A look of a folder replaced while it ran: nothing of either folder is said.
         if (looked === STALE_LOOK) {

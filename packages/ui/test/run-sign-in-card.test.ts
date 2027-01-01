@@ -387,6 +387,26 @@ it("#6507: an owner's sign-in of a named plan gives a Member Try again, and no c
   expect(at.types()).toEqual(["retryNotRun"]);
 });
 
+it.each(["codex", "work"] as const)(
+  "#9105: Sign in on %s keeps the refusals until the person presses Check again",
+  async (plan) => {
+    const named = plan === "work";
+    const at = await mount(
+      { plan, scopes: OWNER, agent: { canSignIn: false }, work: signedOut },
+      { refreshAccounts: named ? { subscription: plan, agent: "codex", ...signedOut } : undefined },
+    );
+    await press("Sign in");
+    if (!named) await at.becomes({ agent: { ...signedOut, canSignIn: false } });
+    await press("Check again");
+    const check = {
+      type: "refreshAccounts",
+      fresh: true,
+      ...(named && { subscription: plan, stamp: { gatewayId: "gw", target: 1 } }),
+    };
+    expect(at.asked).toEqual([{ ...check, keepRefusals: true }, check]);
+  },
+);
+
 it("#6507: a plan found signed out where the engine can't start its sign-in says how, or that it is signed out", async () => {
   const own = await mount({ plan: "codex", scopes: OWNER }, { refreshAccounts: undefined });
   await press("Sign in");

@@ -103,7 +103,10 @@ it("#6507: every Sign in opening checks afresh and stale Ready cannot hide the s
   );
   assert.equal(signInState(at.plan, after, at.account, at.read()), "ready");
   at.back();
-  assert.deepEqual(at.commands, Array(2).fill({ type: "refreshAccounts", fresh: true }));
+  assert.deepEqual(
+    at.commands,
+    Array(2).fill({ type: "refreshAccounts", fresh: true, keepRefusals: true }),
+  );
 });
 
 it("#6507: a named plan trusts only its own check and the end of its own sign-in", async () => {
@@ -114,6 +117,7 @@ it("#6507: a named plan trusts only its own check and the end of its own sign-in
     {
       type: "refreshAccounts",
       fresh: true,
+      keepRefusals: true,
       subscription: "work",
       stamp: { gatewayId: "one", target: 1 },
     },

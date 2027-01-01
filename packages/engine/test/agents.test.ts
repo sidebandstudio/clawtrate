@@ -2293,6 +2293,51 @@ describe("a sign-in", () => {
     await work.lookAt(id);
   };
 
+  it.each(["default", "named"])(
+    "#9105: Sign in checks the %s subscription now and still lets the person sign in",
+    async (plan) => {
+      const set = setUpWork();
+      const { folder, claude, call, addSubscription } = set;
+      placeProgram(folder, "claude");
+      claude.state.signed = "yes";
+      const id = plan === "default" ? "claude" : addSubscription("claude").id;
+      const target = plan === "default" ? {} : { subscription: id };
+      await refusedTwice(set, id);
+      const calls = claude.state.calls.length;
+      await call("agents.look", { ...target, fresh: true, keepRefusals: true });
+      expect(claude.state.calls.length).toBeGreaterThan(calls);
+      expect(await call("agents.look", { subscription: id })).toMatchObject({
+        value: { state: "not-signed-in" },
+      });
+      const signIn = plan === "default" ? { agent: "claude" } : target;
+      expect(await call("agent.sign-in", signIn)).toMatchObject({
+        value: { result: "started" },
+      });
+    },
+  );
+
+  it.each(["default", "named"])(
+    "#9105: Check again trusts the %s subscription and leaves the other refusal alone",
+    async (plan) => {
+      const set = setUpWork();
+      const { folder, claude, call, addSubscription, clock } = set;
+      placeProgram(folder, "claude");
+      claude.state.signed = "yes";
+      const { id } = addSubscription("claude");
+      await refusedTwice(set);
+      await refusedTwice(set, id);
+      const named = plan === "named";
+      await call("agents.look", { fresh: true, ...(named && { subscription: id }) });
+      clock.advance(LOOK_AGAIN_MS);
+      expect(await call("agents.look", { subscription: named ? id : "claude" })).toMatchObject({
+        value: { state: "ready" },
+      });
+      expect(await call("agents.look", { subscription: named ? "claude" : id })).toMatchObject({
+        value: { state: "not-signed-in" },
+      });
+    },
+  );
+
   it("#8848: a folder confirmed in place of one whose sign-in was refused is believed", async () => {
     const set = setUpWork();
     const { folder, claude, clock, call, addSubscription, record } = set;
