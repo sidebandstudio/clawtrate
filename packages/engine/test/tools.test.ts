@@ -3112,6 +3112,7 @@ if (process.argv[2] === "serve") {
       "ask_again",
       "ask_before_each_use",
       "check_bot",
+      "read_usage",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -3153,10 +3154,16 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    // Two of them are offered only where a bot can use the Mac (#4657, #3873), and one only where
-    // Google sign-in is set up (#9106).
+    // Two of them are offered only where a bot can use the Mac (#4657, #3873), one only where Google
+    // sign-in is set up (#9106), and one is made for what the build connects (#9120).
     for (const kept of OWN_TOOLS)
-      expect([...names, "set_mac_access", "set_mac_level", "connect_google"]).toContain(kept);
+      expect([
+        ...names,
+        "set_mac_access",
+        "set_mac_level",
+        "connect_google",
+        "connect_app",
+      ]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
