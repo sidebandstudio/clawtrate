@@ -11,10 +11,10 @@
 // asked here. The PC's own `RemoteSigned` doesn't, and a setting of the person's own isn't
 // asked. Software restriction policies may say no to this one file, which isn't asked here, so a PC
 // that has any gets no install. The holder passes no execution policy, and changes none that
-// is stored. An administrator's session is refused before the script is fetched (`whyNot`).
+// is stored. An administrator's session is refused before the script is fetched (`makeJob`).
 //
-// The holder puts itself in a job that Windows closes when it ends, however it ends, and the
-// processes the script started end with it: at its end, at the time limit and as the engine closes.
+// The holder runs in the install's job (`makeJob`), and so do the processes the script starts: all of
+// them end with it, at its end, at the time limit and as the engine closes.
 //
 // The script puts its folder in front on the person's PATH where it isn't on it, and writes the
 // whole of it back as plain text with the %VARIABLES% in it filled in. So the holder puts that folder
@@ -29,8 +29,14 @@ import { join } from "node:path";
 import { fetchInstaller, INSTALLERS, type InstallerSpec } from "./install.ts";
 import {
   callsOf,
+  FINISHED,
+  inJob,
+  JOB_CALLS,
+  makeJob,
+  NOT_HELD,
+  OWN,
   POWERSHELL_ARGS,
-  whyNot,
+  quoted,
   WITHDRAWN,
   WITHDRAWN_CALLS,
 } from "./install-windows-check.ts";
@@ -42,13 +48,10 @@ const CODEX: InstallerSpec = {
   url: "https://chatgpt.com/codex/install.ps1",
 };
 
-// The holder's own ends, far from any that a script or Windows has. Only the two `FINISHED` are good
-// ones, said as the last thing, once the script has run to its end: with the PATH right, or left as it
-// is. So 0 is none: a script that ends PowerShell itself says it too.
-const OWN = 0x43540000;
-const FINISHED = OWN + 76;
+// The holder's own ends beside `FINISHED` and `NOT_HELD`. Only the two `FINISHED` are good ones, said as
+// the last thing, once the script has run to its end: with the PATH right, or left as it is. So 0 is
+// none: a script that ends PowerShell itself says it too.
 const POLICY = OWN + 77;
-const NOT_HELD = OWN + 78;
 const FINISHED_PATH_LEFT = OWN + 79;
 const PATH_UNREADABLE = OWN + 81;
 const NOT_GENUINE = OWN + 82;
@@ -73,15 +76,12 @@ const RESTRICTIONS = "Software\\Policies\\Microsoft\\Windows\\Safer\\CodeIdentif
 /** Who signs the script. The certificate is another with nearly every version, so it isn't named. */
 const SIGNER = "OpenAI OpCo, LLC";
 
-/** `text` as a string in PowerShell's own text, where a typographic quote ends one as well. */
-const quoted = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
-
 /**
- * The holder's code for the script at `path`, whose SHA-256 is `sum`: fixed but for those two, with
+ * The holder's code for the script at `path`, whose SHA-256 is `sum`, in the job `job`: fixed but for those, with
  * single quotes only. The script runs in PowerShell's outermost scope, as it does for a person, and
  * could set any variable there. So what the holder needs after it is in one that can't be changed.
  */
-const holder = (path: string, sum: string) =>
+const holder = (path: string, sum: string, job: string) =>
   [
     "$ErrorActionPreference='Stop'",
     // A 32-bit PowerShell reads another place for the PC's own policy.
@@ -90,19 +90,12 @@ const holder = (path: string, sum: string) =>
     `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit ${POLICY}}`,
     "try {",
     ...callsOf(
-      ...(["CreateJobObjectW", "SetInformationJobObject", "AssignProcessToJobObject"] as const),
-      ...(["GetCurrentProcess", "RegOpenKeyExW", "SendMessageTimeoutW"] as const),
+      ...(["RegOpenKeyExW", "SendMessageTimeoutW"] as const),
+      ...JOB_CALLS,
       ...WITHDRAWN_CALLS,
     ),
-    "$m=[Runtime.InteropServices.Marshal]",
-    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its LimitFlags at offset 16: kill on job close.
-    "$size=144",
-    "$limits=$m::AllocHGlobal($size)",
-    "for ($i=0; $i -lt $size; $i++) {$m::WriteByte($limits,$i,0)}",
-    "$m::WriteInt32($limits,16,0x2000)",
-    "$job=$k::CreateJobObjectW([IntPtr]::Zero,[IntPtr]::Zero)",
-    `if ($job -eq [IntPtr]::Zero -or !$k::SetInformationJobObject($job,9,$limits,$size) -or !$k::AssignProcessToJobObject($job,$k::GetCurrentProcess())) {exit ${NOT_HELD}}`,
     `} catch {exit ${NOT_HELD}}`,
+    ...inJob(job),
     "try {",
     // HKEY_LOCAL_MACHINE and HKEY_CURRENT_USER. Only "no such key" (2, 3) is none there.
     "$open={param($root,$path)",
@@ -230,8 +223,8 @@ const prepare: WindowsInstall["prepare"] = async (attempt) => {
   const { powershell, env } = windows;
   // On a PATH that holds variables it would be read as one.
   if (env.LOCALAPPDATA!.includes("%")) return "cannot-start";
-  const not = await whyNot(attempt);
-  if (not !== undefined) return not;
+  const job = await makeJob(attempt);
+  if (typeof job === "string") return job;
   let bytes: Uint8Array;
   try {
     bytes = await fetchInstaller(CODEX, after, get, undefined, over);
@@ -247,8 +240,9 @@ const prepare: WindowsInstall["prepare"] = async (attempt) => {
   return {
     launch: {
       command: powershell,
-      args: [...POWERSHELL_ARGS, holder(path, sum)],
+      args: [...POWERSHELL_ARGS, holder(path, sum, job.name)],
     },
+    job: job.holder,
     failed({ code }) {
       if (code === FINISHED_PATH_LEFT || code === FAILED_PATH_LEFT) attempt.pathLeft();
       return code !== null && code in ENDS ? ENDS[code] : "installer-failed";

@@ -5,7 +5,7 @@
 // which an install isn't given, so there the one line that refuses them is left out of all but its
 // own case.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -18,19 +18,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { InstallerGet } from "../src/agents/install.ts";
 import { claudeInstall, PUBLISHER } from "../src/agents/install-windows-claude.ts";
+import { JOB_EMPTY, makeJob } from "../src/agents/install-windows-check.ts";
 import { madeNotes } from "../src/agents/install-left.ts";
 import {
   installOnWindows,
   windowsPlaces,
   type WindowsInstall,
 } from "../src/agents/install-windows.ts";
-import { spawnAwayProgram, spawnSetUpProgram } from "../src/agents/setup.ts";
+import { spawnAwayProgram, spawnSetUpProgram, type AwayChild } from "../src/agents/setup.ts";
 
 const SLOW = 300_000;
+/** How long an installer may run here: a number that no other limit has. */
+const LIMIT = SLOW - 1;
 /** Who signed Node. */
 const SIGNER = "OpenJS Foundation";
 
@@ -90,6 +93,14 @@ const installOf = (publisher: string, withdrawn = "good") =>
       : asked;
   });
 
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const sum = (program: Buffer) => createHash("sha256").update(program).digest("hex");
 
 /**
@@ -100,10 +111,17 @@ async function installed({
   install,
   program = node,
   checksum = sum(program),
+  outlasts,
 }: {
   install: WindowsInstall;
   program?: Buffer;
   checksum?: string;
+  /**
+   * The program starts another, which goes on for ten minutes: the program itself ends, or goes on too
+   * until the time limit, the engine's close or the end of what holds its job, which comes once both
+   * run.
+   */
+  outlasts?: "its own end" | "the time limit" | "the engine's close" | "its job's holder";
 }) {
   const home = realpathSync.native(mkdtempSync(join(root, "o'brien-")));
   const local = join(home, "AppData", "Local");
@@ -114,13 +132,35 @@ async function installed({
     existsSync,
   )!;
   const ran = join(home, "ran.json");
+  const pids = join(home, "pids.txt");
+  /** Calls `fn` once both programs run. */
+  const onceBoth = (fn: () => void) => {
+    const timer = setInterval(() => {
+      if (!existsSync(pids)) return;
+      clearInterval(timer);
+      fn();
+    }, 50);
+    return () => clearInterval(timer);
+  };
+  let holder: AwayChild | undefined;
+  const closing = new AbortController();
+  if (outlasts === "the engine's close") onceBoth(() => closing.abort());
   // The installer runs in the home folder, where `install` is this file to Node.
   writeFileSync(
     join(home, "install.js"),
     `const fs = require("node:fs");
     let change = "changed";
     try { fs.closeSync(fs.openSync(process.execPath, "r+")); } catch (error) { change = error.code; }
-    fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify({ args: process.argv.slice(2), change }));`,
+    fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify({ args: process.argv.slice(2), change }));
+    if (${outlasts !== undefined}) {
+      const options = { detached: true, stdio: "ignore", windowsHide: true };
+      const code = "setTimeout(() => {}, 600000)";
+      const other = require("node:child_process").spawn(process.execPath, ["-e", code], options);
+      other.unref();
+      fs.writeFileSync(${JSON.stringify(`${pids}.new`)}, process.pid + " " + other.pid);
+      fs.renameSync(${JSON.stringify(`${pids}.new`)}, ${JSON.stringify(pids)});
+      if (${outlasts !== "its own end"}) setTimeout(() => {}, 600000);
+    }`,
   );
   let fetched = false;
   const get: InstallerGet = (url, signal) => {
@@ -130,12 +170,20 @@ async function installed({
   const result = await installOnWindows({
     ...{ agent: "claude", windows, home, install, get, notes: madeNotes(join(home, "left")) },
     start: (launch) => spawnSetUpProgram(launch),
-    startTalk: spawnAwayProgram,
+    startTalk(launch, pick) {
+      const helper = spawnAwayProgram(launch, pick);
+      // The first of them holds the job.
+      if (holder === undefined && outlasts === "its job's holder")
+        onceBoth(() => void helper.end());
+      holder ??= helper;
+      return helper;
+    },
     after(ms, fn) {
+      if (ms === LIMIT && outlasts === "the time limit") return onceBoth(fn);
       const timer = setTimeout(fn, ms);
       return () => clearTimeout(timer);
     },
-    closing: new AbortController().signal,
+    closing: closing.signal,
     now: Date.now,
     step: () => {},
     pathLeft: () => {},
@@ -144,12 +192,17 @@ async function installed({
     began: () => {},
     ended: () => {},
     endedLate: () => {},
-    limitMs: SLOW,
+    limitMs: LIMIT,
   });
+  // At once: none of them may still be there as the answer comes.
+  const alive = existsSync(pids)
+    ? readFileSync(pids, "utf8").split(" ").map(Number).filter(isAlive)
+    : undefined;
   return {
     result,
     ran: existsSync(ran) ? (JSON.parse(readFileSync(ran, "utf8")) as unknown) : undefined,
     fetched,
+    ...(alive && { alive, later: () => alive.filter(isAlive) }),
     left: readdirSync(join(local, "Temp")),
   };
 }
@@ -207,6 +260,86 @@ describe.runIf(process.platform === "win32")(
         const admin = asAdministrator();
         expect(await installed({ install: claudeInstall(SIGNER) })).toMatchObject({
           ...{ result: admin ? "as-administrator" : "ran", fetched: !admin, left: [] },
+        });
+      },
+      SLOW,
+    );
+
+    it.each([
+      ["its own end", "ran"],
+      ["the time limit", "too-long"],
+      ["the engine's close", "cannot-start"],
+    ] as const)(
+      "#2109: a program that the installer started goes on after %s, and the answer, the folder and the lock wait until Windows counts neither: %s",
+      async (outlasts, result) => {
+        const got = await installed({ install: installOf(SIGNER), outlasts });
+        expect(got).toMatchObject({ result, ran: { args: ["latest"] }, alive: [], left: [] });
+      },
+      SLOW,
+    );
+
+    it(
+      "#2109: when what holds the job dies, Windows ends all that is in it, and as nobody counted, the folder stays",
+      async () => {
+        const got = await installed({ install: installOf(SIGNER), outlasts: "its job's holder" });
+        expect(got).toMatchObject({ result: "timed-out", left: [expect.any(String)] });
+        await vi.waitFor(() => expect(got.later!()).toEqual([]), { timeout: 30_000 });
+      },
+      SLOW,
+    );
+
+    it(
+      "#2109: a job that is there already is refused, and one that the installer can't join gets nothing started; what the PowerShell that holds one takes of memory",
+      async ({ annotate }) => {
+        const home = realpathSync.native(mkdtempSync(join(root, "job-")));
+        const [local, memory] = [join(home, "AppData", "Local"), join(home, "memory.txt")];
+        mkdirSync(join(local, "Temp"), { recursive: true });
+        const windows = windowsPlaces(
+          { SYSTEMROOT: process.env.SystemRoot!, USERPROFILE: home, LOCALAPPDATA: local },
+          home,
+          existsSync,
+        )!;
+        const name = randomBytes(16).toString("hex").toUpperCase();
+        const own = "[BitConverter]::ToString($random).Replace('-','')";
+        const make = () =>
+          makeJob({
+            ...{
+              windows,
+              now: Date.now,
+              after: () => () => {},
+              over: new AbortController().signal,
+            },
+            talk({ command, args }, pick) {
+              const text = args.at(-1)!;
+              expect(text.split(own)).toHaveLength(2);
+              const changed = text
+                .replace(own, `'${name}'`)
+                .replace(/^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu, "")
+                .replace(
+                  "\n[void][Console]::In.ReadLine()",
+                  `\n$me=[Diagnostics.Process]::GetCurrentProcess(); [IO.File]::WriteAllText('${memory}','private '+[Math]::Round($me.PrivateMemorySize64/1MB)+' MB, working set '+[Math]::Round($me.WorkingSet64/1MB)+' MB')$&`,
+                );
+              const env = { ...windows.env };
+              return spawnAwayProgram(
+                { command, args: [...args.slice(0, -1), changed], env, cwd: home },
+                pick,
+              );
+            },
+          });
+        const job = await make();
+        if (typeof job === "string") throw new Error(job);
+        expect(job.name).toBe(`Local\\Clawtrate-${name}`);
+        expect(await make()).toBe("cannot-start");
+        await vi.waitFor(() => expect(existsSync(memory)).toBe(true), { timeout: 30_000 });
+        job.holder.write("\n");
+        expect((await job.holder.exited).code).toBe(JOB_EMPTY);
+        await annotate(readFileSync(memory, "utf8"));
+        // One that is gone by then, as when what held it died.
+        const gone = withText(installOf(SIGNER), (text) =>
+          text.replace("'can '+$name", `'can Local\\Clawtrate-${name}'`),
+        );
+        expect(await installed({ install: gone })).toMatchObject({
+          ...{ result: "cannot-start", ran: undefined, left: [] },
         });
       },
       SLOW,

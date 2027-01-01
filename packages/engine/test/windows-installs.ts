@@ -11,6 +11,7 @@ import {
 import { expect, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { InstallerGet } from "../src/agents/install.ts";
+import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
 import type { WindowsInstalls } from "../src/agents/install-windows.ts";
 import { createAgentWork, type SetUpEnd } from "../src/agents/setup.ts";
 import { subscriptionDeciders } from "../src/subscriptions/record.ts";
@@ -19,6 +20,8 @@ import { manualClock } from "./socket.ts";
 
 export const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 export const ICACLS = "C:\\Windows\\System32\\icacls.exe";
+/** A job as the first PowerShell names it. */
+export const JOB = `Local\\Clawtrate-${"0A".repeat(16)}`;
 const ENV = {
   Path: "C:\\Windows\\System32",
   SystemRoot: "C:\\Windows",
@@ -38,6 +41,29 @@ export interface Started {
   /** Of one the engine talks with: prints a line, and what it was written. */
   print(line: string): void;
   readonly written: string[];
+}
+
+/**
+ * What holds the installer's job. Asked to end it, it counts nothing in it at once, unless `counts` is
+ * off: then a test says when and how it ends.
+ */
+export function madeUpJob() {
+  const end = Promise.withResolvers<SetUpEnd>();
+  const job = {
+    ...{ counts: true, runs: true, written: [] as string[] },
+    ...{ exited: end.promise, address: Promise.resolve(undefined) },
+    end: vi.fn<() => Promise<void>>(async () => {}),
+    isRunning: () => job.runs,
+    write(text: string) {
+      if (job.counts) job.exit(JOB_EMPTY);
+      return job.written.push(text) === 1;
+    },
+    exit(code: number) {
+      job.runs = false;
+      end.resolve({ code, signal: null, started: true });
+    },
+  };
+  return job;
 }
 
 /** The name of the file a start runs, whichever system's path it has. */
@@ -77,6 +103,8 @@ export function windowsComputer({
     closes: 0 as number | undefined,
     /** What PowerShell says at once to the question before any download; undefined, and a test does. */
     may: undefined as string | undefined,
+    /** Whether it then counts nothing in the job at once when it is asked to end it. */
+    counts: true,
     /** What a start throws at once, if anything, as Node does for some that Windows refuses. */
     refuses: undefined as ((launch: ProgramLaunch) => unknown) | undefined,
     /** The programs, by their files' names, that don't end when they are told to. */
@@ -112,9 +140,10 @@ export function windowsComputer({
     started.push(child);
     void end.promise.then(() => said.resolve(undefined));
     if (launch.command === ICACLS && computer.closes !== undefined) child.exit(computer.closes);
-    if (computer.may !== undefined && launch.args.at(-1)?.endsWith("\n'can'")) {
+    const holds = launch.args.at(-1)?.includes("CreateJobObjectW") === true;
+    if (computer.may !== undefined && holds) {
       child.print(computer.may);
-      child.exit(0);
+      if (!computer.may.startsWith("can ")) child.exit(0);
     }
     return {
       exited: end.promise,
@@ -125,7 +154,10 @@ export function windowsComputer({
       },
       address: said.promise,
       isRunning: () => runs,
-      write: (text: string) => child.written.push(text) === 1,
+      write(text: string) {
+        if (holds && computer.counts) child.exit(JOB_EMPTY);
+        return child.written.push(text) === 1;
+      },
     };
   };
   const agent = (kind: "claude" | "codex"): AgentAdapter => {

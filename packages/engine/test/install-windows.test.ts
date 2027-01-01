@@ -31,8 +31,9 @@ import {
   type WindowsInstall,
   type WindowsReady,
 } from "../src/agents/install-windows.ts";
+import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
 import { INSTALL_LIMIT_MS, INSTALL_SETTLE_MS, spawnSetUpProgram } from "../src/agents/setup.ts";
-import { ICACLS, nameOf, POWERSHELL, windowsComputer } from "./windows-installs.ts";
+import { ICACLS, madeUpJob, nameOf, POWERSHELL, windowsComputer } from "./windows-installs.ts";
 
 const SETUP = "setup.exe";
 /** What the made-up disk does: names of files it holds, no room, times that move, reads it blocks. */
@@ -80,20 +81,24 @@ const failed = (reason: string) => ({ result: "failed", reason });
 function madeUp(first: (at: WindowsAttempt) => Promise<void> | void = () => {}) {
   const attempts: WindowsAttempt[] = [];
   const release = vi.fn<() => undefined>();
+  const jobs: ReturnType<typeof madeUpJob>[] = [];
   const install: WindowsInstall = {
     files: [SETUP],
     async prepare(at) {
       attempts.push(at);
       writeFileSync(join(at.folder, SETUP), "made up");
       await first(at);
+      const job = madeUpJob();
+      jobs.push(job);
       return {
+        job,
         launch: { command: join(at.folder, SETUP), args: ["install"] },
         failed: ({ code }) => (code === 0 ? undefined : "installer-failed"),
         release,
       };
     },
   };
-  return { attempts, release, install, installs: { claude: install } };
+  return { attempts, release, jobs, install, installs: { claude: install } };
 }
 
 const names = (pc: ReturnType<typeof windowsComputer>) =>
@@ -174,7 +179,10 @@ describe("an install on Windows", () => {
         installs: {
           claude: {
             ...install,
-            prepare: async () => ({ launch: { command, args: [] }, failed: () => undefined }),
+            prepare: async () => ({
+              ...{ launch: { command, args: [] }, job: madeUpJob() },
+              failed: () => undefined,
+            }),
           },
         },
       });
@@ -510,6 +518,109 @@ describe("an install on Windows", () => {
     expect(INSTALL_WORDS.failed["too-long"]("Codex")).toBe(
       "Codex didn't finish installing. It took too long, so Clawtrate stopped its installer.",
     );
+  });
+
+  /** An install by then: its installer runs, and its job's end is the test's to say. */
+  const inJob = async () => {
+    const { installs, jobs } = madeUp();
+    const pc = windowsComputer({ installs });
+    const answer = pc.install("claude");
+    const setup = await pc.begun(SETUP);
+    const job = jobs[0]!;
+    job.counts = false;
+    /** What another copy of Clawtrate answers meanwhile. */
+    const busy = () =>
+      windowsComputer({ home: pc.home, installs: madeUp().installs }).install("claude");
+    return { pc, answer, setup, job, busy };
+  };
+  const ENDS = {
+    "its own end": "installed",
+    "the time limit": "too-long",
+    "the engine's close": undefined,
+  } as const;
+  it.each(Object.keys(ENDS) as (keyof typeof ENDS)[])(
+    "#2109: after %s, the answer, the folder and the lock wait until Windows counts no program of the installer's: one that it started can outlast it",
+    async (how) => {
+      const { pc, answer, setup, job, busy } = await inJob();
+      pc.there.add("claude");
+      let closed: Promise<unknown> | undefined;
+      if (how === "its own end") setup.exit(0);
+      else if (how === "the time limit") pc.clock.advance(INSTALL_LIMIT_MS);
+      else closed = pc.work.close();
+      await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+      // The installer itself has ended by now.
+      await aWhile();
+      expect(await Promise.race([closed ?? answer, "waits"])).toBe("waits");
+      expect(pc.left()).toHaveLength(1);
+      expect(await busy()).toEqual(failed("busy"));
+      job.exit(JOB_EMPTY);
+      await closed;
+      const reason = ENDS[how];
+      expect(await answer).toEqual(
+        reason === undefined
+          ? CLOSING
+          : reason === "installed"
+            ? { result: reason }
+            : failed(reason),
+      );
+      expect(pc.left()).toEqual([]);
+      expect(job.end).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#2109: with a program of it still there after five seconds the answer says so, and the folder and the lock wait on", async () => {
+    const { pc, answer, setup, job, busy } = await inJob();
+    setup.exit(0);
+    await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+    await aWhile();
+    pc.clock.advance(END_MS);
+    expect(await answer).toEqual(failed("timed-out"));
+    expect(pc.left()).toHaveLength(1);
+    expect(await busy()).toEqual(failed("busy"));
+    pc.there.add("claude");
+    job.exit(JOB_EMPTY);
+    await vi.waitFor(() => expect(pc.row("claude").state).toBe("not-signed-in"));
+    await vi.waitFor(() => expect(pc.left()).toEqual([]));
+  });
+
+  it.each(["while the installer runs", "while it counts"])(
+    "#2109: when what holds the job dies %s, nobody has counted, so the folder and the lock stay for as long as the engine runs",
+    async (when) => {
+      const { pc, answer, setup, job, busy } = await inJob();
+      if (when === "while it counts") {
+        setup.exit(0);
+        await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+      }
+      job.exit(1);
+      // Windows then ends the installer, which says no more than that.
+      setup.exit(0);
+      await aWhile();
+      pc.clock.advance(END_MS);
+      expect(await answer).toEqual(failed("timed-out"));
+      await aWhile();
+      expect(pc.left()).toHaveLength(1);
+      expect(await busy()).toEqual(failed("busy"));
+      expect(await pc.install("claude")).toEqual(failed("busy"));
+    },
+  );
+
+  it("#2109: when what holds the job is gone before the start, nothing starts, and the folder goes", async () => {
+    const { install, jobs } = madeUp();
+    const pc = windowsComputer({
+      installs: {
+        claude: {
+          ...install,
+          async prepare(at) {
+            const ready = await install.prepare(at);
+            jobs[0]!.exit(1);
+            return ready;
+          },
+        },
+      },
+    });
+    expect(await pc.install("claude")).toEqual(failed("cannot-start"));
+    expect(names(pc)).toEqual(CLOSED);
+    expect(pc.left()).toEqual([]);
   });
 
   it("#2109: one that doesn't end when told to may still run: the answer says so, and the lock and its folder stay until it has", async () => {

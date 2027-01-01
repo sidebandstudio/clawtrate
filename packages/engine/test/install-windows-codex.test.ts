@@ -10,7 +10,7 @@ import type { InstallerGet, InstallerResponse } from "../src/agents/install.ts";
 import { WITHDRAWN } from "../src/agents/install-windows-check.ts";
 import { installCodex } from "../src/agents/install-windows-codex.ts";
 import type { WindowsAttempt } from "../src/agents/install-windows.ts";
-import { ICACLS, POWERSHELL, windowsComputer } from "./windows-installs.ts";
+import { ICACLS, JOB, POWERSHELL, windowsComputer } from "./windows-installs.ts";
 
 vi.mock(import("node:fs/promises"), async (original) => {
   const real = await original();
@@ -35,7 +35,7 @@ const OWN = 0x43540000;
 const FAILED = { result: "failed" };
 const computer = (get: InstallerGet = async () => answer(SCRIPT)) => {
   const pc = windowsComputer({ installs: { codex: installCodex }, get });
-  pc.computer.may = "can";
+  pc.computer.may = `can ${JOB}`;
   return pc;
 };
 /** What is started before anything is fetched: the folder is closed, and PowerShell asked. */
@@ -81,6 +81,12 @@ describe("Codex's install on Windows", () => {
     ]);
     expect(code).not.toContain("ExecutionPolicy Bypass");
     expect(code).not.toContain("Set-ExecutionPolicy");
+    // It's in the job before it reads the script, and keeps no hold on it.
+    const joins = code.indexOf(`OpenJobObjectW(1,$false,'${JOB}')`);
+    expect(joins).toBeGreaterThan(0);
+    expect(joins).toBeLessThan(code.indexOf("$path="));
+    expect(code).toContain("$k::CloseHandle($job)");
+    expect(code).not.toContain("CreateJobObjectW");
     // The script's folder is on the person's PATH before it runs, in the kind that PATH has.
     const added = code.indexOf("$key.SetValue('Path',$clawtrate.Ours,$clawtrate.Kind)");
     expect(added).toBeGreaterThan(0);

@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { madeNotes } from "../src/agents/install-left.ts";
+import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
 import {
   installOnWindows,
   windowsPlaces,
@@ -122,6 +123,11 @@ describe.runIf(process.platform === "win32")("an install on real Windows", () =>
         const code = `fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`;
         return {
           launch: { command, args: ["-e", code] },
+          // It starts no other program, so it runs in none.
+          job: {
+            exited: Promise.resolve({ code: JOB_EMPTY, signal: null, started: true }),
+            ...{ address: Promise.resolve(undefined), end: async () => {}, write: () => true },
+          },
           failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
         };
       },

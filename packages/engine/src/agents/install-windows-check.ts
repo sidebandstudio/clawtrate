@@ -1,17 +1,19 @@
 // What the installs on Windows ask Windows PowerShell, and the lines of its own text for that. Those
 // have single quotes only, as a double one would be cut up on its way through a command line.
 import { isFull } from "../record-copy.ts";
-import type { WindowsAttempt } from "./install-windows.ts";
+import type { InstallReason, WindowsAttempt } from "./install-windows.ts";
 import type { AwayChild } from "./setup.ts";
 
 /** How a PowerShell is started with a text of its own after these. */
 export const POWERSHELL_ARGS = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"] as const;
 
+type Asker = Pick<WindowsAttempt, "windows" | "now" | "after" | "over" | "talk">;
+
 /**
  * Starts PowerShell with `code`, in the install's folder: the first line it says within `ms`, and
  * none when it took longer (`late`) or Windows won't start it.
  */
-export async function ask(at: WindowsAttempt, code: string, ms: number) {
+export async function ask(at: Asker, code: string, ms: number) {
   const until = at.now() + ms;
   const launch = {
     command: at.windows.powershell,
@@ -46,33 +48,16 @@ export async function ask(at: WindowsAttempt, code: string, ms: number) {
 /** Why an install stops where a question had no answer. */
 export const unanswered = (late: boolean) => (late ? "check-too-long" : "could-not-check");
 
-/** How long the first question may take: PowerShell's first start for a person can be half a minute. */
-export const MAY_INSTALL_MS = 2 * 60_000;
-
-/**
- * Asked before anything is downloaded. An installer isn't given an administrator's rights. And a
- * policy that limits PowerShell's language leaves it nothing to check one with.
- */
-const MAY_INSTALL = [
-  "$ErrorActionPreference='Stop'",
-  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {'limited'; exit}",
-  "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
-  "if ([Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {'administrator'; exit}",
-  "$null=Get-Command Get-AuthenticodeSignature",
-  "'can'",
-].join("\n");
-
-/** Why no agent can be installed here as it is; undefined when one can. */
-export async function whyNot(at: WindowsAttempt) {
-  const { said, late } = await ask(at, MAY_INSTALL, MAY_INSTALL_MS);
-  if (said === "can") return undefined;
-  if (said === "administrator") return "as-administrator";
-  return said === "limited" ? "blocked-by-policy" : unanswered(late);
-}
-
 /** Windows' own calls these lines make: where each is, what it gives back and what it takes. */
 const CALLS = {
-  CreateJobObjectW: ["kernel32", "[IntPtr]", "[IntPtr],[IntPtr]"],
+  OpenJobObjectW: ["kernel32", "[IntPtr]", "[UInt32],[Boolean],[String]"],
+  QueryInformationJobObject: [
+    "kernel32",
+    "[Boolean]",
+    "[IntPtr],[Int32],[IntPtr],[UInt32],[IntPtr]",
+  ],
+  TerminateJobObject: ["kernel32", "[Boolean]", "[IntPtr],[UInt32]"],
+  CloseHandle: ["kernel32", "[Boolean]", "[IntPtr]"],
   SetInformationJobObject: ["kernel32", "[Boolean]", "[IntPtr],[Int32],[IntPtr],[UInt32]"],
   AssignProcessToJobObject: ["kernel32", "[Boolean]", "[IntPtr],[IntPtr]"],
   GetCurrentProcess: ["kernel32", "[IntPtr]", ""],
@@ -91,18 +76,129 @@ const CALLS = {
   WTHelperGetProvSignerFromChain: ["wintrust", "[IntPtr]", "[IntPtr],[UInt32],[Boolean],[UInt32]"],
 } as const;
 
+/** The one call whose error is kept, for `GetLastWin32Error`: it tells a new job from one there. */
+const CREATES_JOB =
+  "$d=[Runtime.InteropServices.DllImportAttribute]; $t.DefineMethod('CreateJobObjectW','Public, Static, PinvokeImpl',[IntPtr],[Type[]]@([IntPtr],[String])).SetCustomAttribute([Reflection.Emit.CustomAttributeBuilder]::new($d.GetConstructor([Type[]]@([String])),[Object[]]@('kernel32.dll'),[Reflection.FieldInfo[]]@($d.GetField('SetLastError'),$d.GetField('CharSet')),[Object[]]@($true,[Runtime.InteropServices.CharSet]::Unicode)))";
+
 /**
  * Lines that make `$k`, whose methods are the calls `names`. It is made in memory: `Add-Type` would
  * compile it with a program of its own, in a folder of the person's.
  */
-export const callsOf = (...names: readonly (keyof typeof CALLS)[]): string[] => [
+export const callsOf = (
+  ...names: readonly (keyof typeof CALLS | "CreateJobObjectW")[]
+): string[] => [
   "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Calls','Public, Class')",
   ...names.map((name) => {
+    if (name === "CreateJobObjectW") return CREATES_JOB;
     const [dll, returns, takes] = CALLS[name];
     return `$t.DefinePInvokeMethod('${name}','${dll}.dll','Public, Static, PinvokeImpl','Standard',${returns},[Type[]]@(${takes}),'Winapi','Unicode').SetImplementationFlags('PreserveSig')`;
   }),
   "$k=$t.CreateType()",
 ];
+
+/** How long the first question may take: PowerShell's first start for a person can be half a minute. */
+export const MAY_INSTALL_MS = 2 * 60_000;
+
+// The ends that the engine's own lines give a PowerShell, far from any that a program or Windows has.
+// 0 is none of them: a PowerShell that something else ended can have it.
+export const OWN = 0x43540000;
+/** The installer ran to its good end. */
+export const FINISHED = OWN + 76;
+/** It didn't get into its job, or nothing could be got ready for it: nothing of it ran. */
+export const NOT_HELD = OWN + 78;
+/** Windows counts no program in the job any more. */
+export const JOB_EMPTY = OWN + 90;
+
+/** `$active`, run with a job or with none for its own, brings how many programs Windows counts in it. */
+const ACTIVE = [
+  "$active={param($in)",
+  "$room=[Runtime.InteropServices.Marshal]::AllocHGlobal(48)",
+  // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, its ActiveProcesses at offset 40.
+  "if (!$k::QueryInformationJobObject($in,1,$room,48,[IntPtr]::Zero)) {throw 'no count'}",
+  "[Runtime.InteropServices.Marshal]::ReadInt32($room,40)",
+  "}",
+];
+
+/**
+ * Asked before anything is downloaded. An installer isn't given an administrator's rights. And a
+ * policy that limits PowerShell's language leaves it nothing to check one with.
+ *
+ * It then makes the job that the installer has to be in, and holds it from outside. Nobody can know
+ * its name before, and one that is there already is refused. Windows ends all that is in the job when
+ * this PowerShell ends, however that is. But Windows only tells them to end, so once the engine writes
+ * a line, or is gone, this ends the job itself and says `JOB_EMPTY` only when nothing is left in it.
+ */
+const MAY_INSTALL = [
+  "$ErrorActionPreference='Stop'",
+  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {'limited'; exit}",
+  "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
+  "if ([Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {'administrator'; exit}",
+  "$null=Get-Command Get-AuthenticodeSignature",
+  ...callsOf(
+    ...(["CreateJobObjectW", "SetInformationJobObject"] as const),
+    ...(["QueryInformationJobObject", "TerminateJobObject"] as const),
+  ),
+  ...ACTIVE,
+  "$random=[byte[]]::new(16)",
+  "[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($random)",
+  "$name='Local\\Clawtrate-'+[BitConverter]::ToString($random).Replace('-','')",
+  "$job=$k::CreateJobObjectW([IntPtr]::Zero,$name)",
+  // ERROR_ALREADY_EXISTS.
+  "$taken=[Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 183",
+  // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its LimitFlags at offset 16: kill on job close.
+  "$limits=[Runtime.InteropServices.Marshal]::AllocHGlobal(144)",
+  "for ($i=0; $i -lt 144; $i++) {[Runtime.InteropServices.Marshal]::WriteByte($limits,$i,0)}",
+  "[Runtime.InteropServices.Marshal]::WriteInt32($limits,16,0x2000)",
+  "if ($taken -or $job -eq [IntPtr]::Zero -or !$k::SetInformationJobObject($job,9,$limits,144)) {'no-job'; exit}",
+  "'can '+$name",
+  "[void][Console]::In.ReadLine()",
+  "[void]$k::TerminateJobObject($job,1)",
+  "while ((& $active $job) -gt 0) {Start-Sleep -Milliseconds 50}",
+  `exit ${JOB_EMPTY}`,
+].join("\n");
+
+/** The job that an installer runs in, and the PowerShell that holds it. */
+export interface Job {
+  readonly name: string;
+  readonly holder: AwayChild;
+}
+
+/** The job for the install, or why no agent can be installed here as it is. */
+export async function makeJob(at: Asker): Promise<Job | InstallReason> {
+  const { said, late, program } = await ask(at, MAY_INSTALL, MAY_INSTALL_MS);
+  const name = /^can (Local\\Clawtrate-[0-9A-F]{32})$/u.exec(said?.trim() ?? "")?.[1];
+  if (name !== undefined) return { name, holder: program! };
+  if (said === "administrator") return "as-administrator";
+  if (said === "no-job") return "cannot-start";
+  return said === "limited" ? "blocked-by-policy" : unanswered(late);
+}
+
+/** The calls that `inJob` and `SETTLES` make. */
+export const JOB_CALLS = [
+  ...(["OpenJobObjectW", "AssignProcessToJobObject", "GetCurrentProcess"] as const),
+  ...(["CloseHandle", "QueryInformationJobObject"] as const),
+] as const;
+
+/**
+ * Lines that put the PowerShell they run in into the job `name`, and with it all it starts: first of
+ * all, or it ends. It keeps no hold on the job itself, which would then outlast its holder.
+ */
+export const inJob = (name: string): readonly string[] => [
+  "try {",
+  // JOB_OBJECT_ASSIGN_PROCESS.
+  `$job=$k::OpenJobObjectW(1,$false,'${name}')`,
+  `if ($job -eq [IntPtr]::Zero -or !$k::AssignProcessToJobObject($job,$k::GetCurrentProcess()) -or !$k::CloseHandle($job)) {exit ${NOT_HELD}}`,
+  `} catch {exit ${NOT_HELD}}`,
+];
+
+/** Lines that give what an installer left running five seconds to end by itself. */
+export const SETTLES: readonly string[] = [
+  ...ACTIVE,
+  "for ($i=0; $i -lt 50 -and (& $active ([IntPtr]::Zero)) -gt 1; $i++) {Start-Sleep -Milliseconds 100}",
+];
+
+/** `text` as a string in PowerShell's own text, where a typographic quote ends one as well. */
+export const quoted = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
 
 /** How long Windows may look up whether a certificate was withdrawn: well within the whole check. */
 export const WITHDRAWN_MS = 60_000;

@@ -3,18 +3,19 @@
 // PC's or the person's is read or written: each PowerShell finds registry hives of the test's own
 // where the machine's and the person's registry are (`RegOverridePredefKey`), the machine's only while
 // the policies are read. The question before the download, as for rights an install isn't given, is
-// Claude Code's file's, and answered here with yes. Made-up scripts carry no
-// signature, so a stand-in says OpenAI's is on them, but where the signature is what a case is about:
-// that one asks Windows, with a file Microsoft signed. A PowerShell takes many seconds
-// to start there, so the cases run side by side, four PowerShells at a time. Elsewhere they are
-// skipped; the engine's side is checked in install-windows-codex.test.ts.
+// Claude Code's file's. Here the PowerShell that answers it only holds the job the cases run in.
+// Made-up scripts carry no signature, so a stand-in says OpenAI's is on them, but where the signature
+// is what a case is about: that one asks Windows, with a file Microsoft signed. A PowerShell takes many
+// seconds to start there, so the cases run side by side, four PowerShells at a time. Elsewhere they
+// are skipped; the engine's side is checked in install-windows-codex.test.ts.
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { JOB_EMPTY, makeJob, type Job } from "../src/agents/install-windows-check.ts";
 import { installCodex } from "../src/agents/install-windows-codex.ts";
 import { windowsPlaces } from "../src/agents/install-windows.ts";
-import { setUpStarter, type SetUpChild } from "../src/agents/setup.ts";
+import { setUpStarter, spawnAwayProgram, type SetUpChild } from "../src/agents/setup.ts";
 
 const SLOW = 600_000;
 const until = (check: () => void) => vi.waitFor(check, { timeout: 180_000, interval: 50 });
@@ -128,7 +129,34 @@ function profile() {
   };
 }
 
+/** A job as an install has it, held by the same PowerShell: made once for nearly every case. */
+let shares: Job;
+async function newJob(): Promise<Job> {
+  const { home, env } = shared;
+  const windows = windowsPlaces({ ...ENV, ...env }, home, existsSync)!;
+  const job = await makeJob({
+    ...{ windows, now: () => 0, after: () => () => {}, over: new AbortController().signal },
+    talk({ command, args }, pick) {
+      // A hosted runner has the rights that an install isn't given.
+      const text = args
+        .at(-1)!
+        .replace(/^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu, "");
+      const given = { env: { ...windows.env }, cwd: home };
+      return spawnAwayProgram({ command, args: [...args.slice(0, -1), text], ...given }, pick);
+    },
+  });
+  if (typeof job === "string") throw new Error(job);
+  return job;
+}
+/** Ends what is in the job: how what held it ended. */
+const ends = async ({ holder }: Job) => {
+  holder.write("\n");
+  return (await holder.exited).code;
+};
+
 interface Options {
+  /** The job it runs in, or the name of one. */
+  job?: Job | string;
   /** The profile it runs in, instead of the file's own. */
   in?: ReturnType<typeof profile>;
   /** The script's last line, such as one that throws or exits, after a mark of its own: see `meant`. */
@@ -153,6 +181,7 @@ interface Options {
 async function install(script: string, options: Options = {}) {
   const at = ++made;
   const place = options.in ?? shared;
+  const { job = shares } = options;
   const own = (name: string) => join(place.home, `${name}-${at}`);
   const before = own("before.txt");
   writeFileSync(
@@ -178,7 +207,7 @@ async function install(script: string, options: Options = {}) {
   };
   const can = {
     ...{ exited: new Promise<never>(() => {}), end: async () => {}, write: () => true },
-    address: Promise.resolve("can"),
+    address: Promise.resolve(`can ${typeof job === "string" ? job : job.name}`),
   };
   let left = "";
   const ready = await installCodex.prepare({
@@ -301,10 +330,11 @@ const REWRITES = `
 const onWindows = describe.runIf(process.platform === "win32");
 
 onWindows.concurrent("Codex's install in Windows PowerShell", () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     shared = profile();
-  });
-  afterAll(() => Promise.all(children.map((child) => child.end())));
+    shares = await newJob();
+  }, SLOW);
+  afterAll(() => Promise.all([ends(shares), ...children.map((child) => child.end())]));
 
   it(
     "#2109: the text that was fetched runs whole and as it is, with nothing of the engine's environment and no policy given to it or to what it starts",
@@ -391,24 +421,27 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
   );
 
   it(
-    "#2109: a limited PowerShell session, a 32-bit PowerShell and a text other than the one fetched each end it with nothing run",
+    "#2109: a limited PowerShell session, a 32-bit PowerShell, a job that isn't there and a text other than the one fetched each end it with nothing run",
     async () => {
       const cases = [
         [leave("limited.txt"), { first: LIMITED }],
         [leave("other.txt"), { swapped: `${leave("other.txt")} ` }],
         [leave("narrow.txt"), { narrow: true }],
+        [leave("no-job.txt"), { job: `Local\\Clawtrate-${"0".repeat(32)}` }],
       ] as const;
-      const [limited, other, narrow] = await Promise.all(
+      const [limited, other, narrow, noJob] = await Promise.all(
         cases.map(async ([script, options]) => (await install(script, options)).result),
       );
-      expect([limited, other, narrow]).toEqual([
+      expect([limited, other, narrow, noJob]).toEqual([
         "blocked-by-policy",
         "not-genuine",
+        "cannot-start",
         "cannot-start",
       ]);
       expect(existsSync(join(shared.home, "limited.txt"))).toBe(false);
       expect(existsSync(join(shared.home, "other.txt"))).toBe(false);
       expect(existsSync(join(shared.home, "narrow.txt"))).toBe(false);
+      expect(existsSync(join(shared.home, "no-job.txt"))).toBe(false);
     },
     SLOW,
   );
@@ -665,7 +698,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
   );
 
   it(
-    "#2109: everything the script started ends with it, at its own end and where the engine ends it, and nothing else does",
+    "#2109: everything the script started has ended once what holds its job says so, after its own end and where the engine ended it, and nothing else does",
     async () => {
       const ping = system("PING.EXE");
       const args = ["-n", "600", "127.0.0.1"];
@@ -676,17 +709,23 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       // A program of the test's own, started outside the install: it must outlive it.
       const other = setUpStarter()({ command: ping, args, env: {}, cwd: shared.home });
       children.push(other);
+      const jobs = [await newJob(), await newJob()] as const;
       const [ended, done] = await Promise.all([
-        install(`${starts("ended.txt")}[Threading.Thread]::Sleep(600000)`),
-        install(starts("done.txt")),
+        install(`${starts("ended.txt")}[Threading.Thread]::Sleep(600000)`, { job: jobs[0] }),
+        install(starts("done.txt"), { job: jobs[1] }),
       ]);
       await until(() => expect(pid("ended.txt")).toBeGreaterThan(0));
       expect(alive(pid("ended.txt"))).toBe(true);
       await ended.end();
       expect(await done.result).toBe("ran");
-      await until(() =>
-        expect([pid("ended.txt"), pid("done.txt")].map(alive)).toEqual([false, false]),
-      );
+      for (const [job, name] of [
+        [jobs[0], "ended.txt"],
+        [jobs[1], "done.txt"],
+      ] as const) {
+        expect(await ends(job)).toBe(JOB_EMPTY);
+        // At once: Windows counted it out.
+        expect(alive(pid(name))).toBe(false);
+      }
       const still = new Promise((wake) => setTimeout(wake, 1_000, "running"));
       expect(await Promise.race([other.exited, still])).toBe("running");
     },

@@ -16,7 +16,7 @@ import {
   START_AGAIN_MS,
   type InstallAnswer,
 } from "../src/agents/setup.ts";
-import { ICACLS, windowsComputer } from "./windows-installs.ts";
+import { ICACLS, madeUpJob, windowsComputer } from "./windows-installs.ts";
 
 /** What the made-up disk does with a kept reason: it can't be read or removed, or has no room. */
 const disk = vi.hoisted(() => ({ unreadable: false, keeps: false, full: false }));
@@ -55,6 +55,7 @@ const failed = (reason: string) => ({ result: "failed", reason });
 function madeUp(...reasons: Reason[]) {
   const ready = (folder: string): WindowsReady => ({
     launch: { command: join(folder, SETUP), args: [] },
+    job: madeUpJob(),
     failed: ({ code }) =>
       code === 0 ? undefined : code === BLOCKED ? "blocked-by-policy" : "installer-failed",
   });

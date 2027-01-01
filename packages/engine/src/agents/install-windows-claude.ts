@@ -3,7 +3,8 @@
 // as the program, so it only tells a broken download. That the program is Anthropic's is Windows'
 // own word: its signature must be good and name them, and none of its certificates withdrawn. A
 // PowerShell command checks it all with the file open so that nothing can change, rename or delete
-// it, and holds it so until it has started. If the hold ended before that, nothing starts.
+// it, and holds it so until the install is over. If the hold ended before that, nothing starts. A second one
+// runs the program in the install's job (`makeJob`).
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { isFull } from "../record-copy.ts";
@@ -17,8 +18,16 @@ import {
 import {
   ask,
   callsOf,
+  FINISHED,
+  inJob,
+  JOB_CALLS,
+  makeJob,
+  NOT_HELD,
+  OWN,
+  POWERSHELL_ARGS,
+  quoted,
+  SETTLES,
   unanswered,
-  whyNot,
   WITHDRAWN,
   WITHDRAWN_CALLS,
 } from "./install-windows-check.ts";
@@ -171,12 +180,31 @@ export const checkCode = (publisher: string, checksum: string): string =>
     "[void][Console]::In.ReadLine()",
   ].join("\n");
 
+/** Windows wouldn't start the program. */
+const NOT_STARTED = OWN + 86;
+
+/**
+ * The code that runs the program at `path` in the job `job`: with single quotes only. Whether the
+ * program leaves another running on purpose isn't known, so what it leaves gets a moment to end.
+ */
+const installCode = (path: string, job: string): string =>
+  [
+    "$ErrorActionPreference='Stop'",
+    `try {${callsOf(...JOB_CALLS).join("\n")}} catch {exit ${NOT_HELD}}`,
+    ...inJob(job),
+    `try {& ${quoted(path)} install latest} catch {exit ${NOT_STARTED}}`,
+    "$ended=$LASTEXITCODE",
+    `try {${SETTLES.join("\n")}} catch {}`,
+    `if ($ended -eq 0) {exit ${FINISHED}}`,
+    "exit 1",
+  ].join("\n");
+
 /** Its install, of a program `publisher` signed: only the tests name another. */
 export const claudeInstall = (publisher: string): WindowsInstall => ({
   files: [PROGRAM],
   async prepare(at) {
-    const not = await whyNot(at);
-    if (not !== undefined) return not;
+    const job = await makeJob(at);
+    if (typeof job === "string") return job;
     const path = join(at.folder, PROGRAM);
     let program: Program;
     try {
@@ -194,12 +222,20 @@ export const claudeInstall = (publisher: string): WindowsInstall => ({
     } = await ask(at, checkCode(publisher, program.checksum), CHECK_MS);
     if (said !== HELD) return REFUSED.get(said as "broken") ?? unanswered(late);
     return {
-      launch: { command: path, args: ["install", "latest"] },
-      failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
+      launch: {
+        command: at.windows.powershell,
+        args: [...POWERSHELL_ARGS, installCode(path, job.name)],
+      },
+      job: job.holder,
+      failed({ code: ended }) {
+        if (ended === FINISHED) return undefined;
+        if (ended === NOT_HELD) return "cannot-start";
+        // PowerShell doesn't say whether a policy keeps it from starting or something else does.
+        return ended === NOT_STARTED ? "could-not-check" : "installer-failed";
+      },
       isHeld: () => check?.isRunning?.() === true,
-      // Node doesn't say whether a policy keeps it from starting or something else does.
+      // Nor does Node of PowerShell.
       notStarted: "could-not-check",
-      release: () => void check?.write("\n"),
     };
   },
 });

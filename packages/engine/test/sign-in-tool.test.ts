@@ -67,6 +67,7 @@ import {
   testRecord,
 } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { madeUpJob } from "./windows-installs.ts";
 
 const ASK = "Sign in to Codex";
 const NOT_THE_OWNER =
@@ -1886,6 +1887,7 @@ describe("#3873: a bot installs an agent's program", () => {
               files: [],
               prepare: async ({ windows, pathLeft }) => ({
                 launch: { command: windows.powershell, args: [] },
+                job: madeUpJob(),
                 failed({ code }) {
                   pathLeft();
                   return code === 0 ? undefined : "installer-failed";
