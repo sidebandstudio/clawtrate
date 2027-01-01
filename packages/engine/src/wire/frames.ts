@@ -4201,6 +4201,12 @@ export interface ShellTask extends Task {
    */
   sendsApart?: true;
   /**
+   * While a turn of it runs: the messages waiting in it that `queued.send-now` would not tell to that
+   * turn, by their ids, as the turn holds words that aren't their person's alone. Said only to who
+   * may write in the task. Absent while there are none, and from an engine before it.
+   */
+  waitingApart?: string[];
+  /**
    * While a run of it is in progress, one a request holds included: the machine bots work on it runs
    * on, by its session's id, whatever its bot moved to since; null for this engine's own computer.
    * To a connection with `manage` alone, as `waitsFor` is. An app from before it ignores it.
