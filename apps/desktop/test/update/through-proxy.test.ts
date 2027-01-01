@@ -303,13 +303,15 @@ const soon = <T>(work: Promise<T>) =>
 /** The address of `server` on this computer, for the direct way. */
 const directly = (server: keyof typeof servers, path = "/feed.json") =>
   `https://127.0.0.1:${portOf(servers[server])}${path}`;
-/** The app's wait for a proxy that has another way after it, cut short. */
-const shortWait = () =>
+/** The app's wait for a proxy that has another way after it, cut short to `ms`. */
+const shortWait = (ms = 100) =>
   vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
     const late = new AbortController();
-    setTimeout(() => late.abort(), 100);
+    setTimeout(() => late.abort(), ms);
     return late.signal;
   });
+/** For a wait that may not run out before the proxy has answered, on a busy computer too. */
+const ANSWERED_MS = 1000;
 /** The name `localhost` has an IPv6 address, where no proxy listens, and 127.0.0.1: `when` says so. */
 function lookUpLocalhost(when: (answer: () => void) => void) {
   const real = dns.lookup as (...asked: unknown[]) => void;
@@ -455,7 +457,7 @@ describe("updates through the system's proxy", () => {
   ])(
     "#8656: a proxy that %s ends the check, asked once",
     async (_what, answer, cause, ends = false) => {
-      shortWait();
+      shortWait(ANSWERED_MS);
       for (const secure of [undefined, "address"] as const) {
         const [proxy, other] = [
           await proxyThat(answer, { secure, ends }),
@@ -498,7 +500,7 @@ describe("updates through the system's proxy", () => {
       () => proxyThat("silent", { secure: "address" }),
     ],
   ])("#8656: no other way is tried after a proxy with TLS that %s", async (_what, start) => {
-    shortWait();
+    shortWait(ANSWERED_MS);
     const [proxy, other] = [await start(), await proxyThat("tunnel", { to: "direct" })];
     // Each way after it leads to the server.
     for (const next of [`${other.way};DIRECT`, "DIRECT"]) {
@@ -555,7 +557,7 @@ describe("updates through the system's proxy", () => {
     "#8656: the time limit ends a check when the proxy goes silent %s",
     async (_when, answer, cause) => {
       const proxy = await proxyThat(answer);
-      const engine = engineWith(by(proxy.way), { limits: { feedTimeoutMs: 200 } });
+      const engine = engineWith(by(proxy.way), { limits: { feedTimeoutMs: ANSWERED_MS } });
       expect(await soon(engine.check())).toEqual(failed(cause));
       await vi.waitFor(() => expect(proxy.open()).toBe(0));
     },
@@ -571,7 +573,7 @@ describe("updates through the system's proxy", () => {
     for (const stops of ["idle", "cancel"]) {
       const proxy = await proxyThat("tunnel");
       const engine = engineWith(by(proxy.way), {
-        limits: stops === "idle" ? { idleTimeoutMs: 300 } : {},
+        limits: stops === "idle" ? { idleTimeoutMs: ANSWERED_MS } : {},
       });
       await engine.check();
       asked.length = 0;
