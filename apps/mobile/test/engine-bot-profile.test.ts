@@ -1039,7 +1039,9 @@ describe("a bot's profile on the engine", () => {
     writeFileSync(memory, "- Water at dawn.\n");
     // A press while the page's first read is still out joins that one: press until it reads again.
     await vi.waitFor(async () => {
-      await act(async () => view.root.findAllByProps({ label: "Try again" })[0]?.props.onPress());
+      await act(async () =>
+        view.root.findAllByProps({ label: "Try again" })[0]?.props.onPress({ nativeEvent: {} }),
+      );
       expect(list()).toContain("Water at dawn.");
     });
     expect(list()).not.toContain("Couldn't read this.");
