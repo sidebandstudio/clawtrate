@@ -90,17 +90,20 @@ test("#9096: where T3 Code isn't there the chat has the link to get it, and the 
   }
 });
 
-test("#9096: a device that isn't marked as the owner's gets no card, and is told which one to ask from", async ({
+test("#9096: a device that isn't marked as the owner's gets no card, and a button to where it is marked", async ({
   page,
 }) => {
   const t3 = t3Code();
   const engine = await startAccountsEngine({ claude: true, codex: false }, { t3Code: t3.reach });
   try {
-    const { ask, card, said } = await askingPip(page, engine, { paired: true });
+    const { ask, card, said, transcript } = await askingPip(page, engine, { paired: true });
     await ask(TURN(true));
-    await expect(said(T3_WORDS.notMarked("studio"))).toHaveCount(1);
+    await expect(said(T3_WORDS.notMarked())).toHaveCount(1);
+    await expect(transcript.getByText("Couldn't turn T3 Code on", { exact: true })).toBeVisible();
     await expect(card).toHaveCount(0);
     expect(engine.owner.state.t3Code ?? false).toBe(false);
+    await transcript.getByRole("button", { name: "Open this computer" }).click();
+    await expect(page.getByRole("button", { name: "Mark as yours" })).toBeVisible();
   } finally {
     await engine.remove();
     t3.remove();
