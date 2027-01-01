@@ -16,6 +16,7 @@ import {
   DISCORD_CHANNEL,
   DISCORD_DIRECT,
   soon,
+  underQuestion,
   steppedClock,
 } from "./chat-service-stand-in.ts";
 
@@ -228,6 +229,9 @@ async function shared(place: typeof CHANNEL) {
   return { engine, linkId, service, post };
 }
 
+const saidIn = ({ service }: { service: string }) =>
+  service === "discord" ? underQuestion("Here it is.") : "Here it is.";
+
 it.each([CHANNEL, DISCORD_CHANNEL])(
   "#6459: when the bot changes after the words went, the private result says only part was posted ($service)",
   async (place) => {
@@ -246,7 +250,7 @@ it.each([CHANNEL, DISCORD_CHANNEL])(
       posted: true,
       text: "Only part of this was posted in this channel. Look there before you post the rest.",
     });
-    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.texts()).toEqual([saidIn(place)]);
     expect(service.handed).toHaveLength(0);
   },
 );
@@ -272,7 +276,7 @@ it.each([CHANNEL, DISCORD_CHANNEL])(
     );
     expect(ids).toEqual([ids[0], ids[0]]);
     expect(service.signedIn).toHaveLength(1);
-    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.texts()).toEqual([saidIn(place)]);
     expect(service.handed).toHaveLength(1);
   },
 );
@@ -350,7 +354,7 @@ describe.each([
     const pressed = at.interaction({ type: 3, data: { custom_id: `post ${card}` } });
     service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
     await soon(() => expect(service.handed).toMatchObject([{ text: "Nine boats." }]));
-    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.texts()).toEqual([underQuestion("Here it is.", "Read it")]);
   });
 });
 

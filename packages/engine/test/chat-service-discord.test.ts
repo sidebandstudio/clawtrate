@@ -9,6 +9,7 @@ import {
   DISCORD_CHANNEL,
   DISCORD_DIRECT,
   soon,
+  underQuestion,
 } from "./chat-service-stand-in.ts";
 
 async function linked(placeId: string) {
@@ -156,7 +157,62 @@ it("#4187: in a server's channel the card is pressed with Discord's own signatur
   const pressed = at.interaction({ type: 3, data: { custom_id: `post ${card}` } });
   service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
   expect(await service.got(pressed.eventId)).toBe("running");
-  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  await soon(() => expect(service.texts()).toEqual([underQuestion("The light is on.")]));
+});
+
+it("#9202: over an answer others read stand the bot's name and the question, on the card and in Clawtrate as well", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+  const ask = (value: string) =>
+    at.interaction({ data: { name: "ask", options: [{ name: "question", value }] } });
+  const shown = async (asked: object) => {
+    const before = service.cards().length;
+    service.deliver(linkId, asked);
+    await soon(() => expect(service.cards()).toHaveLength(before + 1));
+    return service.cards().at(-1)!.text;
+  };
+  const text = underQuestion("The light is on.");
+  expect(await shown(ask("Is the light on?"))).toBe(text);
+  expect((await engine.waiting())[0]).toMatchObject({ reply: { text } });
+  // Nothing in a question is read as Markdown, a link or a mention, and a long one is cut.
+  expect(await shown(ask("# **Who** is <@1>\n> and `x`, [here](https://a.example)?"))).toBe(
+    underQuestion(
+      "The light is on.",
+      "\\# \\*\\*Who\\*\\* is \\<\\@1\\> \\> and 'x', \\[here\\]\\(https\\://a.example\\)?",
+    ),
+  );
+  expect(await shown(ask("word ".repeat(60)))).toBe(
+    underQuestion("The light is on.", `${"word ".repeat(40).trim()}…`),
+  );
+  // Someone else's message is not repeated, and a mention stands there itself.
+  const target = "400000000000000004";
+  const theirs = { content: "Boats leave at nine.", author: { id: "100000000000000009" } };
+  const about = at.interaction({
+    data: {
+      type: 3,
+      name: "Ask my bot",
+      target_id: target,
+      resolved: { messages: { [target]: theirs } },
+    },
+  });
+  const bare = underQuestion("The light is on.", "");
+  expect(await shown({ ...about, kind: "ask", text: "x", own: false, question: "" })).toBe(bare);
+  expect(await shown(written())).toBe(bare);
+});
+
+it("#9202: an answer too long for one post has the bot's name over its first one alone", async () => {
+  const service = await chatService();
+  const at = discord();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: at.key },
+    answer: () => "The light is on. ".repeat(200),
+  });
+  const linkId = await engine.link(DISCORD_CHANNEL.placeId);
+  service.deliver(linkId, at.interaction());
+  await soon(async () => expect(await engine.waiting()).toHaveLength(1));
+  const [waits] = await engine.waiting();
+  await engine.call("post", { seq: waits!.seq, digest: waits!.reply!.digest });
+  expect(service.texts().map((text) => text.includes("**Maple**"))).toEqual([true, false]);
+  expect(Math.max(...service.texts().map((text) => text.length))).toBeLessThanOrEqual(1_900);
 });
 
 describe("an answer at a command's own address, whose press may have come too late", () => {
@@ -192,7 +248,7 @@ describe("an answer at a command's own address, whose press may have come too la
       service.frame({ t: "late", linkId, eventId: first });
       await soon(() => stands("post"));
       expect(await service.got(press())).toBe("running");
-      await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+      await soon(() => expect(service.texts()).toEqual([underQuestion("The light is on.")]));
       expect(service.posted.find(({ what }) => what.as === "post")).toMatchObject({
         reply: asked.reply.token,
       });
@@ -267,7 +323,7 @@ describe("an answer in a server whose address went with a restart", () => {
     expect(await again.waiting()).toEqual([]);
     expect(again.links()?.waiting ?? []).toEqual([]);
     expect(await stands()).toMatchObject([
-      { stands: "expired", reply: { text: "The light is on." } },
+      { stands: "expired", reply: { text: underQuestion("The light is on.") } },
     ]);
     await expect(again.call("post", { seq, digest: reply.digest })).rejects.toThrow(
       "already settled",
@@ -320,7 +376,7 @@ describe("an answer in a server whose address went with a restart", () => {
     const [waits] = await again.waiting();
     expect(waits).toMatchObject({ stands: "post" });
     await again.call("post", { seq: waits!.seq, digest: waits!.reply!.digest });
-    expect(service.texts()).toEqual(["The light is on."]);
+    expect(service.texts()).toEqual([underQuestion("The light is on.", "")]);
   });
 });
 
@@ -375,7 +431,10 @@ it("#4187: a mention in a server is answered on a card first, with no address of
   engine.clock.advance(16 * 60_000);
   await engine.call("post", { seq: waits!.seq, digest: waits!.reply!.digest });
   const post = service.posted.find(({ what }) => what.as === "post");
-  expect(post).toMatchObject({ threadId: asked.threadId, what: { text: "The light is on." } });
+  expect(post).toMatchObject({
+    threadId: asked.threadId,
+    what: { text: underQuestion("The light is on.", "") },
+  });
   expect(post).not.toHaveProperty("reply");
 });
 
@@ -435,7 +494,7 @@ it("#4187: a press in a thread of the linked channel counts, and in one of anoth
   const there = pressed(DISCORD_CHANNEL.placeId);
   service.deliver(linkId, { ...there, kind: "press", card, press: "post" });
   expect(await service.got(there.eventId)).toBe("running");
-  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  await soon(() => expect(service.texts()).toEqual([underQuestion("The light is on.")]));
 });
 
 /** A mention in a server that is answered, and its person's presses of "See it". */
@@ -467,7 +526,7 @@ it('#4187: "See it" shows the waiting answer at the address the press brought, e
     [one, two].map(({ reply }) => ({
       threadId: asked.threadId,
       reply: reply.token,
-      what: { as: "card", card, text: "The light is on." },
+      what: { as: "card", card, text: underQuestion("The light is on.", "") },
     })),
   );
   expect(service.texts()).toEqual([]);
@@ -486,7 +545,7 @@ it('#4187: "See it" shows the waiting answer at the address the press brought, e
       posted: true,
       ...(reply && { text: "Posted in this channel." }),
     });
-  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+  await soon(() => expect(service.texts()).toEqual([underQuestion("The light is on.", "")]));
   const late = press("see");
   expect(await service.got(late.eventId)).toBe("duplicate");
   expect(sent("card")).toHaveLength(3);

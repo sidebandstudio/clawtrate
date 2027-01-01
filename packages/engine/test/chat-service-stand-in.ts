@@ -151,6 +151,10 @@ interface Request {
 /** How the event of a link's end is named. */
 const ENDED = "ended-";
 
+/** An answer as others in a Discord channel read it, to what `interaction` asks. */
+export const underQuestion = (answer: string, question = "Is the light on?") =>
+  `**Maple**\n${question && `> ${question}\n`}\n${answer}`;
+
 /** `atEnd` is told how to stop it: the running test, or an end-to-end test that stops it itself. */
 export async function chatService(atEnd: (stop: () => void) => unknown = onTestFinished) {
   const http = createServer((request, response) => {
