@@ -524,11 +524,13 @@ describe("linking", () => {
     expect(world.slack.calls).toEqual([]);
 
     // Any other word of Slack's is no choice of theirs.
-    const again = await world.open((await started(engine)).url);
+    const next = await started(engine);
+    const again = await world.open(next.url);
     const other = { error: "server_error", state: again.there!.searchParams.get("state")! };
     const failed = { cookie: again.cookie };
     await declined(await world.get(`/slack/return?${new URLSearchParams(other)}`, failed));
-    expect(await engine.seen("declined")).toMatchObject({ why: "refused" });
+    const said = await engine.seen("declined", (one) => one.request === next.request);
+    expect(said).toMatchObject({ why: "refused" });
   });
 
   it.each(["slack", "discord"])(
