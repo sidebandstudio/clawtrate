@@ -16,6 +16,7 @@ import {
   SHARING_OFF,
 } from "../device-changes.ts";
 import { PAIRED_LINES } from "../devices/paired-words.ts";
+import { settingRefusal } from "../setting-refusal.ts";
 import { settingKey } from "../setting-written.ts";
 import { DEVICE_NAME_MAX_CHARS, isDeviceName } from "../wire/frames.ts";
 import { callScope } from "../wire/scopes.ts";
@@ -37,10 +38,10 @@ export const DEVICE_WORDS = {
     `Only the person can change ${name}, in Settings › Computers. ${UNCHANGED}`,
   sharingSettingsOnly: (computer: string) =>
     `Only the person can turn off sharing now, in Clawtrate on ${computer}, under Settings › Computers. ${UNCHANGED}`,
-  /** Where no app may turn sharing off, as Settings says it for bots that run in the background. */
-  sharingInTerminal: (computer: string, command: string) =>
-    `A bot can't turn off sharing on ${computer}. ${UNCHANGED} To turn it off and remove every ` +
-    `phone and app at once, run this in Terminal on ${computer}:\n${command}`,
+  /** Where no app may turn sharing off, as for bots that run in the background. */
+  sharingByDevice: (computer: string) =>
+    `A bot can't turn off sharing on ${computer}. ${UNCHANGED} It can remove each paired phone and ` +
+    "app, one at a time.",
   moreInSettings: "Settings › Computers has others, which only the person can change there.",
   badName: `That name can't be used. Use one line of up to ${DEVICE_NAME_MAX_CHARS} characters. ${UNCHANGED}`,
   sameName: (name: string) => `It is called ${name} already. ${UNCHANGED}`,
@@ -129,7 +130,10 @@ function theDevice(devices: PairedDevices, name: string, joined: string | undefi
     );
     return refuse(DEVICE_WORDS.several(open[0]!.name, which.join("; ")));
   }
-  if (called.length > 0) return refuse(DEVICE_WORDS.settingsOnly(called[0]!.name));
+  if (called.length > 0)
+    return refuse(
+      settingRefusal(DEVICE_WORDS.settingsOnly(called[0]!.name), { place: "paired-devices" }),
+    );
   const names = all.filter((each) => !each.settingsOnly).map((each) => each.name);
   return refuse(DEVICE_WORDS.none(name.trim(), names.join(", ")));
 }
@@ -288,19 +292,27 @@ export const turnSharingOff = defineTool({
     "Use it only when the person asks for that; to remove one device, use remove_device. It can't " +
     "be undone, so it always asks the person on a card, which they allow in Clawtrate on that " +
     "computer. Where no app there may allow it, as where Clawtrate runs in the background, it asks " +
-    "nothing and gives the command the person runs in Terminal there: tell them. Returns what was " +
+    "nothing and changes nothing: offer to remove each device with remove_device. Returns what was " +
     "done, read back after it, or why nothing was changed.",
   input: {},
   ownCard: true,
   async run(_input, context) {
     const { devices, words } = held(context);
     if (!devices.sharing()) return DEVICE_WORDS.offAlready;
-    const { sharingOffCommand: command } = devices;
-    if (command !== undefined)
-      return refuse(DEVICE_WORDS.sharingInTerminal(devices.computer(), command));
+    if (!devices.sharingOffByApp)
+      return refuse(
+        settingRefusal(DEVICE_WORDS.sharingByDevice(devices.computer()), {
+          place: "paired-devices",
+        }),
+      );
     const app = context.computers?.cameFrom(words);
     const before = sharingCard(devices, app);
-    if (before.settingsOnly) return refuse(DEVICE_WORDS.sharingSettingsOnly(devices.computer()));
+    if (before.settingsOnly)
+      return refuse(
+        settingRefusal(DEVICE_WORDS.sharingSettingsOnly(devices.computer()), {
+          place: "current-computer",
+        }),
+      );
     // Its own button is the owner's app's alone, on the engine's computer, where one holds the engine.
     await ask(context, settingKey(SHARING_OFF, SHARING_OF), before, { ownerOnly: true });
     held(context);
