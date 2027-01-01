@@ -66,12 +66,19 @@ function facts(
   const program = (agent: BotAgent, state?: AgentState) => {
     const row = rows.find((each) => each.agent === agent);
     // No row: this engine doesn't look at programs, so whether it is there is not known.
-    const stands = unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown");
+    const found = unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown");
+    // An installer may still run that no install here waits for. An app offers Install for a program
+    // that isn't there or doesn't start, so that isn't said until a look after the installer's end.
+    const mayCome =
+      row?.installing === true &&
+      row.installStep === undefined &&
+      (found === "not-found" || row.doesntStart === true);
+    const stands = mayCome ? "looking" : found;
     return {
       agent,
       state: stands,
       ...(stands === "not-found" && row?.launcherRefused && { launcherRefused: true as const }),
-      ...(row?.doesntStart && { doesntStart: true as const }),
+      ...(row?.doesntStart && !mayCome && { doesntStart: true as const }),
       ...(row?.version === undefined ? {} : { version: row.version }),
       signInCommand: row?.signInCommand ?? null,
     };

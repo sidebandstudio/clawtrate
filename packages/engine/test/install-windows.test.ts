@@ -700,6 +700,54 @@ describe("an install on Windows", () => {
     },
   );
 
+  it.each(["what holds the job hangs", "what holds the job counts late"])(
+    "#2109: an installer that may still run stays an install in the row, with no command, also while %s, until it has ended and a look has said what is there",
+    async (why) => {
+      const { pc, answer, job } = await inJob();
+      pc.computer.jobIs = "there";
+      pc.clock.advance(INSTALL_LIMIT_MS);
+      await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+      await aWhile();
+      const rows: unknown[] = [];
+      const note = () => {
+        const { installing, installStep, installCommand: command, state } = pc.row("claude");
+        rows.push({ installing, installStep, command, state });
+      };
+      const unwatch = pc.work.subscribe(note);
+      pc.clock.advance(END_MS);
+      expect(await answer).toEqual(failed("timed-out"));
+      await aWhile();
+      note();
+      const may = { installing: true, installStep: undefined, command: null };
+      expect(rows.at(-1)).toEqual({ ...may, state: "not-found" });
+      // Check again looks, and the row still says it.
+      await pc.work.callers["agents.look"]!({ fresh: true }, new AbortController().signal);
+      note();
+      expect(rows.at(-1)).toEqual({ ...may, state: "not-found" });
+
+      if (why === "what holds the job counts late") {
+        pc.there.add("claude");
+        job.exit(JOB_EMPTY);
+      } else {
+        pc.clock.advance(COUNT_MS);
+        await asks(pc, 0);
+        await aWhile();
+        note();
+        expect(rows.at(-1)).toEqual({ ...may, state: "not-found" });
+        pc.there.add("claude");
+        pc.computer.jobIs = "gone";
+        pc.clock.advance(COUNT_MS);
+      }
+      await vi.waitFor(() => expect(pc.row("claude").installing).toBe(false));
+      unwatch();
+      // No row in between offered it: the first without the install has what the look found.
+      const free = rows.filter((row) => !(row as { installing: boolean }).installing);
+      const done = { installing: false, installStep: undefined, state: "not-signed-in" };
+      expect(free[0]).toMatchObject(done);
+      expect(free.every((row) => (row as { state: string }).state === "not-signed-in")).toBe(true);
+    },
+  );
+
   it("#2109: what holds the job and says only later that all ended, after Windows had it no more, ends nothing of a newer install", async () => {
     const { installs, jobs } = madeUp();
     const pc = windowsComputer({ installs });

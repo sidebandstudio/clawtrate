@@ -1288,7 +1288,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const toRemove = new Set<BotAgent>();
   /** Those whose last install had one of `NO_COMMAND_AFTER`: until the next, or this engine's end. */
   const noCommand = new Set<BotAgent>();
-  /** Those whose installer didn't end when it was told to, until it has: none starts beside it. */
+  /**
+   * Those whose installer didn't end when it was told to, until it has and a look has said what is there.
+   * None starts beside it, and the row says `installing`, so no app offers another.
+   */
   const runsOn = new Set<BotAgent>();
   /** An installer of `agent` was let run, or its program starts. */
   const allowed = (agent: BotAgent): void => {
@@ -1478,7 +1481,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         // For the person to copy, where they run it or an app can't start it.
         signInCommand:
           canSignIn || !everyApp ? signInCommand(agent, platform, startsHere.get(agent)) : null,
-        installing: installersRunning.has(agent) || following.has(agent),
+        installing: installersRunning.has(agent) || following.has(agent) || runsOn.has(agent),
         ...progress.get(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         ...(notAllowed.has(agent) && { installRefused: notAllowed.get(agent)! }),
@@ -2317,8 +2320,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       },
       owns: untilOver,
       endedLate: () => {
-        runsOn.delete(agent);
-        if (!closed) void lookAfterInstaller(agent, false).then(changed);
+        if (closed) return;
+        void lookAfterInstaller(agent, false).finally(() => {
+          runsOn.delete(agent);
+          changed();
+        });
       },
     });
     // Each of them says that the check had passed.

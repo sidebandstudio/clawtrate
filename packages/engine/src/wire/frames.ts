@@ -4042,7 +4042,8 @@ export interface ShellAgent {
   signInCommand: string | null;
   /**
    * While an installer runs that the engine started, not while it fetches or looks first; on Linux
-   * also one from before the engine started again.
+   * also one from before the engine started again. On Windows also after its answer, while the engine
+   * can't tell whether the installer still runs, and until the look after that.
    */
   installing: boolean;
   /**

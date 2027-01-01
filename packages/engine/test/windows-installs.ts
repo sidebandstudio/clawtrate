@@ -212,7 +212,7 @@ export function windowsComputer({
   onTestFinished(() => work.close());
   const temp = join(local, "Temp");
   return {
-    ...{ work, clock, computer, started, there, home, temp, engine: cwd },
+    ...{ work, record, clock, computer, started, there, home, temp, engine: cwd },
     install: async (agent: string) => {
       const answer = await work.callers["agent.install"]!({ agent }, new AbortController().signal);
       return "value" in answer ? answer.value : answer;

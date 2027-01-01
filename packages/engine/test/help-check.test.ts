@@ -132,6 +132,32 @@ describe("help.check", () => {
     expect(await refused()).toBeUndefined();
   });
 
+  it("#2109: while an installer may still run that no install waits for, its program isn't said to be missing or broken, which an app answers with Install", async () => {
+    let now: Partial<ShellAgent> = {};
+    const server = await serve(testRecord(), {
+      programs: {
+        list: () => [{ ...row("claude", "not-found"), ...now }],
+        signInOf: () => ({ state: "not-found", signingIn: false, lastSignIn: null }),
+        subscribe: () => () => {},
+        followed: () => {},
+        endSignInsBy: () => {},
+      },
+    });
+    const peer = await owner(server.port);
+    const said = async (row: Partial<ShellAgent>) => {
+      now = row;
+      const { state, doesntStart } = ((await read(peer, {})) as { agents: Frame[] }).agents[0]!;
+      return doesntStart === undefined ? state : [state, "doesn't start"];
+    };
+    expect(await said({})).toBe("not-found");
+    expect(await said({ installing: true })).toBe("looking");
+    expect(await said({ installing: true, installStep: "download" })).toBe("not-found");
+    const broken = { state: "unchecked", doesntStart: true } as const;
+    expect(await said(broken)).toEqual(["unchecked", "doesn't start"]);
+    expect(await said({ ...broken, installing: true })).toBe("looking");
+    expect(await said({ state: "ready", installing: true })).toBe("ready");
+  });
+
   it("#1649: Check again looks at the bot's program again and answers once that look ends", async () => {
     const record = testRecord();
     let state: "not-signed-in" | "ready" = "not-signed-in";
