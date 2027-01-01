@@ -3268,25 +3268,16 @@ if (process.argv[2] === "serve") {
     expect(read(detail.refused)).toBeUndefined();
   });
 
-  it("#8504: a refused increase leaves the daily limit alone and gives the bot its reply link", async () => {
+  it("#8504: an increase the person declines on its card leaves the daily limit alone", async () => {
     const e = await engine({ asks: true });
     const { token } = await e.working();
-    const { mcp, call } = await e.client(token);
+    const { call, card } = await e.client(token);
     await call("set_run_limit", { runs_a_day: 10 });
-    // Raising goes through a committed decision. Removing is refused in the tool itself.
-    for (const runs_a_day of [11, 0]) {
-      const end = await mcp.callTool({ name: "set_run_limit", arguments: { runs_a_day } });
-      expect(end.isError).toBe(true);
-      expect(end.content).toEqual([
-        {
-          type: "text",
-          text: "Only the person can raise your daily run limit or turn it off. It is 10 now. Nothing was changed.",
-        },
-        {
-          type: "text",
-          text: `End your reply with [Open Runs a day](clawtrate-setting:run-limit/${e.record.engineId}/ada)`,
-        },
-      ]);
+    for (const [runs_a_day, asked] of [
+      [11, "Raise Ada's daily run limit from 10 to 11?"],
+      [0, "Take off Ada's daily run limit of 10?"],
+    ] as const) {
+      expect(await card("set_run_limit", { runs_a_day })).toBe(asked);
       expect(e.record.view((state) => state.bot("ada")?.runsADay)).toBe(10);
     }
   });
@@ -3331,16 +3322,13 @@ if (process.argv[2] === "serve") {
     const limit = () => e.record.view((state) => state.bot("ada")?.runsADay);
     const { taskId, token } = await e.working();
     const { call } = await e.client(token);
-    expect(await call("set_run_limit", { runs_a_day: 10 })).toEqual({
-      text: "Your daily run limit is now 10. You have used 1 today.",
-      error: false,
-    });
+    for (const runs_a_day of [20, 10])
+      expect(await call("set_run_limit", { runs_a_day })).toEqual({
+        text: `Your daily run limit is now ${runs_a_day}. You have used 1 today.`,
+        error: false,
+      });
     expect(limit()).toBe(10);
     expect(e.record.snapshot(taskId).requests).toEqual([]);
-    expect(await call("set_run_limit", { runs_a_day: 0 })).toEqual({
-      text: "Only the person can raise your daily run limit or turn it off. It is 10 now. Nothing was changed.",
-      error: true,
-    });
 
     const routine = {
       botId: "ada",

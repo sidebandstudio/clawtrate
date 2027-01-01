@@ -53,7 +53,7 @@ import {
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setBotModel } from "../src/tools/subscriptions.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
-import { setEffort, setFastMode } from "../src/tools/run-settings.ts";
+import { setEffort, setFastMode, setRunLimit, setWeekLimit } from "../src/tools/run-settings.ts";
 import { notGivenTo } from "../src/tools/server.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -227,6 +227,7 @@ function setting({
       turnId: record.view((state) => state.runningTurn(taskId)?.id),
       record,
       signal: new AbortController().signal,
+      now: () => at,
       canAsk: canAskOf,
       programs: {
         list: () => [{ agent: "codex", modelsListed: true, models }],
@@ -2202,6 +2203,92 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     for (const by of [e.kit, e.noor])
       expect(await undo(by)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
     expect(await undo(e.own)).toMatchObject({ ok: true });
+  });
+});
+
+describe("#9113: a bot's limits raised or taken off", () => {
+  const WEEK = { tokens: 1_000_000, pause: false, once: true };
+  /** Ada with both limits, in a run the person began. */
+  const limited = () => {
+    const s = setting();
+    s.ok("bot.update", { botId: "ada", runsADay: 10, weekLimit: WEEK });
+    s.asked();
+    const ada = () => s.record.view((state) => state.bot("ada"))!;
+    return { ...s, ada, kept: ada().weekLimit };
+  };
+
+  it("#9113: more runs a day, or no limit, go only by the press on a card with the old and the new one, and Undo puts the old back", async () => {
+    const s = limited();
+    const runs = (count: number) => s.call(setRunLimit, { runs_a_day: count });
+    s.answers.push(DECLINE, ALLOW, ALLOW);
+    expect(await runs(50)).toEqual({ refused: DECLINED });
+    expect(s.ada().runsADay).toBe(10);
+    expect(await runs(50)).toBe(`Ada raised its daily run limit from 10 to 50.${TOLD}`);
+    expect(s.ada().runsADay).toBe(50);
+    expect(await runs(0)).toBe(`Ada took off its daily run limit of 50.${TOLD}`);
+    expect(s.ada().runsADay).toBeNull();
+    expect(s.cards.map(({ prompt }) => prompt)).toEqual([
+      "Raise Ada's daily run limit from 10 to 50?",
+      "Raise Ada's daily run limit from 10 to 50?",
+      "Take off Ada's daily run limit of 50?",
+    ]);
+    expect(s.undo(s.changeOf(1)).receipt.error).toBeNull();
+    expect(s.ada().runsADay).toBe(50);
+    expect(s.lines()[1]!.change!.undoneText).toBe("Ada's daily run limit is 50 again.");
+    // A lower one goes at once, and the person's own change takes the Undo.
+    s.ok("bot.update", { botId: "ada", runsADay: 50 });
+    expect(s.undo(s.changeOf(0)).receipt.error).toBe(SETTING_CHANGE_CHANGED_SINCE);
+    await runs(5);
+    expect(s.cards).toHaveLength(3);
+    expect(s.ada().runsADay).toBe(5);
+  });
+
+  it("#9113: a higher weekly limit keeps what it does and when it ends, and taking it off can be undone", async () => {
+    const s = limited();
+    const week = (tokens: number) => s.call(setWeekLimit, { tokens });
+    s.answers.push(ALLOW, ALLOW);
+    expect(await week(3_000_000)).toBe(
+      `Ada raised its weekly limit from 1,000,000 to 3,000,000 tokens.${TOLD}`,
+    );
+    expect(s.ada().weekLimit).toEqual({ ...s.kept, tokens: 3_000_000 });
+    expect(await week(0)).toBe(`Ada took off its weekly limit of 3,000,000 tokens.${TOLD}`);
+    expect(s.ada().weekLimit).toBeNull();
+    expect(s.cards.map(({ prompt }) => prompt)).toEqual([
+      "Raise Ada's weekly limit from 1,000,000 to 3,000,000 tokens?",
+      "Take off Ada's weekly limit of 3,000,000 tokens?",
+    ]);
+    expect(s.undo(s.changeOf(1)).receipt.error).toBeNull();
+    expect(s.ada().weekLimit).toEqual({ ...s.kept, tokens: 3_000_000 });
+    expect(await week(10 ** 15)).toMatchObject({
+      refused: expect.stringContaining("Use a whole number from"),
+    });
+    expect(s.cards).toHaveLength(2);
+  });
+
+  it("#9113: a routine or another bot's message raises no limit and gets no card", async () => {
+    for (const began of ["routine", "messaged"] as const) {
+      const s = setting();
+      s.ok("bot.update", { botId: "ada", runsADay: 10, weekLimit: WEEK });
+      await s[began]();
+      for (const [tool, input] of [
+        [setRunLimit, { runs_a_day: 50 }],
+        [setRunLimit, { runs_a_day: 0 }],
+        [setWeekLimit, { tokens: 0 }],
+      ] as const)
+        expect(await s.call(tool, input), began).toMatchObject({ refused: expect.any(String) });
+      expect(s.cards, began).toEqual([]);
+      const ada = s.record.view((state) => state.bot("ada"))!;
+      expect([ada.runsADay, ada.weekLimit?.tokens], began).toEqual([10, 1_000_000]);
+    }
+  });
+
+  it("#9121: a limit in money changes nothing: the bot says there is none, which is nearest, and names no sum", async () => {
+    const s = limited();
+    expect(await s.call(setWeekLimit, {})).toBe(
+      "Clawtrate has no limit in money. Say so in one sentence, and that your weekly limit in tokens is the nearest: 1,000,000 tokens this week only, and only warns. Name no sums and work none out. Nothing was changed.",
+    );
+    expect([s.cards, s.lines()]).toEqual([[], []]);
+    expect(s.ada().weekLimit).toEqual(s.kept);
   });
 });
 

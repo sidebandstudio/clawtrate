@@ -196,7 +196,7 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // can undo. Only the person's own message does, and what costs them money asks on a card of its own.
   "set_fast_mode",
   // Lowers the bot's own daily run limit when the person asks it to, with a line in the task the
-  // person can undo. It never raises it or turns it off.
+  // person can undo. Raising it or taking it off asks on a card of the engine's own.
   "set_run_limit",
   // The same for its weekly limit in tokens.
   "set_week_limit",

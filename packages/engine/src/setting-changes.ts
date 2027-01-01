@@ -13,6 +13,7 @@ import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { FAST_MODE } from "./bots/fast-mode.ts";
+import { LIMIT_SETTINGS } from "./bots/limit-settings.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
 import {
@@ -77,6 +78,8 @@ export function ownerChangeRefusal(setting: string) {
     return settingRefusal(refused, { place: "subscriptions" });
   if (setting === "messages-from") return settingRefusal(refused, { part: "messages" });
   if (setting === "asks-first") return settingRefusal(refused, { part: "rules" });
+  if (setting === "run-limit" || setting === "week-limit")
+    return settingRefusal(refused, { part: setting });
   if (setting === "fast-mode") return settingRefusal(refused, { part: "fast-mode" });
   if (setting === "uses-mac") return settingRefusal(refused, { part: "mac-level" });
   return { refused };
@@ -283,6 +286,7 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
   },
   ...ACCESS_SETTINGS,
+  ...LIMIT_SETTINGS,
   /** Its fast mode, which a bot turns on here: `of` is the bot. */
   "fast-mode": FAST_MODE,
   /** Whether it uses its engine's Mac without asking: `of` is the bot, the value every yes it has. */
