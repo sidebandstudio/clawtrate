@@ -832,6 +832,43 @@ describe("New bot on iPhone", () => {
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
+  it("#9383: Next without a job brings what it says under the field above the buttons", async () => {
+    // In the window the page runs from 100 to the buttons at 400. The question, the empty field and
+    // the error under it, 30 points with its gap, end at 410 before anything scrolls.
+    let at = 0;
+    let said = false;
+    const ui = await sheet("openai/model", true, {
+      nodes: (node) => {
+        const { testID } = node.props as { testID?: string };
+        if (node.type === "ScrollView")
+          return {
+            measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
+            getInnerViewRef: () => ({}),
+            scrollTo: ({ y }: { y: number }) => void (at = y),
+          };
+        if (testID === "new-bot-job-group")
+          return {
+            measureInWindow: (done: (...at: number[]) => void) =>
+              done(0, 250 - at, 390, said ? 160 : 130),
+          };
+        return testID === "new-bot-job"
+          ? {
+              focus: () => {},
+              isFocused: () => true,
+              measureInWindow: (done: (...at: number[]) => void) => done(0, 280 - at, 390, 100),
+              measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                done(0, 180, 390, 100),
+            }
+          : null;
+      },
+    });
+    await ui.type("Fern");
+    await ui.press("new-bot-next");
+    said = true;
+    await act(async () => ui.host("new-bot-job-error").props.onLayout());
+    expect(410 - at).toBeLessThanOrEqual(400);
+  });
+
   it.each([
     [true, false],
     [false, true],
