@@ -513,6 +513,28 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(native.announced).toEqual([why]);
   });
 
+  it("#9421: on iPhone, Sign in beside a pasted code waits while the connection is back on its way", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent"
+        ? {
+            ...{ result: "started", id: "s-2", way: "paste", expiresAt: Date.now() + 600_000 },
+            url: "https://auth.example.invalid/",
+          }
+        : undefined,
+    );
+    await open(engineHelpChecks(notSignedIn(), PHONE));
+    await press("help-program-fix");
+    await act(async () => byId("help-sign-in-paste").props.onTextChange("code-4471"));
+    const status = (to: "connected" | "reconnecting") =>
+      act(async () =>
+        store.update((state) => ({ ...state, connection: { ...state.connection, status: to } })),
+      );
+    await status("reconnecting");
+    expect(off("help-sign-in-send")).toBe(true);
+    await status("connected");
+    expect(off("help-sign-in-send")).toBe(false);
+  });
+
   it("#1649: on iPhone, Sign in signs in by code: the sign-in page opens, the code pasted goes once, and closing stops a sign-in still waiting", async () => {
     const checks = engineHelpChecks(
       answer({ agents: [{ agent: "codex", state: "not-signed-in", signInCommand: null }] }),

@@ -41,6 +41,8 @@ export function Code({
   const [typed, setTyped] = useState("");
   const { agent } = row;
   const name = AGENT_FACTS[agent].name;
+  // Until this phone is connected again, a press would do nothing and say nothing.
+  const ready = setup.current();
   const open = () => {
     if (setup.current()) void Linking.openURL(held.url).catch(() => {});
   };
@@ -51,9 +53,9 @@ export function Code({
         <Txt selectable size={S["text-lg"]} style={{ fontFamily: FONTS.mono }}>
           {held.code}
         </Txt>
-        <Button label={W.openThePage} onPress={open} />
+        <Button label={W.openThePage} disabled={!ready} onPress={open} />
         {row.signsInBy !== undefined && (
-          <Button label={W.cancel} onPress={() => setup.cancel(held.key)} />
+          <Button label={W.cancel} disabled={!ready} onPress={() => setup.cancel(held.key)} />
         )}
         <Txt color="text-muted">{W.waitingForEntry}</Txt>
       </>
@@ -89,11 +91,16 @@ export function Code({
       <Button
         testID="setup-send"
         label={W.signIn}
-        disabled={!typed.trim()}
+        disabled={!typed.trim() || !ready}
         style={{ minHeight: TOUCH.taskRow }}
         onPress={submit}
       />
-      <Button label={W.openSignInPage} style={{ minHeight: TOUCH.taskRow }} onPress={open} />
+      <Button
+        label={W.openSignInPage}
+        disabled={!ready}
+        style={{ minHeight: TOUCH.taskRow }}
+        onPress={open}
+      />
     </>
   );
 }
