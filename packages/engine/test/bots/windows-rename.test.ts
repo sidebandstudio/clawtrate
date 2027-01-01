@@ -14,12 +14,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { BotError, createBot, listBots, moveBot, type FolderCalls } from "../../src/index.ts";
 import { untilDiskClockMoves } from "../clock-tick.ts";
 
 type Calls = Partial<FolderCalls>;
+
+const expectPauses = (times: number) => {
+  const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+  onTestFinished(() => {
+    const pauses = wait.mock.calls.map((call) => call[3]);
+    wait.mockRestore();
+    expect(pauses).toEqual(Array(times).fill(100));
+  });
+};
 
 const failed = (code: string): Error => Object.assign(new Error(code), { code });
 
@@ -159,6 +168,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
   });
 
   it("tries again while the folder is held, on the first rename and after the claim is removed", () => {
+    expectPauses(2);
     const root = tempDir("bots-");
     const calls: string[][] = [];
     // Held, then onto the claim, then held again, then made.
@@ -170,6 +180,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
   });
 
   it("fails with the rename's own error when the folder stays held, and leaves nothing", () => {
+    expectPauses(5);
     const root = tempDir("bots-");
     const calls: string[][] = [];
 
@@ -177,11 +188,12 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
       code: "unavailable",
       message: "creating a bot: EBUSY",
     });
-    expect(calls.length).toBeGreaterThan(1);
+    expect(calls).toHaveLength(6);
     expect(readdirSync(root)).toEqual([]);
   });
 
   it("does not try again on any other rename error, and removes its claim and its temporary folder", () => {
+    expectPauses(0);
     const root = tempDir("bots-");
     const calls: string[][] = [];
 
@@ -194,6 +206,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
   });
 
   it("reports a folder that cannot be moved as the rename's own error, not as a name taken", () => {
+    expectPauses(5);
     const root = tempDir("bots-");
 
     expect(refusal(() => createBot(root, ada, always("EPERM")))).toEqual({
@@ -204,6 +217,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
   });
 
   it("reports the rename's own error when its claim was gone before it", () => {
+    expectPauses(5);
     const root = tempDir("bots-");
     const rename: Calls = {
       rename(_, to) {
@@ -245,6 +259,7 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
       const root = tempDir("bots-");
       const bot = createBot(root, ada);
 
+      expectPauses(code === "EIO" ? 0 : 5);
       expect(refusal(() => moveBot(root, bot.id, "news", always(code)))).toEqual({
         code: "unavailable",
         message: `bot ada: ${code}`,

@@ -182,14 +182,21 @@ const DESKTOP_TEST_PATHS = [
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
 export const IPHONE_SWIFT_INPUTS = [
   "apps/mobile/config/briefs/Brief.swift",
+  "apps/mobile/config/widgets/ShownWidget.swift",
+  "apps/mobile/modules/clawtrate-fetch/ios/ClawtrateSetupSockets.swift",
   "apps/mobile/modules/clawtrate-layout/ios/VerticalBarInstallation.swift",
   "apps/mobile/modules/clawtrate-preview/ios/PictureBudget.swift",
   "apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift",
+  "apps/mobile/test/fixtures/brief-names.swift",
   "apps/mobile/test/fixtures/brief-open.swift",
   "apps/mobile/test/fixtures/brief-vector.json",
+  "apps/mobile/test/fixtures/engine-pin.swift",
   "apps/mobile/test/fixtures/pdf-form.swift",
   "apps/mobile/test/fixtures/picture-budget.swift",
   "apps/mobile/test/fixtures/vertical-bar.swift",
+  "apps/mobile/test/fixtures/widget-privacy.swift",
+  "apps/mobile/test/fixtures/widget-timeline.swift",
+  "apps/mobile/test/fixtures/widget-working.swift",
 ];
 
 // The gate tests walk each job's inputs separately, including shared helpers.

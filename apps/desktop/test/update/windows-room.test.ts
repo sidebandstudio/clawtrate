@@ -79,9 +79,8 @@ beforeEach(() => {
   mkdirSync(join(app, "resources"), { recursive: true });
   mkdirSync(temporary);
   writeFileSync(installer, setup(archive(streams)));
-  // The old app: 12 MB, some of it in a folder.
-  writeFileSync(join(app, "Clawtrate.exe"), Buffer.alloc(8 * MB, 1));
-  writeFileSync(join(app, "resources", "app.asar"), Buffer.alloc(4 * MB, 1));
+  writeFileSync(join(app, "Clawtrate.exe"), "");
+  writeFileSync(join(app, "resources", "app.asar"), "");
   sized(1);
 });
 afterEach(() => {

@@ -738,7 +738,7 @@ export class SlackRoom extends InstallationRoom {
     if (shown === "working") await this.#clearLine(link, thread, what.eventId, "working");
     if (result === "not-linked") {
       this.drop(link);
-      await this.#say(spot, LINES.gone(bot), link);
+      await this.#say(spot, LINES.gone(), link);
       return void (await this.leave());
     }
     if (result === "spent") return this.#usedUp("over", spot, link);
