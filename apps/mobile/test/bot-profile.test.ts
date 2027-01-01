@@ -732,6 +732,8 @@ it("F-034 F-627 #4575: the profile restores a draft only for the same bot and wa
     await act(async () =>
       find("bot-job")!.findByProps({ label: "Cancel" }).props.onPress({ nativeEvent: {} }),
     );
+    await act(async () => alert.mock.lastCall![2].at(-1)!.onPress!());
+    expect(field()).toBeUndefined();
     expect(find("bot-job-value")?.props.children).toBe("Someone else's change.");
     await press("bot-job-change");
     await act(async () => field()!.props.onChangeText(edited));
@@ -771,6 +773,11 @@ it("F-034 F-627 #4575: the profile restores a draft only for the same bot and wa
       });
       expect(field()?.props.value).toBe(prior);
       await draw(changed);
+      expect(field()?.props.value).toBe("Only in this profile.");
+      await act(async () =>
+        find("bot-job")!.findByProps({ label: "Cancel" }).props.onPress({ nativeEvent: {} }),
+      );
+      await act(async () => alert.mock.lastCall![2].at(-1)!.onPress!());
     }
     expect(write).toHaveBeenCalledTimes(1);
   } finally {

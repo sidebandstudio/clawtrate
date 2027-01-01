@@ -58,7 +58,7 @@ import {
 } from "../../../../packages/ui/src/memory/memory-edits.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { tasksToCome } from "../presentation/access.ts";
-import { memoryKey } from "../drafts.ts";
+import { pageKey } from "../drafts.ts";
 import { profileDrafts } from "../profile-drafts.ts";
 import { profileWords } from "../profile-read.ts";
 import type { Runtime } from "../runtime.ts";
@@ -147,18 +147,18 @@ export function memoryEditor(
   const existing = kept.get(key);
   if (existing) return existing;
   const store = createStore(blank);
-  const place = memoryKey(client.store.get().connection, bot);
+  const place = pageKey("memory", client.store.get().connection, bot);
   let before: MemoryDraft | null = null;
   store.subscribe(({ draft }) => {
     const changed = draft && draft.text !== ("item" in draft ? draft.source : "");
     if (changed) kept.set(key, store);
     else if (kept.get(key) === store) kept.delete(key);
     if (place && draft !== before && (changed || before))
-      saved.setMemory(place, changed ? draft : null, redact);
+      saved.setPage(place, changed ? draft : null, redact);
     before = draft;
   });
   const restore = () => {
-    const draft = place && saved.memory(place);
+    const draft = place && saved.page<MemoryDraft>(place);
     if (draft && !store.get().draft) store.update((was) => ({ ...was, draft }));
   };
   if (saved.loaded()) restore();

@@ -55,14 +55,13 @@ const alert = vi.hoisted(() =>
     (title: string, message: string, choices: { text: string; onPress?: () => void }[]) => void
   >(),
 );
-const sheet = vi.hoisted(() => vi.fn());
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   Alert: { alert },
-  ActionSheetIOS: { showActionSheetWithOptions: sheet, dismissActionSheet: vi.fn() },
+  ActionSheetIOS: { showActionSheetWithOptions: vi.fn(), dismissActionSheet: vi.fn() },
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   View: "View",
   Text: "Text",
@@ -231,9 +230,11 @@ async function pip(
     await until(engineOf, (state) => state.accounts.accounts.some((each) => each.asksNotYet));
   }
   const sent: BridgeCommand[] = [];
+  const storage = memoryStorage();
+  const drafts = createDrafts(storage, client.store);
   runtime.mockReturnValue({
     client,
-    drafts: createDrafts(memoryStorage(), client.store),
+    drafts,
     send: (command: BridgeCommand) => {
       sent.push(command);
       return session.apply(command);
@@ -246,7 +247,7 @@ async function pip(
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
   return {
-    ...{ client, session, engine: engineOf, botId, stamp, sent, reads },
+    ...{ client, session, engine: engineOf, botId, stamp, sent, reads, drafts, storage },
     drop: () => sockets.at(-1)!.close(),
     ...{ address: started.address, home: started.home, clock: started.clock },
   };
@@ -304,6 +305,15 @@ function pressButton(view: ReactTestRenderer, testID: string) {
   );
   return act(async () => button.props.onPress({ nativeEvent: {} }));
 }
+
+const backFromSkill = (view: ReactTestRenderer) =>
+  act(async () =>
+    view.root.findByProps({ label: "Back to profile" }).props.onPress({ nativeEvent: {} }),
+  );
+
+/** Presses Discard in the question last asked. */
+const discard = () =>
+  act(async () => alert.mock.lastCall![2].find((each) => each.text === "Discard")!.onPress!());
 
 const ids = (view: ReactTestRenderer) =>
   view.root
@@ -368,6 +378,7 @@ describe("a bot's profile on the engine", () => {
     await act(async () =>
       row("bot-job")!.findByProps({ label: "Cancel" }).props.onPress({ nativeEvent: {} }),
     );
+    await discard();
     await waitFor(() => job() === changed);
     await pressButton(view, "profile-AGENTS.md");
     await waitFor(() => tree(view).includes(text));
@@ -668,27 +679,137 @@ describe("a bot's profile on the engine", () => {
     expect(stack.findAll((node) => node.children.includes("Ask before changes"))).not.toEqual([]);
   });
 
-  it("#8198: entering Memory asks before losing a changed job and Keep editing leaves it intact", async () => {
-    const view = await profile(await pip());
+  it("#8198 #9337: a changed job is still there after a visit to Memory, and only Discard after Cancel ends it", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
     await waitFor(
       () => ids(view).includes("bot-job-change") && ids(view).includes("profile-memories"),
     );
     await pressButton(view, "bot-job-change");
     const field = () => view.root.findByProps({ testID: "bot-job-field" });
     const draft = "Save the seeds.";
+    alert.mockClear();
     await act(async () => field().props.onChangeText(draft));
     await pressButton(view, "profile-memories");
-    expect(sheet).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Discard changes?", options: ["Discard", "Keep editing"] }),
-      expect.any(Function),
-    );
-    await act(async () => sheet.mock.lastCall![1](1));
+    await waitFor(() => ids(view).includes("memory-list"));
+    const backs = view.root.findAll((node) => (node.type as unknown) === "BackButton");
+    await act(async () => backs.at(-1)!.props.onPress({ nativeEvent: {} }));
+    await waitFor(() => ids(view).includes("bot-job-field"));
     expect(field().props.value).toBe(draft);
-    expect(ids(view)).not.toContain("memory-list");
-    await pressButton(view, "profile-memories");
-    await act(async () => sheet.mock.lastCall![1](0));
-    expect(ids(view)).toContain("memory-list");
+    expect(alert).not.toHaveBeenCalled();
+    const cancel = () =>
+      act(async () =>
+        view.root
+          .findByProps({ testID: "bot-job" })
+          .findByProps({ label: "Cancel" })
+          .props.onPress({ nativeEvent: {} }),
+      );
+    await cancel();
+    expect(alert.mock.lastCall![0]).toBe("Discard changes?");
+    expect(field().props.value).toBe(draft);
+    await cancel();
+    await discard();
     expect(ids(view)).not.toContain("bot-job-field");
+    await act(async () => view.unmount());
+    expect(ids(await profile(chosen))).not.toContain("bot-job-field");
+  });
+
+  describe("words typed on a page", () => {
+    const words = "Tends the orchard, and writes each Friday about frost.";
+    /** iOS closes the app, and it is opened again on what it had stored. */
+    const relaunch = async (chosen: Awaited<ReturnType<typeof pip>>) => {
+      await chosen.drafts.saveBeforePairing();
+      const { client, session, engine } = engineClient(
+        (url) => new WebSocket(url) as never,
+        chosen.address,
+        { credential: SECRET },
+        new AttachmentStore({ newId: randomUUID }),
+      );
+      onTestFinished(() => client.stop());
+      const drafts = createDrafts(chosen.storage, client.store);
+      await drafts.ready;
+      await client.connect({ url: chosen.address });
+      await until(engine, (state) => state.bots.find((bot) => bot.id === chosen.botId));
+      runtime.mockReturnValue({
+        ...{ client, drafts, redact: String, redactExcerpt: String, engine: true },
+        send: (command: BridgeCommand) => session.apply(command),
+      });
+      const { gatewayId, target } = client.state.connection;
+      return { ...chosen, client, session, drafts, stamp: { gatewayId, target } };
+    };
+    const field = (view: ReactTestRenderer, id: string) =>
+      view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+
+    it("#9337: the bot's job is still in its field after the profile closes and after iOS closes the app, until it is saved", async () => {
+      const chosen = await pip();
+      const view = await profile(chosen);
+      await waitFor(() => ids(view).includes("bot-job-change"));
+      await pressButton(view, "bot-job-change");
+      await act(async () => field(view, "bot-job-field").props.onChangeText(words));
+      await act(async () => view.unmount());
+      const again = await profile(chosen);
+      await waitFor(() => ids(again).includes("bot-job-field"));
+      expect(field(again, "bot-job-field").props.value).toBe(words);
+      await act(async () => again.unmount());
+
+      const opened = await relaunch(chosen);
+      const after = await profile(opened);
+      await waitFor(
+        () =>
+          ids(after).includes("bot-job-field") &&
+          field(after, "bot-job-save").props.disabled !== true,
+      );
+      expect(field(after, "bot-job-field").props.value).toBe(words);
+      await pressButton(after, "bot-job-save");
+      await waitFor(() => !ids(after).includes("bot-job-field"));
+      await act(async () => after.unmount());
+      const last = await profile(await relaunch(opened));
+      await waitFor(() => ids(last).includes("bot-job-value"));
+      expect(field(last, "bot-job-value").props.children).toBe(words);
+      expect(ids(last)).not.toContain("bot-job-field");
+    });
+
+    it("#9338: a new skill is still there after iOS closes the app, until it is discarded", async () => {
+      const chosen = await pip();
+      const view = await profile(chosen);
+      await waitFor(() => ids(view).includes("skill-add"));
+      await pressButton(view, "skill-add");
+      for (const [name, text] of Object.entries({ name: "frost", text: words }))
+        await act(async () => field(view, `skill-${name}`).props.onChangeText(text));
+      await act(async () => view.unmount());
+
+      const opened = await relaunch(chosen);
+      const after = await profile(opened);
+      await waitFor(() => ids(after).includes("skill-add"));
+      expect(field(after, "skill-add").props.label).toBe("Resume new skill");
+      await pressButton(after, "skill-add");
+      expect(field(after, "skill-name").props.value).toBe("frost");
+      expect(field(after, "skill-text").props.value).toBe(words);
+      await backFromSkill(after);
+      await discard();
+      await act(async () => after.unmount());
+      const last = await profile(await relaunch(opened));
+      await waitFor(() => ids(last).includes("skill-add"));
+      expect(field(last, "skill-add").props.label).not.toBe("Resume new skill");
+    });
+
+    it("#9338: text for the bot's Knowledge is still there after iOS closes the app", async () => {
+      const chosen = await pip();
+      const open = async (view: ReactTestRenderer) => {
+        for (const id of ["profile-knowledge", "knowledge-give"]) {
+          await waitFor(() => ids(view).includes(id));
+          await pressButton(view, id);
+        }
+        await waitFor(() => ids(view).includes("knowledge-text"));
+      };
+      const view = await profile(chosen);
+      await open(view);
+      await act(async () => field(view, "knowledge-text").props.onChangeText(words));
+      await act(async () => view.unmount());
+      const after = await profile(await relaunch(chosen));
+      await open(after);
+      expect(field(after, "knowledge-text").props.value).toBe(words);
+    });
   });
 
   it("#4412: Uses your profile is the system's switch, not a hosted one, and saves both choices to the bot after a visit to its memory", async () => {
@@ -1117,11 +1238,6 @@ describe("a bot's profile on the engine", () => {
     await pressButton(view, `profile-skill-${name}`);
     await waitFor(() => ids(view).includes("profile-document"));
   };
-  const backFromSkill = (view: ReactTestRenderer) =>
-    act(async () =>
-      view.root.findByProps({ label: "Back to profile" }).props.onPress({ nativeEvent: {} }),
-    );
-
   it("#8256: Knowledge leaves steps with a pending edit in Skills on the phone", async () => {
     const chosen = await pip();
     await chosen.session.apply({

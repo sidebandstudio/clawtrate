@@ -13,7 +13,14 @@ import {
 } from "@clawtrate/core";
 import { Button as UIButton } from "@expo/ui/swift-ui";
 import { disabled } from "@expo/ui/swift-ui/modifiers";
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import {
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { AccessibilityInfo, Alert, TextInput } from "react-native";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
@@ -28,6 +35,7 @@ import {
 } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { confirmDiscard, profileDrafts } from "../profile-drafts.ts";
+import { pageKey } from "../drafts.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { profileWords } from "../profile-read.ts";
 import { useRuntime } from "../runtime.ts";
@@ -39,7 +47,8 @@ type Undo = { text: string } & ({ archived: string } | { skillId: string });
 
 type Draft = { name: string; description: string; text: string; base: BotSkillRead | null };
 
-const skillDrafts = profileDrafts<Map<string | null, Draft>>();
+type Drafts = Map<string | null, Draft>;
+const skillDrafts = profileDrafts<Drafts>();
 
 export function useSkillChanges(
   bot: Bot,
@@ -48,11 +57,26 @@ export function useSkillChanges(
   shown: ShownStamp | null,
   refresh: () => void,
 ) {
-  const { client, send, redactExcerpt } = useRuntime();
+  const { client, drafts: saved, send, redact, redactExcerpt } = useRuntime();
   const botId = bot.id;
   const kept = skillDrafts(client);
+  const place = pageKey("skills", client.store.get().connection, bot);
   let drafts = kept.get(botKey);
-  if (!drafts) kept.set(botKey, (drafts = new Map()));
+  if (!drafts) {
+    const page = place ? saved.page<{ drafts: [string | null, Draft][] }>(place) : null;
+    kept.set(botKey, (drafts = new Map(page?.drafts)));
+  }
+  const all = drafts;
+  /** The change to a skill, or to the new one without a name; null once it is saved or given up. */
+  const keep = useCallback(
+    (name: string | null, draft: Draft | null) => {
+      if ((all.get(name) ?? null) === draft) return;
+      if (draft) all.set(name, draft);
+      else all.delete(name);
+      if (place) saved.setPage(place, all.size ? { drafts: [...all] } : null, redact);
+    },
+    [all, place, redact, saved],
+  );
   const [removed, setUndo] = useState<(Undo & { botKey: string; stamp: GatewayStamp }) | null>(
     null,
   );
@@ -112,6 +136,7 @@ export function useSkillChanges(
     run,
     check,
     drafts,
+    keep,
     busy,
     failure,
     clear: () => setFailure(undefined),
@@ -296,7 +321,7 @@ export function SkillEditor({
   const { c } = useTheme();
   const [read, retry] = useKeyedRead(name === null ? null : scope, load);
   const skill = read.status === "ready" ? read.value : null;
-  const { drafts } = changes;
+  const { drafts, keep } = changes;
   const [draft, setDraft] = useState<Draft | null>(
     () => drafts.get(name) ?? (name === null ? blank : null),
   );
@@ -306,12 +331,9 @@ export function SkillEditor({
     (draft.name !== base.name ||
       draft.description !== base.description ||
       draft.text !== base.text);
-  useLayoutEffect(() => {
-    if (dirty) drafts.set(name, draft);
-    else drafts.delete(name);
-  }, [drafts, name, draft, dirty]);
+  useLayoutEffect(() => keep(name, dirty ? draft : null), [keep, name, draft, dirty]);
   const close = () => {
-    if (drafts.get(name) === draft) drafts.delete(name);
+    if (drafts.get(name) === draft) keep(name, null);
     onClose();
   };
   const leave = () => {

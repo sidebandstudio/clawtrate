@@ -77,7 +77,6 @@ import {
 } from "../components/ProfileSkills.tsx";
 import { SKILLS_WORDS as W } from "../../../../packages/ui/src/settings/skills-words.ts";
 import type { SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
-import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { PREVIEW_CONTEXT } from "../../../../packages/ui/src/memory/context-preview.ts";
 import { ContextPreview } from "../components/ContextPreview.tsx";
 import { profileDraftKey } from "../profile-drafts.ts";
@@ -972,31 +971,12 @@ export function BotProfile({
     settings.status === "ready" &&
     // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
     (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
-  const [jobEdit, setJobEdit] = useState<"saving" | "changed" | null>(null);
-  const owner = useRef({});
-  useEffect(() => () => dismissSheet(owner.current), [visible, scope, detail]);
+  const [savingJob, setSavingJob] = useState(false);
   const openMemories = () => {
-    if (jobEdit === "saving") return;
-    const open = () => {
-      setDetail({ kind: "memories" });
-      // The Mac or the bot may have saved something since the profile was read.
-      retryMemoryItems();
-    };
-    if (!jobEdit) return open();
-    showSheet(
-      owner.current,
-      {
-        title: "Discard changes?",
-        message: "Your changes to this bot's job haven't been saved.",
-        options: ["Discard", "Keep editing"],
-        destructiveButtonIndex: 0,
-        cancelButtonIndex: 1,
-        userInterfaceStyle: scheme,
-      },
-      (choice) => {
-        if (choice === 0) open();
-      },
-    );
+    if (savingJob) return;
+    setDetail({ kind: "memories" });
+    // The Mac or the bot may have saved something since the profile was read.
+    retryMemoryItems();
   };
   const memoryList = memoriesShown && (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
@@ -1131,7 +1111,7 @@ export function BotProfile({
                       bot={bot}
                       connection={state.connection}
                       scope={jobScope}
-                      onEdit={setJobEdit}
+                      onSaving={setSavingJob}
                       onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
                       onSaved={() => {
                         retryAgents();

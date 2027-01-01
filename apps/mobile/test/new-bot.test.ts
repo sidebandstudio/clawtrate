@@ -1850,6 +1850,7 @@ it("F-627: the phone reads the job, and saves in place on the read's stamp", asy
   const load = vi.fn(async () => ({ job: JOB, stamp }));
   const runtime = {
     send,
+    drafts: createDrafts(memoryStorage()),
     redact: (text: string) => text,
     client: {
       store: {
@@ -1920,6 +1921,7 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
   const draw = async (job: string) => {
     const runtime = {
       send,
+      drafts: createDrafts(memoryStorage()),
       redact: (text: string) => text.replaceAll(secret, "••••"),
       client: {
         store: {
