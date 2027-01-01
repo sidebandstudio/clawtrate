@@ -5,7 +5,7 @@
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 
 /** A folded line shows far less than this: no more of a long message is read for it. */
 const READ_CHARS = 1_000;

@@ -18,7 +18,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 
 export type NavBarScreenValue = {
   setOptions: (options: NativeStackNavigationOptions) => void;
@@ -163,8 +163,14 @@ function viewStore() {
   };
 }
 
+/** On each side of the title: the margin, a round button and the gap beside it. */
+const BESIDE_TITLE = 72;
+
 function TitleView({ store }: { store: ReturnType<typeof viewStore> }) {
-  return useSyncExternalStore(store.subscribe, store.get);
+  const view = useSyncExternalStore(store.subscribe, store.get);
+  // The bar doesn't narrow a view that is too wide: it would run under the buttons.
+  const maxWidth = useWindowDimensions().width - 2 * BESIDE_TITLE;
+  return <View style={{ maxWidth }}>{view}</View>;
 }
 
 // An empty view in the title's place: the bar shows no title, and the screen keeps its name.

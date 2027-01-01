@@ -4,6 +4,7 @@
 // (#2913); it stays through every way of leaving and coming back, a reconnect and a restart, and
 // goes for good once asked or declined.
 import { test, type Page } from "@playwright/test";
+import { QUIET_SETUP_ASK } from "../packages/ui/src/bots/setup-ask.ts";
 import {
   contextFor,
   expect,
@@ -185,8 +186,7 @@ for (const size of [WIDE, PHONE]) {
 
       await line(page).getByRole("button", { name: ASK }).click();
       await expect(mine).toHaveCount(before + 1);
-      await expect(mine.last()).toContainText(`What you're for: ${JOB}`);
-      await expect(mine.last()).toContainText("Please set yourself up for this.");
+      await expect(mine.last()).toContainText(QUIET_SETUP_ASK);
       await expect.poll(() => sends(page)).toBe(1);
       await offeredNowhere(page);
       await restart(page);

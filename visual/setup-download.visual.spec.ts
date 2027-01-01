@@ -129,6 +129,24 @@ test("#8546: a second failed install keeps the reason and opens Get help without
   expect(await calls(page)).toEqual(Array(2).fill({ type: "installAgent", agent: "codex", stamp }));
 });
 
+test("#9077: a Copy button keeps its name while its check shows", async ({ page }) => {
+  const signInCommand = "opencode auth login";
+  const byHand = { canInstall: false, canSignIn: false, signInCommand };
+  await firstRun(page, [row("opencode", "not-signed-in", byHand)]);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {};
+  });
+  const openCode = agentRow(page, "opencode");
+  await openCode.getByText("Other ways").click();
+  const copy = openCode.getByRole("button", { name: "Copy", exact: true });
+  await copy.click();
+  // Both at once: found by its name, with the check in place of the words.
+  await expect(copy.locator(".copy-face-check")).toBeVisible();
+  await expect(copy.locator(".copy-face-was")).toHaveCSS("opacity", "0");
+  await expect(copy.locator(".copy-face-check")).toHaveCount(0, { timeout: 3_000 });
+  await expect(copy).toBeVisible();
+});
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`a sign-in that waits at ${size.name}`, () => {
     test.use(contextFor(size));

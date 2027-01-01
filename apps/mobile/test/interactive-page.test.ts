@@ -125,7 +125,8 @@ vi.mock("../src/runtime.ts", async () => {
 });
 vi.mock("react-native-keyboard-controller", () => ({ useKeyboardState: () => false }));
 vi.mock("../src/presentation/document-previews.ts", () => ({ samePreviewConnection: () => true }));
-vi.mock("../src/theme/index.ts", () => ({
+vi.mock("../src/theme/index.ts", async (load) => ({
+  ...(await load<object>()),
   useTheme: () => ({
     c: { bg: "#000", text: "#fff", "text-muted": "#aaa", accent: "#3ec", border: "#333" },
     scheme: "dark",
@@ -139,7 +140,7 @@ vi.mock("../src/components/ScreenFrame.tsx", () => ({
   ClockRow: "ClockRow",
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button", Txt: "Txt", SHEET_TURNS: [] }));
-const memory = vi.hoisted(() => ({ warn: null as (() => void) | null }));
+const memory = vi.hoisted(() => ({ fontScale: 1, warn: null as (() => void) | null }));
 vi.mock("react-native", () => ({
   Alert: { alert: vi.fn() },
   AppState: {
@@ -155,7 +156,7 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   AccessibilityInfo: { announceForAccessibility: () => {} },
   ActivityIndicator: "ActivityIndicator",
-  useWindowDimensions: () => ({ fontScale: 1 }),
+  useWindowDimensions: () => memory,
   Modal: "Modal",
   View: "View",
 }));
@@ -164,6 +165,7 @@ const renders: ReactTestRenderer[] = [];
 afterEach(async () => {
   await act(() => renders.splice(0).forEach((drawn) => drawn.unmount()));
   Object.assign(web, { mounts: 0, unmounts: 0, injected: [], reloads: 0 });
+  memory.fontScale = 1;
   send.mockClear();
   chat.read = [];
   chat.unreadable.clear();
@@ -313,6 +315,20 @@ it("#4885: a page holds 240 points while it loads, then takes the height it repo
   expect(button("interactive-page-box").props.style.opacity).toBe(1);
   await say({ height: 900 });
   expect(height()).toBe(900);
+});
+
+it("#9132: large text puts the title above wrapping tools for both Expand and Close", async () => {
+  memory.fontScale = 3.571;
+  const { say, button } = await mount();
+  await say({ ready: true });
+  await say({ height: 240 });
+  for (const action of ["expand", "close"]) {
+    const control = button("interactive-page-" + action);
+    const tools = control.parent!;
+    expect(tools.props.style.flexWrap).toBe("wrap");
+    expect(tools.findByProps({ children: "Counter" }).props.style.width).toBe("100%");
+    await act(async () => control.props.onPress({ nativeEvent: {} }));
+  }
 });
 
 it("#3227: Expand shows the same running page full screen, and Close brings it back as it was", async () => {

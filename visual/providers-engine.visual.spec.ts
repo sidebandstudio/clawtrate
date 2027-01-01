@@ -1353,6 +1353,62 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
+    test("#8812: used up: no button at the reset for a message the engine would refuse there", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      // As on the engine: the message is in the chat, the run names it, and `marked` says the rest.
+      const asked = (marked: boolean) =>
+        page.evaluate((marked) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            transcripts: Object.fromEntries(
+              Object.entries(state.transcripts).map(([key, transcript]) => {
+                const run = transcript.runs.find((each) => each.error?.kind === "usage-limit");
+                const text = transcript.outbox[0]?.text;
+                const items = transcript.items.filter(({ id }) => id !== "asked");
+                const before = transcript.items.find(({ id }) => id === "asked");
+                if (!run || (!text && !before)) return [key, transcript];
+                const message = before ?? {
+                  id: "asked",
+                  role: "user" as const,
+                  timestamp: run.startedAt,
+                  blocks: [{ kind: "text" as const, text: text! }],
+                  model: null,
+                };
+                return [
+                  key,
+                  {
+                    ...transcript,
+                    items: [...items, { ...message, ...(marked && { notAtReset: true as const }) }],
+                    runs: transcript.runs.map((each) =>
+                      each === run
+                        ? { ...run, anchorItemId: "asked", anchorKeyed: true as const }
+                        : each,
+                    ),
+                    outbox: [],
+                  },
+                ];
+              }),
+            ),
+          }));
+        }, marked);
+      await asked(false);
+      await expect(page.getByText("backup log from last night")).toHaveCount(1);
+      await expect(card.getByTestId("try-at-reset")).toBeVisible();
+      await asked(true);
+      await expect(card.getByRole("button")).toHaveText([
+        "Move to Claude Code · Work",
+        "View in Providers",
+        "Get help",
+      ]);
+      await picture(page, `used-up-not-at-reset-dark-${size.name}.png`);
+    });
+
     test("#5276: used up: its message waits for the reset with Cancel, and says after that it was tried again", async ({
       page,
     }) => {

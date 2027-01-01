@@ -10,7 +10,7 @@
 
 import * as Haptics from "expo-haptics";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import {
   GestureDetector,
   GestureStateManager,
@@ -28,7 +28,7 @@ import {
   SWIPE_SLOP,
   swipeOffset,
 } from "../presentation/swipe.ts";
-import { S, useTheme } from "../theme/index.ts";
+import { S, stacked, useTheme } from "../theme/index.ts";
 import { useReduceMotion } from "./motion.ts";
 import { Txt } from "./ui.tsx";
 
@@ -59,7 +59,13 @@ export function SwipeRow({
 }) {
   const { c } = useTheme();
   const reduce = useReduceMotion(true);
-  const width = actions.length * SWIPE_ACTION_WIDTH;
+  const { fontScale } = useWindowDimensions();
+  // Reopen needs 3.5 em. Paired actions (Unpin and Hide) fit in 3 em each.
+  const em = actions.length > 1 ? 3 : 4;
+  const actionWidth = stacked(fontScale)
+    ? Math.max(SWIPE_ACTION_WIDTH, Math.ceil(em * S["text-sm"] * fontScale))
+    : SWIPE_ACTION_WIDTH;
+  const width = actions.length * actionWidth;
   // The swipe rules are a trailing edge's: a leading edge's swipe is the same one mirrored.
   const flip = edge === "leading" ? -1 : 1;
   const rest = open ? -width * flip : 0;
@@ -169,7 +175,7 @@ export function SwipeRow({
               accessibilityLabel={action.label}
               onPress={() => action.onPress()}
               style={{
-                width: SWIPE_ACTION_WIDTH,
+                width: actionWidth,
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: action.tone === "accent" ? c.accent : c["bg-inverse"],

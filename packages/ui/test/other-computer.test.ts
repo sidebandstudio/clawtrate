@@ -144,11 +144,12 @@ function sheet(
   text = "",
   onSsh?: () => void,
   adds = false,
+  here = "this Mac",
 ) {
   return unescape(
     renderToStaticMarkup(
       createElement(ConnectOtherBody, {
-        here: "this Mac",
+        here,
         text,
         read,
         problem: null,
@@ -242,7 +243,9 @@ describe("Connect to another computer", () => {
     expect(open).toContain("No code needed. Clawtrate connects for you.");
     expect(open).toContain(">Connect over SSH</button>");
     expect(open).toContain("Clawtrate is open on that computer");
-    expect(open).toContain("In Connect a phone or computer, press Make a code, then Copy code.");
+    expect(open).toContain(
+      "On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
+    );
     expect(open.slice(0, ways)).not.toContain("clawtrate-engine");
     expect(open.slice(ways)).toContain("Other ways</summary>");
     expect(open.slice(ways)).toContain(
@@ -255,7 +258,7 @@ describe("Connect to another computer", () => {
     const parts = [
       "Add a computer</h2>",
       "Where to get the code",
-      "In Clawtrate on the other computer, use Connect a phone or computer to make and copy a code.",
+      "On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
       "No Clawtrate there yet? Get it at clawtrate.dev.",
       "Other ways</summary>",
       "Over SSH",
@@ -281,6 +284,21 @@ describe("Connect to another computer", () => {
     expect(namesNone([found(true), found(false)])).toBe(false);
   });
 
+  it("#8669: Add, reconnect and replacement codes on Windows name the tray and the team Owner’s way to make a code", () => {
+    const line =
+      "On that computer, click Clawtrate in the tray, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.";
+    expect(sheet(null, false, "", undefined, true, "this PC")).toContain(line);
+    expect(sheet(null, true, "", undefined, false, "this PC")).toContain(line);
+    expect(connectProblem({ kind: "used" }, "this PC").line).toContain(line);
+    expect(connectProblem({ kind: "expired" }, "this PC").line).toContain(line);
+    expect(
+      connectProblem({ kind: "key", found: "other", name: "studio" }, "this PC").reason,
+    ).toContain(line);
+    expect(connectProblem({ kind: "not-let-in", ended: "closed" }, "this PC").reason).toContain(
+      line,
+    );
+  });
+
   it("#5452: offers no SSH beside a code that connects a computer again", () => {
     const again = sheet(null, true);
     expect(again).not.toContain("SSH");
@@ -290,10 +308,10 @@ describe("Connect to another computer", () => {
 
   it("says an expired code, a used code and an address that doesn't answer in the design's words", () => {
     expect(connectProblem({ kind: "expired" }, "this Mac").line).toBe(
-      "This code has expired. Make a new one on that computer.",
+      "This code has expired. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
     );
     expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
-      "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
+      "This code couldn't be used. It may have expired or been used already. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
     );
     expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
       "Can't reach studio from this PC.",
@@ -371,12 +389,13 @@ describe("Connect to another computer", () => {
       connectProblem({ kind: "key", name: "studio", found }, "this Mac");
     expect(said("other")).toEqual({
       line: "studio shows another key than the one in this code.",
-      reason: "The code wasn't sent. Make a new one on that computer and paste it here.",
+      reason:
+        "The code wasn't sent. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
     });
     expect(said("none")).toEqual({
       line: "studio has no key to show.",
       reason:
-        "The code wasn't sent. Update and restart Clawtrate on that computer, then make a new code there.",
+        "The code wasn't sent. Update and restart Clawtrate there first. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
     });
   });
 

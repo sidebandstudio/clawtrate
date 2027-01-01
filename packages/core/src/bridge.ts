@@ -945,6 +945,13 @@ export type BridgeCommand =
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
   | {
+      type: "importMemoryNotes";
+      botId: string;
+      notes: { name: string; text: string }[];
+      stamp: GatewayStamp;
+    }
+  | { type: "undoMemoryImport"; botId: string; undo: string; stamp: GatewayStamp }
+  | {
       type: "shareMemoryItem";
       botId: string;
       id: string;
@@ -1609,6 +1616,8 @@ export type BridgeCommand =
        * it once. How this press ends says nothing of the one before.
        */
       again?: true;
+      /** It asks the bot to set itself up, and is no first request: its run is told apart by it. */
+      setup?: true;
       retryOn?: RetryTarget;
       pastWeekLimit?: true;
     }
@@ -2711,6 +2720,8 @@ export type BridgeResultByType = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  importMemoryNotes: { undo: string; count: number };
+  undoMemoryImport: { removed: number };
   shareMemoryItem: void;
   unshareMemoryItem: void;
   readTurnContext: TurnContext;
@@ -3104,9 +3115,14 @@ export type ClawtrateBridge = {
   invoke<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /**
    * Hand a file to the host for a later `sendMessage`. Checked against the
-   * gateway's per-image and per-file ceilings before it is kept.
+   * gateway's per-image and per-file ceilings before it is kept. A host that has a new connection
+   * before the window does may take it only when asked again: `wanted` is read right before that,
+   * and a file taken off its draft meanwhile isn't handed over.
    */
-  attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
+  attach(
+    file: { name: string; type: string; data: ArrayBuffer },
+    wanted?: () => boolean,
+  ): Promise<AttachmentInfo>;
   /**
    * Save bytes the viewer holds to a file the person chooses (the desktop app's
    * save dialog). Absent where the host has none: a browser downloads instead.
@@ -3186,6 +3202,8 @@ export type ClawtrateBridge = {
    * receives none: the web preview. The fixture mode's come from its `openLink`.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
+  /** The person chose Connect a device in this computer's native menu. */
+  onConnectDevice?(listener: () => void): () => void;
   /**
    * The host's system notifications (docs/design/notifications.md): each bot's switch, the
    * system's answer, and the task a chosen notification opens. Absent where the host shows none:
@@ -6083,6 +6101,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
         ...(command.kept === true && { kept: true as const }),
         ...(command.again === true && { again: true as const }),
+        ...(command.setup === true && { setup: true as const }),
         ...retryOnOf(command.retryOn),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
@@ -7040,6 +7059,33 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ? { type: command.type, ...change }
         : { type: command.type, botId: botId(command.botId), ...change };
     }
+    case "importMemoryNotes": {
+      const value = command.notes;
+      if (!Array.isArray(value) || !value.length || value.length > 200)
+        throw new Error("Choose up to 200 notes.");
+      const notes = value.map((entry: unknown) => {
+        const note = record(entry, "note");
+        return {
+          name: shortText(note.name, 255, "file name"),
+          text: shortText(note.text, 2000, "note"),
+        };
+      });
+      if (utf8Length(JSON.stringify(notes)) > 48 * 1024)
+        throw new Error("Choose fewer notes. The selection is over 48 KB.");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        notes,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "undoMemoryImport":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        undo: id(command.undo, "import"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "putMemoryItemBack": {
       const { text } = command;
       if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)

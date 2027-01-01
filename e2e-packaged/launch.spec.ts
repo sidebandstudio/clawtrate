@@ -271,7 +271,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // shown, `setBadge` gives it the number of
   // unread tasks for the dock badge, `storageWritten` says that the page changed what it keeps, and
   // nothing of what, `onChatLink` hears each Clawtrate link the main process
-  // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
+  // validated, never the raw link, `onConnectDevice` hears a request for a device code,
+  // `onMenuShortcut` hears a menu choice, `onStatePatch` hears
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
   // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
@@ -306,6 +307,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "notifications",
     "onAppSetting",
     "onChatLink",
+    "onConnectDevice",
     "onDifferentiateColor",
     "onDraftCopyState",
     "onFullScreen",

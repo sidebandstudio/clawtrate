@@ -21,6 +21,7 @@ import {
   firstBotModel,
   newBotState,
   stateWord,
+  uncheckedLine,
 } from "../../ui/src/bots/words.ts";
 import { providerRowState } from "../../ui/src/bots/runs-on-words.ts";
 import { toSetUp } from "../../ui/src/setup/first-run-words.ts";
@@ -326,6 +327,41 @@ describe("accounts' words on the engine", () => {
     expect(toSetUp("codex", "this PC")).toBe(
       "Works with any ChatGPT plan, even the free one. Not on this PC.",
     );
+  });
+
+  it("#8989: Claude Code that is there and doesn't start says so on its page and in New bot, where one that couldn't be looked at still says that", () => {
+    const PC = { host: "studio", os: "Windows 11", arch: "x64" };
+    const seen = (row: Partial<ShellAgent>, from = welcomedOn(PC)) => {
+      const shell = shellOf([subscription("claude")], [agentRow("claude", row)]);
+      // Also what the page is let keep of it: a field no bound names would be dropped.
+      return enforceState(foldShell(foldAccounts(from, shell, READ, 10), shell, READ));
+    };
+    const says = (state: ClawtrateState) => {
+      const [account] = state.accounts.accounts;
+      return [
+        uncheckedLine(account!),
+        engineCreateLine(account!, true, "this PC"),
+        providerRowState(account!, [account!], 0, "this PC", 0).line,
+      ];
+    };
+    const broken = seen({ state: "unchecked", doesntStart: true });
+    const line = "Claude Code is installed, but it doesn't start.";
+    expect(broken.engineAgents?.[0]).toMatchObject({ doesntStart: true });
+    expect(says(broken)).toEqual([
+      line,
+      "Claude Code doesn't start on this PC, so it can't run this bot.",
+      line,
+    ]);
+    expect(firstBotModel(broken.accounts, null)).toBeNull();
+    // A look under way says nothing new of it.
+    const again = seen({ state: "looking" }, broken);
+    expect(again.accounts.accounts[0]).toMatchObject({ doesntStart: true });
+    expect(says(again)).toEqual(says(broken));
+    // As an engine from before it says it, too.
+    const before = seen({ state: "unchecked" }, broken);
+    expect(before.engineAgents?.[0]).not.toHaveProperty("doesntStart");
+    expect(says(before)).toEqual(Array(3).fill("Couldn't check Claude Code."));
+    expect(seen({ state: "ready" }, broken).accounts.accounts[0]).not.toHaveProperty("doesntStart");
   });
 
   it("#5467: an OpenCode no bot runs on yet can't be chosen in New bot, also while a look runs", () => {

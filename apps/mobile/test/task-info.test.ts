@@ -10,7 +10,8 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { seenWords } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
+import type { Viewer } from "../src/host/share.ts";
+import { NavBar, NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import type { Attachment } from "../src/task-files.ts";
@@ -113,8 +114,19 @@ async function draw(
       return { status: "content", bytes: 3, transfer: { id: null, chunks: 1, data: "AQID" } };
     throw new Error(`unexpected ${command.type}`);
   });
-  const open = vi.fn(async () => "closed");
+  const open = vi.fn(async (_name: string, _bytes: Uint8Array, _viewer: Viewer) => "closed");
+  const shareFile = vi.fn(async () => "dismissed");
+  const workFile = vi.fn(async () => ({
+    name: "report.pdf",
+    size: 3,
+    async *pieces() {
+      yield Uint8Array.of(1);
+      yield Uint8Array.of(2, 3);
+    },
+  }));
   const runtime = {
+    shareFile,
+    workFile,
     send,
     previews: { open },
     client: { store: { get: () => shown, subscribe: () => () => {} } },
@@ -161,7 +173,17 @@ async function draw(
     task = next;
     return act(async () => renderer.update(tree()));
   };
-  return Object.assign(renderer, { redraw, open, send });
+  return Object.assign(renderer, {
+    redraw,
+    open,
+    send,
+    shareFile,
+    workFile,
+    change: (next: unknown) => {
+      transcript = next;
+      return act(async () => renderer.update(tree()));
+    },
+  });
 }
 
 const textOf = (node: ReactTestInstance | string): string =>
@@ -795,6 +817,95 @@ describe("Task details", () => {
     },
   );
 
+  it("#9086: a folder file too large to preview can be saved in pieces when the engine allows it", async () => {
+    const name = "report.pdf";
+    const size = 10 * 1024 * 1024;
+    taskFileRead = async () => ({
+      status: "cannot-show",
+      facts: { name, path: name, size, updatedAt: 1, mimeType: "application/pdf" },
+      limit: { code: "text-too-large", size, limit: 5242880, savable: true },
+    });
+    const renderer = await draw(TASK, listed([{ name, updatedAt: 1 }]), true);
+    await act(async () => byId(renderer, "task-file-row")[0]!.props.onPress({ nativeEvent: {} }));
+    const save = renderer.root.find(
+      (node) =>
+        String(node.type) === "Pressable" && node.props.accessibilityLabel === "Save to Files",
+    );
+    await act(async () => save.props.onPress({ nativeEvent: {} }));
+    expect(renderer.workFile).toHaveBeenCalledWith(stamp, {
+      kind: "task",
+      key: TASK.key,
+      path: name,
+    });
+    expect(renderer.shareFile).toHaveBeenCalledWith(
+      name,
+      Uint8Array.of(1, 2, 3),
+      expect.anything(),
+    );
+  });
+
+  it("#9088: Preview, Share and Save wait for a changed file even when the new read fails", async () => {
+    const name = "report.pdf";
+    taskFileRead = async () => ({
+      status: "cannot-show",
+      facts: { name, path: name, size: 3, updatedAt: 1, mimeType: "application/pdf" },
+      limit: { code: "not-text-or-media", mimeType: null },
+      file: { bytes: 3, transfer: { id: null, chunks: 1, data: "AQID" } },
+    });
+    const renderer = await draw(TASK, listed([{ name, updatedAt: 1 }]), true);
+    await act(async () => byId(renderer, "task-file-row")[0]!.props.onPress({ nativeEvent: {} }));
+    const disabled = () =>
+      renderer.root
+        .findAll(
+          (node) =>
+            String(node.type) === "Pressable" &&
+            ["Preview", "Share", "Save to Files"].includes(node.props.accessibilityLabel),
+        )
+        .map((node) => node.props.disabled);
+    expect(disabled()).toEqual([false, false, false]);
+    const closed = Promise.withResolvers<string>();
+    renderer.open.mockReturnValueOnce(closed.promise);
+    await act(async () =>
+      renderer.root
+        .find(
+          (node) =>
+            String(node.type) === "Pressable" && node.props.accessibilityLabel === "Preview",
+        )
+        .props.onPress({ nativeEvent: {} }),
+    );
+    const next = Promise.withResolvers<unknown>();
+    taskFileRead = () => next.promise;
+    vi.useFakeTimers();
+    await renderer.change({
+      items: [],
+      runs: [
+        {
+          id: "run",
+          steps: [
+            {
+              kind: "tool",
+              id: "write",
+              toolName: "write",
+              files: { paths: [name] },
+              status: "done",
+            },
+          ],
+        },
+      ],
+    });
+    expect(disabled()).toEqual([true, true, true]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(texts(renderer)).toContain("Opening…");
+    expect(disabled()).toEqual([true, true, true]);
+    await act(async () => next.reject(new Error("Read failed.")));
+    // The reader the person already has open stays open.
+    expect(renderer.open.mock.calls[0]![2].gone()).toBe(false);
+    await act(async () => closed.resolve("closed"));
+    expect(disabled()).toEqual([true, true, true]);
+  });
+
   it("#8698: a PDF in the bot's folder offers Preview, Share and Save to Files, and isn't called one that can't be shown", async () => {
     const facts = { name: "report.pdf", path: "report.pdf", size: 3, updatedAt: 1 };
     taskFileRead = async () => ({
@@ -872,6 +983,52 @@ describe("Task details", () => {
     await press("390.md");
     await press("Back");
     expect(buttons(renderer).some((label) => label?.startsWith("390.md"))).toBe(true);
+  });
+
+  it("#9017: Back from a file goes to where the folder was left, and a folder opened anew to its top", async () => {
+    const entry = (path: string, kind: string) => ({
+      kind,
+      size: 1,
+      updatedAt: 1,
+      name: path.split("/").at(-1),
+      path,
+    });
+    const folder = { missing: false, nextOffset: 1, totalEntries: 1, checkedAt: 2 };
+    let answered = true;
+    const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
+    renderer.send.mockImplementation(async (command: BridgeCommand) => {
+      if (command.type !== "listWorkspace" || !answered) return new Promise(() => {});
+      const { path } = command;
+      return {
+        ...folder,
+        path,
+        entries: [path === "" ? entry("notes", "directory") : entry("notes/a.md", "file")],
+      };
+    });
+    const press = async (label: string) => {
+      const target = renderer.root.find(
+        (node) =>
+          String(node.type) === "Pressable" &&
+          String(node.props.accessibilityLabel).startsWith(label),
+      );
+      await act(async () => target.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    };
+    const list = () => byId(renderer, "task-folder").find((node) => "contentOffset" in node.props)!;
+    await press("Ada's workspace");
+    await press("notes");
+    expect(list().props.contentOffset.y).toBe(0);
+    await act(async () => list().props.onScroll({ nativeEvent: { contentOffset: { y: 640 } } }));
+    await press("a.md");
+    // The rows are there at once, before the folder was read again.
+    answered = false;
+    await press("Back");
+    expect(list().props.contentOffset.y).toBe(640);
+    expect(buttons(renderer).some((label) => label?.startsWith("a.md"))).toBe(true);
+    answered = true;
+    await press("Back");
+    await press("notes");
+    expect(list().props.contentOffset.y).toBe(0);
   });
 
   it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {
@@ -1153,4 +1310,26 @@ describe("Task details", () => {
       expect(buttons(beside)).toContain("Back to task info");
     },
   );
+});
+
+it("#9019: a long bot and computer name in the bar stays clear of the buttons beside it", async () => {
+  const setOptions = vi.fn<NavBarScreenValue["setOptions"]>();
+  const titleView = createElement("Pill");
+  let renderer: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(
+        NavBarScreen.Provider,
+        { value: { setOptions, holdBack: () => {} } },
+        createElement(NavBar, { title: "Ada", titleView }),
+      ),
+    );
+  });
+  const { headerTitle } = setOptions.mock.lastCall![0];
+  if (typeof headerTitle !== "function") throw new Error("no title view");
+  await act(async () => renderer.update(headerTitle({ children: "Ada" }) as never));
+  // The window is 390 points wide, and a button takes 72 on each side.
+  const [frame] = renderer!.root.findAll((node) => String(node.type) === "View");
+  expect(frame!.props.style).toEqual({ maxWidth: 246 });
+  expect(frame!.findAll((node) => String(node.type) === "Pill")).toHaveLength(1);
 });

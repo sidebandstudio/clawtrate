@@ -69,6 +69,7 @@ import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 import { JoinButtons, JoinWaiting, OpenedLinkTaker } from "./JoinWait.tsx";
 import {
   KEY_FOUND,
+  whereToMakeCode,
   keyByHand,
   MACHINE_WORDS,
   MACHINES_WORDS,
@@ -108,8 +109,6 @@ export const OTHER_WORDS = {
   leadsThere: "It leads to the computer that made it.",
   thatComputer: "that computer",
   where: "Where do I get one?",
-  openThere: "Clawtrate is open on that computer",
-  openThereLine: "In Connect a phone or computer, press Make a code, then Copy code.",
   phones: "Phones and other computers",
   phone: "Connect a phone or computer",
   phoneLine: (name: string) => `Makes a setup code for ${name}.`,
@@ -145,6 +144,10 @@ export const OTHER_WORDS = {
   engineStopped: "Clawtrate's engine stopped responding",
   engineStoppedShort: "Engine stopped responding",
   restartEngine: "Restart engine",
+  /** A full disk keeps that engine closed: its host looks again by itself, and Try again at once. */
+  diskFull: "The disk is full",
+  diskFullOn: (name: string) => `The disk is full on ${name}`,
+  diskFullLine: "Make some room and your bots come back by themselves.",
   notResponding: "Not responding",
   /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
@@ -167,8 +170,8 @@ export const OTHER_WORDS = {
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
     newer: "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
-    expired: "This code has expired. Make a new one on that computer.",
-    used: "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
+    expired: "This code has expired.",
+    used: "This code couldn't be used. It may have expired or been used already.",
     phone: "Clawtrate couldn't make a code.",
   },
   /** A link another computer made for itself, which only a connection to that computer can use. */
@@ -202,6 +205,8 @@ export const OTHER_WORDS = {
   /** In the chat of a kept view whose words weren't kept, until they come. */
   loadingMessages: "Loading messages…",
   away: "Can't reach this bot's computer right now.",
+  /** The same while this computer's own disk is full (`ConnectionState.diskFull`). */
+  awayDiskFull: "This bot can't answer until the disk has room.",
   /** The same while its engine is known to restart: it is back by itself, and so is Send. */
   awayRestarting: "You can keep writing. Sending works again after the restart.",
   holding: "You can send when this chat finishes syncing.",
@@ -399,7 +404,10 @@ export function connectProblem(
       return { line: MACHINES_WORDS.gone(again?.listed ?? "") };
     case "not-let-in": {
       if (answer.ended !== "nobody")
-        return { line: JOIN_WORDS.ended[answer.ended], reason: JOIN_WORDS.codeUsed };
+        return {
+          line: JOIN_WORDS.ended[answer.ended],
+          reason: `${JOIN_WORDS.codeUsed} ${whereToMakeCode(here)}`,
+        };
       const { title, line } =
         again?.thisMac || isOwnAddress(name)
           ? JOIN_WORDS.nobody.here
@@ -414,7 +422,7 @@ export function connectProblem(
         ...(answer.lan && lanCheck(answer.heldBack, here, OTHER_WORDS.connect)),
       };
     case "key":
-      return KEY_FOUND.sheet[answer.found](answer.name);
+      return KEY_FOUND.sheet[answer.found](answer.name, here);
     case "not-reached":
       return { line: OTHER_WORDS.notReached, reason: OTHER_WORDS.notReachedLine };
     case "added":
@@ -431,6 +439,9 @@ export function connectProblem(
         line: OTHER_WORDS.failed(answer.name),
         ...(answer.reason ? { reason: answer.reason } : {}),
       };
+    case "expired":
+    case "used":
+      return { line: `${OTHER_WORDS.problems[answer.kind]} ${whereToMakeCode(here)}` };
     default:
       return { line: OTHER_WORDS.problems[answer.kind] };
   }
@@ -492,10 +503,20 @@ export function waitStage(
   // It tries nothing more by itself, or only quietly: what stopped it, and Try again, at once;
   // never a try shown as under way. This computer's own engine, seen away past the host's limit.
   if (wait?.gaveUp || connection.status === "error") return "unreached";
+  // A full disk keeps this computer's own engine closed: its host looks again only now and then.
+  if (connection.diskFull) return "unreached";
   if (wait === undefined && connection.engine && seen.long) return "unreached";
   if (trying) return "trying";
   const slow = wait ? now - wait.since >= SLOW_MS : seen.slow;
   return slow ? "slow" : "opening";
+}
+
+/** What a full disk is said as: where the window lists several computers, with the name of this one. */
+export function diskFullTitle(homes: readonly BotHome[] | undefined): string {
+  const home = homes?.find((each) => each.current);
+  return home && homes!.length > 1
+    ? OTHER_WORDS.diskFullOn(homeInside(home))
+    : OTHER_WORDS.diskFull;
 }
 
 /** The card once the host stopped trying: the cause, and the one thing that fixes it. */
@@ -578,7 +599,7 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
     }
     case "key": {
       const ssh = connection.machine?.kept?.current === true;
-      const { line, ...words } = KEY_FOUND.words(gaveUp.found, name, ssh, other.name);
+      const { line, ...words } = KEY_FOUND.words(gaveUp.found, name, ssh, other.name, here);
       return { ...words, line: [line], key: true };
     }
   }
@@ -1253,10 +1274,12 @@ const CheckSsh = createContext<((target: string) => void) | undefined>(undefined
  */
 export function SshChoices({
   target,
+  primaryCode = target === undefined,
   onCheck,
   onConnected,
 }: {
   target?: string | undefined;
+  primaryCode?: boolean;
   onCheck?: ((target: string) => void) | undefined;
   onConnected?: (() => void) | undefined;
 }) {
@@ -1273,7 +1296,7 @@ export function SshChoices({
       <button
         type="button"
         className="button"
-        data-variant={target === undefined ? "primary" : undefined}
+        data-variant={primaryCode ? "primary" : undefined}
         onClick={() => open("", onConnected)}
       >
         {MACHINE_WORDS.connectByCode}
@@ -1943,7 +1966,11 @@ export function ConnectOtherBody({
           {shown.settings && <LocalNetworkButton />}
         </div>
       )}
-      {adds ? <CodeFirst onSsh={onSsh} /> : where && <WhereCode onSsh={onSsh} />}
+      {adds ? (
+        <CodeFirst here={here} onSsh={onSsh} />
+      ) : (
+        where && <WhereCode here={here} onSsh={onSsh} />
+      )}
       <div className="b-actions other-sheet-foot">
         {!where && !adds && (
           <button

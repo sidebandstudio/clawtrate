@@ -3,6 +3,7 @@ import {
   type ShownWidget,
   type WidgetSize,
   type WidgetTime,
+  CLOCK_HOURS,
   WIDGET_COLORS,
   widgetPart,
 } from "@clawtrate/core";
@@ -48,7 +49,7 @@ export function widgetTime(at: number, show: WidgetTime, now: number): string {
     case "days":
       return String(Math.max(0, days));
     case "clock":
-      return format({ hour: "numeric", minute: "2-digit" });
+      return format({ hour: "numeric", minute: "2-digit", ...CLOCK_HOURS });
     case "weekday":
       return format({ weekday: "short" });
     case "day":

@@ -529,6 +529,7 @@ describe("the away starter", () => {
           stdio: ["pipe", "pipe", "ignore"],
           detached: false,
           shell: false,
+          windowsHide: true,
         },
       ],
     ]);

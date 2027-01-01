@@ -101,6 +101,8 @@ import { callSelector, type CallRef } from "../work/links.tsx";
 import { appToRetry, callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
 import { WidgetCard } from "../widgets/WidgetCard.tsx";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
+import { OwnChanges } from "../bots/OwnChanges.tsx";
+import type { OwnChange } from "../bots/own-changes.ts";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";
 
@@ -1490,14 +1492,17 @@ export function RunFeed({ runId, reply }: { runId: string; reply: (run: Run) => 
  * while commands are shown (#3888). The gateway's skill notes that follow the run are a line of
  * their own under it, with their undo, whatever is shown (F-560); so, while commands are not shown,
  * is each change the run made that stays changed and has no line of its own (`ChangeLines`, #3888).
+ * What the bot changed of itself in the run is one line, which opens to the run's (`OwnChanges`).
  */
 export function RunLine({
   run,
   notes = [],
+  changes = [],
   botName = "",
 }: {
   run: Run;
   notes?: readonly SkillNoteItem[];
+  changes?: readonly OwnChange[];
   botName?: string;
 }) {
   const env = useContext(ActionEnvContext);
@@ -1524,8 +1529,22 @@ export function RunLine({
       ))}
     </>
   );
+  const withChanges = (own: ReactNode) =>
+    changes.length === 0 ? (
+      own
+    ) : (
+      <OwnChanges taskKey={taskKey} run={run} bot={botName} changes={changes}>
+        {own}
+      </OwnChanges>
+    );
   // Without commands shown there is no run line at all (#3888).
-  if (ctx?.quiet) return alone;
+  if (ctx?.quiet)
+    return (
+      <>
+        {withChanges(null)}
+        {alone}
+      </>
+    );
   const line = isTerminal(run.state) ? runLineOf(run, calls, ctx, drawn?.account) : null;
   // The line opens to the run's block. A run that called a Clawtrate tool has a pill for its line.
   const hidden = feeds?.hidden.get(run.id);
@@ -1535,29 +1554,33 @@ export function RunLine({
   ) : null;
   const folded = callsOf(hidden?.groups ?? []);
   if (!line)
-    return folded.length > 0 && isTerminal(run.state) ? (
+    return (
       <>
-        <ActionsLine id={run.id} calls={folded}>
-          {list}
-        </ActionsLine>
+        {withChanges(
+          folded.length > 0 && isTerminal(run.state) ? (
+            <ActionsLine id={run.id} calls={folded}>
+              {list}
+            </ActionsLine>
+          ) : null,
+        )}
         {alone}
       </>
-    ) : (
-      alone
     );
   return (
     <>
-      <RunLineView
-        runId={run.id}
-        line={line}
-        model={run.model}
-        reportedEffort={run.reportedEffort}
-        asked={run.asked}
-        fold={fold}
-        single={calls.length === 1 ? calls[0] : undefined}
-      >
-        {list}
-      </RunLineView>
+      {withChanges(
+        <RunLineView
+          runId={run.id}
+          line={line}
+          model={run.model}
+          reportedEffort={run.reportedEffort}
+          asked={run.asked}
+          fold={fold}
+          single={calls.length === 1 ? calls[0] : undefined}
+        >
+          {list}
+        </RunLineView>,
+      )}
       {alone}
     </>
   );
@@ -1656,8 +1679,13 @@ function LiveActions({ runId, callId }: { runId: string; callId: string | null }
 function openHolders(element: Element): void {
   const panel = element.closest<HTMLElement>(LIVE_FOLD);
   if (panel) openLiveFold(panel);
-  const line = element.closest<HTMLDetailsElement>("details.run-line");
-  if (line && !line.open) line.open = true;
+  // A run's line can be under the line of what the bot changed in it.
+  for (
+    let line = element.closest<HTMLDetailsElement>("details.run-line");
+    line;
+    line = line.parentElement?.closest<HTMLDetailsElement>("details.run-line") ?? null
+  )
+    line.open = true;
 }
 
 /**

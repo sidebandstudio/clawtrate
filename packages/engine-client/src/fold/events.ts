@@ -81,7 +81,7 @@ const isTargetState = (value: unknown): value is NonNullable<WorkItem["targetSta
   value === "open" || value === "archived" || value === "gone";
 
 const isTargetEnd = (value: unknown): value is NonNullable<WorkItem["targetEnd"]> =>
-  value === "replied" || value === "failed" || value === "stopped";
+  value === "replied" || value === "failed" || value === "stopped" || value === "no-reply";
 
 const isHandedEnd = (value: unknown): value is NonNullable<HandedTo["end"]> =>
   value === "failed" || value === "stopped" || value === "no-reply";
@@ -561,6 +561,7 @@ export const PROJECT: Record<string, Projector> = {
       ...handedToOf(payload.handedTo),
       ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
       ...(payload.via != null && { via: payload.via as NonNullable<Message["via"]> }),
+      ...(payload.notAtReset === true && { notAtReset: true as const }),
       ...(payload.cantChange === true && { cantChange: true as const }),
       ...(payload.directInstruction === true && { directInstruction: true as const }),
     };

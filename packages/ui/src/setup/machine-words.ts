@@ -2,7 +2,7 @@
 // and what stopped it. A run's results reach the page only as these lines: each is chosen by a
 // result's `state` (and `at`), and takes nothing of the result's but the machine's name, the SSH
 // user it was reached as, the computer on the way (`via`), the port the package checked (`port`),
-// and the commands the package builds (`lingerCommand`, `forget`).
+// a verified public key and its file name, and the commands the package builds (`lingerCommand`, `forget`).
 // `here` is this computer as the app says it: "this Mac", or "this PC".
 import {
   COMPUTERS_BUSY,
@@ -24,6 +24,11 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** Until when this computer's bots work: those in the app (`inApp`) stop with it too. */
 const awake = (here: string, inApp: boolean) =>
   `${inApp ? "Clawtrate is open and " : ""}${here} is awake`;
+
+// The app asking for a code can't tell whether the other computer has a team.
+export const whereToMakeCode = (here: string) =>
+  `On that computer, click Clawtrate in the ${here === "this PC" ? "tray" : "menu bar"}, then Connect a device. ` +
+  "For a team, an Owner can choose that computer in Settings › Computers and click Make a code.";
 
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",
@@ -148,6 +153,20 @@ export const MACHINE_WORDS = {
   noSshLine: "An administrator can add OpenSSH Client in Optional features.",
   noSshInfo: (here: string) =>
     `Clawtrate reaches other computers with OpenSSH, an optional part of Windows. Adding it takes an administrator of ${here}.`,
+  unknownHere: (name: string, here: string) => `${name} doesn't know ${here} yet`,
+  keyRefused: (name: string, here: string) => `${name} doesn't know ${here}'s SSH key yet.`,
+  onlyKeys: (name: string, here: string) =>
+    `It only takes SSH keys, and ${here}'s isn't there. Add it on ${name}, in your provider's console, or from a computer that still connects to it.`,
+  noKeyYet: (here: string, name: string) => `${sentence(here)} has no SSH key for ${name} yet.`,
+  cantCopyKey: (here: string) => `Clawtrate couldn't check ${here}'s SSH key.`,
+  codeInstead: (name: string) =>
+    `${name} only takes SSH keys. You can connect with a setup code instead.`,
+  copyKey: (here: string) => `Copy ${here}'s key`,
+  keyFile: (file: string) => `Public key file: ${file}`,
+  keyWhere: "Where does it go?",
+  keyPlace: (user: string, name: string) =>
+    `On its own line in the file .ssh/authorized_keys in ${user}'s home folder on ${name}.`,
+  keyCopyFailed: "Couldn't copy the key. Try again.",
   keyLocked: (name: string) => `Your SSH key for ${name} is locked`,
   keyLockedLine:
     "It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.",
@@ -214,11 +233,11 @@ export const keyByHand = (name: string) => ({
 export const KEY_FOUND = {
   list: { other: "Key changed", none: "No key" },
   /** `atStart`: the name as listed, for the head of a sentence. */
-  words: (found: KeyFound, name: string, ssh: boolean, atStart = name) =>
+  words: (found: KeyFound, name: string, ssh: boolean, atStart = name, here = "this Mac") =>
     found === "other"
       ? {
           title: `${atStart} shows a new key`,
-          line: `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on ${name}, ${ssh ? "press Connect again" : "make a setup code there and paste it here"}. If not, another computer may be answering at its address, so don't connect.`,
+          line: `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on ${name}, ${ssh ? "press Connect again." : `get a new setup code. ${whereToMakeCode(here)}`} ${ssh ? "If not" : "If no new key was made"}, another computer may be answering at its address, so don't connect.`,
         }
       : {
           title: `${atStart} has no key to show`,
@@ -236,14 +255,13 @@ export const KEY_FOUND = {
   adding: (name: string) =>
     `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, open ${name} in Settings › Computers and press Make a new key.`,
   sheet: {
-    other: (host: string) => ({
+    other: (host: string, here: string) => ({
       line: `${host} shows another key than the one in this code.`,
-      reason: "The code wasn't sent. Make a new one on that computer and paste it here.",
+      reason: `The code wasn't sent. ${whereToMakeCode(here)}`,
     }),
-    none: (host: string) => ({
+    none: (host: string, here: string) => ({
       line: `${host} has no key to show.`,
-      reason:
-        "The code wasn't sent. Update and restart Clawtrate on that computer, then make a new code there.",
+      reason: `The code wasn't sent. Update and restart Clawtrate there first. ${whereToMakeCode(here)}`,
     }),
   },
 } as const;
@@ -276,6 +294,7 @@ export const passphraseWords = (name: string, here: string) => ({
 export type StopWords = {
   title: string;
   line?: LinePart[];
+  sshKey?: { line: string; label: string; place: string; file?: string };
   /** A command to run once, with Copy. */
   code?: string;
   /** The explanation behind an "i". */
@@ -380,9 +399,44 @@ export function stopWords(
       }
       return { title: W.keyUnread(name), line: [W.keyUnreadLine], ...tryAgain };
     }
-    case "sign-in-failed":
-      if ((result as { why?: unknown }).why === "passphrase") return passphraseWords(name, here);
+    case "sign-in-failed": {
+      const { why, user, identity } = result as {
+        why?: string;
+        user?: string;
+        identity?: "none" | "unavailable" | { line: string; file?: string };
+      };
+      if (why === "passphrase") return passphraseWords(name, here);
+      const computer = name === run.name ? name.slice(name.indexOf("@") + 1) : name;
+      if (why === "other-methods")
+        return {
+          title: W.signInFailed(computer),
+          line: [W.keyRefused(computer, here)],
+          checkSsh: run.name,
+          ...tryAgain,
+        };
+      if (why === "keys-only" && identity) {
+        const retry = { button: "checkAgain", checkSsh: run.name } as const;
+        if (typeof identity === "string" || !user)
+          return {
+            ...retry,
+            byCode: true,
+            title: identity === "none" ? W.noKeyYet(here, computer) : W.cantCopyKey(here),
+            line: [W.codeInstead(computer)],
+          };
+        return {
+          ...retry,
+          title: W.unknownHere(computer, here),
+          line: [W.onlyKeys(computer, here)],
+          sshKey: {
+            line: identity.line,
+            label: W.copyKey(here),
+            place: W.keyPlace(user, computer),
+            ...(identity.file && { file: W.keyFile(identity.file) }),
+          },
+        };
+      }
       return { ...sshProblem(W.signInFailed(name), run.name), ...tryAgain };
+    }
     case "unreachable": {
       const online = added ? W.checkOn(name) : W.checkOnline(run.name);
       return {

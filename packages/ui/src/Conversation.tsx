@@ -40,6 +40,7 @@ import {
   isActive,
   isTerminal,
   lastSaidItem,
+  listedBots,
   LIVE_UPDATES_NOT_STARTED,
   mainTaskKey,
   noReplyWords,
@@ -258,6 +259,8 @@ import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { RoutineMadeLine } from "./routines/RoutineMade.tsx";
 import { RunsUsedLine } from "./bots/RunLimit.tsx";
+import { OwnChanges } from "./bots/OwnChanges.tsx";
+import { ownChangesByRun, type OwnChange } from "./bots/own-changes.ts";
 import { SettingChangeLine, SettingLine } from "./bots/SettingLine.tsx";
 import { HandedCard } from "./cards/HandedCard.tsx";
 import { withoutCardAnswers } from "./hand-to.ts";
@@ -516,7 +519,11 @@ export { cutRow, echoesError, heldByEngine, historyEnding };
 function TaskHeading({ task, bot, shown }: { task: Task; bot: Bot; shown: boolean }) {
   const main = task.isMain === true;
   return (
-    <h1 className={shown && !main ? "task-line" : "task-line visually-hidden"} tabIndex={-1}>
+    <h1
+      className={shown && !main ? "task-line" : "task-line visually-hidden"}
+      dir="auto"
+      tabIndex={-1}
+    >
       {main ? bot.name : task.title}
     </h1>
   );
@@ -1799,7 +1806,7 @@ const TranscriptView = memo(function TranscriptView({
       callRows(calls.before.get(item.id));
       const resumed = live.resumedBefore.get(item.id);
       if (resumed) rows.push(resumed);
-      // A skill note that follows a run is drawn with that run's line, as a line of its own (F-560).
+      // Drawn with its run's line.
       if (live.folded.has(item.id)) continue;
       if (item.role === "user") {
         // What ended the turn before this message sits under that turn: above the time
@@ -2358,7 +2365,10 @@ type LiveParts = {
   incomplete: Set<string>;
   /** History items that only repeat a failed run's error, which its card already says. */
   echoes: Set<string>;
-  /** Skill notes drawn with the line of the run they follow, as a line of their own (F-560). */
+  /**
+   * Rows drawn with a run's line: the skill notes that follow it, as a line of their own (F-560), and
+   * what its bot changed of itself in it (`OwnChanges`).
+   */
   folded: Set<string>;
   /** Runs whose cards the foot draws under their message, so the trailing cards leave them out. */
   drawsCards: Set<string>;
@@ -2458,6 +2468,12 @@ export function buildLive(
     for (const note of notes) folded.add(note.id);
     return notes;
   };
+  const changesIn = ownChangesByRun(transcript.items);
+  const changesOf = (run: Run): OwnChange[] =>
+    (changesIn.get(run.id) ?? []).map(({ id, line }) => {
+      folded.add(id);
+      return line;
+    });
   const shown = new Set(transcript.items.map((item) => item.id));
   // A run a restart put back that its agent took again says so once: before the row of its new
   // attempt's first reply when history draws it (true), else where its run's block begins.
@@ -2527,6 +2543,7 @@ export function buildLive(
         key={`line-${run.id}`}
         run={run}
         notes={isTerminal(run.state) ? notesAfter(run.anchorItemId, at) : []}
+        changes={changesOf(run)}
         botName={bot.name}
       />,
     );
@@ -2568,6 +2585,7 @@ export function buildLive(
         notes={
           shown.has(anchor) && isTerminal(run.state) ? notesAfter(anchor, nextUser(anchor)) : []
         }
+        changes={changesOf(run)}
         botName={bot.name}
       />,
     );
@@ -2639,9 +2657,24 @@ export function buildLive(
               ? notesAfter(anchor, nextUser(anchor))
               : []
           }
+          changes={changesOf(run)}
           botName={bot.name}
         />,
       );
+    } else {
+      const changes = changesOf(run);
+      if (changes.length > 0) {
+        signature.push(`changes:${changes.length}`);
+        foot.push(
+          <OwnChanges
+            key={`changes-${run.id}`}
+            taskKey={task.key}
+            run={run}
+            bot={bot.name}
+            changes={changes}
+          />,
+        );
+      }
     }
     const to = held || !isTerminal(run.state) ? null : earlierPlace(run, transcript);
     if (to !== null && placed.size === bubbles) {
@@ -3766,6 +3799,8 @@ export function Conversation({
           body={connection.engine ? null : "Loading this gateway's bots."}
           busy
         />
+      ) : listedBots({ bots, tasksByBot }).length > 0 ? (
+        <EmptyState title="Choose a bot" body={null} />
       ) : (
         <EmptyState
           title={cantMakeBots ? NO_BOTS_WORDS.title : "No bots to show"}
@@ -4132,7 +4167,9 @@ export function Conversation({
       {away !== null && (reconnecting !== null || needs?.line?.kind === "approval") && (
         <div className="saved-wait" role="status">
           {/* With no box here there is nothing to keep writing in. */}
-          <span className="other-wrap">{hasComposer ? away : OTHER_WORDS.away}</span>
+          <span className="other-wrap">
+            {hasComposer || connection.diskFull ? away : OTHER_WORDS.away}
+          </span>
         </div>
       )}
       {hasComposer &&
@@ -4223,7 +4260,9 @@ export function Conversation({
               </bdi>
             )}
             {task && !firstRun && task.isMain !== true && (
-              <span className="title-pill-task">{task.title}</span>
+              <span className="title-pill-task">
+                <bdi>{task.title}</bdi>
+              </span>
             )}
             {/* Where the rail isn't, the pill says it syncs. */}
             {saved && (

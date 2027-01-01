@@ -746,6 +746,41 @@ describe("a bot's tools for Settings › Providers", () => {
     expect(s.lines()).toEqual([]);
   });
 
+  it("#8989: the tools say that a program is there and doesn't start, never that it is signed out or not installed", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.failing.add("claude");
+    s.asked();
+    const claude = { subscription: "claude" };
+    const context = s.context();
+    const rows = context.programs!.list;
+    const programs = {
+      ...context.programs!,
+      list: () =>
+        rows().map((row) => ({
+          ...row,
+          ...(row.agent === "claude" && {
+            state: "unchecked" as const,
+            doesntStart: true as const,
+          }),
+        })),
+    };
+    const run = (tool: Tool, input: Record<string, unknown>) =>
+      s.run(tool, input, { ...context, programs });
+    const is = "Claude Code is installed on the bot's computer, but it doesn't start.";
+    expect(await run(listSubscriptions, {})).toContain(
+      "id claude: its program is on the bot's computer, but it doesn't start.",
+    );
+    expect(await run(refreshModels, claude)).toBe(`${is} Nothing changed.`);
+    await s.run(setBotModel, { subscription: "codex", model: "default" });
+    expect(await run(setBotModel, { ...claude, model: "default" })).toContain(
+      `Ada can't answer. ${is}`,
+    );
+    expect(await run(installAgent, { agent: "claude" })).toEqual({
+      refused: `${is} Only the person can install it again.`,
+    });
+  });
+
   it("#4093: refresh_models gives the line the count its reply says, 0 for a named one that lists none", async () => {
     const s = await settings();
     await s.run(listSubscriptions, {});

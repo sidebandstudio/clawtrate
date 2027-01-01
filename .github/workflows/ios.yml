@@ -1,7 +1,7 @@
 name: iOS
 
 # What runs when:
-# - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
+# - A ready pull request or a draft labeled "full checks" runs one Simulator job, "pr",
 #   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow,
 #   the core and engine code the phone runs, or a file the checks import from elsewhere
 #   (test/ci-ios-gate.test.ts checks that list).
@@ -12,6 +12,7 @@ name: iOS
 # does not gate merges: it keeps its failures in one open issue until a later run passes.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - ".github/workflows/ios.yml"
       - "apps/mobile/**"
@@ -62,16 +63,24 @@ permissions:
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
-# A newer push to a pull request replaces the older run; nightly and hand-started runs keep
-# their own.
+# Skipped events need their own group or they can cancel a run that just became eligible.
 concurrency:
-  group: ios-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: >-
+    ios-${{ github.event.pull_request.number &&
+    (github.event.action != 'labeled' || (github.event.pull_request.draft && github.event.label.name == 'full checks')) &&
+    (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full checks')) &&
+    format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
   # Validate the optional check input before any macOS runner starts, and pass it on as output.
   resolve:
     name: Validate check input
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.action == 'labeled' && github.event.pull_request.draft && github.event.label.name == 'full checks') ||
+      (github.event.action != 'labeled' &&
+      (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full checks')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

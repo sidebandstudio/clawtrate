@@ -8,7 +8,14 @@ import {
   type AppSource,
   type AppSummary,
 } from "@clawtrate/core";
-import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { featureUpdate } from "../feature-update.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
@@ -41,6 +48,8 @@ interface SurfaceProps {
   keep?: KeepAt | undefined;
   trial?: number | undefined;
   resting?: boolean;
+  /** The chat lies over the app: a form that came from it is there meanwhile. */
+  under?: boolean;
   onEdited?: (edited: boolean) => void;
   fallbackFocus?: RefObject<HTMLElement | null> | undefined;
   height?: number;
@@ -69,9 +78,20 @@ export function AppSurface(props: SurfaceProps) {
   const confirmed = connected && (engine !== place.engine || !place.pairing || !!pairing);
   if (confirmed && (engine !== place.engine || pairing !== place.pairing))
     setPlace({ engine, pairing });
-  const key = JSON.stringify([place.engine, place.pairing, props.app.id, props.trial]);
-  return <Surface key={key} {...props} {...place} connected={confirmed} />;
+  const keptPages = useKeptPages();
+  const appPlace = useAppPlace(place.engine, place.pairing, props.app.id);
+  // In Apps, the form opened from its chat with something unfinished in it. Out of view it waits
+  // with the other pages put away, where its chat finds it.
+  const readForm = () =>
+    props.keep || props.trial !== undefined || props.under
+      ? undefined
+      : keptPages?.handed(appPlace);
+  const form = useSyncExternalStore(keptPages?.subscribe ?? NEVER, readForm, readForm);
+  if (form && props.resting) return null;
+  const key = JSON.stringify([place.engine, place.pairing, props.app.id, props.trial, form]);
+  return <Surface key={key} {...props} {...place} form={form} connected={confirmed} />;
 }
+const NEVER = () => () => {};
 
 function Surface({
   connected,
@@ -79,6 +99,7 @@ function Surface({
   pairing,
   app,
   keep,
+  form,
   trial,
   height,
   onHeight,
@@ -86,7 +107,13 @@ function Surface({
   resting,
   onEdited,
   fallbackFocus,
-}: SurfaceProps & { connected: boolean; engine: string | null; pairing: string }) {
+}: SurfaceProps & {
+  connected: boolean;
+  engine: string | null;
+  pairing: string;
+  /** The place of the form this draws in Apps for its chat. */
+  form: string | undefined;
+}) {
   const bridge = useBridge();
   const canUndo = useClawtrateSelector(
     ({ connection }) =>
@@ -95,15 +122,20 @@ function Surface({
   const n = trial ?? app.version;
   const keptPages = useKeptPages();
   const appPlace = useAppPlace(engine, pairing, app.id);
-  const place = usePagePlace(keep?.task, keep?.file, app.id);
+  const cardPlace = usePagePlace(keep?.task, keep?.file, app.id);
+  const place = form ?? cardPlace;
   // The form put away with the chat comes back in the design it was begun in.
-  const [kept] = useState(() => keptPages?.waiting(place)?.about as Kept | undefined);
+  const [kept] = useState(() => keptPages?.about(place) as Kept | undefined);
   const [shown, setShown] = useState<{ app: OpenApp; n: number } | null>(() => {
     const at = kept?.n ?? n;
     const already = trial === undefined && engine ? openAlready(engine, app.id, at, pairing) : null;
     return already && { app: already, n: at };
   });
   const [edited, setEdited] = useState(kept !== undefined);
+  const own = !keep && !form && trial === undefined && edited;
+  useLayoutEffect(() => {
+    if (own && appPlace) return keptPages?.holdOwn(appPlace);
+  }, [own, keptPages, appPlace]);
   const [ready, setReady] = useState<typeof shown>(null);
   // An edit can arrive after the read starts. Decide against the latest frame state,
   // and never offer a design superseded while the person was typing.
@@ -172,8 +204,9 @@ function Surface({
           atRisk={running.atRisk}
           canUndo={app.saved && canUndo}
           resting={resting}
-          {...(keep && {
+          {...((keep || form) && {
             place,
+            inApps: form !== undefined,
             about: { n: shown.n, source: running.sources.get(shown.n)! } satisfies Kept,
           })}
           onEdited={(value) => {
@@ -293,6 +326,7 @@ function Running({
   result: initialResult,
   place,
   about,
+  inApps,
   height,
   onHeight,
   onUnsaved,
@@ -311,6 +345,7 @@ function Running({
   /** Where a card's form waits while its chat isn't drawn; absent where it is never put away. */
   place?: string | null;
   about?: Kept;
+  inApps?: boolean;
   height?: number;
   onHeight?: (height: number) => void;
   onUnsaved?: ((count: number) => void) | undefined;
@@ -392,6 +427,7 @@ function Running({
             place={place}
             version={String(about?.n)}
             about={about}
+            inApps={inApps}
           />
         )}
       </div>

@@ -561,6 +561,23 @@ describe("the bot's markdown on iOS", () => {
     ).toBe(" (/srv/ada/….txt)a (a.example)");
   });
 
+  it("#9015: a file's path stands beside its link only once the reply ended", () => {
+    for (const before of ["", "```\nx\n```\n\n"]) {
+      const reply = `${before}Read [the plan](out/plan.pdf), [notes][1] or [me](mailto:a@example.com).\n\n[1]: /srv/notes.md`;
+      const words = (blocks: Block[]) => {
+        const last = blocks.at(-1)!;
+        return last.t === "p" ? inlineText(last.children) : "";
+      };
+      expect(words(parseMarkdown(reply))).toBe(
+        "Read the plan (out/plan.pdf), notes (/srv/notes.md) or me (a@example.com).",
+      );
+      expect(words(createStreamingMarkdown()(reply))).toBe(
+        "Read the plan, notes or me (a@example.com).",
+      );
+      expect(words(parseMarkdown(reply))).toContain("(out/plan.pdf)");
+    }
+  });
+
   it("#8942: sources listed below a reply keep their numbers and open", () => {
     const reply = [
       "Sales grew 4% [1], mostly in [the north][north].[^a]",

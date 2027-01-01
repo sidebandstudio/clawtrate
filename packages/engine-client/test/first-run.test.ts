@@ -293,6 +293,7 @@ function signInOver(window: Peer, id: string, at: "providers" | "failed run" | "
       ...{ ...page, accounts },
       repair: {
         ...{ account, status: "not-signed-in" as const, checkAgain: () => {}, note: () => {} },
+        answered: true,
         ...{ current: yes, canStop: yes },
       },
     });

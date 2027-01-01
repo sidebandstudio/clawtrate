@@ -56,7 +56,13 @@ import {
 import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
-import { earlierFrom, shownRecord } from "../fold/record.ts";
+import {
+  earlierFrom,
+  onlyNewest,
+  shownRecord,
+  withEarlier,
+  type EarlierPage,
+} from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -127,6 +133,12 @@ type Turn = {
   failureKind?: string;
   failureMessage?: string;
   signIn?: string;
+  /** What the engine's card has beside it (`Turn.failureDetail`), and where it failed (`RoutineRun`). */
+  failureDetail?: string;
+  /** The model the agent refused, when the engine recorded it. */
+  failureChoice?: string;
+  elsewhere?: boolean;
+  ranOn?: string;
   /** When it ended; null or absent where the engine doesn't say. */
   endedAt?: number | null;
   waiting?: true;
@@ -204,6 +216,24 @@ const skipOf = (
   return skip === undefined ? {} : { lastSkip: skip };
 };
 
+/** How a turn failed; a kind this app doesn't know is `other`. */
+const failureKindOf = (turn: NonNullable<Turn>): RoutineFailure => {
+  const kind: unknown = turn.failureKind;
+  return ROUTINE_FAILURES.find((each) => each === kind && each !== "not-started") ?? "other";
+};
+
+/** How a run's turn failed, what the engine said beside it, and on which computer. */
+const failedAs = (turn: NonNullable<Turn>) => ({
+  failure: failureKindOf(turn),
+  ...(typeof turn.failureDetail === "string" &&
+    turn.failureDetail !== "" && { failureDetail: turn.failureDetail }),
+  ...(turn.failureKind === "model-refused" &&
+    typeof turn.failureChoice === "string" &&
+    turn.failureChoice !== "" && { failureChoice: turn.failureChoice }),
+  ...(typeof turn.elsewhere === "boolean" && { elsewhere: turn.elsewhere }),
+  ...(typeof turn.ranOn === "string" && { ranOn: turn.ranOn }),
+});
+
 /**
  * Why the last run failed, by kind: how its turn failed, a kind this app doesn't know being
  * `other`; or that the engine could not start it. Nothing for a run that didn't fail.
@@ -213,9 +243,7 @@ function failureOf(
   turn: Turn,
 ): { lastFailure: RoutineFailure } | Record<string, never> {
   if (turn !== null && turn.state === "failed") {
-    const kind: unknown = turn.failureKind;
-    const known = ROUTINE_FAILURES.find((each) => each === kind && each !== "not-started");
-    return { lastFailure: known ?? "other" };
+    return { lastFailure: failureKindOf(turn) };
   }
   return status === "failed" ? { lastFailure: "not-started" } : {};
 }
@@ -419,6 +447,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     ...(skip === undefined ? {} : { skip }),
     ...(missed === undefined ? {} : { missed }),
     ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
+    ...(failedTurn && run.turn && failedAs(run.turn)),
     completion: null,
     error: routineRunReason(failedTurn ? (run.turn?.failureMessage ?? null) : run.reason),
     ...(failedTurn &&
@@ -444,6 +473,14 @@ export function runOf(run: CheckInRun): RoutineRun {
     ...(waiting && waiting !== run.taskId && { waitingSessionKey: waiting }),
   };
 }
+
+/** Why a read failed. It changes nothing: with its answer lost there is nothing to check first. */
+const unread = (error: unknown): unknown =>
+  error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
+const asRead = <T>(read: Promise<T>): Promise<T> =>
+  read.catch((error: unknown) => {
+    throw unread(error);
+  });
 
 /** One check-in whole; null once it is gone. */
 async function readOne(client: EngineClient, id: string): Promise<CheckIn | null> {
@@ -646,7 +683,8 @@ function lister(client: EngineClient) {
       }));
     } catch (error) {
       if (listedOn(client) !== on) return;
-      const words = error instanceof Error ? error.message : String(error);
+      const why = unread(error);
+      const words = why instanceof Error ? why.message : String(why);
       client.store.update((state) => ({
         ...state,
         routines: { ...state.routines, status: "error", error: words },
@@ -810,18 +848,11 @@ type TaskRecord = NonNullable<ReturnType<EngineClient["record"]>>;
  * A task's record, read while it is followed. The wait ends with this connection, with the viewer
  * or after `RECORD_WAIT_MS`, and the follow always goes with it.
  */
-function recordOf(
-  client: EngineClient,
-  taskId: string,
-  signal: AbortSignal,
-  matches: (message: TaskRecord["messages"][number]) => boolean,
-): Promise<TaskRecord> {
+function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Promise<TaskRecord> {
   const on = client.state.connection.hello;
   client.follow(taskId);
   return new Promise((resolve, reject) => {
     let done = false;
-    let reading = false;
-    let before: string | undefined;
     const end = (settle: () => void) => {
       if (done) return;
       done = true;
@@ -838,20 +869,7 @@ function recordOf(
       if (connection.status !== "connected" || connection.hello !== on)
         return end(() => reject(new Error(NOT_CONNECTED)));
       const found = client.record(taskId);
-      if (!found || reading) return;
-      // loadEarlier stops at the transcript limit. Never repeat a read that made no progress.
-      const cursor = earlierFrom(found);
-      if (!found.earlier || !cursor || cursor === before || found.messages.some(matches))
-        return end(() => resolve(found));
-      before = cursor;
-      reading = true;
-      void client.loadEarlier(taskId).then(
-        () => {
-          reading = false;
-          check();
-        },
-        (error: unknown) => end(() => reject(error)),
-      );
+      if (found) end(() => resolve(found));
     };
     const timer = setTimeout(() => end(() => reject(new Error(NO_ANSWER))), RECORD_WAIT_MS);
     const cancel = () => clearTimeout(timer);
@@ -944,23 +962,20 @@ export const ROUTINE_COMMANDS = {
     await refresh(client);
   },
   async readBotRoutines(command, { client }) {
-    const { routines, omitted } = await readAll(client, command.botId);
+    const { routines, omitted } = await asRead(readAll(client, command.botId));
     return { routines: routines.map(heldAs(client)), omitted };
   },
   async readRoutine(command, { client }): Promise<RoutineDetail | null> {
     if (command.review) return reviewRoutine(client, command.id, command.stamp);
     if (command.stamp !== undefined) heldTo(client, command.stamp);
-    return wholeOne(client, command.id).catch((error: unknown) => {
-      // A read changes nothing: with its answer lost there is nothing to check first.
-      throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
-    });
+    return asRead(wholeOne(client, command.id));
   },
   async readRoutineRuns(command, { client }) {
     const byStart = cursors.get(client) ?? new Map<string, Cursor>();
     cursors.set(client, byStart);
     const after = command.offset === 0 ? null : byStart.get(`${command.id}\n${command.offset}`);
     if (after === undefined) throw new EngineRefusal("Read the newest runs first.");
-    const page = await runsPage(client, command.id, after, MAX_ROUTINE_RUNS);
+    const page = await asRead(runsPage(client, command.id, after, MAX_ROUTINE_RUNS));
     const runs = page.runs.map((run) => shownRun(client, run));
     if (page.next === null) return { runs, nextOffset: null };
     const nextOffset = command.offset + page.runs.length;
@@ -978,7 +993,7 @@ export const ROUTINE_COMMANDS = {
         .read(command.next ? "checkin.nextTeam" : "checkin.teamRecovery", { checkInId: command.id })
         .catch((error: unknown) => {
           if (error instanceof EngineRefusal && error.reason === "unknown read") return undefined;
-          throw error;
+          throw unread(error);
         }),
     );
   },
@@ -997,11 +1012,13 @@ export const ROUTINE_COMMANDS = {
     const key = (offset: number) => `${command.botId ?? ""}\n${offset}`;
     const after = command.offset === 0 ? null : byStart.get(key(command.offset));
     if (after === undefined) throw new EngineRefusal("Read the newest runs first.");
-    const page = (await client.read("checkins.runs", {
-      ...(command.botId === null ? {} : { botId: command.botId }),
-      limit: MAX_ROUTINE_RUNS,
-      ...(after === null ? {} : { after }),
-    })) as Page<"runs", HistoryRun>;
+    const page = (await asRead(
+      client.read("checkins.runs", {
+        ...(command.botId === null ? {} : { botId: command.botId }),
+        limit: MAX_ROUTINE_RUNS,
+        ...(after === null ? {} : { after }),
+      }),
+    )) as Page<"runs", HistoryRun>;
     const runs = page.runs.map((run) => historyRunOf(client, run));
     if (page.next === null) return { runs, nextOffset: null };
     const nextOffset = command.offset + page.runs.length;
@@ -1062,12 +1079,53 @@ export const ROUTINE_COMMANDS = {
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
     if (taskId === null) return { status: "none", reason: "no-session", error: null };
+    const { hello } = client.state.connection;
+    const held = await recordOf(client, taskId, signal);
+    // A prompt or its reply may be between the two visible parts. Read
+    // from the newest contiguous part, leaving the chat where it was.
+    let rows = onlyNewest(held);
     // The check-in and its message share the command's time. A later run in this task
     // must never stand in for one whose message has fallen out of the record.
-    const matches = (each: TaskRecord["messages"][number]) =>
-      each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt;
-    const record = shownRecord(await recordOf(client, taskId, signal, matches), client.hideOwn);
-    const asked = record.messages.find(matches);
+    const prompt = (row: TaskRecord["messages"][number]) =>
+      row.checkInId === command.id && row.role === "person";
+    const wanted = (row: TaskRecord["messages"][number]) =>
+      prompt(row) && row.createdAt === command.runAt;
+    // Read privately. Loading earlier into the chat would change every reader's place.
+    while (rows.earlier && !rows.messages.some(wanted)) {
+      const before = earlierFrom(rows);
+      if (signal.aborted) throw new Error(VIEWER_GONE);
+      if (client.state.connection.hello !== hello) throw new Error(NOT_CONNECTED);
+      if (!before || rows.skipped?.length) break;
+      // Waiting messages can precede the actual page in a small snapshot.
+      const edge = rows.messages.find(({ id }) => id === before);
+      if (!edge) break;
+      let page: EarlierPage | null;
+      try {
+        page = (await client.readNow("task.history", {
+          taskId,
+          before,
+          limit: 100,
+        })) as EarlierPage | null;
+      } catch (error) {
+        if (error instanceof EngineRefusal) break;
+        throw error;
+      }
+      if (signal.aborted) throw new Error(VIEWER_GONE);
+      if (client.state.connection.hello !== hello) throw new Error(NOT_CONNECTED);
+      if (
+        !page?.messages.length ||
+        page.skipped?.length ||
+        page.messages.at(-1)!.ordinal >= edge.ordinal
+      )
+        break;
+      // The same routine cannot start again while busy. Once a later prompt is
+      // on this page nothing after the page can belong to the run we want.
+      if (page.messages.some(prompt) && !page.messages.some(wanted)) {
+        rows = { sequence: held.sequence, task: held.task, live: {}, ...page };
+      } else rows = withEarlier(rows, page);
+    }
+    const record = shownRecord(rows, client.hideOwn);
+    const asked = record.messages.find(wanted);
     if (asked === undefined)
       return {
         status: "none",
@@ -1102,6 +1160,7 @@ export const ROUTINE_COMMANDS = {
     // nowhere here is, whenever it came.
     const here = new Set(items.map((item) => item.id));
     const readsChat =
+      rows === held &&
       turn !== undefined &&
       isTerminal(turn.state) &&
       items.length > 0 &&

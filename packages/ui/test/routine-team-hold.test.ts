@@ -192,6 +192,25 @@ describe("a routine held for its bot team's chat, under Routines", () => {
     }
   });
 
+  it("#8020: a held one-time team routine keeps Runs and details without a switch after its time", async () => {
+    const at = (ms: number): Routine["schedule"] => ({
+      ...held.schedule,
+      kind: "at",
+      everyMs: null,
+      at: new Date(ms).toISOString(),
+    });
+    for (const pausedReason of ["team", "team-lost"] as const) {
+      const once = { ...held, pausedReason, schedule: at(ran) };
+      const view = await shown(stateOf([once]));
+      expect(view.all("routine-switch")).toHaveLength(0);
+      await view.press(view.named("Runs and details for Morning check, Otto"));
+      expect(view.nav()).toMatchObject({ routine: once.id, run: null });
+      expect(view.sent.filter(({ type }) => WRITES.test(type))).toEqual([]);
+    }
+    const later = await shown(stateOf([{ ...held, schedule: at(Date.now() + 86_400_000) }]));
+    expect(later.all("routine-switch")).toHaveLength(1);
+  });
+
   it("#6496: two of the same name keep their own controls, and each opens its own page", async () => {
     const view = await shown(stateOf([held, { ...held, id: "r2" }]));
     const rows = view.all("routine-row");
@@ -481,8 +500,10 @@ describe("an open routine menu", () => {
       expect(run.props["aria-disabled"]).toBe(true);
       expect(run.props.onClick).toBeUndefined();
       // Only Run now waits: the menu is still there, and says why.
-      expect(run.props["aria-description"]).toMatch(
-        detail === first ? /^Update Clawtrate on / : /^This routine just changed\.$/,
+      expect(run.props["aria-description"]).toBe(
+        detail === first
+          ? "The engine on this Mac needs an update to run this routine from here."
+          : "This routine just changed.",
       );
       expect(view.named("Delete routine").props.onClick).toBeDefined();
     }

@@ -13,6 +13,7 @@ import { runsComputer } from "../access.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { ChevronIcon, TrendIcon } from "../icons.tsx";
 import { LookAgain } from "../bots/AccountChoices.tsx";
+import { GetHelpButton } from "../help-context.tsx";
 import { StateDot } from "../bots/parts.tsx";
 import { RunsOnSheet } from "../bots/RunsOnSubscription.tsx";
 import {
@@ -263,7 +264,7 @@ export function ProviderRow({
             {isDefault && <span className="providers-tag">{PROVIDERS_WORDS.default}</span>}
           </span>
           {shown && (
-            <span className="b-choice-sub">
+            <span className={unchecked ? "b-choice-sub b-wrap" : "b-choice-sub"}>
               {warn ? <span data-tone="warn">{shown}</span> : shown}
             </span>
           )}
@@ -287,7 +288,13 @@ export function ProviderRow({
         </span>
         <ChevronIcon />
       </button>
-      {unchecked && <LookAgain account={account} row={() => self.current} />}
+      {unchecked && (
+        <>
+          <LookAgain account={account} row={() => self.current} />
+          {/* One that doesn't start has it on the page its Set up, `beside`, opens. */}
+          {!(account.doesntStart && beside) && <GetHelpButton size={null} quiet={false} />}
+        </>
+      )}
       {beside}
     </li>
   );

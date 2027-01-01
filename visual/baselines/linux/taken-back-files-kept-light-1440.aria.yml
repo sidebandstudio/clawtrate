@@ -137,6 +137,8 @@
     - text: Telling it now…
     - 'group "Otto, working: Reading files."': Reading files · 1 action
     - status
+  - status: Editing a waiting message.
+  - button "Cancel"
   - list:
     - listitem:
       - text: seeds.txt 2 KB

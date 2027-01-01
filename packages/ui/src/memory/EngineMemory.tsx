@@ -13,6 +13,7 @@ import {
   type MemoryUnread,
 } from "@clawtrate/core";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { seesProfile } from "../access.ts";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -24,6 +25,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
+import { EMPTY_IMPORT, ImportNotes } from "./ImportNotes.tsx";
 import { NoteSharing, type ShareFocus } from "./NoteSharing.tsx";
 import { PREVIEW_CONTEXT } from "./context-preview.ts";
 import { ContextPreview } from "./ContextPreview.tsx";
@@ -32,6 +34,7 @@ import {
   forgotLine,
   ABOUT_YOU,
   ABOUT_YOU_LINE,
+  ABOUT_YOU_OWNERS,
   botGroupLine,
   conversationLine,
   memoryGroups,
@@ -143,6 +146,10 @@ export function useMemoryItems({
   const [missingShares, setMissingShares] = useState<MemoryItems["missingShares"]>();
   const [shareTeams, setShareTeams] = useState<string[]>([]);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
+  const [canImport, setCanImport] = useState(false);
+  // Preview context replaces the list. Keep the selection and Undo here for this bot and machine.
+  const [noteImport, setNoteImport] = useState(EMPTY_IMPORT);
+  const importing = noteImport.notes.length > 0 || noteImport.receipt !== null;
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -285,6 +292,7 @@ export function useMemoryItems({
       (list) => {
         if (!active) return;
         setItems(list.items);
+        setCanImport(list.importNotes === true);
         setShareTeams(list.shareTeams ?? []);
         setMissingShares(list.missingShares);
         setUnread(list.unread);
@@ -471,7 +479,12 @@ export function useMemoryItems({
           type="submit"
           className="button"
           data-variant="primary"
-          disabled={locked || !canSave(current) || !current.text.trim()}
+          disabled={
+            locked ||
+            !canSave(current) ||
+            !current.text.trim() ||
+            (isAboutYou(current) && !seesProfile(connection))
+          }
         >
           Save memory
         </button>
@@ -506,6 +519,9 @@ export function useMemoryItems({
           chat
         )}
         {after}
+        {item.source.by === "person" &&
+          item.source.importedFile &&
+          ` · ${item.source.importedFile}`}
         {item.source.by === "bot" && chat === null && ` · ${SOURCE_CHAT_GONE}`}
         {opening && ` · ${OPENING_CHAT}`}
       </>
@@ -649,8 +665,26 @@ export function useMemoryItems({
         Add
       </button>
     );
+    const addFromFiles = key === "bot" &&
+      botId !== null &&
+      items &&
+      canImport &&
+      (canEdit || (!online && importing)) &&
+      !failed.length && (
+        <ImportNotes
+          add={addButton}
+          value={noteImport}
+          onChange={setNoteImport}
+          botId={botId}
+          stamp={gatewayStamp(connection)}
+          items={items}
+          locked={locked || !!draft || !canEdit || connection.gatewayId === null}
+          write={write}
+        />
+      );
+    const reviewing = !adding && addFromFiles && noteImport.notes.length > 0;
     return (
-      <section key={key} data-group={key}>
+      <section key={key} data-group={key} data-reviewing={reviewing ? "" : undefined}>
         {scope?.atTitle && canEdit && failed.length === 0 && (
           <PageAction>
             <button
@@ -715,12 +749,12 @@ export function useMemoryItems({
             <div className="facts m-empty">
               <div>
                 <span>{NOTHING_SAVED}</span>
-                {addButton}
+                {!addFromFiles && addButton}
               </div>
             </div>
           )
         )}
-        {adding ? form(draft) : list.length > 0 && addButton}
+        {adding ? form(draft) : addFromFiles || (list.length > 0 && addButton)}
       </section>
     );
   };
@@ -842,7 +876,10 @@ export function EngineMemory({
     if (document.activeElement !== noteRow.current) title.current?.focus();
   }, [note]);
 
-  const groups = useMemo(() => items && memoryGroups(items, usesProfile), [items, usesProfile]);
+  // About you is its owner's alone: anyone else sees it only over a text they typed there before.
+  const owner = seesProfile(connection);
+  const aboutYou = usesProfile && (owner || (draft !== null && isAboutYou(draft)));
+  const groups = useMemo(() => items && memoryGroups(items, aboutYou), [items, aboutYou]);
   const turns = useMemo(() => groups && readingTurns(groups), [groups]);
   if (previewing)
     return (
@@ -906,20 +943,20 @@ export function EngineMemory({
       {head}
       {groups && (
         <>
-          {groups.personal ? (
-            group(
-              "personal",
-              ABOUT_YOU,
-              ABOUT_YOU_LINE,
-              groups.personal,
-              { scope: "personal", label: "Add something about you" },
-              rowOf,
-            )
-          ) : (
-            <p className="b-hint" data-group="personal">
-              {profileOffLine(name)}
-            </p>
-          )}
+          {groups.personal
+            ? group(
+                "personal",
+                ABOUT_YOU,
+                owner ? ABOUT_YOU_LINE : ABOUT_YOU_OWNERS,
+                groups.personal,
+                { scope: "personal", label: "Add something about you" },
+                rowOf,
+              )
+            : owner && (
+                <p className="b-hint" data-group="personal">
+                  {profileOffLine(name)}
+                </p>
+              )}
           {group(
             "bot",
             remembersGroup(name),

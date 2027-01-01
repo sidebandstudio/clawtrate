@@ -1075,6 +1075,56 @@ test.describe("a team's open chat", () => {
     expect(rows[asked + 1]).toContain("Otto is listing them.");
   });
 
+  test("#8012: Find opens the matching team answer and shows the words beyond Show all", async ({
+    page,
+  }) => {
+    await open(page, "long");
+    const answer = said(page, "Otto").last();
+    await expect(answer.getByRole("button", { name: "Show all of Otto's answer" })).toBeVisible();
+    await box(page).fill("Keep this draft");
+    await box(page).press("ControlOrMeta+f");
+    const field = page.getByRole("textbox", { name: "Find in conversation" });
+    await field.fill("closest match");
+    await expect(
+      answer.getByRole("button", { name: "Show less of Otto's answer" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(answer.getByText("No. 21 is the closest match.")).toBeInViewport();
+    await expect(field).toBeFocused();
+    await answer.getByRole("button", { name: "Show less of Otto's answer" }).click();
+    await settle(page);
+    // Find goes on looking as the chat changes. It doesn't open again what was folded since.
+    await expect(answer.getByRole("button", { name: "Show all of Otto's answer" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await field.press("Escape");
+    await expect(box(page)).toHaveValue("Keep this draft");
+  });
+
+  test("#8012: Search opens the matching team answer and shows the words beyond Show all", async ({
+    page,
+  }) => {
+    await open(page, "long");
+    const answer = said(page, "Otto").last();
+    await expect(answer.getByRole("button", { name: "Show all of Otto's answer" })).toBeVisible();
+    await box(page).fill("Keep this draft");
+    await page.keyboard.press("ControlOrMeta+K");
+    const palette = page.getByTestId("search-palette");
+    await palette.getByRole("combobox", { name: "Search" }).fill("closest match");
+    await palette
+      .getByTestId("search-group-messages")
+      .getByRole("option")
+      .filter({ hasText: "closest match" })
+      .click();
+    await expect(palette).toHaveCount(0);
+    await expect(answer).toHaveAttribute("data-found", "ring");
+    await expect(
+      answer.getByRole("button", { name: "Show less of Otto's answer" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(answer.getByText("No. 21 is the closest match.")).toBeInViewport();
+    await expect(box(page)).toHaveValue("Keep this draft");
+  });
+
   test("#4322: a long answer shows its start, and all of it on a press, which keeps the reader's place", async ({
     page,
   }) => {

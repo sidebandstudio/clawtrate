@@ -371,6 +371,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.sendsApart === true && { sendsApart: true as const }),
+    ...(task.waitingApart && { waitingApart: task.waitingApart }),
     ...(task.runningOn !== undefined && { runningOn: task.runningOn }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
@@ -448,6 +449,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.launcherRefused === true && { launcherRefused: true }),
+  ...(agent.doesntStart === true && { doesntStart: true }),
   ...(agent.version === undefined ? {} : { version: agent.version }),
   ...(agent.programNeeds === undefined ? {} : { programNeeds: agent.programNeeds }),
   ...(agent.programUntried === undefined ? {} : { programUntried: agent.programUntried }),

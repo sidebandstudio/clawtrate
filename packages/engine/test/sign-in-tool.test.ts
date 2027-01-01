@@ -40,6 +40,8 @@ import {
   type SetUpEnd,
   type StartSetUpProgram,
 } from "../src/index.ts";
+import { INSTALL_WORDS } from "../src/agents/install-line.ts";
+import type { WindowsInstall, WindowsInstalls } from "../src/agents/install-windows.ts";
 import { clockTime } from "../src/checkins/commands.ts";
 import { briefTurnText, replyTurnText } from "../src/turns/handoff.ts";
 import { ADD_REFUSALS, subscriptionDeciders } from "../src/subscriptions/record.ts";
@@ -237,12 +239,15 @@ async function engineWith(
     bot?: Frame;
     /** The system the engine says it runs on. */
     platform?: NodeJS.Platform;
+    /** On Windows, how it installs. */
+    windowsInstalls?: WindowsInstalls;
     /** Puts into the record what it opens on, before the engine starts. */
     before?: (record: EngineRecord, db: DatabaseSync) => void;
   } = {},
 ) {
   const { stand = standIn(), log, before } = options;
   const home = join(tempDir("engine-sign-in-"), "home");
+  const person = realpathSync(tempDir("person-"));
   if (before !== undefined) {
     mkdirSync(home, { mode: 0o700 });
     const path = join(home, "record.sqlite");
@@ -296,12 +301,20 @@ async function engineWith(
     home,
     ownerSecret: SECRET,
     agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapterFor(kind)] as const)),
-    env: { PATH: stand.path },
+    env: {
+      PATH: stand.path,
+      ...(options.windowsInstalls && {
+        ...{ USERPROFILE: "C:\\Users\\Ada", LOCALAPPDATA: join(person, "AppData", "Local") },
+      }),
+    },
     clock,
     setUp: {
       start: stand.start,
       platform: options.platform ?? "darwin",
-      home: realpathSync(tempDir("person-")),
+      home: person,
+      ...(options.windowsInstalls && {
+        ...{ windowsInstalls: options.windowsInstalls, isPlain: () => true },
+      }),
       canRun: () => true,
       fetch: async (url) => {
         stand.fetched.push(url.href);
@@ -1831,6 +1844,30 @@ describe("#3873: a bot installs an agent's program", () => {
     expect(shown.requests).toEqual([]);
     expect(said(shown)).toEqual([]);
     expect(e.stand.fetched).toEqual([]);
+  });
+
+  it("#2109: on Windows even the owner's own ask, to a bot that may do everything, waits for a card, and nothing starts before it", async () => {
+    const prepare = vi.fn<WindowsInstall["prepare"]>(async () => "not-genuine");
+    const e = await without(
+      { [INSTALL]: [install()] },
+      { platform: "win32", windowsInstalls: { codex: { files: [], prepare } } },
+    );
+    await e.say(INSTALL);
+    const shown = await e.when(
+      (each) => openCard(each) !== undefined || turnsEnded(1)(each) || e.stand.launches.length > 0,
+    );
+    expect(openCard(shown)).toMatchObject({ prompt: INSTALL_WORDS.card("Codex") });
+    expect(e.stand.launches).toEqual([]);
+    const { turnId, id: requestId } = openCard(shown)!;
+    const allow = { turnId, requestId, answer: { optionId: "allow_once" } };
+    expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
+    await e.launched(1);
+    expect(e.stand.launches[0]!.command).toMatch(/icacls\.exe$/u);
+    e.stand.children[0]!.exit(0);
+    await e.launched(2);
+    e.stand.children[1]!.exit(0);
+    expect(refusal(await e.ended(1), "install")).toBe(INSTALL_WORDS.failed["not-genuine"]("Codex"));
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 
   it("#3873: where the engine can't install it, and while someone else's install is under way, the bot is told so and nobody is asked", async () => {

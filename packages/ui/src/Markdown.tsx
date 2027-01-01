@@ -11,10 +11,13 @@ import {
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import {
   parseThreadLink,
+  readsRightToLeft,
+  THREAD_LINK_PREFIX,
   MAX_COPY_BUILD_MS,
   MAX_COPY_HTML_CHARS,
   MAX_MARKDOWN_NESTING,
 } from "@clawtrate/core";
+import { UNSPACED_MARKS } from "@clawtrate/engine/gfm";
 import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
 import { questionTree } from "@clawtrate/engine/question-words";
 import type { Root } from "mdast";
@@ -29,7 +32,8 @@ import {
   readInFull,
 } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
-import { parsePlaceAddress, parseSettingAddress } from "@clawtrate/engine/wire";
+import { ReplyMainChat } from "./MainChatButton.tsx";
+import { MAIN_CHAT_LINK, parsePlaceAddress, parseSettingAddress } from "@clawtrate/engine/wire";
 import { SettingLinkButton } from "./bots/SettingLink.tsx";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
@@ -55,6 +59,8 @@ type Node = {
     dataFootnoteRef?: unknown;
     dataFootnoteBackref?: unknown;
     dataReplyTag?: unknown;
+    dir?: string;
+    dataEachLine?: string;
   };
   data?: { meta?: string };
   children?: Node[];
@@ -182,6 +188,41 @@ export class DiagramBoundary extends Component<
   }
 }
 
+/**
+ * Each block of the text, and each in a quote, is read the way its own words are. So is each line of
+ * a paragraph whose lines differ, such as a sentence and its translation. Code has no say, since an
+ * Arabic sentence may begin with a command, nor has a chat's chip, which shows its own title. A
+ * block of code keeps its own direction.
+ */
+export function readEitherWay() {
+  const words = (node: Node, lines: boolean): string => {
+    if (node.tagName === "br") return "\n";
+    if (node.tagName === "code" || String(node.properties?.href).startsWith(THREAD_LINK_PREFIX))
+      return "";
+    return (
+      (lines ? node.value : node.value?.replace(/\s/g, " ")) ??
+      (node.children ?? []).map((kid) => words(kid, lines)).join("")
+    );
+  };
+  const visit = ({ children }: Node, around: "ltr" | "rtl") => {
+    for (const node of children ?? []) {
+      if (node.type !== "element" || node.tagName === "pre") continue;
+      const classes = node.properties?.className;
+      const text = words(node, Array.isArray(classes) && classes.includes(LINES));
+      const turned = readsRightToLeft(text);
+      const dir = turned ? "rtl" : "ltr";
+      if (dir !== around) node.properties = { ...node.properties, dir };
+      if (node.tagName === "blockquote") visit(node, dir);
+      else if (
+        node.tagName === "p" &&
+        text.split("\n").some((line) => /\p{L}/u.test(line) && readsRightToLeft(line) !== turned)
+      )
+        node.properties = { ...node.properties, dataEachLine: "" };
+    }
+  };
+  return (tree: Node) => visit(tree, "ltr");
+}
+
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
@@ -207,6 +248,14 @@ const componentsFor = (reply: boolean): Components => ({
     const { dataFootnoteRef, dataFootnoteBackref } = (node as Node | undefined)?.properties ?? {};
     if (dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined)
       return <span data-generated="">{children}</span>;
+    if (href === MAIN_CHAT_LINK.href)
+      return reply ? (
+        <span data-counted={node ? textOf(node as Node) : ""}>
+          <ReplyMainChat />
+        </span>
+      ) : (
+        <>{children}</>
+      );
     const setting = href ? (parseSettingAddress(href) ?? parsePlaceAddress(href)) : null;
     if (setting) return reply ? <SettingLinkButton link={setting} /> : <>{children}</>;
     const link = href ? parseThreadLink(href) : null;
@@ -245,8 +294,8 @@ const componentsFor = (reply: boolean): Components => ({
   },
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
-  table: ({ children }) => (
-    <div className="table-wrap" ref={nameTableScroller}>
+  table: ({ children, dir }) => (
+    <div className="table-wrap" dir={dir} ref={nameTableScroller}>
       <table>{children}</table>
     </div>
   ),
@@ -465,7 +514,8 @@ function useCleanCopy() {
 /** Only the custom anchor sees a local path. It never becomes an href or an image source. */
 const keepLinks = (url: string, key: string) =>
   key === "href" &&
-  (parseThreadLink(url) ||
+  (url === MAIN_CHAT_LINK.href ||
+    parseThreadLink(url) ||
     parseSettingAddress(url) ||
     parsePlaceAddress(url) ||
     isFileLink(url) ||
@@ -478,17 +528,24 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
   this.parser = () => tree;
 }
 
+/** `remark-gfm` with the engine's own marks beside it (`gfm.ts`). */
+function unspacedMarks(this: { data(): object }) {
+  const data = this.data() as { micromarkExtensions?: unknown[] };
+  (data.micromarkExtensions ??= []).push(UNSPACED_MARKS);
+}
+
 const bareAddresses = () => endBareAddresses;
 
-const PLAIN_REMARK_PLUGINS = [remarkGfm, bareAddresses];
+const PLAIN_REMARK_PLUGINS = [remarkGfm, unspacedMarks, bareAddresses];
 const TYPED_REMARK_PLUGINS: Options["remarkPlugins"] = [
   remarkGfm,
+  unspacedMarks,
   bareAddresses,
   typedMarkup,
   [drawLines, { typed: true }],
 ];
-const REPLY_REMARK_PLUGINS = [remarkGfm, bareAddresses, replyMarkup, drawLines];
-const REHYPE_PLUGINS = [numberDiagrams, breakOnce, keepCodeWhole];
+const REPLY_REMARK_PLUGINS = [remarkGfm, unspacedMarks, bareAddresses, replyMarkup, drawLines];
+const REHYPE_PLUGINS = [numberDiagrams, breakOnce, readEitherWay, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered
 // components: links, file cards and previews belong to the task drawing them.
@@ -596,7 +653,7 @@ export const QuestionText = memo(function QuestionText({
 }) {
   const tree = plain || nestingOf(text) > MAX_MARKDOWN_NESTING ? null : questionTree(text);
   return (
-    <span className="md question-text">
+    <span className="md question-text" dir={readsRightToLeft(text) ? "rtl" : undefined}>
       {tree === null ? (
         <span className="question-line">{text}</span>
       ) : (

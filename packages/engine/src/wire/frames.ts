@@ -117,6 +117,16 @@ export interface Task {
   cantDelete?: true;
 }
 
+/**
+ * On the line of what a bot changed of itself: the turn it did that in, and `setup` when that turn
+ * was asked to set the bot up (`message.send`'s `setup`). Absent on one made outside a turn, and from
+ * an engine before it: an app then draws the line by itself, and never guesses its turn.
+ */
+export interface MadeInTurn {
+  turnId?: string;
+  setup?: true;
+}
+
 /** A bot's change to one of Clawtrate's settings, as its line keeps it (`Message.change`). */
 export interface SettingChange {
   /** The change's own command: `setting.undo` names it. */
@@ -245,7 +255,7 @@ export interface Message {
     to: number;
     undone: boolean;
     replacedBy?: string;
-  };
+  } & MadeInTurn;
   /**
    * On the line that says its bot lowered its own weekly limit to `to` tokens with
    * `set_week_limit`, or set a first one (`from` null): as `limitLowered` is for its daily run
@@ -259,7 +269,7 @@ export interface Message {
     to: number;
     undone: boolean;
     replacedBy?: string;
-  };
+  } & MadeInTurn;
   /**
    * On a message the engine wrote in a bot team's chat, or a task under it: the run it asked
    * `fromBot` for, in `fromTask`, ended without finishing. Its text says so in plain words; it is
@@ -384,6 +394,12 @@ export interface Message {
    * it again.
    */
   from?: PersonShown;
+  /**
+   * With a team, on a message a person sent: it doesn't name this app's person as its sender, so the
+   * engine refuses them to have it sent again at a plan's reset (`message.at-reset`), and no other
+   * message goes with it (`saidInto`). Absent from an engine before it.
+   */
+  notAtReset?: true;
   /**
    * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
    * the person's own. Also on one with no `from`, where the label over the message before it stands
@@ -743,7 +759,7 @@ export const REPLY_PREVIEW_CHARS = 512;
  * What a person said into the run of their message `first`, that one first and the rest in order:
  * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
  * run and those it retries. A message that got a run of its own is in none of them, and one that
- * `went` again by itself has gone already.
+ * `went` again by itself has gone already. One marked `notAtReset` goes with no other.
  */
 export function saidInto(
   first: Message,
@@ -754,6 +770,8 @@ export function saidInto(
   const more = messages.filter(
     (each) =>
       each.id !== first.id &&
+      !first.notAtReset &&
+      !each.notAtReset &&
       each.role === "person" &&
       // A client sent it: no routine's, no other bot's and none of the engine's own words.
       each.commandId !== null &&
@@ -1182,6 +1200,10 @@ export const MAX_QUOTE_CHARS = 1_000;
 export const QUOTE_TOO_MANY = `A message quotes at most ${MAX_MESSAGE_QUOTES} passages.`;
 export const QUOTE_COMMENT_TOO_LONG = `Shorten the comment to ${MAX_QUOTE_CHARS.toLocaleString("en-US")} characters.`;
 
+/** A relative target in a bot's reply. Only the task holding the reply supplies the bot. */
+export const MAIN_CHAT_LINK = { href: "clawtrate-chat:main", label: "Open main chat" } as const;
+export const MAIN_CHAT_MARKDOWN = `[${MAIN_CHAT_LINK.label}](${MAIN_CHAT_LINK.href})`;
+
 /** A message links at most this many tasks. */
 export const MAX_MESSAGE_LINKS = 8;
 
@@ -1442,6 +1464,7 @@ export type TaskLine =
       kind: "skill-learned";
       botId: string;
       turnId: string;
+      setup?: true;
       changeId: string;
       name: string;
       change: "made" | "changed";
@@ -1553,7 +1576,7 @@ export type TaskLine =
    * turned on (`asking`). `bot.setting.undo` naming `changeId` puts back what was there while the
    * setting is as the change left it; `undone` once it has.
    */
-  | {
+  | ({
       kind: "bot-setting-changed";
       botId: string;
       changeId: string;
@@ -1561,13 +1584,13 @@ export type TaskLine =
       job?: string;
       jobCut?: boolean;
       undone: boolean;
-    }
+    } & MadeInTurn)
   /**
    * `mac-view-only`: the task's bot changed itself to View only (`MacLevel`). `computer.level.undo`
    * naming `changeId` puts back what was there, while the level is as the change left it; `undone`
    * once it has.
    */
-  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
+  | ({ kind: "mac-view-only"; botId: string; changeId: string; undone: boolean } & MadeInTurn)
   /**
    * `asking-turned-off`: the person turned the task's bot's Ask before changes off, on the card it
    * asked with (`AgentRequest.stopAsking`), from its next run. `by`: the owner, or a paired device
@@ -1604,7 +1627,7 @@ export type TaskLine =
    * the Undo, null where the model offers none. `replacedBy` is the engine's own: the command that
    * changed the setting after this change, which Undo never replaces.
    */
-  | {
+  | ({
       kind: "run-setting-changed";
       botId: string;
       changeId: string;
@@ -1614,8 +1637,8 @@ export type TaskLine =
       to: string;
       undone: boolean;
       replacedBy?: string;
-    }
-  | {
+    } & MadeInTurn)
+  | ({
       kind: "run-setting-changed";
       botId: string;
       changeId: string;
@@ -1624,7 +1647,7 @@ export type TaskLine =
       to: false;
       undone: boolean;
       replacedBy?: string;
-    }
+    } & MadeInTurn)
   /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
@@ -2223,7 +2246,7 @@ export interface HandoffOutcome {
 }
 
 /** How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`). */
-export type TargetEnd = "replied" | "failed" | "stopped";
+export type TargetEnd = "replied" | "failed" | "stopped" | "no-reply";
 
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
@@ -2271,10 +2294,12 @@ export interface WorkItem {
   messagedBotId?: string;
   targetState?: "open" | "archived" | "gone";
   /**
-   * How the message's own run, that task's first turn, ended: `failed`, `stopped`, or `replied` when
-   * a call that waited was given its reply. None while it runs, for a reply no call was given (one
-   * that comes back is a message of its own, `fromTask`), once the task is deleted, or from an engine
-   * before it said so.
+   * How the message's own run, that task's first turn, ended: `failed`, `stopped`, `replied` when a
+   * call that waited was given its reply, or `no-reply` when it finished with no words and no file.
+   * None while it runs, for a reply no call was given (one that comes back is a message of its own,
+   * `fromTask`), for one that was only a file, once the task is deleted, or from an engine before it
+   * said so.
+   * A client that doesn't know a word leaves it out.
    */
   targetEnd?: TargetEnd;
   /**
@@ -3145,10 +3170,11 @@ export type ReferenceOrigin = { kind: "file"; name: string } | { kind: "passage"
 
 /**
  * Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier").
- * `from`: the reference the person saved it from, when they gave one.
+ * `from` names a Knowledge reference. `importedFile` names a local file the person picked
+ * for its notes without giving the bot the file.
  */
 export type MemorySource =
-  | { by: "person"; from?: ReferenceOrigin }
+  | { by: "person"; from?: ReferenceOrigin; importedFile?: string }
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
@@ -3921,6 +3947,11 @@ export interface ShellAgent {
    */
   launcherRefused?: true;
   /**
+   * With `unchecked` only: the program is there and doesn't start, not even to say its version.
+   * One that Windows doesn't start at all is `launcherRefused`.
+   */
+  doesntStart?: true;
+  /**
    * With `unknown` only: the program isn't signed in, and all it can run are its own models.
    * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
    */
@@ -3956,7 +3987,8 @@ export interface ShellAgent {
   updateFrom?: string;
   /**
    * With `programNeeds`, on Windows: the last look found the very copy the one before it found, the
-   * same file saying the same version. Never where it is: that is a path of the person's.
+   * same file saying the same version. Never where it is: that is a path of the person's. With one
+   * that doesn't start, on any system: the same file, not changed since.
    */
   sameCopy?: true;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
@@ -4182,6 +4214,12 @@ export interface ShellTask extends Task {
    * only to who may write in the task. Absent while one can join, and from an engine before it.
    */
   sendsApart?: true;
+  /**
+   * While a turn of it runs: the messages waiting in it that `queued.send-now` would not tell to that
+   * turn, by their ids, as the turn holds words that aren't their person's alone. Said only to who
+   * may write in the task. Absent while there are none, and from an engine before it.
+   */
+  waitingApart?: string[];
   /**
    * While a run of it is in progress, one a request holds included: the machine bots work on it runs
    * on, by its session's id, whatever its bot moved to since; null for this engine's own computer.
@@ -4647,6 +4685,8 @@ export interface HelpProgram {
   state: AgentState;
   /** With `not-found` (`ShellAgent.launcherRefused`); absent from an engine before it. */
   launcherRefused?: true;
+  /** The program is there and doesn't start (`ShellAgent.doesntStart`), whatever `state` a bot's own is in. */
+  doesntStart?: true;
   version?: string;
   /** The command a person runs to sign in, where it is the program's own; null otherwise. */
   signInCommand: string | null;
@@ -5115,6 +5155,8 @@ export interface ShellMove {
    * go once it is taken out.
    */
   cantGo?: string;
+  /** Where the unfinished copy is, for someone who can manage this move. */
+  unfinished?: { engineId: string; botId: string; createdAt: number };
 }
 
 /**

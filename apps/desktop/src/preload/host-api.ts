@@ -120,6 +120,8 @@ export type DesktopHostApi = {
   chooseFolder(): Promise<string | null>;
   /** The first launch after the move from an OpenClaw gateway is past. */
   gatewayWelcomeSeen(): Promise<void>;
+  /** The local connection that offered Connect a device. */
+  onConnectDevice(listener: (origin: string) => void): () => void;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
   onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;

@@ -328,12 +328,16 @@ function recipientState(run: LinkedRun | undefined): BotMessageState | null {
   }
 }
 
-/** What the engine's record says became of a message, as the card's state (`Step.messaged`). */
+/**
+ * What the engine's record says became of a message, as the card's state (`Step.messaged`).
+ * `no-reply` is told from a reply that may still come by the recipient's run, which is over.
+ */
 const ENGINE_STATES = {
   waiting: "started",
   refused: "not-sent",
   failed: "failed",
   stopped: "recipient-stopped",
+  "no-reply": "no-reply-yet",
   "timed-out": "no-reply-yet",
   "cut-off": "no-reply-yet",
 } as const satisfies Record<string, BotMessageState>;
@@ -344,7 +348,8 @@ const ENGINE_STATES = {
  * once the record says that bot replied, which is its own line or in the call's result, so the card
  * holds no reply; else what the record says became of it. The engine keeps no status, so the card
  * claims none (`resultStatus` null). A call that failed gives its result as `error`: the engine's
- * reason when it was refused, or the person's words for it (`refusal`) when it was for its files. When the recipient's own run failed it gives none, since that result
+ * reason when it was refused, or the person's words for it (`refusal`) when it was for its files.
+ * When the recipient's own run failed or finished with nothing said it gives none, since that result
  * says nothing of the run.
  */
 function engineMessageCard(
@@ -352,6 +357,8 @@ function engineMessageCard(
   run: Run,
   messaged: NonNullable<Step["messaged"]>,
 ): BotMessageCard {
+  const theirs =
+    messaged.outcome === "failed" ? "failed" : messaged.outcome === "no-reply" ? "completed" : null;
   return {
     id: `${run.id}:${step.id}`,
     stepId: step.id,
@@ -370,11 +377,11 @@ function engineMessageCard(
     reply: null,
     recipientRunId: messaged.turnId ?? null,
     ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
-    recipientRunState: messaged.outcome === "failed" ? "failed" : null,
+    recipientRunState: theirs,
     recipientRunHasAnswer: false,
     resultStatus: null,
     error:
-      step.status === "failed" && messaged.outcome !== "failed"
+      step.status === "failed" && theirs === null
         ? (messaged.refusal ?? str(step.result?.text))
         : null,
     deliveryUncertain: false,

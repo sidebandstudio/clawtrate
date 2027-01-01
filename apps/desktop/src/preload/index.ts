@@ -352,6 +352,18 @@ const api: DesktopHostApi = {
         },
       }
     : {}),
+  onConnectDevice(listener) {
+    const take = () => ipcRenderer.send("clawtrate:device-menu:take");
+    const show = (_event: IpcRendererEvent, origin: string) => listener(origin);
+    ipcRenderer.on("clawtrate:device-menu", take);
+    ipcRenderer.on("clawtrate:device-menu:show", show);
+    // The click may have opened this window before the page had a listener.
+    take();
+    return () => {
+      ipcRenderer.removeListener("clawtrate:device-menu", take);
+      ipcRenderer.removeListener("clawtrate:device-menu:show", show);
+    };
+  },
   ...((process.platform === "darwin" || process.platform === "win32") && {
     setUnsent: (
       unsent: boolean | number,

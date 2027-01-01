@@ -1146,14 +1146,16 @@ describe("a message reads Replied only once the bot that asked was given the rep
     expect(says(e, bo)).toBe("replied");
   });
 
-  it("#3844: a reply with no words is no reply", async () => {
+  it("#6331: a reply with no words is no reply, told once and as read again", async () => {
     const { e, taskId, turnId, told } = await answering();
     const reply = e.call(taskId, turnId, messageBot, WAITS);
     const bo = e.started("bo")[0]!.id;
     e.end(bo, "finished");
     await reply;
-    expect(told).toEqual([]);
-    expect(says(e, bo)).toBeUndefined();
+    expect(told).toEqual([{ taskId: bo, targetState: "open", targetEnd: "no-reply" }]);
+    expect(says(e, bo)).toBe("no-reply");
+    e.restart();
+    expect(says(e, bo)).toBe("no-reply");
   });
 
   it("#3844: a call that didn't wait, in a turn that answers a reply, is told no reply of its own: that comes back as a message", async () => {

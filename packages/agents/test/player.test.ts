@@ -28,7 +28,6 @@ async function echo(
     exits.push(exit);
     wake();
   });
-  const received: unknown[] = [];
   const next = async <T>(from: T[]): Promise<T> => {
     while (from.length === 0) await new Promise<void>((resolve) => (wake = resolve));
     return from.shift()!;
@@ -38,8 +37,7 @@ async function echo(
     if (entry.type === "expect_outbound") {
       transport.send(options.change ? options.change(entry.frame, index) : entry.frame);
     } else if (entry.type === "emit_inbound") {
-      received.push(await next(inbox));
-      expect(received.at(-1)).toEqual(entry.frame);
+      expect(await next(inbox)).toEqual(entry.frame);
     } else {
       expect(await next(exits)).toEqual(
         entry.error === undefined
@@ -48,7 +46,6 @@ async function echo(
       );
     }
   }
-  return received;
 }
 
 /** A recording of the given entries, scenario "s". */
@@ -69,10 +66,7 @@ describe("the replay player", () => {
   it.each(RECORDINGS)("passes a faithful echo of %s", async (name) => {
     const recording = loadRecording(name);
     const player = playRecording(recording);
-    const received = await echo(recording, player.transport);
-    expect(received).toHaveLength(
-      recording.entries.filter((e) => e.type === "emit_inbound").length,
-    );
+    await echo(recording, player.transport);
     player.finish();
   });
 

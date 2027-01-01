@@ -629,3 +629,50 @@ it.each(["Stop", "settling it"] as const)(
     expect(await s.allowed()).toEqual([]);
   },
 );
+
+it("#8100: Stop computer use between two actions leaves the Mac to another bot while the run goes on", async () => {
+  const s = await studio("local");
+  for (const botId of Object.values(s.bots))
+    await send(s.me, "call", "computer.set", { botId, on: true });
+  const go = s.hold();
+  const [ada, bo] = [await s.task(), await s.task("Bo")];
+  const said = async (taskId: string) =>
+    (await s.record(taskId)).messages.filter((each) => each.role === "bot").at(-1)?.text;
+  await s.ask(ada);
+  await vi.waitFor(async () => expect(await said(ada)).toBe(SAW));
+  expect(await send(s.me, "call", "computer.stop", { taskId: ada })).toMatchObject({ value: true });
+  await s.ask(bo);
+  await vi.waitFor(async () => expect(await said(bo)).toBe(SAW));
+  expect(s.pictures()).toBe(2);
+  expect((await s.record(ada)).turns.at(-1)!.status).toBe("running");
+  go();
+  // The run that was stopped stays so, and takes nothing from the bot that has the Mac now.
+  expect((await s.ended(ada, 1)).said).toBe(STOPPED);
+  expect((await s.ended(bo, 1)).said).toBe(SAW);
+  expect(s.pictures()).toBe(3);
+});
+
+it("#8100: Stop computer use during an action leaves the Mac to another bot only once that has ended", async () => {
+  const s = await studio("local");
+  for (const botId of Object.values(s.bots))
+    await send(s.me, "call", "computer.set", { botId, on: true });
+  const picture = Promise.withResolvers<typeof PICTURE>();
+  vi.mocked(s.computerHost.perform).mockImplementationOnce(() => picture.promise);
+  const go = s.hold();
+  const [ada, bo] = [await s.task(), await s.task("Bo")];
+  const said = async (taskId: string) =>
+    (await s.record(taskId)).messages.filter((each) => each.role === "bot").at(-1)?.text;
+  await s.ask(ada);
+  await vi.waitFor(() => expect(s.pictures()).toBe(1));
+  expect(await send(s.me, "call", "computer.stop", { taskId: ada })).toMatchObject({ value: true });
+  await s.ask(bo);
+  // Bo is told why, and gets no picture.
+  await vi.waitFor(async () => expect(await said(bo)).toContain("studio"));
+  expect(s.pictures()).toBe(1);
+  picture.resolve(PICTURE);
+  await vi.waitFor(async () => expect(await said(ada)).toBe(STOPPED));
+  go();
+  expect((await s.ended(bo, 1)).said).toBe(SAW);
+  expect((await s.ended(ada, 1)).said).toBe(STOPPED);
+  expect(s.pictures()).toBe(2);
+});

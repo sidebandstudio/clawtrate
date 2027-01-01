@@ -8,11 +8,30 @@ export const MESSAGE_FOLDS = ".call-row-fold";
 /** A live row's panel while it is closed. */
 export const LIVE_FOLD = ".status-panel[hidden]";
 
+/** The closed line of what a bot changed of itself in a run, which holds the run's own line. */
+const CHANGES_FOLD = "details.own-changes:not([open])";
+
 /** Opens a live row's panel by its own control, which keeps the open state. */
 export function openLiveFold(panel: HTMLElement): void {
   document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
   // Shown at once, so what it holds can be scrolled to before the control's state is drawn.
   panel.hidden = false;
+}
+
+/** A team answer keeps all its words in the page but clips them until Show all. */
+export function openTeamAnswer(node: Node): boolean {
+  const bubble = node.parentElement?.closest<HTMLElement>(".team-body .bubble[data-folded]");
+  if (!bubble) return false;
+  const button = bubble
+    .closest(".team-body")
+    ?.querySelector<HTMLButtonElement>(
+      `.team-more[aria-controls="${CSS.escape(bubble.id)}"][aria-expanded="false"]`,
+    );
+  if (!button) return false;
+  button.click();
+  // As with the live panel, measure the match before the control redraws.
+  delete bubble.dataset.folded;
+  return true;
 }
 
 /** The run whose block a working line opens to, or null for anything else (#4730). */
@@ -25,11 +44,13 @@ export function runOfWorkingLine(line: Element | null | undefined): string | nul
 export function runLine(runId: string, root: ParentNode = document): HTMLElement | null {
   const run = CSS.escape(runId);
   const panel = root.querySelector(`.status-panel[data-live-run="${run}"]`);
-  return root.querySelector<HTMLElement>(
+  const line = root.querySelector<HTMLElement>(
     panel
       ? `[aria-controls="${CSS.escape(panel.id)}"]`
       : `details.run-line[data-run="${run}"] > summary`,
   );
+  // Under the closed line of what the bot changed, that line stands for it.
+  return line?.closest(CHANGES_FOLD)?.querySelector<HTMLElement>(":scope > summary") ?? line;
 }
 
 /**

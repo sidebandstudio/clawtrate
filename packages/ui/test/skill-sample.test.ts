@@ -233,10 +233,20 @@ it("#94: trying the saved edit uses the bot's own named subscription and starts 
   await page.answer("$50 and $51");
   expect(page.text()).toContain("$50 and $51");
   expect(page.text()).toContain(
-    "Nothing was opened or sent. The bot's own files and scripts weren't used.",
+    "The model answered. The bot's own files and scripts weren't used.",
   );
-  expect(page.status()).toEqual(["Nothing was opened or sent."]);
+  expect(page.status()).toEqual(["The model answered."]);
   expect(page.calls).toHaveLength(2);
+});
+
+it("#8097: the sample names the model that received it and confirms the answer", async () => {
+  const page = await open();
+  await page.sample();
+  await page.press(TRY);
+  await page.answer("Try this.");
+  expect(page.text()).toContain("Your skill and sample go to Codex · Garden · Small.");
+  expect(page.status()).toEqual(["The model answered."]);
+  expect(page.text()).not.toContain("Nothing was opened or sent.");
 });
 
 it("#94: no sample is offered when only another subscription can answer", async () => {
@@ -342,7 +352,7 @@ it("#94: Try and Cancel keep one button and the live status never includes the a
   await page.press(TRY);
   await page.answer("Here is a long answer");
   expect(page.button(TRY)).toBe(button);
-  expect(page.status()).toEqual(["Nothing was opened or sent."]);
+  expect(page.status()).toEqual(["The model answered."]);
 });
 
 it("#94: Settings keeps the sample across a reconnect but drops stale replies and another pairing’s words", async () => {
