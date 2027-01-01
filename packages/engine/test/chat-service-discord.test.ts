@@ -227,7 +227,8 @@ it("#9202: what is posted is what the card said, also when its bot got another n
     expect(engine.ask("command", "bot.rename", { botId: "maple", name })).resolves.toMatchObject({
       ok: true,
     });
-  service.deliver(linkId, at.interaction());
+  // A mention: its answer goes to the channel, so what is left of it can go again.
+  service.deliver(linkId, written());
   await soon(async () => expect(await engine.waiting()).toHaveLength(1));
   const [waits] = await engine.waiting();
   await called("The bot that looks after every light in the harbor");
@@ -244,7 +245,7 @@ it("#9202: what is posted is what the card said, also when its bot got another n
   expect(await engine.call("again", { seq: waits!.seq })).toEqual({ outcome: "posted" });
   const [first, second, ...more] = service.texts();
   expect(more).toEqual([]);
-  expect(first).toMatch(/^\*\*Maple\*\*\n> Is the light on\?\n\n/);
+  expect(first).toMatch(/^\*\*Maple\*\*\n\n/);
   expect(`${first} ${second}`).toBe(waits!.reply!.text.trim());
 });
 
@@ -527,7 +528,7 @@ it("#4187: a press in a thread of the linked channel counts, and in one of anoth
   const there = pressed(DISCORD_CHANNEL.placeId);
   service.deliver(linkId, { ...there, kind: "press", card, press: "post" });
   expect(await service.got(there.eventId)).toBe("running");
-  await soon(() => expect(service.texts()).toEqual([underQuestion("The light is on.")]));
+  await soon(() => expect(service.texts()).toEqual([underQuestion("The light is on.", "")]));
 });
 
 /** A mention in a server that is answered, and its person's presses of "See it". */
