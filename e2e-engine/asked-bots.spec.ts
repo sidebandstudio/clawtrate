@@ -43,6 +43,26 @@ test("#3873: a bot copies one of the person's bots and deletes one after a card,
   }
 });
 
+test("#9117: asked to delete itself, a bot goes after one press on its card, and Undo brings it back with its chat", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const { ask, card, row, transcript } = await askingPip(page, engine);
+    await ask(["delete_bot", { bot: "Pip" }]);
+    await expect(card).toContainText("Delete Pip?");
+    await expect(row("Pip")).toHaveCount(1);
+    await card.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(row("Pip")).toHaveCount(0);
+    const notice = page.locator(".rail-notice").filter({ hasText: "Pip was deleted" });
+    await notice.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(row("Pip")).toHaveCount(1);
+    await expect(transcript).toContainText("#call delete_bot");
+  } finally {
+    await engine.remove();
+  }
+});
+
 test("#3873: a bot stops taking other bots' messages, stops reading About you and asks again before a command, each with Undo, and gets more access back only after a card", async ({
   page,
 }) => {

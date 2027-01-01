@@ -1510,6 +1510,33 @@ export function Shell({
               ? "list"
               : "covered",
   );
+  // The open chat's bot, once the person allowed it there to delete itself: gone, it has Undo here,
+  // as a delete of the person's own has.
+  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp } | null>(null);
+  useEffect(() => {
+    const { bots, connection, transcripts } = state;
+    const left = leaving.current;
+    if (left !== null && !bots.some((each) => each.id === left.gone.id)) {
+      leaving.current = null;
+      if (connection.gatewayId === left.stamp.gatewayId && deleting === null)
+        offerRestore(left.gone, left.gone.name, left.stamp);
+      return;
+    }
+    const { bot, task } = selection;
+    if (!bot || !task) return;
+    const allowed = transcripts[task.key]?.approvals.some(
+      ({ id, setting, decision }) =>
+        setting === "bot-deleted" &&
+        decision === "allow-once" &&
+        id.includes(`:bot-deleted:${bot.id}:`),
+    );
+    if (!allowed || left?.gone.id === bot.id) return;
+    const { id, name, isDefault } = bot;
+    leaving.current = {
+      gone: { id, name, isDefault, open: task.key },
+      stamp: gatewayStamp(connection),
+    };
+  });
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.

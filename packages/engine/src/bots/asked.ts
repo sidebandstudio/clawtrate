@@ -5,10 +5,18 @@
 import { settingRefusal } from "../setting-refusal.ts";
 import { notBegun, runOf, settingNotTheOwner } from "../setting-changes.ts";
 import { unseenMessages } from "../tasks/new-messages.ts";
+import { personBegan } from "../turns/run-limit.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import type { Decider } from "../types.ts";
 import { BUSY, madeBy, makesNoMore, nameInLine } from "./make.ts";
-import { duplicateBot, removal, whyNotReady, WORKING, type DeletedBy } from "./record.ts";
+import {
+  duplicateBot,
+  removal,
+  stoppingRemoval,
+  whyNotReady,
+  WORKING,
+  type DeletedBy,
+} from "./record.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
 
 const NO_SUCH_BOT = "That bot does not exist.";
@@ -17,8 +25,10 @@ const PLACE = "the bot's settings";
 /** Its files are there, so nothing here can copy or move them. */
 const elsewhere = (name: string, done: "copied" | "deleted") =>
   `${nameInLine(name)} works on another computer, so it can't be ${done} from here.`;
-const NOT_ITSELF =
-  "You can't delete yourself: this chat would go with you. Only the person can delete you.";
+const ITSELF_NOT_ASKED =
+  "You can be deleted only when the person asks for it in a message of their own in this chat. Nothing was deleted.";
+const ITSELF_BUSY =
+  "You have more work going or waiting. Nothing was deleted. Ask the person to stop it or let it finish, then to ask again.";
 
 export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
   /**
@@ -60,7 +70,8 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
    * allowed its card: the bot `targetId` goes as Delete in its settings takes it with its folder
    * kept, but never with work of its own under way, nor with a message that came after `seen`, the
    * record's sequence as the card came. Its chat says so once that is done
-   * (`deletionLines` in `bots/record.ts`). A bot that failed may have no folder to keep.
+   * (`deletionLines` in `bots/record.ts`). A bot that failed may have no folder to keep. It may
+   * delete itself, in a run the person's own message began, which stops with it.
    */
   "bot.delete"(state, command) {
     const { targetId } = command.payload;
@@ -72,8 +83,8 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
     if (unasked !== undefined) return unasked;
     const target = typeof targetId === "string" ? state.bot(targetId) : undefined;
     if (target === undefined || target.status === "removed") return { refused: NO_SUCH_BOT };
-    if (target.id === bot.id)
-      return settingRefusal(NOT_ITSELF, { part: "delete", botId: target.id });
+    const itself = target.id === bot.id;
+    if (itself && !personBegan(state, turn)) return { refused: ITSELF_NOT_ASKED };
     if (target.worksOn !== null) return { refused: elsewhere(target.name, "deleted") };
     if (target.status !== "ready") {
       return settingRefusal(`${whyNotReady(target)} Only the person can delete it.`, {
@@ -81,12 +92,18 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
         botId: target.id,
       });
     }
-    if (state.botTurnRunning(target.id)) return { refused: WORKING };
+    if (itself) {
+      if (state.botActiveTurns(bot.id).some((id) => id !== turn.id))
+        return { refused: ITSELF_BUSY };
+    } else if (state.botTurnRunning(target.id)) return { refused: WORKING };
     // A delete under way already is one: a second would say the bot is still there.
     if (state.botWorkWaiting(target.id)) return { refused: BUSY };
     const unseen = unseenMessages(state, command, { botId: target.id });
     if (unseen !== undefined) return unseen;
     const deletedBy: DeletedBy = { botId: bot.id, taskId: task.id };
-    return removal(target, command.at, { requestId: command.id, deletedBy });
+    const remove = { requestId: command.id, deletedBy };
+    return itself
+      ? stoppingRemoval(state, target, command.at, remove)
+      : removal(target, command.at, remove);
   },
 };
