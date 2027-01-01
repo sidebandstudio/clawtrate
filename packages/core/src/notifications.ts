@@ -424,6 +424,13 @@ export function noticeTaskOver(
   return rowsReadOn(state) === notice.gatewayId && !mayAsk(taskIn(notice, state));
 }
 
+/**
+ * Every open request of `task` by its id, as the rows read on the connection open now have them;
+ * undefined where they don't say it of all of them.
+ */
+export const openRequestsNow = (task: Task, state: NoticeState): readonly string[] | undefined =>
+  rowsReadOn(state) === null ? undefined : mayAsk(task) ? task.openRequests : [];
+
 type NotifiedRequest = Pick<
   TaskNotice,
   "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId"

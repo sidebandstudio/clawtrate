@@ -8,7 +8,7 @@ import { draftHome, followDraft, writeDraftTasks } from "../src/Composer.tsx";
 import { writeDraftChips } from "../src/draft-chips.ts";
 import { GONE_WORDS as W, type GoneChat } from "../src/gone-chat.ts";
 import { DeletedChat, nothingUnsent, useUnsent } from "../src/DeletedChat.tsx";
-import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { keepWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf, type Attached } from "../src/kept-files.ts";
 import { addQuote, quotesAt, removeQuote } from "../src/quotes.ts";
 import { writeWords } from "../src/secret-draft.ts";
@@ -81,6 +81,12 @@ async function screen(gone: GoneChat) {
     tree.root.findAll((each) => each.type === "button" && textOf(each) === name)[0];
   return {
     said,
+    pressAnswer: (name: string) =>
+      act(async () => {
+        const card = tree.root.findAllByProps({ className: "card request" })[0]!;
+        const pressed = card.findAll((each) => each.type === "button" && textOf(each) === name)[0]!;
+        await (pressed.props.onClick as () => unknown)();
+      }),
     says: () => drawnText(tree.root),
     words: () => tree.root.findAllByProps({ "data-testid": "unsent-words" }).map(textOf)[0] ?? null,
     offers: (name: string) =>
@@ -318,4 +324,30 @@ it("#7507: Discard of a skill that storage had no room for leaves the one anothe
   } finally {
     globalThis.localStorage.setItem = setItem;
   }
+});
+
+it("#7949: after deletion, Copy and Discard act on the ordinary answer apart from the message", async () => {
+  const { at, gone } = deleted();
+  const words = (own: string) => JSON.stringify({ answer: { picked: [], own } });
+  writeDraft(at, "Water the beans");
+  keepWords(at + "|q1|question", words("Before dusk"));
+  keepWords(at + "|q2|question", words("Hidden answer"), true);
+  const shown = await screen(gone);
+  expect(shown.says()).toContain("Before dusk");
+  expect(shown.says()).not.toContain("Hidden answer");
+  await shown.pressAnswer(W.copy);
+  expect(copied).toEqual(["Before dusk"]);
+  await shown.pressAnswer(W.discard);
+  expect(shown.says()).not.toContain("Before dusk");
+  expect(shown.words()).toBe("Water the beans");
+  await shown.press(W.copy);
+  expect(copied).toEqual(["Before dusk", "Water the beans"]);
+});
+
+it("#7949: the deleted chat of someone else never offers an answer", async () => {
+  const { at, gone } = deleted();
+  keepWords(at + "|q1|question", JSON.stringify({ answer: { picked: [], own: "Before dusk" } }));
+  const shown = await screen({ ...gone, task: { ...gone.task, cantWrite: true } });
+  expect(shown.says()).not.toContain("Before dusk");
+  expect(shown.offers(W.discard)).toBe(false);
 });

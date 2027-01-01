@@ -78,16 +78,24 @@ const chat = (told: Told[], taskId = "t1"): Transcript =>
 /** The app as it starts: nothing in memory, and what the last one left in this device's storage. */
 async function app() {
   vi.resetModules();
-  const [{ BridgeProvider }, { CardEnvContext }, { QuestionCardView }] = await Promise.all([
-    import("../src/bridge.tsx"),
-    import("../src/cards/context.tsx"),
-    import("../src/cards/QuestionCard.tsx"),
-  ]);
+  const [{ BridgeProvider }, { CardEnvContext }, { QuestionCardView, UnsentAnswers }] =
+    await Promise.all([
+      import("../src/bridge.tsx"),
+      import("../src/cards/context.tsx"),
+      import("../src/cards/QuestionCard.tsx"),
+    ]);
   const sent: BridgeCommand[] = [];
   let took = Promise.withResolvers<null>();
   const card = async (
     first: Transcript,
-    { task = "t1", engine = "e1", answerOnly = false } = {},
+    {
+      task = "t1",
+      engine = "e1",
+      answerOnly = false,
+      recovery = false,
+      othersChat = false,
+      openRequests = null as string[] | null,
+    } = {},
   ) => {
     const on = { gatewayId: engine, target: 1, connectedAt: 9 };
     const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
@@ -99,17 +107,25 @@ async function app() {
     const drawn = (transcript: Transcript) => {
       const value = {
         ...{ taskKey: task, bot: { id: "fern", name: "Fern" }, bots: [], connection, transcript },
-        ...{ connected: true, runOf: () => transcript.runs[0] },
+        ...{
+          transcripts: { [task]: transcript },
+          othersChat,
+          openRequests,
+          connected: true,
+          runOf: () => transcript.runs[0],
+        },
         invoke: (command: BridgeCommand) => {
           sent.push(command);
           return (took = Promise.withResolvers<null>()).promise;
         },
       } as unknown as CardEnv;
-      const view = createElement(QuestionCardView, {
-        card: transcript.questions[0]!,
-        domId: "q",
-        answerOnly,
-      });
+      const view = recovery
+        ? createElement(UnsentAnswers)
+        : createElement(QuestionCardView, {
+            card: transcript.questions[0]!,
+            domId: "q",
+            answerOnly,
+          });
       return createElement(BridgeProvider, {
         bridge,
         children: createElement(CardEnvContext.Provider, { value }, view),
@@ -134,6 +150,7 @@ async function app() {
           (button.props.onClick as () => void)();
         }),
       option: () => tree.root.findAllByProps({ role: "radio" })[0]!.props,
+      recovered: () => tree.root.findAllByProps({ className: "unsent-answer" }).map(textOf),
       fields: () => those((tag) => tag === "textarea").map(({ value }) => value),
       says: (words: string) =>
         tree.root.findAll((each) => typeof each.type === "string" && textOf(each).includes(words))
@@ -172,7 +189,10 @@ async function app() {
     };
     return at;
   };
+  const { deletedAnswers, discardAnswer } = await import("../src/cards/unsent-answers.ts");
   return {
+    deletedAnswers,
+    discardAnswer,
     sent,
     card,
     takes: () => act(async () => took.resolve(null)),
@@ -597,4 +617,135 @@ it("#8375: a question opened again shows the answer typed in another window sinc
   const last = await second.card(transcript);
   expect(last.fields()).toEqual(["Friday"]);
   await last.close();
+});
+
+it("#7949: an answer typed here shows once its question closed on a page that isn't loaded, and once when it is", async () => {
+  const at = await (await app()).card(chat([asks(false)]));
+  await at.type("By the pond");
+  await at.close();
+  // Left before it closed, and opened again with that part of the chat not loaded.
+  const again = await app();
+  const latest = chat([]);
+  // Still open, or the list of chats doesn't say every one.
+  for (const openRequests of [["u1:q1"], null]) {
+    const open = await again.card(latest, { recovery: true, openRequests });
+    expect(open.recovered()).toEqual([]);
+    await open.close();
+  }
+  for (const other of [{ task: "t2" }, { engine: "e2" }, { othersChat: true }]) {
+    const elsewhere = await again.card(latest, { recovery: true, openRequests: [], ...other });
+    expect(elsewhere.recovered()).toEqual([]);
+    await elsewhere.close();
+  }
+  const page = await again.card(latest, { recovery: true, openRequests: [] });
+  expect(page.recovered()).toEqual(["By the pond"]);
+  expect(page.says("That question has closed.")).toBe(true);
+  // Nothing here says that they never went.
+  expect(page.says("Your unsent answer")).toBe(false);
+  await page.now(
+    chat([asks(false), ["request.answered", { ...Q, answer: { text: "In the shed" } }]]),
+  );
+  expect(page.recovered()).toEqual(["By the pond"]);
+  expect(page.says("Your unsent answer")).toBe(true);
+  await page.close();
+});
+
+it("#7949: words the bot has aren't offered once the older page shows its answer, nor hidden ones at all", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(false)]));
+  await at.type(WORDS);
+  await at.close();
+  const page = await here.card(chat([]), { recovery: true, openRequests: [] });
+  expect(page.recovered()).toEqual([WORDS]);
+  await page.now(chat([asks(false), older]));
+  expect(page.recovered()).toEqual([]);
+  expect(kept()).toBe("[]");
+  await page.close();
+  const secret = await here.card(chat([asks()], "t2"), { task: "t2" });
+  await secret.type("Hidden words");
+  await secret.close();
+  const hidden = await here.card(chat([], "t2"), {
+    ...{ task: "t2", recovery: true, openRequests: [] },
+  });
+  expect(hidden.recovered()).toEqual([]);
+  await hidden.close();
+});
+
+it("#7949: a receipt that arrives after the question closes leaves no answer to recover", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(false)]));
+  await at.type("By the pond");
+  await at.enter();
+  await at.close();
+  const closed = await here.card(chat([asks(false), older]), { recovery: true });
+  expect(closed.recovered()).toEqual([]);
+  await here.takes();
+  expect(closed.recovered()).toEqual([]);
+  await closed.close();
+  expect(kept()).not.toContain("By the pond");
+});
+
+const home = "engine:e1|t1";
+
+it.each(["discarded", "received by the bot"])(
+  "#7949: a second window stops offering an answer in a deleted chat once it is %s",
+  async (outcome) => {
+    const first = await app();
+    const at = await first.card(chat([asks(false)]));
+    await at.type("By the pond");
+    const second = await app();
+    // Both windows have their own copy in memory before storage changes.
+    expect(second.deletedAnswers(home).map(({ words }) => words)).toEqual(["By the pond"]);
+    if (outcome === "discarded") {
+      await at.close();
+      const [answer] = first.deletedAnswers(home);
+      first.discardAnswer(answer!);
+    } else {
+      await at.enter();
+      expect(first.sent).toMatchObject([
+        { type: "answerQuestion", answers: { answer: ["By the pond"] } },
+      ]);
+      await first.takes();
+      await at.close();
+    }
+    expect(kept()).toBe("[]");
+    expect(second.deletedAnswers(home)).toEqual([]);
+  },
+);
+
+it("#7949: a deleted chat still offers an answer that only this window could keep", async () => {
+  const first = await app();
+  const at = await first.card(chat([asks(false)]));
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    await at.type("By the pond");
+  } finally {
+    full.mockRestore();
+  }
+  await at.close();
+  expect(kept()).toBe("[]");
+  expect((await app()).deletedAnswers(home)).toEqual([]);
+  expect(first.deletedAnswers(home).map(({ words }) => words)).toEqual(["By the pond"]);
+});
+
+it("#7949: Discard takes the words it was shown with, never newer ones", async () => {
+  const here = await app();
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const at = await here.card(chat([asks(false)]));
+    await at.type("By the pond");
+    const [first] = here.deletedAnswers(home);
+    clock.mockReturnValue(now + 1);
+    await at.type("Near the gate");
+    await at.close();
+    here.discardAnswer(first!);
+    expect(here.deletedAnswers(home).map(({ words }) => words)).toEqual(["Near the gate"]);
+    here.discardAnswer(here.deletedAnswers(home)[0]!);
+    expect(kept()).toBe("[]");
+  } finally {
+    clock.mockRestore();
+  }
 });
