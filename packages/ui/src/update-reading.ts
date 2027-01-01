@@ -352,6 +352,8 @@ export function useDesktopUpdateSnapshot(
     ...(engineWaits && { engineWaits }),
     ...(engineFailed && { engineFailed }),
     ...(engineNewest && { engineNewest }),
+    /** The host the reading follows, with the chat's place kept over a restart. */
+    host,
     pending: reading.snapshot?.pendingTrack ?? reading.localChoice,
     retryRead: store.retryRead,
     check: store.check,

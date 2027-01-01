@@ -1,5 +1,6 @@
 import {
   initialState,
+  noDesktopUpdates,
   type ClawtrateBridge,
   type DesktopUpdateFailure,
   type DesktopUpdateSnapshot,
@@ -50,6 +51,7 @@ const withBridge = (children: ReturnType<typeof createElement>) =>
     children,
   });
 const idleReading = {
+  host: noDesktopUpdates,
   localChoice: null,
   computer: { name: "this Mac", own: true },
   working: false,
@@ -1321,6 +1323,7 @@ it("Settings › Updates as cards: one card, this build and its action first; Cr
           build: { releaseDate: "2026-10-01T00:00:00Z", commit: "abc" },
           whatsNew: { coming: [{ version: "1.1.0", items: ["New (#2)"] }], running: ["Old (#1)"] },
         },
+        host: noDesktopUpdates,
         localChoice: null,
         computer: { name: "this Mac", own: true },
         working: false,

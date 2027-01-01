@@ -65,6 +65,7 @@ import { ComputerQuestionProvider } from "./joining/ComputerQuestion.tsx";
 import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
+import { OnePaneUpdate } from "./ThisMacUpdate.tsx";
 import { Restarting } from "./Restarting.tsx";
 import { FeatureUpdates, type FeatureUpdateReading } from "./feature-update.tsx";
 import { ArrivedQuestion, offersBackgroundDownload, shownUpdateAction } from "./Updates.tsx";
@@ -404,6 +405,18 @@ export function App({
     ),
     [updated, windowMenu, waitingMessages, openUpdates],
   );
+  const chatUpdate = useMemo(
+    () => (
+      <UpdateButton
+        reading={updated}
+        waitingMessages={waitingMessages}
+        onOpenUpdates={openUpdates}
+        round
+        onlyThisMac
+      />
+    ),
+    [updated, waitingMessages, openUpdates],
+  );
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
   const botLink = useRef<OpenBot | null>(null);
   const openBot = useCallback((botId: string) => {
@@ -565,30 +578,35 @@ export function App({
                         settingsOpen={settingsOpen}
                         shown={serviceShown}
                       />
-                      <Shell
-                        state={state}
-                        {...(backgroundCover
-                          ? { cover: <BackgroundEngineCover read={backgroundRead} /> }
-                          : otherScreen
-                            ? {
-                                cover: (
-                                  <OtherComputerCover state={state} onOpenMachine={openComputer} />
-                                ),
-                              }
-                            : unclaimed
-                              ? { cover: <UnclaimedCover code={markCode} /> }
-                              : {})}
-                        info={info}
-                        onUnreadCount={onUnreadCount}
-                        railTop={railTop}
-                        onOpenSettings={openSettings}
-                        onOpenComputer={openComputer}
-                        settings={settings || null}
-                        onCloseSettings={closeSettings}
-                        inert={helpOpen}
-                        botLinkRef={botLink}
-                        watchLinkRef={watchLink}
-                      />
+                      <OnePaneUpdate.Provider value={chatUpdate}>
+                        <Shell
+                          state={state}
+                          {...(backgroundCover
+                            ? { cover: <BackgroundEngineCover read={backgroundRead} /> }
+                            : otherScreen
+                              ? {
+                                  cover: (
+                                    <OtherComputerCover
+                                      state={state}
+                                      onOpenMachine={openComputer}
+                                    />
+                                  ),
+                                }
+                              : unclaimed
+                                ? { cover: <UnclaimedCover code={markCode} /> }
+                                : {})}
+                          info={info}
+                          onUnreadCount={onUnreadCount}
+                          railTop={railTop}
+                          onOpenSettings={openSettings}
+                          onOpenComputer={openComputer}
+                          settings={settings || null}
+                          onCloseSettings={closeSettings}
+                          inert={helpOpen}
+                          botLinkRef={botLink}
+                          watchLinkRef={watchLink}
+                        />
+                      </OnePaneUpdate.Provider>
                     </ShellContexts>
                   ) : (
                     <ConnectScreen

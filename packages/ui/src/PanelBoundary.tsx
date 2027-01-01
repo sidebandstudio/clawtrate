@@ -17,6 +17,8 @@ type Props = {
   shows?: string;
   /** The dialog's name while the panel is one (the Work drawer): its fallback keeps it. */
   dialog?: string;
+  /** Drawn in the failed panel's place, where an older way to do the same is still there. */
+  instead?: ReactNode;
 };
 
 /** One panel that throws shows this in its place; the rail and the other panels stay. */
@@ -46,6 +48,7 @@ export class PanelBoundary extends Component<Props, { failed: boolean }> {
 
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
+    if (this.props.instead) return this.props.instead;
     return (
       <div
         className={this.props.className ? `empty ${this.props.className}` : "empty"}

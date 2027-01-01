@@ -1,6 +1,7 @@
 import { keepTabInside } from "./chat-focus.ts";
 import { GONE_WORDS, goneLine, type GoneChat } from "./gone-chat.ts";
 import { SettledChat } from "./SettledChat.tsx";
+import { OnePaneUpdate } from "./ThisMacUpdate.tsx";
 import { BesideAppContext, ChatApps } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -3074,6 +3075,7 @@ export function Conversation({
   restarting?: boolean;
 }) {
   const given = useWithRequest(recorded, task, setupAsk);
+  const paneUpdate = useContext(OnePaneUpdate);
   // On the engine a bot's question is a card only while it is open (`withOpenQuestions`).
   // An answer to a message sent straight to another bot is in that message's card, not a row.
   const givenItems = given?.items;
@@ -4218,6 +4220,7 @@ export function Conversation({
           >
             <BackIcon />
           </button>
+          {paneUpdate}
         </div>
         {finding && task && transcriptState === "normal" ? (
           <FindBar

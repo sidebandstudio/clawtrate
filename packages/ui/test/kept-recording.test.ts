@@ -3,6 +3,7 @@
 import {
   initialState,
   MAX_RECORDING_MS,
+  noDesktopUpdates,
   RECORDING_KEPT,
   scriptedSpeech,
   type BridgeCommand,
@@ -315,6 +316,7 @@ async function ready(at: ReturnType<typeof world>) {
   const reading = {
     restart,
     pending: null,
+    host: noDesktopUpdates,
     snapshot: {
       runningVersion: "1.0.0",
       selectedTrack: "stable",

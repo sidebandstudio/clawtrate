@@ -1389,6 +1389,43 @@ const thisMacFlow = () => {
     expect((await thisMac(next))!.last).toBeNull();
   });
 
+  test("#9097: Update in the panel updates the app, and the chat and draft come back", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    const { page, server, filePath, relaunch } = desktopApp;
+    await openNewBot(page, BOT);
+    const draft = "Ask about the boat tomorrow";
+    const box = page.getByTestId("composer-input");
+    await box.fill(draft);
+    await box.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(10, 18));
+    const entry = (page: Page, name: string) =>
+      page.getByTestId("titlebar").getByRole("button", { name, exact: true });
+    const panel = page.locator('[data-testid="this-mac-panel"]:popover-open');
+    await entry(page, "Update available").click();
+    await expect(panel).toContainText("An update is ready");
+    expect(server.requests).not.toContain(filePath);
+    await panel.getByRole("button", { name: "Update", exact: true }).dblclick();
+    await expect(panel).toContainText("Downloading the update…");
+    desktopApp.resume();
+    await expect
+      .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+      .toBe("restarting");
+    expect(server.requests.filter((path) => path === filePath)).toHaveLength(1);
+
+    const next = await relaunch("1.1.0");
+    const back = next.getByTestId("composer-input");
+    await expect(back).toHaveValue(draft, { timeout: 60_000 });
+    await expect
+      .poll(() =>
+        back.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd]),
+      )
+      .toEqual([10, 18]);
+    await entry(next, "Updated to 1.1.0").click();
+    await next.keyboard.press("Escape");
+    await expect(entry(next, "Updated to 1.1.0")).toHaveCount(0);
+  });
+
   test("#9097: the app killed during the download comes back to the chat and draft, says so, and Settings still updates it", async ({
     desktopApp,
   }) => {

@@ -1,0 +1,183 @@
+/* This Mac's update panel: the mark and what is ready, the Mac's row, who it waits for, what is new,
+   and one button. It settles in as today's panel does. */
+.this-mac-panel {
+  --panel-width: min(360px, calc(100vw - 18px));
+  left: min(anchor(left), calc(100vw - var(--panel-width) - 9px));
+  max-height: calc(100dvh - 60px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+}
+
+.this-mac-head {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+}
+
+.this-mac-head img {
+  flex: none;
+  border-radius: 11px;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.this-mac-panel .this-mac-head h2 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--text-title-sm);
+  line-height: 1.25;
+  font-weight: var(--weight-strong);
+  text-wrap: balance;
+}
+
+.this-mac-head h2 .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--warn);
+}
+
+.this-mac-head p {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.this-mac-items {
+  display: grid;
+  margin: 16px 0 14px;
+  padding: 8px 0;
+  border-block: 1px solid var(--border);
+}
+
+.this-mac-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+.this-mac-item .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text-muted);
+}
+
+.this-mac-item small {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.this-mac-status:empty {
+  display: none;
+}
+
+.this-mac-line,
+.this-mac-others {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.43;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.this-mac-meter {
+  height: 4px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+}
+
+.this-mac-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--text-muted);
+  border-radius: inherit;
+}
+
+.this-mac-new {
+  margin-top: 14px;
+}
+
+.this-mac-panel .this-mac-new h3,
+.this-mac-group h4 {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-faint);
+}
+
+.this-mac-highlights,
+.this-mac-group ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  line-height: 1.43;
+  color: var(--text-muted);
+}
+
+.this-mac-highlights li + li,
+.this-mac-group li + li {
+  margin-top: 3px;
+}
+
+.this-mac-all {
+  margin-top: 8px;
+  font-size: var(--text-sm);
+}
+
+.this-mac-group + .this-mac-group {
+  margin-top: 10px;
+}
+
+.this-mac-others {
+  margin-top: 12px;
+}
+
+.this-mac-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 17px;
+}
+
+.this-mac-go {
+  min-width: 117px;
+  min-height: 38px;
+}
+
+@media (max-width: 360px) {
+  .this-mac-panel {
+    padding: 15px;
+  }
+
+  .this-mac-go {
+    min-width: 91px;
+  }
+}
+
+@media (pointer: coarse) {
+  .this-mac-go {
+    min-height: 44px;
+  }
+}
+
+/* In the chat's header only in one pane, where there is no title row. */
+.conversation-header .update-button {
+  display: none;
+}
+
+@container app (max-width: 687px) {
+  .conversation-header .update-button {
+    display: inline-flex;
+  }
+}
