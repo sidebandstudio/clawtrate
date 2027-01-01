@@ -63,7 +63,11 @@ import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
-import { runTask, useRunRefresh } from "../../../../packages/ui/src/routines/runHistory.ts";
+import {
+  runTask,
+  runTime as runTimeOf,
+  useRunRefresh,
+} from "../../../../packages/ui/src/routines/runHistory.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { skipNote } from "../../../../packages/ui/src/routines/refusals.ts";
 import { failedRunOffer, skipLabel } from "../../../../packages/ui/src/routines/runnable.ts";
@@ -74,6 +78,7 @@ import {
   viewerZone,
   when,
 } from "../../../../packages/ui/src/routines/schedule.ts";
+import { capital } from "../../../../packages/ui/src/settings/skills-words.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import {
   ROUTINES_EMPTY,
@@ -90,6 +95,7 @@ import { mainButton, Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
+  offWords,
   othersRoutine,
   routineActionTarget,
   routineList,
@@ -672,7 +678,7 @@ function RoutineRow({
   const { redact } = useRuntime();
   const hasNextTime = words.status === null && routine.nextRunAt !== null;
   const { enabled, busy, toggle, note, skipButton } = useRoutineActions(routine, target, covered);
-  const showToggle = target && owner !== null;
+  const showToggle = target && owner !== null && !words.over;
   const pauseLabel = enabled ? "Pause" : "Resume";
   const actions = (
     <>
@@ -838,6 +844,7 @@ function RoutineDetail({
     setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
   const gone = deleted || ranOnce !== null;
   const waits = gone ? null : words.waits;
+  const off = gone ? null : offWords(routine, now);
   // A wait changes the first page, but only a new run moves the older pages.
   const pageKey = JSON.stringify([drawn, id, routine.lastRunAt, routine.runningAt]);
   const readKey =
@@ -902,9 +909,11 @@ function RoutineDetail({
   const open = (run: RoutineRun) => {
     const latest = client.store.get();
     if (!sameRoutineConnection(drawn, latest)) return;
-    const task = runTask(latest, run);
+    // A question of a bot it passed work to stands in that bot's chat.
+    const asks = run.waiting ? run.waitingSessionKey : undefined;
+    const task = runTask(latest, asks === undefined ? run : { ...run, sessionKey: asks });
     // On the engine, at that run in its chat, not at the chat's end.
-    if (task) onTask(task, run.turnId);
+    if (task) onTask(task, asks === undefined ? run.turnId : undefined);
   };
   const [helpOpen, setHelpOpen] = useState(false);
   const { enabled, busy, toggle, skip, skipButton, note } = useRoutineActions(
@@ -1068,7 +1077,7 @@ function RoutineDetail({
   const instruction = (routine.textCut ? redactExcerpt : redact)(routine.text);
   const drawnPage = framePage(
     <>
-      {(ranOnce || gone || waits || run.line || runMessage) && (
+      {(ranOnce || gone || waits || off || run.line || runMessage) && (
         <Section>
           {ranOnce ? (
             <Words>
@@ -1087,12 +1096,13 @@ function RoutineDetail({
               <UIButton label="Open chat" onPress={onOpenChat} modifiers={[tint(c.accent)]} />
             </>
           )}
+          {off && <Words color="text-muted">{off}</Words>}
           {run.line && <Words color="text-muted">{run.line}</Words>}
           {runMessage && <Words color={run.failed ? "danger" : "text-muted"}>{runMessage}</Words>}
         </Section>
       )}
       <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
-        {target && (
+        {target && !words.over && (
           <Toggle
             testID="routine-active"
             label="Active"
@@ -1157,7 +1167,7 @@ function RoutineDetail({
           <Words color="text-muted">No runs yet.</Words>
         )}
         {history?.runs.map((each) => {
-          const at = runTime(each.runAt, now, viewerZone());
+          const at = capital(runTimeOf(each, (ms) => runTime(ms, now, viewerZone())).text);
           // On the engine a run that sent its message says it started, not how the turn went; one
           // waiting for an answer says so, in the Mac's words.
           const outcome = each.waiting

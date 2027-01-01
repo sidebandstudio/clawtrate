@@ -753,3 +753,18 @@ describe("a made bot's set-up ask", () => {
     expect(asks.forTask(main, state)).toMatchObject({ state: "unasked", job: "Finds flights." });
   });
 });
+
+it("#9379: a bot's pause of a routine offers no Undo once Routines has a newer change", async () => {
+  const state = stateWith();
+  const changed: ClawtrateState = {
+    ...state,
+    routines: {
+      ...state.routines,
+      status: "loaded",
+      listedOn: state.connection.hello,
+      routines: [{ id: "k1", change: "newer", enabled: true }] as never,
+    },
+  };
+  const line = await draw({ ...PAUSED, changeId: "older" } as EngineLine, changed);
+  expect(line.buttons()).toEqual([]);
+});

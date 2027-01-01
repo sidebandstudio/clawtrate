@@ -46,6 +46,7 @@ import {
 import {
   canChangeBots,
   lastRoutineLine,
+  routineChangedSince,
   madeJobWords,
   madeLineShows,
   OPEN,
@@ -283,7 +284,7 @@ export function BotLine({
       mine,
       now,
       canChange,
-      lastRoutineLine(state.transcripts, line),
+      !routineChangedSince(state, line) && lastRoutineLine(state.transcripts, line),
     );
     return (
       <Frame

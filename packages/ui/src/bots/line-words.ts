@@ -8,6 +8,7 @@ import {
   refusedUndoUnknown,
   type Bot,
   type BotBinding,
+  type ClawtrateState,
   type ConnectionState,
   type EngineLine,
   type GatewayAccount,
@@ -257,4 +258,22 @@ export function lastRoutineLine(
       );
   }
   return true;
+}
+
+/**
+ * Whether Routines has a newer change of the line's routine: one made outside this chat leaves no
+ * line here. Only what was read on this connection can tell.
+ */
+export function routineChangedSince(
+  { routines: { status, listedOn, routines }, connection }: ClawtrateState,
+  line: Routine,
+): boolean {
+  const change = routines.find((each) => each.id === line.checkInId)?.change;
+  return (
+    status === "loaded" &&
+    listedOn === connection.hello &&
+    change !== undefined &&
+    line.changeId !== undefined &&
+    change !== line.changeId
+  );
 }
