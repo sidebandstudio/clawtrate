@@ -2243,6 +2243,21 @@ describe("About you on a bot's profile (#9452)", () => {
     },
   );
 
+  it("#9452: text typed for About you and kept as a file leaves nothing waiting", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await remember(view, "personal");
+    await switchOff(chosen);
+    await waitFor(() => ids(view).includes("knowledge-waits"));
+    await pressButton(view, "knowledge-use-file");
+    await act(async () => field(view, "knowledge-fileName").props.onChangeText("born.md"));
+    await pressButton(view, "knowledge-save");
+    await waitFor(() => !ids(view).includes("knowledge-text"));
+    await open(view, "knowledge-give", "knowledge-use-memory");
+    expect(ids(view)).not.toContain("knowledge-waits");
+    expect(held(view)).toBe(false);
+  });
+
   it.each([
     ["bot", "Saved to Pip's memory."],
     ["personal", "Saved to About you for every bot that uses your profile."],

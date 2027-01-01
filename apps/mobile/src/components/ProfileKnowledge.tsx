@@ -640,7 +640,8 @@ function GiveSheet({
     }
     const unchanged = edit.get().draft === draft;
     edit.update((was) => ({
-      draft: unchanged ? { ...blank, use, scope } : was.draft,
+      // A bot without the profile has no About you to start the next one on.
+      draft: unchanged ? { ...blank, use, scope: usesProfile ? scope : "bot" } : was.draft,
       saving: false,
       answered: answered + 1,
     }));
