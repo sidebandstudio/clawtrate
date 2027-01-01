@@ -175,12 +175,12 @@ describe("the command on a row on Windows", () => {
       const shown: boolean[] = [];
       pc.work.subscribe(() => shown.push(said(pc).command));
       const answer = pc.install("claude");
+      expect(shown[0]).toBe(false);
       expect(said(pc).command).toBe(false);
       await answer;
       const comesBack = reason === "download-failed";
       expect(said(pc).command).toBe(comesBack);
       expect(shown.slice(0, -1)).not.toContain(true);
-      expect(shown[0]).toBe(false);
       expect(shown.at(-1)).toBe(comesBack);
     },
   );
