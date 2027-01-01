@@ -31,7 +31,7 @@ import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { zonedTime } from "./schedule-check-in.ts";
 import {
-  ACCESS_CARD,
+  accessCard,
   askable,
   showGoogleAccess,
   elsewhere,
@@ -1021,11 +1021,13 @@ const connectGoogle = (use: GoogleUse): Tool => {
             'Tell them to write "connect Google" to you in a chat.',
         );
       }
+      const card = accessCard(context);
+      if (card.for === "notOwner") return `${card.words} Nothing is connected or changed.`;
       const may = (Object.keys(CAN_DO) as (keyof typeof CAN_DO)[])
         .filter((each) => within(context, each).usable.length > 0)
         .map((each) => CAN_DO[each]);
       return (
-        `${ACCESS_CARD} Nothing is connected or changed yet. ` +
+        `${card.words} Nothing is connected or changed yet. ` +
         (may.length === 0
           ? "You may use no Google account now."
           : `You may already ${may.join(", ")}.`) +

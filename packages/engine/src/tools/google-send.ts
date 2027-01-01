@@ -38,7 +38,7 @@ import {
   type ShellConnection,
 } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import { wordsMayUse } from "../turns/speaker.ts";
+import { ownerOnly, ownersTurn, wordsMayUse } from "../turns/speaker.ts";
 import { shownName } from "../bots/index.ts";
 import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { keysReviewed } from "./key-review.ts";
@@ -187,13 +187,43 @@ export function elsewhere(
   return withAccessCard(context, none);
 }
 
-/** What the bot is told of the card `showGoogleAccess` puts in the chat. */
-export const ACCESS_CARD =
-  "The chat shows the person a card for it: they press Choose account there. Say so, and never send them anywhere else for it.";
+/** What the bot is told of the card `showGoogleAccess` puts in the chat, by who reads it where. */
+export const ACCESS_CARD = {
+  button:
+    "The chat shows the person a card for it: they press Choose account there. Say so, and never send them anywhere else for it.",
+  /** The iPhone's app has no such button. */
+  phone:
+    "The person is on an iPhone, which has no button for it: they choose the account in Clawtrate on their Mac, with Choose account in this chat. Say so in one sentence.",
+  unknown:
+    "The person chooses the account in Clawtrate on their Mac, with Choose account in this chat. Say so in one sentence.",
+  notOwner: "Only the owner can give this, on their own device. Say so in one sentence.",
+} as const;
+
+/**
+ * Which of `ACCESS_CARD` is true for whoever wrote: the button is there only for the owner, in an
+ * app on a computer. `unknown` where the engine can't tell the app, as after it started again.
+ */
+export function accessCard(context: ToolContext): { for: keyof typeof ACCESS_CARD; words: string } {
+  const { record, turnId, computers, appSettings } = context;
+  const owners =
+    turnId !== undefined &&
+    record.view((state) => ownersTurn(state, turnId) && ownerOnly(state, turnId));
+  const newest = turnId === undefined ? undefined : context.ownWords?.(turnId)?.ids[0];
+  const app = newest === undefined ? undefined : computers?.cameFrom([newest]);
+  const device = app === undefined ? undefined : appSettings?.device(app);
+  const reader = !owners
+    ? "notOwner"
+    : device === undefined
+      ? "unknown"
+      : device.phone
+        ? "phone"
+        : "button";
+  return { for: reader, words: ACCESS_CARD[reader] };
+}
 
 /** `words`, a refusal the owner can mend on that card, with the card where the chat can show it. */
 export const withAccessCard = (context: ToolContext, words: string): string =>
-  showGoogleAccess(context) ? `${words} ${ACCESS_CARD}` : words;
+  showGoogleAccess(context) ? `${words} ${accessCard(context).words}` : words;
 
 /**
  * One account-free card per run, even if several tools or guessed addresses fail. Whether the chat

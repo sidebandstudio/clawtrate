@@ -61,6 +61,13 @@ const ALL = [
   { tool: "send_gmail", capability: "send", what: "send Gmail", input: DRAFT },
 ] as const;
 
+/** Every message comes from one app, of an iPhone or a computer. */
+const writingFrom = ({ phone }: { phone: boolean }) =>
+  ({
+    computers: { cameFrom: () => "app" },
+    appSettings: { device: () => ({ name: "Studio", phone, open: true }) },
+  }) as unknown as Partial<Parameters<typeof createToolEndpoint>[0]>;
+
 /** Google's own id for the account at `address`, the same each time it signs in. */
 const subjectOf = (address: string) => {
   const part = address === DESK ? "1" : "2";
@@ -68,7 +75,7 @@ const subjectOf = (address: string) => {
 };
 
 /** A bot that asks before changes, the owner's desk and club accounts, and no access at first. */
-async function setup() {
+async function setup(apps: Partial<Parameters<typeof createToolEndpoint>[0]> = {}) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   const path = recordPath();
@@ -130,7 +137,13 @@ async function setup() {
   remote.fake.api.length = 0;
 
   const home = botFolders([BOT, "bot-2"], tempDir("google-asks-"));
-  const endpoint = createToolEndpoint({ record, botsRoot: home, home, google: accounts.use! });
+  const endpoint = createToolEndpoint({
+    record,
+    botsRoot: home,
+    home,
+    google: accounts.use!,
+    ...apps,
+  });
   onTestFinished(() => endpoint.close());
   const http = createServer((request, response) => endpoint.handle(request, response));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -1096,7 +1109,7 @@ it.each(ALL)(
 );
 
 it("#9106: a bot asked to connect Google shows the card to choose an account, and gives itself nothing", async () => {
-  const s = await setup();
+  const s = await setup(writingFrom({ phone: false }));
   const chat = await s.chat();
   const accessCards = (taskId: string) =>
     s.record.snapshot(taskId).messages.filter((m) => m.line?.kind === "google-access");
@@ -1119,6 +1132,38 @@ it("#9106: a bot asked to connect Google shows the card to choose an account, an
   expect(more.text).toContain("You may already read Calendar.");
   expect(more.text).not.toContain("@");
   expect(accessCards(chat.taskId)).toHaveLength(2);
+});
+
+it("#9106: on an iPhone, and where the engine can't tell the app, the bot says the account is chosen on the Mac", async () => {
+  for (const [apps, words] of [
+    [writingFrom({ phone: true }), ACCESS_CARD.phone],
+    [{}, ACCESS_CARD.unknown],
+  ] as const) {
+    const s = await setup(apps);
+    const { call } = await s.chat();
+    const shown = await call("connect_google");
+    expect(shown.text).toMatch(/in Clawtrate on their Mac/);
+    expect(shown.text).toContain(words);
+    expect(shown.text).not.toContain("they press");
+    expect((await call("read_gmail")).text).toContain(words);
+  }
+});
+
+it("#9106: asked by anyone but the owner, the bot says that the owner gives this, and names no button", async () => {
+  const s = await setup(writingFrom({ phone: false }));
+  addPerson(s.db);
+  const there = [await s.chat(SAMS), await s.chat(UNKNOWN), await s.chat()];
+  s.join(there[2]!.taskId, SAMS);
+  for (const { call } of there) {
+    const shown = await call("connect_google");
+    expect(shown).toEqual({
+      refused: false,
+      text: "Only the owner can give this, on their own device. Say so in one sentence. Nothing is connected or changed.",
+    });
+    const read = await call("read_gmail");
+    expect(read.refused).toBe(true);
+    expect(read.text).not.toContain("Choose account");
+  }
 });
 
 it("#9106: a run no person began shows no Google card, and the bot is told what to say", async () => {
@@ -1732,10 +1777,10 @@ it("#4249: a bot hears which account lost its sign-in only for a call it began w
   const { call } = await s.chat();
   s.fake.apiStatus = 401;
   s.fake.refreshStatus = 400;
-  expect((await call("read_gmail")).text).toBe(`${DESK} is not connected. ${ACCESS_CARD}`);
+  expect((await call("read_gmail")).text).toBe(`${DESK} is not connected. ${ACCESS_CARD.unknown}`);
   // Its access went with the sign-in.
   expect((await call("read_gmail")).text).toBe(
-    `No Google account lets you read Gmail. Only the owner can give this bot access. ${ACCESS_CARD}`,
+    `No Google account lets you read Gmail. Only the owner can give this bot access. ${ACCESS_CARD.unknown}`,
   );
 });
 
