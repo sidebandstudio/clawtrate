@@ -325,6 +325,8 @@ type SkillPageProps = {
   name: string;
   agent: string;
   skill: string;
+  /** The bot's `filesRev`: another once a skill of its own changed, on any device. */
+  filesRev?: number | undefined;
   visible?: boolean;
   /** The bot works without it while it asks first. */
   unused: boolean;
@@ -388,6 +390,7 @@ function SkillEditor({
   name,
   agent,
   skill,
+  filesRev,
   unused,
   admin,
   connection,
@@ -432,6 +435,13 @@ function SkillEditor({
       live = false;
     };
   }, [load, reads]);
+  // Changed since, here or elsewhere. Quietly: what a press here couldn't do stays said.
+  const readAt = useRef(filesRev);
+  useEffect(() => {
+    if (readAt.current === filesRev) return;
+    readAt.current = filesRev;
+    load().catch(() => {});
+  }, [load, filesRev]);
 
   const run = async (what: "save" | "remove", work: () => Promise<void>) => {
     setWorking(what);
