@@ -410,6 +410,36 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
+test("#8966: Escape before the job is read again after a reconnect leaves the keyboard on its row", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&job=${encodeURIComponent(JOB)}&panel=open`, "dark");
+  await onEngine(page);
+  await page.getByRole("button", { name: "Bot settings" }).click();
+  const row = page.getByTestId("bot-job");
+  const change = row.getByRole("button", { name: `What it's for: ${JOB} Change` });
+  await change.press("Enter");
+  await expect(row.getByRole("textbox")).toBeFocused();
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const { invoke } = fixture;
+    const read = new Promise<void>((resolve) => Object.assign(window, { readJob: resolve }));
+    fixture.invoke = (async (command: BridgeCommand) => {
+      if (command.type === "readBotJob") await read;
+      return invoke(command);
+    }) as typeof invoke;
+    fixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+    }));
+  });
+  await page.keyboard.press("Escape");
+  await expect(row.getByRole("textbox")).toHaveCount(0);
+  await expect(change).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { readJob(): void }).readJob());
+  await expect(change).toBeFocused();
+});
+
 test.describe("a job too long, in a short window", () => {
   test.use(contextFor({ name: "short", width: 900, height: 560 }, "dark"));
 

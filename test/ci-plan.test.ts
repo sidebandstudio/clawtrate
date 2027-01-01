@@ -826,6 +826,7 @@ describe("what the skipped jobs run", () => {
 
     for (const match of matches) expect(tests.some(match)).toBe(true);
     const omitted = tests.filter((file) => !selected(file));
+    expect(needsChrome("unit", "1/1", "", () => tests.filter(selected))).toBe(false);
     expect(omitted).toContain("packages/engine/test/built.test.ts");
     const imports = reached(omitted, { packages: true });
     expect(
@@ -1574,6 +1575,7 @@ describe("ci.yml", () => {
     const prepare = "node .github/scripts/warm-preview.ts";
     const units = workflow.jobs.test!.steps;
     expect(units.at(-2)).toEqual({
+      if: "needs.changes.outputs.unit-scope != 'phone'",
       run: prepare + " unit ${{ matrix.shard }}/${{ strategy.job-total }}",
     });
     const engine = workflow.jobs["e2e-engine"]!.steps;

@@ -28,7 +28,13 @@ import {
   type InstallerSpec,
   type InstallLock,
 } from "./install.ts";
-import { installLine, OPENCODE_VERSION, variable, WINGET_CLAUDE } from "./installers.ts";
+import {
+  CLAUDE_BY_PLACE,
+  installLine,
+  OPENCODE_VERSION,
+  variable,
+  WINGET_CLAUDE,
+} from "./installers.ts";
 import type { WindowsPrograms } from "./windows-sign-in.ts";
 
 /** How one agent's program can be updated here. */
@@ -236,9 +242,6 @@ export async function copyOf(
   }
 }
 
-/** Claude Code's own update, by the place its maker's installer puts it: that is on no PATH. */
-const CLAUDE_UPDATE_ON_WINDOWS = '& "$env:USERPROFILE\\.local\\bin\\claude.exe" update';
-
 /**
  * Its maker's script for Codex, free to ask: over a copy as it used to lay one out, it asks whether
  * to replace it, and told not to ask (`installLine`) it stops there and leaves the old one.
@@ -287,7 +290,11 @@ export async function copyOnWindows(
     folder !== undefined && folder === (await at(win32.join(...names)));
   if (agent === "claude") {
     if (await isIn(profile, ".local", "bin"))
-      return { ...copy, line: CLAUDE_UPDATE_ON_WINDOWS, again: installLine("claude", "win32")! };
+      return {
+        ...copy,
+        line: `${CLAUDE_BY_PLACE} update`,
+        again: installLine("claude", "win32")!,
+      };
     const winget = await at(win32.join(local, "Microsoft", "WinGet", "Packages", WINGET_CLAUDE));
     if (winget !== undefined && file.startsWith(`${winget}\\`))
       return {

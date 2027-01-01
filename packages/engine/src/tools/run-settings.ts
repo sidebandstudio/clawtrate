@@ -3,13 +3,21 @@
 // settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Each changes only
 // the bot itself, effort and fast mode from its next run. `set_fast_mode` also makes the bot quicker
 // for a person who names nothing, and never turns fast mode on for that without their press.
+import { levelName } from "@clawtrate/agents";
 import { z } from "zod";
-import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
+import type { BotRow } from "../bots/record.ts";
+import { modelOf, WEEK_TOKENS_REFUSED, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
 import { modelsFor } from "../bots/effort.ts";
 import { ownZone } from "../situation.ts";
 import { dayOf } from "../turns/run-limit.ts";
-import { tokensText } from "../turns/week-limit.ts";
+import {
+  countsTokens,
+  holding,
+  isWeekLimitAsked,
+  tokensText,
+  type KeptWeekLimit,
+} from "../turns/week-limit.ts";
 import {
   isOffered,
   MODEL_TEXT_MAX_CHARS,
@@ -18,7 +26,9 @@ import {
   WEEK_TOKENS_MIN,
   type BotWeek,
 } from "../wire/frames.ts";
+import { OTHER_BOT, otherBot } from "./asked-bots.ts";
 import { changeSetting, runAsks } from "./change-setting.ts";
+import { ofPerson } from "./subscriptions.ts";
 import {
   defineTool,
   refuse,
@@ -26,6 +36,7 @@ import {
   ToolRefusal,
   type Tool,
   type ToolContext,
+  type ToolResult,
 } from "./tool.ts";
 
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
@@ -34,6 +45,43 @@ const NOT_ASKED =
 const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
 /** When a change takes hold: a run keeps the effort and speed it started with. */
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
+
+/** The level `asked` names from `now`, the one that runs: itself, or one up or down in `offered`. */
+function levelFrom(asked: string, offered: readonly string[], now: string | null, whose = "Your") {
+  if (asked !== "higher" && asked !== "lower") return { level: asked };
+  const at = now === null ? -1 : offered.indexOf(now);
+  const level = at < 0 ? undefined : offered[at + (asked === "higher" ? 1 : -1)];
+  if (level !== undefined) return { level };
+  const end = asked === "higher" ? "highest" : "lowest";
+  const model = `${whose === "Your" ? "your" : "its"} model`;
+  return {
+    unchanged: `${whose} effort is already ${now === null ? `${model}'s own` : levelName(now)}, the ${end} ${model} offers. Nothing was changed.`,
+  };
+}
+
+/**
+ * What the calling chat has with its own effort changed to `asked`, where it has one and the person
+ * asked there: the bot's would change nothing in it. Undefined in any other chat or run.
+ */
+function chatEffort(asked: string, context: ToolContext) {
+  const { bot, task } = own(context);
+  if (task.effort === null || !ofPerson(context)) return undefined;
+  const model = context.record.view((state) =>
+    modelOf(state, { ...bot, model: task.model ?? bot.model }),
+  );
+  const offered = model?.efforts ?? [];
+  if (offered.length === 0)
+    return {
+      unchanged: "This chat's model doesn't offer a choice of effort. Nothing was changed.",
+    };
+  const found = levelFrom(asked, offered, effortOn(model, task.effort));
+  if (found.level === undefined) return { unchanged: found.unchanged };
+  if (!offered.includes(found.level))
+    return refuse(
+      `This chat's model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.`,
+    );
+  return { to: { model: task.model, effort: found.level } };
+}
 
 /**
  * The bot, its model as its list has it, whether the other computer it works on has sent that list,
@@ -50,6 +98,28 @@ function own(context: ToolContext) {
   return found;
 }
 
+/** What a change of another bot's effort to `asked` is, or what to say when it changes nothing. */
+function otherEffort(asked: string, bot: BotRow, context: ToolContext) {
+  const model = context.record.view((state) => modelOf(state, bot));
+  const offered = model?.efforts ?? [];
+  if (offered.length === 0)
+    return refuse(`${bot.name}'s model doesn't offer a choice of effort. Nothing was changed.`);
+  const now = effortOn(model, bot.effort);
+  const found = levelFrom(asked, offered, now, `${bot.name}'s`);
+  if (found.level === undefined) return { unchanged: found.unchanged };
+  if (!offered.includes(found.level))
+    return refuse(
+      `${bot.name}'s model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.`,
+    );
+  return now === found.level
+    ? { unchanged: `${bot.name}'s effort is already ${levelName(now!)}. Nothing was changed.` }
+    : { level: found.level };
+}
+
+/** A level by the name the person's menu has, and the id `set_effort` takes where that is another. */
+const levelWithId = (level: string): string =>
+  levelName(level).toLowerCase() === level ? levelName(level) : `${levelName(level)} (${level})`;
+
 /** Commits the bot's own change, or refuses in the engine's words. */
 function commit(context: ToolContext, payload: Record<string, unknown>) {
   const { botId, taskId } = context;
@@ -62,7 +132,7 @@ function commit(context: ToolContext, payload: Record<string, unknown>) {
  * What a change of the bot's effort to `effort` is made from, or what to say when it would change
  * nothing; refused when it can't be made. It only reads.
  */
-function effortChange(effort: string, context: ToolContext) {
+function effortChange(asked: string, context: ToolContext) {
   const { bot, task, model } = own(context);
   const offered = model?.efforts ?? [];
   // A level its model dropped is still what its runs are sent (`choiceFor` in `turns/runner.ts`),
@@ -71,81 +141,128 @@ function effortChange(effort: string, context: ToolContext) {
   const shown = effortOn(model, null);
   // A task's own effort is its turns', over the bot's (`choiceFor`).
   const kept =
-    task.effort === null ? "" : `This task has its own effort, ${task.effort}, which it keeps`;
+    task.effort === null
+      ? ""
+      : `This task has its own effort, ${levelName(task.effort)}, which it keeps`;
   const still = dropped
-    ? ` Your effort is still ${bot.effort}, which your model doesn't offer: your runs are sent it` +
-      `${shown === null ? "" : `, though your settings show ${shown}`}.${kept && ` ${kept}.`}`
+    ? ` Your effort is still ${levelName(bot.effort!)}, which your model doesn't offer: your runs are sent it` +
+      `${shown === null ? "" : `, though your settings show ${levelName(shown)}`}.${kept && ` ${kept}.`}`
     : "";
   if (offered.length === 0) {
     return refuse(`Your model doesn't offer a choice of effort. Nothing was changed.${still}`);
   }
+  const found = levelFrom(asked, offered, effortOn(model, bot.effort));
+  if (found.level === undefined) return { unchanged: found.unchanged };
+  const effort = found.level;
   if (!offered.includes(effort)) {
     return refuse(
-      `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.${still}`,
+      `Your model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.${still}`,
     );
   }
   if (bot.effort === effort) {
-    return { unchanged: `Your effort is already ${effort}. Nothing was changed.` };
+    return { unchanged: `Your effort is already ${levelName(effort)}. Nothing was changed.` };
   }
   if (bot.effort === null && shown === effort) {
     return {
       unchanged:
         "None of your model's levels is set for you, so it uses its own, which your settings show " +
-        `as ${effort}. Nothing was changed.`,
+        `as ${levelName(effort)}. Nothing was changed.`,
     };
   }
-  return { bot, dropped, shown, kept };
+  return { bot, effort, dropped, shown, kept };
 }
 
 export const setEffort = defineTool({
   name: "set_effort",
   description:
-    "Changes your own effort, how hard you think, as the effort menu in your settings does: up " +
-    "or down, to one of the levels your model offers. Higher uses the person's plan faster. The " +
-    "task shows a line saying you changed it, and the person can undo it. It holds from your next " +
-    "run, and not in a task that has its own effort. Returns your effort as it is saved now, read " +
+    "Changes your own effort, how hard you think, as the effort menu in your settings does, or " +
+    'another bot\'s, as in "make Otto think harder", with that one as bot. Call ' +
+    'it at once with higher for "think harder" or "think more", and with lower for "think less" or ' +
+    '"don\'t overthink": that is one level from what runs now, whatever it is set to. Or name a ' +
+    "level your model offers. Higher uses the person's plan faster. The task shows a line saying " +
+    "you changed it, and the person can undo it. It holds from your next run. In a task that has " +
+    "its own effort, the person's own message changes that one. Returns your effort as it is saved now, read " +
     "back after the change, or why nothing was changed.",
   input: {
     effort: z
       .string()
       .max(MODEL_TEXT_MAX_CHARS)
-      .describe("One of the levels your model offers, such as low, medium or high."),
+      .describe(
+        "higher or lower for one level up or down, or a level your model offers, such as medium.",
+      ),
+    bot: OTHER_BOT,
   },
-  refusal({ effort }, context) {
-    if ("unchanged" in effortChange(effort, context)) return undefined;
-    const { botId, taskId } = context;
-    const payload = { botId, taskId, setting: "effort", effort };
+  refusal({ effort: asked, bot: named }, context) {
+    const { botId, taskId, turnId } = context;
+    const other = otherBot(context, named);
+    if (other !== undefined) {
+      const { level: to } = otherEffort(asked, other, context);
+      if (to === undefined) return undefined;
+      const change = { botId, taskId, turnId, setting: "bot-effort", of: other.id, to };
+      return context.refusal("setting.change.bot", change);
+    }
+    const chat = chatEffort(asked, context);
+    if (chat !== undefined) {
+      if (chat.to === undefined) return undefined;
+      const change = { botId, taskId, turnId, setting: "chat-model", of: taskId, to: chat.to };
+      return context.refusal("setting.change.bot", change);
+    }
+    const change = effortChange(asked, context);
+    if ("unchanged" in change) return undefined;
+    const payload = { botId, taskId, setting: "effort", effort: change.effort };
     return context.refusal("bot.run-setting.change", payload);
   },
-  run({ effort }, context) {
-    const change = effortChange(effort, context);
+  async run({ effort: asked, bot: named }, context) {
+    const other = otherBot(context, named);
+    if (other !== undefined) {
+      const change = otherEffort(asked, other, context);
+      if (change.level === undefined) return change.unchanged;
+      const said = await changeSetting(context, "bot-effort", other.id, change.level, "");
+      return `${said} It holds from ${other.name}'s next run.`;
+    }
+    const chat = chatEffort(asked, context);
+    if (chat !== undefined) {
+      if (chat.to === undefined) return chat.unchanged;
+      const already = `This chat's effort is already ${levelName(chat.to.effort)}. Nothing was changed.`;
+      return changeSetting(context, "chat-model", context.taskId, chat.to, already);
+    }
+    const change = effortChange(asked, context);
     if ("unchanged" in change) return change.unchanged;
-    const { bot, dropped, shown, kept } = change;
+    const { bot, effort, dropped, shown, kept } = change;
     commit(context, { setting: "effort", effort });
     const now = context.record.view((state) => state.bot(context.botId)?.effort ?? null);
-    if (now !== effort) return `Your effort is ${now ?? "not set"} now, not ${effort}.`;
+    if (now !== effort)
+      return `Your effort is ${now === null ? "not set" : levelName(now)} now, not ${levelName(effort)}.`;
     const here =
       kept === ""
         ? NEXT_RUN
         : `${kept}: the change holds in your other tasks and new ones, from their next run.`;
     const until = dropped
-      ? ` Until now your runs were sent ${bot.effort}, which your model doesn't offer` +
-        `, though your settings showed ${shown}.`
+      ? ` Until now your runs were sent ${levelName(bot.effort!)}, which your model doesn't offer` +
+        `, though your settings showed ${levelName(shown!)}.`
       : "";
-    return `Your effort is now ${now}.${until} ${here}`;
+    return `Your effort is now ${levelName(now)}.${until} ${here}`;
   },
 });
 
-/** Lowers the bot's own effort by one level, with its line; undefined where there is none lower. */
-function oneLower(context: ToolContext): string | undefined {
+/**
+ * Lowers by one level the effort that runs here, the chat's own or else the bot's, with its line;
+ * undefined where there is none lower.
+ */
+async function oneLower(context: ToolContext): Promise<string | undefined> {
   const { bot, task, model } = own(context);
+  const chat = chatEffort("lower", context);
+  if (chat !== undefined) {
+    if (chat.to === undefined) return undefined;
+    await changeSetting(context, "chat-model", context.taskId, chat.to, "");
+    return `This chat's effort went down from ${levelName(task.effort!)} to ${levelName(chat.to.effort)}`;
+  }
   const offered = model?.efforts ?? [];
   const now = effortOn(model, bot.effort);
   const lower = now === null ? undefined : offered[offered.indexOf(now) - 1];
-  // A chat with its own effort would keep it.
-  if (lower === undefined || task.effort !== null) return undefined;
+  if (lower === undefined) return undefined;
   commit(context, { setting: "effort", effort: lower });
-  return `Your effort went down from ${now} to ${lower}`;
+  return `Your effort went down from ${levelName(now!)} to ${levelName(lower)}`;
 }
 
 const SAY_SHORT = "Tell the person in one short sentence.";
@@ -157,7 +274,7 @@ const SAY_SHORT = "Tell the person in one short sentence.";
 async function quicker(context: ToolContext): Promise<string> {
   const { bot, task, model } = own(context);
   if (runAsks(context, "manage", false)) return refuse(NOT_ASKED);
-  const lowered = oneLower(context);
+  const lowered = await oneLower(context);
   const shown = " The task shows it with Undo.";
   if (model?.fast !== true || bot.fast || task.fast !== null)
     return lowered === undefined
@@ -190,13 +307,14 @@ async function fastOn(context: ToolContext): Promise<string> {
   if (!runsFast) {
     const fast = context.record
       .view((state) => modelsFor(state, bot))
-      .flatMap((each) => (each.fast ? [each.id] : []));
+      .flatMap(({ fast: runs, id, name }) => (runs ? [name === id ? id : `${name} (${id})`] : []));
     // Its program may still run that model fast: only what Clawtrate can do is known.
     return refuse(
       "Clawtrate can't turn on fast mode for the model you run on. Nothing was changed." +
         (fast.length === 0
           ? ""
-          : ` It can for ${fast.join(", ")}: set_bot_model moves you to one, if the person wants.`),
+          : ` It can for ${fast.join(", ")}, where fast mode costs more for each reply. If you offer ` +
+            "that, say that it costs more: set_bot_model moves you to one, if the person wants."),
     );
   }
   const already = "Fast mode is already on. Nothing was changed.";
@@ -252,10 +370,11 @@ export const setFastMode = defineTool({
 export const setRunLimit = defineTool({
   name: "set_run_limit",
   description:
-    "Lowers your own daily run limit, Runs a day in your settings, or sets a first one: only when " +
+    "Changes your own daily run limit, Runs a day in your settings, or sets a first one: only when " +
     "the person asks you to in the chat. At the limit your routines are skipped and other bots " +
-    "can't message you until the next day; the person's own messages always run. Only the person " +
-    "can raise the limit or turn it off. It holds at once. The task shows a line " +
+    "can't message you until the next day; the person's own messages always run. Lowering it holds " +
+    "at once. Raising it or taking it off shows the person a card first, so call it at once and " +
+    "don't ask them yourself. The task shows a line " +
     "saying you changed it, and the person can undo it. Returns your limit as it is saved now and " +
     "how many runs you have used today, or why nothing was changed.",
   input: {
@@ -264,17 +383,17 @@ export const setRunLimit = defineTool({
       .int()
       .min(0)
       .max(RUNS_A_DAY_MAX)
-      .describe("How many runs you may have in a day, fewer than your limit now."),
+      .describe("How many runs you may have in a day; 0 to take the limit off."),
   },
-  run({ runs_a_day: runsADay }, context) {
+  async run({ runs_a_day: runsADay }, context) {
     const { bot } = own(context);
     const { turnId } = context;
-    // 0 asks to turn it off, which only the person does.
     const asked = runsADay === 0 ? null : runsADay;
     if (bot.runsADay === asked) {
       return `Your daily run limit is already ${asked ?? "off"}. Nothing was changed.`;
     }
-    if (asked === null) return refuse(ONLY_LOWER(bot.runsADay!));
+    if (bot.runsADay !== null && (asked === null || asked > bot.runsADay))
+      return changeSetting(context, "run-limit", bot.id, asked, "");
     const at = commit(context, { setting: "runs", runsADay, turnId }).events[0]!.occurredAt;
     const [now, used] = context.record.view((state) => [
       state.bot(context.botId)?.runsADay ?? null,
@@ -288,28 +407,56 @@ export const setRunLimit = defineTool({
   },
 });
 
+/** What the bot says to a limit in money, which there is none of: the nearest one, with its link. */
+function noMoneyLimit(bot: BotRow, now: KeptWeekLimit | undefined): ToolResult {
+  const week = countsTokens(bot.agent);
+  const nearest = !week
+    ? "you can have a limit on runs a day instead"
+    : now === undefined
+      ? "you can have a weekly limit in tokens instead"
+      : `your weekly limit in tokens is the nearest: ${weekLimitText(now)}`;
+  return {
+    text:
+      `Clawtrate has no limit in money. Say so in one sentence, and that ${nearest}. ` +
+      "Name no sums and work none out. Nothing was changed.",
+    setting: { part: week ? "week-limit" : "run-limit" },
+  };
+}
+
 export const setWeekLimit = defineTool({
   name: "set_week_limit",
   description:
-    "Sets your own weekly limit in tokens, or lowers the one you have: only when the person asks " +
+    "Sets your own weekly limit in tokens, or changes the one you have: only when the person asks " +
     "you to in the chat. A first one holds every week and pauses new work when it is reached; of " +
-    "one you have, only the number changes. Only a person can raise or remove the limit, have it " +
-    "only warn, or have it hold for one week only. Pass on the link when refused. " +
-    "It holds at once. The task shows a line saying " +
+    "one you have, only the number changes. Only a person can have it only warn, or hold for one " +
+    "week only. A first or a lower one holds at once. Raising it or taking it off shows the person " +
+    "a card first, so call it at once and don't ask them yourself. Asked for a limit in money, such " +
+    'as "don\'t spend more than 5 dollars a day", call it with no tokens: it says what there is ' +
+    "instead. Never work out tokens from a sum of money. The task shows a line saying " +
     "you changed it, and the person can undo it. Returns your limit as it is saved now, what you " +
     "have used this week and when the week ends, or why nothing was changed.",
   input: {
     // Its range is checked with the change, which refuses it in the words the person's dialog has.
     tokens: z
       .number()
+      .optional()
       .describe(
         `How many tokens you may use in a week, from ${WEEK_TOKENS_MIN} to ${WEEK_TOKENS_MAX}: ` +
-          "fewer than your limit now, if you have one.",
+          "0 to take the limit off. Leave it out only when the person named a sum of money.",
       ),
   },
-  run({ tokens }, context) {
-    own(context);
+  async run({ tokens }, context) {
+    const { bot } = own(context);
     const { botId, turnId } = context;
+    const at = (context.now ?? Date.now)();
+    if (tokens === undefined) return noMoneyLimit(bot, holding(bot, at));
+    const held = holding(bot, at);
+    if (held !== undefined && (tokens === 0 || tokens > held.tokens)) {
+      const to = tokens === 0 ? null : { ...held, tokens };
+      if (to !== null && !isWeekLimitAsked({ tokens, pause: true, once: false }))
+        return refuse(WEEK_TOKENS_REFUSED.refused);
+      return changeSetting(context, "week-limit", botId, to, "");
+    }
     const [changed] = commit(context, { setting: "week", tokens, turnId }).events;
     if (changed === undefined) {
       const kept = context.record.view((state) => state.bot(botId)?.weekLimit);

@@ -237,7 +237,11 @@ export const AGENT_COMMANDS = {
     if (page) await stopAway(client, page);
   },
   // A call is never sent twice: the code goes in one frame, once.
-  async sendAgentSignInCode({ agent, code, profileId }, { client }) {
-    await client.call("agent.sign-in.code", { ...signInOf(client, agent, profileId), code });
+  async sendAgentSignInCode({ agent, code, attempt, profileId }, { client }) {
+    await client.call("agent.sign-in.code", {
+      ...signInOf(client, agent, profileId),
+      code,
+      ...(attempt !== undefined && { attempt }),
+    });
   },
 } satisfies Handlers;

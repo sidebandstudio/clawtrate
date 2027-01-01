@@ -151,6 +151,19 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
+@media (forced-colors: active) {
+  .table-reader .artifact-table td[aria-selected="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline-color: HighlightText;
+  }
+
+  .table-reader .artifact-table td[aria-selected="true"] .table-unsaved {
+    color: inherit;
+  }
+}
+
 /* The preview's own words in the cell of a formula with no saved result (#6464), never the file's:
    smaller and quieter than a value, and left out of a text selection's copy. */
 .table-unsaved {

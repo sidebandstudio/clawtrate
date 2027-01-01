@@ -18,7 +18,7 @@ import { BOT_DELETED, neverMade, sameName, type BotRow } from "../bots/record.ts
 import type { SettingWords } from "../setting-changes.ts";
 import { settingKey } from "../setting-written.ts";
 import type { Payload } from "../types.ts";
-import type { BotTeamLeft } from "../wire/frames.ts";
+import { isOffered, type BotTeamLeft } from "../wire/frames.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { CHANGED } from "./asking.ts";
 import { ask, heldToRun, runAsks } from "./change-setting.ts";
@@ -28,6 +28,48 @@ const NOT_COPIED = "The copy could not be made. Nothing was changed.";
 const NOT_DELETED = "That bot could not be deleted. It is still there.";
 /** What the bot says of the folder once the bot is deleted: its settings are gone until Undo. */
 const FOLDER_AFTER = "Only the person can delete its folder, after Undo.";
+
+const NOT_ASKED =
+  "You can change another bot only when the person asks you to in the chat. Nothing was changed.";
+
+/** The input of a tool that changes the bot itself, and another where the person names one. */
+export const OTHER_BOT = z
+  .string()
+  .optional()
+  .describe("Another bot's name, when the person wants that one changed. Leave it out for you.");
+
+/**
+ * The other bot a call changes (#9114); undefined where it is the bot itself. Only a message of the
+ * person's own, whose words may all change settings, may change another.
+ */
+export function otherBot(context: ToolContext, named: string | undefined): BotRow | undefined {
+  if (named === undefined) return undefined;
+  heldToRun(context);
+  const found = theBot(context, named);
+  if (found.id === context.botId) return undefined;
+  if (runAsks(context, "manage", false)) return refuse(NOT_ASKED);
+  if (found.status !== "ready" || !isOffered(found.agent))
+    return refuse(`${found.name}'s settings can't be changed now. Nothing was changed.`);
+  return found;
+}
+
+/** Asks before another bot is changed, where the bot that is asked asks before changes. */
+export async function askForOther(
+  context: ToolContext,
+  key: string,
+  other: BotRow,
+  card: string,
+): Promise<void> {
+  if (!runAsks(context, "manage")) return;
+  await ask(context, key, { card }, {});
+  sameBot(context, other);
+}
+
+/** Refuses after a card whose bot was renamed, deleted or made anew meanwhile. */
+export function sameBot(context: ToolContext, { id, name, createdAt }: BotRow): void {
+  const now = context.record.view((state) => state.bot(id));
+  if (now?.status !== "ready" || now.name !== name || now.createdAt !== createdAt) refuse(CHANGED);
+}
 
 /** The one bot called `named`, removed ones left out; or a refusal. */
 function theBot(context: ToolContext, named: string) {

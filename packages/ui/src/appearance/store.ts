@@ -184,8 +184,8 @@ export type AppearanceHost = {
 export const SWITCHING_CLASS = "ts-switching";
 export const SWITCHING_MS = 245;
 
-/** A selected fill with less contrast than this on a menu can't be seen. Built-in themes have 1.19
- *  or more. */
+/** A chosen row's fill with less contrast than this on a menu can't be seen. Built-in themes have
+ *  more. */
 const SEEN_FILL = 1.1;
 
 const MODES: readonly ModeChoice[] = ["dark", "light", "system"];
@@ -631,10 +631,13 @@ export function createAppearanceStore(host: AppearanceHost) {
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
     root.dataset.sidebarPictures = at.sidebarPictures;
-    const { "--bg-selected": selected, "--bg-raised": menu } = tokens;
-    if (selected && menu && contrastOf(over(selected, menu), menu) < SEEN_FILL)
-      root.dataset.selectedFill = "unseen";
-    else delete root.dataset.selectedFill;
+    const menu = tokens["--bg-raised"];
+    for (const kind of ["selected", "hover"]) {
+      const fill = tokens[`--bg-${kind}`];
+      if (fill && menu && contrastOf(over(fill, menu), menu) < SEEN_FILL)
+        root.dataset[`${kind}Fill`] = "unseen";
+      else delete root.dataset[`${kind}Fill`];
+    }
     paintLook(root, theme, side);
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;

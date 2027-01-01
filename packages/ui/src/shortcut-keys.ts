@@ -8,6 +8,9 @@
  */
 export const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
+export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
+  isMac() ? event.metaKey : event.ctrlKey;
+
 /** In the order Windows and Linux write them. */
 const MODIFIERS = [
   ["Ctrl+", /[⌘⌃]/],
