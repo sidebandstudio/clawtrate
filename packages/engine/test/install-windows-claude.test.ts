@@ -1,5 +1,6 @@
 // Claude Code's install on Windows (`agents/install-windows-claude.ts`), with a made-up maker and a
-// made-up program on a made-up computer: what is fetched, and what of the check's words starts it.
+// made-up program on a made-up computer: what is fetched, and what the one PowerShell is given that
+// checks and runs it.
 // Whether Windows itself refuses and holds a file is in install-windows-claude.windows.test.ts.
 import type { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -10,7 +11,6 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CHECK_MS,
   DOWNLOAD_LIMIT_MS,
   DOWNLOAD_STALL_MS,
   installClaude,
@@ -22,9 +22,8 @@ import {
   NOT_HELD,
   OWN,
   WITHDRAWN,
-  WITHDRAWN_MS,
 } from "../src/agents/install-windows-check.ts";
-import { END_MS, windowsPlaces } from "../src/agents/install-windows.ts";
+import { windowsPlaces } from "../src/agents/install-windows.ts";
 import { awayStarter, INSTALL_LIMIT_MS } from "../src/agents/setup.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ICACLS, JOB, POWERSHELL, windowsComputer, type Started } from "./windows-installs.ts";
@@ -121,9 +120,6 @@ vi.mock("node:fs/promises", async (original) => {
 });
 beforeEach(() => void Object.assign(disk, { full: undefined, closes: undefined }));
 
-/** How the installer's own line ends. */
-const RUNS = "claude.exe' install latest} catch";
-
 function computer(made = maker()) {
   const pc = windowsComputer({ installs: { claude: installClaude }, get: made.get });
   return Object.assign(pc, {
@@ -135,19 +131,12 @@ function computer(made = maker()) {
       first.print(`can ${JOB}`);
       return { answer, first };
     },
-    /** The PowerShell that runs the program, once it has started. */
+    /** The PowerShell that checks the program and runs it, once it has started. */
     program: () =>
       vi.waitFor(() => {
-        const found = pc.started.find(({ launch }) => launch.args.at(-1)?.includes(RUNS));
+        const [, found] = pc.started.filter(({ launch }) => launch.command === POWERSHELL);
         expect(found).toBeDefined();
         return found!;
-      }),
-    /** PowerShell's check of the program, once it has started. */
-    checks: () =>
-      vi.waitFor(() => {
-        const [, check] = pc.started.filter(({ launch }) => launch.command === POWERSHELL);
-        expect(check).toBeDefined();
-        return check!;
       }),
   });
 }
@@ -163,47 +152,44 @@ const unlessStarted = (answer: Promise<unknown>, wrong: Promise<Started>) =>
   ]);
 
 describe("Claude Code's install on Windows", () => {
-  it("#2109: runs the maker's program itself in the install's job, once Windows' check holds it, which it does to the end", async () => {
+  it("#2109: one PowerShell in the install's job checks the maker's program and runs it, with the file open from before the check", async () => {
     const pc = computer();
     const { answer, first } = await pc.begins();
-    const check = await pc.checks();
+    const { launch, exit } = await pc.program();
     expect(pc.made.asked).toEqual([`${RELEASES}/latest`, `${RELEASES}/9.8.7/manifest.json`, AT]);
-    expect(pc.row("claude")).toMatchObject({ installStep: "check" });
-    // It runs in the install's folder, and so names the program by its file's name alone.
-    const folder = check.launch.cwd!;
-    const path = join(folder, "claude.exe");
-    expect(dirname(folder)).toBe(pc.temp);
-    expect(readFileSync(path)).toEqual(PROGRAM);
-    const code = check.launch.args.at(-1)!;
-    expect(code).toContain(`-ne '${SUM}'`);
-    expect(code).toContain(",'Anthropic, PBC') -ne 0");
-    // Whether a certificate was withdrawn is asked too, with a limit well within the check's own.
-    expect(code).toContain(WITHDRAWN.join("\n"));
-    expect(code).toContain(`WaitOne(${WITHDRAWN_MS})`);
-    expect(WITHDRAWN_MS).toBeLessThan(CHECK_MS / 2);
-    // Nothing in it that a command line or the check would read another way.
-    expect(code).not.toMatch(/"|installs/u);
-    // Nothing starts before it says so.
     expect(pc.started.map(({ launch }) => launch.command)).toEqual([
       ...[ICACLS, ICACLS, POWERSHELL, POWERSHELL],
     ]);
-    check.print("held\r");
-    const program = await pc.program();
-    expect(program.launch).toMatchObject({ command: POWERSHELL, cwd: pc.home });
-    const runs = program.launch.args.at(-1)!;
-    expect(runs).toContain(`\ntry {& '${path}' install latest}`);
-    // It's in the job before that, and keeps no hold on it.
-    const joins = runs.indexOf(`OpenJobObjectW(1,$false,'${JOB}')`);
-    expect(joins).toBeGreaterThan(0);
-    expect(joins).toBeLessThan(runs.indexOf(`'${path}'`));
-    expect(runs).toContain("$k::CloseHandle($job)");
-    expect(runs).not.toContain('"');
-    expect([check.ended, first.ended, first.written]).toEqual([0, 0, []]);
+    const path = join(pc.started[0]!.launch.args[0]!, "claude.exe");
+    expect(dirname(dirname(path))).toBe(pc.temp);
+    expect(readFileSync(path)).toEqual(PROGRAM);
+    expect(launch.cwd).toBe(pc.home);
+    const code = launch.args.at(-1)!;
+    // In this order: in the job, which it keeps no hold on, then the file is open and stays so.
+    const order = [
+      `OpenJobObjectW(1,$false,'${JOB}')`,
+      "$k::CloseHandle($job)",
+      `$path='${path}'`,
+      "$open=[IO.File]::Open($path,'Open','Read','Read')",
+      ".ComputeHash($open)",
+      `if ($sum -ne '${SUM}') {exit ${OWN + 80}}`,
+      WITHDRAWN.join("\n"),
+      "'Anthropic, PBC','Ordinal')) {exit",
+      "\ntry {& $path install latest}",
+      "$open.Close()",
+    ].map((text) => code.indexOf(text));
+    expect(order).not.toContain(-1);
+    expect(order.toSorted((a, b) => a - b)).toEqual(order);
+    expect(code.match(/\$open\b/gu)).toHaveLength(3);
+    // Nothing in it that a command line would read another way, and the line may be 32,767 long.
+    expect(code).not.toContain('"');
+    expect(code.length).toBeLessThan(30_000);
+    expect([first.ended, first.written]).toEqual([0, []]);
     pc.there.add("claude");
-    program.exit(FINISHED);
+    exit(FINISHED);
     expect(await answer).toEqual({ result: "installed" });
     // The job's holder is asked to end what is left in it, and never ended itself.
-    expect([check.ended, first.ended, first.written]).toEqual([1, 0, ["\n"]]);
+    expect([first.ended, first.written]).toEqual([0, ["\n"]]);
     expect(pc.left()).toEqual([]);
   });
 
@@ -230,7 +216,7 @@ describe("Claude Code's install on Windows", () => {
         pc.clock.jump(MAY_INSTALL_MS);
         first.print(`can ${JOB}`);
       } else first.print(word);
-      expect(await unlessStarted(answer, pc.checks())).toEqual({ result: "failed", reason });
+      expect(await unlessStarted(answer, pc.program())).toEqual({ result: "failed", reason });
       expect(pc.made.asked).toEqual([]);
       expect(pc.left()).toEqual([]);
     },
@@ -241,7 +227,7 @@ describe("Claude Code's install on Windows", () => {
     async (at) => {
       disk.full = at;
       const pc = computer();
-      expect(await unlessStarted((await pc.begins()).answer, pc.checks())).toEqual({
+      expect(await unlessStarted((await pc.begins()).answer, pc.program())).toEqual({
         ...{ result: "failed", reason: "disk-full" },
       });
       expect(pc.left()).toEqual([]);
@@ -259,7 +245,7 @@ describe("Claude Code's install on Windows", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       pc.clock[passes](DOWNLOAD_LIMIT_MS);
       closes.resolve();
-      expect(await unlessStarted(answer, pc.checks())).toEqual({
+      expect(await unlessStarted(answer, pc.program())).toEqual({
         ...{ result: "failed", reason: "download-failed" },
       });
     },
@@ -294,73 +280,6 @@ describe("Claude Code's install on Windows", () => {
     },
   );
 
-  it.each([
-    ["broken", "download-failed"],
-    ["not-theirs", "not-genuine"],
-    ["unanswered", "check-too-long"],
-    ["something else", "could-not-check"],
-    [undefined, "could-not-check"],
-  ] as const)("#2109: when the check says %s, the program never runs: %s", async (word, reason) => {
-    const pc = computer();
-    const { answer } = await pc.begins();
-    const check = await pc.checks();
-    if (word === undefined) check.exit(1);
-    else check.print(word);
-    expect(await unlessStarted(answer, pc.program())).toEqual({
-      result: "failed",
-      reason,
-    });
-    expect(pc.started).toHaveLength(4);
-    expect(pc.left()).toEqual([]);
-  });
-
-  it.each([
-    ["nothing", "advance"],
-    ["held", "advance"],
-    ["held", "jump"],
-  ] as const)(
-    "#2109: a check that says %s only once its time is over starts nothing, also when it doesn't end, by its timer or the clock: %s",
-    async (word, passes) => {
-      const pc = computer();
-      pc.computer.stubborn = ["powershell.exe"];
-      const { answer } = await pc.begins();
-      const check = await pc.checks();
-      pc.clock[passes](CHECK_MS);
-      if (word === "held") check.print(word);
-      await vi.waitFor(() => expect(check.ended).toBeGreaterThan(0));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      pc.clock.advance(END_MS);
-      expect(await unlessStarted(answer, pc.program())).toEqual({
-        ...{ result: "failed", reason: "check-too-long" },
-      });
-      expect(pc.started).toHaveLength(4);
-      check.exit(1);
-    },
-  );
-
-  it.each(["leave", "exit"] as const)(
-    "#2109: when PowerShell's process ends before the program's start, that never runs, also with its output still open: %s",
-    async (how) => {
-      const pc = computer();
-      const looks = Promise.withResolvers<void>();
-      const { answer } = await pc.begins();
-      const check = await pc.checks();
-      // The last look goes on meanwhile.
-      pc.computer.look = looks.promise;
-      check.print("held");
-      await vi.waitFor(() => expect(pc.computer.looks).toBe(2));
-      check[how](1);
-      pc.computer.look = undefined;
-      looks.resolve();
-      const end = unlessStarted(answer, pc.program());
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      check.exit(1);
-      expect(await end).toEqual({ result: "failed", reason: "cannot-start" });
-      expect(pc.started).toHaveLength(4);
-      expect(pc.left()).toEqual([]);
-    },
-  );
-
   it("#2109: a program the engine talks with is known to have ended before its output has closed", async () => {
     let alive = true;
     const process = Object.assign(new EventEmitter(), {
@@ -384,10 +303,9 @@ describe("Claude Code's install on Windows", () => {
     await program.exited;
   });
 
-  it("#2109: when Windows won't start the program it checked, the answer is that it can't be told whether the PC allows it", async () => {
+  it("#2109: when Windows won't start that PowerShell, the answer is that it can't be told whether the PC allows it", async () => {
     const pc = computer();
     const { answer } = await pc.begins();
-    (await pc.checks()).print("held");
     (await pc.program()).refuse();
     expect(await answer).toEqual({ result: "failed", reason: "could-not-check" });
     expect(pc.left()).toEqual([]);
@@ -398,14 +316,16 @@ describe("Claude Code's install on Windows", () => {
     // What a PowerShell that something else ended can say.
     [0, "installer-failed"],
     [NOT_HELD, "cannot-start"],
+    [OWN + 80, "download-failed"],
+    [OWN + 82, "not-genuine"],
+    [OWN + 83, "could-not-check"],
+    [OWN + 85, "check-too-long"],
     [OWN + 86, "could-not-check"],
   ])(
-    "#2109: its installer's end %i is answered with %s, and nothing is left",
+    "#2109: that PowerShell's end %i is answered with %s, and nothing is left",
     async (code, reason) => {
       const pc = computer();
       const { answer } = await pc.begins();
-      const check = await pc.checks();
-      check.print("held");
       const program = await pc.program();
       // Also when the program is there after all.
       pc.there.add("claude");
@@ -429,7 +349,7 @@ describe("Claude Code's install on Windows", () => {
     ["more than its size", sized(PROGRAM.length - 1), 3],
   ])("#2109: with %s, nothing is checked or run", async (_, changed, asked) => {
     const pc = computer(maker(changed));
-    expect(await unlessStarted((await pc.begins()).answer, pc.checks())).toEqual({
+    expect(await unlessStarted((await pc.begins()).answer, pc.program())).toEqual({
       ...{ result: "failed", reason: "download-failed" },
     });
     expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS, POWERSHELL]);
@@ -462,7 +382,7 @@ describe("Claude Code's install on Windows", () => {
     "#2109: a %s that redirects to %s isn't followed there, and nothing is checked or run",
     async (_, _to, changed, asked) => {
       const pc = computer(maker(changed));
-      expect(await unlessStarted((await pc.begins()).answer, pc.checks())).toEqual({
+      expect(await unlessStarted((await pc.begins()).answer, pc.program())).toEqual({
         ...{ result: "failed", reason: "download-failed" },
       });
       expect(pc.made.asked).toEqual([`${RELEASES}/latest`, ...asked]);
@@ -494,7 +414,7 @@ describe("Claude Code's install on Windows", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       pc.clock.jump(INSTALLER_FETCH_MS);
       wait.resolve();
-      expect(await unlessStarted(answer, pc.checks())).toEqual({
+      expect(await unlessStarted(answer, pc.program())).toEqual({
         ...{ result: "failed", reason: "download-failed" },
       });
       expect(pc.made.asked).toEqual(asked);
@@ -504,9 +424,8 @@ describe("Claude Code's install on Windows", () => {
 
   it.each([
     ["first PowerShell", 1, "UNKNOWN", "could-not-check"],
-    ["check", 2, "UNKNOWN", "could-not-check"],
-    ["check", 2, "ENOSPC", "disk-full"],
-    ["program", 3, "UNKNOWN", "could-not-check"],
+    ["one that runs the program", 2, "UNKNOWN", "could-not-check"],
+    ["one that runs the program", 2, "ENOSPC", "disk-full"],
   ] as const)(
     "#2109: when the start of the %s throws at once (%i, %s), the answer is %s",
     async (_, which, code, reason) => {
@@ -517,7 +436,6 @@ describe("Claude Code's install on Windows", () => {
         return starts === which ? Object.assign(new Error("made up"), { code }) : undefined;
       };
       const answer = which === 1 ? pc.install("claude") : (await pc.begins()).answer;
-      if (which === 3) (await pc.checks()).print("held");
       expect(await answer).toEqual({ result: "failed", reason });
       expect(pc.made.asked).toHaveLength(which === 1 ? 0 : 3);
       expect(pc.left()).toEqual([]);
@@ -546,7 +464,7 @@ describe("Claude Code's install on Windows", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     pc.clock.jump(DOWNLOAD_STALL_MS);
     wait.resolve();
-    expect(await unlessStarted(answer, pc.checks())).toEqual({
+    expect(await unlessStarted(answer, pc.program())).toEqual({
       ...{ result: "failed", reason: "download-failed" },
     });
   });
@@ -576,20 +494,13 @@ describe("Claude Code's install on Windows", () => {
     expect(await answer).toEqual({ result: "failed", reason: "download-failed" });
   });
 
-  it.each(["download", "check"])(
-    "#2109: the engine's close during the %s ends it, and nothing starts",
-    async (during) => {
-      const waits = during === "download" ? new Promise<void>(() => {}) : undefined;
-      const pc = computer(maker({ [AT]: parts(waits) }));
-      const { answer } = await pc.begins();
-      await vi.waitFor(() => expect(pc.row("claude").installStep).toBe(during));
-      const check = during === "check" ? await pc.checks() : undefined;
-      await pc.work.close();
-      check?.print("held");
-      expect(await answer).toEqual({ refused: "The engine is closing." });
-      expect(pc.started).toHaveLength(during === "check" ? 4 : 3);
-      expect(check?.ended ?? 1).toBeGreaterThan(0);
-      expect(pc.left()).toEqual([]);
-    },
-  );
+  it("#2109: the engine's close during the download ends it, and nothing starts", async () => {
+    const pc = computer(maker({ [AT]: parts(new Promise<void>(() => {})) }));
+    const { answer } = await pc.begins();
+    await vi.waitFor(() => expect(pc.row("claude").installStep).toBe("download"));
+    await pc.work.close();
+    expect(await answer).toEqual({ refused: "The engine is closing." });
+    expect(pc.started).toHaveLength(3);
+    expect(pc.left()).toEqual([]);
+  });
 });

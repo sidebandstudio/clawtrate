@@ -36,7 +36,8 @@ export interface WindowsInstall {
   readonly files: readonly string[];
   /**
    * Gets the install ready in `at.folder`, and says what to start; or why not, and nothing starts.
-   * What it checked has to be what runs: protected from the check until its start, or the install's end.
+   * What is checked has to be what runs: so the program that `launch` starts checks it, and runs what it
+   * holds open or has read by then.
    * A full disk's error it throws as it is, and the answer is `disk-full`.
    */
   prepare(at: WindowsAttempt): Promise<WindowsReady | InstallReason>;
@@ -45,7 +46,7 @@ export interface WindowsInstall {
 /** A program to start. Its environment and its working folder are never the agent's to say. */
 export type WindowsLaunch = Pick<ProgramLaunch, "command" | "args">;
 
-/** The installer, checked and ready to start. */
+/** The installer, ready to start. */
 export interface WindowsReady {
   /** One of the install's `files`, in its folder, or Windows' PowerShell. It runs in the home folder. */
   readonly launch: WindowsLaunch;
@@ -56,8 +57,6 @@ export interface WindowsReady {
   readonly job: Job;
   /** Why it failed, from how it ended; undefined when it ended well. */
   failed(end: SetUpEnd): InstallReason | undefined;
-  /** Whether it is still protected as it was checked: asked right before its start. */
-  isHeld?(): boolean;
   /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
   readonly notStarted?: InstallReason;
 }
@@ -528,7 +527,7 @@ export async function installOnWindows(
     const still = await isThere();
     if (still !== false) return still ? "already" : "cannot-start";
     // With no wait from here to the start.
-    if (!isStill(home, attempt) || got.isHeld?.() === false) return "cannot-start";
+    if (!isStill(home, attempt)) return "cannot-start";
     if (got.job.holder.isRunning?.() === false) return "cannot-start";
     const notStarted = got.notStarted ?? "cannot-start";
     let child: SetUpChild;

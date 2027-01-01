@@ -111,6 +111,17 @@ export const NOT_HELD = OWN + 78;
 /** Windows counts no program in the job any more. */
 export const JOB_EMPTY = OWN + 90;
 
+/** What the check of an installer ends with, in the PowerShell that then runs it. */
+export const NOT_GENUINE = OWN + 82;
+export const NOT_CHECKED = OWN + 83;
+export const NO_ANSWER = OWN + 85;
+export const CHECK_ENDS: Readonly<Record<number, InstallReason>> = {
+  [NOT_HELD]: "cannot-start",
+  [NOT_GENUINE]: "not-genuine",
+  [NOT_CHECKED]: "could-not-check",
+  [NO_ANSWER]: "check-too-long",
+};
+
 /** `$active`, run with a job or with none for its own, brings how many programs Windows counts in it. */
 const ACTIVE = [
   "$active={param($in)",
@@ -228,7 +239,7 @@ export const SETTLES: readonly string[] = [
 /** `text` as a string in PowerShell's own text, where a typographic quote ends one as well. */
 export const quoted = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
 
-/** How long Windows may look up whether a certificate was withdrawn: well within the whole check. */
+/** How long Windows may look up whether a certificate was withdrawn. */
 export const WITHDRAWN_MS = 60_000;
 
 /** The calls that `WITHDRAWN` makes. */
@@ -290,4 +301,22 @@ export const WITHDRAWN: readonly string[] = [
   "$ask=[PowerShell]::Create().AddScript($asks).AddArgument($k).AddArgument($path)",
   "$asked=$ask.BeginInvoke()",
   `$trust=if ($asked.AsyncWaitHandle.WaitOne(${WITHDRAWN_MS})) {[string]$ask.EndInvoke($asked)} else {'unknown'}`,
+];
+
+/**
+ * Lines that go on only where the file `$path`, held open by then, has a good signature by `signer`.
+ * A withdrawn certificate first, as Windows has no clear status for a signature with one. Of the status
+ * its word alone: the message beside it names the folder. Any but these is no clear answer.
+ */
+export const signedBy = (signer: string): readonly string[] => [
+  "try {",
+  ...WITHDRAWN,
+  `if ($trust -eq 'withdrawn') {exit ${NOT_GENUINE}}`,
+  "$signed=Get-AuthenticodeSignature -LiteralPath $path",
+  `if ('NotSigned','HashMismatch','NotTrusted' -contains $signed.Status) {exit ${NOT_GENUINE}}`,
+  `if ($signed.Status -ne 'Valid') {exit ${NOT_CHECKED}}`,
+  `if (![string]::Equals($signed.SignerCertificate.GetNameInfo('SimpleName',$false),${quoted(signer)},'Ordinal')) {exit ${NOT_GENUINE}}`,
+  `if ($trust -eq 'unknown') {exit ${NO_ANSWER}}`,
+  `if ($trust -ne 'good') {exit ${NOT_CHECKED}}`,
+  `} catch {exit ${NOT_CHECKED}}`,
 ];

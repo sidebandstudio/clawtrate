@@ -13,8 +13,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +26,7 @@ import {
   installOnWindows,
   windowsPlaces,
   type WindowsInstall,
+  type WindowsLaunch,
 } from "../src/agents/install-windows.ts";
 import { spawnAwayProgram, spawnSetUpProgram, type AwayChild } from "../src/agents/setup.ts";
 
@@ -71,15 +70,19 @@ const asAdministrator = () =>
     ).stdout,
   );
 
-/** `install` where the text PowerShell is given is `changed` first. */
+/** `install` where each text PowerShell is given is `changed` first. */
 const withText = (install: WindowsInstall, changed: (text: string) => string): WindowsInstall => ({
   ...install,
-  prepare: (at) =>
-    install.prepare({
+  async prepare(at) {
+    const given = ({ command, args }: WindowsLaunch) => ({
+      ...{ command, args: [...args.slice(0, -1), changed(args.at(-1)!)] },
+    });
+    const ready = await install.prepare({
       ...at,
-      talk: ({ command, args }, pick) =>
-        at.talk({ command, args: [...args.slice(0, -1), changed(args.at(-1)!)] }, pick),
-    }),
+      talk: (launch, pick) => at.talk(given(launch), pick),
+    });
+    return typeof ready === "string" ? ready : { ...ready, launch: given(ready.launch) };
+  },
 });
 /**
  * Claude Code's install of a program `publisher` signed, for an administrator too. Windows isn't asked
@@ -230,30 +233,23 @@ describe.runIf(process.platform === "win32")(
     it(
       "#2109: runs the very file it checked: nothing can change, move or delete it or its folder from the check to its start, nor change it while it runs",
       async () => {
-        const tried: string[] = [];
+        const tried = join(root, "tried.txt");
+        // From before the check and right before the start, each as another program would.
+        const tries = (when: string) => `
+foreach ($do in {[IO.File]::WriteAllText($path,'another program')},{[IO.File]::Move($path,$path+'.old')},{[IO.File]::Delete($path)},{$of=[IO.Path]::GetDirectoryName($path); [IO.Directory]::Move($of,$of+'.old')}) {
+  $how=try {& $do; 'done'} catch {'refused'}
+  [IO.File]::AppendAllText('${tried.replaceAll("'", "''")}','${when} '+$how+'|')
+}`;
         const got = await installed({
-          install: {
-            ...installOf(SIGNER),
-            async prepare(at) {
-              const ready = await installOf(SIGNER).prepare(at);
-              const path = join(at.folder, "claude.exe");
-              for (const change of [
-                () => writeFileSync(path, "another program"),
-                () => renameSync(path, `${path}.old`),
-                () => rmSync(path),
-                () => renameSync(at.folder, `${at.folder}.old`),
-              ])
-                try {
-                  change();
-                  tried.push("done");
-                } catch {
-                  tried.push("refused");
-                }
-              return ready;
-            },
-          },
+          install: withText(installOf(SIGNER), (text) =>
+            text
+              .replace(/^\$open=.*$/mu, (line) => line + tries("opened"))
+              .replace("\ntry {& $path", (line) => tries("checked") + line),
+          ),
         });
-        expect(tried).toEqual(["refused", "refused", "refused", "refused"]);
+        expect(readFileSync(tried, "utf8")).toBe(
+          "opened refused|".repeat(4) + "checked refused|".repeat(4),
+        );
         expect(got).toEqual({
           result: "ran",
           ran: { args: ["latest"], change: expect.stringMatching(/^E(?:BUSY|PERM|ACCES)$/u) },

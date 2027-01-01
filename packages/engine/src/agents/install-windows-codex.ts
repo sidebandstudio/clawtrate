@@ -30,15 +30,18 @@ import { join } from "node:path";
 import { fetchInstaller, INSTALLERS, type InstallerSpec } from "./install.ts";
 import {
   callsOf,
+  CHECK_ENDS,
   FINISHED,
   inJob,
   JOB_CALLS,
   makeJob,
+  NOT_CHECKED,
+  NOT_GENUINE,
   NOT_HELD,
   OWN,
   POWERSHELL_ARGS,
   quoted,
-  WITHDRAWN,
+  signedBy,
   WITHDRAWN_CALLS,
 } from "./install-windows-check.ts";
 import type { WindowsInstall, WindowsReady } from "./install-windows.ts";
@@ -55,19 +58,13 @@ const CODEX: InstallerSpec = {
 const POLICY = OWN + 77;
 const FINISHED_PATH_LEFT = OWN + 79;
 const PATH_UNREADABLE = OWN + 81;
-const NOT_GENUINE = OWN + 82;
-const NOT_CHECKED = OWN + 83;
 const FAILED_PATH_LEFT = OWN + 84;
-const NO_ANSWER = OWN + 85;
 const ENDS: Readonly<Record<number, ReturnType<WindowsReady["failed"]>>> = {
+  ...CHECK_ENDS,
   [FINISHED]: undefined,
   [POLICY]: "blocked-by-policy",
-  [NOT_HELD]: "cannot-start",
   [FINISHED_PATH_LEFT]: undefined,
   [PATH_UNREADABLE]: "path-unreadable",
-  [NOT_GENUINE]: "not-genuine",
-  [NOT_CHECKED]: "could-not-check",
-  [NO_ANSWER]: "check-too-long",
 };
 
 const GROUP_POLICY = "Software\\Policies\\Microsoft\\Windows\\PowerShell";
@@ -145,19 +142,8 @@ const holder = (path: string, sum: string, job: string) =>
     `if ($sum -ne '${sum}') {exit ${NOT_GENUINE}}`,
     "$text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xFEFF)",
     `} catch {exit ${NOT_HELD}}`,
-    // A withdrawn certificate first, as Windows has no clear status for a signature with one. Of the
-    // status its word alone: the message beside it names the folder. Any but these is no clear answer.
-    "try {",
-    ...WITHDRAWN,
-    `if ($trust -eq 'withdrawn') {exit ${NOT_GENUINE}}`,
-    "$signed=Get-AuthenticodeSignature -LiteralPath $path",
-    `if ('NotSigned','HashMismatch','NotTrusted' -contains $signed.Status) {exit ${NOT_GENUINE}}`,
-    `if ($signed.Status -ne 'Valid') {exit ${NOT_CHECKED}}`,
-    `if (![string]::Equals($signed.SignerCertificate.GetNameInfo('SimpleName',$false),'${SIGNER}','Ordinal')) {exit ${NOT_GENUINE}}`,
-    `if ($trust -eq 'unknown') {exit ${NO_ANSWER}}`,
-    `if ($trust -ne 'good') {exit ${NOT_CHECKED}}`,
+    ...signedBy(SIGNER),
     "$file.Close()",
-    `} catch {exit ${NOT_CHECKED}}`,
     // The script's own variables, for it alone.
     ...Object.entries(CODEX.env).map(([name, value]) => `$env:${name}='${value}'`),
     // The person's own PATH as it is stored, never the PC's. With the script's folder in front where it

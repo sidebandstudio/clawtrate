@@ -1,10 +1,10 @@
 // Claude Code's install on Windows: the program itself, downloaded from where its maker's own script
 // takes it, and its own `install`. No script of theirs runs. The checksum comes from the same place
 // as the program, so it only tells a broken download. That the program is Anthropic's is Windows'
-// own word: its signature must be good and name them, and none of its certificates withdrawn. A
-// PowerShell command checks it all with the file open so that nothing can change, rename or delete
-// it, and holds it so until the install is over. If the hold ended before that, nothing starts. A second one
-// runs the program in the install's job (`makeJob`).
+// own word: its signature must be good and name them, and none of its certificates withdrawn. One
+// PowerShell, in the install's job (`makeJob`), opens the program so that nothing can change, rename or
+// delete it, checks it all, and runs it with the file still open. So what runs is what was checked:
+// where that PowerShell ends before the start, nothing starts.
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { isFull } from "../record-copy.ts";
@@ -16,22 +16,22 @@ import {
   type InstallerGet,
 } from "./install.ts";
 import {
-  ask,
   callsOf,
+  CHECK_ENDS,
   FINISHED,
   inJob,
   JOB_CALLS,
   makeJob,
+  NOT_CHECKED,
   NOT_HELD,
   OWN,
   POWERSHELL_ARGS,
   quoted,
   SETTLES,
-  unanswered,
-  WITHDRAWN,
+  signedBy,
   WITHDRAWN_CALLS,
 } from "./install-windows-check.ts";
-import type { WindowsAttempt, WindowsInstall } from "./install-windows.ts";
+import type { InstallReason, WindowsAttempt, WindowsInstall } from "./install-windows.ts";
 
 /** The host its maker's script downloads from, and the folder of its versions there. */
 const HOST = "downloads.claude.ai";
@@ -48,8 +48,6 @@ const MAX_BYTES = 1024 ** 3;
 /** How long the download may bring nothing, and how long it may take in all. */
 export const DOWNLOAD_STALL_MS = 60_000;
 export const DOWNLOAD_LIMIT_MS = 60 * 60_000;
-/** How long the check may take: it reads the whole program, and so does what looks for viruses. */
-export const CHECK_MS = 3 * 60_000;
 
 interface Program {
   readonly url: URL;
@@ -145,56 +143,39 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
   }
 }
 
-/** The check's word for a program it checked and holds. */
-const HELD = "held";
-/**
- * The words it says for a reason. Without a word, or with any other, nothing is known of the
- * program.
- */
-const REFUSED = new Map([
-  ["broken", "download-failed"],
-  ["not-theirs", "not-genuine"],
-  ["unanswered", "check-too-long"],
-] as const);
+/** The program isn't what its maker's list says, and Windows wouldn't start it. */
+const BROKEN = OWN + 80;
+const NOT_STARTED = OWN + 86;
+const ENDS: Readonly<Record<number, InstallReason | undefined>> = {
+  ...CHECK_ENDS,
+  [FINISHED]: undefined,
+  [BROKEN]: "download-failed",
+  // PowerShell doesn't say whether a policy keeps it from starting or something else does.
+  [NOT_STARTED]: "could-not-check",
+};
 
 /**
- * The check's code, run in the install's folder: fixed text but for the checksum, with single quotes
- * only and no path in it, as a folder can have any name. An error ends it without a word. Its
- * input ends when the engine does, however that ends, and then it lets go.
+ * The code that checks the program at `path` and runs it in the job `job`: fixed but for those, the
+ * checksum and the publisher, with single quotes only. Whether the program leaves another running on
+ * purpose isn't known, so what it leaves gets a moment to end.
  */
-export const checkCode = (publisher: string, checksum: string): string =>
+const installCode = (path: string, checksum: string, publisher: string, job: string): string =>
   [
     "$ErrorActionPreference='Stop'",
-    `$path=[IO.Path]::Combine([Environment]::CurrentDirectory,'${PROGRAM}')`,
+    `try {${callsOf(...JOB_CALLS, ...WITHDRAWN_CALLS).join("\n")}} catch {exit ${NOT_HELD}}`,
+    ...inJob(job),
+    "try {",
+    `$path=${quoted(path)}`,
+    // Open until this PowerShell ends.
     "$open=[IO.File]::Open($path,'Open','Read','Read')",
     "$sum=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($open)).Replace('-','')",
-    `if ($sum -ne '${checksum}') {'broken'; exit}`,
-    ...callsOf(...WITHDRAWN_CALLS),
-    ...WITHDRAWN,
-    "if ($trust -eq 'withdrawn') {'not-theirs'; exit}",
-    "$signed=Get-AuthenticodeSignature -LiteralPath $path",
-    `if ($signed.Status -ne 'Valid' -or [string]::CompareOrdinal($signed.SignerCertificate.GetNameInfo('SimpleName',$false),'${publisher}') -ne 0) {'not-theirs'; exit}`,
-    "if ($trust -eq 'unknown') {'unanswered'; exit}",
-    "if ($trust -ne 'good') {exit}",
-    `'${HELD}'`,
-    "[void][Console]::In.ReadLine()",
-  ].join("\n");
-
-/** Windows wouldn't start the program. */
-const NOT_STARTED = OWN + 86;
-
-/**
- * The code that runs the program at `path` in the job `job`: with single quotes only. Whether the
- * program leaves another running on purpose isn't known, so what it leaves gets a moment to end.
- */
-const installCode = (path: string, job: string): string =>
-  [
-    "$ErrorActionPreference='Stop'",
-    `try {${callsOf(...JOB_CALLS).join("\n")}} catch {exit ${NOT_HELD}}`,
-    ...inJob(job),
-    `try {& ${quoted(path)} install latest} catch {exit ${NOT_STARTED}}`,
+    `if ($sum -ne '${checksum}') {exit ${BROKEN}}`,
+    `} catch {exit ${NOT_CHECKED}}`,
+    ...signedBy(publisher),
+    `try {& $path install latest} catch {exit ${NOT_STARTED}}`,
     "$ended=$LASTEXITCODE",
     `try {${SETTLES.join("\n")}} catch {}`,
+    "$open.Close()",
     `if ($ended -eq 0) {exit ${FINISHED}}`,
     "exit 1",
   ].join("\n");
@@ -214,27 +195,14 @@ export const claudeInstall = (publisher: string): WindowsInstall => ({
       if (isFull(error)) throw error;
       return "download-failed";
     }
-    at.step("check");
-    const {
-      said,
-      late,
-      program: check,
-    } = await ask(at, checkCode(publisher, program.checksum), CHECK_MS);
-    if (said !== HELD) return REFUSED.get(said as "broken") ?? unanswered(late);
     return {
       launch: {
         command: at.windows.powershell,
-        args: [...POWERSHELL_ARGS, installCode(path, job.name)],
+        args: [...POWERSHELL_ARGS, installCode(path, program.checksum, publisher, job.name)],
       },
       job,
-      failed({ code: ended }) {
-        if (ended === FINISHED) return undefined;
-        if (ended === NOT_HELD) return "cannot-start";
-        // PowerShell doesn't say whether a policy keeps it from starting or something else does.
-        return ended === NOT_STARTED ? "could-not-check" : "installer-failed";
-      },
-      isHeld: () => check?.isRunning?.() === true,
-      // Nor does Node of PowerShell.
+      failed: ({ code }) => (code !== null && code in ENDS ? ENDS[code] : "installer-failed"),
+      // Node doesn't say why PowerShell didn't start either.
       notStarted: "could-not-check",
     };
   },
