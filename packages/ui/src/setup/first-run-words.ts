@@ -85,7 +85,11 @@ export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command)
 
 /** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
 export const onWindows = (command: string | null): boolean =>
-  command !== null && (usesNpm(command) || /\| iex$/u.test(command));
+  command !== null && /^(?:npm\.cmd|winget) |\| iex$/u.test(command);
+
+/** An agent's program that is there and doesn't start, while nothing installs it. */
+export const isBroken = (row: EngineAgent): boolean =>
+  row.doesntStart === true && row.state === "unchecked" && !installs(row);
 
 /** Above its command on Windows: which program it is, for one whose maker has a desktop app too. */
 export const NOT_THE_APP: Partial<Record<EngineAgentKind, string>> = {
@@ -187,7 +191,7 @@ export const FIRST_RUN_WORDS = {
   brokeUpdating: (name: string) => `${name} didn't update, and now it doesn't start.`,
   updateByHand: "Run this command in Terminal, then press Check again.",
   updateInPowerShell: "Run this in PowerShell to update it, then press Check again.",
-  /** On Windows, once Check again found the same copy as before, not updated. */
+  /** Once Check again found the same copy as before, not updated or, not starting, not changed. */
   oldCopyFirst:
     "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.",
   /**
@@ -234,6 +238,10 @@ export const FIRST_RUN_WORDS = {
   /** The same right above the command that installs it, whose own line says the rest. */
   cantStartFound: (name: string, where: string) =>
     `Clawtrate found ${name} on ${where} but can't start this copy.`,
+  /** One that is there, starts and fails; above the command that installs that copy again. */
+  doesntStart: (name: string) => `${name} is installed, but it doesn't start.`,
+  installAgain: (row: EngineAgent) =>
+    `Run this in ${onWindows(row.installCommand) ? "PowerShell" : "Terminal"} to install it again, then press Check again.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,
