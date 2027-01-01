@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { JOB_EMPTY, makeJob, type Job } from "../src/agents/install-windows-check.ts";
+import { JOB_EMPTY, makeJob, WITHDRAWN_MS, type Job } from "../src/agents/install-windows-check.ts";
 import { installCodex } from "../src/agents/install-windows-codex.ts";
 import { windowsPlaces } from "../src/agents/install-windows.ts";
 import { setUpStarter, spawnAwayProgram, type SetUpChild } from "../src/agents/setup.ts";
@@ -102,8 +102,10 @@ $stored}`;
 const ENV = { SystemRoot: process.env.SystemRoot ?? "", CLAWTRATE_TEST_MARKER: "the engine's" };
 
 /** What says in Windows' place how a file is signed: `status`, and by `signer`. */
-const signs = (status = "Valid", signer = "OpenAI OpCo, LLC") => `
-function Get-AuthenticodeSignature($LiteralPath) {
+const signs = (
+  status = "Valid",
+  signer = "OpenAI OpCo, LLC",
+) => `function Get-AuthenticodeSignature($LiteralPath) {
   $by=[pscustomobject]@{} | Add-Member ScriptMethod GetNameInfo {'${signer}'} -PassThru
   [pscustomobject]@{Status='${status}';SignerCertificate=$by}
 }
@@ -179,6 +181,8 @@ interface Options {
   signed?: string | "windows";
   /** What the question whether a certificate was withdrawn brings; `good` when not given. */
   withdrawn?: string;
+  /** Each question about the signature may take three seconds, instead of a minute. */
+  slow?: true;
   /** The signer that counts, in OpenAI's place. */
   signer?: string;
   /** Windows' 32-bit PowerShell runs it. */
@@ -196,9 +200,7 @@ async function install(script: string, options: Options = {}) {
   const before = own("before.txt");
   writeFileSync(
     before,
-    standIn(own("machine.dat"), own("person.dat"), options.has ?? "") +
-      (options.signed === "windows" ? "" : (options.signed ?? signs())) +
-      (options.first ?? ""),
+    standIn(own("machine.dat"), own("person.dat"), options.has ?? "") + (options.first ?? ""),
   );
   const folder = own("installs");
   mkdirSync(folder);
@@ -249,6 +251,10 @@ async function install(script: string, options: Options = {}) {
     "$asks={param($k,$path)\n",
     `$asks={param($k,$path)\nreturn '${options.withdrawn ?? "good"}'\n`,
   );
+  // In the thread of its own that asks it, as no other function is known there.
+  if (options.signed !== "windows")
+    swap("$signs={param($k,$path)\n", `$signs={param($k,$path)\n${options.signed ?? signs()}\n`);
+  if (options.slow === true) swap(`WaitOne(${WITHDRAWN_MS})`, "WaitOne(3000)");
   if (options.signer !== undefined) swap("'OpenAI OpCo, LLC'", ps(options.signer));
   // The person's PATH as it is when the holder ends.
   const kind = "$(if ($own.GetValueNames() -contains 'Path') {$own.GetValueKind('Path')})";
@@ -500,8 +506,21 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         ],
         "an error": [
           leave("error.txt"),
-          { signed: "\nfunction Get-AuthenticodeSignature {throw 'a stand-in'}\n" },
+          { signed: "function Get-AuthenticodeSignature {throw 'a stand-in'}" },
           "could-not-check",
+        ],
+        "an error after no answer": [
+          leave("error.txt"),
+          {
+            withdrawn: "unknown",
+            signed: "function Get-AuthenticodeSignature {throw 'a stand-in'}",
+          },
+          "check-too-long",
+        ],
+        "a second question that hangs": [
+          leave("hangs.txt"),
+          { slow: true, signed: "Start-Sleep 100000" },
+          "check-too-long",
         ],
       };
       expect(cases["a changed text"]![0]).not.toBe(theirs);
@@ -515,7 +534,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         Object.fromEntries(Object.entries(cases).map(([name, [, , end]]) => [name, end])),
       );
       for (const name of [
-        ...["unsigned", "nearly", "not-known", "error"],
+        ...["unsigned", "nearly", "not-known", "error", "hangs"],
         ...["withdrawn", "no-answer", "not-trusted"],
       ])
         expect(existsSync(join(shared.home, `${name}.txt`)), name).toBe(false);

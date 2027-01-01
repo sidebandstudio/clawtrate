@@ -239,8 +239,22 @@ export const SETTLES: readonly string[] = [
 /** `text` as a string in PowerShell's own text, where a typographic quote ends one as well. */
 export const quoted = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
 
-/** How long Windows may look up whether a certificate was withdrawn. */
+/** How long each question to Windows about a signature may take. */
 export const WITHDRAWN_MS = 60_000;
+
+/**
+ * Lines that make `$soon`, which runs a piece of code with `$k` and `$path` in a thread of its own, as a
+ * question to Windows can hang: what hangs there ends with this PowerShell. It brings the text that the
+ * code does; `unknown`, when that took too long; or `unclear`, after an error.
+ */
+const SOON: readonly string[] = [
+  "$soon={param($code)",
+  "$ask=[PowerShell]::Create().AddScript($code).AddArgument($k).AddArgument($path)",
+  "$asked=$ask.BeginInvoke()",
+  `if (!$asked.AsyncWaitHandle.WaitOne(${WITHDRAWN_MS})) {return 'unknown'}`,
+  "try {[string]$ask.EndInvoke($asked)} catch {'unclear'}",
+  "}",
+];
 
 /** The calls that `WITHDRAWN` makes. */
 export const WITHDRAWN_CALLS = [
@@ -258,6 +272,7 @@ export const WITHDRAWN_CALLS = [
  * are a 64-bit Windows'.
  */
 export const WITHDRAWN: readonly string[] = [
+  ...SOON,
   "$asks={param($k,$path)",
   "$ErrorActionPreference='Stop'",
   "$m=[Runtime.InteropServices.Marshal]",
@@ -297,26 +312,28 @@ export const WITHDRAWN: readonly string[] = [
   "[void]$k::WinVerifyTrust([IntPtr]::new(-1),$action,$data)",
   "}",
   "}",
-  // In a thread of its own, as a lookup can hang: what hangs there ends with this PowerShell.
-  "$ask=[PowerShell]::Create().AddScript($asks).AddArgument($k).AddArgument($path)",
-  "$asked=$ask.BeginInvoke()",
-  `$trust=if ($asked.AsyncWaitHandle.WaitOne(${WITHDRAWN_MS})) {[string]$ask.EndInvoke($asked)} else {'unknown'}`,
+  "$trust=& $soon $asks",
 ];
 
 /**
  * Lines that go on only where the file `$path`, held open by then, has a good signature by `signer`.
  * A withdrawn certificate first, as Windows has no clear status for a signature with one. Of the status
- * its word alone: the message beside it names the folder. Any but these is no clear answer.
+ * its word alone: the message beside it names the folder. Any but these is no clear answer, and after a
+ * lookup without one it's that which the person reads.
  */
 export const signedBy = (signer: string): readonly string[] => [
   "try {",
   ...WITHDRAWN,
   `if ($trust -eq 'withdrawn') {exit ${NOT_GENUINE}}`,
+  "$signs={param($k,$path)",
   "$signed=Get-AuthenticodeSignature -LiteralPath $path",
-  `if ('NotSigned','HashMismatch','NotTrusted' -contains $signed.Status) {exit ${NOT_GENUINE}}`,
-  `if ($signed.Status -ne 'Valid') {exit ${NOT_CHECKED}}`,
-  `if (![string]::Equals($signed.SignerCertificate.GetNameInfo('SimpleName',$false),${quoted(signer)},'Ordinal')) {exit ${NOT_GENUINE}}`,
-  `if ($trust -eq 'unknown') {exit ${NO_ANSWER}}`,
-  `if ($trust -ne 'good') {exit ${NOT_CHECKED}}`,
+  "$by=if ($signed.SignerCertificate) {$signed.SignerCertificate.GetNameInfo('SimpleName',$false)}",
+  "[string]$signed.Status+' '+$by",
+  "}",
+  "$status,$by=(& $soon $signs) -split ' ',2",
+  `if ('NotSigned','HashMismatch','NotTrusted' -contains $status) {exit ${NOT_GENUINE}}`,
+  `if ($status -eq 'Valid' -and ![string]::Equals($by,${quoted(signer)},'Ordinal')) {exit ${NOT_GENUINE}}`,
+  `if ($trust -eq 'unknown' -or $status -eq 'unknown') {exit ${NO_ANSWER}}`,
+  `if ($trust -ne 'good' -or $status -ne 'Valid') {exit ${NOT_CHECKED}}`,
   `} catch {exit ${NOT_CHECKED}}`,
 ];
