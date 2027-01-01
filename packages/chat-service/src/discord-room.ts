@@ -294,8 +294,10 @@ export class DiscordRoom extends InstallationRoom {
       return this.turn(`${link.linkId} ${delivery.threadId}`, () =>
         this.showHeld(link, { threadId: delivery.threadId, reply: token }, result),
       );
-    // Whatever the engine says to a stop, what ran there has stopped.
     if (delivery.kind === "stop") {
+      if (result === "full")
+        return void (await this.#toThem(link, token, "line", LINES.stopLost()));
+      // What the engine ended says so itself.
       if (result !== "away" && result !== "silent") return;
       const { threadId } = delivery;
       // Nobody is there to end the working line.

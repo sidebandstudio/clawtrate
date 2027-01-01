@@ -1390,19 +1390,21 @@ export class Chat {
 
   /**
    * The linked person's Stop in the thread: what runs there ends, as a turn stopped here does, and
-   * so does what only waits for its files. Whoever else reads there changes nothing about it.
+   * so does what only waits for its files. Whoever else reads there changes nothing about it. False
+   * when there was nothing to end, as with an answer that is on its way already.
    */
-  stop(place: ChatPlace, linkId: string): void {
+  stop(place: ChatPlace, linkId: string): boolean {
     const link = this.#linkOf(linkId);
-    if (link === undefined || !linked(link, { ...place, audience: link.audience })) return;
-    for (const row of this.#db
+    if (link === undefined || !linked(link, { ...place, audience: link.audience })) return false;
+    const rows = this.#db
       .prepare(
         `SELECT seq FROM chat_events LEFT JOIN chat_files USING (seq)
          WHERE link_id = ? AND thread_id IS ?
            AND (state = 'running' OR (state = 'waiting' AND begun = 1))`,
       )
-      .all(linkId, place.threadId))
-      this.#end(Number(row.seq), { pressed: true });
+      .all(linkId, place.threadId);
+    for (const row of rows) this.#end(Number(row.seq), { pressed: true });
+    return rows.length > 0;
   }
 
   /**

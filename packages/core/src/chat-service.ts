@@ -483,6 +483,7 @@ export interface ChatGot {
    * `running` keeps the working line. Each other one is said in the service's fixed words.
    * `changed`: it was asked before its person linked or changed the bot there, or what that may do.
    * `let-go`: pressed on a card whose answer waits no more, though nobody pressed there before.
+   * Of a Stop, `refused` says that it ended something, and `duplicate` that there was nothing to end.
    */
   result: "running" | "waiting" | "refused" | "changed" | "duplicate" | "let-go" | "full" | "gone";
 }

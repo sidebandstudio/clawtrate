@@ -277,6 +277,39 @@ it("#5895: mentioning only the app gives private help and a file alone starts a 
   expect(ends.given[0]).toContain("notes.txt");
 });
 
+it("#9162: 'Stopped.' comes once for what a Stop ended, and never while the answer still arrives", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { slack } = ends.world;
+  ends.answer = () => [{ type: "pause", ms: 60_000 }];
+  await ends.link(person, "own");
+  const first = await person.types("Is the light on?");
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await person.stops!(first);
+  await soon(() => expect(person.sees()).toEqual(["Stopped."]));
+  await person.stops!(first);
+  await ends.quiet();
+  expect(person.sees()).toEqual(["Stopped."]);
+
+  ends.answer = () => "A".repeat(4_000);
+  const posts = () => slack.of("chat.postMessage").filter(({ body }) => body.thread_ts === second);
+  const begins = ends.holds("A".repeat(4_000));
+  const second = await person.types("And the door?");
+  const release = slack.hold(second);
+  onTestFinished(release);
+  begins();
+  await soon(() => expect(posts()).toHaveLength(1));
+  await person.stops!(second);
+  release();
+  await soon(() => expect(posts()).toHaveLength(2));
+  await ends.quiet();
+  expect(
+    posts()
+      .map(({ body }) => String(body.text))
+      .join(""),
+  ).toBe("A".repeat(4_000));
+});
+
 it("#5895: Stop removes the working message when Slack declines its own status", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);

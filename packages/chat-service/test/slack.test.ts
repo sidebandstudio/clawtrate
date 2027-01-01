@@ -1,5 +1,6 @@
 import { CHAT_GOT_MS, chatLength, type ChatDelivery } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_OPEN_DELIVERIES } from "../src/engine-room.ts";
 import { EVENTS_A_DAY, EVENTS_A_MINUTE } from "../src/installation-room.ts";
 import { createDiscord, DISCORD_TIMEOUT_MS } from "../src/discord.ts";
 import { createSlack, SLACK_TIMEOUT_MS, toSlackText, type SlackMethod } from "../src/slack.ts";
@@ -331,6 +332,36 @@ describe("a message from Slack", () => {
     expect(world.slack.of("chat.postMessage").map(({ body }) => body)).toMatchObject([
       { channel, thread_ts, text: "Stopped.", username: "Otto" },
     ]);
+  });
+
+  it("#9162: a Stop that ended nothing is answered with nothing, and one that got nowhere says so", async () => {
+    const own = engineKey();
+    const got = ({ eventId, kind }: ChatDelivery) =>
+      eventId.startsWith("open-") ? null : kind === "stop" ? "duplicate" : "running";
+    const engine = await world.engine({ got }, own);
+    await world.link(engine);
+    const asked = world.direct("a long story");
+    await world.post(world.event(asked));
+    const question = await engine.seen("event");
+    const { channel, ts: thread_ts } = asked;
+    const stops = async () => {
+      await world.post(
+        world.event({ type: "agent_session_stopped", channel, thread_ts, user: ANA }),
+      );
+      await world.host.settled();
+    };
+    await stops();
+    expect(texts("chat.postMessage")).toEqual([]);
+    // As many as the engine may leave without a word at once.
+    for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+      void world.host
+        .engine(own.id)
+        .deliver({ ...question, eventId: `open-${i}`, threadId: `open-${i}` } as ChatDelivery)
+        .catch(() => {});
+    await vi.waitFor(() => expect(engine.deliveries).toHaveLength(2 + MAX_OPEN_DELIVERIES));
+    await stops();
+    expect(engine.deliveries).toHaveLength(2 + MAX_OPEN_DELIVERIES);
+    expect(texts("chat.postMessage")).toEqual(["Stop didn't get through. Press it again."]);
   });
 
   it("#4187: 'Ask' on a message goes to the engine with whose words they are, and is answered privately", async () => {

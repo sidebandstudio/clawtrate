@@ -725,8 +725,7 @@ export class ChatServices {
       case "removed":
         return "gone";
       case "stop":
-        this.chat.stop(place, linkId);
-        return "refused";
+        return this.chat.stop(place, linkId) ? "refused" : "duplicate";
       case "press": {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);

@@ -1,5 +1,6 @@
 import type { ChatBegun, ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MAX_OPEN_DELIVERIES } from "../../src/engine-room.ts";
 import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
 import { ASK_MS, DAY_REQUESTS, FULL_AT } from "../../src/day.ts";
@@ -45,8 +46,8 @@ const ready = async (answer = "canary-answer", got?: Got) => {
   return { engine, listener, delivery, thread, card };
 };
 /** A mention that an engine has. */
-const mentioned = async (got?: Got) => {
-  const engine = await server.engine(got);
+const mentioned = async (got?: Got, own = engineKey()) => {
+  const engine = await server.engine(got, own);
   await server.link(engine, "channel");
   const listener = server.listen();
   await server.ready(listener);
@@ -583,6 +584,26 @@ describe("A mention in a server", () => {
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
     for (let one = 0; one < 35; one += 1)
       expect(await server.press(`stop ${message.id}`, message.id)).toEqual({ type: 6 });
+  });
+
+  it("#9162: a Stop that didn't reach the engine says so to whoever pressed it", async () => {
+    const own = engineKey();
+    const got: Got = ({ eventId }) => (eventId.startsWith("open-") ? null : "running");
+    const { engine, message, delivery } = await mentioned(got, own);
+    for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+      void server.world.host
+        .engine(own.id)
+        .deliver({ ...delivery, eventId: `open-${i}`, threadId: `open-${i}` } as ChatDelivery)
+        .catch(() => {});
+    await soon(() => expect(engine.deliveries).toHaveLength(1 + MAX_OPEN_DELIVERIES));
+    const before = server.world.discord.calls.length;
+    expect(await server.press(`stop ${message.id}`, message.id)).toEqual({ type: 6 });
+    await soon(() =>
+      expect(server.world.discord.calls.slice(before).map(({ body }) => body)).toMatchObject([
+        { content: "Stop didn't get through. Press it again.", flags: 64 },
+      ]),
+    );
+    expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]);
   });
 
   it("#4187: after an unlink and a day, nothing says that its person was ever there", async () => {

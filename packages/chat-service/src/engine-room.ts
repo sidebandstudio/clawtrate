@@ -1039,6 +1039,8 @@ export class EngineRoom implements EnginePort {
 
   async #deliver(delivery: ChatDelivery, at: number): Promise<Delivered> {
     const { kind, linkId, threadId } = delivery;
+    const waited =
+      kind === "stop" && this.#waiting().some((run) => laneOf(run) === laneOf(delivery));
     const ended = kind === "stop" || asksNew(delivery) ? this.#endHeld(delivery) : [];
     const result = await this.#hand(delivery);
     const gone = result === "away" || result === "silent";
@@ -1077,6 +1079,8 @@ export class EngineRoom implements EnginePort {
       if (socket) this.#shut(socket, CLOSED.silent, "silent");
       return result;
     }
+    // The engine didn't know of one that only waited here, and that one has ended.
+    if (kind === "stop" && result === "duplicate" && waited) return "refused";
     return outdated ? "outdated" : result;
   }
   /**

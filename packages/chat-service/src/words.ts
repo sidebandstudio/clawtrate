@@ -63,6 +63,8 @@ export const LINES = {
   stop: () => "Stop",
   /** To whoever pressed it, as the working line alone goes without a word. */
   stopped: () => "Stopped.",
+  /** To a Stop that never reached the engine, which has too much on its hands. */
+  stopLost: () => "Stop didn't get through. Press it again.",
   notYours: () => "This is for the person who asked.",
   threadName: () => "Clawtrate",
   // In a Discord server everyone reads these, so they say nothing of the bot, its work or the
