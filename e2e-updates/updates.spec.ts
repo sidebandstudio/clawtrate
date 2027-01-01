@@ -1429,6 +1429,10 @@ const thisMacFlow = () => {
     await expect
       .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
       .toBe("restarting");
+    // "Restarting" begins before the hand-over.
+    await expect
+      .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+      .toBe("handed-to-system");
     expect(server.requests.filter((path) => path === filePath)).toHaveLength(1);
     expect(readFileSync(join(profile, "restart-calls"), "utf8").trim().split("\n")).toHaveLength(1);
 
@@ -1468,6 +1472,10 @@ const thisMacFlow = () => {
     await expect
       .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
       .toBe("restarting");
+    // "Restarting" begins before the hand-over.
+    await expect
+      .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+      .toBe("handed-to-system");
     expect(server.requests.filter((path) => path === filePath)).toHaveLength(1);
 
     const next = await relaunch("1.1.0");
@@ -1588,6 +1596,10 @@ const thisMacFlow = () => {
     await expect
       .poll(() => page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates.at(-1)))
       .toBe("restarting");
+    // "Restarting" begins before the hand-over.
+    await expect
+      .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+      .toBe("handed-to-system");
 
     const next = await relaunch("1.1.0");
     const back = next.getByTestId("composer-input");
