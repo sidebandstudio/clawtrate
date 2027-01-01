@@ -30,6 +30,68 @@ const press = (
   over: object = {},
 ) => service.deliver(linkId, { kind: "press", card, press: which, threadId: "", ...over } as never);
 
+const missing = {
+  id: "F1",
+  name: "notes.txt",
+  type: "text/plain",
+  size: 0,
+  unreadable: true as const,
+};
+const notice = `Clawtrate couldn't get "notes.txt" from Slack.`;
+
+it("#5898: the same missing file notice waits on both cards after a restart and goes once to the approved thread", async () => {
+  const service = await chatService();
+  const first = await chatEngine(service, { answer: () => "Nine." });
+  const { home, clock } = first;
+  const linkId = await first.link(CHANNEL.placeId);
+  const threadId = "100.1";
+  service.deliver(linkId, { threadId, files: [missing] });
+  const text = `Nine.\n\n${notice}`;
+  await soon(() => expect(service.cards()).toMatchObject([{ text }]));
+  const { card } = service.cards()[0]!;
+  const [waiting] = await first.waiting();
+  expect(waiting).toMatchObject({ linkId, reply: { text, digest: card } });
+  const { seq, taskId } = waiting!;
+  expect((await first.snapshot(taskId)).messages.filter((row) => row.role === "bot")).toMatchObject(
+    [{ text: "Nine." }],
+  );
+  await first.close();
+  const again = await chatEngine(service, { home, clock });
+  await soon(() => expect(again.links()?.reachable).toBe(true));
+  expect(await again.waiting()).toMatchObject([{ seq, linkId, reply: { text, digest: card } }]);
+  expect(service.texts()).toEqual([]);
+  const there = press(service, linkId, card, "post");
+  const here = again.call("post", { seq, digest: card }).catch((error: Error) => error.message);
+  await Promise.all([service.got(there), here]);
+  await soon(() => expect(service.texts()).toEqual([text]));
+  expect(service.posted.find((each) => each.what.as === "post")).toMatchObject({
+    threadId,
+    linkId,
+  });
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("duplicate");
+  await again.close();
+  const last = await chatEngine(service, { home, clock });
+  await soon(() => expect(last.links()?.reachable).toBe(true));
+  expect(await last.waiting()).toEqual([]);
+  expect(service.texts()).toEqual([text]);
+});
+
+it("#5898: a missing file notice that takes the reply past the card limit leaves the whole answer in Clawtrate", async () => {
+  const service = await chatService();
+  const text = "Nine. ".repeat(Math.floor(CHAT_CARD_MAX.slack / 6)).trim();
+  const engine = await chatEngine(service, { answer: () => text });
+  service.deliver(await engine.link(CHANNEL.placeId), { files: [missing] });
+  await soon(() =>
+    expect(service.posted.map((each) => each.what)).toContainEqual({
+      as: "status",
+      status: "waiting",
+      why: "too-long",
+    }),
+  );
+  expect(service.cards()).toEqual([]);
+  expect(await engine.waiting()).toMatchObject([{ reply: { text: `${text}\n\n${notice}` } }]);
+});
+
 it("#4187: nothing goes to a channel before its person posts it, and then exactly those words", async () => {
   const { card, engine, linkId, service } = await asked();
   expect(service.texts()).toEqual([]);

@@ -736,6 +736,40 @@ it("#6401: a link that is being made is made, whatever Cancel says meanwhile", a
   expect(service.calls.map(({ kind }) => kind)).not.toContain("cancel");
 });
 
+it("#5898: only the device linking Discord sees the signed-in name and cancelling lets it choose a different account", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, {
+    config: { origin: service.origin, discordKey: discord().key },
+  });
+  const other = await phone(engine);
+  const confirm = async () => {
+    const { request } = await engine.call<{ request: string }>("start", { service: "discord" });
+    await engine.call("finish", { request, code: "good" });
+    const {
+      person,
+      place: { placeId },
+    } = service.discordAccount;
+    await soon(() =>
+      expect(engine.links()?.linking).toMatchObject({ step: "confirm", request, person, placeId }),
+    );
+    expect(other.links()?.linking).toBeNull();
+    return { request, placeId, botId: "maple", replaces: null };
+  };
+  await confirm();
+  await engine.call("cancel");
+  await soon(() => expect(engine.links()?.linking).toBeNull());
+  expect(service.links.size).toBe(0);
+  const id = "100000000000000009";
+  service.discordAccount = {
+    person: "Sky",
+    place: { ...DISCORD_DIRECT, senderId: id, placeId: id, installationId: `discord:${id}` },
+  };
+  await engine.call("confirm", await confirm());
+  expect([...service.links.values()]).toEqual([service.discordAccount.place]);
+  await soon(() => expect(other.links()?.links).toMatchObject([{ placeId: id }]));
+  expect(other.links()?.linking).toBeNull();
+});
+
 it("#4187: a linking is shown and finished on the device it began on, and the links on each", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -867,6 +901,37 @@ it("#4187: with direct messages linked, a channel is linked by a mention alone, 
     ]),
   );
   expect(service.calls.filter(({ kind }) => kind === "start")).toHaveLength(1);
+});
+
+it("#9165: a Slack channel goes by its name as soon as Slack says it, in the question and once linked", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  const at = Date.now();
+  const asks = (place: string | null) =>
+    soon(() =>
+      expect(engine.links()?.linking).toMatchObject({
+        placeId: CHANNEL.placeId,
+        place,
+        chosenAt: at,
+      }),
+    );
+  service.placeName = "";
+  service.mention(request, CHANNEL, at);
+  await asks(null);
+  service.frame({ t: "place", request, place: CHANNEL, name: "#rota", at });
+  await asks("#rota");
+  const { placeId } = CHANNEL;
+  const yes = { request, placeId, botId: "maple", replaces: null };
+  const { linkId } = await engine.call<{ linkId: string }>("confirm", yes);
+  const called = (place: string) =>
+    soon(() => expect(engine.links()?.links).toMatchObject([{ id: linkId, place }]));
+  await called("#rota");
+  // It was renamed since. What was pressed is settled already, and that changes nothing of this.
+  const press = { kind: "press", card: "card-1", press: "dont", until: at + 60_000 } as const;
+  service.deliver(linkId, { ...press, placeName: "#rota-2027" });
+  await called("#rota-2027");
 });
 
 it("#4187: a mention that comes with the answer to that request counts", async () => {

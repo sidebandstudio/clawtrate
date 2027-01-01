@@ -428,6 +428,20 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     expect(await confirm(CHANNEL.placeId, bea)).toMatchObject({ botId: bea, direct: false });
   });
 
+  it("#5898: the confirmation carries the signed-in Discord name only when the service gives one", async () => {
+    const { start, at, links, service, confirm, ada, me } = await linking({ both: true });
+    const { finish } = await start("discord");
+    await finish("good");
+    await at("confirm");
+    expect(links().linking).toMatchObject({ person: service.discordAccount.person });
+    const { id: linkId } = await confirm(DISCORD_DIRECT.placeId, ada);
+    await me.apply({ type: "linkServiceChannel", linkId, stamp: stampOf(me) });
+    await at("command");
+    service.mention(`${service.signedIn.at(-1)}.r2`, DISCORD_CHANNEL);
+    await at("confirm");
+    expect(links().linking).not.toHaveProperty("person");
+  });
+
   it("#5460: a channel in Discord is linked by the command there, with no page opened", async () => {
     const { at, bea, channel, confirm, links, me, opened, service } = await linking({ both: true });
     const linkChannel = await channel("discord");
@@ -468,6 +482,23 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       expect(made).toMatchObject({ botId: bea, direct: false });
     },
   );
+
+  it("#5898: the first Discord link ends with an update reason and opens no browser until a compatible attempt", async () => {
+    const { at, e, links, me, opened, service, start } = await linking({ both: true });
+    service.protocol++;
+    const attempt = start("discord");
+    await until(me.client, () => links().outdated === true);
+    e.clock.advance(11_000);
+    await expect(attempt).rejects.toThrow("Nothing was linked.");
+    await at("ended");
+    expect(links().linking).toEqual({ step: "ended", service: "discord", why: "outdated" });
+    expect(links()).not.toHaveProperty("outdated");
+    expect(opened).toEqual([]);
+    service.protocol--;
+    await start("discord");
+    await at("browser");
+    expect(opened).toHaveLength(1);
+  });
 
   it("#5859: says that the engine is too old for the channel service, until that takes it again", async () => {
     const { ada, confirm, e, links, me, service, start } = await linking();

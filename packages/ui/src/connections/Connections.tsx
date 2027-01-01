@@ -253,6 +253,7 @@ export function useConnectionsSection({
     onServiceShown,
     engine,
     openUpdates,
+    openBot,
   });
   const t3 = useT3CodeRow(t3Code, announce);
   // The account a page was opened on stays its account while it is listed; while it isn't, the

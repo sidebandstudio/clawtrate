@@ -862,7 +862,9 @@ describe("a channel at Slack, for someone whose direct messages are linked", () 
         ]),
       );
       const before = person.sees("channel");
-      expect(before).toEqual(["(only you) Go back to Clawtrate to finish linking this channel."]);
+      expect(before).toEqual([
+        "(only you) Go back to Clawtrate to finish linking this channel. [Open Clawtrate]",
+      ]);
       await person.types("Is the light on?", "channel");
       const card = `(only you) ${ANSWER} [Only you can see this.] [Post] [Don't post]`;
       await soon(() => expect(person.sees("channel")).toEqual([...before, card]));
@@ -899,7 +901,9 @@ describe("a channel at Slack, for someone whose direct messages are linked", () 
       // With another link there Slack's sign-in stays, so the app still hears the mention.
       await ends.link(person, "other");
       const { request } = await asks();
-      const said = ["(only you) Go back to Clawtrate to finish linking this channel."];
+      const said = [
+        "(only you) Go back to Clawtrate to finish linking this channel. [Open Clawtrate]",
+      ];
       if (when === "after it") {
         await person.chooses("channel");
         await chosen(ends, request, CHANNEL);

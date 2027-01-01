@@ -1,6 +1,24 @@
 // What waits for the person from Slack and Discord in a task (#4187), as the task list carries it:
 // beside the task's status, since the task itself may be done, running or never started.
-import type { ServiceWaitStands, Task, TaskServiceWait } from "./types.ts";
+import type { ServiceLink, ServiceWaitStands, Task, TaskServiceWait } from "./types.ts";
+
+/** What tells a channel from the others in the same Settings group. */
+export function serviceChannel(
+  link: ServiceLink,
+  links: readonly ServiceLink[],
+): NonNullable<TaskServiceWait["channel"]> {
+  const { id, linkedAt, place, service, workspace, workspaceId } = link;
+  if (place === null) return { linkedAt };
+  const twins = links.filter(
+    (each) => each.id !== id && each.place === place && each.service === service,
+  );
+  if (!twins.length) return { linkedAt };
+  const distinct =
+    service === "discord" &&
+    workspace !== null &&
+    twins.every((each) => each.workspace !== workspace && each.workspaceId !== workspaceId);
+  return { linkedAt, sameName: true, ...(distinct && { server: workspace }) };
+}
 
 /** Whether it waits for its person: any other is going out, or settled. */
 export const waitsForAnswer = (stands: ServiceWaitStands): stands is "start" | "post" =>

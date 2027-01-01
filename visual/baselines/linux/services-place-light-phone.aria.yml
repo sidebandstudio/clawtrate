@@ -26,7 +26,7 @@
         - text: Open in Discord
     - term: Who sees the answers
     - definition: Only you, until you post one
-    - paragraph: Pip can answer from its own files.
+    - paragraph: Pip answers from its memory and Knowledge.
     - button "Cancel"
     - button "Link"
   - status

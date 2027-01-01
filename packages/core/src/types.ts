@@ -3502,6 +3502,8 @@ export interface TaskServiceWait {
   place: string | null;
   /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
   workspace?: string;
+  /** What distinguishes the linked channel in Settings, without its address. */
+  channel?: { linkedAt: number; sameName?: true; server?: string };
   /** When the message got here. */
   at: number;
 }
@@ -3509,6 +3511,8 @@ export interface TaskServiceWait {
 /** What waits, or what became of it, with its words: read for the open task and kept nowhere. */
 export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
   stands: ServiceWaitStands;
+  /** The open channel, for the link to it on the card. */
+  link?: ServiceLink;
   /** It came in its person's own direct messages there. */
   direct?: true;
   /** The message it is about, as the task's transcript has it. */
@@ -3571,6 +3575,7 @@ export type ServiceLinking =
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       /** When the command or mention that chose the place was used; null where none chose it. */
       chosenAt: number | null;
       /** The person mentioned the app somewhere else since: the place stays the first. */
@@ -3590,5 +3595,5 @@ export type ServiceLinking =
   | {
       step: "ended";
       service: ChatServiceName;
-      why: "cancelled" | "expired" | "admin" | "refused" | "unsure";
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure";
     };

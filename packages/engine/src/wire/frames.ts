@@ -497,6 +497,7 @@ export type ServiceLinking =
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       chosenAt: number | null;
       laterIgnored: boolean;
       elsewhere?: true;
@@ -508,7 +509,7 @@ export type ServiceLinking =
   | {
       step: "ended";
       service: ChatService;
-      why: "cancelled" | "expired" | "admin" | "refused" | "unsure";
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure";
     };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */

@@ -460,6 +460,9 @@ export class ChatServices {
     const { proved = -Infinity } = this.#socket;
     const away = at - (proved + this.#ahead);
     this.#ahead = at - this.#options.clock.now();
+    // The service takes this engine, so no update is needed to link.
+    for (const [device, step] of this.#ended)
+      if (step.step === "ended" && step.why === "outdated") this.#ended.delete(device);
     this.chat.setRight();
     this.#canRead = reads === true;
     // Before anything else, as anything else may send. Nothing goes until all of it is read.
@@ -729,6 +732,7 @@ export class ChatServices {
       ...checked.reply,
       until: checked.reply.until - this.#ahead,
     };
+    if (checked?.placeName !== undefined) this.#called(linkId, checked.placeName);
     const result =
       checked === undefined ? "refused" : this.#take({ ...checked, ...(reply && { reply }) });
     this.#socket.got({ t: "got", linkId, eventId, result });
@@ -1451,7 +1455,7 @@ export class ChatServices {
   #give(
     personId: string,
     attempt: Attempt,
-    why: "cancelled" | "expired" | "admin" | "refused" | "unsure",
+    why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure",
   ): void {
     if (this.#attempts.get(personId) !== attempt) return;
     attempt.stop();
@@ -1592,6 +1596,11 @@ export class ChatServices {
       this.#give(personId, attempt, "cancelled");
       return { refused: OVER };
     }
+    // Ending the only attempt also ends the connection that reported the version.
+    if (!reached && !attempt.reads && this.#socket.outdated) {
+      this.#give(personId, attempt, "outdated");
+      return { refused: REFUSED };
+    }
     // Only an address of the service's own is ever opened.
     if (
       !lasting(request, until) ||
@@ -1660,6 +1669,18 @@ export class ChatServices {
     return { value: null };
   };
 
+  /** A linked channel's name, as it is now: Slack says it with a press there, and not before. */
+  #called(linkId: string, name: string): void {
+    const place = named(name);
+    const { changes } = this.#db
+      .prepare(
+        `UPDATE chat_service_links SET place = ?1
+         WHERE id = ?2 AND audience = 'shared' AND ?1 IS NOT NULL AND place IS NOT ?1`,
+      )
+      .run(place, linkId);
+    if (changes > 0) this.#options.changed();
+  }
+
   /** Nothing was allowed in the browser: it is over here too, before anyone presses a button there. */
   #declined({ request, why: said }: ChatDeclined): void {
     const why = said === "admin" ? said : said === "declined" ? "cancelled" : "refused";
@@ -1683,8 +1704,15 @@ export class ChatServices {
         attempt.places.unshift({ place, name: text(name), at: when });
         // One seen only after the engine was away can say it already.
         attempt.later = later === true;
-      } else if (attempt.later || later !== true) return;
-      else attempt.later = true;
+      } else {
+        const names =
+          named(name) !== null &&
+          named(first.name) === null &&
+          first.place.placeId === place.placeId;
+        if (!names && (attempt.later || later !== true)) return;
+        if (names) first.name = text(name);
+        if (later === true) attempt.later = true;
+      }
       if (attempt.step?.step !== "browser" && attempt.step?.step !== "linking")
         this.#choose(personId, attempt);
       return;
@@ -1713,6 +1741,7 @@ export class ChatServices {
     this.#step(personId, attempt, {
       step: "confirm",
       request,
+      ...(person !== null && { person }),
       chosenAt: at,
       laterIgnored: attempt.later,
       ...(attempt.elsewhere === place.placeId && { elsewhere: true as const }),

@@ -166,7 +166,7 @@ export const DESK: OwnLink = {
   read: "off",
 };
 /** As an engine says them that offers nothing beyond the bot: it reads no channel, named or not. */
-const ANSWERS: { slack: OwnLink; discord: OwnLink; desk: OwnLink; rota: OwnLink } = {
+export const ANSWERS: { slack: OwnLink; discord: OwnLink; desk: OwnLink; rota: OwnLink } = {
   slack: { ...SLACK, offers: [] },
   discord: {
     ...DISCORD,
@@ -230,6 +230,7 @@ const BACK_FROM_SLACK: Confirming = {
 const BACK_FROM_DISCORD: Confirming = {
   step: "confirm",
   request: "request-discord",
+  person: "Sky",
   ...placeOf(ANSWERS.discord),
   chosenAt: null,
   laterIgnored: false,

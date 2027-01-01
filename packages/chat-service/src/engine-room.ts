@@ -1843,6 +1843,8 @@ export class EngineRoom implements EnginePort {
     const secret = name.split(".")[1] ?? "";
     const request = this.#host.kept.get<Request>(`request:${secret}`);
     if (request?.stage !== "finished") return;
+    if (request.shared && called && !later && request.shared.place.placeId === place.placeId)
+      return this.#sendPlace(secret, request.shared, called);
     if (request.shared && (request.shared.later || !later)) return;
     const shared: NonNullable<Request["shared"]> = { place, at, ...(later && { later }) };
     this.#host.kept.put(`request:${secret}`, { ...request, shared } satisfies Request);

@@ -33,6 +33,7 @@ import {
   type ChatPlace,
   type ChatReply,
 } from "../src/chat/chat.ts";
+import { SERVICE_WORDS } from "../../ui/src/connections/service-words.ts";
 import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedInput } from "../src/chat/limited.ts";
 import { LANGUAGE_RULE } from "../src/rules.ts";
 import { pushKindOf } from "../src/devices/push.ts";
@@ -1698,6 +1699,29 @@ it("#7490: an answer-only session gets no advice about reading files or making a
   expect(session.answersOnly).toBe(true);
   expect(session.instructions).not.toContain("Skip shell commands");
   expect(session.instructions).not.toContain("list_apps");
+});
+
+it("#9166: asked what it can do there, it is told to say what Settings says", async () => {
+  const f = await open();
+  await f.take(f.message(f.link(), { text: "What can you do here?" }));
+  expect(f.opened[0]!.instructions).toContain(
+    "say that you answer from your memory, your Knowledge and what they attach",
+  );
+  expect(f.opened[0]!.instructions).toContain(
+    "they can attach the file here or add it to your Knowledge in Clawtrate",
+  );
+  expect(SERVICE_WORDS.canUse("Maple", true)).toBe("Maple answers from its memory and Knowledge.");
+});
+
+it("#9166: it is told to send the person to Clawtrate once in a chat, and only when that helps", async () => {
+  const f = await open();
+  const link = f.link();
+  f.answer = "I can't order from here. Ask me in Clawtrate.";
+  await f.take(f.message(link, { text: "Order forty rolls." }));
+  await f.take(f.message(link, { text: "Then Saturday?" }));
+  const { instructions } = f.opened.at(-1)!;
+  expect(instructions).toContain("I can't order from here. Ask me in Clawtrate.");
+  expect(instructions).toContain("Where you said that earlier in this chat, leave it out.");
 });
 
 it("#4187: it is told the bot's own instructions and memory, never the person's profile", async () => {

@@ -431,7 +431,8 @@ export interface ChatLinked {
  * stays the first one until `link` or `cancel`. Sent again after each `ready` until then, with no
  * name: the service keeps none. Once the person mentioned the app in another place since, it is
  * sent once more with `later`: still the first place, and nothing of the other. The engine then says
- * that a later mention was ignored.
+ * that a later mention was ignored. It is also sent again with the channel's `name`, once a press
+ * there gave it: Slack names none with a mention.
  */
 export interface ChatPlaceSeen {
   t: "place";
@@ -480,6 +481,11 @@ export type ChatDelivery = ChatServicePlace & {
    * a thread under it, and it goes on with what was said there last. Not said by an older service.
    */
   follows?: true;
+  /**
+   * From Slack: what the linked channel is called, with its `#`, where Slack said so with a press.
+   * It says it with no message. The service keeps it nowhere.
+   */
+  placeName?: string;
 } & (
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */

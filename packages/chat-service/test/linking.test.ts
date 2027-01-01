@@ -627,6 +627,33 @@ describe("linking", () => {
     expect(await engine.seen("event")).toMatchObject({ kind: "message", text: "now it starts" });
   });
 
+  it("#9165: going back to Clawtrate from the channel tells the engine what the channel is called", async () => {
+    const engine = await world.engine();
+    const { request } = await world.signIn(engine);
+    await world.post(world.event(world.mention("hello")));
+    await world.host.settled();
+    const line = world.slack.of("chat.postEphemeral").at(-1)!.body;
+    expect(line.text).toBe(LINES.chosen());
+    expect(JSON.stringify(line.attachments)).toContain(`${ORIGIN}/open/slack`);
+    const opens = async (channel: object, user = ANA) => {
+      const response_url = "https://hooks.slack.com/actions/T0/2/open";
+      const actions = [{ action_id: "open", action_ts: world.stamp() }];
+      const press = { type: "block_actions", channel, response_url, actions };
+      await world.post(world.slackAction(press, user));
+      await world.host.settled();
+    };
+    await opens({ id: "C0GENERAL", name: "general" }, "U0OTHER");
+    await opens({ id: "C0LATER", name: "later" });
+    await opens({ id: "C0GENERAL", name: "privategroup" });
+    await opens({ id: "C0GENERAL", name: "general" });
+    const places = engine.frames.filter((frame) => frame.t === "place");
+    expect(places).toMatchObject([
+      { request, name: "", place: { placeId: "C0GENERAL" } },
+      { request, name: "#general", place: { placeId: "C0GENERAL" } },
+    ]);
+    expect(world.host.everything()).not.toContain("#general");
+  });
+
   it("#4187: the engine hears once that a later mention was ignored, and nothing of where it was", async () => {
     const own = engineKey();
     const engine = await world.engine({}, own);

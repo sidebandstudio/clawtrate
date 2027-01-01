@@ -354,7 +354,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           link.getByRole("button", { name: "Unlink, Your direct messages with Clawtrate" }),
         ).toBeVisible();
         const canDo = page.getByTestId("service-can-do");
-        await expect(canDo).toContainText("Answer from its own files");
+        await expect(canDo).toContainText("Answer from its memory and Knowledge");
         await expect(canDo).not.toContainText("Its answers go to");
         await expect(canDo).toContainText("Who sees the answers");
         await expect(canDo).toContainText("Only you");
@@ -382,6 +382,18 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         );
         await expect(page.getByRole("switch")).toHaveCount(0);
         await picture(page, name("discord"));
+      });
+
+      test("#9166: the page says which files a bot knows in Slack, and opens its Knowledge", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await expect(page.getByTestId("service-can-do")).toContainText(
+          "It knows the files in its Knowledge, not files from your chats in Clawtrate. In a channel, check for anything private before you post.",
+        );
+        await page.getByRole("button", { name: "Open Knowledge" }).click();
+        await expect(page.getByTestId("knowledge-page")).toBeVisible();
       });
 
       test("#4187: a bot uses its tools and accounts from Slack only once the person has said yes to what that means", async ({
@@ -476,7 +488,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(confirm.getByRole("heading")).toHaveText("Let Otto answer in #desk?");
         // The title has the place, and the time only where it has no name.
         await expect(confirm).not.toContainText(/Place|Where you mentioned|Its answers go to/);
-        await expect(confirm).toContainText("Otto can answer from its own files.");
+        await expect(confirm).toContainText(
+          "Otto answers from its memory and Knowledge, so an answer can hold something private. You see each one before you post it.",
+        );
         await expect(confirm).toContainText("Slack workspaceHarbour Press");
         await expect(confirm).toContainText("Only you, until you post one");
         await picture(page, name("mention"));
@@ -1545,7 +1559,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(confirm).toContainText(
           "Only you, in your direct messages with Clawtrate in Harbour Press",
         );
-        await expect(confirm).toContainText("Otto can answer from its own files.");
+        await expect(confirm).toContainText("Otto answers from its memory and Knowledge.");
         await expect(confirm).not.toContainText("Its answers go to");
         await picture(page, name("confirm"));
         await confirm.getByRole("button", { name: "Link", exact: true }).click();
