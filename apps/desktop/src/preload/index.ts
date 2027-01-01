@@ -18,6 +18,7 @@ import type {
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import type { DesktopHostApi } from "./host-api.ts";
 import { draftPlace } from "./draft-place.ts";
+import { thisMac } from "./this-mac-updates.ts";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
@@ -193,6 +194,7 @@ const api: DesktopHostApi = {
               ipcRenderer.removeListener("clawtrate:update:computers-changed", changed);
             };
           },
+          ...(process.platform === "darwin" && { thisMac }),
         }
       : {}),
     get: () => ipcRenderer.invoke("clawtrate:update:get"),

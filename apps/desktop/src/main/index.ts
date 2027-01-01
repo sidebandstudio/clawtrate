@@ -23,6 +23,7 @@ import {
   NOT_OPEN_IN_VIEW,
   OPEN_LINK,
   PendingSaves,
+  RECORDING_DRAFT,
   type WorkFilePlace,
 } from "@clawtrate/core";
 import {
@@ -115,7 +116,13 @@ import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
 import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
-import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
+import {
+  engineBusy,
+  idleInstallHold,
+  idleInstallQuit,
+  restartHeld,
+} from "./update/idle-install.ts";
+import type { ThisMacUpdater } from "./update/this-mac.ts";
 import { noRoomWords, updateShortfall } from "./update/windows-room.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -1821,6 +1828,7 @@ async function startInterface(): Promise<void> {
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
   let onFeedRead: (() => void) | undefined;
+  let thisMacUpdates: ThisMacUpdater | undefined;
   const important =
     process.platform === "darwin" && app.isPackaged
       ? loadImportantFree(process.resourcesPath)
@@ -1858,6 +1866,7 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
       if (onFeedRead) queueMicrotask(onFeedRead);
+      thisMacUpdates?.changed();
     },
   });
   const { runningTrack } = updates.get();
@@ -1911,6 +1920,65 @@ async function startInterface(): Promise<void> {
       void list.check().catch(() => {});
     };
     onFeedRead();
+    if (process.platform !== "darwin") return;
+    const [{ thisMacUpdate }, { thisMacNotes }] = await Promise.all([
+      import("./update/this-mac.ts"),
+      import("./update/this-mac-note.ts"),
+    ]);
+    if (quitting) return;
+    const recordings = () =>
+      (pageHere()?.lost ?? []).filter((key) => key.startsWith(RECORDING_DRAFT));
+    const mac = thisMacUpdate({
+      updates,
+      own: () => thisMac?.state ?? null,
+      busy: () =>
+        (thisMac !== null && engineBusy(thisMac.state)) ||
+        engine!.setup.by !== null ||
+        sendsGoing.any() ||
+        calling?.going() === true,
+      question() {
+        // The page asked about the recording that waited at the press. One since then is asked
+        // about here, as a move to Applications does.
+        const asked = recordings();
+        const as = () => (recordings().every((key) => asked.includes(key)) ? true : "move");
+        return restartQuestion(
+          () => thisMac?.state ?? null,
+          (edits) => confirmQuit(as(), edits),
+          () => askQuit.losses(as()),
+          pageEdits,
+        );
+      },
+      notes: thisMacNotes(userDir),
+      changed(now) {
+        if (!window || window.isDestroyed()) return;
+        const sender = window.webContents;
+        if (fromAppPage({ sender, senderFrame: sender.mainFrame }))
+          sender.send("clawtrate:update:this-mac-changed", now);
+      },
+    });
+    app.once("will-quit", mac.close);
+    for (const [name, answer] of [
+      ["get", mac.get],
+      ["update", mac.update],
+      ["stop", mac.stop],
+      ["seen", mac.seen],
+    ] as const)
+      ipcMain.handle(`clawtrate:update:this-mac:${name}`, (event, id: unknown, how: unknown) =>
+        fromAppPage(event) ? answer(id, how) : null,
+      );
+    // Many changes of the bots' state in a row are one look.
+    let looks = false;
+    const look = () => {
+      if (looks) return;
+      looks = true;
+      setImmediate(() => {
+        looks = false;
+        mac.changed();
+      });
+    };
+    thisMac?.store.subscribe(look);
+    await mac.open();
+    thisMacUpdates = mac;
   });
   let saver = false;
   if (process.platform === "darwin") {
@@ -1944,6 +2012,7 @@ async function startInterface(): Promise<void> {
     });
     updates.installWhenIdle(
       async () =>
+        thisMacUpdates?.busy() !== true &&
         idleInstallHold({
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac

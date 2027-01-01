@@ -17,6 +17,7 @@ export async function startDesktopUpdates(
   const origin = "http://127.0.0.1:" + port;
   const profile = dirname(options.downloadDir);
   const mode = process.env.UPDATE_SCREEN_TEST_INSTALLER;
+  const chat = process.env.UPDATE_SCREEN_TEST_CHAT === "on";
   const refusal = join(profile, "inspect-refusal");
   const installer: UpdateInstaller = {
     unavailable: mode === "unsigned" ? "build-not-signed" : null,
@@ -54,6 +55,9 @@ export async function startDesktopUpdates(
     },
     store: {
       get: (key) => options.store.get(key),
+      // As released: the next start knows whether the app had quit for the update.
+      ...(chat && options.store.markQuit && { markQuit: options.store.markQuit }),
+      ...(chat && options.store.readQuit && { readQuit: options.store.readQuit }),
       async set(key, value) {
         if (key === "selectedTrack") {
           const profile = dirname(options.downloadDir);

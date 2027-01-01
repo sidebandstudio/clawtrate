@@ -79,6 +79,7 @@ export function draftReturn(host: DraftPlaceHost) {
   let focusUntil = Date.now() + IDENTITY_WAIT_MS;
   let idle: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
+  let unfollow: (() => void) | undefined;
 
   function cancel() {
     waiting = null;
@@ -208,6 +209,16 @@ export function draftReturn(host: DraftPlaceHost) {
   return {
     /** Observe only a restart that reached the host. Its reply never waits for the note. */
     withRestart(updates: DesktopUpdates): DesktopUpdates {
+      // The host restarts by itself once the bots have finished: the page hears it just before.
+      let restarts = false;
+      unfollow?.();
+      unfollow = updates.thisMac?.subscribe(({ step }) => {
+        const was = restarts;
+        restarts = step.kind === "asking" || step.kind === "restarting";
+        if (!restarts || was) return;
+        capture();
+        flush(true);
+      });
       return {
         ...updates,
         restart(id, revision) {

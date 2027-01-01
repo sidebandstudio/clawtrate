@@ -5,6 +5,8 @@ import {
   noDesktopUpdates,
   type ClawtrateState,
   type DraftPlace,
+  type ThisMacUpdate,
+  type ThisMacUpdates,
 } from "@clawtrate/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { choseElsewhere } from "../src/chat-link-ready.ts";
@@ -353,4 +355,23 @@ it("#8165: only asking for restart saves immediately and a slow save never delay
   expect(answer).toBe(restart.mock.results[0]?.value);
   await vi.advanceTimersByTimeAsync(5000);
   expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ end: 3 }));
+});
+
+it("#9097: a restart that begins by itself once the bots finished keeps the place first", async () => {
+  const { start, open, box, field, doc, save } = await windowWithDraft();
+  const next = await start();
+  next.bind(box, key, false);
+  next.show(live, task, true, open);
+  doc.activeElement = box;
+  save.mockClear();
+  let tell: ((now: ThisMacUpdate) => void) | undefined;
+  const thisMac = { subscribe: (listener: typeof tell) => ((tell = listener), () => {}) };
+  next.withRestart({ ...noDesktopUpdates, thisMac: thisMac as unknown as ThisMacUpdates });
+  const at = (step: ThisMacUpdate["step"]) => tell!({ step } as ThisMacUpdate);
+  field.selectionStart = field.selectionEnd = 5;
+  at({ kind: "waiting", for: "bots" });
+  expect(save).not.toHaveBeenCalled();
+  at({ kind: "restarting", version: "0.2.258" });
+  at({ kind: "restarting", version: "0.2.258" });
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ start: 5, end: 5 }));
 });

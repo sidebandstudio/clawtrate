@@ -136,6 +136,7 @@ export * from "./connection-settings.ts";
 export * from "./failure-words.ts";
 export * from "./whole-reads.ts";
 export type * from "./desktop-updates.ts";
+export type * from "./this-mac-update.ts";
 export * from "./desktop-update-shown.ts";
 export { noDesktopUpdates } from "./no-desktop-updates.ts";
 

@@ -28,9 +28,9 @@ import { formatVersion, parseVersion, versionTrack } from "./version.ts";
 
 type Verified = Extract<DesktopUpdateState, { kind: "verified" }>;
 type Restartable = Extract<DesktopUpdateSnapshot["install"], { kind: "restart-available" }>;
-type RestartAnswer = "keep" | "stop" | "cancel" | "again" | undefined;
+export type RestartAnswer = "keep" | "stop" | "cancel" | "again" | undefined;
 /** Answered later where the question doesn't hold this process, as on Windows. */
-type RestartQuestion = () => RestartAnswer | Promise<RestartAnswer>;
+export type RestartQuestion = () => RestartAnswer | Promise<RestartAnswer>;
 
 export interface UpdateServiceOptions {
   version: string;
@@ -543,6 +543,11 @@ export class DesktopUpdateService {
   /** An update was handed to the system in this run: it goes in as the app quits, or after. */
   get handedOff(): boolean {
     return this.handoff !== null;
+  }
+
+  /** Whether the app quits for that by itself. Otherwise the update waits for the next quit. */
+  get quitsForUpdate(): boolean {
+    return this.handoff !== null && this.handoff.quitAskedAt !== null;
   }
 
   shutdown(): void {

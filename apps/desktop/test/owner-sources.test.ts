@@ -447,6 +447,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/update/computers.ts:startUpdateList>seen":
     "to join dropped routes and date disconnects, the last live start and version per current home, pruned at every observation",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
+  "apps/desktop/src/main/update/this-mac-note.ts:STEPS":
+    "static, the steps of an update from the chat its note may name",
   "apps/desktop/src/main/update/windows-feed.ts:ROOT_FIELDS":
     "static, the fields a Windows feed has",
   "apps/desktop/src/main/update/windows-feed.ts:FILE_FIELDS":

@@ -1,3 +1,4 @@
+import type { ThisMacUpdates } from "./this-mac-update.ts";
 import type { EngineUpdateFailure } from "./types.ts";
 
 /** Desktop release updates belong to this device, independently of the gateway. */
@@ -284,6 +285,8 @@ export interface DesktopUpdates {
   computers?(): Promise<UpdateComputer[] | null>;
   /** Only a signal. Read the new list through the same page check as the first. */
   onComputersChanged?(listener: () => void): () => void;
+  /** This Mac's app with one press. Absent in builds with chat updates off. */
+  thisMac?: ThisMacUpdates;
   get(): Promise<DesktopUpdateSnapshot>;
   subscribe(listener: (snapshot: DesktopUpdateSnapshot) => void): () => void;
   check(expectedTrack: UpdateTrack, expectedRevision: number): Promise<DesktopUpdateReply>;

@@ -94,10 +94,13 @@ const test = base.extend<{
   installer: "unsigned" | "mac" | "mac-unconfirmed" | "manual";
   /** Whether the app's own checks, at launch and every hour, run. */
   quietChecks: boolean;
+  /** A build with chat updates on, which no release has yet (`CHAT_UPDATES`). */
+  chatUpdates: boolean;
 }>({
   installer: ["manual", { option: true }],
   quietChecks: [false, { option: true }],
-  desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
+  chatUpdates: [false, { option: true }],
+  desktopApp: async ({ playwright, installer, quietChecks, chatUpdates }, use, testInfo) => {
     const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
     if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
     const start = starts(join(builtOut, ".."));
@@ -166,6 +169,7 @@ const test = base.extend<{
               ...env,
               UPDATE_SCREEN_TEST_PORT: String(server.port),
               UPDATE_SCREEN_TEST_INSTALLER: installer,
+              ...(chatUpdates && { UPDATE_SCREEN_TEST_CHAT: "on" }),
               CLAWTRATE_DEV_INSTANCE: `update-ui-test-${testInfo.parallelIndex}`,
             },
             stdio: ["ignore", "pipe", "pipe"],
@@ -1323,6 +1327,168 @@ test.describe("saved work across an update's restart", () => {
     await expect(first.locator(".update-result")).toContainText("Clawtrate 1.1.0 is running.");
   });
 });
+
+// The host's side of one press for this Mac's app, through the same bridge its panel uses.
+const thisMac = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac?.get() ?? null,
+  );
+const pressUpdate = (page: Page, how: { now?: boolean } = {}) =>
+  page.evaluate(async (how) => {
+    const mac = (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac!;
+    const id = (await mac.get())!.ready!.id;
+    const [first, second] = await Promise.all([mac.update(id, how), mac.update(id, how)]);
+    return [first!.outcome, second!.outcome];
+  }, how);
+
+test("#9097: a build as released has no update from the chat", async ({ desktopApp }) => {
+  expect(await thisMac(desktopApp.page)).toBeNull();
+});
+
+const thisMacFlow = () => {
+  test.use({ installer: "mac", quietChecks: true, chatUpdates: true });
+
+  test("#9097: two presses fetch the file and restart once, and the next start says it is done", async ({
+    desktopApp,
+  }) => {
+    const { page, profile, server, filePath, relaunch } = desktopApp;
+    await expect
+      .poll(() => thisMac(page))
+      .toMatchObject({
+        running: { app: "0.1.0" },
+        ready: { version: "1.1.0", downloaded: false, blocked: null },
+        step: { kind: "idle" },
+        last: null,
+      });
+    expect(server.requests).not.toContain(filePath);
+    expect(await pressUpdate(page)).toEqual(["started", "started"]);
+    await expect
+      .poll(() => thisMac(page))
+      .toMatchObject({ step: { kind: "downloading", expected: 4_000_000 } });
+    // The server holds the rest: what it says came is never more than what was sent.
+    const { step } = (await thisMac(page))!;
+    expect(step.kind === "downloading" && step.received).toBeLessThanOrEqual(2_000_000);
+    desktopApp.resume();
+    await expect
+      .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+      .toBe("restarting");
+    expect(server.requests.filter((path) => path === filePath)).toHaveLength(1);
+    expect(readFileSync(join(profile, "restart-calls"), "utf8").trim().split("\n")).toHaveLength(1);
+
+    const next = await relaunch("1.1.0");
+    await expect
+      .poll(() => thisMac(next))
+      .toMatchObject({
+        running: { app: "1.1.0" },
+        step: { kind: "idle" },
+        last: { kind: "done", from: "0.1.0", version: "1.1.0" },
+      });
+    await next.evaluate(() =>
+      (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac!.seen(),
+    );
+    expect((await thisMac(next))!.last).toBeNull();
+  });
+
+  test("#9097: the app killed during the download comes back to the chat and draft, says so, and Settings still updates it", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    const { page, profile, relaunch } = desktopApp;
+    await openNewBot(page, BOT);
+    const draft = "Keep this while it updates";
+    const box = page.getByTestId("composer-input");
+    await box.fill(draft);
+    await box.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(5, 9));
+    // Kept as soon as the typing pauses: a crash leaves no time for it.
+    await expect
+      .poll(() => {
+        const kept = join(profile, "draft-place");
+        return existsSync(kept) && readFileSync(kept, "utf8").includes('"start":5,"end":9');
+      })
+      .toBe(true);
+    await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
+    await pressUpdate(page);
+    await expect.poll(async () => (await thisMac(page))?.step.kind).toBe("downloading");
+    process.kill(desktopApp.pid(), "SIGKILL");
+    desktopApp.resume();
+    const next = await relaunch("0.1.0");
+    await expect
+      .poll(() => thisMac(next))
+      .toMatchObject({
+        running: { app: "0.1.0" },
+        ready: { version: "1.1.0" },
+        last: { kind: "failed", at: "download", reason: "interrupted", again: true },
+      });
+    const back = next.getByTestId("composer-input");
+    await expect(back).toHaveValue(draft, { timeout: 60_000 });
+    await expect
+      .poll(() =>
+        back.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd]),
+      )
+      .toEqual([5, 9]);
+    await openUpdates(next);
+    await next.getByRole("button", { name: "Download", exact: true }).click();
+    await expect(next.getByRole("button", { name: "Restart to Update", exact: true })).toBeVisible(
+      longWait(checkWait),
+    );
+    await expect.poll(async () => (await thisMac(next))?.ready?.downloaded).toBe(true);
+  });
+
+  test("#9097: a bot at work finishes first, and the same chat, draft and selection come back", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    const { page, profile, relaunch } = desktopApp;
+    desktopApp.resume();
+    await openNewBot(page, BOT);
+    await say(page, ASKED);
+    const stop = page.getByRole("button", { name: `Stop ${BOT}` });
+    await expect(stop).toBeVisible();
+    await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
+    await pressUpdate(page);
+    await expect
+      .poll(() => thisMac(page), longWait(checkWait))
+      .toMatchObject({
+        step: { kind: "waiting", for: "bots" },
+        working: [{ bot: BOT, asks: false }],
+        ready: { downloaded: true },
+      });
+    expect(existsSync(join(profile, "restart-calls"))).toBe(false);
+    const draft = "Write this down for me";
+    const box = page.getByTestId("composer-input");
+    await box.fill(draft);
+    await box.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(6, 10));
+    // As its run ends by itself: the person presses nothing of the update again.
+    await page.evaluate(() => {
+      const mac = (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.thisMac!;
+      const seen = window as unknown as ProbeWindow;
+      seen.seenUpdates = [];
+      mac.subscribe(({ step }) => seen.seenUpdates.push(step.kind));
+    });
+    await stop.press("Enter");
+    await box.focus();
+    await expect
+      .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+      .toBe("restarting");
+    // It is written down before it is announced, so the announcement can come a moment later.
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates.at(-1)))
+      .toBe("restarting");
+
+    const next = await relaunch("1.1.0");
+    const back = next.getByTestId("composer-input");
+    await expect(back).toHaveValue(draft, { timeout: 60_000 });
+    await expect(back).toBeFocused();
+    await expect
+      .poll(() =>
+        back.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd]),
+      )
+      .toEqual([6, 10]);
+    await expect.poll(async () => (await thisMac(next))?.last).toMatchObject({ kind: "done" });
+  });
+};
+// Only a Mac offers it.
+if (process.platform === "darwin") test.describe("this Mac's update with one press", thisMacFlow);
 
 test.describe("unsigned build", () => {
   test.use({ installer: "unsigned" });
