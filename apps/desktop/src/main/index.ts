@@ -1856,6 +1856,7 @@ async function startInterface(): Promise<void> {
     }),
     // Asked for every request, so a setting changed meanwhile counts at the next check.
     findProxy: (url) => session.defaultSession.resolveProxy(url.href),
+    lookup,
     ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
     ...(place && { misplaced }),
     changed(snapshot) {

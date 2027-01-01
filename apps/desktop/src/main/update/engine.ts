@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { rm } from "../update-tree-fs.ts";
+import type { LookupFunction } from "node:net";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -164,6 +165,8 @@ export interface UpdateEngineOptions {
   readonly signedFeedKeys?: readonly string[];
   /** The way the system names for an address. Without it every request is direct. */
   readonly findProxy?: FindProxy;
+  /** How a name is looked up; Node's own way without it, which a quit waits for. */
+  readonly lookup?: LookupFunction;
   readonly onState?: (state: UpdateState) => void;
   /** Tests only: allow `http://127.0.0.1:<port>`. */
   readonly loopbackHttpForTests?: LoopbackHttpForTests;
@@ -397,6 +400,7 @@ export class UpdateEngine {
         undefined,
         this.trust,
         this.options.findProxy,
+        this.options.lookup,
       );
       return await readAll(response, transfer, limit);
     } finally {
@@ -467,6 +471,7 @@ export class UpdateEngine {
           ),
         this.trust,
         this.options.findProxy,
+        this.options.lookup,
       );
       response.once("close", () => {
         if (!response.complete) transfer.recordCause("unreachable");

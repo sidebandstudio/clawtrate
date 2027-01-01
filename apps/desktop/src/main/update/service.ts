@@ -13,6 +13,7 @@ import type {
 import { updateTryFailed } from "@clawtrate/core";
 import type { FindProxy } from "@clawtrate/engine/desktop-transfer";
 import { randomUUID } from "node:crypto";
+import type { LookupFunction } from "node:net";
 import { join } from "node:path";
 import { clearUpdateDirectory, prepareUpdateDirectory } from "../private-update-directory.ts";
 import { checkFeedAddress, type LoopbackHttpForTests } from "./address.ts";
@@ -59,6 +60,8 @@ export interface UpdateServiceOptions {
   signedFeedKeys?: readonly string[];
   /** The way the system names for an address: a proxy, or `DIRECT`. */
   findProxy?: FindProxy;
+  /** How a name is looked up, so that a quit doesn't wait for one. */
+  lookup?: LookupFunction;
   quitAfterLaunch?: () => void;
   /**
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
@@ -334,6 +337,7 @@ export class DesktopUpdateService {
       `Clawtrate/${runningVersion}`,
       {},
       this.options.findProxy,
+      this.options.lookup,
     );
     if (this.closed || this.engine !== engine || !builds) return;
     this.notes = { engine, track, builds };
@@ -678,6 +682,7 @@ export class DesktopUpdateService {
       arch: this.options.arch,
       ...(this.options.signedFeedKeys && { signedFeedKeys: this.options.signedFeedKeys }),
       ...(this.options.findProxy && { findProxy: this.options.findProxy }),
+      ...(this.options.lookup && { lookup: this.options.lookup }),
       ...(this.options.loopbackHttpForTests && {
         loopbackHttpForTests: this.options.loopbackHttpForTests,
       }),

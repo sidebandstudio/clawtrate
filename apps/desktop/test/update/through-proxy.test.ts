@@ -15,6 +15,7 @@ import type * as Tls from "node:tls";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NEXT_PROXY_MS } from "../../../../packages/engine/src/desktop-transfer.ts";
+import { lookUpBy } from "../../src/main/look-up.ts";
 import {
   UpdateEngine,
   type UpdateEngineOptions,
@@ -763,6 +764,50 @@ describe("updates through the system's proxy", () => {
       await vi.waitFor(() =>
         expect(asked).toEqual(["feed.test/feed.json", "feed.test/whats-new.json"]),
       );
+    } finally {
+      service.shutdown();
+    }
+  });
+
+  it("#0000: no name an update needs is looked up by Node, which a quit would wait for", async () => {
+    const node = vi.spyOn(dns, "lookup");
+    const proxy = await proxyThat("tunnel", { host: "proxy.test" });
+    const port = portOf(servers.good);
+    const feed = feedFor(`https://feed.test:${port}`, "0.3.0", { ...sized, path: "/app.zip" });
+    routes.set(`feed.test:${port}/feed.json`, Buffer.from(JSON.stringify(feed)));
+    routes.set(`feed.test:${port}/app.zip`, file.body);
+    const names: string[] = [];
+    const findProxy = by("DIRECT");
+    const service = await DesktopUpdateService.start({
+      version: "0.1.0",
+      packaged: true,
+      platform: "darwin",
+      arch: "arm64",
+      downloadDir: join(dir.path, "named"),
+      feeds: { stable: `https://feed.test:${port}/feed.json`, nightly: null },
+      releaseDate: null,
+      store: { get: async () => null, set: async () => {} },
+      changed() {},
+      findProxy,
+      lookup: lookUpBy(async (host) => {
+        names.push(host);
+        return { endpoints: [{ address: "127.0.0.1", family: "ipv4" }] };
+      }),
+    });
+    try {
+      await service.check("stable", service.get().revision);
+      const { state } = service.get();
+      expect(state).toMatchObject({ kind: "offered", version: "0.3.0" });
+      // The feed and the builds' list, each on its way straight to the server.
+      await vi.waitFor(() => expect(names).toEqual(["feed.test", "feed.test"]));
+      await service.download((state as { offerId: string }).offerId);
+      expect(asked.at(-1)).toBe(`feed.test:${port}/app.zip`);
+      expect(names.splice(0)).toHaveLength(3);
+      findProxy.mockResolvedValue(proxy.way);
+      await service.check("stable", service.get().revision);
+      await vi.waitFor(() => expect(proxy.asked.length).toBeGreaterThan(0));
+      expect(new Set(names)).toEqual(new Set(["proxy.test"]));
+      expect(node).not.toHaveBeenCalled();
     } finally {
       service.shutdown();
     }
