@@ -36,7 +36,8 @@ import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/global-setup.ts";
-import { askToClose, forceEnd, windowsProcesses } from "./windows.ts";
+import { quitReport } from "./quit-report.ts";
+import { askToClose, windowsProcesses } from "./windows.ts";
 import { exitOf, recordTeardownExit, type TeardownExit } from "./overlay-diagnostics.ts";
 import type { FullConfig } from "@playwright/test";
 import {
@@ -390,7 +391,8 @@ async function macSetup(app: string, domain: string) {
       if (!(await exitedWithin(appProcess, 15_000))) {
         // The graceful shutdown failed: that is reported, and only the recorded app is ended.
         problems.push(`the app (pid ${appProcess.pid}) did not quit within 15 seconds`);
-        forceEnd(appProcess.pid!);
+        console.error(await quitReport(processesUsing(userData), join(dir, "app.log")));
+        appProcess.kill("SIGKILL");
       }
     }
     for (let i = 0; i < 50 && processesUsing(userData).length > 0; i += 1) await sleep(200);
