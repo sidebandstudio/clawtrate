@@ -167,6 +167,19 @@ it("#9097: the panel's words say who it waits for and what is as before", () => 
   );
 });
 
+it("#9097: a new version whose engine doesn't answer isn't said to work as before", () => {
+  const last = { kind: "failed", at: "after-restart", version: "0.2.255", reason: "no-answer" };
+  expect(
+    thisMacWords(
+      at({
+        running: { app: "0.2.255", engine: null },
+        ready: null,
+        last: { ...last, engineUpdated: null, again: false } as ThisMacUpdate["last"],
+      }),
+    ).line,
+  ).toBe("The new version is open, but its engine doesn't answer.");
+});
+
 it("#9097: an update that didn't go in says why, and how much room it needs", () => {
   const line = (last: object) =>
     thisMacWords(

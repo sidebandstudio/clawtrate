@@ -242,10 +242,12 @@ function failedLine(u: ThisMacUpdate, last: Failed): string {
                           "The app couldn't be updated.",
                         ) || "The app couldn't be updated.";
   const app = u.running.app;
-  const kept = !app
-    ? ""
-    : ` Clawtrate ${app} still works as before.` +
-      (engineUpdated ? ` The engine already runs ${engineUpdated}.` : "");
+  // The version whose engine doesn't answer is the new one.
+  const kept =
+    !app || reason === "no-answer"
+      ? ""
+      : ` Clawtrate ${app} still works as before.` +
+        (engineUpdated ? ` The engine already runs ${engineUpdated}.` : "");
   return what + kept;
 }
 
