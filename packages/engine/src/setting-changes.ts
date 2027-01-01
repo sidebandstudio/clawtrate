@@ -26,11 +26,7 @@ import { isComputerName, renameUndone } from "./computer-renames.ts";
 import { DEVICE_CALLS, deviceRenameUndone, isDeviceNameKey } from "./device-changes.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingKey } from "./setting-written.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
-import {
-  subscriptionDeciders,
-  subscriptionName,
-  type Subscription,
-} from "./subscriptions/record.ts";
+import { botsGoTo, subscriptionDeciders, subscriptionName } from "./subscriptions/record.ts";
 import { personBegan } from "./turns/run-limit.ts";
 import { ownersTurn, wordsMayManage } from "./turns/speaker.ts";
 import { UPDATE_CALL, UPDATE_KEY } from "./update-calls.ts";
@@ -139,15 +135,6 @@ export interface SettingEntry {
 const minutes = (count: number) => `${count} ${count === 1 ? "minute" : "minutes"}`;
 
 const isAgent = (of: string): of is BotAgent => Object.hasOwn(AGENT_NAMES, of);
-
-/**
- * Where a subscription's bots go when it is removed, as its Remove in Settings has it (`movesTo` in
- * the app): where its agent's new bots start, or, when that is this one, its agent's own.
- */
-const botsGoTo = (state: StateView, { id, agent }: Pick<Subscription, "id" | "agent">): string => {
-  const starts = state.newBotSubscription(agent);
-  return starts === null || starts === id ? agent : starts;
-};
 
 /** "Ana and Kit", "Ana, Kit, 2 more and 1 deleted bot": every one of `on`, named or counted. */
 function moving(on: readonly BotRow[], deleted: number): string {

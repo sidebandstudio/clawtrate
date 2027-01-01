@@ -907,6 +907,18 @@ export function botAddRefusal(state: StateView, payload: Payload) {
 }
 
 /**
+ * Where a subscription's bots go when it is removed, as its Remove in Settings has it (`movesTo` in
+ * the app): where its agent's new bots start, or, when that is this one, its agent's own.
+ */
+export const botsGoTo = (
+  state: StateView,
+  { id, agent }: Pick<Subscription, "id" | "agent">,
+): string => {
+  const starts = state.newBotSubscription(agent);
+  return starts === null || starts === id ? agent : starts;
+};
+
+/**
  * The subscription commands. `subscription.add` resolves the home as the system does and looks at
  * what it names, the one thing here that reads outside the record; it opens nothing inside the
  * folder. Every check is on that resolved folder, which is what is stored.
@@ -1025,16 +1037,20 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       }),
 
     /**
-     * Refused while a bot not yet deleted for good runs on it, a removed one included, unless
-     * `moveBotsTo` names another subscription of its agent: then every such bot moves there in
-     * the same commit, as `bot.update` moves one, and it is removed. When its agent's new bots
-     * started on it, they start on the agent's default again.
+     * Refused while a bot runs on it, unless `moveBotsTo` names another subscription of its agent:
+     * then every bot on it, a removed one included, moves there in the same commit, as `bot.update`
+     * moves one, and it is removed. A removed bot, its folder kept, can still come back, but no app
+     * lists it to be moved: when only such bots are left on it, they go to `botsGoTo` (#7362). When
+     * its agent's new bots started on it, they start on the agent's default again.
      */
     "subscription.remove": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
-        const { moveBotsTo } = command.payload;
         const bots = state.bots().filter((bot) => bot.subscription === found.id);
+        const listed = bots.filter((bot) => bot.status !== "removed");
+        const moveBotsTo =
+          command.payload.moveBotsTo ??
+          (bots.length > 0 && listed.length === 0 ? botsGoTo(state, found) : null);
         const payload = { subscriptionId: found.id };
         // New bots that started on it start on the agent's default again: a newer write of that.
         const replaced =
@@ -1059,7 +1075,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           : [];
         if (moveBotsTo == null) {
           if (bots.length > 0) {
-            const names = bots.map((bot) => bot.name).join(", ");
+            const names = listed.map((bot) => bot.name).join(", ");
             throw new Refusal(`These bots run on it: ${names}. Move them first.`);
           }
           return { events: removed, effects };

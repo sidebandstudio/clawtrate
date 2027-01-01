@@ -310,7 +310,7 @@ describe("subscriptions in the record", () => {
     expect(named()).toBe("Loft");
   });
 
-  it("refuses to remove one a bot runs on until that bot is deleted for good", async () => {
+  it("refuses to remove one a bot runs on until that bot is gone", async () => {
     const { record } = setUp();
     const root = tempDir("bots-");
     const worker = record.startWorker({ handlers: botEffectHandlers(record, root) });
@@ -328,12 +328,45 @@ describe("subscriptions in the record", () => {
     commit(record, "bot.remove", { botId: ada });
     await worker.drain();
     expect(record.shell().bots.find((bot) => bot.id === ada)?.status).toBe("removed");
-    expect(remove()).toBe("These bots run on it: Ada. Move them first.");
     commit(record, "bot.purge", { botId: ada });
     await worker.drain();
     expect(remove()).toBeNull();
     expect(subscriptionsOf(record)).toEqual(DEFAULTS);
   });
+
+  it.each(["codex", "work", "spare"] as const)(
+    "#7362: removes one only deleted bots are left on, which can come back where new bots start: %s",
+    async (starts) => {
+      const { record } = setUp();
+      const worker = record.startWorker({ handlers: botEffectHandlers(record, tempDir("bots-")) });
+      const work = madeId(add(record, { home: folder("codex-work-") }));
+      const spare = madeId(add(record, { name: "Spare", home: folder("codex-spare-") }));
+      const subscription = { codex: "codex", work, spare }[starts];
+      commit(record, "subscription.default.set", { agent: "codex", subscription });
+      const [ada, bob] = ["Ada", "Bob"].map((name) =>
+        madeId(
+          commit(record, "bot.create", { name, job: "Helps.", agent: "codex", subscription: work }),
+        ),
+      );
+      await worker.drain();
+      const remove = () => refusal(commit(record, "subscription.remove", { subscriptionId: work }));
+      const runsOn = (id: string) => record.view((state) => state.bot(id)!.subscription);
+      commit(record, "bot.remove", { botId: ada });
+      await worker.drain();
+      // Only the one a person sees, and can move, is named; nothing moved.
+      expect(remove()).toBe("These bots run on it: Bob. Move them first.");
+      expect([runsOn(ada!), runsOn(bob!)]).toEqual([work, work]);
+      commit(record, "bot.remove", { botId: bob });
+      await worker.drain();
+      expect(remove()).toBeNull();
+      const to = starts === "spare" ? spare : "codex";
+      expect([runsOn(ada!), runsOn(bob!)]).toEqual([to, to]);
+      commit(record, "bot.restore", { botId: ada });
+      await worker.drain();
+      const back = record.shell().bots.find((bot) => bot.id === ada);
+      expect(back).toMatchObject({ status: "ready", subscription: to });
+    },
+  );
 
   it("moves a bot to the new agent's default when its agent changes without one named", async () => {
     const { record } = setUp();
@@ -477,7 +510,7 @@ describe("subscriptions in the record", () => {
     create("Bob", work);
     create("Cy");
     await worker.drain();
-    // A removed bot on it moves with the rest.
+    // A removed bot moves with the rest, but only the bot still listed needs a choice.
     commit(record, "bot.remove", { botId: "bob" });
     await worker.drain();
     const on = () =>
@@ -485,7 +518,7 @@ describe("subscriptions in the record", () => {
     const remove = (subscriptionId: string, moveBotsTo?: unknown) =>
       commit(record, "subscription.remove", { subscriptionId, moveBotsTo });
 
-    expect(refusal(remove(work))).toBe("These bots run on it: Ada, Bob. Move them first.");
+    expect(refusal(remove(work))).toBe("These bots run on it: Ada. Move them first.");
     expect(refusal(remove(work, work))).toBe(
       "Its bots can't move to the subscription being removed.",
     );
