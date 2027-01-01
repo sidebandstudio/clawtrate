@@ -4,6 +4,7 @@
 // tested by its words.
 
 import {
+  nameTaken,
   retryable,
   type Bot,
   type ConnectionState,
@@ -52,7 +53,14 @@ export function duplicateReason(
 }
 
 export const NAME_LABEL = "Name of the copy";
-export const defaultCopyName = (name: string) => `${name} copy`;
+
+/** "<Bot> copy", or with the first number that none of `bots` has after it. */
+export function defaultCopyName(name: string, bots: readonly Pick<Bot, "id" | "name">[]): string {
+  const first = `${name} copy`;
+  let free = first;
+  for (let n = 2; nameTaken(bots, "", free); n += 1) free = `${first} ${n}`;
+  return free;
+}
 
 /** The account a model names, as the person knows it: its label, or its name after the provider. */
 export function accountName(id: string, accounts: GatewayAccount[]): string {

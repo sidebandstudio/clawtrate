@@ -459,7 +459,7 @@ export function DuplicateSheet({
 }) {
   const { send, redact, client } = useRuntime();
   const [stamp] = useState(() => openedOn(state.connection));
-  const [name, setName] = useState(() => defaultCopyName(bot.name));
+  const [name, setName] = useState(() => defaultCopyName(bot.name, state.bots));
   // Why the copy wasn't made, under the name; a refusal of the name holds Duplicate until it changes.
   const [error, setError] = useState<{ text: string; name: boolean } | null>(null);
   const [phase, setPhase] = useState<"form" | "making" | "unconfirmed">("form");

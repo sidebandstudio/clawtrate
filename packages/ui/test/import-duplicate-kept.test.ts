@@ -8,6 +8,7 @@ import {
   readBotFile,
   writeBotFile,
   type AccountsState,
+  type Bot,
   type BridgeCommand,
   type ClawtrateBridge,
   type ConnectionState,
@@ -44,7 +45,12 @@ const OTHER = on({ gatewayId: "e2", connectedAt: 3, target: 3, computer: "attic"
 const NOTE =
   "Clawtrate is now connected to another computer. What you typed stays here. Go back to studio to finish.";
 
-async function show(which: "import" | "duplicate", start = on(), partial?: "made" | "removed") {
+async function show(
+  which: "import" | "duplicate",
+  start = on(),
+  partial?: "made" | "removed",
+  others: string[] = [],
+) {
   let connection = start;
   const sent: BridgeCommand[] = [];
   const closed: (string | null)[] = [];
@@ -85,7 +91,7 @@ async function show(which: "import" | "duplicate", start = on(), partial?: "made
           : createElement(DuplicateBot, {
               ...{
                 bot: { id: "wren", name: "Wren", source: SOURCE },
-                bots: [],
+                bots: others.map((name) => ({ id: name, name }) as Bot),
                 connection,
                 onClose,
               },
@@ -173,6 +179,16 @@ it("#7248: Duplicate keeps the original bot when the same engine reconnects", as
   await page.press("copy-send");
   const sent = page.sent.filter((command) => command.type === "duplicateBot");
   expect(sent).toMatchObject([{ botId: "wren", source: SOURCE }]);
+});
+
+it("#9464: Duplicate offers a second copy a name no bot has, and sends it", async () => {
+  const page = await show("duplicate", on(), undefined, ["Wren", "Wren copy"]);
+  await act(async () => {});
+  expect(page.value("copy-name")).toBe("Wren copy 2");
+  await page.press("copy-send");
+  expect(page.sent).toContainEqual(
+    expect.objectContaining({ type: "duplicateBot", name: "Wren copy 2" }),
+  );
 });
 
 async function reviewedExport(replaced: boolean) {

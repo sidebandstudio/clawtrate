@@ -98,7 +98,13 @@ describe("who can be duplicated", () => {
 
 describe("F-048 the copy's name", () => {
   it("F-048 the copy is called “<Bot> copy”", () => {
-    expect(defaultCopyName("Pip")).toBe("Pip copy");
+    expect(defaultCopyName("Pip", [{ id: "pip", name: "Pip" }])).toBe("Pip copy");
+  });
+
+  it("#9464: a second copy is offered a name no bot has yet", () => {
+    const bots = ["Pip", "Pip copy", "pip  Copy 2"].map((name, at) => ({ id: `b${at}`, name }));
+    expect(defaultCopyName("Pip", bots.slice(0, 2))).toBe("Pip copy 2");
+    expect(defaultCopyName("Pip", bots)).toBe("Pip copy 3");
   });
 });
 
