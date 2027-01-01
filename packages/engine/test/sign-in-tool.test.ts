@@ -41,7 +41,12 @@ import {
   type StartSetUpProgram,
 } from "../src/index.ts";
 import { INSTALL_WORDS } from "../src/agents/install-line.ts";
-import type { WindowsInstall, WindowsInstalls } from "../src/agents/install-windows.ts";
+import {
+  END_MS,
+  type WindowsInstall,
+  type WindowsInstalls,
+} from "../src/agents/install-windows.ts";
+import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
 import { clockTime } from "../src/checkins/commands.ts";
 import { briefTurnText, replyTurnText } from "../src/turns/handoff.ts";
 import { ADD_REFUSALS, subscriptionDeciders } from "../src/subscriptions/record.ts";
@@ -1917,6 +1922,52 @@ describe("#3873: a bot installs an agent's program", () => {
       expect(said(over).map(({ text }) => text)).toEqual(found === SIGNED_OUT ? [both] : []);
       if (found === SIGNED_OUT) expect(replies(over)[0]).toContain(both);
       else expect(refusal(over, "install")).toBe(both);
+    },
+  );
+
+  it.each(["before the card", "while the card is up"])(
+    "#2109: when somebody's installer may still run %s, the bot is told that one is under way, and starts none",
+    async (when) => {
+      const job = Object.assign(madeUpJob(), { counts: false });
+      const prepare: WindowsInstall["prepare"] = async ({ windows, checked }) => ({
+        job,
+        launch: { command: windows.powershell, args: [] },
+        failed() {
+          writeFileSync(checked, "");
+          return "installer-failed";
+        },
+      });
+      const e = await without(
+        { [INSTALL]: [install()] },
+        { platform: "win32", windowsInstalls: { codex: { files: [], prepare } } },
+      );
+      const press = async () => {
+        const app = await owner(e.engine.port);
+        app.send({ t: "call", id: "pressed", kind: "agent.install", payload: { agent: "codex" } });
+        for (const at of [0, 1, 2]) {
+          await e.launched(at + 1);
+          e.stand.children[at]!.exit(at === 2 ? 1 : 0);
+        }
+        await vi.waitFor(() => expect(job.written).toHaveLength(1));
+        e.clock.advance(END_MS);
+        const answer = await until(app, ({ t, id }) => t === "answer" && id === "pressed");
+        expect(answer).toMatchObject({ value: { result: "failed", reason: "timed-out" } });
+      };
+      if (when === "before the card") await press();
+      await e.say(INSTALL);
+      if (when === "while the card is up") {
+        const { turnId, id: requestId } = openCard(
+          await e.when((each) => openCard(each) !== undefined),
+        )!;
+        await press();
+        const allow = { turnId, requestId, answer: { optionId: "allow_once" } };
+        await send(e.peer, "command", "request.answer", allow);
+      }
+      const shown = await e.when((each) => openCard(each) !== undefined || turnsEnded(1)(each));
+      expect(openCard(shown)).toBeUndefined();
+      expect(refusal(shown, "install")).toBe(INSTALL_WORDS.failed.busy("Codex"));
+      expect(e.stand.launches).toHaveLength(3);
+      job.exit(JOB_EMPTY);
     },
   );
 

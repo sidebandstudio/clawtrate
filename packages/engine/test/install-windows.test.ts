@@ -35,6 +35,7 @@ import {
 } from "../src/agents/install-windows.ts";
 import { JOB_EMPTY, MAY_INSTALL_MS } from "../src/agents/install-windows-check.ts";
 import { INSTALL_LIMIT_MS, INSTALL_SETTLE_MS, spawnSetUpProgram } from "../src/agents/setup.ts";
+import { readHelp } from "../src/help.ts";
 import { ICACLS, JOB, madeUpJob, nameOf, POWERSHELL, windowsComputer } from "./windows-installs.ts";
 
 const SETUP = "setup.exe";
@@ -714,16 +715,29 @@ describe("an install on Windows", () => {
         rows.push({ installing, installStep, command, state });
       };
       const unwatch = pc.work.subscribe(note);
+      const may = { installing: true, installStep: undefined, command: null };
+      // No step any more from then on, also while the look before the answer goes on.
+      const look = Promise.withResolvers<void>();
+      pc.computer.look = look.promise;
       pc.clock.advance(END_MS);
+      await vi.waitFor(() => expect(rows.at(-1)).toMatchObject(may));
+      look.resolve();
+      pc.computer.look = undefined;
       expect(await answer).toEqual(failed("timed-out"));
       await aWhile();
       note();
-      const may = { installing: true, installStep: undefined, command: null };
       expect(rows.at(-1)).toEqual({ ...may, state: "not-found" });
       // Check again looks, and the row still says it.
       await pc.work.callers["agents.look"]!({ fresh: true }, new AbortController().signal);
       note();
       expect(rows.at(-1)).toEqual({ ...may, state: "not-found" });
+      // Get help and a bot's tool go by the same.
+      expect(pc.work.isInstalling("claude")).toBe(true);
+      const looked = { look: undefined, signal: new AbortController().signal };
+      const help = await readHelp(pc.record, pc.work, {}, () => 0, looked);
+      expect(help).toMatchObject({
+        value: { agents: [{ agent: "claude", state: "looking" }, {}] },
+      });
 
       if (why === "what holds the job counts late") {
         pc.there.add("claude");

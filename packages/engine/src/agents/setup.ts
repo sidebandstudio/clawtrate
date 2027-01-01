@@ -638,8 +638,8 @@ export interface AgentWork {
   /** Whether a bot's install asks the person first, whoever's words began its run: on Windows. */
   readonly asksToInstall: boolean;
   /**
-   * Whether an install of it is under way, from its call on, or one it follows; `installing` is
-   * only of an installer.
+   * Whether an install of it is under way, from its call on, or its installer may still run, which
+   * alone is what a row's `installing` says.
    */
   isInstalling(agent: BotAgent): boolean;
   /**
@@ -1293,6 +1293,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * None starts beside it, and the row says `installing`, so no app offers another.
    */
   const runsOn = new Set<BotAgent>();
+  /** Whether an installer of `agent` may still run: what its row, Get help and a bot's tool go by. */
+  const mayRun = (agent: BotAgent): boolean =>
+    installersRunning.has(agent) || following.has(agent) || runsOn.has(agent);
   /** An installer of `agent` was let run, or its program starts. */
   const allowed = (agent: BotAgent): void => {
     noCommand.delete(agent);
@@ -1481,7 +1484,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         // For the person to copy, where they run it or an app can't start it.
         signInCommand:
           canSignIn || !everyApp ? signInCommand(agent, platform, startsHere.get(agent)) : null,
-        installing: installersRunning.has(agent) || following.has(agent) || runsOn.has(agent),
+        installing: mayRun(agent),
         ...progress.get(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         ...(notAllowed.has(agent) && { installRefused: notAllowed.get(agent)! }),
@@ -2315,7 +2318,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       ended: (runs) => {
         if (runs) runsOn.add(agent);
         installersRunning.delete(agent);
-        atStep(agent, "check");
+        atStep(agent, runs ? undefined : "check");
         changed();
       },
       owns: untilOver,
@@ -3087,7 +3090,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     list,
     signInOf,
     asksToInstall: windows !== undefined,
-    isInstalling: (agent) => installs.has(agent) || following.has(agent),
+    isInstalling: (agent) => installs.has(agent) || mayRun(agent),
     installUnlessStopped: (agent, signal, began) => installNow(agent, { signal, began }),
     async updated(agent, signal) {
       const running = updates.get(agent as BotAgent);
