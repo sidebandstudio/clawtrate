@@ -69,6 +69,11 @@ const QUICK_MS = 250;
 /** Slack takes answers to an "Ask" or a press this long. */
 const RESPONSE_MS = 30 * MINUTE;
 export const ASK_CALLBACK = "ask";
+/** How long Slack lets a press open a window. */
+const TRIGGER_MS = 3_000;
+/** The most characters Slack holds for a window. */
+const METADATA_MAX = 3_000;
+const QUESTION_MAX = 1_000;
 /** A person's own messages: with a file, and an answer in a thread shown in the conversation too. */
 const SUBTYPES = new Set<unknown>(["file_share", "thread_broadcast"]);
 const MAX_REVOKES = 12;
@@ -547,9 +552,60 @@ export class SlackRoom extends InstallationRoom {
     if (first || spot.response !== undefined) await this.#say(spot, line, link);
   }
 
-  override async slackAction(payload: unknown, full: boolean): Promise<void> {
+  /**
+   * What they want of the message, in a window over it. Slack holds the message meanwhile, as this
+   * service keeps none. One too long for that, or a window that doesn't open, is asked as it is.
+   */
+  async #asksWhat(link: Link, spot: Spot, trigger: string, asked: Asked): Promise<void> {
+    const view = askView(asked);
+    if (view.private_metadata.length <= METADATA_MAX) {
+      const answer = await this.#call("views.open", { trigger_id: trigger, view }, TRIGGER_MS);
+      // With no word of it the window may stand there, and then the question comes from it.
+      if (answer.ok === null) return this.#say(spot, LINES.askUnsure(), link);
+      if (answer.ok) return;
+    }
+    await this.#asks(link, spot, asked, "");
+  }
+  #asks(link: Link, spot: Spot, asked: Asked, question: string): Promise<void> {
+    const { at, channel, eventId, files, outside, own, response, text, thread } = asked;
+    return this.#deliver(link, spot, outside, {
+      eventId,
+      // They may have written for a while.
+      sentAt: this.parts.now(),
+      threadId: thread,
+      reply: { token: response, until: at + RESPONSE_MS },
+      // The conversation their own messages to the app come from.
+      ...(link.audience === "private" && link.channelId === channel && { direct: true as const }),
+      ...{ kind: "ask", text, files, own, question },
+    });
+  }
+  /**
+   * They wrote what they want and pressed Ask. Slack hands back what the window was given. Gives what
+   * is wrong, which Slack shows in the window, over the words that else would be lost.
+   */
+  #askedFor(user: string, view: Record<string, unknown> | null): object | void {
+    const asked = askedIn(view);
+    if (!asked) return;
+    const { channel, response } = asked;
+    const spot: Spot = { channel, user, audience: "private", response };
+    const link = this.at(channel, user) ?? this.at(user, user);
+    const isSame = link?.linkId === asked.linkId && link.face.name === asked.bot;
+    // A minute before Slack takes no answer there any more, so that a first word still goes.
+    const isLate = this.parts.now() >= asked.at + RESPONSE_MS - MINUTE;
+    if (!isSame || isLate) {
+      const wrong = isSame ? LINES.askLate() : LINES.askChanged();
+      return { response_action: "errors", errors: { [ASK_CALLBACK]: wrong } };
+    }
+    if (!this.first(`${asked.eventId}-said`)) return;
+    if (!this.#isGiven(link, response)) this.#given(link, response);
+    this.host.background(this.#asks(link, spot, asked, wroteIn(view)));
+  }
+
+  override async slackAction(payload: unknown, full: boolean): Promise<object | void> {
     const action = record(payload);
     const user = stableId(record(action?.user)?.id);
+    if (action?.type === "view_submission" && user)
+      return this.#askedFor(user, record(action.view));
     const channel = stableId(record(action?.channel)?.id);
     const signIn = this.host.kept.get<SignIn>("sign-in");
     const response = responseUrl(action?.response_url);
@@ -583,22 +639,16 @@ export class SlackRoom extends InstallationRoom {
       if (came === "before") return;
       if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
       this.#given(link, response);
-      return this.host.background(
-        this.#deliver(link, spot, sharedOutside(action, action.channel), {
-          eventId,
-          sentAt: now,
-          threadId: stableId(message.thread_ts) ?? ts,
-          reply: { token: response, until: now + RESPONSE_MS },
-          // The conversation their own messages to the app come from.
-          ...(link.audience === "private" &&
-            link.channelId === channel && { direct: true as const }),
-          kind: "ask",
-          text: typeof message.text === "string" ? message.text : "",
-          files: slackFiles(message, user, signIn?.botUserId),
-          own: message.user === user && message.bot_id === undefined,
-          question: "",
-        }),
-      );
+      const asked: Asked = {
+        ...{ channel, eventId, response, linkId: link.linkId, bot: link.face.name },
+        at: now,
+        thread: stableId(message.thread_ts) ?? ts,
+        outside: sharedOutside(action, action.channel),
+        text: typeof message.text === "string" ? message.text : "",
+        files: slackFiles(message, user, signIn?.botUserId),
+        own: message.user === user && message.bot_id === undefined,
+      };
+      return this.host.background(this.#asksWhat(link, spot, trigger, asked));
     }
     if (action.type !== "block_actions" || !Array.isArray(action.actions)) return;
     const pressed = record(action.actions[0]);
@@ -669,7 +719,8 @@ export class SlackRoom extends InstallationRoom {
     // A stop always gets through, also after many messages.
     if (what.kind !== "stop" && !this.events(link.linkId))
       return this.#say(spot, LINES.busy(bot), link);
-    if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
+    const question = "question" in what ? what.question : "";
+    if ("text" in what && utf8Length(what.text + question) > CHAT_TEXT_MAX_BYTES)
       return this.#say(spot, LINES.tooLong(bot), link);
     if (what.kind === "message" && botUserId !== undefined) {
       what.text = questionOf(what.text, botUserId);
@@ -1473,6 +1524,57 @@ const textAt = (spot: Spot, text: string, link?: Link): [SlackMethod, Record<str
     ? ["chat.postMessage", body]
     : ["chat.postEphemeral", { ...body, user: spot.user }];
 };
+
+/** A message someone wants to ask about, from their choosing it until they said what they want. */
+interface Asked {
+  at: number;
+  /** The link it was chosen for, and its bot's name as the window shows it. */
+  bot: string;
+  channel: string;
+  eventId: string;
+  files: ChatServiceFile[];
+  linkId: string;
+  outside: boolean;
+  own: boolean;
+  response: string;
+  text: string;
+  thread: string;
+}
+const askView = (asked: Asked) => ({
+  type: "modal",
+  callback_id: ASK_CALLBACK,
+  private_metadata: JSON.stringify(asked),
+  title: { type: "plain_text", text: LINES.askTitle() },
+  submit: { type: "plain_text", text: LINES.ask() },
+  close: { type: "plain_text", text: LINES.cancel() },
+  blocks: [
+    {
+      type: "input",
+      block_id: ASK_CALLBACK,
+      optional: true,
+      label: { type: "plain_text", text: LINES.askWhat(asked.bot) },
+      hint: { type: "plain_text", text: LINES.askHint(asked.bot) },
+      element: {
+        type: "plain_text_input",
+        action_id: ASK_CALLBACK,
+        multiline: true,
+        max_length: QUESTION_MAX,
+        focus_on_load: true,
+      },
+    },
+  ],
+});
+/** What `askView` gave the window, which comes back in what Slack signs. */
+function askedIn(view: Record<string, unknown> | null): Asked | null {
+  if (view?.callback_id !== ASK_CALLBACK || typeof view.private_metadata !== "string") return null;
+  const asked = record(JSON.parse(view.private_metadata));
+  return asked && responseUrl(asked.response) ? (asked as unknown as Asked) : null;
+}
+function wroteIn(view: Record<string, unknown> | null): string {
+  const field = record(record(record(view?.state)?.values)?.[ASK_CALLBACK])?.[ASK_CALLBACK];
+  const value = record(field)?.value;
+  return typeof value === "string" ? value.trim() : "";
+}
 
 const onlyYou = (note: string) => ({
   type: "context",

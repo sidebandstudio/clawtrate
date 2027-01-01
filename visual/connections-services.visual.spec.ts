@@ -376,6 +376,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("service-can-do")).toContainText(
           "Use /ask in a channel. You alone see each answer first.",
         );
+        await expect(page.getByRole("link", { name: "Add to server" })).toHaveAttribute(
+          "href",
+          "https://chat.example.com/discord/server",
+        );
         await expect(page.getByRole("switch")).toHaveCount(0);
         await picture(page, name("discord"));
       });
@@ -2009,6 +2013,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "href",
           "https://discord.com/channels/880000000000000001/880000000000000002",
         );
+        await expect(done.getByRole("link", { name: "Add to server" })).toBeVisible();
+        await picture(page, name("linked-place"));
         await done.getByRole("button", { name: "Done" }).click();
         await expect(done).toHaveCount(0);
         await expect(row(page, "discord")).toContainText("#rota");

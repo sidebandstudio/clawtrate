@@ -1,4 +1,10 @@
-import { artStrength, chooseArtContrast, sceneCover, type ArtContrast } from "./art-contrast.ts";
+import {
+  artStrength,
+  chooseArtContrast,
+  ON_RED_TINT,
+  sceneCover,
+  type ArtContrast,
+} from "./art-contrast.ts";
 import { contrastOf, mix, luminanceOf, rgbOf, type Rgb, type Mode } from "./colour.ts";
 import {
   drawPicture,
@@ -85,9 +91,11 @@ function appearance(theme: Paint, mode: Mode, preview: boolean) {
     ["--bubble-user-text", "--bubble-user"],
   ] as const;
   const solidReadable = solid.every(([fg, bed]) => contrastOf(t[fg]!, t[bed]!) >= 4.5);
-  const inks = ["--text", "--text-muted", "--text-faint", "--accent", "--warn", "--danger"].map(
-    (role) => luminanceOf(t[role]!),
+  const inks = ["--text", "--text-muted", "--text-faint", "--accent", "--warn"].map((role) =>
+    luminanceOf(t[role]!),
   );
+  const red = luminanceOf(t["--danger"]!) + 0.05;
+  inks.push((dark ? red * ON_RED_TINT : red / ON_RED_TINT) - 0.05);
   const faintest = dark ? Math.min(...inks) : Math.max(...inks);
   // Widest populated chat for the bubble, empty chat for the composer.
   const surfaces = (

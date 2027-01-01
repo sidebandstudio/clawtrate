@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { PICTURE_MAX_BYTES } from "../bots/index.ts";
+import { BOT_PICTURE } from "../bots/record.ts";
+import { settingKey } from "../setting-written.ts";
+import { askForOther, OTHER_BOT, otherBot } from "./asked-bots.ts";
 import { keysReviewed } from "./key-review.ts";
 import { botFile, defineTool, refuse } from "./tool.ts";
 
@@ -11,7 +14,8 @@ export const PICTURE_FILE_RULE =
 export const setBotPicture = defineTool({
   name: "set_bot_picture",
   description:
-    "Changes your own picture, the one the person sees for you: either a drawn creature in a " +
+    "Changes your own picture, the one the person sees for you, or another bot's when the person " +
+    "asks for that and you give it as bot: either a drawn creature in a " +
     "colour, or a PNG, JPEG or WebP file in your own folder (at most 2 MB). Give creature and " +
     `colour, or file, not both. ${PICTURE_FILE_RULE} ` +
     "The task shows a line saying you changed it, and the person can undo it. Returns once the " +
@@ -24,8 +28,9 @@ export const setBotPicture = defineTool({
       .max(1024)
       .optional()
       .describe("A picture file's path inside your folder, such as images/me.png."),
+    bot: OTHER_BOT,
   },
-  async run({ creature, colour, file }, context) {
+  async run({ creature, colour, file, bot: named }, context) {
     const drawn = creature !== undefined || colour !== undefined;
     if (drawn === (file !== undefined)) {
       return refuse("Give a creature and a colour, or a file, not both.");
@@ -33,17 +38,24 @@ export const setBotPicture = defineTool({
     const bytes = file === undefined ? undefined : botFile(context, file, PICTURE_MAX_BYTES);
     if (file && bytes)
       await keysReviewed(context, [{ parts: file.split(/[\\/]/), bytes: () => bytes }]);
+    const other = otherBot(context, named);
+    if (other !== undefined) {
+      const key = settingKey(BOT_PICTURE, other.id);
+      await askForOther(context, key, other, `Change ${other.name}'s picture?`);
+    }
+    const whose = other === undefined ? "Your" : `${other.name}'s`;
     const picture = bytes ? { bytes: Buffer.from(bytes).toString("base64") } : { creature, colour };
-    const { botId, taskId } = context;
+    const { taskId } = context;
+    const botId = other?.id ?? context.botId;
     const result = context.commit("bot.picture", { botId, picture, by: "bot", taskId });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const id = result.receipt.commandId;
     const settled = await context.nextEvent(
       (event) => event.kind === "bot.settled" && event.payload.requestId === id,
     );
-    if (settled === undefined) return "Your picture is being changed.";
+    if (settled === undefined) return `${whose} picture is being changed.`;
     if (typeof settled.payload.failure === "string")
-      return refuse("Your picture could not be saved.");
-    return "Your picture is changed. The task shows a line saying so, and the person can undo it.";
+      return refuse(`${whose} picture could not be saved.`);
+    return `${whose} picture is changed. The task shows a line saying so, and the person can undo it.`;
   },
 });

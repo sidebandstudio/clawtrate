@@ -232,7 +232,8 @@ export interface InstallationPort {
   held(engineId: string, run: HeldRun, now: Delivered): Promise<void>;
   /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
   slackEvent(envelope: unknown, full: boolean): Promise<void>;
-  slackAction(payload: unknown, full: boolean): Promise<void>;
+  /** What Slack is answered, where that isn't nothing: what is wrong in a window of ours. */
+  slackAction(payload: unknown, full: boolean): Promise<object | void>;
   /** What Discord is answered at once. `signed` is what it sent, byte for byte. */
   discordInteraction(
     interaction: unknown,

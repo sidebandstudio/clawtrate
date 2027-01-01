@@ -3,6 +3,7 @@
 // the Markdown table's escapes, a partial table's rows only, and the bound. What a browser does
 // (dragging, keys, the clipboard, the pictures) is held by visual/table-copy-cells.visual.spec.ts.
 
+import { readFileSync } from "node:fs";
 import { MAX_COPY_CELLS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "@clawtrate/core";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -205,4 +206,13 @@ describe("F-636: the table is a grid", () => {
     // No range yet: no Copy cells.
     expect(html).not.toContain("Copy cells");
   });
+});
+
+it("#9103: forced colors mark every cell in the selected range", () => {
+  const css = readFileSync(new URL("../src/work/table-view.css", import.meta.url), "utf8");
+  expect(css).toContain(`@media (forced-colors: active) {
+  .table-reader .artifact-table td[aria-selected="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;`);
 });

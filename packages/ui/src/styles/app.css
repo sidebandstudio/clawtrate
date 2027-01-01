@@ -4362,8 +4362,9 @@ button.settings-card-open:hover {
 }
 
 .button[data-variant="danger"]:hover {
-  background: color-mix(in srgb, var(--danger-soft) 70%, var(--danger));
-  color: var(--text-inverse);
+  background: var(--danger-soft);
+  box-shadow: inset 0 0 0 1px var(--danger);
+  color: var(--danger);
 }
 
 /* The rail's dialogs reuse Settings' surface. */
@@ -4862,6 +4863,12 @@ button.settings-card-open:hover {
 
 .rail-find:hover {
   background-color: var(--bg-selected);
+  color: var(--text);
+}
+
+/* The selected color leaves the faint ink under 4.5:1 on the sidebar in most themes. */
+.task[aria-current="true"] .task-time,
+.rail-find:hover kbd {
   color: var(--text);
 }
 

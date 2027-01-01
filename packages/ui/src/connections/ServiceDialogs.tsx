@@ -92,6 +92,15 @@ function Card({
   );
 }
 
+/** To Discord's own page, where the app is added to a server. */
+export function AddToServer({ address, size }: { address: string; size?: "sm" }) {
+  return (
+    <a className="button" data-size={size} href={address} target="_blank" rel="noreferrer noopener">
+      {SERVICE_WORDS.addServer}
+    </a>
+  );
+}
+
 /** What a switch means, a sentence to a line. */
 export function Means({ id, lines }: { id?: string; lines: readonly string[] }) {
   return (
@@ -348,6 +357,7 @@ export function LinkingDialog({
     const address = link.direct
       ? chatDirectAddress({ ...link, appId: linking.appId })
       : chatPlaceAddress(link);
+    const server = service === "discord" && !link.direct ? state.addToServer : undefined;
     return (
       <Card
         service={service}
@@ -370,6 +380,7 @@ export function LinkingDialog({
             >
               {SERVICE_WORDS.done}
             </button>
+            {server && <AddToServer address={server} />}
             {address && (
               <a
                 className="button"
@@ -384,7 +395,9 @@ export function LinkingDialog({
             )}
           </>
         }
-      />
+      >
+        {server && <p className="cx-can-use">{SERVICE_WORDS.serverToo}</p>}
+      </Card>
     );
   }
 
