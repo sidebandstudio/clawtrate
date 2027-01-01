@@ -263,7 +263,8 @@ async function undone(
         if (drafts?.answer === "refused")
           return { kind: "refused", message: "Its folder is gone.", again: false };
         if (drafts?.answer === "taken") {
-          const message = "Another folder is in its place.";
+          const message =
+            "Another folder called otto is in its place. Move or rename that folder, then try again.";
           return { kind: "refused", message, again: true, answered: true };
         }
         if (drafts?.answer === "lost" || drafts?.answer === "removed") {
@@ -361,7 +362,9 @@ async function undone(
   }
   if (drafts?.answer === "taken") {
     for (const tries of [1, 2]) {
-      expect(notices()[0]).toContain("Another folder is in its place.");
+      expect(notices()[0]).toContain(
+        "Another folder called otto is in its place. Move or rename that folder, then try again.",
+      );
       expect(sent.filter((type) => type === "restoreBot")).toHaveLength(tries);
       drafts.check();
       if (tries === 1) await press("Undo");

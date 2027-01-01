@@ -133,6 +133,8 @@ export function placeDestination(
       return link.service && state.serviceLinks.offered.includes(link.service)
         ? { section: "access", row: servicePageRow(link.service) }
         : { section: "access" };
+    case "deleted-bots":
+      return connection.canManage ? { section: "general", row: "deleted-bots" } : owner;
   }
 
   if (!connection.canManage || !runsComputer(connection)) return owner;

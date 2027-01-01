@@ -151,6 +151,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
           engine: true,
           computer: "this Mac",
           gatewayRequestedScopes: [],
+          putsBack: true,
         });
         await page.getByRole("button", { name: "Delete bot…" }).click();
         const dialog = page.getByTestId("delete-bot");
@@ -192,9 +193,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await expect(dialog.getByTestId("delete-goes")).toContainText(
           "Any access to your accounts, any Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
         );
-        await expect(final).toHaveText(
-          "Once Undo is gone, the app can't bring Pip and its tasks back.",
-        );
+        await expect(final).toHaveText("After that, you can still put Pip back in Settings.");
         await settle(page);
         await expect(page).toHaveScreenshot(`delete-bot-engine-${theme}-${size.name}.png`);
         // The same with the folder box ticked; nothing about work in progress now, and no count.

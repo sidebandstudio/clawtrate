@@ -61,7 +61,7 @@ import type { WaitForYes } from "./devices/devices.ts";
 import type { TerminalWay } from "./devices/mark.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlOptions, type ControlSocket } from "./control.ts";
-import { prepareHome } from "./home.ts";
+import { HomeInUseError, prepareHome } from "./home.ts";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 
 import {
@@ -70,6 +70,8 @@ import {
   endIfCan,
   HeldStart,
   EARLIER_ANSWERS_FOUND,
+  HOME_LOCK,
+  lockForStart,
   markOpened,
   openForStart,
   removeUnneeded,
@@ -227,6 +229,10 @@ export interface StartEngineOptions {
   stop?: AbortSignal;
   /** How long a start stays closed after a migration (`CLOSED_MS`); for tests. */
   closedMs?: number;
+  /** How long a start waits for a home another engine holds (`HOME_WAIT_MS`); for tests. */
+  homeWaitMs?: number;
+  /** Ends only that wait, and the start with it; `stop` ends it too. */
+  stopWaiting?: AbortSignal;
   /** Told once the mark is on disk, before the engine opens; for tests. */
   committed?: () => void;
   host?: string;
@@ -545,6 +551,38 @@ function closedFor(clock: TurnClock, ms: number, stop: AbortSignal | undefined):
   });
 }
 
+/**
+ * How long a start waits for a home another engine holds: longer than one that ends takes, which
+ * gives a session `SESSION_OPEN_WAIT_MS` to open and then closes what is left.
+ */
+export const HOME_WAIT_MS = 15_000;
+/** How often it asks for it meanwhile. */
+export const HOME_ASK_MS = 200;
+/** Told to the start's log once, as it begins to wait. */
+export const HOME_WAIT_LINE = `Another engine still has this folder. Waiting up to ${HOME_WAIT_MS / 1000} seconds for it to end.`;
+
+/**
+ * The home's lock for a start, asked for again while another engine holds it: one that ends, as after
+ * a crash of its app, lets go of it last (`shutDown`). An engine that runs there refuses the start
+ * with the same `HomeInUseError` once the wait is over.
+ */
+async function lockOnceFree(
+  home: string,
+  clock: TurnClock,
+  { homeWaitMs = HOME_WAIT_MS, stop, stopWaiting, log }: StartEngineOptions,
+): Promise<HomeLock> {
+  const stops = AbortSignal.any([stop, stopWaiting].filter((signal) => signal !== undefined));
+  for (let left = homeWaitMs; ; left -= HOME_ASK_MS) {
+    try {
+      return lockForStart(home, HOME_LOCK);
+    } catch (error) {
+      if (!(error instanceof HomeInUseError) || left <= 0) throw error;
+      if (left === homeWaitMs) log?.(HOME_WAIT_LINE);
+    }
+    await closedFor(clock, HOME_ASK_MS, stops);
+  }
+}
+
 const reasonOf = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).slice(0, 500);
 
@@ -821,14 +859,19 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     };
     for (const kind of CAN_COME_TO_ASK) deciders[kind] = whereItAsks(deciders[kind]!);
     const version = options.version ?? ENGINE_VERSION;
+    homeLock = await lockOnceFree(folder, clock, options);
+    // Read only now: what held the home can have been an update that moved this.
     const sentBack = sentBackFrom(folder, version, options.programRoot);
-    const opened = openForStart(folder, {
-      version,
-      now: clock.now(),
-      ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
-      ...(log && { log }),
-    });
-    homeLock = opened.lock;
+    const opened = openForStart(
+      folder,
+      {
+        version,
+        now: clock.now(),
+        ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
+        ...(log && { log }),
+      },
+      homeLock,
+    );
     if (opened.mode === "held") {
       // Nobody could ask it why without a control socket, as for the app's own engine: the start
       // fails with what held it, and the next start, the app's Try again, tries again.

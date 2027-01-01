@@ -10,6 +10,7 @@ try {
     ownerSecret: "child-secret-7d2e-41a9-b6c3-0f8e5a",
     agents: new Map(),
     env: {},
+    homeWaitMs: 0,
   });
   process.stdout.write("started\n");
   if (ending === "close") await engine.close();

@@ -719,19 +719,24 @@ export function endRoutineLanding(db: DatabaseSync, botId: string, abandonedSour
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
- * from `at` (a `once` whose time has gone stays off, and the app says nothing is scheduled); purged,
- * they and their runs are deleted.
+ * from `at` (a `once` whose time has gone stays off, and the app says nothing is scheduled); put
+ * back later, they stay paused until a person turns them on; purged, they and their runs are deleted.
  */
 export function botChanged(
   db: DatabaseSync,
   botId: string,
-  change: "removed" | "restored" | "purged",
+  change: "removed" | "restored" | "put-back" | "purged",
   at: number,
 ): void {
   if (change === "removed") {
     db.prepare(
       `UPDATE check_ins SET enabled = 0, paused_reason = 'bot-removed', next_run_at = NULL
        WHERE bot_id = ? AND enabled = 1 AND removed_at IS NULL`,
+    ).run(botId);
+  } else if (change === "put-back") {
+    db.prepare(
+      `UPDATE check_ins SET paused_reason = 'person'
+       WHERE bot_id = ? AND paused_reason = 'bot-removed'`,
     ).run(botId);
   } else if (change === "restored") {
     const paused = db

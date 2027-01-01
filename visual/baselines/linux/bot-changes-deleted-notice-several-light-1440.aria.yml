@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - status:
-    - text: 2 bots were deleted since Saturday. See Settings › Connections.
+    - text: 2 bots were deleted since Saturday. See Settings › General.
     - button "Dismiss notice"
   - button "Routines"
   - button "This Mac, running."
@@ -130,4 +130,4 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- status: 2 bots were deleted since Saturday. See Settings › Connections.
+- status: 2 bots were deleted since Saturday. See Settings › General.

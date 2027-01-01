@@ -34,6 +34,7 @@ import {
   deleteOffer,
   finalLine,
   finalUndoLine,
+  putBackLaterLine,
   STOPS_WORK,
   folderLabel,
   folderOption,
@@ -615,7 +616,11 @@ export function DeleteBot({
         {offered && (
           <div className="b-delete-confirm">
             <p className="b-delete-final" data-testid="delete-final">
-              {undo ? finalUndoLine(name) : finalLine(name, ticked, on)}
+              {!undo
+                ? finalLine(name, ticked, on)
+                : connection.putsBack
+                  ? putBackLaterLine(name)
+                  : finalUndoLine(name)}
             </p>
             {stopsShown && (
               <p className="b-delete-lead" id="b-delete-stops" data-testid="delete-stops">

@@ -69,7 +69,7 @@
     - listitem: Its folder, with its job, instructions, memory, skills and files
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
-    - paragraph: Once Undo is gone, the app can't bring Pip and its tasks back.
+    - paragraph: After that, you can still put Pip back in Settings.
     - paragraph: Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.
     - text: "To confirm, type the bot's name: Pip"
     - 'textbox "To confirm, type the bot''s name: Pip"'

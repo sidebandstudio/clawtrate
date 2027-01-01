@@ -43,7 +43,6 @@ async function disconnect() {
     getState: () => state,
     subscribe: () => () => {},
     invoke: async (command: BridgeCommand) => {
-      if (command.type === "listDeletedBots") return { bots: [], wait: false };
       if (command.type === "googleRemovalAsk") {
         sent.push(command);
         return asked.promise;

@@ -101,6 +101,7 @@ export function welcomed(
     pushActivities: frame.pushActivities === true,
     apps: frame.apps === true,
     appsStay: frame.appsStay === true,
+    putsBack: frame.putsBack === true,
     widgets: frame.widgets === true,
     pageEdits: frame.pageEdits === true,
     botTeams: frame.botTeams !== undefined,

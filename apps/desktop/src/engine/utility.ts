@@ -99,6 +99,18 @@ export interface EngineHeld {
 }
 
 /**
+ * Sent back when the engine can't start for any other reason, with its error's message for the app's
+ * log. By the port, as on Windows a utility process has no standard error of the app's to write to
+ * (Electron's default `stdio` gives it none there). The process then waits for the main process's
+ * stop, as for a taken port.
+ */
+export interface EngineNotStarted {
+  type: "failed";
+  code: "ERROR";
+  message: string;
+}
+
+/**
  * Sent each sweep that leaves a stored file it can't remove, before the engine listens too: its type
  * alone, never the file's name, its path or the system's words. The main process says it in its log.
  */
@@ -121,6 +133,7 @@ export interface MainPort {
       | EngineReady
       | EnginePortTaken
       | EngineHeld
+      | EngineNotStarted
       | EngineFileNotRemoved
       | ComputerRequest
       | WorkJoined
@@ -195,7 +208,7 @@ function readStart(data: unknown): EngineStart | null {
   };
 }
 
-/** What the engine gets of this computer besides its agents and their environment; a test, its clock. */
+/** What the engine gets of this computer besides its agents and their environment; a test, its times. */
 export type FromThisComputer = Pick<
   StartEngineOptions,
   | "google"
@@ -211,6 +224,7 @@ export type FromThisComputer = Pick<
   | "workHome"
   | "serial"
   | "clock"
+  | "homeWaitMs"
 >;
 
 /** The local network, listened on only once the person turns it on from the app. */
@@ -289,6 +303,12 @@ function heldOf(error: unknown): EngineHeld | undefined {
   };
 }
 
+/** An error the main process was sent for its log (`EngineNotStarted`): it isn't written here too. */
+export class SentError extends Error {}
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 /** The port the engine kept when another program holds it (`PortTakenError`); else undefined. */
 function takenPort(error: unknown): number | undefined {
   const { code, port } = (error ?? {}) as { code?: unknown; port?: unknown };
@@ -316,6 +336,7 @@ function listen(
   env: Readonly<Record<string, string>>,
   machine: FromThisComputer,
   log: (line: string) => void,
+  stopWaiting: AbortSignal,
 ): Promise<Engine> {
   const options = {
     home: start.home,
@@ -323,6 +344,7 @@ function listen(
     agents,
     env,
     log,
+    stopWaiting,
     ...machine,
     desktopWork:
       process.platform === "darwin" && start.reachesHome && machine.workHome !== undefined,
@@ -365,7 +387,8 @@ export function serveEngine(
       if (start === null || main === undefined)
         return reject(new Error("The engine was started without its start."));
       let stopped = false;
-      /** A taken port, said to the main process: its stop ends this process with the error. */
+      const waiting = new AbortController();
+      /** Why it didn't start, said to the main process: its stop ends this process with the error. */
       let failed: { error: unknown } | null = null;
       const begin = async () => {
         const programs = await env(start.home);
@@ -381,15 +404,18 @@ export function serveEngine(
             }),
           },
           fileNotRemovedTo(main),
+          waiting.signal,
         );
       };
       const engine = begin();
       engine.then(started, () => {});
-      // A stop during start-up waits for the start, then closes what it started.
+      // A stop during start-up waits for the start, then closes what it started. A start that only
+      // waits for another engine to let go of the home ends at once.
       const stop = () => {
         if (failed !== null) return reject(failed.error);
         if (stopped) return;
         stopped = true;
+        waiting.abort();
         void engine.then((started) => started.close()).then(resolve, reject);
       };
       main.on("message", ({ data: message }) => {
@@ -447,13 +473,15 @@ export function serveEngine(
             });
         },
         (error: unknown) => {
+          if (stopped) return reject(error);
+          stopped = true;
           const port = takenPort(error);
           const held = heldOf(error);
-          if (stopped || (port === undefined && held === undefined)) {
-            stopped = true;
-            return reject(error);
+          if (held === undefined && port === undefined) {
+            const message = messageOf(error);
+            failed = { error: new SentError(message, { cause: error }) };
+            return main.postMessage({ type: "failed", code: "ERROR", message });
           }
-          stopped = true;
           failed = { error };
           main.postMessage(held ?? { type: "failed", code: "PORT_TAKEN", port: port! });
         },
@@ -506,7 +534,7 @@ if (parentPort !== undefined) {
   ).then(
     () => process.exit(0),
     (error: unknown) => {
-      process.stderr.write(`[engine] ${error instanceof Error ? error.message : String(error)}\n`);
+      if (!(error instanceof SentError)) process.stderr.write(`[engine] ${messageOf(error)}\n`);
       process.exit(1);
     },
   );

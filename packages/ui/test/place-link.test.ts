@@ -100,6 +100,7 @@ it("#8570: every app link opens its page or control without starting the action"
     [{ place: "connections" }, "access"],
     [{ place: "appearance", app }, "appearance"],
     [{ place: "updates", app }, "updates"],
+    [{ place: "deleted-bots" }, "general/deleted-bots"],
   ];
   expect(places.map(([target]) => target.place).sort()).toEqual(Object.keys(PLACE_LABELS).sort());
   for (const [target, destination] of places) {

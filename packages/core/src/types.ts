@@ -231,6 +231,8 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  /** A deleted bot whose folder was kept can be put back in Settings on this engine. */
+  putsBack?: boolean;
   widgets?: boolean;
   /** Saved pages compare edits with the values they started from. */
   pageEdits?: boolean;
@@ -2234,6 +2236,8 @@ export type BotChanger = { name: string; role: "owner" | "manager" };
 /** A bot someone else deleted: by whom, or for nobody known from which device, when that is known. */
 export type DeletedBot = {
   id: number;
+  /** Absent from an engine that can't put a bot back later. */
+  botId?: string;
   name: string;
   at: number;
   /** Its folder went too. */
@@ -2247,6 +2251,21 @@ export type DeletedBot = {
 };
 /** Newest first. With `wait`, whether one's folder goes too isn't known yet: read again. */
 export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
+/**
+ * A deleted bot that can be put back, deleted at `at`: how many routines stay paused then, which
+ * team routines of other bots do too, and, to the owner, whether it lost access to their accounts or a Slack or Discord link.
+ */
+export type RemovedBot = {
+  botId: string;
+  name: string;
+  at: number;
+  routines: number;
+  teamRoutines?: { bot: string; name: string }[];
+  accounts?: boolean;
+  links?: boolean;
+};
+/** Newest first. With `wait`, one may still be going for good: read again. */
+export type RemovedBots = { bots: RemovedBot[]; wait?: boolean };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as

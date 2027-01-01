@@ -83,6 +83,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { worksElsewhere } from "./bot.ts";
+import { removedBots } from "./deleted.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { afterFolderRequests, onceHelperAnswers } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
@@ -199,6 +200,11 @@ function report(
       ...(typeof makeId === "string" ? { makeId } : {}),
       // A bot's own delete: its report says so in that bot's chat.
       ...(deletedBy === undefined ? {} : { deletedBy }),
+      // One put back later, and by which bot when it was asked to.
+      ...(work === "restore" && {
+        later: effect.payload.later,
+        putBackBy: effect.payload.putBackBy,
+      }),
       // A bot's own change of its picture, or that change's Undo: its report says so in the chat.
       ...(asked === undefined ? {} : { asked }),
       ...(before === undefined ? {} : { set: before }),
@@ -1438,6 +1444,11 @@ export function botReaders(options: {
         ? keptAlways(join(botsRoot, botId))
         : null,
     ),
+    "bots.removed": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: record.view((state) =>
+        removedBots(state, botsRoot, Date.now(), caller?.owner === true),
+      ),
+    }),
     "bot.picture": aboutReadyBot(record, (botId) => {
       const picture = readBotPicture(botsRoot, botId);
       if (picture === undefined) return null;

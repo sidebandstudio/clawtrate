@@ -394,7 +394,7 @@ export async function startCrashingEngine(): Promise<CrashingEngine> {
             () => child.exit(),
           );
         },
-        once: (_event, end) => void ends.push(end),
+        once: (_event, end) => void ends.push(() => end(0)),
         kill: () => (void close(), true),
       };
     },
