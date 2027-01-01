@@ -19,6 +19,7 @@ import {
   jobLineShows,
   noJobWords,
   notAskedWords,
+  QUIET_SETUP_ASK,
   readBotJob,
   requestSetupAsk,
   SET_JOB,
@@ -95,7 +96,12 @@ export function JobLine({
               canAsk={canAsk(connection)}
               onAsk={() => {
                 const made = setupAskFor(bot.id, current, shown.stamp);
-                if (made) requestSetupAsk({ ...made, offer: { scope, job: current } });
+                if (made)
+                  requestSetupAsk({
+                    ...made,
+                    text: QUIET_SETUP_ASK,
+                    offer: { scope, job: current },
+                  });
               }}
               onDecline={() => declineSetup(scope, bot.id)}
             />

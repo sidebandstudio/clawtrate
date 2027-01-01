@@ -8,6 +8,9 @@ export const MESSAGE_FOLDS = ".call-row-fold";
 /** A live row's panel while it is closed. */
 export const LIVE_FOLD = ".status-panel[hidden]";
 
+/** The closed line of what a bot changed of itself in a run, which holds the run's own line. */
+const CHANGES_FOLD = "details.own-changes:not([open])";
+
 /** Opens a live row's panel by its own control, which keeps the open state. */
 export function openLiveFold(panel: HTMLElement): void {
   document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
@@ -25,11 +28,13 @@ export function runOfWorkingLine(line: Element | null | undefined): string | nul
 export function runLine(runId: string, root: ParentNode = document): HTMLElement | null {
   const run = CSS.escape(runId);
   const panel = root.querySelector(`.status-panel[data-live-run="${run}"]`);
-  return root.querySelector<HTMLElement>(
+  const line = root.querySelector<HTMLElement>(
     panel
       ? `[aria-controls="${CSS.escape(panel.id)}"]`
       : `details.run-line[data-run="${run}"] > summary`,
   );
+  // Under the closed line of what the bot changed, that line stands for it.
+  return line?.closest(CHANGES_FOLD)?.querySelector<HTMLElement>(":scope > summary") ?? line;
 }
 
 /**

@@ -1,6 +1,6 @@
 // The messages that came back to a box (#5864) stand in it in the order they were pressed, whichever
 // came back first, and what was typed since comes after them.
-import { onDropped } from "./kept-drafts.ts";
+import { carry, onCarried, onDropped } from "./kept-drafts.ts";
 
 type Part = { at: number; text: string; paragraph?: boolean };
 
@@ -67,6 +67,9 @@ export function inOrder<T>(
   return [...there.slice(0, from), ...back, ...there.slice(from)];
 }
 
+onCarried((from, to) => {
+  for (const kept of [front, pressedAt]) carry<unknown>(kept, from, to);
+});
 onDropped((which) => {
   for (const kept of [front, pressedAt])
     for (const key of [...kept.keys()]) if (which(key)) kept.delete(key);

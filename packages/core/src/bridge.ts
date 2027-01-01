@@ -1600,6 +1600,8 @@ export type BridgeCommand =
        * it once. How this press ends says nothing of the one before.
        */
       again?: true;
+      /** It asks the bot to set itself up, and is no first request: its run is told apart by it. */
+      setup?: true;
       retryOn?: RetryTarget;
       pastWeekLimit?: true;
     }
@@ -6071,6 +6073,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
         ...(command.kept === true && { kept: true as const }),
         ...(command.again === true && { again: true as const }),
+        ...(command.setup === true && { setup: true as const }),
         ...retryOnOf(command.retryOn),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };

@@ -125,6 +125,12 @@ function composerOf(
     /** Edit on a queued message above the box. */
     edit: () =>
       tree.root.findAll((node) => node.type === "button" && node.props.children === "Edit")[0],
+    /** Cancel on the line above the box while that message is edited. */
+    cancel: () => {
+      const line = tree.root.findAllByProps({ "data-testid": "editing-waiting" })[0]!;
+      const cancel = line.findAll((node) => node.type === "button")[0]!;
+      return act(async () => (cancel.props.onClick as () => void)());
+    },
     menu: () => tree.root.findAllByProps({ role: "menuitem" }),
     async choose(query: string) {
       await this.type(query);
@@ -450,11 +456,19 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await waitUntil(() => box.edit() !== undefined, "the queued message");
     await act(async () => (box.edit()!.props.onClick as () => void)());
     await waitUntil(() => box.text().includes("Then the pots."), "its words back");
+    // The other window's are set aside whole, with their bot (#6500).
     expect([box.chip(), box.text(), keptEntry(home).words]).toEqual([
       null,
       "Then the pots.",
-      WORDS + "\nThen the pots.",
+      "Then the pots.",
     ]);
+    expect(keptEntry(`${home}|aside-0`).words).toBe(WORDS);
+    // This box is as it was before Edit, and the other window's words are kept for their bot.
+    await box.cancel();
+    expect([box.chip(), box.text(), keptEntry(home).words]).toEqual([null, "", WORDS]);
+    await box.leave();
+    await box.open();
+    expect([box.chip(), box.text(), keptEntry(home).words]).toEqual(["Bo", WORDS, WORDS]);
     await box.leave();
   });
 
@@ -487,7 +501,9 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await waitUntil(() => box.edit() !== undefined, "the queued message");
     await act(async () => (box.edit()!.props.onClick as () => void)());
     await waitUntil(() => box.text().includes("Then the pots."), "its words back");
-    expect([box.chip(), box.text()]).toEqual([null, `Then the pots.\n\n@Bo ${WORDS}`]);
+    expect([box.chip(), box.text()]).toEqual([null, "Then the pots."]);
+    await box.cancel();
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
     await box.leave();
   });
 

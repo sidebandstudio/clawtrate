@@ -855,6 +855,28 @@
   color: var(--text-muted);
 }
 
+/* What a bot changed of itself in a run (OwnChanges.tsx), opened: each change a plain row, its Undo
+   at the right. */
+.own-changes > .run-actions > .c-composer-note.engine-note {
+  min-height: 30px;
+  margin-block: 0;
+  padding: 4px 6px;
+  background: transparent;
+}
+
+.own-changes > .run-actions > .skill-line {
+  width: 100%;
+  min-height: 38px;
+  margin-top: 0;
+  padding: 0 6px;
+}
+
+.own-changes > .run-actions > .skill-line > .run-single {
+  flex: 1;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
 /* A learned skill's row (SkillLine.tsx): a finished tool row whose pill is its Undo. */
 .skill-line {
   gap: 8px;
