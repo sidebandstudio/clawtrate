@@ -406,22 +406,36 @@ describe("starting the engine", () => {
     const closing = engine.close().then(() => (closed = true));
 
     const second = scripted([say("Back")]);
-    let started = false;
-    const next = startEngine({ home, ownerSecret: SECRET, agents: second.agents, env: ENV });
+    const asked = deferred();
+    // From zero, as the first one's: a run's time limit counts from its first start.
+    const later = manualClock();
+    let over = false;
+    const next = startEngine({
+      ...{ home, ownerSecret: SECRET, agents: second.agents, env: ENV, clock: later },
+      log: (line) => line === HOME_WAIT_LINE && asked.resolve(),
+    }).finally(() => (over = true));
     onTestFinished(() => next.then((again) => again.close()));
-    void next.then(() => (started = true));
     // Refused at once, it fails here.
-    await Promise.race([next, new Promise((resolve) => setTimeout(resolve, 2 * HOME_ASK_MS))]);
-    expect([closed, started]).toEqual([false, false]);
+    await Promise.race([next, asked.promise]);
+    later.advance(HOME_ASK_MS);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([closed, over]).toEqual([false, false]);
     while (!closed) {
       clock.advance(SESSION_OPEN_WAIT_MS);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     await closing;
+    while (!over) {
+      later.advance(HOME_ASK_MS);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
 
     peer = await owner((await next).port);
-    const shown = await snapshotWhen(peer, taskId, replied("Back"));
-    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    const shown = await snapshotWhen(peer, taskId, (now) =>
+      now.turns.every((turn) => turn.status !== "queued" && turn.status !== "running"),
+    );
+    expect(shown.turns).toMatchObject([{ status: "finished", failureKind: null }]);
+    expect(shown.messages.at(-1)).toMatchObject({ role: "bot", text: "Back" });
     expect(second.counts.started).toBe(1);
   });
 
@@ -429,16 +443,19 @@ describe("starting the engine", () => {
     const home = newHome();
     await start(home, scripted([]).agents);
     const clock = manualClock();
-    let refused: unknown;
+    let outcome: unknown;
     const lines: string[] = [];
     const log = (line: string) => void lines.push(line);
     const options = { home, ownerSecret: SECRET, agents: new Map(), env: ENV, clock, log };
-    void startEngine(options).catch((error: unknown) => (refused = error));
-    while (refused === undefined) {
+    void startEngine(options).then(
+      (engine) => ((outcome = "started"), engine.close()),
+      (error: unknown) => (outcome = error),
+    );
+    while (outcome === undefined) {
       await new Promise((resolve) => setTimeout(resolve, 5));
       clock.advance(HOME_ASK_MS);
     }
-    expect(refused).toMatchObject({ message: `Another engine is running in ${home}.` });
+    expect(outcome).toMatchObject({ message: `Another engine is running in ${home}.` });
     expect(lines).toEqual([HOME_WAIT_LINE]);
     expect(clock.now()).toBeGreaterThan(HOME_WAIT_MS);
     expect(HOME_WAIT_MS).toBeGreaterThan(SESSION_OPEN_WAIT_MS);
