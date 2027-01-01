@@ -63,7 +63,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 /** A person's folder with an OpenClaw home, whose settings put the bot's workspace at `workspace`. */
 function person(workspace?: (home: string) => string) {
-  const root = tempDir("names-");
+  const root = realpathSync.native(tempDir("names-"));
   const home = join(root, ".openclaw");
   const settings = workspace === undefined ? {} : { workspace: workspace(home) };
   write(join(home, "openclaw.json"), JSON.stringify({ agents: { entries: { main: settings } } }));
