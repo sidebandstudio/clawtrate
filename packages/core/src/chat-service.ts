@@ -739,8 +739,9 @@ export type ChatAnswer =
       ok: false;
       /**
        * `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app
-       * first. `declined`, for it too: the person pressed Cancel there. `elsewhere`, for `link` alone: another engine has that place of theirs. `unsure`, for
-       * one with `instead`: whether the link there ended isn't known. This one isn't made.
+       * first. `declined`, for it too: the person pressed Cancel there. `elsewhere`, for `link`
+       * alone: another engine has that place of theirs. `unsure`, for one with `instead`: whether the
+       * link there ended isn't known. This one isn't made.
        */
       why:
         | "expired"

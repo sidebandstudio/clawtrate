@@ -1280,7 +1280,11 @@ export class EngineRoom implements EnginePort {
     for (const open of this.#open.values())
       if (open.linkId === linkId && open.press) open.over = "ended";
     const held = this.#letGo((one) => one.linkId === linkId, "ended");
-    if (why === "moved" && held.length > 0) this.#moved.set(linkId, held);
+    if (why === "moved") {
+      // What runs there is answered nowhere any more, so its sign goes as well.
+      held.push(...this.#runs().filter((run) => run.linkId === linkId && !run.whole));
+      if (held.length > 0) this.#moved.set(linkId, held);
+    }
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
     // Until the engine says it has it: `ready` tells one that is away now. With no reason that is
     // said by the links it names.

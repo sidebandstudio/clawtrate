@@ -216,7 +216,9 @@ export class SlackRoom extends InstallationRoom {
       this.#tellRevoked(signIn);
     }
     const theirs = linked && this.find(given.engineId, given.linkId);
-    if (theirs && theirs.audience === "private") this.host.background(this.#hello(theirs));
+    // One that stays as it was has said it, and its engine may put another bot there.
+    if (theirs && theirs.audience === "private" && !given.keeps)
+      this.host.background(this.#hello(theirs));
     return linked;
   }
   /** Tried once: the link stands also when Slack doesn't take it. */

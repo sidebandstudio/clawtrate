@@ -491,6 +491,49 @@ it.each([
   },
 );
 
+it("#6414: once the person said yes, neither another linking nor the ten minutes end it before its answer", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { placeId } = DIRECT;
+  service.elsewhere.add(placeId);
+  const asks = async () => {
+    const { request } = await start(engine);
+    await engine.call("finish", { request, code: "good" });
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+    const confirm = { request, placeId, botId: "maple", replaces: null };
+    await engine.call("confirm", confirm);
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ elsewhere: true }));
+    return { ...confirm, instead: true };
+  };
+  // Until then the time runs on.
+  await asks();
+  engine.clock.advance(11 * 60_000);
+  await soon(() =>
+    expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "expired" }),
+  );
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+
+  const mine = await phone(engine);
+  const yes = await asks();
+  engine.clock.advance(10 * 60_000 - 20_000);
+  await soon(() => expect(service.signedIn).toHaveLength(3));
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  const { promise, resolve } = Promise.withResolvers<undefined>();
+  onTestFinished(() => resolve(undefined));
+  service.calling = ({ kind }) => (kind === "link" ? promise : undefined);
+  const made = engine.call("confirm", yes);
+  await soon(() => expect(service.calls.at(-1)).toMatchObject({ kind: "link", instead: true }));
+  engine.clock.advance(25_000);
+  const busy = { ok: false, reason: "A bot is being linked right now. Try again in a moment." };
+  for (const { ask } of [engine, mine])
+    expect(await ask("call", "serviceLinks.start", { service: "slack" })).toMatchObject(busy);
+  expect(engine.links()?.linking).toMatchObject({ step: "linking" });
+  resolve(undefined);
+  await made;
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked" }));
+  expect(engine.links()?.links).toMatchObject([{ placeId, botId: "maple", trouble: null }]);
+});
+
 it("#6414: that question is of the one place, and not of another they choose instead", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

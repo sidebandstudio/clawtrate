@@ -137,8 +137,8 @@ export type NotAllowed = "admin" | "declined";
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /**
-   * The link is over at its installation. What still waited for its computer, which won't run. Told
-   * again later, it comes with its reason alone.
+   * The link is over at its installation. What still waited for its computer, which won't run, and
+   * what runs there where it `moved`. Told again later, it comes with its reason alone.
    */
   ended(removed: ChatRemoved | Pick<ChatRemoved, "linkId" | "why">): Promise<HeldRun[]>;
   /**

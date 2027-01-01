@@ -706,6 +706,11 @@ describe("linking", () => {
     expect(await second.call(yes)).toMatchObject({ ok: true });
     const removed = await first.seen("event", (one) => one.kind === "removed");
     expect(removed).toMatchObject({ linkId: "link-1", why: "moved" });
+    // What the first one was at is answered nowhere any more, and nothing there says that it works.
+    await world.host.settled();
+    const signs = world.slack.of("agents.sessions.setStatus").map(({ body }) => body);
+    expect(signs.map(({ status }) => status)).toEqual(["processing", "active"]);
+    expect(signs[1]!.thread_ts).toBe(signs[0]!.thread_ts);
     await world.post(world.event(world.direct("and now?")));
     expect(await second.seen("event")).toMatchObject({ linkId: "link-2", text: "and now?" });
     expect(JSON.stringify(first.frames)).not.toMatch(/Pip|link-2/);
@@ -769,6 +774,10 @@ describe("linking", () => {
     expect(world.host.everything()).not.toContain("hold:");
     await answers("the last one");
     expect((await world.engine({}, own)).ready.links).toEqual(["link-1"]);
+    // It said hello once, as it was linked.
+    await world.host.settled();
+    const posted = world.slack.of("chat.postMessage").map(({ body }) => body.text);
+    expect(posted).toEqual([LINES.hello(FACE.name)]);
   });
 
   it("#6414: an engine keeps a link only in its own place, and no longer than it stands", async () => {

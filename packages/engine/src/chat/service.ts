@@ -98,6 +98,7 @@ const REVOKED_MS = 24 * 60 * 60_000;
 const NOT_YOURS = "Only an Owner can link a bot, on their own device.";
 const NOT_OFFERED = "This engine doesn't offer that service.";
 const UNREACHABLE = "Clawtrate can't reach Slack or Discord right now. Try again in a moment.";
+const BUSY = "A bot is being linked right now. Try again in a moment.";
 const OVER = "This can't be finished any more. Start again.";
 const CHANGED = "That link has changed. Look at it again.";
 const REFUSED = "Nothing was linked.";
@@ -134,8 +135,9 @@ interface Attempt {
   person: string | null;
   /** The app's own id at the service, for the card once it is linked. In memory, as that card is. */
   appId?: string;
-  /** What ends it when nobody goes on with it. */
+  /** What ends it when nobody goes on with it, and when that is, by the service's clock. */
   stop: () => void;
+  until: number;
 }
 
 /** The thread a line of the service's own is in. */
@@ -630,7 +632,7 @@ export class ChatServices {
     if (this.#closed || this.#hushed) return;
     const linked = new Set(this.chat.links().map(({ id }) => id));
     for (const [personId, attempt] of this.#attempts)
-      if (attempt.through && !linked.has(attempt.through.id))
+      if (attempt.through && !linked.has(attempt.through.id) && attempt.step?.step !== "linking")
         this.#give(personId, attempt, "refused");
     const held = this.#held();
     if (held.length > 0) {
@@ -1388,6 +1390,7 @@ export class ChatServices {
     if (isRead(link)) return { value: null };
     this.#readEnded.delete(link.id);
     const attempt = this.#attempt(personId, caller, link.service, null, link, true);
+    if (attempt === undefined) return { refused: BUSY };
     return this.#start(personId, attempt, signal);
   };
 
@@ -1476,10 +1479,14 @@ export class ChatServices {
     if (known === undefined) return { refused: NOT_OFFERED };
     const { personId } = who;
     const attempt = this.#attempt(personId, caller, known, { step: "browser", service: known });
+    if (attempt === undefined) return { refused: BUSY };
     return this.#start(personId, attempt, signal);
   };
 
-  /** One at a time: the newer one takes the place of the older. */
+  /**
+   * One at a time: the newer one takes the place of the older. None while a link is being made: only
+   * what comes of it says whether anything changed.
+   */
   #attempt(
     personId: string,
     caller: Caller | undefined,
@@ -1487,8 +1494,9 @@ export class ChatServices {
     step: Attempt["step"],
     through?: ChatLink,
     reads = false,
-  ): Attempt {
+  ): Attempt | undefined {
     const before = this.#attempts.get(personId);
+    if (before?.step?.step === "linking") return undefined;
     if (before) this.#give(personId, before, "cancelled");
     const device = caller?.deviceId ?? null;
     this.#ended.delete(endedAt(personId, device));
@@ -1505,6 +1513,7 @@ export class ChatServices {
       workspace: null,
       person: null,
       stop: () => {},
+      until: 0,
     };
     this.#attempts.set(personId, attempt);
     this.#options.changed();
@@ -1530,6 +1539,7 @@ export class ChatServices {
     if (!offeredServices(this.#options.config).includes(link.service))
       return { refused: NOT_OFFERED };
     const attempt = this.#attempt(personId, caller, link.service, null, link);
+    if (attempt === undefined) return { refused: BUSY };
     const row = this.#db
       .prepare("SELECT workspace FROM chat_service_links WHERE id = ?")
       .get(link.id);
@@ -1603,6 +1613,7 @@ export class ChatServices {
     const { clock } = this.#options;
     const ms = Math.min(Math.max(until - this.#ahead - clock.now(), 0), 15 * 60_000);
     attempt.stop();
+    attempt.until = until;
     attempt.stop = clock.after(ms, () => this.#give(personId, attempt, "expired"));
   }
 
@@ -1774,6 +1785,8 @@ export class ChatServices {
           this.#options.clock.now(),
         );
     }
+    // The answer ends it from here on, and always comes (`CHAT_CALL_MS`).
+    attempt.stop();
     this.#step(personId, attempt, { step: "linking", service: place.service, botId });
     const face = { name: this.#nameOf(botId), picture: null };
     const moves = asked.elsewhere === true && instead === true;
@@ -1837,6 +1850,7 @@ export class ChatServices {
       if (elsewhere && this.#attempts.get(personId) === attempt) {
         attempt.elsewhere = place.placeId;
         this.#choose(personId, attempt);
+        this.#lasts(personId, attempt, attempt.until);
         return { value: null };
       }
       // The service may have ended the one there all the same, and the person has to know.
