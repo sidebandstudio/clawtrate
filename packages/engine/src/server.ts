@@ -514,7 +514,16 @@ export interface EngineServerOptions {
    * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
    * when a client follows the shell, which is when they are first looked at.
    */
-  programs?: Pick<AgentWork, "list" | "signInOf" | "subscribe" | "followed" | "endSignInsBy">;
+  programs?: Pick<
+    AgentWork,
+    | "list"
+    | "signInOf"
+    | "subscribe"
+    | "followed"
+    | "endSignInsBy"
+    | "asksToInstall"
+    | "isInstalling"
+  >;
   /**
    * Whether a bot on the agent can be held to it, undefined while that isn't known
    * (`knownToAskEveryTime` in `agents/setup.ts`); absent, any can.

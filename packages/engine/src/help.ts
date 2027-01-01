@@ -8,7 +8,7 @@ import type { EngineRecord } from "./record.ts";
 import { freeBytes, roomFor, type FreeBytes } from "./record-copy.ts";
 import type { AgentState, BotAgent, HelpAnswer, Payload, ShellAgent } from "./wire/frames.ts";
 
-type Programs = Pick<AgentWork, "list" | "signInOf">;
+type Programs = Pick<AgentWork, "list" | "signInOf" | "asksToInstall" | "isInstalling">;
 /** `agents.look`, as the server's calls have it. */
 type Look = (
   payload: Payload,
@@ -67,12 +67,12 @@ function facts(
     const row = rows.find((each) => each.agent === agent);
     // No row: this engine doesn't look at programs, so whether it is there is not known.
     const found = unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown");
-    // An installer may still run that no install here waits for. An app offers Install for a program
-    // that isn't there or doesn't start, so that isn't said until a look after the installer's end.
+    // An app offers Install for a program that isn't there or doesn't start. On Windows, where an
+    // install asks first, that isn't said while an installer may still run.
     const mayCome =
-      row?.installing === true &&
-      row.installStep === undefined &&
-      (found === "not-found" || row.doesntStart === true);
+      (found === "not-found" || row?.doesntStart === true) &&
+      programs?.asksToInstall === true &&
+      programs.isInstalling(agent);
     const stands = mayCome ? "looking" : found;
     return {
       agent,
