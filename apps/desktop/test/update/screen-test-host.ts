@@ -92,9 +92,10 @@ export async function startDesktopUpdates(
     if (existsSync(join(profile, "quiet-checks"))) checkHourly();
   };
   const restart = service.restart.bind(service);
-  service.restart = (id) => {
+  service.restart = (id, question) => {
     appendFileSync(join(profile, "restart-calls"), JSON.stringify(id) + "\n");
-    return restart(id);
+    // Its question can open a native dialog nobody answers here, so a test asks for it with this file.
+    return restart(id, existsSync(join(profile, "asks-first")) ? question : undefined);
   };
   // CDP reaches the page alone. In this test build, let the blank page signal when to press
   // the real menu item, and record the native question instead of leaving a dialog on the Mac.

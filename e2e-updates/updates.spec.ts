@@ -1566,6 +1566,8 @@ const thisMacFlow = () => {
     await say(page, ASKED);
     const stop = page.getByRole("button", { name: `Stop ${BOT}` });
     await expect(stop).toBeVisible();
+    // The chat can show the run before the app's list has it. Then the restart's own look finds it.
+    writeFileSync(join(profile, "asks-first"), "");
     await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
     await pressUpdate(page);
     await expect
@@ -1575,7 +1577,8 @@ const thisMacFlow = () => {
         working: [{ bot: BOT, asks: false }],
         ready: { downloaded: true },
       });
-    expect(existsSync(join(profile, "restart-calls"))).toBe(false);
+    // Nothing was handed over, also where that look was what found the run.
+    expect((await hostReading(page)()).state.kind).toBe("verified");
     const draft = "Write this down for me";
     const box = page.getByTestId("composer-input");
     await box.fill(draft);
