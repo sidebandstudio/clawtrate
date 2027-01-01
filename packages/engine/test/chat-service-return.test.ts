@@ -6,8 +6,8 @@ import { cpSync } from "node:fs";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
-import { WebSocketServer } from "ws";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { chatKey } from "../src/chat/service-key.ts";
 import { CHAT_LOOK_MS, ChatSocket } from "../src/chat/service-socket.ts";
@@ -129,6 +129,33 @@ it("#6396: a run goes on and is answered while the service still knows of every 
   release();
   await soon(() => expect(f.service.texts()).toEqual(["The light is on."]));
   expect(await f.turn()).toMatchObject({ status: "finished" });
+});
+
+it.each([
+  ["is stopped", "stopped", 0],
+  ["goes on a moment before", "running", -1],
+])(
+  "#6396: a run %s when its engine was away for exactly as long as a Stop is kept",
+  async (_, status, more) => {
+    // No time passes but what the test lets pass.
+    const now = Date.now();
+    const frozen = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => void frozen.mockRestore());
+    const f = await working();
+    await soon(async () => expect(await f.turn()).toMatchObject({ status: "running" }));
+    await f.gone(CHAT_KEPT_MS + more);
+    await f.answersNow();
+    expect(await f.turn()).toMatchObject({ status });
+  },
+);
+
+it("#6396: a question is answered though this computer's clock is more than a month ahead", async () => {
+  const f = await linked(DIRECT.placeId, "The light is on.");
+  await f.leaves();
+  f.engine.clock.advance(31 * 24 * HOUR);
+  await f.returns();
+  f.service.deliver(f.linkId, { threadId: "100.1" });
+  await soon(() => expect(f.service.texts()).toEqual(["The light is on."]));
 });
 
 it("#6396: two shorter times away don't add up to a long one", async () => {
@@ -274,14 +301,18 @@ it.each([
   },
 );
 
-it("#6396: a ping proves when it went out, also when its answer is read only after a sleep", async () => {
+/** One line to a service whose every word, and every look at it, the test gives. */
+async function line() {
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1", autoPong: false });
   await once(wss, "listening");
   const origin = `http://127.0.0.1:${(wss.address() as AddressInfo).port}`;
   const key = chatKey(tempDir("chat-key-"));
   /** Each answer to a ping, held until the test gives it. */
   const pongs: (() => void)[] = [];
+  const peers: WebSocket[] = [];
+  const heard: unknown[] = [];
   wss.on("connection", (peer) => {
+    peers.push(peer);
     const nonce = "n".repeat(22);
     peer.send(JSON.stringify({ t: "hello", protocol: CHAT_PROTOCOL, origin, nonce }));
     peer.on("ping", (sent) => pongs.push(() => peer.pong(sent)));
@@ -305,7 +336,7 @@ it("#6396: a ping proves when it went out, also when its answer is read only aft
     },
     wanted: () => true,
     ready: () => {},
-    heard: () => {},
+    heard: (frame) => void heard.push(frame),
     changed: () => {},
   });
   onTestFinished(() => {
@@ -314,10 +345,32 @@ it("#6396: a ping proves when it went out, also when its answer is read only aft
   });
   socket.update();
   await soon(() => expect(socket.proved).toBe(1_000));
-  now += 20_000;
+  const passes = (ms: number) => void (now += ms);
+  return { heard, look: () => look(), passes, peers, pongs, socket };
+}
+
+it("#6396: a ping proves when it went out, also when its answer is read only after a sleep", async () => {
+  const { look, passes, pongs, socket } = await line();
+  passes(20_000);
   look();
   await soon(() => expect(pongs).toHaveLength(1));
-  now += 24 * HOUR;
+  passes(24 * HOUR);
   pongs[0]!();
   await soon(() => expect(socket.proved).toBe(21_000));
 });
+
+it.each(["a frame", "the answer to a ping"])(
+  "#6396: after a sleep the service's time is asked for anew, also when %s comes before the next look",
+  async (first) => {
+    const { heard, look, passes, peers, pongs, socket } = await line();
+    passes(20_000);
+    look();
+    await soon(() => expect(pongs).toHaveLength(1));
+    passes(20 * MINUTE);
+    if (first === "a frame")
+      peers[0]!.send(JSON.stringify({ t: "late", linkId: "l", eventId: "e" }));
+    else pongs[0]!();
+    await soon(() => expect(socket.reachable).toBe(false));
+    expect(heard).toEqual([]);
+  },
+);

@@ -246,10 +246,8 @@ export class ChatSocket {
       this.#watch(now, networkThen);
       const socket = this.#socket;
       if (socket !== undefined && this.#on) {
-        if (now - this.#heard >= CHAT_SILENT_MS || now < last) {
-          this.#wait = CHAT_RETRY_FIRST_MS;
-          return this.#cut(socket);
-        }
+        if (this.#slept(socket, now)) return;
+        if (now < last) return this.#again(socket);
         if (now - this.#pinged >= CHAT_PING_MS || networkThen !== network) {
           this.#pinged = now;
           socket.ping(String(now));
@@ -261,6 +259,21 @@ export class ChatSocket {
       )
         this.retry();
     });
+  }
+
+  /**
+   * Whether nothing was heard for so long that the line is dead, or that this clock was put forward.
+   * Then it is cut. Asked before each frame is heard too, or that one would hide it from the look.
+   */
+  #slept(socket: WebSocket, now: number): boolean {
+    if (!this.#on || now - this.#heard < CHAT_SILENT_MS) return false;
+    this.#again(socket);
+    return true;
+  }
+  /** Cuts it, and dials soon. */
+  #again(socket: WebSocket): void {
+    this.#wait = CHAT_RETRY_FIRST_MS;
+    this.#cut(socket);
   }
 
   #dial(): void {
@@ -295,13 +308,16 @@ export class ChatSocket {
       if (told) this.#options.changed();
     });
     socket.on("pong", (sent) => {
-      this.#heard = clock.now();
-      if (this.#socket === socket && this.#on)
-        this.#proved = Math.max(this.#proved!, Number(String(sent)) || 0);
+      if (this.#socket !== socket) return;
+      const now = clock.now();
+      if (this.#on) this.#proved = Math.max(this.#proved!, Number(String(sent)) || 0);
+      if (!this.#slept(socket, now)) this.#heard = now;
     });
     socket.on("message", (data, binary) => {
       if (this.#socket !== socket) return;
-      this.#heard = clock.now();
+      const now = clock.now();
+      if (this.#slept(socket, now)) return;
+      this.#heard = now;
       const frame = frameOf(data, binary);
       if (frame === undefined) return this.#cut(socket);
       if (this.#on) {

@@ -1842,7 +1842,8 @@ export class Chat {
       senderId: link.senderId,
       audience: row.heard_as as ChatPlace["audience"],
     };
-    const tooOld = Number(row.provider_at) <= this.#options.clock.now() - EVENTS_KEPT_MS;
+    // By when it came, as the service's own time can't be told by a clock here that is wrong.
+    const tooOld = Number(row.received_at) <= this.#options.clock.now() - EVENTS_KEPT_MS;
     if (tooOld || !this.#mayLink(link.personId)) return undefined;
     const held = this.#state.folderHeld(link.botId) !== undefined;
     // While it is held no work holds, and that alone ends nothing.
