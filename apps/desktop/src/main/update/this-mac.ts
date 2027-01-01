@@ -514,8 +514,9 @@ export function thisMacUpdate(options: ThisMacOptions) {
     } catch {
       fail("restart", of.app ?? of.engine!.version, "failed");
     } finally {
-      // After a hand-over the service's own record says how it ended.
-      if (!closed && (run === of || run === null)) await notes.clear();
+      // After a hand-over the next start reads what became of the engine.
+      const handed = ["handed-to-system", "handoff-unconfirmed"].includes(updates.get().state.kind);
+      if (!closed && !handed && (run === of || run === null)) await notes.clear();
       if (run === of) run = null;
       publish();
     }

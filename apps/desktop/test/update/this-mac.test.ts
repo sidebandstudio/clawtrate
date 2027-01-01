@@ -312,8 +312,18 @@ it("#9097: a separate engine goes first, and its failure leaves the app as it is
   s.mac.update(both);
   await s.at("restarting");
   expect(s.engineUpdate.update).toHaveBeenCalledTimes(2);
-  const note = await s.notes.read();
-  expect(note === null || note.engineLeft).toBeTruthy();
+  await vi.waitFor(() => expect(s.mac.busy()).toBe(false));
+  expect(await s.notes.read()).toMatchObject({ at: "restart", engineLeft: true });
+
+  // The new app says so, and then nothing is left of it.
+  const next = stand({ running: "0.2.258", dir: s.dir });
+  next.attempt({
+    ...{ kind: "target-running", target: "0.2.258", from: "0.2.257" },
+    ...{ track: "stable", running: "0.2.258" },
+  });
+  await next.mac.open();
+  expect(next.mac.get().last).toMatchObject({ kind: "done", version: "0.2.258", engineLeft: true });
+  expect(await next.notes.read()).toBeNull();
 });
 
 it("#9097: a separate engine without room for its update says how much it needs", async () => {
