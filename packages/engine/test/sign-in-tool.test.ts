@@ -1885,10 +1885,12 @@ describe("#3873: a bot installs an agent's program", () => {
           windowsInstalls: {
             codex: {
               files: [],
-              prepare: async ({ windows, pathLeft }) => ({
+              prepare: async ({ windows, checked, pathLeft }) => ({
                 launch: { command: windows.powershell, args: [] },
                 job: madeUpJob(),
                 failed({ code }) {
+                  // Its check had passed, so this is the installer's own end.
+                  writeFileSync(checked, "");
                   pathLeft();
                   return code === 0 ? undefined : "installer-failed";
                 },
