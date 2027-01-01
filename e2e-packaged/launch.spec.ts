@@ -1710,7 +1710,7 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
   }
 });
 
-test("#9361: the address of another computer is looked up beside the app, so a quit never waits for it", async () => {
+test("#9361: a computer's name outside the local network is looked up beside the app, so a quit never waits for it", async () => {
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "name-")),
   );

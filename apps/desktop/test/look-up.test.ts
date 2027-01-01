@@ -62,7 +62,7 @@ it("#9361: a computer's own name on the local network is looked up by Node, so m
   expect(resolve).not.toHaveBeenCalled();
 });
 
-it("#9361: another computer's address is never looked up by Node, which a quit would wait for", async () => {
+it("#9361: a computer's name outside the local network is never looked up by Node, which a quit would wait for", async () => {
   const reached: string[] = [];
   const server = createServer((socket) => {
     socket.on("error", () => {});

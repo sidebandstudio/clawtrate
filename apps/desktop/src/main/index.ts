@@ -1225,7 +1225,7 @@ const keyboard = heldKeyboard(
 
 /** The signed helpers beside the app, on a Mac. */
 const helpers = () => join(process.resourcesPath, "..", "Helpers");
-/** How a name is looked up for every connection of this process: a quit never waits for one. */
+/** How a name is looked up for every connection of this process: a quit waits for a local one at most. */
 const lookup = lookUpBy((host, options) => net.resolveHost(host, options));
 /** `false`: a look, never macOS's own question. */
 const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
