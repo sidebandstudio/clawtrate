@@ -1,8 +1,9 @@
 // Why an install on Windows wasn't allowed to run, kept for its row, and when that row has no command
 // to run by hand. On a made-up computer with made-up installers, as in install-windows.test.ts.
 import { existsSync, writeFileSync } from "node:fs";
+import type * as fsModule from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { END_MS, type WindowsInstall, type WindowsReady } from "../src/agents/install-windows.ts";
 import {
   INSTALL_LIMIT_MS,
@@ -11,6 +12,32 @@ import {
   type InstallAnswer,
 } from "../src/agents/setup.ts";
 import { ICACLS, windowsComputer } from "./windows-installs.ts";
+
+/** What the made-up disk does with a kept reason: it can't be read or removed, or has no room. */
+const disk = vi.hoisted(() => ({ unreadable: false, keeps: false, full: false }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof fsModule>();
+  const error = (code: string) => Object.assign(new Error("made up"), { code });
+  const isReason = (path: unknown) => /-refused(?:\.\w+)?$/u.test(String(path));
+  return {
+    ...fs,
+    readFileSync(...args: Parameters<typeof fs.readFileSync>) {
+      if (disk.unreadable && isReason(args[0])) throw error("EBUSY");
+      return fs.readFileSync(...args);
+    },
+    writeFileSync(...args: Parameters<typeof fs.writeFileSync>) {
+      if (!disk.full || !isReason(args[0])) return fs.writeFileSync(...args);
+      // As a full disk does: the file is there, with nothing in it.
+      fs.writeFileSync(args[0], "");
+      throw error("ENOSPC");
+    },
+    rmSync(...args: Parameters<typeof fs.rmSync>) {
+      if (disk.keeps && isReason(args[0])) throw error("EPERM");
+      fs.rmSync(...args);
+    },
+  };
+});
+beforeEach(() => void Object.assign(disk, { unreadable: false, keeps: false, full: false }));
 
 const SETUP = "setup.exe";
 /** How the made-up installer ends when Windows lets it do nothing. */
@@ -130,13 +157,44 @@ describe("an install on Windows that wasn't allowed to run", () => {
     },
   );
 
-  it("#2109: the last reason of the two is the one kept, and one that is no reason is none", async () => {
+  it("#2109: the last reason of the two is the one kept", async () => {
     const pc = await refusedOne("could-not-check");
     expect(await pc.install("claude")).toEqual(failed("could-not-check"));
     const again = await restarted(pc);
     expect(said(again)).toEqual({ ...REFUSED, installRefused: "could-not-check" });
-    writeFileSync(join(pc.engine, "installs", "claude-refused"), "made up");
-    expect(said(await restarted(again))).toEqual(OPEN);
+  });
+
+  it.each([
+    ["empty", ""],
+    ["nothing the engine knows", "made up"],
+    ["locked as the engine starts", undefined],
+  ])(
+    "#2109: a kept reason that is %s counts as one that couldn't be checked, until the program is there",
+    async (_, text) => {
+      const before = await refusedOne();
+      if (text === undefined) disk.unreadable = true;
+      else writeFileSync(join(before.engine, "installs", "claude-refused"), text);
+      const pc = await restarted(before);
+      disk.unreadable = false;
+      await pc.work.lookAll();
+      expect(said(pc)).toEqual({ ...REFUSED, installRefused: "could-not-check" });
+      // What is there stays as it is: the next start may read it.
+      if (text === undefined) expect(said(await restarted(pc))).toEqual(REFUSED);
+      pc.there.add("claude");
+      if (text !== undefined) {
+        await pc.work.lookAll();
+        expect(said(pc)).toEqual(OPEN);
+        expect(said(await restarted(pc))).toEqual(OPEN);
+      }
+    },
+  );
+
+  it("#2109: with no room to write a reason down, the one from before is still there after a restart", async () => {
+    const pc = await refusedOne("could-not-check");
+    disk.full = true;
+    expect(await pc.install("claude")).toEqual(failed("could-not-check"));
+    expect(said(pc)).toEqual({ ...REFUSED, installRefused: "could-not-check" });
+    expect(said(await restarted(pc))).toEqual(REFUSED);
   });
 
   it("#2109: an installer that started and then says it isn't allowed counts as one that wasn't", async () => {
@@ -155,6 +213,8 @@ describe("an install on Windows that wasn't allowed to run", () => {
     await pc.work.lookAll();
     expect(await pc.install("claude")).toEqual(failed("blocked-by-policy"));
     expect(said(pc)).toEqual(REFUSED);
+    // The one case where the command comes back.
+    expect(said(await restarted(pc))).toEqual(OPEN);
   });
 
   it.each([
