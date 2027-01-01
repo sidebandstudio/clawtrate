@@ -415,7 +415,7 @@ describe("a press in a chat that isn't scrolled", () => {
   });
 
   it("#9220: in a chat scrolled by less than what goes, it stays too", () => {
-    above.own = 110;
+    above.own = 80;
     frame.own = 0;
     laidOut();
     expect(chat.scrollTop).toBe(4);
