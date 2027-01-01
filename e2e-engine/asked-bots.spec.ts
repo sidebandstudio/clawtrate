@@ -48,9 +48,11 @@ test("#9152: asked for a deleted bot, any bot puts it back at once with no card,
 }) => {
   const engine = await startAccountsEngine({ claude: true, codex: true });
   try {
-    const { ask, open, allow, card, status, row, said, unasked } = await askingPip(page, engine, {
-      more: ["Moss"],
-    });
+    const { ask, open, allow, card, status, row, said, transcript, unasked } = await askingPip(
+      page,
+      engine,
+      { more: ["Moss"] },
+    );
     await ask(["delete_bot", { bot: "Moss" }]);
     await allow("Delete Moss?");
     await expect(row("Moss")).toHaveCount(0);
@@ -59,8 +61,7 @@ test("#9152: asked for a deleted bot, any bot puts it back at once with no card,
 
     await open("Kit");
     await ask(["put_back_bot", { bot: "moss" }]);
-    const line = page.getByTestId("engine-line").filter({ hasText: "Kit put Moss back." });
-    await expect(line).toBeVisible();
+    await expect(transcript.getByText("Kit put Moss back.", { exact: true })).toBeVisible();
     await expect(row("Moss")).toHaveCount(1);
     await expect(card).toHaveCount(0);
     await expect(said("Moss is back, with its chats, memory and files.")).toBeVisible();

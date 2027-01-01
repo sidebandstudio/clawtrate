@@ -2200,7 +2200,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .click();
       // General, where it opens, looks at no account: the one look is Providers' own.
       await expect.poll(kinds).toContain("refreshAccounts");
-      const settingsOwn = await kinds();
+      // General reads the deleted bots, and View in Providers never opens General.
+      const settingsOwn = (await kinds()).filter((type) => type !== "listDeletedBots");
       await escapeSettings(page);
       await frames(page);
 
@@ -2244,7 +2245,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         .click();
       // General, where it opens, looks at no account: the one look is Providers' own.
       await expect.poll(kinds).toContain("refreshAccounts");
-      const settingsOwn = await kinds();
+      // General reads the deleted bots, and View in Providers never opens General.
+      const settingsOwn = (await kinds()).filter((type) => type !== "listDeletedBots");
       await escapeSettings(page);
       await frames(page);
 
