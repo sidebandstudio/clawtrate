@@ -3,7 +3,12 @@
 // (`Message.change`) with no Undo, as nothing here uninstalls a program: it names itself as what
 // replaced it, so every app that knows such a line offers none.
 import type { Command, Decider } from "../types.ts";
-import type { BotAgent, SettingChange } from "../wire/frames.ts";
+import {
+  fullDiskLine,
+  ROOM_THEN_AGAIN,
+  type BotAgent,
+  type SettingChange,
+} from "../wire/frames.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import type { InstallAnswer } from "./setup.ts";
 
@@ -49,10 +54,15 @@ export const INSTALL_WORDS = {
     "blocked-by-policy": () =>
       "A security setting on this PC doesn't allow the installer. Whoever manages this PC can " +
       "change that.",
+    "could-not-check": () =>
+      "Clawtrate couldn't check whether this PC allows the installer, so it didn't run it. " +
+      "Whoever manages this PC can help.",
     "as-administrator": () =>
       "Clawtrate doesn't run an installer as administrator. Quit Clawtrate and open it normally.",
     "path-unreadable": (program) =>
-      `Clawtrate couldn't read your PATH on this PC, so it didn't install ${program}.`,
+      "Clawtrate couldn't read a Windows setting it needs (PATH) on this PC, so it didn't " +
+      `install ${program}.`,
+    "disk-full": () => `${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`,
     "too-long": (program) =>
       `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
     "timed-out": (program) =>

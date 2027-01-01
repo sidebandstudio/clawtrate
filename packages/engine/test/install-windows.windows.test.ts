@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -30,16 +31,15 @@ function computer() {
   const home = realpathSync.native(mkdtempSync(join(tempDir("install-"), "o'brien-")));
   const local = join(home, "AppData", "Local");
   mkdirSync(join(local, "Temp"), { recursive: true });
-  const root = join(home, "engine", "installs");
-  mkdirSync(join(home, "engine"));
+  const temp = join(local, "Temp");
   const windows = windowsPlaces(
     { SYSTEMROOT: process.env.SystemRoot!, USERPROFILE: home, LOCALAPPDATA: local },
-    { home, root },
+    home,
     existsSync,
   )!;
   const run = (install: WindowsInstall) =>
     installOnWindows({
-      ...{ agent: "codex", install, windows, home, root },
+      ...{ agent: "codex", install, windows, home },
       start: (launch) => spawnSetUpProgram(launch),
       startTalk: spawnAwayProgram,
       after(ms, fn) {
@@ -55,7 +55,7 @@ function computer() {
       endedLate: () => {},
       limitMs: 60_000,
     });
-  return { home, root, windows, run };
+  return { home, temp, windows, run };
 }
 
 describe.runIf(process.platform === "win32")("an install on real Windows", () => {
@@ -93,7 +93,7 @@ describe.runIf(process.platform === "win32")("an install on real Windows", () =>
       encoding: "utf8",
     });
     expect([/S-1-[\d-]+/u.exec(me)![0], "S-1-5-32-544"]).toContain(owner);
-    expect(readdirSync(pc.root)).toEqual([]);
+    expect(readdirSync(pc.temp)).toEqual([]);
   }, 120_000);
 
   it("#2109: the program it starts from there has the fixed environment and nothing of the engine's, and the folder goes after it", async () => {
@@ -104,6 +104,8 @@ describe.runIf(process.platform === "win32")("an install on real Windows", () =>
       async prepare({ folder }) {
         const command = join(folder, "setup.exe");
         copyFileSync(process.execPath, command);
+        // As its permissions change, so does the time of its last change: it is still the folder made.
+        execFileSync(system("icacls.exe"), [folder, "/grant", "*S-1-5-18:(OI)(CI)RX", "/q"]);
         const code = `fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`;
         return {
           launch: { command, args: ["-e", code] },
@@ -117,13 +119,14 @@ describe.runIf(process.platform === "win32")("an install on real Windows", () =>
     const filled = (env: Readonly<Record<string, string>>) =>
       Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
     expect(filled(given)).toEqual(filled(pc.windows.env));
-    expect(readdirSync(pc.root)).toEqual([]);
+    expect(readdirSync(pc.temp)).toEqual([]);
   }, 120_000);
 
-  it("#2109: a junction in the place of the installs' folder is refused, and nothing is put where it leads", async () => {
+  it("#2109: a junction in the place of the temporary folder is refused, and nothing is put where it leads", async () => {
     const pc = computer();
     const elsewhere = tempDir("elsewhere-");
-    symlinkSync(elsewhere, pc.root, "junction");
+    rmdirSync(pc.temp);
+    symlinkSync(elsewhere, pc.temp, "junction");
     const install: WindowsInstall = { files: [], prepare: async () => "not-genuine" };
     expect(await pc.run(install)).toBe("cannot-start");
     expect(readdirSync(elsewhere)).toEqual([]);

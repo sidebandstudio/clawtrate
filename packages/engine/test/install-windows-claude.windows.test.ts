@@ -74,11 +74,10 @@ async function installed({
   mkdirSync(join(local, "Temp"), { recursive: true });
   const windows = windowsPlaces(
     { SYSTEMROOT: process.env.SystemRoot!, USERPROFILE: home, LOCALAPPDATA: local },
-    { home, root: join(home, "installs") },
+    home,
     existsSync,
   )!;
   const ran = join(home, "ran.json");
-  const attempts = join(home, "installs");
   // The installer runs in the home folder, where `install` is this file to Node.
   writeFileSync(
     join(home, "install.js"),
@@ -87,8 +86,13 @@ async function installed({
     try { fs.closeSync(fs.openSync(process.execPath, "r+")); } catch (error) { change = error.code; }
     fs.writeFileSync(${JSON.stringify(ran)}, JSON.stringify({ args: process.argv.slice(2), change }));`,
   );
+  let fetched = false;
+  const get: InstallerGet = (url, signal) => {
+    fetched = true;
+    return maker(program, checksum)(url, signal);
+  };
   const result = await installOnWindows({
-    ...{ agent: "claude", windows, home, root: attempts, install, get: maker(program, checksum) },
+    ...{ agent: "claude", windows, home, install, get },
     start: (launch) => spawnSetUpProgram(launch),
     startTalk: spawnAwayProgram,
     after(ms, fn) {
@@ -107,7 +111,8 @@ async function installed({
   return {
     result,
     ran: existsSync(ran) ? (JSON.parse(readFileSync(ran, "utf8")) as unknown) : undefined,
-    left: readdirSync(attempts),
+    fetched,
+    left: readdirSync(join(local, "Temp")),
   };
 }
 
@@ -151,6 +156,7 @@ describe.runIf(process.platform === "win32")(
         expect(got).toEqual({
           result: "ran",
           ran: { args: ["latest"], change: expect.stringMatching(/^E(?:BUSY|PERM|ACCES)$/u) },
+          fetched: true,
           left: [],
         });
       },
@@ -184,7 +190,11 @@ describe.runIf(process.platform === "win32")(
     ])(
       "#2109: a program that %s never runs, and nothing is left: %s",
       async (_, result, given) => {
-        expect(await installed(given())).toEqual({ result, ran: undefined, left: [] });
+        expect(await installed(given())).toEqual({
+          ...{ result, ran: undefined, left: [] },
+          // Asked first, it says that a policy leaves it nothing to check with.
+          fetched: result !== "blocked-by-policy",
+        });
       },
       SLOW,
     );

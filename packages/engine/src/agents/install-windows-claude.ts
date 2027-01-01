@@ -6,6 +6,7 @@
 // hold ended before that, nothing starts.
 import { open } from "node:fs/promises";
 import { join } from "node:path";
+import { isFull } from "../record-copy.ts";
 import { fetchInstaller, httpsGet, INSTALLER_FETCH_MS, INSTALLERS } from "./install.ts";
 import type { WindowsAttempt, WindowsInstall } from "./install-windows.ts";
 
@@ -24,6 +25,8 @@ const MAX_BYTES = 1024 ** 3;
 /** How long the download may bring nothing, and how long it may take in all. */
 export const DOWNLOAD_STALL_MS = 60_000;
 export const DOWNLOAD_LIMIT_MS = 60 * 60_000;
+/** How long the first question may take: PowerShell's first start for a person can be half a minute. */
+export const CAN_CHECK_MS = 2 * 60_000;
 /** How long the check may take: it reads the whole program, and so does what looks for viruses. */
 export const CHECK_MS = 3 * 60_000;
 
@@ -37,7 +40,7 @@ interface Program {
 async function newest(at: WindowsAttempt): Promise<Program> {
   const text = async (path: string): Promise<string> => {
     const spec = { ...INSTALLERS.claude!, url: `${VERSIONS}/${path}`, hosts: [HOST] };
-    const bytes = await fetchInstaller(spec, at.after, at.get, INSTALLER_FETCH_MS, at.closing);
+    const bytes = await fetchInstaller(spec, at.after, at.get, INSTALLER_FETCH_MS, at.over);
     return new TextDecoder().decode(bytes);
   };
   const version = (await text("latest")).trim();
@@ -57,7 +60,7 @@ async function newest(at: WindowsAttempt): Promise<Program> {
 /** The program, written whole to a new file at `path`, or a throw. No redirect is followed. */
 async function download(at: WindowsAttempt, { url, size }: Program, path: string): Promise<void> {
   const ended = new AbortController();
-  const signal = AbortSignal.any([ended.signal, at.closing]);
+  const signal = AbortSignal.any([ended.signal, at.over]);
   const over = new Promise<never>((_, reject) =>
     signal.addEventListener("abort", () => reject(new Error("the download ended")), { once: true }),
   );
@@ -96,6 +99,8 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
     } finally {
       answer.close();
     }
+    // The file's own end can take long too.
+    signal.throwIfAborted();
   } finally {
     cancel();
     ended.abort();
@@ -106,7 +111,7 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
 const HELD = "held";
 /**
  * The words it says for a reason. Without a word, or with any other, nothing is known of the
- * program: this PC didn't let it be checked, and whoever manages the PC has to allow that.
+ * program.
  */
 const REFUSED = new Map([
   ["broken", "download-failed"],
@@ -115,57 +120,86 @@ const REFUSED = new Map([
 
 /**
  * The check's code, run in the install's folder: fixed text but for the checksum, with single quotes
- * only and no path in it, as a folder can have any name. An error ends it without a word, and so does
- * a policy that limits PowerShell's language, as that leaves it nothing to check with. Its input ends
- * when the engine does, however that ends, and then it lets go.
+ * only and no path in it, as a folder can have any name. An error ends it without a word. Its
+ * input ends when the engine does, however that ends, and then it lets go.
  */
 export const checkCode = (publisher: string, checksum: string): string =>
   [
     "$ErrorActionPreference='Stop'",
-    "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit}",
     `$file=[IO.Path]::Combine([Environment]::CurrentDirectory,'${PROGRAM}')`,
     "$open=[IO.File]::Open($file,'Open','Read','Read')",
     "$sum=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($open)).Replace('-','')",
     `if ($sum -ne '${checksum}') {'broken'; exit}`,
     "$signed=Get-AuthenticodeSignature -LiteralPath $file",
-    `if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.GetNameInfo('SimpleName',$false) -cne '${publisher}') {'not-theirs'; exit}`,
+    `if ($signed.Status -ne 'Valid' -or [string]::CompareOrdinal($signed.SignerCertificate.GetNameInfo('SimpleName',$false),'${publisher}') -ne 0) {'not-theirs'; exit}`,
     `'${HELD}'`,
     "[void][Console]::In.ReadLine()",
   ].join("\n");
+
+/**
+ * Asked before the download: whether that check can be made here at all. A policy that limits
+ * PowerShell's language leaves it nothing to check with.
+ */
+const CAN_CHECK = [
+  "$ErrorActionPreference='Stop'",
+  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {'limited'; exit}",
+  "$null=Get-Command Get-AuthenticodeSignature",
+  "'can'",
+].join("\n");
+
+/** Starts PowerShell with `code`, in the install's folder: the first line it says within `ms`. */
+async function ask(at: WindowsAttempt, code: string, ms: number) {
+  const program = at.talk(
+    {
+      command: at.windows.powershell,
+      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
+    },
+    (line) => line.trim() || undefined,
+  );
+  let cancel = (): void => {};
+  // Settled before the program is told to end: what it says after that counts for nothing.
+  const over = new Promise<undefined>((resolve) => {
+    const end = (): void => resolve(undefined);
+    at.over.addEventListener("abort", end, { once: true });
+    cancel = at.after(ms, () => {
+      end();
+      void program.end().catch(() => {});
+    });
+  });
+  const said = await Promise.race([over, program.address]);
+  cancel();
+  return { said, program };
+}
 
 /** Its install, of a program `publisher` signed: only the tests name another. */
 export const claudeInstall = (publisher: string): WindowsInstall => ({
   files: [PROGRAM],
   async prepare(at) {
+    const first = await ask(at, CAN_CHECK, CAN_CHECK_MS);
+    if (first.said !== "can")
+      return first.said === "limited" ? "blocked-by-policy" : "could-not-check";
     const path = join(at.folder, PROGRAM);
     let program: Program;
     try {
       program = await newest(at);
       await download(at, program, path);
-    } catch {
+    } catch (error) {
+      if (isFull(error)) throw error;
       return "download-failed";
     }
     at.step("check");
-    const code = checkCode(publisher, program.checksum);
-    const check = at.talk(
-      {
-        command: at.windows.powershell,
-        args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
-      },
-      (line) => line.trim() || undefined,
+    const { said, program: check } = await ask(
+      at,
+      checkCode(publisher, program.checksum),
+      CHECK_MS,
     );
-    let holds = true;
-    void check.exited.then(() => (holds = false));
-    const cancel = at.after(CHECK_MS, () => void check.end());
-    const said = await check.address;
-    cancel();
-    if (said !== HELD) return REFUSED.get(said as "broken") ?? "blocked-by-policy";
+    if (said !== HELD) return REFUSED.get(said as "broken") ?? "could-not-check";
     return {
       launch: { command: path, args: ["install", "latest"] },
       failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
-      isHeld: () => holds,
-      // It was just checked, so what keeps it from starting is this PC.
-      notStarted: "blocked-by-policy",
+      isHeld: () => check.isRunning?.() === true,
+      // Node doesn't say whether a policy keeps it from starting or something else does.
+      notStarted: "could-not-check",
       release: () => void check.write("\n"),
     };
   },
