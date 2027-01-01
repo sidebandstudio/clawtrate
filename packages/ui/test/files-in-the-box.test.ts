@@ -9,6 +9,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type SentAttachment,
+  type SentThreadLink,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -135,7 +136,7 @@ const TASKS = [{ key: "t9", title: "Beds" }];
 async function box(
   engine: string,
   host: ReturnType<typeof hostOf>,
-  last?: { text: string; attachments: SentAttachment[] },
+  last?: { text: string; attachments?: SentAttachment[]; links?: SentThreadLink[] },
 ) {
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
@@ -162,6 +163,7 @@ async function box(
       timestamp: 1,
       blocks,
       attachments: last?.attachments,
+      links: last?.links,
     },
   ];
   const transcript = {
@@ -205,6 +207,11 @@ async function box(
   };
   const chips = () =>
     tree.root.findAll(({ type, props }) => type === "li" && props.className === "chip").map(textOf);
+  /** The titles on the chips of the chats it links. */
+  const linked = () =>
+    tree.root
+      .findAll(({ type, props }) => type === "li" && props["data-testid"] === "thread-chip")
+      .map((chip) => textOf(chip.findAll(({ type }) => type === "b")[0]!));
   /** The buttons that offer to choose a file again, by what a screen reader calls them. */
   const again = () =>
     tree.root.findAll(
@@ -224,6 +231,7 @@ async function box(
   return {
     bridge,
     chips,
+    linked,
     again: () => again().map(({ props }) => props["aria-label"]),
     picker,
     /** Picks for the first file that offers it; none picked is the picker cancelled. */
@@ -354,6 +362,26 @@ it.each([3, null])(
     }
   },
 );
+
+it("#9411: Up brings a message back with the chats it linked, one that is gone by its title", async () => {
+  const engine = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const host = hostOf();
+  const link = (title: string, key: string) => `[${title}](clawtrate://thread/${engine}/${key})`;
+  const at = await box(engine, host, {
+    text: `Compare with these.\n\n${link("Beds", "t9")} ${link("Seeds", "t0")}`,
+    links: [
+      { key: "t9", title: "Beds", state: "open" },
+      { key: "t0", title: "Seeds", state: "gone" },
+    ],
+  });
+  await at.press("ArrowUp");
+  expect(at.typed()).toBe("Compare with these.");
+  expect(at.linked()).toEqual(["Beds", "Seeds"]);
+  await at.takeOff("Seeds");
+  await at.press();
+  expect(host.messages()).toMatchObject([{ linkKeys: ["t9"] }]);
+  await at.close();
+});
 
 it("#7449: Up names every sent file and Return waits until each is added again or removed", async () => {
   const host = hostOf();

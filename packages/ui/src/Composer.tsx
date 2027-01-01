@@ -18,6 +18,7 @@ import {
   UNTITLED_THREAD,
   THREAD_DRAG_TYPE,
   threadChip,
+  withoutThreadLinks,
   withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
@@ -4741,10 +4742,18 @@ export function Composer({
       if (last.trim() || replies?.length || sent?.length) {
         event.preventDefault();
         // Trailing whitespace can belong to a quoted table's last row.
-        const back = recalled(last);
+        const links = (pending ? undefined : item?.links) ?? [];
+        const keys = links.map(({ key }) => key);
+        const back = recalled(withoutThreadLinks(last, keys));
         const words = trimTyped(back.words);
         setText(words, { answers: null });
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
+        // A chat that is gone by now says so on its chip, by the title the message gives it.
+        setTitlesSeen((seen) => ({
+          ...Object.fromEntries(links.map(({ key, title }) => [key, title])),
+          ...seen,
+        }));
+        setTaskKeys(() => keys);
         bringBack(place, back.quotes, replies);
         if (sent?.length) {
           // Sent ids can't be reused. Each place blocks Send until recovered, replaced or removed.
