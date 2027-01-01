@@ -16,7 +16,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { ENGINE_ATTACHMENTS, ENGINE_SEND_LIMITS } from "@clawtrate/engine-client";
-import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
+import { act, createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -281,6 +281,7 @@ const BOT = {
   model: null,
   isDefault: false,
 };
+const PIP = { ...BOT, id: "pip", name: "Pip" };
 const MIB = 1024 * 1024;
 /** A credential this device holds: never shown, a file's name included. */
 const SECRET = "device-token-7f3a9c2e";
@@ -394,6 +395,8 @@ const createNodeMock = (element: ReactElement) =>
 type Screen = {
   task?: Task;
   newTask?: boolean;
+  /** The new task starts with Pip and can be given to Otto instead. */
+  switches?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
 };
 
@@ -447,11 +450,21 @@ async function draw(
     pickers,
     attached,
   } as unknown as Runtime;
-  function Live({ task, newTask, state: shape }: Screen) {
+  function Live({ task, newTask, switches, state: shape }: Screen) {
+    const [bot, setBot] = useState(switches ? PIP : BOT);
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     return newTask
-      ? createElement(NewTask, { state, bot: BOT, onBack: () => {}, onCreated: () => {} })
+      ? createElement(NewTask, {
+          state,
+          bot,
+          onBack: () => {},
+          onCreated: () => {},
+          ...(switches && {
+            choices: [PIP, BOT],
+            onSwitch: (id: string) => setBot(id === PIP.id ? PIP : BOT),
+          }),
+        })
       : createElement(Chat, {
           state,
           bot: BOT,
@@ -1872,6 +1885,24 @@ const pasteWith = (drawn: Drawn, pasted: Pasted) =>
 const focus = (drawn: Drawn, focused: boolean) =>
   act(async () => one(drawn, "composer-field").props[focused ? "onFocus" : "onBlur"]({}));
 
+describe("the line about files past the limit", () => {
+  it("#9407: it leaves with the message it was about", async () => {
+    const { drawn, kept } = await onEngine();
+    const many = Array.from({ length: 12 }, (_, n) =>
+      chosen(drawn.pickers, `n${n}.txt`, "text/plain", NOTES),
+    );
+    await type(drawn, "Read these");
+    await choose(drawn, "files", files(...many));
+    expect(texts(drawn, "attach-line")).toEqual([
+      "2 files weren't added. A message can carry up to 10 files.",
+    ]);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()[0]![1]).toHaveLength(10);
+    expect(texts(drawn, "attach-line")).toEqual([]);
+  });
+});
+
 describe("images pasted into a task's composer on the engine (#3221)", () => {
   it("#3221: one pasted image sits above the field as Photos' would, the words kept and nothing sent", async () => {
     const { drawn, sent } = await onEngine();
@@ -2319,6 +2350,31 @@ describe("files follow their draft, on the engine", () => {
     expect(chips(drawn)).toEqual(["file: a.txt, 18 B"]);
     expect(sent()).toEqual([]);
   });
+
+  it.each([
+    ["with words", "What is in this?"],
+    ["with nothing typed yet", ""],
+  ])(
+    "#9407: a photo still on its way when a new task %s is given to another bot goes with it",
+    async (_, words) => {
+      const { drawn, sent } = await onEngine({ newTask: true, switches: true }, { keep: true });
+      await type(drawn, words);
+      const picked = deferred<Picked>();
+      drawn.pickers.photos = () => picked.promise;
+      await act(async () => pick(drawn, "photos"));
+      await press(one(drawn, "new-task-bot"));
+      await press(one(drawn, "choose-otto"));
+      expect(texts(drawn, "attach-line")).toEqual(["Adding your files…"]);
+      expect(all(drawn, "send").filter((node) => !node.props.disabled)).toEqual([]);
+      await act(async () =>
+        picked.resolve(files(chosen(drawn.pickers, "shot.png", "image/png", SHOT))),
+      );
+      expect(chips(drawn)).toEqual([expect.stringContaining("shot.png")]);
+      await press(one(drawn, "send"));
+      await settle(() => sent().length === 1);
+      expect(sent()).toEqual([expect.objectContaining({ files: [expect.any(String)] })]);
+    },
+  );
 
   it("files a picker gives after the screen moved on go to the draft it was opened for", async () => {
     const { chat, drawn } = await onEngine();

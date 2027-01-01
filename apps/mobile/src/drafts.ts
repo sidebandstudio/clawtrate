@@ -286,6 +286,8 @@ export type DraftNotice = {
 type LiveFiles = {
   boxes: ReadonlyMap<string, readonly { name: string; gone?: true | "sent" | undefined }[]>;
   readonly restored: boolean;
+  /** Whether files chosen for the draft are still on their way. */
+  picking(key: string): boolean;
   move(from: string, to: string, keep: Drafts["setFiles"]): void;
 };
 
@@ -1268,6 +1270,7 @@ export function createDrafts(
     order.has(key) ||
     local.has(key) ||
     liveFiles?.boxes.has(key) ||
+    liveFiles?.picking(key) ||
     (!liveFiles?.restored && files.has(key));
   const moveField = (from: string, to: string, merge: boolean) => {
     if (!hasNew(from)) return false;

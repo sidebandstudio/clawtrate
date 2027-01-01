@@ -1195,6 +1195,7 @@ export function Composer({
       replyTo ? chosen : null,
       edit,
     );
+    attach.sent();
     if (replyTo) latest.current.onReply?.(replyTo, null);
     let handed = (_ok: boolean) => {};
     let ended = () => {};

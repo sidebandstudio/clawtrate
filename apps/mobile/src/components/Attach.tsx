@@ -111,7 +111,7 @@ export function useAttach(
 
   const choose = async (
     item: (typeof MENU)[number],
-    to: string,
+    from: string,
     room: number,
     since: { generation: number; most: number },
   ) => {
@@ -121,18 +121,19 @@ export function useAttach(
       files: () => pickers.files(),
     };
     setSaid(null);
-    try {
-      await attached.pick(to, async () => {
+    await attached.pick(from, async (at) => {
+      try {
         const picked = await pick[item.what]();
+        const to = at();
         if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
         if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
         const now = latest.current.draft === to ? { ...since, most: latest.current.most } : since;
         const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
         if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
-      });
-    } catch {
-      setSaid({ draft: to, line: nothingAdded(item.title) });
-    }
+      } catch {
+        setSaid({ draft: at(), line: nothingAdded(item.title) });
+      }
+    });
   };
 
   // Chosen files go to the draft shown now, even if another is shown by the time they come.
@@ -167,6 +168,8 @@ export function useAttach(
       },
     }),
     remove: (key: string) => attached.remove(draft, key),
+    /** The message was sent: a pick's line was about it, not the next one. */
+    sent: () => setSaid(null),
     /** Camera once more, back from iPhone Settings: it opens, or the line says it is still off. */
     cameraAgain: () => open(CAMERA),
   };
