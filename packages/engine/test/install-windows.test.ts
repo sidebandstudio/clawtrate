@@ -105,6 +105,24 @@ const CLOSED = ["icacls.exe", "icacls.exe"];
 /** Long enough for what a test expects not to come. */
 const aWhile = () => new Promise((resolve) => setTimeout(resolve, 20));
 
+/** What the install answers; or "started", once `count` installers have, which a test then sees. */
+const unlessStarted = (
+  answer: Promise<unknown>,
+  pc: ReturnType<typeof windowsComputer>,
+  count = 1,
+) =>
+  Promise.race([
+    answer,
+    vi
+      .waitFor(() =>
+        expect(names(pc).filter((name) => name === SETUP).length).toBeGreaterThanOrEqual(count),
+      )
+      .then(
+        () => "started",
+        () => answer,
+      ),
+  ]);
+
 describe("an install on Windows", () => {
   it("#2109: is off: every row there offers none, a press starts nothing, and nothing is looked for or touched", async () => {
     expect(windowsInstallsNow()).toEqual({});
@@ -598,7 +616,7 @@ describe("an install on Windows", () => {
       // The job is there, or PowerShell doesn't say.
       for (const says of ["there", "something else"]) {
         pc.computer.jobIs = says;
-        expect(await pc.install("claude")).toEqual(failed("busy"));
+        expect(await unlessStarted(pc.install("claude"), pc, 2)).toEqual(failed("busy"));
         expect(pc.started.at(-1)!.launch.args.at(-1)).toContain(`'${JOB}'`);
       }
       pc.computer.jobIs = undefined;
@@ -638,7 +656,7 @@ describe("an install on Windows", () => {
         },
       },
     });
-    expect(await pc.install("claude")).toEqual(failed("cannot-start"));
+    expect(await unlessStarted(pc.install("claude"), pc)).toEqual(failed("cannot-start"));
     expect(names(pc)).toEqual(CLOSED);
     expect(pc.left()).toEqual([]);
   });
