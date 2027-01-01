@@ -2055,13 +2055,14 @@ export type AgentInstallEnd =
         | "download-failed"
         | "cannot-start"
         // On Windows only: the first two as `EngineAgent.installRefused`; what was fetched isn't known
-        // to be its maker's; the person's PATH can't be read; the engine is an administrator's; and
-        // the engine ended the installer at its time limit.
+        // to be its maker's; the person's PATH can't be read; the engine is an administrator's; no
+        // room to get the installer ready; and the engine ended the installer at its time limit.
         | "blocked-by-policy"
         | "could-not-check"
         | "not-genuine"
         | "path-unreadable"
         | "as-administrator"
+        | "disk-full"
         | "too-long";
       /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
       during?: InstallStep;

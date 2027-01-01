@@ -65,6 +65,7 @@ import {
   type AgentState,
   type BotAgent,
   type CheckFailure,
+  type InstallRefusal,
   type InstallStep,
   type KnownAgent,
   type ShellAgent,
@@ -109,6 +110,7 @@ import {
   type Reservation,
 } from "./install.ts";
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
+import { isRefusal, keptRefusals } from "./install-refused.ts";
 import {
   installOnWindows,
   windowsInstallsNow,
@@ -871,6 +873,17 @@ const anotherAccount = (
   return before.signedIn !== true || before.plan !== (now.plan ?? null);
 };
 
+/**
+ * After these ends on Windows a row has no command to run by hand: what was fetched may not be its
+ * maker's, a program couldn't be found from there, or an install may still run.
+ */
+const NO_COMMAND_AFTER: readonly string[] = [
+  "not-genuine",
+  "path-unreadable",
+  "timed-out",
+  "busy",
+] satisfies Extract<InstallAnswer, { result: "failed" }>["reason"][];
+
 /** Runs a cleanup step; a step that fails leaves its thing as it is and stops nothing else. */
 const quietly = (step: () => void): void => {
   try {
@@ -1226,6 +1239,24 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /** Where each install's attempt folder is made: the engine's own. */
   const installRoot = join(cwd, "installs");
+  /** On Windows, why each agent's last install wasn't allowed to run, kept until `allowed`. */
+  const refusedFiles = keptRefusals(installRoot);
+  const notAllowed = new Map<BotAgent, InstallRefusal>();
+  for (const agent of kinds) {
+    const reason = windows && installsHere(agent) ? refusedFiles.read(agent) : undefined;
+    if (reason !== undefined) notAllowed.set(agent, reason);
+  }
+  /** Those whose last install had one of `NO_COMMAND_AFTER`: until the next, or this engine's end. */
+  const noCommand = new Set<BotAgent>();
+  /** An installer of `agent` was let run, or its program starts. */
+  const allowed = (agent: BotAgent): void => {
+    noCommand.delete(agent);
+    if (notAllowed.delete(agent)) quietly(() => refusedFiles.remove(agent));
+  };
+  /** Whether `agent`'s row has the command for an install by hand: on Windows not while one runs. */
+  const showsCommand = (agent: BotAgent): boolean =>
+    windows === undefined ||
+    !(progress.has(agent) || notAllowed.has(agent) || noCommand.has(agent));
   /** The scripts left there by `agent`'s installs. */
   const scriptsOf = (agent: BotAgent): string[] =>
     existsSync(installRoot) ? attemptsOf(installRoot, agent) : [];
@@ -1396,13 +1427,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
                 : { signInAccounts: [...adapter.signInAccounts] }),
             }
           : {}),
-        installCommand: seen?.broke?.again ?? line,
+        installCommand: showsCommand(agent) ? (seen?.broke?.again ?? line) : null,
         // For the person to copy, where they run it or an app can't start it.
         signInCommand:
           canSignIn || !everyApp ? signInCommand(agent, platform, startsHere.get(agent)) : null,
         installing: installersRunning.has(agent) || following.has(agent),
         ...progress.get(agent),
         installUnfinished: seen?.installUnfinished ?? false,
+        ...(notAllowed.has(agent) && { installRefused: notAllowed.get(agent)! }),
         signingIn: signIns.get(agent)?.child !== undefined,
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
         lastSignInId: lastSignIns.get(agent)?.id ?? null,
@@ -1747,6 +1779,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (finished) {
         broken.delete(target.agent);
         outdated.delete(target.agent);
+        if (looked.state !== "not-found") allowed(target.agent);
       }
       changed();
       if (askLimits === true) void look(target, false, false, true);
@@ -1984,6 +2017,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     run: () => Promise<InstallAnswer>,
   ): Promise<InstallAnswer> => {
     progress.set(agent, {});
+    changed();
     const cancel = clock.after(INSTALL_SLOW_MS, () => {
       progress.set(agent, { ...progress.get(agent), installSlow: true });
       changed();
@@ -2231,13 +2265,23 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         changed();
       },
       endedLate: () => {
+        noCommand.delete(agent);
         if (!closed) void lookAfterInstaller(agent, false).then(changed);
       },
     });
+    const letRun =
+      end === "ran" || (ran && ["installer-failed", "too-long", "timed-out"].includes(end));
+    // All of it before the answer, so that a row never shows the command in between.
+    if (letRun) allowed(agent);
+    if (isRefusal(end)) {
+      notAllowed.set(agent, end);
+      quietly(() => refusedFiles.keep(agent, end));
+    }
+    if (NO_COMMAND_AFTER.includes(end)) noCommand.add(agent);
+    else noCommand.delete(agent);
     if (closed) return failed("cannot-start");
     if (end === "already") return { result: "already" };
-    if (end !== "ran" && !(ran && ["installer-failed", "too-long", "timed-out"].includes(end)))
-      return failed(end);
+    if (!letRun) return failed(end);
     let after = await Promise.race([lookAfterInstaller(agent, end === "ran"), shut]);
     if (end !== "ran") return failed(end);
     if (after !== "closed" && after.state === "not-found")

@@ -47,6 +47,7 @@ export function windowsComputer({
   home = realpathSync(tempDir("person-")),
   local = join(home, "AppData", "Local"),
   isPlain = () => true,
+  engine: cwd = tempDir("engine-"),
 }: {
   installs?: WindowsInstalls;
   get?: InstallerGet;
@@ -57,8 +58,9 @@ export function windowsComputer({
   /** Where Windows says that programs keep their local data. */
   local?: string;
   isPlain?: (path: string) => boolean;
+  /** The engine's own folder, as the one before a restart left it. */
+  engine?: string;
 }) {
-  const cwd = tempDir("engine-");
   const there = new Set<string>();
   const started: Started[] = [];
   /** How Windows closes a folder: 0 is well; undefined, and it takes until a test ends it. */
@@ -68,6 +70,8 @@ export function windowsComputer({
     stubborn: [] as string[],
     /** What a look waits for; what it finds is what is there as it begins. And how many began. */
     look: undefined as Promise<void> | undefined,
+    /** Claude Code's file is there, and Windows doesn't start it. */
+    broken: false,
     looks: 0,
     /** Each program asked for: whether it is there and can be run. */
     asked: [] as string[],
@@ -110,6 +114,8 @@ export function windowsComputer({
         if (kind === "claude") computer.looks += 1;
         const found = there.has(kind);
         await computer.look;
+        if (kind === "claude" && computer.broken)
+          return { found: false, launcherRefused: true, brokenCopy: "made up" };
         return found ? { found, signedIn: false } : { found };
       },
     };
@@ -137,7 +143,7 @@ export function windowsComputer({
   onTestFinished(() => work.close());
   const temp = join(local, "Temp");
   return {
-    ...{ work, clock, computer, started, there, home, temp },
+    ...{ work, clock, computer, started, there, home, temp, engine: cwd },
     install: async (agent: string) => {
       const answer = await work.callers["agent.install"]!({ agent }, new AbortController().signal);
       return "value" in answer ? answer.value : answer;

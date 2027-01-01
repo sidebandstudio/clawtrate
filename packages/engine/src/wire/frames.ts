@@ -4005,7 +4005,10 @@ export interface ShellAgent {
    * name as `account`; not there for an agent that isn't told.
    */
   signInAccounts?: ("google" | "github" | "builder-id")[];
-  /** The one line an install runs on this computer, as text to show; null with none for it. */
+  /**
+   * The one line an install runs on this computer, as text to show; null with none for it. On
+   * Windows also null while an install runs there, and after one that a command wouldn't help.
+   */
   installCommand: string | null;
   /** The one command a person runs to sign in on this computer, as text to show. */
   signInCommand: string | null;
