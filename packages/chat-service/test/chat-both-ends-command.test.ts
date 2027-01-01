@@ -1,6 +1,6 @@
 // Discord's command, from what a person types to what they see: `chat-both-ends.ts`.
 import { expect, it, onTestFinished, vi } from "vitest";
-import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { soon, underQuestion } from "../../engine/test/chat-service-stand-in.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
 import { ANSWER, COMMAND, MINUTE, talks } from "./chat-both-ends.ts";
 import { atDiscord, bothEnds, chosen, losesNext } from "./chat-ends.ts";
@@ -142,7 +142,7 @@ it.each(["declined", "too long", "failed", "with a file", "approved"])(
         ]),
       );
       expect(publicPosts()).toHaveLength(file ? 2 : 1);
-      expect(publicPosts()[0]?.body.content).toBe(ANSWER);
+      expect(publicPosts()[0]?.body.content).toBe(underQuestion(ANSWER));
       expect(person.files()).toEqual(file ? ["plan.txt"] : []);
     }
     expect(ends.server.gateway.asked.filter(({ call }) => call.startsWith("POST"))).toEqual([]);
