@@ -25,6 +25,7 @@ import { machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   BlocksIcon,
+  ChatIcon,
   DownloadIcon,
   EyeIcon,
   FileIcon,
@@ -49,6 +50,7 @@ import { EngineUpdate, focusTitleOnRemoval } from "../Updates.tsx";
 import type { useDesktopUpdateSnapshot } from "../update-reading.ts";
 import { ConnectionRow, connectionPage } from "./ConnectionsList.tsx";
 import {
+  AddToServer,
   ChooseChannel,
   LinkingDialog,
   Means,
@@ -1123,6 +1125,17 @@ export function useServiceLinks({
                     line={SERVICE_WORDS.channelLine[service]}
                   />
                 )}
+                {service === "discord" &&
+                  links.addToServer &&
+                  yours.some((each) => !each.direct) && (
+                    <SettingsRow
+                      icon={<ChatIcon />}
+                      title={SERVICE_WORDS.serverName}
+                      line={SERVICE_WORDS.serverLine}
+                    >
+                      <AddToServer address={links.addToServer} size="sm" />
+                    </SettingsRow>
+                  )}
                 {onlyDirect && (
                   <SettingsRow icon={<EyeIcon />} title={SERVICE_WORDS.whoSees}>
                     {SERVICE_WORDS.onlyYou}

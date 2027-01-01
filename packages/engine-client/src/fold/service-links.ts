@@ -20,11 +20,14 @@ const known = (service: ChatServiceName) => CHAT_SERVICES.includes(service);
  */
 export function serviceLinksOf(state: ClawtrateState, shell: Shell): ServiceLinksState | undefined {
   if (shell.serviceLinks === undefined) return undefined;
-  const { cannotLink, linking, links, offered, outdated, reachable } = shell.serviceLinks;
+  const { addToServer, cannotLink, linking, links, offered, outdated, reachable } =
+    shell.serviceLinks;
   const said = {
     offered: offered.filter(known),
     reachable,
     ...(outdated === true && { outdated }),
+    // It is opened as a link, so nothing but a page.
+    ...(addToServer && /^https?:\/\//.test(addToServer) && { addToServer }),
     links: links.filter(({ service }) => known(service)).slice(0, MAX_SERVICE_LINKS),
     // Every one: a bot left out would be offered as one that can be linked.
     cannotLink,

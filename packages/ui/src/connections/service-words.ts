@@ -62,6 +62,12 @@ export const SERVICE_WORDS = {
     slack: "You alone see each answer first, with Post and Don't post.",
     discord: "Use /ask in a channel. You alone see each answer first.",
   },
+  serverName: "Mention it in a channel",
+  serverLine:
+    "Write @Clawtrate in a channel you linked. Someone who manages the server has to add it first.",
+  addServer: "Add to server",
+  /** Under how to ask in a channel that was just linked. */
+  serverToo: "To ask with @Clawtrate too, add it to the server.",
   /**
    * While a bot only answers, it reads what the person attached and sends no file back. A file
    * someone else sent is never fetched. How large each may be differs by its kind and by the bot's

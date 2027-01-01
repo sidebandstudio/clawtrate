@@ -25,6 +25,7 @@ import {
   CHAT_CARD_MAX,
   CHAT_KEPT_MS,
   CHAT_SEND_MAX_AGE_MS,
+  CHAT_SERVER_PATH,
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   chatLength,
@@ -1987,6 +1988,9 @@ export class ChatServices {
       offered: [...offered, ...new Set(kept)],
       reachable: this.#socket.reachable,
       ...(this.#socket.outdated && { outdated: true as const }),
+      ...(offered.includes("discord") && {
+        addToServer: `${this.#options.config.origin}${CHAT_SERVER_PATH}`,
+      }),
       links,
       cannotLink: this.#state.bots().flatMap(({ id: botId }) => {
         const why = this.chat.notLinkable(botId);
