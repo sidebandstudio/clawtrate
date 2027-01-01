@@ -20,6 +20,7 @@
 // credentials, after an answer is matched to its option.
 
 import {
+  isTerminal,
   lateQuestionAsked,
   lateQuestionLine,
   questionKind,
@@ -143,7 +144,7 @@ export function QuestionCard({
       name={name}
       entryKey={key}
       stamp={opened}
-      source={{ kind: "live", card: shown, over, place }}
+      source={{ kind: "live", card: shown, over, runs: !!run && !isTerminal(run.state), place }}
     />
   );
 }
@@ -415,7 +416,8 @@ function Pending({
   othersChat = false,
 }: {
   source:
-    | { kind: "live"; card: Question; over: boolean; place: string }
+    /** `runs`: the run that asked still goes, so its answer is for that run alone. */
+    | { kind: "live"; card: Question; over: boolean; runs: boolean; place: string }
     | { kind: "late"; card: LateQuestion; sessionId: string | null };
   items: QuestionItem[];
   name: string;
@@ -520,7 +522,12 @@ function Pending({
       command =
         attempt.kind === "dismiss"
           ? { ...question, type: "dismissQuestion", ...(skip ? { skip: true } : {}) }
-          : { ...question, type: "answerQuestion", answers: attempt.answers };
+          : {
+              ...question,
+              type: "answerQuestion",
+              answers: attempt.answers,
+              ...(source.kind === "live" && source.runs && { liveOnly: true as const }),
+            };
     }
     questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
     void send(command).then(

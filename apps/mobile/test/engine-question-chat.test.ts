@@ -3438,3 +3438,57 @@ describe("Slack and Discord in the open chat", () => {
     expect(textOf(renderer.root)).toContain("Open Clawtrate on your computer.");
   });
 });
+
+/** The phone presses while its connection is dead; the Mac stops the run; the phone comes back. */
+async function stoppedMeanwhile(pressed: (renderer: ReactTestRenderer) => Promise<void>) {
+  const { chat, renderer, transcript } = await asked();
+  const runId = transcript().questions[0]!.runId!;
+  const mac = await peer(chat.address);
+  await until(() => mac.client.state.connection.status === "connected");
+  await mac.apply({ type: "openSession", key: chat.key });
+  await until(() => mac.client.state.transcripts[chat.key]?.status === "ready");
+  chat.held.rewrite = (frame) => {
+    if (frame.kind === "request.answer" && chat.me.sockets.length === 1)
+      chat.me.sockets[0]!.socket.terminate();
+  };
+  await pressed(renderer);
+  await settle(() => chat.me.client.state.connection.status === "reconnecting");
+  await mac.apply({ type: "stopRun", key: chat.key, runId });
+  await until(
+    () =>
+      mac.client.state.transcripts[chat.key]!.runs.find((r) => r.id === runId)?.state === "stopped",
+  );
+  const runs = mac.client.state.transcripts[chat.key]!.runs.length;
+  await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+  await settle(() => chat.me.client.state.connection.status === "connected");
+  await act(() => sleep(300));
+  return {
+    before: runs,
+    after: mac.client.state.transcripts[chat.key]!.runs.length,
+    renderer,
+    chat,
+  };
+}
+
+describe("an answer that arrives after Stop", () => {
+  const over = "The run that asked is over. You can still send your answer as a new message.";
+
+  it("#9367: a choice pressed before Stop starts no new run, and the card says why", async () => {
+    const { before, after, renderer } = await stoppedMeanwhile((renderer) =>
+      press(one(renderer, "question-option-A")),
+    );
+    expect(after).toBe(before);
+    expect(textOf(renderer.root)).toContain(over);
+  });
+
+  it("#9367: typed words sent before Stop start no new run, and stay in the field", async () => {
+    const { before, after, renderer } = await stoppedMeanwhile(async (renderer) => {
+      await focusField(renderer);
+      await act(async () => one(renderer, "composer-field").props.onChangeText("By the coast"));
+      await press(one(renderer, "send"));
+    });
+    expect(after).toBe(before);
+    expect(textOf(renderer.root)).toContain(over);
+    expect(one(renderer, "composer-field").props.value).toBe("By the coast");
+  });
+});

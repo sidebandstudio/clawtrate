@@ -28,6 +28,7 @@ export const SEND_MENU_WORDS = {
   modeWord: (word: string) => `How to send: ${word}`,
   newTask: "Start as new task",
   noFiles: "A new task can't take files yet. Send them in this task, or remove them first.",
+  noQuotes: "Its quotes belong to this task. Send them here, or remove them first.",
   notStarted: "Couldn't start a new task.",
   /** Its answer didn't come, and core is still checking whether it was made. */
   notSure: "Not sure the new task started.",
@@ -50,7 +51,8 @@ export const SEND_MENU_WORDS = {
 export const MODE_WORD_MAX = 80;
 
 /**
- * The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some.
+ * The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some, or
+ * quotes, which a new task can't take either.
  * Where only one of steering and waiting can happen (`decided`), only that one is offered.
  */
 export function sendMenu(

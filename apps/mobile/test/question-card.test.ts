@@ -444,7 +444,12 @@ describe("a question with more than four options (#3222)", () => {
     await press(option(drawn, "E"));
     await settle(() => asking.sent().length === 1);
     expect(asking.sent()).toEqual([
-      { turnId: expect.any(String), requestId: "route", answer: { optionId: "plan-4" } },
+      {
+        turnId: expect.any(String),
+        requestId: "route",
+        answer: { optionId: "plan-4" },
+        liveOnly: true,
+      },
     ]);
   });
 });
@@ -464,7 +469,12 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     await settle(() => asking.sent().length === 1);
     await sleep(20);
     expect(asking.sent()).toEqual([
-      { turnId: expect.any(String), requestId: "route", answer: { optionId: "route-0" } },
+      {
+        turnId: expect.any(String),
+        requestId: "route",
+        answer: { optionId: "route-0" },
+        liveOnly: true,
+      },
     ]);
     await act(() => chat.held.release());
     await settle(() => mine(drawn).length === 2);
@@ -570,7 +580,12 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     await press(one(drawn, "send"));
     await settle(() => mine(drawn).length === 2);
     expect(asking.sent()).toEqual([
-      { turnId: expect.any(String), requestId: "route", answer: { text: "Coast weekend" } },
+      {
+        turnId: expect.any(String),
+        requestId: "route",
+        answer: { text: "Coast weekend" },
+        liveOnly: true,
+      },
     ]);
     expect(all(drawn, "question-card")).toHaveLength(0);
     expect(mine(drawn)).toEqual([PLAN, answered("Coast weekend")]);
@@ -753,7 +768,12 @@ describe("when answering fails, on the engine (F-113)", () => {
     await press(one(drawn, "send"));
     await settle(() => asking.transcript().questions[0]!.status === "answered");
     expect(asking.sent()).toEqual([
-      { turnId: expect.any(String), requestId: "route", answer: { text: "Coast weekend" } },
+      {
+        turnId: expect.any(String),
+        requestId: "route",
+        answer: { text: "Coast weekend" },
+        liveOnly: true,
+      },
     ]);
   });
 
@@ -814,7 +834,12 @@ describe("leaving the chat on the engine (F-113, F-303)", () => {
     await press(one(again, "question-try-again"));
     await settle(() => asking.transcript().questions[0]!.status === "answered");
     expect(asking.sent()).toEqual([
-      { turnId: expect.any(String), requestId: "route", answer: { optionId: "route-1" } },
+      {
+        turnId: expect.any(String),
+        requestId: "route",
+        answer: { optionId: "route-1" },
+        liveOnly: true,
+      },
     ]);
   });
 

@@ -50,6 +50,7 @@
 import {
   atMenuRows,
   isStopNow,
+  isTerminal,
   menuRowsOf,
   parseThreadLinkMarkdown,
   rowsReadOn,
@@ -980,6 +981,7 @@ export function Composer({
       return;
     const words = drafts.get(draftKey);
     if (!words.trim()) return;
+    const asker = transcript?.runs.find((each) => each.id === card.runId);
     questions.update(entryKey, (now) => ({
       ...now,
       sending: true,
@@ -995,6 +997,8 @@ export function Composer({
         stamp: opened,
         questionId: card.id,
         answers: { [card.questions[0]!.id]: [trimTyped(words)] },
+        // A run stopped by the time this arrives isn't started again by its answer.
+        ...(asker && !isTerminal(asker.state) && { liveOnly: true as const }),
       });
       questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -1436,6 +1440,7 @@ export function Composer({
       sending.current ||
       skill.pendingChip ||
       attach.count > 0 ||
+      quotes.length > 0 ||
       attach.view.sendReason !== null
     )
       return;
@@ -1599,7 +1604,7 @@ export function Composer({
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
     !namedBot && !questionId && !sample && taskKey !== null && !bot?.needsSubscription
-      ? sendMenu(view, !!edit || attach.count > 0, decided)
+      ? sendMenu(view, !!edit || attach.count > 0 || quotes.length > 0, decided)
       : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
@@ -1611,7 +1616,10 @@ export function Composer({
     };
   }, [owner]);
   // Why the sheet leaves out Tell it now or Send when it's done; and why it has no new task.
-  const note = [sendMenuNote(view, decided, behind, name), attach.count > 0 ? M.noFiles : null]
+  const note = [
+    sendMenuNote(view, decided, behind, name),
+    attach.count > 0 ? M.noFiles : quotes.length > 0 ? M.noQuotes : null,
+  ]
     .filter((line) => line !== null)
     .join("\n");
   /**

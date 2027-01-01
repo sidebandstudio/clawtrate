@@ -1265,7 +1265,7 @@ describe("#4719: a message pressed while the last one is still sending", () => {
     expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
   });
 
-  it("#4719: Edit on it with passages is refused in the engine's words, so none is lost, and it still goes with them", async () => {
+  it("#9368: Edit on it with passages gives back its words and its passages, and it doesn't go", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
     await stillSending(task, drawn);
@@ -1274,19 +1274,17 @@ describe("#4719: a message pressed while the last one is still sending", () => {
     await press(one(drawn, "send"));
     await settle(() => all(drawn, "outgoing-takeBackMessage").length === 1);
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => all(drawn, "outgoing-note").length === 1);
-    expect(texts(drawn, "outgoing-note")).toEqual([
-      "Edit this message on a device that supports reply quotes.",
+    await settle(() => field(drawn).props.value === "Read them first");
+    expect(all(drawn, "outgoing-note")).toHaveLength(0);
+    const { gatewayId } = task.chat.me.client.state.connection;
+    expect(quotesAt({ gatewayId, taskKey: task.chat.key }).map((each) => each.text)).toEqual([
+      "looks dry",
     ]);
-    expect(field(drawn).props.value).toBe("");
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Sending", "Sends when it's done"]);
 
     await act(() => task.chat.held.release());
-    await settle(() => engineSent(task).length === 3);
-    expect(task.chat.sent("message.send").at(-1)).toMatchObject({
-      text: "Read them first",
-      quotes: [{ text: "looks dry" }],
-    });
+    await settle(() => task.transcript().outbox.length === 0);
+    await act(() => sleep(50));
+    expect(engineSent(task)).toEqual(["Plan Saturday", "Here are the notes"]);
   });
 
   it("#4719: a reply chosen again while the last one still sends stays once that one went", async () => {
@@ -1928,7 +1926,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     expect(written.filter((each) => each.split("Later").length > 2)).toEqual([]);
   });
 
-  it("#6526: one with passages is refused before a copy is kept, so a relaunch can't take it out without them", async () => {
+  it("#9368: one with passages, also from another device, is kept with them before it leaves the chat, and comes back with them", async () => {
     const storage = memoryStorage();
     const { set } = storage;
     const written: string[] = [];
@@ -1948,18 +1946,23 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
         text: "Is it",
         mode: "auto",
         attachmentIds: [],
-        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "" }],
+        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "Sure?" }],
       });
     });
     await settle(() => queued(task).length === 1);
     await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => all(drawn, "outgoing-note").length === 1);
-    expect(texts(drawn, "outgoing-note")).toEqual([
-      "Edit this message on a device that supports reply quotes.",
-    ]);
-    expect(written.filter((each) => each.includes('"edits"'))).toEqual([]);
-    expect(takes(task)).toEqual([]);
-    expect(queued(task)).toEqual(["Is it"]);
+    await settle(() => field(drawn).props.value === "Is it");
+    expect(all(drawn, "outgoing-note")).toHaveLength(0);
+    expect(written.find((each) => each.includes('"edits"'))).toContain("looks dry");
+    expect(takes(task)).toHaveLength(1);
+    const { gatewayId } = task.chat.me.client.state.connection;
+    expect(
+      quotesAt({ gatewayId, taskKey: task.chat.key }).map(({ text, reply }) => [
+        text,
+        reply?.comment,
+      ]),
+    ).toEqual([["looks dry", "Sure?"]]);
+    await settle(() => queued(task).length === 0);
   });
 
   it("F-067: a queued reply offers no Edit, which would lose the message it answers, and goes with its parent; Edit still takes back a queued message that replies to none", async () => {

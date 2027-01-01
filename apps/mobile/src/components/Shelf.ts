@@ -35,7 +35,7 @@ import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { returnedDraft } from "../drafts.ts";
 import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
-import { takeOut } from "../take-out.ts";
+import { putEditBack, takeOut } from "../take-out.ts";
 
 export const SHELF_WORDS = {
   /** Edit with something in the field: nothing moves. */
@@ -139,10 +139,15 @@ export function useShelf(chat: {
       if (waits) return note(messageId, waitWords(waits, state.connection));
       return;
     }
-    const taking = { type: "takeBackMessage", key: now.taskKey, messageId } as const;
+    const taking = {
+      type: "takeBackMessage",
+      key: now.taskKey,
+      messageId,
+      ...(waiting?.quotes?.length && { replyQuotes: true as const }),
+    } as const;
     const out = await (
       engine
-        ? takeOut({ send, drafts }, key, taking, pressed, waiting?.createdAt)
+        ? takeOut({ send, drafts }, key, taking, pressed, waiting)
         : send(taking).then((back) => ({ back, editId: undefined }))
     ).catch((error: unknown) => {
       copies.discard();
@@ -170,7 +175,12 @@ export function useShelf(chat: {
     // The copy goes as its words land, in one write: an app that ends between two would bring them
     // back again.
     if (editId) {
-      if (drafts.editEnded(editId, true) && drafts.setAside(key) && mounted.current)
+      const place = { gatewayId: now.connection.gatewayId, taskKey: now.taskKey };
+      if (
+        putEditBack({ drafts, attached }, key, place, editId) &&
+        drafts.setAside(key) &&
+        mounted.current
+      )
         latest.current.onAside();
       return;
     }
