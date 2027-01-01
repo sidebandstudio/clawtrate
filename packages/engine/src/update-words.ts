@@ -74,10 +74,53 @@ export function fileBlocked(code: unknown, file: string, platform: string): stri
 
 export const MAKE_ROOM = "Make some room, then try again.";
 
-/** `missing`: how many bytes more have to be free, where the engine said it. */
-export const updateNoRoom = (on: string, missing: number | undefined): string =>
-  `There isn't enough free space ${on} to back up your data before the update. ` +
-  (missing === undefined ? MAKE_ROOM : `Free up ${about(missing)}, then try again.`);
+/** The bytes an update needs free, and the bytes that are, as a look found both. */
+export interface UpdateRoomSaid {
+  readonly needed: number;
+  readonly free: number;
+}
+/** `value` as such a look that found too little; undefined for anything else. */
+export function roomSaid(value: unknown): UpdateRoomSaid | undefined {
+  const { needed, free } = (value ?? {}) as { needed?: unknown; free?: unknown };
+  if (!Number.isSafeInteger(needed) || !Number.isSafeInteger(free)) return undefined;
+  const room = { needed: needed as number, free: free as number };
+  return room.free >= 0 && room.free < room.needed ? room : undefined;
+}
+
+/** A disk's bytes as Finder counts them: whole MB, or GB with one decimal from 1 GB. */
+const diskSize = (bytes: number, round: (value: number) => number): string => {
+  const mb = round(bytes / 1e6);
+  return mb < 1000 ? `${mb} MB` : `${round(bytes / 1e8) / 10} GB`;
+};
+/** Both in words. What is needed is rounded up and what is free down, so they never read as enough. */
+export const roomSizes = ({ needed, free }: UpdateRoomSaid) => ({
+  needed: diskSize(needed, Math.ceil),
+  free: diskSize(free, Math.floor),
+});
+
+/** Why a downloaded update of the app waits here. `stays`: the version that goes on. */
+export const updateNeedsRoom = (room: UpdateRoomSaid, stays: string): string => {
+  const { needed, free } = roomSizes(room);
+  return `This update needs ${needed} free. You have ${free}. Clawtrate stays on ${stays} until then.`;
+};
+
+/**
+ * `room`: what the engine there needs and has, from an engine that says it. `missing`: how many
+ * bytes more have to be free, where it says only that.
+ */
+export const updateNoRoom = (
+  on: string,
+  missing: number | undefined,
+  room?: UpdateRoomSaid,
+): string => {
+  if (room === undefined)
+    return (
+      `There isn't enough free space ${on} to back up your data before the update. ` +
+      (missing === undefined ? MAKE_ROOM : `Free up ${about(missing)}, then try again.`)
+    );
+  const { needed, free } = roomSizes(room);
+  return `This update needs ${needed} free ${on}. Only ${free} is free. ${MAKE_ROOM}`;
+};
 
 export const updateNoRoomThen = (on: string, missing: number | undefined): string =>
   `There wasn't enough free space ${on} to back up your data before the update.` +

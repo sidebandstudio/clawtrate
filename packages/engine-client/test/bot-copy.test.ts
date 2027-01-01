@@ -16,7 +16,6 @@ import type { AgentAdapter, AgentModel } from "@clawtrate/agents";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
-  GIVEN_FILES_UNSHOWN,
   JOB_TOO_LONG,
   sha256Hex,
   utf8Bytes,
@@ -847,7 +846,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(existsSync(join(home, "escape.txt"))).toBe(false);
   });
 
-  it("#3870: a review that doesn't show the files a bot comes with makes nothing, and says where to import it", async () => {
+  it("#3870 #5951: an iPhone review that omits the files makes no bot and says where to import it", async () => {
     const { me, store, session } = await setUp();
     await bot(me);
     const before = me.client.state.bots.length;
@@ -855,20 +854,9 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(await importOf(session, me, id, "Wren")).toEqual({
       kind: "not-sent",
       why: "unsent",
-      message: GIVEN_FILES_UNSHOWN,
-    });
-    expect(me.client.state.bots).toHaveLength(before);
-  });
-
-  it("#5951: a bot file with files, on an iPhone, says to import it on your computer, whichever that is", async () => {
-    const { me, store, session } = await setUp();
-    await bot(me);
-    // As the iPhone sends it: its review doesn't show the files.
-    const id = attach(store, { ...FILE, references: [TRIP] });
-    const outcome = await importOf(session, me, id, "Wren");
-    expect(outcome).toMatchObject({
       message: "This bot comes with files. Import it on your computer.",
     });
+    expect(me.client.state.bots).toHaveLength(before);
   });
 
   it("#3870: on an engine from before given files, an export offers none and an import names those it left out", async () => {

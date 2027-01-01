@@ -151,6 +151,56 @@ const rowOf = (done: { items: Frame[] }) =>
 const memory = async (peer: Peer, botId: string) =>
   ((await ask(peer, "read", "bot.memory", { botId })) as { items: MemoryEntry[] }).items;
 
+it("#8060: a bot saving a different link under the same name hears that it was not saved", async () => {
+  const e = await setUp();
+  const botId = await bot(e.peer, "Fern");
+  const first = await task(e.peer, botId, "Trip");
+  const second = await task(e.peer, botId, "Another trip");
+  const original = "[Plan](https://example.com/a)";
+  const other = "[Plan](https://example.com/b)";
+  await turn(e.peer, first, `remember for you: ${original}`);
+  const save = (note: string) => turn(e.peer, second, `remember for you: ${note}`);
+  const refused = await save(other);
+  expect(refused.said).toContain("different link or formatting");
+  expect(refused.items.findLast((item) => item.engineTool === "remember")).toMatchObject({
+    status: "failed",
+  });
+  expect((await save(original)).said).toContain("Already remembered");
+  const renamed = other.replace("Plan", "Return trip");
+  expect((await save(renamed)).said).toContain("Remembered in your memory: Return trip");
+  const next = await given(e, await task(e.peer, botId, "Next"), "Hello");
+  expect(next.text).toContain(original);
+  expect(next.text).toContain(renamed);
+  expect(next.text).not.toContain(other);
+});
+
+it("#8060: a bot recognizes a saved link even when another note has the same name", async () => {
+  const e = await setUp();
+  const botId = await bot(e.peer, "Fern");
+  const taskId = await task(e.peer, botId, "Trip");
+  const file = join(e.home, "bots", botId, "MEMORY.md");
+  const other = "[Plan](https://example.com/b)";
+  writeFileSync(file, `- [Plan](https://example.com/a)\n- ${other}\n`);
+  const again = await turn(e.peer, taskId, `remember for you: ${other}`);
+  expect(again.said).toContain("Already remembered");
+  expect(await memory(e.peer, botId)).toHaveLength(2);
+});
+
+it("#8060: a bot saving the address a correction replaced hears that it was corrected", async () => {
+  const e = await setUp();
+  const botId = await bot(e.peer, "Fern");
+  const taskId = await task(e.peer, botId, "Trip");
+  const original = "[Plan](https://example.com/a)";
+  const other = "[Plan](https://example.com/b)";
+  await turn(e.peer, taskId, `remember for you: ${original}`);
+  await turn(e.peer, taskId, `correct for you: Plan => ${other}`);
+  const again = await turn(e.peer, taskId, `remember for you: ${original}`);
+  expect(again.said).toContain("That was corrected");
+  expect((await turn(e.peer, taskId, `remember for you: ${other}`)).said).toContain(
+    "Already remembered",
+  );
+});
+
 describe("#5363: a memory longer than a turn is given", () => {
   const FULL = Array.from({ length: 10 }, (_, n) => `- Bed ${n}: ${"dry soil ".repeat(200)}`);
   const NOTE = "Anna prefers trains.";

@@ -157,6 +157,23 @@ it("#4124: a new bot's form goes with it to another computer under its own id", 
   expect(next.takeForm("e2")).toMatchObject(typed);
 });
 
+it("#8014: a picture picked before typing in New bot survives a restart on its own computer", async () => {
+  const { firstChoice } = await import("@clawtrate/core");
+  const blank = { id: "a", name: "", job: "", request: "", picture: null };
+  for (const upload of [null, "data:image/png;base64,AQID"]) {
+    const at = await start(forms);
+    at.saveForm("e1", blank);
+    expect(storage.size).toBe(0);
+    const chosen = { ...blank, picture: { choice: firstChoice("lantern", "blue"), upload } };
+    at.saveForm("e1", chosen);
+    const next = await start(forms);
+    expect(next.takeForm("e2")).toBeNull();
+    expect(next.takeForm("e1")).toMatchObject(chosen);
+    next.saveForm("e1", blank);
+    expect((await start(forms)).takeForm("e1")).toBeNull();
+  }
+});
+
 it("#6638: a form is whole after every start: its words, picture, permission, subscription, model and effort", async () => {
   const { firstChoice } = await import("@clawtrate/core");
   const whole = {
@@ -501,6 +518,19 @@ it("#7086: a message counts as unsent for its own engine alone, with words, with
   // Typed and not in the browser's storage, it is this window's own.
   at.writeDraft("engine:e1|beds", "Water", true);
   expect(at.unsentAt("e1")).toBe(true);
+});
+
+it("#8068: waiting for Undo keeps just that bot's drafts through the first complete list", async () => {
+  const at = await start(() => import("../src/bots/forget-typed.ts"));
+  await typeAll("e1", "moss", "beds");
+  await typeAll("e1", "fern", "pond");
+  at.forgetBotLater("e1", "moss", ["beds"]);
+  at.forgetBotLater("e1", "fern", ["pond"]);
+  at.endGone("e1", [], true, (id) => id === "moss");
+  expect(left("knowledge:moss")).not.toEqual([]);
+  expect([...left("fern"), ...left("pond")]).toEqual([]);
+  at.finishBotDelete("e1", "moss", false);
+  expect(storage.size).toBe(0);
 });
 
 it("#4124: a deleted bot takes along what was typed for it and its tasks, at the next start while Undo can bring it back", async () => {

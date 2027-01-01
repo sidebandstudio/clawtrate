@@ -10,6 +10,12 @@
 // keep(ids) says how many it holds: 0 where the method is missing or has another shape, and then it
 // has changed nothing. If a later Electron removes notifications another way, this has no effect and
 // they go when the app quits, as they did before.
+//
+// It also holds the app's one read of the room macOS can make: freeForImportantUse(folder) promises
+// the bytes free on that folder's volume with what macOS removes by itself when an app needs room
+// (src/main/update-room.ts), or -1 where macOS doesn't say within a second. The read asks a system
+// service and can take a while, so it runs beside the main thread. Node has no such figure: statfs
+// leaves out what macOS could remove.
 #define NAPI_VERSION 8
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
@@ -58,10 +64,80 @@ static napi_value keep(napi_env env, napi_callback_info info) {
     return held;
 }
 
-NAPI_MODULE_INIT() {
+typedef struct {
+    napi_async_work work;
+    napi_deferred answer;
+    char folder[PATH_MAX];
+    double bytes;
+} FreeRead;
+
+/**
+ * Off the main thread: nothing of Node is touched here. Node waits for this to return before the app
+ * can end, and nothing can stop it once it runs. So macOS is asked on a thread of the system's own,
+ * which holds up no quit, and waited for one second. That block may outlive `read`: it keeps the
+ * folder and what it found itself.
+ */
+static void readFree(napi_env env, void *data) {
+    FreeRead *read = data;
+    @autoreleasepool {
+        NSURL *folder = [NSURL fileURLWithFileSystemRepresentation:read->folder isDirectory:YES relativeToURL:nil];
+        dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+        __block double found = -1;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+                NSNumber *bytes = nil;
+                if ([folder getResourceValue:&bytes
+                                      forKey:NSURLVolumeAvailableCapacityForImportantUsageKey
+                                       error:NULL] &&
+                    bytes != nil)
+                    found = bytes.doubleValue;
+            }
+            dispatch_semaphore_signal(answered);
+        });
+        // `found` is read only once the block is done with it.
+        if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0)
+            read->bytes = found;
+    }
+}
+
+static void answerFree(napi_env env, napi_status status, void *data) {
+    FreeRead *read = data;
+    napi_value bytes = NULL;
+    if (napi_create_double(env, status == napi_ok ? read->bytes : -1, &bytes) == napi_ok)
+        napi_resolve_deferred(env, read->answer, bytes);
+    napi_delete_async_work(env, read->work);
+    free(read);
+}
+
+static napi_value freeForImportantUse(napi_env env, napi_callback_info info) {
+    size_t count = 1;
+    size_t length = 0;
+    napi_value folder = NULL;
+    napi_value name = NULL;
+    napi_value promise = NULL;
+    FreeRead *read = calloc(1, sizeof(FreeRead));
+    if (read == NULL) return NULL;
+    read->bytes = -1;
+    if (napi_get_cb_info(env, info, &count, &folder, NULL, NULL) == napi_ok && count == 1 &&
+        napi_get_value_string_utf8(env, folder, read->folder, sizeof(read->folder), &length) == napi_ok &&
+        napi_create_string_utf8(env, "freeForImportantUse", NAPI_AUTO_LENGTH, &name) == napi_ok &&
+        napi_create_promise(env, &read->answer, &promise) == napi_ok &&
+        napi_create_async_work(env, NULL, name, readFree, answerFree, read, &read->work) == napi_ok &&
+        napi_queue_async_work(env, read->work) == napi_ok)
+        return promise;
+    free(read);
+    return NULL;
+}
+
+static bool export(napi_env env, napi_value exports, const char *name, napi_callback call) {
     napi_value function = NULL;
-    if (napi_create_function(env, "keep", NAPI_AUTO_LENGTH, keep, NULL, &function) != napi_ok ||
-        napi_set_named_property(env, exports, "keep", function) != napi_ok)
+    return napi_create_function(env, name, NAPI_AUTO_LENGTH, call, NULL, &function) == napi_ok &&
+           napi_set_named_property(env, exports, name, function) == napi_ok;
+}
+
+NAPI_MODULE_INIT() {
+    if (!export(env, exports, "keep", keep) ||
+        !export(env, exports, "freeForImportantUse", freeForImportantUse))
         return NULL;
     return exports;
 }

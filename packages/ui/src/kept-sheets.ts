@@ -102,7 +102,10 @@ export const forgetBotSheets = (engineId: string, botId: string): void =>
   forget(engineId, (_, bot) => bot === botId);
 
 /** So does what was left in the sheet of a bot, team or routine that its engine doesn't have any more. */
-export function forgetRemovedSheets(state: ClawtrateState): void {
+export function forgetRemovedSheets(
+  state: ClawtrateState,
+  mayReturn: (botId: string) => boolean = () => false,
+): void {
   const { connection, bots, botTeams, routines } = state;
   const { gatewayId } = connection;
   if (gatewayId === null || connection.status !== "connected" || connection.saved) return;
@@ -128,13 +131,15 @@ export function forgetRemovedSheets(state: ClawtrateState): void {
     routines.status === "loaded" &&
     routines.omitted === 0 &&
     routines.listedOn === connection.hello;
-  forget(
-    gatewayId,
-    (_, botId, kind, id) =>
+  forget(gatewayId, (_, botId, kind, id) => {
+    // A delete can take the bot and its routines off the list before it offers Undo.
+    if (botId !== null && mayReturn(botId)) return false;
+    return (
       (botId !== null && listed && !bots.some((bot) => bot.id === botId)) ||
       (kind === "routine" &&
         (removed?.id === id || (complete && !routines.routines.some((each) => each.id === id)))) ||
       (kind === "subscription-name" && removedAccount(id)) ||
-      (kind === "team" && botTeams !== undefined && !botTeams.some((team) => team.id === id)),
-  );
+      (kind === "team" && botTeams !== undefined && !botTeams.some((team) => team.id === id))
+    );
+  });
 }

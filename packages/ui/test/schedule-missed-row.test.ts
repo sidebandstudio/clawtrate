@@ -202,3 +202,28 @@ describe("a missed run on its row", () => {
     );
   });
 });
+
+it("#7998: Schedule shows and reads which limit skipped a repeating run until paused or run again", () => {
+  for (const [lastSkip, limit] of [
+    ["run-limit", "daily run"],
+    ["week-limit", "weekly"],
+  ] as const) {
+    const skipped = daily({ lastRunAt: NOW, lastStatus: "skipped", lastSkip });
+    const row = list([skipped]);
+    expect(row.text).toContain(`Skipped at its ${limit} limit`);
+    const reason = `skipped at its ${limit} limit`;
+    expect(row.labels).toContainEqual(expect.stringContaining(reason));
+    const busy = { ...skipped, lastTurn: "running" as const };
+    expect(rowLabel(busy, "Otto", NOW, null, "Waiting for a computer")).toContain(
+      `${reason}, waiting for a computer`,
+    );
+    for (const changed of [
+      { ...skipped, enabled: false, nextRunAt: null },
+      daily({ lastRunAt: NOW, lastStatus: "ok", lastTurn: "done" }),
+    ]) {
+      const clear = list([changed]);
+      expect(clear.text).not.toContain("Skipped at");
+      expect(clear.labels.join(" ")).not.toContain("skipped at");
+    }
+  }
+});

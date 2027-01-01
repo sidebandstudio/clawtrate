@@ -168,6 +168,7 @@ import {
   keepFiles,
   keepRefused,
   keepsFilesAway,
+  holdsFile,
   keptFilesOf,
   letGoFiles,
   letGoIds,
@@ -4958,16 +4959,20 @@ export function Composer({
       };
       handing.current.add(key);
       // The host keeps a file for the computer in front. One read as another came there waits with
-      // its draft: the composer drawn once its chat is open again hands it over.
+      // its draft: the composer drawn once its chat is open again hands it over. So does one the
+      // host refused once another computer was in front.
       const { botHomeId } = bridge.getState();
+      const inFront = () => bridge.getState().botHomeId === botHomeId;
       void file.arrayBuffer().then(
         async (data) => {
-          if (bridge.getState().botHomeId !== botHomeId) return;
+          if (!inFront()) return;
+          const given = { name: file.name, type: chip.mimeType, data };
           try {
-            const info = await bridge.attach({ name: file.name, type: chip.mimeType, data });
+            const info = await bridge.attach(given, () => holdsFile(key));
             settle({ info, file: null, error: null }, info);
           } catch (error) {
-            settle({ error: error instanceof Error ? error.message : String(error) });
+            if (inFront())
+              settle({ error: error instanceof Error ? error.message : String(error) });
           }
         },
         () => settle({ file: null, unreadable: true }),

@@ -120,6 +120,15 @@ describe("checking", () => {
         { reason: "no-room", missing: 1_600_000_000 },
         { reason: "failed", detail: "no-room", missing: 1_600_000_000 },
       ],
+      // #8386: one that says what is needed and what is free, and one that says no such pair.
+      [
+        { reason: "no-room", missing: 1, room: { needed: 3, free: 2 } },
+        { reason: "failed", detail: "no-room", missing: 1, room: { needed: 3, free: 2 } },
+      ],
+      [
+        { reason: "no-room", missing: 1, room: { needed: 2, free: 3 } },
+        { reason: "failed", detail: "no-room", missing: 1 },
+      ],
       // An engine from before the number, and one that says no number.
       [{ reason: "no-room" }, { reason: "failed", detail: "no-room" }],
       [

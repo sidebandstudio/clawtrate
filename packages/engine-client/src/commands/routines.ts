@@ -127,6 +127,12 @@ type Turn = {
   failureKind?: string;
   failureMessage?: string;
   signIn?: string;
+  /** What the engine's card has beside it (`Turn.failureDetail`), and where it failed (`RoutineRun`). */
+  failureDetail?: string;
+  /** The model the agent refused, when the engine recorded it. */
+  failureChoice?: string;
+  elsewhere?: boolean;
+  ranOn?: string;
   /** When it ended; null or absent where the engine doesn't say. */
   endedAt?: number | null;
   waiting?: true;
@@ -204,6 +210,24 @@ const skipOf = (
   return skip === undefined ? {} : { lastSkip: skip };
 };
 
+/** How a turn failed; a kind this app doesn't know is `other`. */
+const failureKindOf = (turn: NonNullable<Turn>): RoutineFailure => {
+  const kind: unknown = turn.failureKind;
+  return ROUTINE_FAILURES.find((each) => each === kind && each !== "not-started") ?? "other";
+};
+
+/** How a run's turn failed, what the engine said beside it, and on which computer. */
+const failedAs = (turn: NonNullable<Turn>) => ({
+  failure: failureKindOf(turn),
+  ...(typeof turn.failureDetail === "string" &&
+    turn.failureDetail !== "" && { failureDetail: turn.failureDetail }),
+  ...(turn.failureKind === "model-refused" &&
+    typeof turn.failureChoice === "string" &&
+    turn.failureChoice !== "" && { failureChoice: turn.failureChoice }),
+  ...(typeof turn.elsewhere === "boolean" && { elsewhere: turn.elsewhere }),
+  ...(typeof turn.ranOn === "string" && { ranOn: turn.ranOn }),
+});
+
 /**
  * Why the last run failed, by kind: how its turn failed, a kind this app doesn't know being
  * `other`; or that the engine could not start it. Nothing for a run that didn't fail.
@@ -213,9 +237,7 @@ function failureOf(
   turn: Turn,
 ): { lastFailure: RoutineFailure } | Record<string, never> {
   if (turn !== null && turn.state === "failed") {
-    const kind: unknown = turn.failureKind;
-    const known = ROUTINE_FAILURES.find((each) => each === kind && each !== "not-started");
-    return { lastFailure: known ?? "other" };
+    return { lastFailure: failureKindOf(turn) };
   }
   return status === "failed" ? { lastFailure: "not-started" } : {};
 }
@@ -419,6 +441,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     ...(skip === undefined ? {} : { skip }),
     ...(missed === undefined ? {} : { missed }),
     ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
+    ...(failedTurn && run.turn && failedAs(run.turn)),
     completion: null,
     error: routineRunReason(failedTurn ? (run.turn?.failureMessage ?? null) : run.reason),
     ...(failedTurn &&

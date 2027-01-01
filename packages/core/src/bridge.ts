@@ -3106,9 +3106,14 @@ export type ClawtrateBridge = {
   invoke<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /**
    * Hand a file to the host for a later `sendMessage`. Checked against the
-   * gateway's per-image and per-file ceilings before it is kept.
+   * gateway's per-image and per-file ceilings before it is kept. A host that has a new connection
+   * before the window does may take it only when asked again: `wanted` is read right before that,
+   * and a file taken off its draft meanwhile isn't handed over.
    */
-  attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
+  attach(
+    file: { name: string; type: string; data: ArrayBuffer },
+    wanted?: () => boolean,
+  ): Promise<AttachmentInfo>;
   /**
    * Save bytes the viewer holds to a file the person chooses (the desktop app's
    * save dialog). Absent where the host has none: a browser downloads instead.

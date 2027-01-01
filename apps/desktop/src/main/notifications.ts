@@ -100,6 +100,26 @@ type RequestNotice = RequestOf &
     resultPairing?: string | undefined;
   };
 
+/** What was chosen: a row of the menu, a request from an earlier launch, or any other notification. */
+type ChoiceOrigin = "menu" | "earlier" | "live";
+
+/** Whether what the menu's row named still waits: the menu stays as it opened while the chat moves on. */
+function menuStillOpens(target: NoticeTarget, state: NoticeState): boolean {
+  if (!noticeStillOpens(target, state)) return false;
+  // An earlier question can still be open during a routine's next run.
+  if (noticeRequestOpen(target, state)) return true;
+  // Older engines say only what kind of answer the task needs. And a task can wait on a request
+  // its list of open ones leaves out: its row stays until the chat's next change.
+  const task = state.tasksByBot[target.botId]?.find(
+    (each) => each.key === target.taskKey && each.sessionId === target.sessionId,
+  );
+  return (
+    task?.status === "waiting" &&
+    (task.waitingFor ?? null) === target.card &&
+    task.asking?.requestId === target.requestId
+  );
+}
+
 const REQUEST_ID = "clawtrate-request:";
 /** What the id of one about the app itself starts with in Notification Center (`showOwn`). */
 const OWN_ID = "clawtrate-own:";
@@ -649,7 +669,7 @@ export function startNotifications(options: {
   let pending: {
     target: NoticeTarget;
     homeId: string | undefined;
-    earlier: boolean;
+    origin: ChoiceOrigin;
     pairing: string | undefined;
   } | null = null;
   let unread = true;
@@ -955,20 +975,24 @@ export function startNotifications(options: {
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
-  const choose = (target: NoticeTarget, homeId?: string, late = false, earlier = false) => {
+  const choose = (
+    target: NoticeTarget,
+    homeId: string | undefined,
+    origin: ChoiceOrigin,
+    late = false,
+  ) => {
     if (stopped) return;
     dropChoice();
+    const opens = origin === "menu" ? menuStillOpens : noticeStillOpens;
     if (options.homes) {
       const homes = options.homes.homeClients();
       // A menu action has no home id. It still has to name the exact engine, task and session.
-      const id =
-        homeId ?? [...homes].find(([, client]) => noticeStillOpens(target, client.state))?.[0];
+      const id = homeId ?? [...homes].find(([, client]) => opens(target, client.state))?.[0];
       const client = id && homes.get(id);
-      if (!client || !noticeStillOpens(target, client.state) || !options.homes.useBotHome(id))
-        return;
+      if (!client || !opens(target, client.state) || !options.homes.useBotHome(id)) return;
       homeId = id;
-    }
-    pending = { target, homeId, earlier, pairing: options.current().connection.pairingId };
+    } else if (origin === "menu" && !opens(target, options.current())) return;
+    pending = { target, homeId, origin, pairing: options.current().connection.pairingId };
     options.chosen(late);
   };
 
@@ -1005,7 +1029,7 @@ export function startNotifications(options: {
     const state = stateOf(notice);
     if (state && noticeStillOpens(targetOf(notice), state)) {
       if (!earlier || noticeRequestOpen(notice, state))
-        choose(targetOf(notice), notice.homeId, false, earlier);
+        choose(targetOf(notice), notice.homeId, earlier ? "earlier" : "live");
       else options.comeForward?.();
       return;
     }
@@ -1014,7 +1038,7 @@ export function startNotifications(options: {
       dropChoice();
       if (!waited) return;
       const next = waited.used || waited.away ? undefined : waited.rest.findLast(canOpen);
-      if (next) choose(targetOf(next), next.homeId, true);
+      if (next) choose(targetOf(next), next.homeId, "live", true);
       if (waited.seen && waited.notice.homeId) options.unreached?.(waited.notice.homeId);
     };
     const timer = options.setTimer(over, MAX_CHOICE_WAIT_MS);
@@ -1035,7 +1059,7 @@ export function startNotifications(options: {
       pending = null;
       options.comeForward?.();
     }
-    choose(targetOf(notice), notice.homeId);
+    choose(targetOf(notice), notice.homeId, "live");
   };
   /** The last of `results` whose chat isn't known to be gone, with those before it. */
   const leftOf = (results: RequestNotice[]) => {
@@ -1047,14 +1071,15 @@ export function startNotifications(options: {
     const left = leftOf(results);
     if (!left) return options.comeForward?.();
     // A result names no request: it opens by its chat alone.
-    if (canOpen(left.notice)) return choose(targetOf(left.notice), left.notice.homeId);
+    if (canOpen(left.notice)) return choose(targetOf(left.notice), left.notice.homeId, "live");
     chooseOnceRead(left.notice, false, left.rest);
   };
   /** What was waited for is gone: the next opens, or is waited for in what is left of the wait. */
   const openNext = ({ rest, used, away }: WaitingChoice) => {
     const left = used || away ? null : leftOf(rest);
     if (!left) return dropChoice();
-    if (canOpen(left.notice)) return choose(targetOf(left.notice), left.notice.homeId, true);
+    if (canOpen(left.notice))
+      return choose(targetOf(left.notice), left.notice.homeId, "live", true);
     Object.assign(waitingChoice!, left);
   };
   /** What waits opens if it still asks, on the same engine; a computer removed ends the wait. */
@@ -1075,7 +1100,7 @@ export function startNotifications(options: {
     dropChoice();
     if (used || away) return;
     if (earlier ? !noticeRequestOpen(notice, state) : requestSettled(notice, state)) return;
-    choose(targetOf(notice), notice.homeId, true, earlier);
+    choose(targetOf(notice), notice.homeId, earlier ? "earlier" : "live", true);
   };
   const done = (kept: Kept) => {
     kept.gone = true;
@@ -1972,7 +1997,8 @@ export function startNotifications(options: {
 
   return {
     ready,
-    choose,
+    /** The person chose the menu's row: it opens only what it named, while that still waits. */
+    choose: (target: NoticeTarget) => choose(target, undefined, "menu"),
     /** The bots of the home `homeId` whose switch is off, whichever home the window shows. */
     offIn: (homeId: string): readonly { id: string; until: number | null }[] => [
       ...offFor(homeId).map((id) => ({ id, until: null })),
@@ -2120,12 +2146,17 @@ export function startNotifications(options: {
     /** The notification the person chose, once, while it still names that very task. */
     take(): NoticeTarget | null {
       if (!pending) return null;
-      const { target, homeId, earlier, pairing } = pending;
+      const { target, homeId, origin, pairing } = pending;
       pending = null;
       const state = options.current();
       if (homeId && state.botHomeId !== homeId) return null;
       if (state.connection.pairingId !== pairing) return null;
-      if (earlier ? !noticeRequestOpen(target, state) : mac && requestSettled(target, state))
+      if (origin === "menu") return menuStillOpens(target, state) ? target : null;
+      if (
+        origin === "earlier"
+          ? !noticeRequestOpen(target, state)
+          : mac && requestSettled(target, state)
+      )
         return null;
       return noticeStillOpens(target, state) ? target : null;
     },
