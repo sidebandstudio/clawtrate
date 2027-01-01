@@ -177,6 +177,11 @@ function setting({
     ok("turn.begin", { turnId });
     return turnId;
   };
+  /** From here on the tool is called in a new chat of Ada's. */
+  const newChat = () => {
+    const made = ok("task.create", { botId: "ada", title: "" });
+    taskId = String(made.events.find((event) => event.kind === "task.created")!.taskId);
+  };
   /** The run a routine of Ada's began, as Run now starts it, in a task of its own; its id. */
   const routine = () => {
     const checkIn = ok("checkin.create", {
@@ -276,7 +281,7 @@ function setting({
   const undo = (changeId: string) => commit("setting.undo", { changeId });
   const requests = () => record.snapshot(taskId).requests;
   return {
-    ...{ record, write, ok, commit, work, home, asked, routine, messaged, ended },
+    ...{ record, write, ok, commit, work, home, asked, newChat, routine, messaged, ended },
     taskId: () => taskId,
     ...{
       cards,
@@ -2263,6 +2268,36 @@ describe("#9113: a bot's limits raised or taken off", () => {
       refused: expect.stringContaining("Use a whole number from"),
     });
     expect(s.cards).toHaveLength(2);
+  });
+
+  it("#9113: asked in another chat of the bot's, a raise and no limit ask just the same, as the limit is the bot's in every chat", async () => {
+    const s = limited();
+    s.newChat();
+    s.asked();
+    for (const [tool, input, prompt] of [
+      [setRunLimit, { runs_a_day: 11 }, "Raise Ada's daily run limit from 10 to 11?"],
+      [setRunLimit, { runs_a_day: 0 }, "Take off Ada's daily run limit of 10?"],
+      [
+        setWeekLimit,
+        { tokens: 1_000_001 },
+        "Raise Ada's weekly limit from 1,000,000 to 1,000,001 tokens?",
+      ],
+      [setWeekLimit, { tokens: 0 }, "Take off Ada's weekly limit of 1,000,000 tokens?"],
+    ] as const) {
+      s.answers.push(DECLINE);
+      expect(await s.call(tool, input), prompt).toMatchObject({ refused: DECLINED });
+      expect(s.cards.at(-1)!.prompt).toBe(prompt);
+      expect([s.ada().runsADay, s.ada().weekLimit]).toEqual([10, s.kept]);
+    }
+  });
+
+  it("#9113: a bot names no other bot whose limit it changes, and a copy it makes keeps the limits", async () => {
+    expect(Object.keys(setRunLimit.input)).toEqual(["runs_a_day"]);
+    expect(Object.keys(setWeekLimit.input)).toEqual(["tokens"]);
+    const s = limited();
+    const { made } = s.ok("bot.duplicate", { botId: "ada", name: "Ada two" }).receipt;
+    const copy = s.record.view((state) => state.bot(made[0]!))!;
+    expect([copy.runsADay, copy.weekLimit?.tokens]).toEqual([10, WEEK.tokens]);
   });
 
   it("#9113: a routine or another bot's message raises no limit and gets no card", async () => {
