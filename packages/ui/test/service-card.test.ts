@@ -744,18 +744,18 @@ describe("what the chat reads", () => {
     await change({ task: task(undefined) });
     const reads = sent.length;
     engine.has = [card({ ...failed, stands: "expired" })];
-    await act(() => vi.advanceTimersByTimeAsync(59_000));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(59_000)));
     expect(now()).toEqual(["failed"]);
     expect(sent).toHaveLength(reads);
     engine.down = true;
-    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
     expect(now()).toEqual(["failed"]);
     engine.down = false;
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
     expect(now()).toEqual(["expired"]);
     // With nothing left to wait for, nothing is read again.
     const over = sent.length;
-    await act(() => vi.advanceTimersByTimeAsync(20 * 60_000));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(20 * 60_000)));
     expect(sent).toHaveLength(over);
   });
 
