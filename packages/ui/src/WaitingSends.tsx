@@ -259,7 +259,7 @@ function WaitingRow({
             className="link-button"
             disabled={!connected}
             onClick={(event) =>
-              !isSecondClick(event) && sendCanceled(bridge, chat.taskKey, { name, send })
+              !isSecondClick(event) && void sendCanceled(bridge, chat.taskKey, { name, send })
             }
           >
             Send

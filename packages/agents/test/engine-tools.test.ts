@@ -284,7 +284,7 @@ describe("a card for one of the engine's tools", () => {
       "Change how hard Pip thinks: High",
     );
     expect(engineToolPrompt("set_effort", { effort: "xhigh" }, { botName: "Pip" })).toBe(
-      "Change how hard Pip thinks: Xhigh",
+      "Change how hard Pip thinks: Extra high",
     );
     // The longest level a model's list may name is said whole, so no two read the same.
     const long = "x".repeat(100);
@@ -472,7 +472,9 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   refresh_models: { subscription: "claude" },
   list_computers: {},
   check_for_update: {},
+  connect_app: { app: "Slack" },
   list_devices: {},
+  read_usage: {},
   read_app_settings: {},
   change_app_setting: { setting: "appearance", value: "dark" },
   check_app_update: {},

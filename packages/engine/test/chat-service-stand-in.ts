@@ -673,7 +673,7 @@ function talk(peer: Peer) {
       ).filter(({ isMain }) => !isMain),
     /** A task as it is now. */
     snapshot: (taskId: string) =>
-      new Promise<Pick<Snapshot, "messages" | "turns" | "items">>((resolve) => {
+      new Promise<Pick<Snapshot, "messages" | "turns" | "items" | "requests">>((resolve) => {
         answers.set(`task ${taskId}`, (frame) => resolve(frame as never));
         peer.send({ t: "follow", stream: "task", taskId });
         peer.send({ t: "unfollow", stream: "task", taskId });
@@ -701,6 +701,7 @@ export async function chatEngine(
     can = () => ({}),
     program,
     opening,
+    serial,
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
@@ -719,6 +720,8 @@ export async function chatEngine(
     program?: Pick<AgentAdapter, "openSession">;
     /** What a session waits for before it opens. */
     opening?: (input: OpenSessionInput) => Promise<void> | undefined;
+    /** The serial number of the Mac it is on, by which a copied home is found. */
+    serial?: string;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -761,6 +764,7 @@ export async function chatEngine(
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
+    ...(serial !== undefined && { serial: async () => serial }),
     ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),
   });
   let closed = false;

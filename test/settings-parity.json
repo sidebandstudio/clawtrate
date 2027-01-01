@@ -256,6 +256,7 @@
     "send_file",
     "preview_page",
     "render_page",
+    "read_usage",
     "list_apps",
     "read_app",
     "read_app_records",

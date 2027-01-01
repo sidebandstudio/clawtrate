@@ -33,6 +33,7 @@ import {
   readAll,
   Transfer,
   type FetchCause,
+  type FindProxy,
   type Trust,
   MAX_FEED_BYTES,
   FEED_TIMEOUT_MS,
@@ -161,6 +162,8 @@ export interface UpdateEngineOptions {
    * as well (`trust`).
    */
   readonly signedFeedKeys?: readonly string[];
+  /** The way the system names for an address. Without it every request is direct. */
+  readonly findProxy?: FindProxy;
   readonly onState?: (state: UpdateState) => void;
   /** Tests only: allow `http://127.0.0.1:<port>`. */
   readonly loopbackHttpForTests?: LoopbackHttpForTests;
@@ -386,7 +389,15 @@ export class UpdateEngine {
       Math.min(idleTimeoutMs, feedTimeoutMs),
     ));
     try {
-      const response = await open(url, transfer, limit, this.userAgent, undefined, this.trust);
+      const response = await open(
+        url,
+        transfer,
+        limit,
+        this.userAgent,
+        undefined,
+        this.trust,
+        this.options.findProxy,
+      );
       return await readAll(response, transfer, limit);
     } finally {
       transfer.done();
@@ -455,6 +466,7 @@ export class UpdateEngine {
             this.options.loopbackHttpForTests,
           ),
         this.trust,
+        this.options.findProxy,
       );
       response.once("close", () => {
         if (!response.complete) transfer.recordCause("unreachable");

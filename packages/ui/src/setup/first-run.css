@@ -328,6 +328,24 @@
   flex: 1;
 }
 
+/* A sign-in that has waited a while: its state, its page again and what else to do, each a line. */
+.fr-acts[data-slow] > .fr-state,
+.fr-page-again {
+  flex-basis: 100%;
+}
+
+.fr-page-again {
+  margin-bottom: 6px;
+}
+
+.fr-page-again > .fr-line {
+  margin-bottom: 0;
+}
+
+.fr-page-again > .fr-acts + .fr-line {
+  margin-top: 8px;
+}
+
 /* Sign-ins that wait, or that the person cancelled, over Get started on home. */
 .fr-home {
   display: grid;
