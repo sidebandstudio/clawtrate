@@ -258,6 +258,61 @@ it("#9097: a bot at work is named and finishes its turn, and then the restart co
   expect(s.askRestart).toHaveBeenCalledOnce();
 });
 
+it("#9097: a bot whose run the engine only tells of as the restart begins is waited for, unasked", async () => {
+  const s = stand();
+  await s.mac.open();
+  // The update has the engine start nothing more, and hears what runs, before it asks.
+  s.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
+    s.bot("running");
+    expect(await question()).toBe("cancel");
+    return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
+  });
+  s.answers.push("stop");
+  s.mac.update(id);
+  await s.at("waiting");
+  expect(s.shown).not.toHaveBeenCalled();
+  expect(s.mac.get()).toMatchObject({
+    step: { kind: "waiting", for: "bots" },
+    working: [{ bot: "Otto" }],
+    last: null,
+  });
+  s.answers.length = 0;
+  s.bot("idle");
+  await s.at("restarting");
+  expect(s.askRestart).toHaveBeenCalledTimes(2);
+});
+
+it("#9097: a bot that finished again before the restart was let go doesn't end the update", async () => {
+  const s = stand();
+  await s.mac.open();
+  s.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
+    s.bot("running");
+    await question();
+    s.bot("idle");
+    return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
+  });
+  s.mac.update(id);
+  await s.at("restarting");
+  expect(s.askRestart).toHaveBeenCalledTimes(2);
+});
+
+it("#9097: once macOS has the file, or with Update now, a bot at work is asked about", async () => {
+  for (const now of [false, true]) {
+    const s = stand();
+    await s.mac.open();
+    s.answers.push("cancel");
+    s.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
+      if (!now) expect(await question()).toBe("cancel");
+      s.bot("running");
+      s.answers.push("stop");
+      expect(await question()).toBe(now ? "cancel" : "stop");
+      return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
+    });
+    s.mac.update(id, { now });
+    await vi.waitFor(() => expect(s.shown).toHaveBeenCalledTimes(now ? 1 : 2));
+  }
+});
+
 it("#9097: Update now asks about the bot, and Cancel goes back to waiting for it", async () => {
   const s = stand();
   await s.mac.open();

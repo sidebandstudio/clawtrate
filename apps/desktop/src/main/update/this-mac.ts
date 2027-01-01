@@ -466,6 +466,7 @@ export function thisMacUpdate(options: ThisMacOptions) {
       publish();
       let stays = false;
       let asked = false;
+      let waits = false;
       const answered = (answer: RestartAnswer) => {
         of.at = "restart";
         stays = answer === "cancel";
@@ -473,7 +474,11 @@ export function thisMacUpdate(options: ThisMacOptions) {
         return answer;
       };
       const { outcome } = await updates.askRestart(offerId, seen, () => {
+        // By its first question the engine starts no run and has said which ones go on: the list can
+        // be late with one that just began. It is waited for, as said, not asked about.
+        waits = !asked && !of.now && hold() !== null;
         asked = true;
+        if (waits) return "cancel";
         const answer = of.question(() => {
           of.at = "asking";
           publish();
@@ -491,6 +496,7 @@ export function thisMacUpdate(options: ThisMacOptions) {
         await next();
         continue;
       }
+      if (waits) continue;
       // The file stays, and the next press looks for room again.
       if (install.kind === "restart-available" && install.needsRoom)
         return void fail("restart", of.app!, "no-room", { room: install.needsRoom });
