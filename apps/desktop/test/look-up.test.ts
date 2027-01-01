@@ -63,8 +63,9 @@ it("#9361: another computer's name is never looked up by Node, which a quit woul
   const dial = dialSameComputer({ home: "/nowhere", lookup: lookUpBy(resolve) });
   const { port } = server.address() as AddressInfo;
   // One paired on the local network, and one by an address of its owner's.
+  const lan = { pin: "A".repeat(43), hosts: [] };
   for (const [host, kept] of [
-    ["studio.local", { lan: { pin: "A".repeat(43), hosts: [] } }],
+    ["studio.local", { lan }],
     ["studio.test", undefined],
   ] as const) {
     const socket = dial(`wss://${host}:${port}/ws`, kept);
