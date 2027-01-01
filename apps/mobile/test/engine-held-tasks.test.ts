@@ -811,7 +811,7 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
       expect(native.alerts[0]!.message).toContain(
         "2 apps made here that you haven't saved go too, with everything kept in them. Saved apps stay in Apps.",
       );
-      const appId = apps()![0]!.id;
+      const [appId, kept] = apps()!.map((each) => each.id) as [string, string];
       await act(() => other.apply({ type: "saveApp", appId, stamp: stamp(other.client) }));
       await answer("Delete");
       await settle(() => native.alerts.length === 2);
@@ -821,11 +821,19 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
       expect(native.alerts[1]!.message).toContain(
         "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.",
       );
-      expect(chat.sent("task.delete")).toMatchObject([{ reviewedApps: 2 }]);
+      // By their ids too: another app in one's place is another question (#9375).
+      const first = {
+        reviewedApps: 2,
+        reviewedAppIds: expect.arrayContaining([appId, kept]) as string[],
+      };
+      expect(chat.sent("task.delete")).toMatchObject([first]);
       expect(apps()).toHaveLength(2);
       await answer("Delete");
       await settle(() => all(renderer, row).length === 0 && apps()?.length === 1);
-      expect(chat.sent("task.delete")).toMatchObject([{ reviewedApps: 2 }, { reviewedApps: 1 }]);
+      expect(chat.sent("task.delete")).toMatchObject([
+        first,
+        { reviewedApps: 1, reviewedAppIds: [kept] },
+      ]);
       expect(apps()).toMatchObject([{ id: appId, saved: true }]);
     },
   );

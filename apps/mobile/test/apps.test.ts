@@ -750,7 +750,12 @@ describe("app history", () => {
       "Delete for good",
     ]);
     await press("app-restore-Sets");
-    expect(send).toHaveBeenCalledWith({ type: "restoreApp", appId: sets.id, stamp });
+    expect(send).toHaveBeenCalledWith({
+      type: "restoreApp",
+      appId: sets.id,
+      removedAt: removed.removedAt,
+      stamp,
+    });
     expect(byId("app-restore-Sets")).toHaveLength(0);
     await press("app-purge-Books");
     expect(send).toHaveBeenCalledTimes(3);
