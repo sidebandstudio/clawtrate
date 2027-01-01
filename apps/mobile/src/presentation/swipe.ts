@@ -6,7 +6,7 @@
 // swipe mirrored. components/SwipeRow.tsx draws it. Pure, so the unit tests cover it; those the gesture
 // calls are worklets, so the same rules run on the UI thread.
 
-/** Each action's width behind the row, in points. */
+/** Each action's minimum width behind the row, in points. */
 export const SWIPE_ACTION_WIDTH = 84;
 /** How far a finger goes sideways before the touch is a swipe and no longer a tap or a hold. */
 export const SWIPE_SLOP = 12;
