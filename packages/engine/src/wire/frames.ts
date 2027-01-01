@@ -3702,6 +3702,8 @@ export interface SubscriptionSignIn {
   lastSignInId?: string | null;
   /** As on an agent's row (#6713). */
   signingInId?: string | null;
+  /** As on an agent's row (#8994). */
+  signInSlow?: true;
   /**
    * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
    * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
@@ -4060,6 +4062,12 @@ export interface ShellAgent {
   installUnfinished: boolean;
   /** While the sign-in program the engine started runs. */
   signingIn: boolean;
+  /**
+   * That sign-in, whose page opens on the engine's computer, has waited for `SIGN_IN_SLOW_MS`, and
+   * its program still runs: the page may not have opened. Only Claude Code's and Codex's own, and
+   * only told to an app that starts them.
+   */
+  signInSlow?: true;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
   /**

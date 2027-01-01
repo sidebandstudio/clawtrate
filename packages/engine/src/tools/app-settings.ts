@@ -97,7 +97,8 @@ export const APP_SETTINGS_TOOL_WORDS = {
   staysBeta: (version: string, device: string | undefined) =>
     `Clawtrate ${version} keeps running on ${at(device)} until a newer Stable build is out.`,
   newest: (version: string | undefined, device: string | undefined) =>
-    `No newer build was offered. ${on(device)} is on ${version}.`,
+    `No newer build was offered. ${on(device)} is on ${version}. That is the whole answer: say it in ` +
+    "one sentence and call no other update tool.",
   offered: (version: string | undefined, device: string | undefined) =>
     `Clawtrate ${version} is out for ${at(device)}. Nothing was downloaded. When the person asks ` +
     "for it, check_app_update with download true downloads it.",
@@ -409,7 +410,8 @@ export const checkAppUpdate = defineTool({
   name: "check_app_update",
   description:
     "Looks for a newer version of the Clawtrate app on the device the person is writing from, as " +
-    "Check for updates in its Settings › Updates does, or downloads it with download true. Call it " +
+    "Check for updates in its Settings › Updates does, or downloads it with download true. It is " +
+    'the one to call for "update Clawtrate" (download true) and "is there an update?". Call it ' +
     "only when the person asks for that in this chat. It never installs the update or restarts the " +
     "app. Returns what there is and how it gets installed, or why it couldn't look.",
   input: {

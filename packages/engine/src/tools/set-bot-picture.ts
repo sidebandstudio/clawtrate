@@ -14,7 +14,8 @@ export const setBotPicture = defineTool({
     "Changes your own picture, the one the person sees for you: either a drawn creature in a " +
     "colour, or a PNG, JPEG or WebP file in your own folder (at most 2 MB). Give creature and " +
     `colour, or file, not both. ${PICTURE_FILE_RULE} ` +
-    "Returns once the picture is saved, or why it was refused.",
+    "The task shows a line saying you changed it, and the person can undo it. Returns once the " +
+    "picture is saved, or why it was refused.",
   input: {
     creature: z.string().max(100).optional().describe("A creature to draw, in a word or two."),
     colour: z.string().max(100).optional().describe("Its colour, in a word or two."),
@@ -33,8 +34,8 @@ export const setBotPicture = defineTool({
     if (file && bytes)
       await keysReviewed(context, [{ parts: file.split(/[\\/]/), bytes: () => bytes }]);
     const picture = bytes ? { bytes: Buffer.from(bytes).toString("base64") } : { creature, colour };
-    const { botId } = context;
-    const result = context.commit("bot.picture", { botId, picture });
+    const { botId, taskId } = context;
+    const result = context.commit("bot.picture", { botId, picture, by: "bot", taskId });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const id = result.receipt.commandId;
     const settled = await context.nextEvent(
@@ -43,6 +44,6 @@ export const setBotPicture = defineTool({
     if (settled === undefined) return "Your picture is being changed.";
     if (typeof settled.payload.failure === "string")
       return refuse("Your picture could not be saved.");
-    return "Your picture is changed.";
+    return "Your picture is changed. The task shows a line saying so, and the person can undo it.";
   },
 });

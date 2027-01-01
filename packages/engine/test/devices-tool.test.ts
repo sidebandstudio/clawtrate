@@ -20,7 +20,7 @@ import { runServe } from "../src/serve.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingCommand } from "../src/setting-changes.ts";
 import { CHANGED, DECLINED } from "../src/tools/asking.ts";
 import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
-import { DEVICE_WORDS, joinedTimes } from "../src/tools/devices.ts";
+import { DEVICE_WORDS, joinedTimes, listDevices } from "../src/tools/devices.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
@@ -257,7 +257,8 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
   it("#3873: the list says what Paired devices shows of each, and no id or address", async () => {
     const e = await engineWith();
     expect(await e.told(LIST)).toBe(
-      "No phones or computers are paired with Studio.\nSharing is off.",
+      "No phones or computers are paired with Studio.\nSharing is off.\n" +
+        "In Clawtrate, this chat can be read only on Studio.",
     );
     const phone = await e.pair("Phone");
     const laptop = await e.pair("Laptop", true);
@@ -272,11 +273,21 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
         /^- Laptop: connected, joined \w+ \d+, [\d:]+ [AP]M, the person is writing from it$/u,
       ),
       "Sharing is on.",
+      "In Clawtrate, this chat can be read only on Studio and the devices paired with it.",
     ]);
     for (const { id } of [phone, laptop]) expect(said).not.toContain(id.slice(-4));
     // Which one is marked isn't said to everyone who reads the chat.
     expect(said).not.toContain("mark");
     expect(cards(await e.now())).toEqual([]);
+  });
+
+  it("#9140: asked who can see a chat, a bot gets one sentence for it, and with a team its people", () => {
+    expect(DEVICE_WORDS.seenBy("Studio", true, ["Sam", "Noor"])).toBe(
+      "In Clawtrate, everyone in the team can read this chat: the owner, Sam, Noor.",
+    );
+    expect(listDevices.description).toContain(
+      "or who can see this chat: then its last line is the whole answer",
+    );
   });
 
   it("#3873: devices of one name are told apart as Paired devices tells them, with the time's zone", () => {

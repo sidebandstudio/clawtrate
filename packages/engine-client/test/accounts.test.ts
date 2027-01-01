@@ -445,6 +445,50 @@ describe("accounts' words on the engine", () => {
     for (const none of Object.keys(steps)) expect(seen({})).not.toHaveProperty(none);
   });
 
+  it("#8994: a sign-in that has waited a while brings its command, which a row whose sign-in the engine starts lacks otherwise", () => {
+    const seen = (more: Partial<ShellAgent>) =>
+      foldShell(
+        welcomedOn(MAC),
+        shellOf(
+          [subscription("codex")],
+          [agentRow("codex", { signInCommand: "codex login", ...more })],
+        ),
+        READ,
+      ).engineAgents?.[0];
+    const waits = { canSignIn: true, signingIn: true };
+    expect(seen({ ...waits, signInSlow: true })).toMatchObject({
+      signInSlow: true,
+      signInCommand: "codex login",
+    });
+    for (const none of ["signInSlow", "signInCommand"])
+      expect(seen(waits)).not.toHaveProperty(none);
+    expect(seen({ canSignIn: false })).toMatchObject({ signInCommand: "codex login" });
+  });
+
+  it("#8994: a named subscription's own sign-in that has waited a while says so on its account alone", () => {
+    const accounts = (more: Partial<ShellSubscription>) =>
+      foldAccounts(
+        welcomedOn(MAC),
+        shellOf(
+          [
+            subscription("codex"),
+            subscription("codex", {
+              ...{ id: "w", name: "Work", isDefault: false, state: "not-signed-in" },
+              ...{ signingIn: true, lastSignIn: null, lastSignInId: null, signingInId: "one" },
+              ...more,
+            }),
+          ],
+          [agentRow("codex")],
+        ),
+        READ,
+        10,
+      ).accounts.accounts;
+    const [own, work] = accounts({ signInSlow: true });
+    expect(own).not.toHaveProperty("ownSignInSlow");
+    expect(work).toMatchObject({ ownSigningIn: true, ownSignInSlow: true });
+    expect(accounts({})[1]).not.toHaveProperty("ownSignInSlow");
+  });
+
   it("places a program on the computer only once a look has found it there", () => {
     const defaults = [subscription("codex"), subscription("claude")];
     const lines = (state: ClawtrateState) =>

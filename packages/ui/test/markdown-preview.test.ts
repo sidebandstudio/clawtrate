@@ -10,12 +10,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "../src/Markdown.tsx";
 import { ARTIFACT_WORDS, nestingOf } from "../src/work/artifact.ts";
-import {
-  ArtifactView,
-  contentPhase,
-  hasViews,
-  type ArtifactPhase,
-} from "../src/work/ArtifactReader.tsx";
+import { ArtifactView, contentPhase, type ArtifactPhase } from "../src/work/ArtifactReader.tsx";
+import { hasViews } from "../src/work/reader-find.ts";
 import type { OfficeWorker } from "../src/work/docx/worker.ts";
 import {
   parseOffThread,

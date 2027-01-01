@@ -29,6 +29,7 @@ import {
 } from "../src/index.ts";
 import { onceWords, zoneCity } from "../src/checkins/schedule-words.ts";
 import { usableTimeZone } from "../src/situation.ts";
+import { MODEL_COST } from "../src/subscriptions/record.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED, TOO_LONG } from "../src/tools/asking.ts";
 import { MAX_BOT_CHECKINS } from "../src/tools/record.ts";
 import { MAX_TASKS_PER_TURN, type ToolPrograms } from "../src/tools/tool.ts";
@@ -694,6 +695,23 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     expect(own.card.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex');
     e.answer(own.card.id, "decline");
     expect(await own.said).toEqual(refused(DECLINED));
+  });
+
+  it("#9109: a bot that doesn't ask asks before another model where replies can be billed by use, and the card says so", async () => {
+    const e = await engine("full");
+    const db = new DatabaseSync(e.path);
+    db.exec(`INSERT INTO subscription_state (subscription_id, limits_json)
+      VALUES ('codex', '{"windows":[],"none":true}')
+      ON CONFLICT (subscription_id) DO UPDATE SET limits_json = excluded.limits_json`);
+    db.close();
+    const { card: up, said } = await e.asked("set_bot_model", {
+      bot: "Bo",
+      subscription: "codex",
+      model: "gpt-b",
+    });
+    expect(up.prompt).toBe(`Change what "Bo" runs on: gpt-b on Codex\n${MODEL_COST}`);
+    e.answer(up.id, "decline");
+    expect(await said).toEqual(refused(DECLINED));
   });
 
   it("#1649: a card for a move names the bot that moves, and one for a new model alone says no move", async () => {

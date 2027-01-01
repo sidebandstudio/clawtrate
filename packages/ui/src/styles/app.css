@@ -1222,6 +1222,16 @@ textarea {
   margin-top: var(--chat-gap, var(--space-4));
 }
 
+/* What comes after the three things to try, in the same section or the next (#9154). */
+.first-suggestions + :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .first-suggestions:last-child)
+  + :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .first-suggestions:last-child)
+  + .history-section
+  > :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line):first-child {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
 /* And what the bot does after the person's message, as far from it: every card of the family, a
    question's and an approval's among them (#4731). */
 .turn[data-role="user"] + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
