@@ -28,9 +28,8 @@ import { themePanel } from "./appearance/theme-panel.ts";
 import { keepShown, landOn } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
 import { SetUpSuggested } from "./bots/BotProposal.tsx";
-import type { OpenTask } from "./cards/context.tsx";
+import { OpenTaskContext, type OpenTask } from "./cards/context.tsx";
 import { HANDED_WORDS } from "./cards/handed-words.ts";
-import { OpenTaskContext } from "./cards/index.ts";
 import { findHistory, searchEarlier } from "./find-history.ts";
 import { taskInSync, transcriptInSync } from "./live-flags.ts";
 import {
@@ -245,7 +244,7 @@ import {
   type ReturnPlace,
   type WayBack,
 } from "./return-place.ts";
-import { command, draftHome, onComposerSent } from "./Composer.tsx";
+import { draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
@@ -273,7 +272,7 @@ import { allBotsListed } from "./whole-lists.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
-import { isMac } from "./shortcut-keys.ts";
+import { command, isMac } from "./shortcut-keys.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the

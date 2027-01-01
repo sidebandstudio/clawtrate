@@ -6,7 +6,7 @@
 // across two lines is found; a page end is not, so nothing is found across two pages.
 
 import { MAX_FIND_MATCHES, MAX_PDF_SEARCH_CHARS } from "@clawtrate/core";
-import { foldCase } from "./reader-find.ts";
+import { foldCase } from "./fold-case.ts";
 
 /** One match: its page, from 0, and where it is in that page's searched text. */
 export type PdfMatch = { page: number; from: number; length: number };

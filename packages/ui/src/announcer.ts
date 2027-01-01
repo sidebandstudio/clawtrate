@@ -1,7 +1,10 @@
 import { drawnWords } from "@clawtrate/engine/drawn-words";
-import { useCallback, useState } from "react";
+import { createContext, useCallback, useState } from "react";
 import { plainPreview, type Run, type TranscriptItem } from "@clawtrate/core";
+import type { MessageControls } from "./Messages.tsx";
 import { itemText } from "./message-words.ts";
+
+export const ControlsContext = createContext<MessageControls | null>(null);
 
 const REPLY_LIMIT = 200;
 /** Far more than is spoken: no more of a long reply is parsed. */
