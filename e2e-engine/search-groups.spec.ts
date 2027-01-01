@@ -1,6 +1,6 @@
-// The search palette's groups on the engine (#2523): the engine can't search routines yet, so a
-// search there asks nothing of them, and finishes with its message and file results and no routines
-// error. Two bots, each with a file the search finds; a task of one holds the message.
+// The search palette's groups on the engine (#2523): a search finishes with its message and file
+// results and no routines error, and finds a routine by its name (#9333). Two bots, each with a file
+// the search finds; a task of one holds the message.
 import { expect, test } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -8,7 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { botsRoot } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
-import { seedBot } from "./seed.ts";
+import { schedule, seedBot, seedRoutine } from "./seed.ts";
 
 // A host and engine of its own: its two bots are the only ones its search covers.
 let record: ReturnType<typeof engineRecord>;
@@ -88,9 +88,27 @@ test("F-033: a search on the engine finishes with message and file results and n
   await expect(palette.getByTestId("search-group-routines")).toHaveCount(0);
   await expect(palette).not.toContainText(/routines?|isn't available yet/i);
   await expect(announcer).not.toContainText(/routines?/i);
-  // Its placeholder offers no routines either.
   await expect(field).toHaveAttribute(
     "placeholder",
-    "Search bots, apps, tasks, messages, files, links and settings",
+    "Search bots, apps, tasks, messages, files, links, routines and settings",
   );
+});
+
+test("#9333: a routine is found by its name, and opens", async ({ page }) => {
+  const botId = await seedBot(host.url, "Basil");
+  await seedRoutine(host.url, {
+    botId,
+    name: "Morning tidings",
+    schedule: schedule({ kind: "cron", expr: "0 8 * * *", tz: "UTC" }),
+  });
+  await page.goto(host.url);
+  await expect(page.getByTestId("bot-list")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+K");
+  const palette = page.getByTestId("search-palette");
+  await palette.getByRole("combobox", { name: "Search" }).fill("tidings");
+  const found = palette.getByTestId("search-group-routines").getByRole("option");
+  await expect(found).toHaveAccessibleName("Routine Morning tidings, Basil, on. Opens routine.");
+  await found.click();
+  await expect(palette).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Morning tidings" })).toBeVisible();
 });
