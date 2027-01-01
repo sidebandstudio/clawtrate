@@ -298,20 +298,33 @@ describe("accounts' words on the engine", () => {
     }
   });
 
-  it("#2109: an agent's row keeps why its install wasn't allowed to run, and drops it once the engine does", () => {
-    const seen = (row: Partial<ShellAgent>, from = welcomedOn(MAC)) =>
-      enforceState(
-        foldShell(from, shellOf([subscription("codex")], [agentRow("codex", row)]), READ),
-      );
-    for (const installRefused of ["blocked-by-policy", "could-not-check"] as const) {
-      const refused = seen({ state: "not-found", canInstall: true, installRefused });
+  it.each([
+    ["blocked-by-policy", "blocked-by-policy"],
+    ["could-not-check", "could-not-check"],
+    ["a-new-reason", "unknown"],
+  ] as const)(
+    "#2109: %s hides the install command and reads as %s until the engine drops the refusal",
+    (reason, expected) => {
+      const pc = welcomedOn({ host: "tower", os: "Windows 11", arch: "x64" });
+      const row = agentRow("codex", {
+        state: "not-found",
+        canInstall: true,
+        installCommand: "install by hand",
+      });
+      const seen = (agent: ShellAgent, from = pc) =>
+        enforceState(foldShell(from, shellOf([subscription("codex")], [agent]), READ));
+      const refused = seen({
+        ...row,
+        installRefused: reason as NonNullable<ShellAgent["installRefused"]>,
+      });
       expect(refused.engineAgents).toMatchObject([
-        { state: "not-found", canInstall: true, installCommand: null, installRefused },
+        { canInstall: true, installCommand: null, installRefused: expected },
       ]);
-      const after = seen({ state: "not-found", canInstall: true }, refused);
+      const after = seen(row, refused);
+      expect(after.engineAgents?.[0]?.installCommand).toBe(row.installCommand);
       expect(after.engineAgents?.[0]).not.toHaveProperty("installRefused");
-    }
-  });
+    },
+  );
 
   it("#5684: a Codex launcher Clawtrate can't start says so wherever it said not there, for its own and a named subscription, and an engine that doesn't send it reads as before", () => {
     const PC = { host: "studio", os: "Windows 11", arch: "x64" };

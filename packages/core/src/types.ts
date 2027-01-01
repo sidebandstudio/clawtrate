@@ -1784,9 +1784,9 @@ export type EngineAgent = {
   /**
    * Why the last install didn't run, on Windows: a setting of the PC doesn't allow the installer, or
    * the engine couldn't tell whether it does. While it stands `installCommand` is null, and a press
-   * tries again. Absent from an engine from before it.
+   * tries again. A reason this app doesn't recognize is `unknown`. Older engines omit the field.
    */
-  installRefused?: "blocked-by-policy" | "could-not-check";
+  installRefused?: "blocked-by-policy" | "could-not-check" | "unknown";
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**

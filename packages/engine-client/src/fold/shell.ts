@@ -439,14 +439,21 @@ const agentOf = (agent: ShellAgent, windows: boolean): EngineAgent => ({
   ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
   ...(agent.freeModels === undefined ? {} : { freeModels: agent.freeModels }),
   ...(agent.signInAccounts === undefined ? {} : { signInAccounts: agent.signInAccounts }),
-  installCommand: agent.installCommand,
+  ...(agent.installRefused === undefined
+    ? { installCommand: agent.installCommand }
+    : {
+        installCommand: null,
+        installRefused:
+          agent.installRefused === "blocked-by-policy" || agent.installRefused === "could-not-check"
+            ? agent.installRefused
+            : "unknown",
+      }),
   ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,
   ...(agent.installStep === undefined ? {} : { installStep: agent.installStep }),
   ...(agent.installSize === undefined ? {} : { installSize: agent.installSize }),
   ...(agent.installSlow === true && { installSlow: true }),
   installUnfinished: agent.installUnfinished,
-  ...(agent.installRefused === undefined ? {} : { installRefused: agent.installRefused }),
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.launcherRefused === true && { launcherRefused: true }),
   ...(agent.doesntStart === true && { doesntStart: true }),
