@@ -1850,6 +1850,8 @@ async function startInterface(): Promise<void> {
       room: (record: number) =>
         updateRoom({ record, running: engineProcess?.schema?.(), home: ownHome, important }),
     }),
+    // Asked for every request, so a setting changed meanwhile counts at the next check.
+    findProxy: (url) => session.defaultSession.resolveProxy(url.href),
     ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
     ...(place && { misplaced }),
     changed(snapshot) {
