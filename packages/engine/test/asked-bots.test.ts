@@ -954,7 +954,7 @@ describe("#9114: a bot changes another bot when the person asks", () => {
       change: { setting: "bot-job:kit", botId: "ana", undone: false },
     });
     // What the job was is kept in the record, never sent with the line.
-    expect(JSON.stringify(lastLine(e))).not.toContain("Kit's job.\"");
+    expect(JSON.stringify(lastLine(e)?.change)).not.toMatch(/Kit's job|Plans the garden/);
   });
 
   it("#9114: new instructions are shown whole on the card, and a job changed meanwhile isn't overwritten", async () => {
