@@ -1,7 +1,7 @@
 // The answers typed here for questions that can take them no more: closed ones, also where the page
 // of the chat that is loaded leaves them out, and those of a deleted chat.
 import { trimTyped, type QuestionCard } from "@clawtrate/core";
-import { draftKeys, keptDraft, letGoTyped, readDraft, unkeptDrafts } from "../kept-drafts.ts";
+import { draftKeys, keptDraft, readDraft, unkeptDrafts } from "../kept-drafts.ts";
 import { keptAnswers, recordOf } from "./kept-answers.ts";
 import { hasAnswer, type Draft, type Drafts } from "./question-draft.ts";
 
@@ -29,10 +29,8 @@ export type LeftAnswer = { key: string; words: string; version: string };
 
 export function discardAnswer({ key, version }: LeftAnswer) {
   if (readDraft(at(key)) !== version || presses.has(key)) return;
+  // What another window typed since stays there, and isn't shown here in place of these.
   keptDrafts.delete(key);
-  // If the other window edited it since, that copy can now be read in this one.
-  const latest = keptDraft(at(key));
-  if (latest && latest !== version) letGoTyped(at(key));
 }
 
 /**

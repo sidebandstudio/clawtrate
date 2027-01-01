@@ -713,6 +713,22 @@ it.each(["discarded", "received by the bot"])(
   },
 );
 
+it("#7949: Discard doesn't put another window's different answer in the place of the one it took", async () => {
+  const first = await app();
+  const at = await first.card(chat([asks(false)]));
+  await at.type("By the pond");
+  await at.close();
+  const second = await app();
+  const other = await second.card(chat([asks(false)]));
+  await other.type("Near the gate");
+  await other.close();
+  const words = (window: typeof first) => window.deletedAnswers(home).map((each) => each.words);
+  expect(words(first)).toEqual(["By the pond"]);
+  first.discardAnswer(first.deletedAnswers(home)[0]!);
+  expect(words(first)).toEqual([]);
+  for (const window of [second, await app()]) expect(words(window)).toEqual(["Near the gate"]);
+});
+
 it("#7949: a deleted chat still offers an answer that only this window could keep", async () => {
   const first = await app();
   const at = await first.card(chat([asks(false)]));
