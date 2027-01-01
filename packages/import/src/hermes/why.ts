@@ -13,6 +13,7 @@ export const HERMES_WHY = {
   changedWhileRead: "changed in Hermes while the chat was read",
   noPrompt: "no prompt",
   olderSchedule: "a schedule in an older form",
+  limitedRuns: "set to run a number of times",
   unknown: "unknown kind",
 } as const;
 
