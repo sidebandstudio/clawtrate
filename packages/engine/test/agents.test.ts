@@ -66,8 +66,10 @@ import {
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
+  START_AGAIN_MS,
   WINDOWS_COPY_MS,
 } from "../src/agents/setup.ts";
+import { installLine } from "../src/agents/installers.ts";
 import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import { runEngine } from "../src/bin.ts";
 import {
@@ -83,15 +85,25 @@ import {
   ownEnvironment,
   SIGN_IN_FIND_MS,
   SIGN_IN_LOOK_MS,
+  SIGN_IN_SLOW_MS,
   startEngine,
   homeChangedLine,
+  ENGINE_PROTOCOL,
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
 import { MODEL_DESCRIPTION_MAX_CHARS, offerUnreleased } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 /** Something a check printed that must never be passed on. */
 const PRINTED = "someone@example.com";
@@ -280,7 +292,7 @@ function setUpStand() {
     stalled: [] as Child[],
     waits: [] as (Child & { launch: ProgramLaunch })[],
   };
-  const start = (launch: ProgramLaunch, output?: number) => {
+  const start = (launch: ProgramLaunch, output?: unknown) => {
     const { command, args } = launch;
     const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
     const waits = args[0] === "-w";
@@ -290,7 +302,7 @@ function setUpStand() {
     const child = {
       exited,
       exit: (code: number | null) => ended({ code, signal: null, started: true }),
-      print: (line: string) => void writeSync(output!, `${line}\n`),
+      print: (line: string) => void writeSync(output as number, `${line}\n`),
       ends: 0,
       end: async () => {
         child.ends += 1;
@@ -2215,6 +2227,113 @@ describe("a sign-in", () => {
     expect(looks()).toBe(after);
   });
 
+  it("#8994: a sign-in's row says that it has waited 20 seconds from its own start, to an app that starts it here, and no longer once it is over", async () => {
+    const { folder, clock, call, entry, work } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    expect(SIGN_IN_SLOW_MS).toBe(20_000);
+    for (const [agent, command] of [
+      ["claude", "claude auth login"],
+      ["codex", "codex login"],
+    ] as const) {
+      const slow = () => entry(agent).signInSlow;
+      const start = () => call("agent.sign-in", { agent });
+      const told: unknown[] = [];
+      onTestFinished(work.subscribe(() => void told.push(slow())));
+      await start();
+      clock.advance(SIGN_IN_SLOW_MS - 1);
+      expect(slow()).toBeUndefined();
+      expect(told).not.toContain(true);
+      clock.advance(1);
+      expect(told.at(-1)).toBe(true);
+      expect(entry(agent)).toMatchObject({
+        signingIn: true,
+        signInSlow: true,
+        signInCommand: command,
+      });
+      // An app on another computer signs in by code.
+      expect(work.list(true).find((each) => each.agent === agent)).not.toHaveProperty("signInSlow");
+      await call("agent.sign-in.stop", { agent });
+      expect(slow()).toBeUndefined();
+      // The next one counts from its own start.
+      await start();
+      clock.advance(SIGN_IN_SLOW_MS - 1);
+      expect(entry(agent)).toMatchObject({ signingIn: true });
+      expect(slow()).toBeUndefined();
+      clock.advance(1);
+      expect(slow()).toBe(true);
+      await call("agent.sign-in.stop", { agent });
+      clock.advance(SIGN_IN_LIMIT_MS);
+      expect(slow()).toBeUndefined();
+    }
+  });
+
+  it("#8994: a named subscription's wait is never said on its agent's own row, whose command would sign in another account", async () => {
+    const { folder, clock, call, entry, work, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    const { id } = addSubscription("claude");
+    expect(await call("agent.sign-in", { subscription: id })).toMatchObject({
+      value: { result: "started" },
+    });
+    clock.advance(SIGN_IN_SLOW_MS);
+    expect(work.signInOf({ id, agent: "claude", isDefault: false } as never)).toMatchObject({
+      signingIn: true,
+    });
+    expect(entry("claude")).not.toHaveProperty("signInSlow");
+  });
+
+  it("#8994: signed in by hand beside a sign-in that waits, the next look turns the row to Ready and ends that one, which changes nothing after", async () => {
+    const { folder, claude, stand, clock, call, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    const start = await call("agent.sign-in", { agent: "claude" });
+    const { id } = (start as { value: { id: string } }).value;
+    clock.advance(SIGN_IN_SLOW_MS);
+    await until(() => expect(entry("claude").lookedAt).toBe(SIGN_IN_SLOW_MS));
+    expect(entry("claude")).toMatchObject({ state: "not-signed-in", signInSlow: true });
+    // The person's own `claude auth login`, in a terminal: only a look tells.
+    claude.state.signed = "yes";
+    clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(entry("claude").signingIn).toBe(false));
+    const ready = { state: "ready", signingIn: false, lastSignIn: "finished", lastSignInId: id };
+    expect(entry("claude")).toMatchObject(ready);
+    expect(entry("claude")).not.toHaveProperty("signInSlow");
+    // The one that waited is ended then, not left to its limit.
+    const forgotten = stand.children[0]!;
+    expect(forgotten.ends).toBe(1);
+    await settle();
+    const calls = claude.state.calls.length;
+    clock.advance(SIGN_IN_LIMIT_MS);
+    await settle();
+    expect(claude.state.calls).toHaveLength(calls);
+    expect(forgotten.ends).toBe(1);
+    expect(entry("claude")).toMatchObject(ready);
+    // Signed out later, the next press starts at once.
+    claude.state.signed = "no";
+    expect(await call("agent.sign-in", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    expect(entry("claude")).toMatchObject({ signingIn: true });
+    expect(stand.children).toHaveLength(2);
+    expect(stand.children[1]!.ends).toBe(0);
+  });
+
+  it("#8994: Codex's own sign-in, run by hand, ends the one that waited, and Check again finds the person signed in", async () => {
+    const { folder, codex, stand, clock, call, entry } = setUpWork();
+    placeProgram(folder, "codex");
+    const start = await call("agent.sign-in", { agent: "codex" });
+    const { id } = (start as { value: { id: string } }).value;
+    clock.advance(SIGN_IN_SLOW_MS);
+    expect(entry("codex").signInSlow).toBe(true);
+    // The second one asks the first to cancel, which then ends with an error.
+    stand.children[0]!.exit(1);
+    await until(() => expect(entry("codex").signingIn).toBe(false));
+    expect(entry("codex")).toMatchObject({ lastSignIn: "not-finished", lastSignInId: id });
+    expect(entry("codex")).not.toHaveProperty("signInSlow");
+    codex.state.signed = "yes";
+    await call("agents.look", { fresh: true });
+    await until(() => expect(entry("codex").state).toBe("ready"));
+  });
+
   it("#8848: signs in a program that calls itself signed in, once runs on it are refused all the same", async () => {
     const { folder, claude, stand, clock, call, entry, work } = setUpWork();
     placeProgram(folder, "claude");
@@ -3390,6 +3509,224 @@ describe("a look cut short", () => {
     });
   });
 
+  const BROKEN: AgentLook = { found: true, couldNotLook: true, brokenCopy: "file-1" };
+  const READY: AgentLook = { found: true, signedIn: true, plan: "max", models: [MODEL] };
+  /** Agent work whose looks answer `answers` in turn, the last one again once they run out. */
+  const answering = () => {
+    const stand = stubbed();
+    const looks = { answers: [] as (() => Promise<AgentLook>)[], made: 0 };
+    stand.look.next = () => {
+      looks.made += 1;
+      return (looks.answers.length > 1 ? looks.answers.shift()! : looks.answers[0]!)();
+    };
+    /** Looks once more: past the wait for the second try, or, cut short, to the look's end. */
+    const lookOnce = async (cutShort = false) => {
+      const looked = stand.work.lookAll();
+      await settle();
+      if (!cutShort) {
+        stand.clock.advance(START_AGAIN_MS - 1);
+        await settle();
+        const before = looks.made;
+        stand.clock.advance(1);
+        await settle();
+        const tried = looks.made - before;
+        await looked;
+        return tried;
+      }
+      stand.clock.advance(START_AGAIN_MS);
+      await settle();
+      stand.clock.advance(LOOK_DEADLINE_MS);
+      await looked;
+      return 0;
+    };
+    return { ...stand, looks, lookOnce };
+  };
+
+  it("#8989: a program that didn't start is tried once more, two seconds later, and only then doesn't start", async () => {
+    for (const first of [undefined, READY, { found: true, signedIn: false } as AgentLook]) {
+      const { looks, lookOnce, entry } = answering();
+      if (first !== undefined) {
+        looks.answers = [async () => first];
+        // One that starts is tried once.
+        expect(await lookOnce()).toBe(0);
+      }
+      looks.answers = [async () => BROKEN];
+      expect(await lookOnce()).toBe(1);
+      expect(entry("claude")).toMatchObject({
+        ...{ state: "unchecked", doesntStart: true, checkFailed: "could-not-look" },
+        // Nothing of it is offered: the engine would put another copy beside it.
+        ...{ canInstall: false, canSignIn: false },
+      });
+      expect(JSON.stringify(entry("claude"))).not.toContain("file-1");
+    }
+  });
+
+  it("#8989: one that starts the second time is what that look says, with nothing of the first", async () => {
+    for (const next of [READY, { found: true, signedIn: false } as AgentLook]) {
+      const { looks, lookOnce, entry } = answering();
+      looks.answers = [async () => BROKEN, async () => next];
+      expect(await lookOnce()).toBe(1);
+      expect(entry("claude").state).toBe(next === READY ? "ready" : "not-signed-in");
+      for (const none of ["doesntStart", "checkFailed"])
+        expect(entry("claude")).not.toHaveProperty(none);
+    }
+  });
+
+  it("#8989: a look that takes too long, or whose second try does, couldn't check", async () => {
+    for (const answers of [
+      [never],
+      [async () => BROKEN, never],
+      [async () => BROKEN, failing],
+      [async () => BROKEN, async () => COULD_NOT_LOOK],
+    ]) {
+      const { looks, lookOnce, entry } = answering();
+      looks.answers = [...answers];
+      await lookOnce(answers.at(-1) === never);
+      expect(entry("claude").state).toBe("unchecked");
+      expect(entry("claude")).not.toHaveProperty("doesntStart");
+    }
+  });
+
+  it("#8989: with no time left for a second try, a look couldn't check", async () => {
+    const { work, looks, clock, entry } = answering();
+    const { promise, resolve } = Promise.withResolvers<AgentLook>();
+    looks.answers = [() => promise];
+    const looked = work.lookAll();
+    await settle();
+    clock.advance(LOOK_DEADLINE_MS - START_AGAIN_MS + 1);
+    resolve(BROKEN);
+    await settle();
+    clock.advance(START_AGAIN_MS - 1);
+    await looked;
+    expect(looks.made).toBe(1);
+    expect(entry("claude")).toMatchObject({ state: "unchecked", checkFailed: "timed-out" });
+    expect(entry("claude")).not.toHaveProperty("doesntStart");
+  });
+
+  it("#8989: it doesn't start until a look says otherwise: not while one runs, nor after one cut short", async () => {
+    const { work, looks, lookOnce, clock, entry, call } = answering();
+    looks.answers = [async () => BROKEN];
+    await lookOnce();
+    looks.answers = [never];
+    await lookOnce(true);
+    expect(entry("claude")).toMatchObject({ doesntStart: true, checkFailed: "timed-out" });
+    // It started, and its sign-in couldn't be read: it may be used again.
+    looks.answers = [async () => COULD_NOT_LOOK];
+    await work.lookAll();
+    expect(entry("claude").state).toBe("unchecked");
+    expect(entry("claude")).not.toHaveProperty("doesntStart");
+    looks.answers = [async () => BROKEN];
+    await lookOnce();
+    looks.answers = [async () => READY];
+    clock.advance(LOOK_AGAIN_MS);
+    await call("agents.look", { subscription: "claude", fresh: true });
+    expect(entry("claude").state).toBe("ready");
+    expect(entry("claude")).not.toHaveProperty("doesntStart");
+  });
+
+  it("#8989: one that doesn't start is the same copy only while its file is the same", async () => {
+    const { looks, lookOnce, entry } = answering();
+    looks.answers = [async () => BROKEN];
+    await lookOnce();
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
+    await lookOnce();
+    expect(entry("claude")).toMatchObject({ doesntStart: true, sameCopy: true });
+    // Installed again over itself, and it still doesn't start.
+    looks.answers = [async () => ({ ...BROKEN, brokenCopy: "file-2" })];
+    await lookOnce();
+    expect(entry("claude")).toMatchObject({ doesntStart: true });
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
+    // A file that couldn't be read is no file to compare.
+    looks.answers = [async () => ({ ...BROKEN, brokenCopy: "" })];
+    await lookOnce();
+    await lookOnce();
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
+  });
+
+  it("#8989: a named subscription's own look leaves what its agent's row says, and what it had", async () => {
+    const { looks, lookOnce, addSubscription, clock, call, entry } = answering();
+    const named = addSubscription("claude");
+    looks.answers = [async () => READY];
+    await lookOnce();
+    await call("agents.look", { subscription: named.id });
+    looks.answers = [async () => BROKEN];
+    clock.advance(LOOK_AGAIN_MS);
+    const looked = call("agents.look", { subscription: named.id, fresh: true });
+    await settle();
+    clock.advance(START_AGAIN_MS);
+    expect(await looked).toMatchObject({
+      value: { state: "ready", checkFailed: "could-not-look" },
+    });
+    expect(entry("claude")).toMatchObject({ state: "ready" });
+  });
+
+  it("#8989: no app is told the file of a program that doesn't start, a Member's or an Owner's", async () => {
+    const file = "2049 77 512 1 /opt/tools/bin/claude";
+    /** All that an app is told of one subscription's look. */
+    const TOLD =
+      "subscription agent state plan signedOutBecause launcherRefused sameCopy checkFailed " +
+      "models modelsListed modelsAt signingIn lastSignIn";
+    for (const [look, says] of [
+      [
+        { ...BROKEN, brokenCopy: file },
+        { state: "unchecked", checkFailed: "could-not-look" },
+      ],
+      [
+        { found: false, launcherRefused: true, brokenCopy: file },
+        { state: "not-found", launcherRefused: true },
+      ],
+    ] as [AgentLook, object][]) {
+      const { looks, clock, record, path, work, addSubscription } = answering();
+      const named = addSubscription("claude");
+      looks.answers = [async () => look];
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      const credential = addDevice(record, db, "sam", ["read"]);
+      addPerson(db, "sam", "member");
+      const { port } = await serve(record, { programs: work, callers: work.callers });
+      const member = await connect(port);
+      member.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      expect(await member.next()).toMatchObject({ t: "welcome" });
+      const told: string[] = [];
+      const until = async (peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> => {
+        for (;;) {
+          const frame = await peer.next();
+          told.push(JSON.stringify(frame));
+          if (match(frame)) return frame;
+        }
+      };
+      for (const peer of [await owner(port), member])
+        for (const payload of [
+          { subscription: "claude", fresh: true },
+          { subscription: "claude" },
+          { subscription: named.id, fresh: true },
+          { subscription: named.id },
+          { fresh: true },
+        ]) {
+          const id = randomUUID();
+          let answer: Frame | undefined;
+          peer.send({ t: "call", id, kind: "agents.look", payload });
+          void until(peer, (frame) => frame.id === id).then((frame) => (answer = frame));
+          await vi.waitFor(() => {
+            // The first try is made, and its second waits.
+            if (looks.made % 2 === 1) clock.advance(START_AGAIN_MS);
+            expect(answer).toMatchObject({ ok: true });
+          });
+          if (payload.subscription === undefined) continue;
+          const value = answer!.value as Frame;
+          if (payload.fresh) expect(value).toMatchObject(says);
+          // The Member's look finds the very copy that the Owner's found.
+          if (payload.fresh && payload.subscription === "claude")
+            expect(value.sameCopy).toBe(peer === member ? true : undefined);
+          expect(Object.keys(value).filter((each) => !TOLD.split(" ").includes(each))).toEqual([]);
+        }
+      member.send({ t: "follow", stream: "shell" });
+      const shell = await until(member, (frame) => frame.t === "shell");
+      expect(shell.agents).toMatchObject([{ agent: "claude", sameCopy: true }]);
+      for (const each of told) expect(each).not.toContain("/opt/tools");
+    }
+  });
+
   it("keeps not signed in, or not found, through a look that does not finish", async () => {
     const { work, clock, entry, look } = stubbed();
     for (const found of [
@@ -4087,6 +4424,38 @@ describe("a sign-in on Windows", () => {
     expect(entry("claude")).not.toHaveProperty("sameCopy");
   });
 
+  it("#8989: one that doesn't start, or that Windows doesn't start, has the line that installs that copy again", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules`;
+    const byNpm = `${npm}\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+    const again =
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2';
+    const env = { USERPROFILE: PROFILE, APPDATA: `${PROFILE}AppData\\Roaming` };
+    for (const [look, state] of [
+      [{ found: true, couldNotLook: true, brokenCopy: "file" }, "unchecked"],
+      [{ found: false, launcherRefused: true, brokenCopy: "file" }, "not-found"],
+    ] as [AgentLook, string][])
+      for (const [path, line] of [
+        [byNpm, again],
+        ["E:\\Tools\\claude.exe", installLine("claude", "win32")],
+      ] as const) {
+        const adapter = { kind: "claude", look: async () => look } as unknown as AgentAdapter;
+        const real = Object.fromEntries([path, npm].map((each) => [each, each]));
+        const windows = windowsComputer({ claude: path }, real);
+        const agents = new Map([["claude", adapter]]);
+        const { work, clock, entry } = setUpWork({ platform: "win32", windows, agents, env });
+        for (const sameCopy of [false, true]) {
+          const looked = work.lookAll();
+          await settle();
+          clock.advance(START_AGAIN_MS);
+          await looked;
+          expect(entry("claude")).toMatchObject({ state, installCommand: line });
+          expect(entry("claude").sameCopy === true).toBe(sameCopy);
+        }
+        expect(entry("claude").doesntStart === true).toBe(state === "unchecked");
+        expect(JSON.stringify(entry("claude"))).not.toMatch(/Zoë|Tools/u);
+      }
+  });
+
   it("#8992: a folder that never answers costs a program too old its command, and not what the look knows", async () => {
     const opencode = `${PROFILE}AppData\\Roaming\\npm\\opencode.cmd`;
     const computer = windowsComputer({ claude: CLAUDE_EXE }, { [CLAUDE_EXE]: CLAUDE_EXE });
@@ -4168,6 +4537,33 @@ describe("a sign-in on Windows", () => {
     expect(asked).toBe(2);
     expect(entry("codex")).toMatchObject({ state: "not-found" });
     expect(entry("codex")).not.toHaveProperty("checkFailed");
+  });
+
+  it("#8994: the command to copy names Claude Code by its place in the person's own folder, and only there", async () => {
+    const commandOf = async (claude: string, env?: Record<string, string>) => {
+      const windows = windowsComputer({ claude, codex: CODEX_EXE });
+      const agents = new Map<string, AgentAdapter>([
+        ["claude", windowsAgent("claude", windows)],
+        ["codex", windowsAgent("codex", windows)],
+      ]);
+      const set = setUpWork({ platform: "win32", windows, agents, ...(env && { env }) });
+      await set.work.lookAll();
+      expect(set.entry("codex").signInCommand).toBe("codex login");
+      return set.entry("claude").signInCommand;
+    };
+    const own = { Path: "C:\\Windows", UserProfile: PROFILE };
+    const placed = String.raw`& "$env:USERPROFILE\.local\bin\claude.exe" auth login`;
+    expect(await commandOf(CLAUDE_EXE, own)).toBe(placed);
+    expect(await commandOf(CLAUDE_EXE.toUpperCase(), own)).toBe(placed);
+    for (const other of [
+      `${PROFILE}.local\\bin\\tools\\claude.exe`,
+      `${PROFILE}AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe`,
+      "C:\\Users\\Someone\\.local\\bin\\claude.exe",
+      "C:\\Tools\\claude.exe",
+    ])
+      expect(await commandOf(other, own)).toBe("claude auth login");
+    // With no folder of the person's named, nothing tells that it is theirs.
+    expect(await commandOf(CLAUDE_EXE)).toBe("claude auth login");
   });
 
   it("#2108: starts the .exe a session would start, directly, for each agent and a named subscription", async () => {

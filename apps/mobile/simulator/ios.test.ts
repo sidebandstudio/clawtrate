@@ -105,6 +105,7 @@ import {
   backInFront,
   backWhereItWas,
   closeMenu,
+  appContainer,
   containerHits,
   countAttempts,
   displays,
@@ -340,6 +341,7 @@ import {
   ENGINE_NOW,
   ENGINE_WAS,
   engineMemory,
+  engineForgetInternship,
   ENGINE_WORK_ASKER,
   ENGINE_WORKED,
   ENGINE_WORKER,
@@ -2526,7 +2528,8 @@ describe("the iOS app", () => {
         notSee({ id: "bot-file-note" }),
       ]);
       await shoot("bot-files-ready");
-      expect(sharedFolders()).toEqual([]);
+      const data = appContainer();
+      expect(sharedFolders(data)).toEqual([]);
 
       // Save: the sheet opens with no question first, for the file the app wrote of its own.
       // Its header names the file and its exact size, as iOS reads it from the file the app wrote.
@@ -2550,9 +2553,9 @@ describe("the iOS app", () => {
         "notice",
       );
       await shoot("bot-files-share-sheet");
-      expect(containerHits([inPdf])[0]).toBeGreaterThan(0);
+      expect(containerHits([inPdf], data)[0]).toBeGreaterThan(0);
       // One folder of the share step's own, holding the file the sheet offers.
-      const [folder, ...others] = sharedFolders();
+      const [folder, ...others] = sharedFolders(data);
       expect(others).toEqual([]);
       expect(folder).toBeDefined();
 
@@ -2577,8 +2580,8 @@ describe("the iOS app", () => {
       // dropping that tap, not the runner (#1025).
       const closed = tapsTaken(closeSheet, closing, "the share sheet");
       await annotate(closed.message, closed.type);
-      await until("the shared file deleted", async () => containerHits([inPdf])[0] === 0);
-      expect(sharedFolders()).not.toContain(folder);
+      await until("the shared file deleted", async () => containerHits([inPdf], data)[0] === 0);
+      expect(sharedFolders(data)).not.toContain(folder);
 
       // Ready again: Save opens the sheet a second time, for a folder of its own. Save to Files
       // picked there and ended without saving, the sheet is done with, the row is ready, and that
@@ -2589,7 +2592,7 @@ describe("the iOS app", () => {
         waitFor(lit(`PDF Document · ${reviewsDraftPdf().length} bytes`), SHARE_SHEET_MS),
         notSee({ id: "bot-file-note" }),
       ]);
-      const [again, ...more] = sharedFolders();
+      const [again, ...more] = sharedFolders(data);
       expect(more).toEqual([]);
       expect(again).toBeDefined();
       expect(again).not.toBe(folder);
@@ -2635,8 +2638,11 @@ describe("the iOS app", () => {
         // Cancelled is not saved: the row says nothing, so a wrong "Saved to Files." fails here.
         notSee({ id: "bot-file-note" }),
       ]);
-      await until("the second shared file deleted", async () => !sharedFolders().includes(again!));
-      expect(containerHits([inPdf])).toEqual([0]);
+      await until(
+        "the second shared file deleted",
+        async () => !sharedFolders(data).includes(again!),
+      );
+      expect(containerHits([inPdf], data)).toEqual([0]);
     },
   );
 
@@ -6165,14 +6171,17 @@ describe("the iOS app", () => {
           const flow = `${name}-settled-${appearance}`;
           await steps(flow, [
             tap(circle),
-            waitGone(recent, 20_000),
-            waitFor(undo, 20_000),
-            see({ id: "task-notice-text", text: lit("Settled “Backup check”") }),
-            // Shown as Undo, and read as what it does.
-            see({ ...undo, text: lit("Reopen Backup check") }),
+            // Each hierarchy read spends part of the eight seconds available to press Undo.
+            {
+              extendedWaitUntil: {
+                visible: { id: "task-notice-text", text: lit("Settled “Backup check”") },
+                timeout: 20_000,
+              },
+            },
+            notSee(recent),
             // Maestro writes it only within the flow's own output folder.
             ...(shots ? [{ takeScreenshot: "undo-line" }] : []),
-            tap(undo),
+            tap({ ...undo, text: lit("Reopen Backup check") }),
             waitFor(recent, 20_000),
           ]);
           if (shots) {
@@ -12572,13 +12581,12 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#3748: on the engine: joining names your computer: the review asks Connect to your computer? with the address under it, Can't reach says your computer until a name is kept, and a reinstall starts at the welcome",
+    "#3748: on the engine: joining names your computer: the review asks Connect to your computer? with the address under it, Can't reach uses the name from the join, and a reinstall starts at the welcome",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-      // Lets the join's socket through to the engine and drops every later one, so the phone has
-      // joined but never been told the machine's name.
+      // Only the join's welcome can tell the phone the computer's name (#6379).
       let upgrades = 0;
       const relay = createTcpServer((client) => {
         client.once("data", (head) => {
@@ -12597,7 +12605,7 @@ describe("the iOS app", () => {
       await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
       onTestFinished(() => new Promise<void>((resolve) => relay.close(() => resolve())));
       const host = `127.0.0.1:${(relay.address() as { port: number }).port}`;
-      const computer = ENGINE_CONNECT_WORDS.cantReach("your computer");
+      const computer = ENGINE_CONNECT_WORDS.cantReach(ENGINE_COMPUTER);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: "joined" });
@@ -12626,7 +12634,7 @@ describe("the iOS app", () => {
           scrollTo(
             {
               id: "cant-reach-check",
-              text: lit(ENGINE_CONNECT_WORDS.check("your computer", false)),
+              text: lit(ENGINE_CONNECT_WORDS.check(ENGINE_COMPUTER, false)),
             },
             "DOWN",
           ),
@@ -14669,6 +14677,7 @@ describe("the iOS app", () => {
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
       onTestFinished(() => engineRemoveBots(url, credential, ["Fern", "Moss"]));
+      onTestFinished(() => engineForgetInternship(url, credential));
       const [fern] = await engineBots(url, credential, ["Fern"], ENGINE_REMEMBERER);
       const [moss] = await engineBots(url, credential, ["Moss"]);
       // Fern's turn saves the news to the person's profile, which every bot that uses it gets.
@@ -14722,7 +14731,7 @@ describe("the iOS app", () => {
         see("Shared with every bot that uses your profile."),
         see(saved),
         see("Moss remembers"),
-        see("Only Moss sees these."),
+        see("Clawtrate gives these only to Moss, except the ones you share."),
         see("Nothing saved yet."),
       ]);
       await pictures("memory-groups", /^About you$/);

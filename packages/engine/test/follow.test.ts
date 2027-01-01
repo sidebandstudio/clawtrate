@@ -9,7 +9,14 @@ import {
   SCHEMA_VERSION,
 } from "../src/index.ts";
 import { saidAfter } from "../src/tasks/said-after.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  createTask,
+  openTestRecord,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 
 const raw = (path: string, sql: string) => {
   const db = new DatabaseSync(path);
@@ -89,6 +96,123 @@ it("#8986: a big deletion's write-ahead file is cut again while the record stays
   record.commit({ id: "delete", kind: "task.delete", payload: { taskId }, at: 3000 });
   createTask(record, "after");
   expect(statSync(`${path}-wal`).size).toBeLessThanOrEqual(16 * 1024 * 1024);
+});
+
+it.each(["now", "before restart"])(
+  "#9084: a bot purged %s loses only its chats and routines, across a stop mid-cleanup",
+  (when) => {
+    const path = recordPath();
+    let record = testRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    let at = 1000;
+    const commit = (kind: string, payload: Record<string, unknown>) => {
+      const result = record.commit({ id: String(++at), kind, payload, at });
+      expect(result.receipt.error).toBeNull();
+      return result.receipt.made[0]!;
+    };
+    const routine = (botId: string) =>
+      commit("checkin.create", {
+        botId,
+        name: "Review",
+        text: "Check totals.",
+        target: "new-task",
+        schedule: { kind: "cron", expression: "0 0 * * *", timeZone: "UTC" },
+      });
+    const botId = "bot-1";
+    const deleted = commit("task.create", { botId });
+    commit("task.delete", { taskId: deleted });
+    const checkInId = routine(botId);
+    const taskId = commit("task.create", { botId });
+    for (let i = 0; i < 180; i++) commit("message.send", { taskId, text: "Old words" });
+    db.exec("UPDATE turns SET status = 'finished'");
+    commit("checkin.update", { checkInId, text: "New words" });
+    commit("bot.settle", { botId, work: "remove", ok: true, entry: "old" });
+    const events = () => db.prepare("SELECT * FROM events ORDER BY sequence").all();
+    if (when === "now") {
+      const removed = events();
+      while (record.thin(at));
+      expect(events()).toEqual(removed);
+      expect(record.view((state) => state.bot(botId)?.removedEntry)).toBe("old");
+    }
+
+    db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+           VALUES ('other', 'Other', 'null', 'codex', 'full', 0, 'ready')`);
+    const archived = commit("task.create", { botId: "other" });
+    commit("task.archive", { taskId: archived });
+    routine("other");
+    commit("move.dropped", { botId: "other" });
+    commit("bot.settle", { botId, work: "purge", ok: true });
+    if (when === "before restart") {
+      record.close();
+      record = openTestRecord(path);
+    }
+    db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+           VALUES ('bot-1', 'New', 'null', 'codex', 'full', 0, 'ready')`);
+    const fresh = commit("task.create", { botId });
+    routine(botId);
+    const before = events();
+    const kept = before.filter((row) => {
+      const payload = JSON.parse(String(row.payload_json));
+      return (
+        row.task_id !== taskId &&
+        payload.checkIn?.id !== checkInId &&
+        payload.checkInId !== checkInId
+      );
+    });
+    expect(before.length - kept.length).toBeGreaterThanOrEqual(183);
+    while (events().length === before.length) expect(record.thin(at)).toBe(true);
+    expect(events().length).toBeGreaterThan(kept.length);
+    record.close();
+    record = openTestRecord(path);
+    while (record.thin(at));
+    expect(record.thin(at)).toBe(false);
+    expect(events()).toEqual(kept);
+    expect(kept.map((row) => row.kind)).toEqual(
+      expect.arrayContaining(["task.deleted", "bot.purged"]),
+    );
+    expect(record.follow({ taskId, after: 1 })).toMatchObject({
+      mode: "snapshot",
+      snapshot: { messages: [] },
+    });
+    expect(record.follow({ taskId: fresh, after: 1 })).toMatchObject({
+      mode: "events",
+      events: [{ kind: "task.created" }],
+    });
+  },
+);
+
+it("#9084: every earlier purge is cleared in one pass over the record", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  db.exec(
+    `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status)
+     VALUES ('old', 'old', 1, 0, 'accepted')`,
+  );
+  const insert = db.prepare(
+    `INSERT INTO events (event_id, command_id, task_id, kind, occurred_at, payload_json)
+     VALUES (?, 'old', ?, ?, 1, ?)`,
+  );
+  let made = 0;
+  const add = (taskId: string | null, kind: string, payload = "{}") =>
+    insert.run(`old-${made++}`, taskId, kind, payload);
+  // Each purge is further from the last than one look for them reaches.
+  for (let bot = 0; bot < 5; bot++) {
+    add(`gone-${bot}`, "task.created", JSON.stringify({ botId: `bot-${bot}` }));
+    add(`gone-${bot}`, "message.sent");
+    for (let i = 0; i < 150; i++) add(null, "device.seen");
+    add(null, "bot.purged", JSON.stringify({ botId: `bot-${bot}` }));
+  }
+  const left = () =>
+    db.prepare("SELECT count(*) AS n FROM events WHERE task_id LIKE 'gone-%'").get()!.n;
+  let batches = 0;
+  while (record.thin(1)) batches++;
+  expect(left()).toBe(0);
+  // Six looks, and about 770 events 32 at a time. A pass for each purge would take over 70.
+  expect(batches).toBeLessThan(45);
+  expect(db.prepare("SELECT count(*) AS n FROM meta WHERE key GLOB 'purge*'").get()!.n).toBe(1);
 });
 
 describe("thin", () => {

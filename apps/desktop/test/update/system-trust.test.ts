@@ -43,7 +43,15 @@ function openssl(...args: string[]) {
 beforeAll(async () => {
   dir = tempDir();
   const file = (name: string) => join(dir.path, name);
-  const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
+  const curve = [
+    "-newkey",
+    "ec",
+    "-pkeyopt",
+    "ec_paramgen_curve:P-256",
+    "-pkeyopt",
+    "ec_param_enc:named_curve",
+    "-nodes",
+  ];
   openssl(
     "req",
     "-x509",
@@ -76,6 +84,7 @@ beforeAll(async () => {
   openssl(
     "x509",
     "-req",
+    "-sha256",
     "-in",
     file("leaf.csr"),
     "-CA",

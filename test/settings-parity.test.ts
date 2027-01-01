@@ -31,6 +31,7 @@ import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts
 import { removeOwnSkill } from "../packages/engine/src/tools/remove-skill.ts";
 import { renameBot } from "../packages/engine/src/tools/rename-bot.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
+import { setT3Code } from "../packages/engine/src/tools/t3code.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
@@ -48,6 +49,7 @@ const SETTINGS_TOOLS = [
   removeOwnSkill,
   setMacAccess,
   setMacLevel,
+  setT3Code,
   ...RUN_SETTING_TOOLS,
   // What a person adds or changes in a bot's memory and in About you.
   rememberTool,
@@ -60,8 +62,8 @@ const SETTINGS_TOOLS = [
   ...DEVICE_TOOLS,
   ...UPDATE_TOOLS,
 ];
-/** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
-const OFFERED = [...TOOLS, setMacAccess, setMacLevel];
+/** What the engine offers: its own list, and what it adds on a Mac its bots may use and for T3 Code. */
+const OFFERED = [...TOOLS, setMacAccess, setMacLevel, setT3Code];
 
 const ROOT = join(import.meta.dirname, "..");
 const UI = join(ROOT, "packages/ui/src");
@@ -101,8 +103,7 @@ const NOT_YET = 0;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
-  // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
-  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
+  // the person turns it off; `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off, as
   // `set_week_limit` does the weekly one; `set_mac_level` puts it on View only at once, and asks the
   // person for more, as `set_mac_access` does for whether it asks before it uses the Mac; `delete_bot` always keeps the bot's folder; `ask_again` takes an action off what it does without asking, and never adds one; `ask_before_each_use` adds to what it asks about before each use, and never takes one off.
   readonly tools: Readonly<Record<string, string>>;

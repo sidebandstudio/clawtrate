@@ -26,7 +26,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
 import { addPerson, botFolders, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
-import { owner, SECRET, serve, type Frame } from "./socket.ts";
+import { owner, SECRET, serve, until, type Frame } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const CLUB = "club@example.com";
@@ -315,6 +315,7 @@ it("#3634: a draft is saved with Gmail's drafts call alone, and nothing sends", 
   // With Send on Ask, saving a draft still sends nothing.
   expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
   expect(Object.keys(s.tools).sort()).toEqual([
+    "connect_google",
     "read_calendar",
     "read_gmail",
     "save_gmail_draft",
@@ -1494,7 +1495,9 @@ it("#3634: Google's refusal fails the attempt with plain words and none of its r
 
 it("#3634: the tools are offered only while sign-in is configured, for its groups", async () => {
   const s = await setup(["calendar"]);
-  expect(Object.keys(s.tools)).toEqual(["read_calendar"]);
+  expect(Object.keys(s.tools)).toEqual(["read_calendar", "connect_google"]);
+  // #9106: what it offers to connect is only what sign-in is set up for.
+  expect(s.tools.connect_google!.description).not.toContain("Gmail");
   // Each tool ends with its data warning: the readers on their results, the draft on its input.
   const mail = await setup(["mail"]);
   expect(mail.tools.read_gmail!.description).toMatch(
@@ -2169,23 +2172,17 @@ it("#4471: the engine's record keeps who a saved draft is to, and no one for a d
   });
   onTestFinished(() => engine.close());
   const me = await owner(engine.port);
-  const until = async (match: (frame: Frame) => boolean) => {
-    for (;;) {
-      const frame = await me.next();
-      if (match(frame)) return frame;
-    }
-  };
   let ids = 0;
   const ask = async (t: "call" | "command", kind: string, payload: Frame) => {
     const id = `ask-${++ids}`;
     me.send({ t, id, kind, payload });
-    const answer = await until((frame) => frame.id === id && frame.t !== "events");
+    const answer = await until(me, (frame) => frame.id === id && frame.t !== "events");
     if (!answer.ok) throw new Error(String(answer.reason));
     return answer;
   };
   const shell = async (match: (frame: Frame) => boolean) => {
     me.send({ t: "follow", stream: "shell" });
-    const frame = await until((each) => each.t === "shell" && match(each));
+    const frame = await until(me, (each) => each.t === "shell" && match(each));
     me.send({ t: "unfollow", stream: "shell" });
     return frame;
   };
@@ -2212,7 +2209,7 @@ it("#4471: the engine's record keeps who a saved draft is to, and no one for a d
     await ask("command", "message.send", { taskId, text: "Go" });
     for (;;) {
       me.send({ t: "follow", stream: "task", taskId });
-      const shown = await until((each) => each.t === "task.snapshot" && each.taskId === taskId);
+      const shown = await until(me, (each) => each.t === "task.snapshot" && each.taskId === taskId);
       me.send({ t: "unfollow", stream: "task", taskId });
       if ((shown.turns as Frame[]).filter(({ status }) => status === "finished").length === turns)
         return (shown.items as Frame[]).map(({ id, status, engineTool, engineTitle }) => [

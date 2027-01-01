@@ -11,7 +11,10 @@ export const EFFORT_NOT_OFFERED = { refused: "The bot's model doesn't offer that
  * that has one, else its agent's (`modelsOf` in `tools/subscriptions.ts`); none before a list. For
  * a bot on another computer, its program's own there, once that computer said it.
  */
-function modelsFor(state: StateView, bot: Pick<BotRow, "agent" | "subscription" | "worksOn">) {
+export function modelsFor(
+  state: StateView,
+  bot: Pick<BotRow, "agent" | "subscription" | "worksOn">,
+) {
   const there = bot.worksOn === null ? undefined : state.modelsThere(bot.worksOn, bot.agent);
   if (there !== undefined) return there;
   const listed = (id: string): readonly ShellModel[] | null => {

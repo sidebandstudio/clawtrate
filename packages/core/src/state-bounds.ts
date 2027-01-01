@@ -48,6 +48,7 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
 } from "./device-approval.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
 import { MAX_FOUND, type FoundAccount, type FoundAccounts } from "./found-accounts.ts";
 import {
@@ -1594,6 +1595,7 @@ const item = flagged<TranscriptItem>()({
   from: person,
   writerUnknown: FLAG,
   broughtOver: FLAG,
+  notAtReset: FLAG,
   cantChange: FLAG,
   directInstruction: FLAG,
   engineLine,
@@ -2255,6 +2257,8 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   sendsApart: FLAG,
+  // As many as a task's outbox holds. The engine's ids are UUIDs, 38 characters with their quotes.
+  waitingApart: list(MAX_OUTBOX, id(38)),
   runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,
@@ -2452,10 +2456,12 @@ const account = object<GatewayAccount>()({
   asksNotYet: FLAG,
   programUntried: NUMBER,
   launcherRefused: FLAG,
+  doesntStart: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
   ownSigningInId: ID,
+  ownSignInSlow: FLAG,
   ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
@@ -2848,6 +2854,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
       launcherRefused: FLAG,
+      doesntStart: FLAG,
       version: text(100),
       programNeeds: ENUM,
       programUntried: NUMBER,
@@ -2862,6 +2869,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updateFrom: text(100),
       sameCopy: FLAG,
       signingIn: FLAG,
+      signInSlow: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
       signingInId: ID,
@@ -3119,6 +3127,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
       cantGo: ID,
+      unfinished: object<NonNullable<EngineMove["unfinished"]>>()({
+        engineId: ID,
+        botId: ID,
+        createdAt: NUMBER,
+      }),
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({
@@ -3161,6 +3174,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       cutOff: FLAG,
       detail: ENUM,
       missing: NUMBER,
+      room: object<UpdateRoom>()({ needed: NUMBER, free: NUMBER }),
       ssh: ENUM,
     }),
   }),

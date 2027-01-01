@@ -1,7 +1,7 @@
 // Why an engine's last run of a routine failed, as the routines the app lists carry it: a run the
 // engine could not start, or the kind of the failure of the turn it started.
 import { describe, expect, it } from "vitest";
-import { routineOf, withDue } from "../src/commands/routines.ts";
+import { routineOf, runOf, withDue } from "../src/commands/routines.ts";
 
 const checkIn = {
   id: "routine-1",
@@ -56,6 +56,60 @@ describe("why a routine's last run failed", () => {
     expect(routineOf(checkIn as never, { state: "done" } as never)).not.toHaveProperty(
       "lastFailure",
     );
+  });
+});
+
+describe("why one of a routine's runs failed", () => {
+  const run = { id: "run-1", checkInId: "routine-1", firedAt: 500, status: "sent", reason: null };
+
+  it("#7147: is the failed turn's kind, one it doesn't know as other, beside the engine's words", () => {
+    for (const [given, kind] of [
+      ["process-ended", "process-ended"],
+      ["not-signed-in", "not-signed-in"],
+      ["later-kind", "other"],
+      ["not-started", "other"],
+      [undefined, "other"],
+    ])
+      expect(runOf({ ...run, turn: failedTurn(given) } as never), given).toMatchObject({
+        status: "error",
+        failure: kind,
+        error: "It stopped.",
+      });
+  });
+
+  it("#7147: a refused model keeps the choice only when the engine gave one", () => {
+    const refused = (failureChoice?: string) =>
+      runOf({
+        ...run,
+        turn: { state: "failed", failureKind: "model-refused", failureChoice },
+      } as never);
+    expect(refused("small")).toMatchObject({ failure: "model-refused", failureChoice: "small" });
+    expect(refused()).not.toHaveProperty("failureChoice");
+  });
+
+  it("#7147: comes with the engine's own guidance and the computer it was on, where the engine says them", () => {
+    const guidance = "Check what Wren did before you send it again.";
+    const turn = {
+      ...{ state: "failed", failureKind: "process-ended", failureMessage: guidance },
+      ...{ failureDetail: guidance, elsewhere: true, ranOn: "laptop" },
+    };
+    expect(runOf({ ...run, turn } as never)).toMatchObject({
+      failure: "process-ended",
+      failureDetail: guidance,
+      elsewhere: true,
+      ranOn: "laptop",
+    });
+    // From an engine before it said so.
+    const older = runOf({ ...run, turn: failedTurn("not-signed-in") } as never);
+    for (const key of ["failureDetail", "elsewhere", "ranOn"])
+      expect(older).not.toHaveProperty(key);
+  });
+
+  it("#7147: is absent for one that never started, whose reason is the engine's own, or didn't fail", () => {
+    const notStarted = { ...run, status: "failed", reason: "That bot is not ready.", turn: null };
+    expect(runOf(notStarted as never)).toMatchObject({ status: "error", error: notStarted.reason });
+    expect(runOf(notStarted as never)).not.toHaveProperty("failure");
+    expect(runOf({ ...run, turn: { state: "done" } } as never)).not.toHaveProperty("failure");
   });
 });
 

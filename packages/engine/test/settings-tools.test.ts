@@ -22,7 +22,7 @@ import {
   SETTINGS_TOOLS,
   SUBSCRIPTION_REFUSALS,
 } from "../src/tools/subscriptions.ts";
-import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
+import { STOPPED, ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import { RUNS_ON_CHANGED_SINCE, RUNS_ON_NOTHING_TO_UNDO } from "../src/bots/record.ts";
 import {
   ADD_REFUSALS,
@@ -34,6 +34,8 @@ import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 type Agent = "claude" | "codex" | "kiro";
+
+const SHORT = "Tell the person in one short sentence.";
 
 const model = (id: string, name: string, more: Partial<AgentModel> = {}): AgentModel => ({
   id,
@@ -227,6 +229,17 @@ async function settings(
   };
 }
 
+/** Runs a tool where the program of `agent` is there and doesn't start. */
+const notStarting = (s: Awaited<ReturnType<typeof settings>>, agent: Agent) => {
+  const context = s.context();
+  const rows = context.programs!.list;
+  const off = { state: "unchecked" as const, doesntStart: true as const };
+  const list = () => rows().map((row) => ({ ...row, ...(row.agent === agent && off) }));
+  const programs = { ...context.programs!, list };
+  return (tool: Tool, input: Record<string, unknown>) =>
+    s.run(tool, input, { ...context, programs });
+};
+
 describe("a bot's tools for Settings › Providers", () => {
   it("#4093: lists each subscription with its sign-in, its models and the bots on it", async () => {
     const s = await settings({ claude: true, codex: false });
@@ -264,7 +277,7 @@ describe("a bot's tools for Settings › Providers", () => {
     const s = await settings();
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "claude", model: "sonnet" })).toBe(
-      "Ada now runs on Claude Code, sonnet (Sonnet), effort medium. Claude Code is signed in.",
+      `Ada now uses Sonnet. ${SHORT}`,
     );
     expect(s.committed).toEqual([
       {
@@ -281,7 +294,7 @@ describe("a bot's tools for Settings › Providers", () => {
     // go in the same write.
     await s.run(refreshModels, { subscription: s.work });
     expect(await s.run(setBotModel, { bot: "Bo", subscription: s.work, model: "gpt-b" })).toBe(
-      "Bo now runs on Codex\u00a0·\u00a0Work, gpt-b (GPT B), effort medium. Codex\u00a0·\u00a0Work is signed in.",
+      `Bo now runs on Codex\u00a0·\u00a0Work, with GPT B. ${SHORT}`,
     );
     expect(s.committed.at(-1)).toEqual({
       kind: "bot.update",
@@ -407,7 +420,7 @@ describe("a bot's tools for Settings › Providers", () => {
     await s.run(listSubscriptions, {});
     // Ada moves Pip; the line is in Ada's task.
     expect(await s.run(setBotModel, { bot: "Pip", subscription: "claude", model: "sonnet" })).toBe(
-      "Pip now runs on Claude Code, sonnet (Sonnet), effort medium. Claude Code is signed in.",
+      `Pip now runs on Claude Code, with Sonnet. ${SHORT}`,
     );
     const [line] = s.lines();
     if (line?.kind !== "runs-on-changed") throw new Error("no line");
@@ -438,7 +451,7 @@ describe("a bot's tools for Settings › Providers", () => {
     s.commit("bot.update", { botId: "ada", model: "opus" });
     s.sql("UPDATE bots SET model_subscription = 'codex' WHERE id = 'ada'");
     const again = { subscription: "claude", model: "opus" };
-    expect(await s.run(setBotModel, again)).toContain("Ada now runs on Claude Code, opus");
+    expect(await s.run(setBotModel, again)).toContain("Ada now uses Opus.");
     expect(s.bot("ada")).toMatchObject({ model: "opus", modelSubscription: "claude" });
     expect(await s.run(setBotModel, again)).toBe("Ada already runs on that: nothing changed.");
   });
@@ -474,7 +487,7 @@ describe("a bot's tools for Settings › Providers", () => {
     s.plans.codex = "plus";
     await s.run(listSubscriptions, {});
     expect(await s.run(setBotModel, { subscription: "codex", model: "gpt-b" })).toBe(
-      "Ada now runs on Codex, gpt-b (GPT B), effort medium. Codex is signed in.",
+      `Ada now runs on Codex, with GPT B. ${SHORT}`,
     );
     expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(/^Codex is signed in\./);
     // What the lines keep, and the engine's own sentences, which an older app shows.
@@ -504,12 +517,65 @@ describe("a bot's tools for Settings › Providers", () => {
     expect(await s.run(refreshModels, { subscription: "codex" })).toMatch(/^Codex is signed in\./);
   });
 
-  it("#4093: set_bot_model says when the subscription it moved to isn't signed in", async () => {
+  it("#9109: set_bot_model looks whether the other subscription is signed in before it changes anything", async () => {
     const s = await settings({ claude: true, codex: false });
+    const before = s.bot("ada");
+    const move = { subscription: "codex", model: "default" };
+    expect(await s.run(setBotModel, move)).toEqual({
+      refused: `Codex isn't signed in. Nothing was changed: Ada stays where it is. ${SHORT}`,
+    });
+    expect(s.bot("ada")).toEqual(before);
+    // A named one nobody looked at yet is looked at in the same call.
+    const work = { ...move, subscription: s.work };
+    expect(await s.run(setBotModel, work)).toMatchObject({
+      refused: expect.stringContaining("Codex\u00a0·\u00a0Work isn't signed in."),
+    });
+    expect([s.committed, s.lines()]).toEqual([[], []]);
+  });
+
+  it("#9109: a move to a named subscription not looked at yet is one call with one answer", async () => {
+    const s = await settings();
+    expect(await s.run(setBotModel, { subscription: s.work, model: "default" })).toBe(
+      `Ada now runs on Codex\u00a0·\u00a0Work, with the model Codex picks. ${SHORT}`,
+    );
+    expect(s.bot("ada")).toMatchObject({ agent: "codex", subscription: s.work });
+  });
+
+  it("#9109: nothing changes when the look fails, or the run is stopped while it looks", async () => {
+    const s = await settings();
+    const move = { subscription: "codex", model: "default" };
+    const stop = new AbortController();
+    s.during.look = () => stop.abort();
+    expect(await s.run(setBotModel, move, s.context(stop.signal))).toEqual({ refused: STOPPED });
+    const t = await settings();
+    t.failing.add("codex");
+    expect(await t.run(setBotModel, move)).toEqual({ refused: SUBSCRIPTION_REFUSALS.lookFailed });
+    for (const each of [s, t]) expect([each.committed, each.lines()]).toEqual([[], []]);
+  });
+
+  it("#9109: a move to an agent whose program doesn't start is refused, and the bot stays where it was", async () => {
+    const s = await settings();
     await s.run(listSubscriptions, {});
-    expect(await s.run(setBotModel, { subscription: "codex", model: "default" })).toBe(
-      "Ada now runs on Codex, with the model Codex picks. Codex is not signed in, so Ada can't " +
-        "answer until the person signs it in.",
+    const before = s.bot("ada");
+    const run = notStarting(s, "codex");
+    for (const subscription of ["codex", s.work])
+      expect(await run(setBotModel, { subscription, model: "default" })).toEqual({
+        refused: `Codex is installed on the bot's computer, but it doesn't start. Nothing was changed: Ada stays where it is. ${SHORT}`,
+      });
+    expect(s.bot("ada")).toEqual(before);
+    expect([s.committed, s.lines()]).toEqual([[], []]);
+  });
+
+  it("#9109: a bot names a level of effort only where the new model has changed it", async () => {
+    const s = await settings();
+    s.models.claude = [
+      model("opus", "Opus", { isDefault: true, efforts: ["low", "medium", "high", "xhigh"] }),
+      model("sonnet", "Sonnet"),
+    ];
+    await s.run(refreshModels, { subscription: "claude" });
+    s.commit("bot.update", { botId: "ada", model: "opus", effort: "xhigh" });
+    expect(await s.run(setBotModel, { subscription: "claude", model: "sonnet" })).toBe(
+      `Ada now uses Sonnet. How hard it thinks is now Medium: this model has no Extra high. ${SHORT}`,
     );
   });
 
@@ -536,9 +602,9 @@ describe("a bot's tools for Settings › Providers", () => {
         },
       },
     );
-    expect(result).toBe(
-      "Ada now runs on Codex, with the model Codex picks. Ada can't answer because Codex isn't installed on the bot's computer.",
-    );
+    expect(result).toEqual({
+      refused: `Codex isn't installed on the bot's computer. Nothing was changed: Ada stays where it is. ${SHORT}`,
+    });
   });
 
   it("#5684: set_bot_model and add_subscription say that Codex is there and can't be started, never that it is missing", async () => {
@@ -551,9 +617,9 @@ describe("a bot's tools for Settings › Providers", () => {
       programs.list().map((row) => (row.agent === "codex" ? { ...row, ...refused } : row));
     const there = { ...context, programs: { ...programs, list } };
     const cant = "Codex is on the bot's computer, but Clawtrate can't start that copy";
-    expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, there)).toBe(
-      `Ada now runs on Codex, with the model Codex picks. Ada can't answer. ${cant}.`,
-    );
+    expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, there)).toEqual({
+      refused: `${cant}. Nothing was changed: Ada stays where it is. ${SHORT}`,
+    });
     expect(await s.run(addSubscription, { agent: "codex", name: "Side" }, there)).toEqual({
       refused: `${cant}, so a subscription can't be added for it.`,
     });
@@ -581,7 +647,7 @@ describe("a bot's tools for Settings › Providers", () => {
     expect(s.record.view((state) => state.task(s.taskId))).toMatchObject({ model: "sonnet" });
     const moved = await s.run(setBotModel, { subscription: "codex", model: "gpt-b" });
     expect(moved).toContain(
-      "Ada now runs on Codex, gpt-b (GPT B), effort medium. 1 chat had a model or effort of its own and now uses Ada's. Codex is signed in.",
+      "Ada now runs on Codex, with GPT B. 1 chat had a model or effort of its own and now uses Ada's.",
     );
     expect(s.record.view((state) => state.task(s.taskId))).toMatchObject({
       ...{ model: null, effort: null },
@@ -593,7 +659,7 @@ describe("a bot's tools for Settings › Providers", () => {
     await s.run(listSubscriptions, {});
     s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: "low" });
     const kept =
-      " This task has its own model, sonnet (Sonnet), and its own effort, low, which it keeps: Ada's holds in its other tasks and new ones.";
+      " This task has its own model, sonnet (Sonnet), and its own effort, Low, which it keeps: Ada's holds in its other tasks and new ones.";
     const opus = { subscription: "claude", model: "opus" };
     const changed = await s.run(setBotModel, opus);
     expect(changed).toContain(kept);
@@ -602,13 +668,53 @@ describe("a bot's tools for Settings › Providers", () => {
     );
     s.commit("task.model.set", { taskId: s.taskId, model: null, effort: "low" });
     expect(await s.run(setBotModel, { subscription: "claude", model: "sonnet" })).toContain(
-      " This task has its own effort, low, which it keeps:",
+      " This task has its own effort, Low, which it keeps:",
     );
     s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: null });
     expect(await s.run(setBotModel, { ...opus, bot: "bo" })).not.toContain("This task");
     expect(await s.run(setBotModel, { subscription: "codex", model: "gpt-b" })).not.toContain(
       "This task",
     );
+  });
+
+  it("#9109: asked by the person in a chat with a model of its own, it moves the bot and that chat, with one Undo for both", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    const other = String(s.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    for (const taskId of [s.taskId, other])
+      s.commit("task.model.set", { taskId, model: "sonnet", effort: "low" });
+    const chat = (taskId: string) => {
+      const { model, effort } = s.record.view((state) => state.task(taskId))!;
+      return { model, effort };
+    };
+    s.asked();
+    const said = await s.run(setBotModel, { subscription: "claude", model: "opus" });
+    expect(said).toContain("This chat had its own model and uses it too now.");
+    expect(s.bot("ada").model).toBe("opus");
+    // The effort chosen for the chat is none of the model's, and the other chat keeps its own.
+    expect(chat(s.taskId)).toEqual({ model: null, effort: "low" });
+    expect(chat(other)).toEqual({ model: "sonnet", effort: "low" });
+    const [line] = s.lines();
+    if (line?.kind !== "runs-on-changed") throw new Error("no line");
+    const undo = { botId: "ada", changeId: line.changeId };
+    expect(s.commit("bot.runs-on.undo", undo).receipt.error).toBeNull();
+    expect(s.bot("ada").model).toBeNull();
+    expect(chat(s.taskId)).toEqual({ model: "sonnet", effort: "low" });
+  });
+
+  it("#9109: Undo leaves the chat as the person chose it since", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: "low" });
+    s.asked();
+    await s.run(setBotModel, { subscription: "claude", model: "opus" });
+    s.commit("task.model.set", { taskId: s.taskId, model: null, effort: "high" });
+    const [line] = s.lines();
+    if (line?.kind !== "runs-on-changed") throw new Error("no line");
+    const undo = { botId: "ada", changeId: line.changeId };
+    expect(s.commit("bot.runs-on.undo", undo).receipt.error).toBeNull();
+    const task = s.record.view((state) => state.task(s.taskId));
+    expect(task).toMatchObject({ model: null, effort: "high" });
   });
 
   it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {
@@ -627,7 +733,7 @@ describe("a bot's tools for Settings › Providers", () => {
     expect(s.lines()).toEqual([]);
     // A model from its list moves the bot, and it can answer on it.
     expect(await s.run(setBotModel, { subscription: "kiro", model: "k-1" })).toBe(
-      "Ada now runs on Kiro, k-1 (K One). Kiro is signed in.",
+      `Ada now runs on Kiro, with K One. ${SHORT}`,
     );
   });
 
@@ -659,18 +765,18 @@ describe("a bot's tools for Settings › Providers", () => {
     // Claude Code and Codex can be held to it: a bot that asks moves between them.
     expect(
       await s.run(setBotModel, { bot: "bo", subscription: "codex", model: "gpt-b" }),
-    ).toContain("Bo now runs on Codex, gpt-b (GPT B)");
+    ).toContain("Bo now runs on Codex, with GPT B.");
     expect(
       await s.run(setBotModel, { bot: "bo", subscription: "claude", model: "opus" }),
-    ).toContain("Bo now runs on Claude Code, opus (Opus)");
+    ).toContain("Bo now runs on Claude Code, with Opus.");
     expect(s.bot("bo").permissions).toBe("ask");
     // A bot that doesn't ask goes anywhere. One the person put there already changes its model.
     expect(await s.run(setBotModel, { subscription: "kiro", model: "k-1" })).toContain(
-      "Ada now runs on Kiro, k-1 (K One)",
+      "Ada now runs on Kiro, with K One.",
     );
     s.commit("bot.update", { botId: "ada", permissions: "ask" });
     expect(await s.run(setBotModel, { subscription: "kiro", model: "k-2" })).toContain(
-      "Ada now runs on Kiro, k-2 (K Two)",
+      "Ada now uses K Two.",
     );
   });
 
@@ -744,6 +850,26 @@ describe("a bot's tools for Settings › Providers", () => {
     });
     expect(s.committed).toEqual([]);
     expect(s.lines()).toEqual([]);
+  });
+
+  it("#8989: the tools say that a program is there and doesn't start, never that it is signed out or not installed", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    s.failing.add("claude");
+    s.asked();
+    const claude = { subscription: "claude" };
+    const run = notStarting(s, "claude");
+    const is = "Claude Code is installed on the bot's computer, but it doesn't start.";
+    expect(await run(listSubscriptions, {})).toContain(
+      "id claude: its program is on the bot's computer, but it doesn't start.",
+    );
+    expect(await run(refreshModels, claude)).toBe(`${is} Nothing changed.`);
+    expect(await run(setBotModel, { ...claude, model: "opus" })).toContain(
+      `Ada can't answer. ${is}`,
+    );
+    expect(await run(installAgent, { agent: "claude" })).toEqual({
+      refused: `${is} Only the person can install it again.`,
+    });
   });
 
   it("#4093: refresh_models gives the line the count its reply says, 0 for a named one that lists none", async () => {
@@ -875,23 +1001,27 @@ describe("a bot adds a named subscription", () => {
     const text = String(await s.run(addSubscription, { agent: "codex", name: "Side" }, theirs));
     expect(text).toContain("It isn't signed in yet: the person signs it in on the bot's computer.");
     await s.run(listSubscriptions, {});
-    expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, theirs)).toMatch(
-      /so Ada can't answer until the person signs it in on the bot's computer\.$/,
-    );
+    expect(
+      await s.run(setBotModel, { subscription: "codex", model: "default" }, theirs),
+    ).toMatchObject({
+      refused: expect.stringContaining("signed in: the person signs it in on the bot's computer."),
+    });
     expect(await s.run(installAgent, { agent: "codex" }, theirs)).toBe(
       "Codex is on the bot's computer already. The person signs it in on the bot's computer.",
     );
   });
 
-  it("#3873: set_bot_model onto one not signed in says to open its sign-in only where this turn can", async () => {
-    const s = await settings({ claude: true, codex: false });
+  it("#3873: set_bot_model on one that was signed out since says to open its sign-in only where this turn can", async () => {
+    const s = await settings();
     s.canSign.add("codex");
     s.asked();
     await s.run(listSubscriptions, {});
-    /** Ada moved onto Codex, from Claude Code each time: a bot on it already is told so instead. */
+    await s.run(setBotModel, { subscription: "codex", model: "gpt-b" });
+    s.signed.codex = false;
+    await s.run(refreshModels, { subscription: "codex" });
+    /** Ada, on Codex already, goes from one model to the one Codex picks. */
     const move = async (ownerOnly: boolean) => {
-      if (s.bot("ada").subscription === "codex")
-        await s.run(setBotModel, { subscription: "claude", model: "default" });
+      s.sql("UPDATE bots SET model = 'gpt-b' WHERE id = 'ada'");
       return s.run(
         setBotModel,
         { subscription: "codex", model: "default" },

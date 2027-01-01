@@ -30,7 +30,16 @@ import {
 } from "../src/tools/app-settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
-import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const DARK = "Go dark";
 const READ = "Which theme is this?";
@@ -62,12 +71,6 @@ function linked(
 
 const goDark = tool("dark", "change_app_setting", { setting: "appearance", value: "dark" });
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {
   const own = `a-${++ids}`;
@@ -793,6 +796,13 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     expect(reply).toContain("Clawtrate 1.4.0 was downloaded on Studio.");
     expect(reply).toContain("Settings › Updates");
     expect(reply).not.toContain("the button is");
+  });
+
+  it("#9140: with no newer build, the first answer is enough and no other update tool is called", () => {
+    expect(W.newest("1.4.0", "Studio")).toBe(
+      "No newer build was offered. Clawtrate on Studio is on 1.4.0. That is the whole answer: say " +
+        "it in one sentence and call no other update tool.",
+    );
   });
 
   it("#3873: a check only tells the bot what there is, and a ready one is the person's to restart to", async () => {

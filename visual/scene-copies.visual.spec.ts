@@ -792,7 +792,6 @@ test.describe("light and weather", () => {
     await windowPaused(there);
     return there;
   };
-  /** Import theme's dialog, open in Settings › Appearance. */
   const importDialog = async (page: Page) => {
     await appearance(page);
     await settingsPage(page).getByRole("button", { name: "Import theme" }).click();

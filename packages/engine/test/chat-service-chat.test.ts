@@ -1,5 +1,6 @@
 // A thread's chat with a bot (#4187): files that come with a message, the order in a thread, and
 // a new chat. Stand-ins only, on loopback.
+import type { ScriptStep } from "@clawtrate/agents";
 import { expect, it } from "vitest";
 import { FIGURES_TEXT, NAMED_FILE_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import { CHANNEL, chatEngine, chatService, DIRECT, soon } from "./chat-service-stand-in.ts";
@@ -322,6 +323,34 @@ it("#4187: Stop also ends a message that waits for its files, and what waits beh
   await soon(() => expect(service.texts()).toEqual(["Yes."]));
   expect(seen).toHaveLength(1);
   expect(seen[0]).toContain("Third");
+});
+
+it("#9162: a Stop says whether it ended anything: not a second one, nor one while the answer is posted in parts", async () => {
+  const service = await chatService();
+  const answers: ScriptStep[][] = [
+    [{ type: "pause", ms: 60_000 }],
+    [{ type: "say", pieces: ["Boats. ".repeat(900)] }],
+  ];
+  const engine = await chatEngine(service, { answer: () => answers.shift()! });
+  const linkId = await engine.link();
+  const stops = (threadId: string) =>
+    service.got(service.deliver(linkId, { threadId, kind: "stop" }));
+  expect(await service.got(service.deliver(linkId, { threadId: "100.1" }))).toBe("running");
+  expect(await stops("100.1")).toBe("refused");
+  expect(await stops("100.1")).toBe("duplicate");
+
+  const first = Promise.withResolvers<void>();
+  const posted = Promise.withResolvers<undefined>();
+  service.calling = (call) => {
+    if (call.kind !== "send" || call.what.as !== "post") return undefined;
+    first.resolve();
+    return posted.promise;
+  };
+  service.deliver(linkId, { threadId: "100.2" });
+  await first.promise;
+  expect(await stops("100.2")).toBe("duplicate");
+  posted.resolve(undefined);
+  await soon(() => expect(service.texts()).toHaveLength(2));
 });
 
 it("#4187: Stop counts where someone from another company reads along too", async () => {

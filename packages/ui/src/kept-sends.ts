@@ -195,6 +195,12 @@ globalThis.addEventListener?.("storage", ({ key, newValue }) => {
 });
 /** Those to ask about once more, as they were asked for while this window did already. */
 const again = new Set<string>();
+/** Those this window is looking at once more, until it has. */
+const looks = new Map<string, Promise<void>>();
+/** Waits for that look to be over: what is pressed on the row meanwhile still counts. */
+export async function lookedAt(id: string): Promise<void> {
+  while (looks.has(id)) await looks.get(id);
+}
 /** What this window finds there from before it wasn't sent by it. */
 const started = Date.now();
 /** Those it sent since and has let go of (`leaves`). */
@@ -623,6 +629,7 @@ async function askFor(send: KeptSend, ask: Ask): Promise<Became> {
 }
 /** Ends one that waits, unless its box or another window has it now. False when it was gone by then. */
 export async function endWaiting(name: string, { id }: KeptSend): Promise<boolean> {
+  await lookedAt(id);
   if (here.has(id)) return false;
   let ended = false;
   await alone(id, () => {
@@ -826,10 +833,17 @@ async function recoverOnce(
     if (!locks() && !send.said && send.at >= started && !left.has(send.id)) return true;
     let known = false;
     // Not connected, or no answer in time: asked again on the next connection, or after a pause.
-    await alone(send.id, async () => {
+    const look = alone(send.id, async () => {
       const current = read(name);
       known = !current || (await over(name, current));
-    }).catch(() => {});
+    })
+      .catch(() => {})
+      .finally(() => {
+        // The next look may have begun by now: that one is over on its own.
+        if (looks.get(send.id) === look) looks.delete(send.id);
+      });
+    looks.set(send.id, look);
+    await look;
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
     return now === null ? known : recover(name, now);

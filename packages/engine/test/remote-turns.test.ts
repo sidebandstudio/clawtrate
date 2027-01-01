@@ -101,6 +101,7 @@ import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { DEVICE_TOOLS } from "../src/tools/devices.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
 import { removeOwnSkill } from "../src/tools/remove-skill.ts";
+import type { T3CodeReach } from "../src/tools/t3code.ts";
 import { UPDATE_TOOLS } from "../src/tools/update-clawtrate.ts";
 import { DECLINED } from "../src/tools/asking.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
@@ -133,7 +134,16 @@ import type { ComputerHost } from "../src/computer.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
 import { addPerson, openTestRecord, recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 import { startsAnew } from "./starts-anew.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
@@ -156,13 +166,6 @@ const settle = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, inter
 
 const MACHINE_ENV = { PATH: "/usr/bin", HOME: "/machine/own" };
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;
@@ -264,6 +267,7 @@ async function machineAndHome(
     record?: (db: DatabaseSync) => void;
     /** The agent program the machine runs `machineAgent` as. */
     agent?: string;
+    t3Code?: T3CodeReach;
   } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
@@ -285,6 +289,7 @@ async function machineAndHome(
       env: { ONLY_AT_HOME: "home-value" },
       clock,
       ...(options.computerHost && { computerHost: options.computerHost }),
+      ...(options.t3Code && { t3Code: options.t3Code }),
     });
     onTestFinished(() => running.close());
     return { running, me: await owner(running.port) };
@@ -924,7 +929,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await command(me, "bot.update", set)).toMatchObject({ ok: true });
     expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
       error: false,
-      text: "Pip now runs on Codex, with the model Codex picks.",
+      text: "Pip now uses the model Codex picks.",
     });
     expect(
       await call("set_bot_model", { bot: "Pip", subscription: "codex", model: "default" }),
@@ -950,7 +955,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
     expect(
       (await call("set_bot_model", { bot: "Ada", subscription: "codex", model: "default" })).text,
-    ).toMatch(/^Ada now runs on Codex, with the model Codex picks\./);
+    ).toMatch(/^Ada now uses the model Codex picks\./);
   });
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
@@ -1354,6 +1359,22 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const { items, requests } = await snapshot(at.me, at.taskId);
     expect(items).toMatchObject([{ status: "failed" }, { status: "failed" }]);
     expect(requests).toEqual([]);
+  });
+
+  it("#9096: a bot that works there says why it can't turn T3 Code on, with no card and nothing looked for", async () => {
+    const find = vi.fn(async () => undefined);
+    const call = { type: "tool" as const, id: "on", tool: "set_t3_code", input: { on: true } };
+    const at = await machineAndHome(scripted([{ ...call, tell: true }]), undefined, undefined, {
+      t3Code: { find, env: {} },
+    });
+    await at.send("enable t3code use");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const { messages, requests } = await snapshot(at.me, at.taskId);
+    expect(requests).toEqual([]);
+    expect(find).not.toHaveBeenCalled();
+    expect(messages.at(-1)!.text).toMatch(
+      /^This bot works on another computer, and only bots on .+ can use T3 Code, so ask one of those\.\nTell the person this, and call no T3 Code tool again in this run\.$/,
+    );
   });
 
   it("#4320: a bot whose computer has a Clawtrate too old to ask before a connected tool doesn't run, and says to update it there", async () => {
@@ -4099,6 +4120,46 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
       agents: elsewhere.agents,
       bot: expect.objectContaining({ computer: { name: "Spare laptop", connected: false } }),
     });
+  });
+
+  it("#7147: a routine's failed run says it was on another computer, and which only to who manages it", async () => {
+    let token = "";
+    const pairs = async (me: Peer, _taskId: string, _botId: string, port: number) => {
+      const { value } = await ask(me, "call", "device.code.create");
+      const pair = { code: (value as { code: string }).code, name: "Reader" };
+      const phone = await connect(port);
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      const { device } = await until(phone, (frame) => frame.t === "welcome");
+      token = String((device as Frame).token);
+    };
+    const reads = `UPDATE devices SET scopes_json = '["read"]' WHERE name = 'Reader'`;
+    const failure = { kind: "not_signed_in" } as const;
+    const at = await machineAndHome(
+      scripted([{ type: "end", outcome: "failed", failure }]),
+      undefined,
+      pairs,
+      { record: (db: DatabaseSync) => db.exec(reads) },
+    );
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    expect(await command(at.me, "checkin.run", { checkInId })).toMatchObject({ ok: true });
+    const turn = async (peer: Peer) =>
+      ((await ask(peer, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs[0]!
+        .turn as Frame;
+    await settle(async () => expect(await turn(at.me)).toMatchObject({ state: "failed" }));
+    expect(await turn(at.me)).toMatchObject({
+      ...{ failureKind: "not-signed-in", elsewhere: true, ranOn: at.machineId },
+    });
+    const reader = await connect(at.running.port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    await until(reader, (frame) => frame.t === "welcome");
+    expect(await turn(reader)).toMatchObject({ failureKind: "not-signed-in", elsewhere: true });
+    expect(await turn(reader)).not.toHaveProperty("ranOn");
   });
 
   it("#1649: Get help names the machine a run was on, also once its bot works here again", async () => {

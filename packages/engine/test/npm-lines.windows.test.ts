@@ -154,5 +154,16 @@ describe.runIf(process.platform === "win32")(
       },
       90_000,
     );
+
+    it("#8994: Claude Code's line starts the program in the person's own folder, which isn't on the PATH, with its words", () => {
+      const USERPROFILE = join(tempDir("person-"), "Zoë Ünal & 100%");
+      const bin = join(USERPROFILE, ".local", "bin");
+      mkdirSync(bin, { recursive: true });
+      const program = join(bin, "claude.exe");
+      copyFileSync(process.execPath, program);
+      const line = signInCommand("claude", "win32", program, { USERPROFILE });
+      expect(line).not.toContain(USERPROFILE);
+      expect(run(line, undefined, USERPROFILE)).toEqual({ stdout: "exe auth login", stderr: "" });
+    }, 90_000);
   },
 );

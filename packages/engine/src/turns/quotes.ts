@@ -1,7 +1,8 @@
 import type { Nodes, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm as github } from "micromark-extension-gfm";
+import { gfm } from "../gfm.ts";
 import { APPS_OFF } from "../apps/on.ts";
 import { keptFromBot } from "../connections/google-models.ts";
 import { readReplyTags } from "../reply-tags.ts";
@@ -19,9 +20,13 @@ import {
 // line break in a paragraph is a space in `words`, and a line in `lines` (#6474). `tags`: with the
 // tags a reply shows as text, as an app says it counted (`MessageQuote.tags`). The iPhone, and an app
 // from before #6971, count without them.
-function replyWords(markdown: string, tags: boolean): { words: string; lines: string } {
+function replyWords(
+  markdown: string,
+  tags: boolean,
+  syntax = gfm(),
+): { words: string; lines: string } {
   const root: Root = fromMarkdown(markdown, {
-    extensions: [gfm()],
+    extensions: [syntax],
     mdastExtensions: [gfmFromMarkdown()],
   });
   if (tags) readReplyTags(root, markdown);
@@ -114,7 +119,11 @@ export function messageQuotes(
       shown = replyWords(source.text, tags === true);
       replies.set(counted, shown);
     }
-    const words = passage.trim() ? wordsAt(shown, at, passage) : null;
+    // An app from before #9011 shows, and counts, the marks around some bold words.
+    const words = passage.trim()
+      ? (wordsAt(shown, at, passage) ??
+        wordsAt(replyWords(source.text, tags === true, github()), at, passage))
+      : null;
     if (words === null) return "That passage doesn't match the reply.";
     quotes.push({
       messageId: source.id,

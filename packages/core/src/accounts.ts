@@ -114,6 +114,8 @@ export type GatewayAccount = {
   programUntried?: number;
   /** On the engine, with its program not found (`EngineAgent.launcherRefused`). */
   launcherRefused?: true;
+  /** On the engine, with `unchecked`: its program is there and doesn't start (`EngineAgent.doesntStart`). */
+  doesntStart?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: {
     until: number | null;
@@ -148,6 +150,8 @@ export type GatewayAccount = {
    * can't stop a sign-in by its mark alone.
    */
   ownSigningInId?: string | null;
+  /** That sign-in has waited a while on its own page here, as an agent's row says it. */
+  ownSignInSlow?: true;
   /**
    * On the engine, when the look that found `ownSignIn` ended, by the engine's clock; absent before
    * one has, and from an engine that doesn't say.

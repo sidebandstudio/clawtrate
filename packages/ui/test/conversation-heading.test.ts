@@ -104,6 +104,7 @@ const transcriptOf = (
 type Drawn = {
   task?: Task | null;
   bot?: Bot | undefined;
+  bots?: readonly Bot[];
   transcript?: Transcript | undefined;
   openError?: string | null;
   online?: boolean;
@@ -133,7 +134,7 @@ function drawn(options: Drawn): string {
     ...initialState,
     connection,
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
-    bots: [bot],
+    bots: [...(options.bots ?? [bot])],
     ...options.runsOn,
     ...(options.botHomes && { botHomes: options.botHomes }),
     ...(options.botTeams && { botTeams: options.botTeams }),
@@ -395,11 +396,16 @@ describe("#6641: a new bot's empty chat says what it does by itself and when it 
 });
 
 describe("with no task open, the screen's own words are its one H1", () => {
+  it("#7270: when the unfinished copy was replaced the person can pick a bot", () => {
+    const html = drawn({ task: null, bot: undefined, bots: [bot] });
+    expect(headings(html).map(({ words }) => words)).toEqual(["Choose a bot"]);
+  });
+
   it("pick a task, no tasks yet, no bots", () => {
     for (const [options, words] of [
       [{ task: null, taskCount: 1 }, "Pick a task"],
       [{ task: null, taskCount: 0 }, "No tasks yet"],
-      [{ task: null, bot: undefined }, "No bots to show"],
+      [{ task: null, bot: undefined, bots: [] }, "No bots to show"],
     ] as const) {
       const html = drawn(options);
       expect(headings(html).map(({ words: w, taskLine }) => ({ w, taskLine }))).toEqual([

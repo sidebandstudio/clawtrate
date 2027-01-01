@@ -39,6 +39,7 @@ import Animated, {
 } from "react-native-reanimated";
 import {
   besideShown,
+  blockReadsRightToLeft,
   carriesCredential,
   columnWidths,
   createStreamingMarkdown,
@@ -67,7 +68,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { SelectableText } from "./SelectableText.tsx";
 import { ThreadLine } from "./ThreadLink.tsx";
-import { Txt } from "./ui.tsx";
+import { RIGHT_TO_LEFT, Txt } from "./ui.tsx";
 
 /**
  * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
@@ -329,7 +330,16 @@ function StreamingCaret({ onScreen }: { onScreen: boolean }) {
   );
 }
 
-function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
+function Blocks({
+  blocks,
+  caret,
+  rightToLeft = false,
+}: {
+  blocks: Block[];
+  caret?: ReactNode;
+  /** The block these stand in is, so they are. */
+  rightToLeft?: boolean;
+}) {
   const { c } = useTheme();
   const { fontScale, width } = useWindowDimensions();
   const held = useHeldText();
@@ -345,6 +355,8 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
       {blocks.map((block, index) => {
         const tail = index === blocks.length - 1 && caret;
         const busy = tail ? streamingText : undefined;
+        const turned = rightToLeft || blockReadsRightToLeft(block);
+        const direction = turned && RIGHT_TO_LEFT;
         switch (block.t) {
           case "p":
           case "h":
@@ -353,11 +365,13 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                 key={index}
                 nodes={block.children}
                 plain={preview}
+                rightToLeft={turned}
                 spoken={held}
                 tail={tail}
                 renderText={(nodes, tail) => (
                   <Txt
                     size={TOUCH.bodyText}
+                    style={direction}
                     {...(block.t === "h" ? { weight: "strong", accessibilityRole: "header" } : {})}
                     {...spoken(nodes)}
                     {...held}
@@ -371,14 +385,18 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             );
           case "list":
             return (
-              <View key={index} style={{ gap: S["space-1"] }}>
+              <View key={index} style={[{ gap: S["space-1"] }, turned && { direction: "rtl" }]}>
                 {block.items.map((item, i) => (
                   <View key={i} style={{ flexDirection: "row", gap: S["space-2"] }}>
                     <Txt size={TOUCH.bodyText} color="text-muted" style={{ minWidth: 14 }}>
                       {itemMarker(block, i).trimEnd()}
                     </Txt>
                     <View style={{ flex: 1 }}>
-                      <Blocks blocks={item} caret={i === block.items.length - 1 && tail} />
+                      <Blocks
+                        blocks={item}
+                        caret={i === block.items.length - 1 && tail}
+                        rightToLeft={turned}
+                      />
                     </View>
                   </View>
                 ))}
@@ -388,7 +406,12 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             return (
               <SidewaysScroll
                 key={index}
-                style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
+                style={{
+                  flexGrow: 0,
+                  backgroundColor: c.bg,
+                  borderRadius: S["radius-sm"],
+                  direction: "ltr",
+                }}
               >
                 {/* The caret is beside the text, not in it, so Copy takes the code alone. */}
                 <HeldContent
@@ -411,13 +434,16 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             return (
               <View
                 key={index}
-                style={{
-                  borderLeftWidth: 2,
-                  borderLeftColor: c["border-strong"],
-                  paddingLeft: S["space-3"],
-                }}
+                style={[
+                  {
+                    borderStartWidth: 2,
+                    borderStartColor: c["border-strong"],
+                    paddingStart: S["space-3"],
+                  },
+                  turned && { direction: "rtl" },
+                ]}
               >
-                <Blocks blocks={block.children} caret={tail} />
+                <Blocks blocks={block.children} caret={tail} rightToLeft={turned} />
               </View>
             );
           case "rule":
@@ -429,7 +455,11 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
             return (
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.
-              <SidewaysScroll key={index} testID="md-table" style={{ flexGrow: 0 }}>
+              <SidewaysScroll
+                key={index}
+                testID="md-table"
+                style={{ flexGrow: 0, ...(turned && { direction: "rtl" }) }}
+              >
                 <HeldContent>
                   {[block.header, ...block.rows].map((row, r) => (
                     <View
@@ -446,18 +476,20 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                           style={{
                             width: widths[k],
                             paddingVertical: 6,
-                            paddingRight: S["space-4"],
+                            paddingEnd: S["space-4"],
                           }}
                         >
                           {/* In the last cell, so the table is as tall streaming as complete. */}
                           <ThreadLine
                             nodes={cell}
                             plain={preview}
+                            rightToLeft={turned}
                             spoken={held}
                             tail={r === block.rows.length && k === row.length - 1 && tail}
                             renderText={(nodes, tail) => (
                               <Txt
                                 size={S["text-base"]}
+                                style={direction}
                                 weight={r === 0 ? "medium" : "regular"}
                                 {...spoken(nodes)}
                                 {...held}

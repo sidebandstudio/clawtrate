@@ -1167,6 +1167,26 @@ describe("text cut short", () => {
     expect(found("Dont forget", "don’t")).toBeUndefined();
   });
 
+  it("#7942: Search finds a Greek word in a message or a settled chat's name by either form of sigma", () => {
+    const words = ["ΔΡΟΜΟΣ", "δρομος", "δρομοσ"];
+    const record = testRecord();
+    const settled = words.map((word, n) => {
+      const taskId = newTask(record, (n + 1) * 1000, "bot-1", `${word} α`);
+      run(record, "task.archive", { taskId }, 9000 + n);
+      return taskId;
+    });
+    for (const term of words) {
+      for (const word of words) {
+        expect(found(`Ο ${word}, σήμερα`, term)?.excerpt, term).toBe(`Ο ${word}, σήμερα`);
+        expect(found(`Ο **${word}** σήμερα`, `${term} σήμερα`), term).toBeDefined();
+      }
+      expect(record.readers()["tasks.archived"]!({ text: term }), term).toMatchObject({
+        value: { tasks: [...settled].reverse().map((id) => ({ id })) },
+      });
+    }
+    expect(found("ΔΡΟΜΟΣ", "δρομοξ")).toBeUndefined();
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
@@ -1556,6 +1576,19 @@ describe("reads", () => {
       [listed, undefined],
       [garden, true],
     ]);
+  });
+
+  it("#8091: a lone combining accent finds no unrelated settled titles or further pages", () => {
+    const record = testRecord();
+    const garden = newTask(record, 1000, "bot-1", "Garden plán");
+    const trip = newTask(record, 2000, "bot-1", "Trip");
+    run(record, "task.archive", { taskId: garden }, 3000);
+    run(record, "task.archive", { taskId: trip }, 4000);
+    const read = (text?: string) =>
+      record.readers()["tasks.archived"]!({ botId: "bot-1", limit: 1, ...(text && { text }) });
+    expect(read()).toMatchObject({ value: { tasks: [{ id: trip }], next: { id: trip } } });
+    expect(read("plan")).toMatchObject({ value: { tasks: [{ id: garden }], next: null } });
+    expect(read("\u0301")).toEqual({ value: { tasks: [], next: null } });
   });
 
   it("scans a bounded number of messages a search, and says when it stopped early", () => {

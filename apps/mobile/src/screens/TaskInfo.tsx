@@ -46,6 +46,7 @@ import {
   uncheckedSentence,
 } from "../../../../packages/ui/src/work/files-format.ts";
 import { typeWords } from "../../../../packages/ui/src/work/file-kind.ts";
+import { saveInPieces } from "../bot-files.ts";
 import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
 import { useReduceMotion } from "../components/motion.ts";
@@ -95,6 +96,7 @@ type Scope = { connectedAt: number | null; current: () => number | null };
 type ReadState<T> = {
   value: T | null;
   readOn: number | null;
+  version: string | number | null;
   loading: boolean;
   error: string | null;
   /** The engine doesn't answer it yet (`not-available.ts`). */
@@ -106,11 +108,13 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
   const [state, setState] = useState<ReadState<T>>({
     value: null,
     readOn: null,
+    version: null,
     loading: false,
     error: null,
     notYet: false,
   });
   const { connectedAt, current } = scope;
+  const seen = useRef(version);
   const request = useRef<object | null>(null);
   const failed = useRef<Loader<T> | null>(null);
 
@@ -124,6 +128,7 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
   const fetch = useCallback(
     (loader = load) => {
       if (connectedAt === null || current() !== connectedAt) return;
+      const requested = seen.current;
       const ticket = {};
       request.current = ticket;
       const live = () => request.current === ticket && current() === connectedAt;
@@ -132,7 +137,14 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
         (value) => {
           if (!live() || value === null) return;
           failed.current = null;
-          setState({ value, readOn: connectedAt, loading: false, error: null, notYet: false });
+          setState({
+            value,
+            version: requested,
+            readOn: connectedAt,
+            loading: false,
+            error: null,
+            notYet: false,
+          });
         },
         (error: unknown) => {
           if (!live()) return;
@@ -159,7 +171,6 @@ function useFileRead<T>(scope: Scope, load: Loader<T>, version: string | number)
     };
   }, [fetch]);
 
-  const seen = useRef(version);
   useEffect(() => {
     if (seen.current === version) return;
     seen.current = version;
@@ -500,6 +511,7 @@ function Folder({
 }
 
 function Reader({
+  opened,
   scope,
   subscribe,
   file,
@@ -509,6 +521,7 @@ function Reader({
   list,
   transcript,
 }: {
+  opened: GatewayStamp;
   scope: Scope;
   subscribe: Runtime["client"]["store"]["subscribe"];
   file: FileSelection;
@@ -518,7 +531,7 @@ function Reader({
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
-  const { redact, send, shareFile, previews, engine, client } = useRuntime();
+  const { redact, send, shareFile, workFile, previews, engine, client } = useRuntime();
   const machine = useMachine();
   const load = useCallback<Loader<Preview>>(
     (current) =>
@@ -540,7 +553,8 @@ function Reader({
           ),
     [send, client, subscribe, file, taskKey, bot.id, bot.name, bot.worksOn, machines],
   );
-  const read = useFileRead(scope, load, previewVersion(transcript, list, file));
+  const version = previewVersion(transcript, list, file);
+  const read = useFileRead(scope, load, version);
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
@@ -551,7 +565,26 @@ function Reader({
   const value = read.value;
   const { connectedAt, current } = scope;
   const online = connectedAt !== null;
-  const canShare = online && read.readOn === connectedAt;
+  const canShare =
+    online &&
+    read.readOn === connectedAt &&
+    read.version === version &&
+    !read.loading &&
+    read.error === null;
+  const large =
+    value?.status === "cannot-show" &&
+    value.limit.code === "text-too-large" &&
+    value.limit.savable &&
+    workFile &&
+    file.source !== "attachment"
+      ? () =>
+          workFile(
+            opened,
+            file.source === "task"
+              ? { kind: "task", key: taskKey!, path: file.path }
+              : { kind: "workspace", botId: bot.id, path: file.path },
+          )
+      : null;
   useLayoutEffect(
     () => () => {
       activeShare.current?.leave();
@@ -629,7 +662,7 @@ function Reader({
 
   const share = () => {
     if (
-      value?.status !== "content" ||
+      (!large && value?.status !== "content") ||
       !canShare ||
       current() !== connectedAt ||
       activeShare.current ||
@@ -643,7 +676,13 @@ function Reader({
     });
     setSharing(true);
     setShareError(null);
-    void shareFile(name, value.data, viewer)
+    const save = async () => {
+      if (value?.status === "content") return shareFile(name, value.data, viewer);
+      const result = await saveInPieces(large!, name, shareFile, viewer);
+      if (result.status === "failed") throw new Error(result.message);
+      return result.status;
+    };
+    void save()
       .then(
         (outcome) => {
           if (viewer.gone()) return;
@@ -677,7 +716,7 @@ function Reader({
       {size !== null && <Txt color="text-muted">{formatSize(size)}</Txt>}
       {time !== null && <Txt color="text-muted">{time}</Txt>}
       {mimeType && <Txt color="text-muted">{typeWords(name, mimeType)}</Txt>}
-      {value?.status === "content" && (
+      {(value?.status === "content" || large) && (
         <View style={styles.controls}>
           {document !== null && (
             <Button
@@ -689,14 +728,16 @@ function Reader({
               style={target}
             />
           )}
-          <Button
-            label="Share"
-            hint="Opens the share sheet"
-            onPress={share}
-            busy={sharing}
-            disabled={!canShare || sharing || previewing}
-            style={target}
-          />
+          {!large && (
+            <Button
+              label="Share"
+              hint="Opens the share sheet"
+              onPress={share}
+              busy={sharing}
+              disabled={!canShare || sharing || previewing}
+              style={target}
+            />
+          )}
           <Button
             label="Save to Files"
             hint="Choose Save to Files in the share sheet"
@@ -1058,6 +1099,7 @@ export function TaskInfo({
         )}
         {file ? (
           <Reader
+            opened={opened}
             scope={scope}
             subscribe={client.store.subscribe}
             file={file}

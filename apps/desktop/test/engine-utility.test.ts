@@ -175,6 +175,8 @@ describe("the engine's process", () => {
       type: "ready",
       port: expect.any(Number),
       engineId: expect.any(String),
+      // #8386: what an update's own is compared with.
+      schema: SCHEMA_VERSION,
     });
     expect(main.sent).toEqual([ready]);
 
@@ -428,7 +430,12 @@ describe("a stored file a sweep can't remove", () => {
       await closed;
       return main.sent;
     };
-    const ready = { type: "ready", port: expect.any(Number), engineId: expect.any(String) };
+    const ready = {
+      type: "ready",
+      port: expect.any(Number),
+      engineId: expect.any(String),
+      schema: SCHEMA_VERSION,
+    };
 
     // Each start sweeps once, before it listens: one message for both refusals, and the sweep goes
     // on past them.
@@ -493,7 +500,12 @@ describe("a stored file a sweep can't remove", () => {
     main.emit("close");
     await closed;
     expect(main.sent).toEqual([
-      { type: "ready", port: expect.any(Number), engineId: expect.any(String) },
+      {
+        type: "ready",
+        port: expect.any(Number),
+        engineId: expect.any(String),
+        schema: SCHEMA_VERSION,
+      },
     ]);
     expect(said).toEqual([]);
   }, 60_000);

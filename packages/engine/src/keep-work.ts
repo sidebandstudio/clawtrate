@@ -380,6 +380,7 @@ export function keepWork(options: {
       moving.state = "moved";
     } catch (error) {
       moving.state = "stopped";
+      if (error instanceof Said && error.unfinished) moving.unfinished = error.unfinished;
       // A path or a program's own words never reach the screen.
       moving.reason =
         error instanceof Said || error instanceof MoveRefused ? error.message : MOVE_STOPPED;
@@ -465,17 +466,19 @@ export function keepWork(options: {
     },
     shell(manages) {
       const named = manages ? there : undefined;
+      const shown = move && { ...move };
+      if (shown && !manages) delete shown.unfinished;
       const said = moveWords(options.computerName?.(), named && shownComputer(named));
       return {
         joined: joined !== undefined,
         ...(named && { computer: named }),
-        ...(move && {
+        ...(shown && {
           move: {
-            ...move,
-            bots: move.bots.map((bot) =>
+            ...shown,
+            bots: shown.bots.map((bot) =>
               bot.otherJoin === undefined ? bot : { ...bot, otherJoin: said(bot.otherJoin) },
             ),
-            ...(move.reason !== undefined && { reason: said(move.reason) + withoutIt(move) }),
+            ...(shown.reason !== undefined && { reason: said(shown.reason) + withoutIt(shown) }),
           },
         }),
       };
