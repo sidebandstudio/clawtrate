@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 
 type Node = { type: unknown; props: Record<string, unknown>; children: (Node | string)[] };
 type Renderer = {
@@ -71,6 +71,9 @@ it("#3617: the owner is told of a deleted bot once, when the app is in front and
 const textOf = (node: Node | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 
+// Kept until every list is gone: one that goes still asks where the keyboard is.
+afterAll(() => void vi.unstubAllGlobals());
+
 /** The list, as Settings › General draws it, on an engine that answers `removed` and `others`. */
 async function list(
   removed: RemovedBot[] | Error,
@@ -86,7 +89,6 @@ async function list(
   vi.stubGlobal("document", {
     getElementById: (id: string) => ({ focus: () => void focused.push(id) }),
   });
-  onTestFinished(() => void vi.unstubAllGlobals());
   state = { ...initialState, connection: { ...CONNECTED, putsBack: true, canManage: true } };
   state.connection = { ...state.connection, ...connection };
   onTestFinished(() => void (state = { ...initialState, connection: CONNECTED }));

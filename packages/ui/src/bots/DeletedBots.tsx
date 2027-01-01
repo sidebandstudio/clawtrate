@@ -39,14 +39,18 @@ function useBotsRead(type: "listDeletedBots" | "listRemovedBots", offered: boole
     let timer: ReturnType<typeof setTimeout> | undefined;
     let current = true;
     const ask = () =>
-      bridge.invoke({ type }).then(
-        (answer) => {
-          if (!current) return;
-          setRead({ of: gatewayId, bots: answer.bots });
-          if (answer.wait) timer = setTimeout(ask, WAIT_MS);
-        },
-        () => current && setRead({ of: gatewayId, bots: "failed" }),
-      );
+      bridge
+        .invoke(
+          type === "listRemovedBots" ? { type: "listRemovedBots" } : { type: "listDeletedBots" },
+        )
+        .then(
+          (answer) => {
+            if (!current) return;
+            setRead({ of: gatewayId, bots: answer.bots });
+            if (answer.wait) timer = setTimeout(ask, WAIT_MS);
+          },
+          () => current && setRead({ of: gatewayId, bots: "failed" }),
+        );
     void ask();
     return () => {
       current = false;

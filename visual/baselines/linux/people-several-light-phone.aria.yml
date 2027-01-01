@@ -15,8 +15,5 @@
   - button "Add a device for Sam": Add a device
   - button "More for Sam"
   - button "Invite someone": Invite someone They can use your bots, with their own code.
-  - group "Deleted bots":
-    - heading "Deleted bots" [level=4]
-    - text: Kit deleted Marlow for good today at 4:40 PM. Noor deleted Ada on Friday at 5:40 PM. Its folder was kept.
   - status
 - status
