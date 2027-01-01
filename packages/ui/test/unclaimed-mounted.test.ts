@@ -374,13 +374,14 @@ it("#9081: a joined device isn't told to open an app that isn't there", async ()
     ownMarkCode: () => ({ kind: "failed" }),
     ownMark: () => ({ kind: "none" }),
   });
+  // The stand-in engine's next state would take the place of the one set here.
+  stop();
   await act(async () => {
     now = { ...now, connection: { ...now.connection, noDeviceMark: true } };
     tell();
   });
   expect(text()).toContain("No device can be marked as yours on Studio yet.");
   expect(text()).not.toContain("Open Clawtrate");
-  stop();
 });
 
 it("#3617: where no code can be typed the page says why, and tries again only when it is pressed", async () => {
