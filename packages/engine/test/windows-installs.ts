@@ -30,6 +30,10 @@ const ENV = {
 export interface Started {
   readonly launch: ProgramLaunch;
   exit(code: number): void;
+  /** Its process ends, and its output stays open: `exit` comes later. */
+  leave(): void;
+  /** The system wouldn't start it. */
+  refuse(): void;
   ended: number;
   /** Of one the engine talks with: prints a line, and what it was written. */
   print(line: string): void;
@@ -86,9 +90,13 @@ export function windowsComputer({
     if (refused !== undefined) throw refused;
     const end = Promise.withResolvers<SetUpEnd>();
     const said = Promise.withResolvers<string | undefined>();
+    let runs = true;
+    void end.promise.then(() => (runs = false));
     const child: Started = {
       ...{ launch, ended: 0, written: [] },
       exit: (code) => end.resolve({ code, signal: null, started: true }),
+      leave: () => void (runs = false),
+      refuse: () => end.resolve({ code: null, signal: null, started: false }),
       print(line) {
         const picked = pick(line);
         if (picked !== undefined) said.resolve(picked);
@@ -105,6 +113,7 @@ export function windowsComputer({
           end.resolve({ code: null, signal: "SIGTERM", started: true });
       },
       address: said.promise,
+      isRunning: () => runs,
       write: (text: string) => child.written.push(text) === 1,
     };
   };

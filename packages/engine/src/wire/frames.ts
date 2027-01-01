@@ -4050,7 +4050,7 @@ export interface ShellAgent {
    * not there while its installer hasn't named a step. Absent from an engine from before it.
    */
   installStep?: InstallStep;
-  /** The size of the download, in the installer's own words, when it gives one. */
+  /** The size of the download, in the installer's own words, or how much of it is there (`45%`). */
   installSize?: string;
   /** That install has gone on for `INSTALL_SLOW_MS`. */
   installSlow?: true;

@@ -229,6 +229,8 @@ export interface AwayChild extends SetUpChild {
   readonly address: Promise<string | undefined>;
   /** Writes `text` to its standard input, which stays open; only the first write is made. */
   write(text: string): boolean;
+  /** Whether its process runs now, asked of the system: false before `exited`, which waits for its output. */
+  isRunning?(): boolean;
 }
 
 /** Starts an away sign-in's program; `pick` gives a line's address, or none. It may throw. */
@@ -414,6 +416,7 @@ export const awayStarter =
       exited,
       end: handle.end,
       address,
+      isRunning: () => !ended && child.kill(0),
       write(text) {
         if (written || ended) return false;
         written = true;

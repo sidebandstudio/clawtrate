@@ -1797,7 +1797,7 @@ export type EngineAgent = {
   installing: boolean;
   /** What an install does now, while the engine knows it. */
   installStep?: InstallStep;
-  /** The size of its download, in the installer's own words, when it gives one. */
+  /** The size of its download, in the installer's own words, or how much of it is there (`45%`). */
   installSize?: string;
   /** It has gone on for half a minute. */
   installSlow?: true;
