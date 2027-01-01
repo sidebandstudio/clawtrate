@@ -111,7 +111,6 @@ import {
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
 import {
   installOnWindows,
-  removeLeft,
   windowsInstallsNow,
   windowsPlaces,
   type WindowsInstalls,
@@ -431,13 +430,17 @@ export type InstallAnswer =
        * engine) or before this engine was; `unfinished`: one on record that did not finish;
        * `cannot-start`: nothing ran. `startState` says how the two are told apart. On Windows
        * only: `not-genuine`, what was fetched isn't known to be its maker's, so it didn't run;
-       * `blocked-by-policy`, a setting of the PC doesn't let it run; `as-administrator`, the engine
-       * has administrator rights, which it isn't given; `path-unreadable`, the person's stored
-       * `PATH` can't be read, so nothing was installed; `too-long`, the engine ended it.
+       * `blocked-by-policy`, a setting of the PC doesn't let it run; `could-not-check`, whether it
+       * may run here can't be told, so it didn't; `as-administrator`, the engine has administrator
+       * rights, which it isn't given; `path-unreadable`, the person's stored `PATH` can't be read,
+       * so nothing was installed; `disk-full`, no room to get it ready; `too-long`, the engine
+       * ended it.
        */
       reason:
         | "not-genuine"
         | "blocked-by-policy"
+        | "could-not-check"
+        | "disk-full"
         | "as-administrator"
         | "path-unreadable"
         | "too-long"
@@ -1001,19 +1004,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     installLock !== undefined &&
     (platform === "darwin" || lockRunnable(installLock, setUp?.canRun));
   const windows = platform === "win32" ? (setUp?.windows ?? THIS_WINDOWS) : undefined;
-  /** Where each install's attempt folder is made: the engine's own. */
-  const installRoot = join(cwd, "installs");
   /** The agents an engine on Windows installs, and what an install there runs with, if it can. */
   const mine = windows === undefined ? {} : (setUp?.windowsInstalls ?? windowsInstallsNow());
   const places =
     setUp === undefined || Object.keys(mine).length === 0
       ? undefined
-      : windowsPlaces(
-          env,
-          { home: setUp.home, root: installRoot },
-          setUp.canRun ?? canRun,
-          setUp.isPlain,
-        );
+      : windowsPlaces(env, setUp.home, setUp.canRun ?? canRun, setUp.isPlain);
   const onWindows = places === undefined ? {} : mine;
   /** The installs under way there, which the engine's close ends and waits for. */
   const installing = new Set<Promise<unknown>>();
@@ -1217,6 +1213,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return startRecord(dirname(installLockFile(installLock, setUp!.home, spec)), spec.starts);
   };
 
+  /** Where each install's attempt folder is made: the engine's own. */
+  const installRoot = join(cwd, "installs");
   /** The scripts left there by `agent`'s installs. */
   const scriptsOf = (agent: BotAgent): string[] =>
     existsSync(installRoot) ? attemptsOf(installRoot, agent) : [];
@@ -1812,18 +1810,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * As a Linux engine starts: each agent with a start on record, or a script left by an install,
-   * has its lock tried. Held, that install runs on and is followed; free, its scripts go. On
-   * Windows, what an install that never ended left goes.
+   * has its lock tried. Held, that install runs on and is followed; free, its scripts go.
    */
   const takeUp = async (): Promise<void> => {
-    for (const agent of kinds) {
-      const files = onWindows[agent]?.files;
-      if (files !== undefined)
-        await removeLeft({
-          ...{ home: setUp!.home, root: installRoot, agent, files },
-          after: (ms, fn) => clock.after(ms, fn),
-        });
-    }
     if (!canInstallHere || !installLock.tellsRunning) return;
     for (const agent of kinds) {
       if (INSTALLERS[agent] === undefined) continue;
@@ -2155,23 +2144,27 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** The install of `agent` on Windows (`installOnWindows`), and the look after it. */
   const installThere = async (
     agent: BotAgent,
+    stop: AbortSignal | undefined,
     stopped: () => boolean,
     began: () => void,
   ): Promise<InstallAnswer> => {
-    await takenUp;
     const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
+    let ran = false;
     const end = await installOnWindows({
-      ...{ agent, home, start, stopped, root: installRoot, startTalk: startAway, get: fetch },
+      ...{ agent, home, start, stop, stopped, startTalk: startAway, get: fetch },
       ...{ install: onWindows[agent]!, windows: places!, limitMs: INSTALL_LIMIT_MS },
       after: (ms, fn) => clock.after(ms, fn),
       closing: closing.signal,
       step: (step, size) => atStep(agent, step, size),
-      isThere: async () => {
+      isThere: async (over) => {
         // Never the answer of a look already under way: the program can have come since it began.
-        const seen = await lookAfterInstaller(agent, false);
+        await looks.get(lookKey(defaultTarget(agent)));
+        if (over.aborted) return undefined;
+        const seen = await look(defaultTarget(agent));
         return seen.finished ? seen.state !== "not-found" : undefined;
       },
       began: () => {
+        ran = true;
         installersRunning.add(agent);
         began();
         changed();
@@ -2187,7 +2180,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     });
     if (closed) return failed("cannot-start");
     if (end === "already") return { result: "already" };
-    if (end !== "ran" && end !== "installer-failed" && end !== "too-long" && end !== "timed-out")
+    if (end !== "ran" && !(ran && ["installer-failed", "too-long", "timed-out"].includes(end)))
       return failed(end);
     let after = await Promise.race([lookAfterInstaller(agent, end === "ran"), shut]);
     if (end !== "ran") return failed(end);
@@ -2390,7 +2383,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         : withSteps(agent, () =>
             windows === undefined
               ? install(agent, wanted, stopped, began)
-              : installThere(agent, stopped, began),
+              : installThere(agent, bots?.signal, stopped, began),
           );
       if (windows !== undefined) {
         const over = answering.then(
