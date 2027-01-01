@@ -11,6 +11,7 @@ import { notYetOf } from "../background-engine.ts";
 import { engineCard } from "../engine-update.ts";
 import type { SettingsSection } from "../settings-meta.ts";
 import { MARKED_DEVICES } from "../setup/own-mark-words.ts";
+import { INVITE_ROW } from "../settings/people-words.ts";
 import { phoneOffered } from "../ThisMacPhone.tsx";
 import { runsBots } from "../whose.ts";
 import { isAgentsOwn, subscriptionGroups } from "./runs-on-words.ts";
@@ -102,6 +103,11 @@ export function placeDestination(
       return connection.canManage && !connection.onlyReads
         ? { section: "gateway", row: MARKED_DEVICES }
         : owner;
+    // Only whoever may invite someone is told of the people here.
+    case "invite":
+      return state.people !== undefined && !connection.onlyReads
+        ? { section: "people", row: INVITE_ROW }
+        : owner;
     case "connect": {
       if (!letsPhonesIn(connection) || !connection.canManage) return owner;
       const { phones, letIn } = notYetOf(connection, botHomes);
@@ -120,6 +126,9 @@ export function placeDestination(
     }
     case "subscriptions":
       return { section: "accounts" };
+    case "connections":
+      // Listed there for whoever can link a bot; the engine tells nobody else of the services.
+      return state.serviceLinks?.offered.length ? { section: "access" } : owner;
   }
 
   if (!connection.canManage || !runsComputer(connection)) return owner;

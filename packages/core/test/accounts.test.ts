@@ -207,6 +207,12 @@ describe("a named subscription's sign-in", () => {
       code: "pasted",
       profileId: "claude:w",
     });
+    // A code for one here carries its mark (#8994).
+    const marked = { type: "sendAgentSignInCode", agent: "claude", code: "x" } as const;
+    expect(parseBridgeCommand({ ...marked, attempt: "one" })).toEqual({
+      ...{ ...marked, attempt: "one" },
+    });
+    expect(() => parseBridgeCommand({ ...marked, attempt: "" })).toThrow();
     // The mark of one here (#6713); a sign-in by code has its screen's reference in place of it.
     for (const type of ["signInAgent", "stopAgentSignIn"] as const) {
       const here = { type, agent: "claude", attempt: "one" } as const;

@@ -669,6 +669,20 @@ test("#3721: a refused switch releases navigation and a keyboard switch keeps th
   await expect(input).toBeFocused();
 });
 
+test("#8964: folding the sidebar from another computer's chat keeps the keyboard on that computer's bot", async ({
+  page,
+}) => {
+  await homes(page);
+  await page.getByRole("button", { name: "Otto's chats, Studio" }).press("Enter");
+  await page.getByRole("button", { name: /^Studio storage/ }).focus();
+  for (const shown of ["Expand sidebar", "Collapse sidebar"]) {
+    // The chat's row goes with the sidebar's width.
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect(page.getByRole("button", { name: shown })).toBeVisible();
+    await expect(otto(page, "Studio")).toBeFocused();
+  }
+});
+
 test("#3721: rename and settle on another machine use the chosen task and its engine stamp", async ({
   page,
 }) => {

@@ -86,6 +86,7 @@ import {
 import { homeInside, homeName, namesHomes } from "./computer-title.ts";
 import { haptic } from "./haptics.ts";
 import { inPlace, useAtList, useHeldRows } from "./held-order.ts";
+import { mouseWasLast } from "./kept-focus.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
@@ -2496,6 +2497,25 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     if (refocus) focusBot(refocus.bot);
   }, [refocus]);
+  // The bot whose row has the keyboard, with its computer's, or neither for anything else in the rail.
+  // Folding or widening the rail takes rows away: the keyboard goes to that bot's, or else to the open
+  // one's.
+  const heldBot = useRef<{ bot: string | undefined; row: string | undefined } | null>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    const held = heldBot.current;
+    if (!held || mouseWasLast() || (at !== null && at !== document.body)) return;
+    // Two computers can have a bot with the same id.
+    const row =
+      held.row &&
+      listRef.current?.querySelector<HTMLElement>(
+        `:is(.bot, .pin)[data-row="${CSS.escape(held.row)}"]`,
+      );
+    if (row) row.focus();
+    else focusBot(held.bot ?? selection.bot?.id ?? "");
+    // Only as the width changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pictures]);
 
   // After an action: the composer of a new task once it is selected, or the row a task
   // left, or the restored or renamed task's row, once it has rendered. Each target is
@@ -4050,6 +4070,8 @@ export const Rail = memo(function Rail({
   const foldLabel = pictures ? "Expand sidebar" : "Collapse sidebar";
   const fold = onFold && !onePane && query === null && (
     <button
+      // One button in both its places: pressed, it keeps the keyboard.
+      key="fold"
       type="button"
       className="icon-button rail-fold"
       data-variant="quiet"
@@ -4133,6 +4155,11 @@ export const Rail = memo(function Rail({
       aria-label="Bots"
       data-width={pictures ? "pictures" : undefined}
       inert={inert}
+      onFocus={(event) => {
+        const row = event.target.closest(".bot-group")?.querySelector<HTMLElement>("[data-bot]");
+        heldBot.current = { bot: row?.dataset.bot, row: row?.dataset.row };
+      }}
+      onBlur={() => (heldBot.current = null)}
     >
       <div className="rail-top">
         {top}

@@ -286,18 +286,18 @@
   - textbox "Needs you border color": "#fe9a00"
   - button "Show where Error is used": Error
   - paragraph: Same in every theme
-  - code: "#ff4e53"
-  - textbox "Error color": "#ff4e53"
+  - code: "#ff6564"
+  - textbox "Error color": "#ff6564"
   - button "Show where Error tint is used": Error tint
   - paragraph: From Error
-  - code: "#ff4e53"
+  - code: "#ff6564"
   - button "Error tint opacity": · 12%
-  - textbox "Error tint color": "#ff4e53"
+  - textbox "Error tint color": "#ff6564"
   - button "Show where Error border is used": Error border
   - paragraph: From Error
-  - code: "#ff4e53"
+  - code: "#ff6564"
   - button "Error border opacity": · 42%
-  - textbox "Error border color": "#ff4e53"
+  - textbox "Error border color": "#ff6564"
   - heading "Changes 2" [level=3]
   - button "Show where Added lines is used": Added lines
   - paragraph: From Accent
@@ -306,9 +306,9 @@
   - textbox "Added lines color": "#3ee6c1"
   - button "Show where Removed lines is used": Removed lines
   - paragraph: From Error
-  - code: "#ff4e53"
+  - code: "#ff6564"
   - button "Removed lines opacity": · 12%
-  - textbox "Removed lines color": "#ff4e53"
+  - textbox "Removed lines color": "#ff6564"
   - heading "Code 5" [level=3]
   - button "Show where Comments is used": Comments
   - paragraph: From Faint text
@@ -324,8 +324,8 @@
   - textbox "Strings color": "#fe9a00"
   - button "Show where Numbers is used": Numbers
   - paragraph: From Error
-  - code: "#ff4e53"
-  - textbox "Numbers color": "#ff4e53"
+  - code: "#ff6564"
+  - textbox "Numbers color": "#ff6564"
   - button "Show where Names is used": Names
   - paragraph: From Text
   - code: "#f3f3f2"

@@ -9,6 +9,7 @@ import {
   canDisconnect,
   canSignIn,
   connectedLine,
+  emptyLine,
   goesTo,
   goesWithout,
   groupLine,
@@ -70,6 +71,14 @@ describe("connecting a Google account", () => {
       "If you ask in Slack or Discord, the bot's answer passes through Clawtrate's server. It isn't kept there.",
     );
     expect(throughServer(["slack"])).toMatch(/^If you ask in Slack, the bot's answer/);
+  });
+
+  it("#9282: with no connection yet, Slack and Discord are named only where this build can link them", () => {
+    expect(emptyLine([])).toBe("Connect an account to choose what bots can do.");
+    expect(emptyLine(["slack", "discord"])).toBe(
+      "Connect an account to choose what bots can do. Add Slack or Discord to write to them there.",
+    );
+    expect(emptyLine(["slack"])).toMatch(/ do\. Add Slack to write to them there\.$/);
   });
 
   it("#4249: each way a sign-in ends without an account has its own sentence, and one never known is not tried again", () => {

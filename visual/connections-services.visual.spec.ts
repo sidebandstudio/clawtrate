@@ -1052,14 +1052,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
               type,
               touchPoints: y === undefined ? [] : [{ x: box.x + box.width / 2, y: box.y + y }],
             });
-          // How far one swipe goes depends on how fast its moves arrive.
-          await expect(async () => {
+          for (let i = 0; i < 3; i++) {
             await touch("touchStart", box.height - 20);
             await touch("touchMove", box.height / 2);
             await touch("touchMove", 20);
             await touch("touchEnd");
-            await expect(last).toBeInViewport({ ratio: 1, timeout: 500 });
-          }).toPass({ timeout: 10_000 });
+          }
+          await expect(last).toBeInViewport({ ratio: 1 });
           await last.tap();
           await expect(page.getByTestId("link-move").getByRole("heading")).toHaveText(
             "Move your Slack messages from Otto to Kit?",
