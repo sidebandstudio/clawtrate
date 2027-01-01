@@ -614,8 +614,8 @@ export function thisMacUpdate(options: ThisMacOptions) {
       if (closed || typeof id !== "string") return reply("refused");
       if (run) {
         if (now && !run.now) {
+          // The first press's question stays: nothing has asked about what is unsent since then.
           run.now = true;
-          run.question = options.question();
           if (run.at === "engine")
             options.clients().get(run.engine!.home)?.engineUpdate.update(true);
           changed();

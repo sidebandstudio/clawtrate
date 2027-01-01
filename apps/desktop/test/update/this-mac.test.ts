@@ -100,6 +100,12 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
   };
   const notes = thisMacNotes(dir.path);
   const open = vi.fn();
+  const question = vi.fn(() => (asking: () => void): RestartAnswer => {
+    if (answers.length === 0) return undefined;
+    asking();
+    shown(seen.at(-1)?.step);
+    return answers.shift();
+  });
   const mac = thisMacUpdate({
     updates: {
       get: () => snapshot,
@@ -114,12 +120,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     clients: () => new Map(separate ? [["home", { state: separate.state, engineUpdate }]] : []),
     own: () => own,
     busy: () => busy,
-    question: () => (asking) => {
-      if (answers.length === 0) return undefined;
-      asking();
-      shown(seen.at(-1)?.step);
-      return answers.shift();
-    },
+    question,
     notes,
     open,
     changed: (now) => seen.push(now),
@@ -155,6 +156,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
       askRestart,
       answers,
       shown,
+      question,
       engineUpdate,
     },
     engineAt,
@@ -264,6 +266,17 @@ it("#9097: Update now asks about the bot, and Cancel goes back to waiting for it
   s.mac.update(id);
   await s.at("restarting");
   expect(s.download).toHaveBeenCalledOnce();
+});
+
+it("#9097: Update now keeps the first press's question, which alone knows what was asked about then", async () => {
+  const s = stand();
+  await s.mac.open();
+  s.bot("running");
+  s.mac.update(id);
+  await s.at("waiting");
+  s.mac.update(id, { now: true });
+  await s.at("restarting");
+  expect(s.question).toHaveBeenCalledOnce();
 });
 
 it("#9097: a separate engine goes first, and its failure leaves the app as it is", async () => {
