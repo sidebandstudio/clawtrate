@@ -5,6 +5,8 @@ import type {
 } from "@clawtrate/core";
 import type { MessageBoxOptions } from "electron";
 import { expect, it, vi } from "vitest";
+import { quitAsker, updateRestartQuestion } from "../../src/main/menu-bar.ts";
+import type { RestartQuestion } from "../../src/main/update/service.ts";
 import { menuUpdates } from "../../src/main/update-menu.ts";
 
 const offer = { version: "1.2.4", offerId: "release" };
@@ -56,6 +58,7 @@ function setup(state: DesktopUpdateState = { kind: "not-checked" }) {
   const open = vi.fn();
   const send = vi.fn((_id: number) => false);
   const guard = vi.fn((): "cancel" | undefined => undefined);
+  const question = vi.fn((): RestartQuestion => guard);
   const menu = menuUpdates({
     signal: () => exit.signal,
     inFront,
@@ -63,7 +66,7 @@ function setup(state: DesktopUpdateState = { kind: "not-checked" }) {
     show,
     open,
     send,
-    question: () => guard,
+    question,
   });
   return {
     ...service,
@@ -76,6 +79,7 @@ function setup(state: DesktopUpdateState = { kind: "not-checked" }) {
     open,
     send,
     guard,
+    question,
     ...menu,
   };
 }
@@ -316,6 +320,43 @@ it.each([false, true])(
       });
   },
 );
+
+it("#9097: a recording made while the menu asks is named before the restart, and Cancel keeps it", async () => {
+  const m = setup(verified);
+  let recording: string | null = null;
+  const asked: string[] = [];
+  const ask = quitAsker({
+    now: () => ({
+      ...{ own: null, background: null },
+      lost: new Map(recording ? [["recording one", "A recording is waiting in Ada's chat."]] : []),
+    }),
+    show: ({ message }) => asked.push(message) - 1,
+    caughtUp: async () => {},
+    quit: () => {},
+    stayed: () => {},
+  });
+  m.question.mockImplementation(() =>
+    updateRestartQuestion(
+      () => recording,
+      () => null,
+      ask,
+      ask.losses,
+    ),
+  );
+  m.show.mockImplementationOnce(async () => {
+    recording = "first";
+    return 0;
+  });
+  const answers: unknown[] = [];
+  m.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
+    answers.push(question());
+    return m.accepted(verified);
+  });
+  await m.check();
+  expect(asked).toEqual(["A recording is waiting in Ada's chat. Quit and lose it?"]);
+  expect(answers).toEqual(["cancel"]);
+  expect(m.show).toHaveBeenCalledOnce();
+});
 
 it("#8174: a restart without enough room says how much it needs, not that the engine is silent", async () => {
   const m = setup(verified);

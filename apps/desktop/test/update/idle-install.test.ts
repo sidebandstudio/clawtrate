@@ -13,7 +13,12 @@ import {
   until,
 } from "../../../../packages/engine-client/test/engine.ts";
 import { RUNS_PAUSED_MS } from "../../../../packages/engine/src/start.ts";
-import { quitAsker, restartQuestion, stoppedBotIds } from "../../src/main/menu-bar.ts";
+import {
+  quitAsker,
+  restartQuestion,
+  stoppedBotIds,
+  updateRestartQuestion,
+} from "../../src/main/menu-bar.ts";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
 import { createSendsGoing } from "../../src/main/sends-going.ts";
@@ -722,6 +727,49 @@ describe("#4317: the update service", () => {
       });
       return restartQuestion(own, () => askQuit(true), askQuit.losses);
     }
+
+    it.each(["cancel", "stop"] as const)(
+      "#9097: a recording made while Restart to Update gets ready is asked about, and %s has its way",
+      async (choice) => {
+        // One waits at the press, and the window has asked about it. Another comes in its chat.
+        let recording = "named";
+        const shown: string[] = [];
+        const { installer, handed } = macStandIn();
+        const { launch } = installer;
+        installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+          recording = "since";
+          return launch(...args);
+        });
+        const service = await waiting(installer);
+        const ask = quitAsker({
+          now: () => ({
+            ...{ own: null, background: null },
+            lost: new Map([["recording one", "A recording is waiting in Ada's chat."]]),
+          }),
+          show({ message }) {
+            shown.push(message);
+            return choice === "stop" ? 1 : 0;
+          },
+          caughtUp: async () => {},
+          quit: () => {},
+          stayed: () => {},
+        });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        await service.askRestart(
+          state.offerId,
+          revision,
+          updateRestartQuestion(
+            () => recording,
+            () => null,
+            ask,
+            ask.losses,
+          ),
+        );
+        expect(shown).toEqual(["A recording is waiting in Ada's chat. Quit and lose it?"]);
+        expect(handed).toEqual([choice === "stop" ? undefined : "defer"]);
+      },
+    );
 
     it.each(["cancel", "keep", "stop"] as const)(
       "#7165: a manual restart pauses starts before asking, and %s leaves only a real quit paused",

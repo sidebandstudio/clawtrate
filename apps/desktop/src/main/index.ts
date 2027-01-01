@@ -68,6 +68,7 @@ import {
   openPermission,
 } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
+import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
@@ -179,6 +180,7 @@ import {
   restartQuestion,
   type PageEdits,
   type QuitDialog,
+  updateRestartQuestion,
   waitingUpdates,
   worksWithoutWindow,
 } from "./menu-bar.ts";
@@ -459,6 +461,8 @@ let committedPage: {
   edits?: PageEdits;
   /** The words of it that a quit loses, by the keys the page holds them under (`lostWords`). */
   lost: string[];
+  /** What its waiting recording goes by, another for each, and null while none waits. */
+  recording: string | null;
 } | null = null;
 /**
  * Documents each web contents' top frame has committed: a page that reloaded or was replaced is a
@@ -488,7 +492,7 @@ function trackPage(contents: WebContents): void {
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = {
         ...{ contents, frame: contents.mainFrame },
-        ...{ computerKeys: false, unsent: false, lost: [] },
+        ...{ computerKeys: false, unsent: false, lost: [], recording: null },
       };
     else if (committedPage?.contents === contents) committedPage = null;
   });
@@ -496,6 +500,7 @@ function trackPage(contents: WebContents): void {
     // What only it held has gone with it: a quit asks nothing about that.
     if (committedPage?.contents === contents) {
       committedPage.lost = [];
+      committedPage.recording = null;
       committedPage.entries = 0;
       delete committedPage.edits;
     }
@@ -1640,9 +1645,10 @@ async function startInterface(): Promise<void> {
     else typed.written();
   });
   const updateQuestion = () =>
-    restartQuestion(
+    updateRestartQuestion(
+      () => pageHere()?.recording ?? null,
       () => thisMac?.state ?? null,
-      (edits) => confirmQuit(true, edits),
+      confirmQuit,
       askQuit.losses,
       pageEdits,
     );
@@ -1969,8 +1975,6 @@ async function startInterface(): Promise<void> {
       import("./update/this-mac-note.ts"),
     ]);
     if (quitting) return;
-    const recordings = () =>
-      (pageHere()?.lost ?? []).filter((key) => key.startsWith(RECORDING_DRAFT));
     const mac = thisMacUpdate({
       updates,
       rows: list.read,
@@ -1981,18 +1985,7 @@ async function startInterface(): Promise<void> {
         engine!.setup.by !== null ||
         sendsGoing.any() ||
         calling?.going() === true,
-      question() {
-        // The page asked about the recording that waited at the press. One since then is asked
-        // about here, as a move to Applications does.
-        const asked = recordings();
-        const as = () => (recordings().every((key) => asked.includes(key)) ? true : "move");
-        return restartQuestion(
-          () => thisMac?.state ?? null,
-          (edits) => confirmQuit(as(), edits),
-          () => askQuit.losses(as()),
-          pageEdits,
-        );
-      },
+      question: updateQuestion,
       notes: thisMacNotes(userDir),
       open: (url) => openExternally(url, (page) => shell.openExternal(page)),
       changed(now) {
@@ -2630,7 +2623,11 @@ async function startInterface(): Promise<void> {
             : [],
       };
       committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
+      const waiting = () => committedPage?.lost.find((key) => key.startsWith(RECORDING_DRAFT));
+      const before = waiting();
       committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
+      // Its key is its chat's: a later one there has the same once this one is gone.
+      if (waiting() !== before) committedPage.recording = waiting() ? randomUUID() : null;
     },
   );
   // This only leaves a real key with the focused page. It cannot send input by itself.

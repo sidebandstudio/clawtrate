@@ -456,6 +456,29 @@ export function restartQuestion(
   };
 }
 
+/**
+ * The question of a restart for an update. Whoever asks for one has named the recording that waits
+ * then, in the window or the menu. One since then is asked about here, as a move to Applications
+ * does. `recording`: what the waiting one goes by, another for each, and null while none waits.
+ */
+export function updateRestartQuestion(
+  recording: () => string | null,
+  own: () => Engine,
+  ask: (update: true | "move", edits?: PageEdits) => QuitAnswer | Promise<QuitAnswer>,
+  losses: (update: true | "move") => readonly string[],
+  edits?: () => PageEdits,
+) {
+  const named = recording();
+  const since = () => [recording()].filter((each) => each !== null && each !== named);
+  const as = () => (since().length ? "move" : true);
+  return restartQuestion(
+    own,
+    (added) => ask(as(), added),
+    () => [...losses(as()), ...since().map(String)],
+    edits,
+  );
+}
+
 /** The menu's last line: what a quit does. */
 const quitLine = (own: Engine, background: Background): string =>
   !background || (own && stoppedBotIds(own).length > 0)

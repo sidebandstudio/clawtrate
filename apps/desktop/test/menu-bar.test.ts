@@ -9,6 +9,7 @@ import {
   quitAsk,
   quitAsker,
   restartQuestion,
+  updateRestartQuestion,
   worksWithoutWindow,
   type Background,
   type QuitDialog,
@@ -469,6 +470,35 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect([shown[0]?.message, shown[0]?.detail].join(" ")).toContain(
       "A recording is waiting in Ada's chat.",
     );
+  });
+
+  it("#9097: a restart for an update asks about each recording since the press, also in the same chat", () => {
+    const key = "recording engine:here|one";
+    const lost = new Map([[key, "A recording is waiting in Ada's chat."]]);
+    let recording: string | null = "one";
+    const { ask, shown } = quits({ own: null, background: null, lost }, [0, 1, 0]);
+    const press = () =>
+      updateRestartQuestion(
+        () => recording,
+        () => null,
+        ask,
+        ask.losses,
+      );
+    const check = press();
+    // The window or the menu has just asked about this one.
+    expect(check()).toBeUndefined();
+    expect(shown).toEqual([]);
+    recording = "two";
+    expect(check()).toBe("cancel");
+    expect(check()).toBe("again");
+    expect(check()).toBeUndefined();
+    recording = "three";
+    expect(check()).toBe("cancel");
+    expect(shown.map(({ message }) => message)).toEqual(
+      [1, 2, 3].map(() => "A recording is waiting in Ada's chat. Quit and lose it?"),
+    );
+    // The next press names it.
+    expect(press()()).toBeUndefined();
   });
 
   it("#8067: Move names a waiting recording with an unfinished team and checks again after copying", () => {
@@ -945,20 +975,18 @@ describe("the main process's own part of a quit", () => {
     // The shortcut, the Dock, the app's menu and the menu bar's Quit all end in `before-quit`.
     // Restart to Update, the update from the chat (#9097) and the move to Applications (#5730) ask
     // there too, before they quit, and on Windows the window as it closes.
-    expect(main.match(/confirmQuit\(/g)).toHaveLength(6);
+    expect(main.match(/confirmQuit\(/g)).toHaveLength(4);
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
-      "const updateQuestion = () => restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(true, edits), askQuit.losses, pageEdits, );",
+      "const updateQuestion = () => updateRestartQuestion( () => pageHere()?.recording ?? null, () => thisMac?.state ?? null, confirmQuit, askQuit.losses, pageEdits, );",
     );
     expect(main).toContain("updates.askRestart(id, seen, updateQuestion())");
     expect(part("const updateMenu = menuUpdates(", "\n  });")).toContain(
       "question: updateQuestion,",
     );
-    expect(main.replace(/\s+/g, " ")).toContain(
-      "return restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(as(), edits), () => askQuit.losses(as()), pageEdits, );",
-    );
+    expect(part("const mac = thisMacUpdate(", "\n    });")).toContain("question: updateQuestion,");
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
     expect(move.replace(/\s+/g, " ")).toContain(
