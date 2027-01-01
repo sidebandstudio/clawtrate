@@ -247,6 +247,8 @@ function VisiblePicture({
       {open && (
         <PictureViewer
           uri={result.uri}
+          // Only the engine's handed files use the cleaned file name as alt text.
+          name={engine && picture.prompt === null ? picture.alt : null}
           alt={alt}
           size={size}
           onClose={() => {
