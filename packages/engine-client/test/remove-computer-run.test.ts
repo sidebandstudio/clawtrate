@@ -144,9 +144,9 @@ it("#6469: Remove names the bots with a run on that computer as the engine has t
   await moss.answer();
   await vi.waitFor(() => expect(first.warning()).toBe(interrupts("Wren")));
 
-  // The computer that only opens the app is told the same, and is none a run is on.
+  // The computer that only opens the app is told the same, in its own time, and is none a run is on.
   const theirs = await sheet(viewer, mill.machineId);
-  expect(theirs.warning()).toBe(interrupts("Wren"));
+  await vi.waitFor(() => expect(theirs.warning()).toBe(interrupts("Wren")));
   await theirs.close();
   expect(viewer.client.state.workMachines!.map(({ name }) => name).toSorted()).toEqual([
     "Barn",
