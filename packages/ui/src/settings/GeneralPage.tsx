@@ -163,7 +163,8 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
             throw new Error(CONNECTION_CHANGED, { cause: failure });
           throw failure;
         }
-        if (saving.current === draft) announce(`Replies stop after ${next} minutes`);
+        if (saving.current === draft)
+          announce(`Replies stop after ${next} ${next === 1 ? "minute" : "minutes"}`);
       },
       () => {
         if (saving.current === draft) saving.current = null;

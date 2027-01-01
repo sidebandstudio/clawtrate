@@ -116,6 +116,13 @@ it("#7306: a number that isn't saved stays with why, and Escape puts the saved o
   expect(at.told).toEqual([]);
 });
 
+it("#9484: a limit of one minute is read out as 1 minute", async () => {
+  const at = await page();
+  await at.type("1");
+  await at.answer(at.saves[0]!.answer);
+  expect(at.said).toEqual(["Replies stop after 1 minute"]);
+});
+
 it("#7306: submitting the same limit twice keeps the number and its refusal, with one save", async () => {
   const at = await page();
   await at.type("20");
