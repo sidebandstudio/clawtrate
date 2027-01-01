@@ -1779,13 +1779,13 @@ describe("a bot's profile on the engine", () => {
             String(modifierOf(node.props, "accessibilityLabel")).startsWith(from),
         )[0];
       await waitFor(() => row() !== undefined);
-      await act(async () => row()!.props.onPress());
+      await act(async () => row()!.props.onPress({ nativeEvent: {} }));
       await waitFor(() => ids(view).includes("memory-text"));
       await act(async () =>
         view.root.findByProps({ testID: "memory-text" }).props.onTextChange(to),
       );
     };
-    await edit("Water at dawn.", "Water at dusk.");
+    await edit("Water at dawn.", "Water at **dusk**.");
     const { connectedAt } = chosen.client.state.connection;
     loseAnswer(chosen, "bot.memory.edit");
     await pressButton(view, "memory-save");
