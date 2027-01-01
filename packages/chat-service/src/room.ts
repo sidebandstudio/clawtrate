@@ -131,6 +131,9 @@ export type HeldRun = Run & { reply?: string };
 /** A question as its service names it when it is deleted: by its event, or by when it was sent. */
 export type Question = { eventId: string } | { sentAt: number };
 
+/** What Slack or Discord said in place of a code: an admin has to allow the app, or the person declined. */
+export type NotAllowed = "admin" | "declined";
+
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /**
@@ -167,12 +170,12 @@ export interface EnginePort {
   beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null>;
   endFileSend(send: ChatFileSend, outcome: ChatSendOutcome): Promise<void>;
   /**
-   * The one-use code for the device, or null when this return isn't taken. With `admin` there is one
-   * too, so that the device hears why nothing can be linked yet.
+   * The one-use code for the device, or null when this return isn't taken. With `no` there is one
+   * too, so that the device hears why nothing was linked.
    */
   returned(
     request: string,
-    given: { state: string; cookie: string | null; code: string | null; admin?: boolean },
+    given: { state: string; cookie: string | null; code: string | null; no?: NotAllowed },
   ): Promise<{ code: string } | "refused" | null>;
 }
 

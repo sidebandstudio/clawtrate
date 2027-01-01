@@ -744,7 +744,7 @@ it("#9167: cancelled in the browser it is off again at once, and the person is t
   const { engine, linkId, service } = await reading({ on: false });
   const { request } = await engine.call<{ request: string }>("read", { linkId, on: true });
   await soon(() => expect(readOf(engine, linkId)).toBe("asking"));
-  service.frame({ t: "declined", request, why: "refused" });
+  service.frame({ t: "declined", request, why: "declined" });
   await soon(() =>
     expect(linkOf(engine, linkId)).toMatchObject({ read: "off", readEnded: "refused" }),
   );

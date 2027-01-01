@@ -241,12 +241,12 @@ export function talks(way: Way): void {
         const finish = await declined(await world.get(`/${service}/return?${query}`, { cookie }));
         expect(finish.request).toBe(request);
         await soon(() =>
-          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" }),
+          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" }),
         );
         expect(engine.links()?.links).toEqual([]);
         // The button on that page brings Clawtrate forward and changes nothing.
         await expect(engine.call("finish", finish)).rejects.toThrow("can't be finished");
-        expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" });
+        expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" });
         await person.allows("own");
       });
     }

@@ -71,12 +71,23 @@ it("#9167: linking ends here as soon as the person cancels in the browser, and n
     soon(() => expect(engine.links()?.linking).toMatchObject({ step: "ended", why }));
   const first = await start(engine);
   const over = { t: "declined", request: first.request };
-  service.frame({ ...over, why: "refused" });
-  await ended("refused");
+  service.frame({ ...over, why: "declined" });
+  await ended("cancelled");
   const second = await start(engine);
-  service.frame({ ...over, why: "refused" });
+  service.frame({ ...over, why: "declined" });
   service.frame({ t: "declined", request: second.request, why: "admin" });
   await ended("admin");
+  // Its word was missed, and the button on that page says the same. Anything else is no choice.
+  for (const [why, as] of [
+    ["declined", "cancelled"],
+    ["refused", "refused"],
+  ] as const) {
+    const { request } = await start(engine);
+    service.calling = ({ kind }) => (kind === "finish" ? { refused: why } : undefined);
+    await expect(engine.call("finish", { request, code: "no" })).rejects.toThrow();
+    await ended(as);
+  }
+  service.calling = () => undefined;
 
   // Allowed after all, in the same browser: what came back first says nothing of that.
   const third = await start(engine);

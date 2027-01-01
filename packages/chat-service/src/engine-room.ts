@@ -50,6 +50,7 @@ import type {
   HeldRun,
   InstallationPort,
   LinkRequest,
+  NotAllowed,
   Parts,
   Question,
   RoomHost,
@@ -177,8 +178,7 @@ interface Request {
   state?: string;
   code?: string;
   sealed?: string;
-  /** Slack said that an admin has to allow the app first. */
-  admin?: boolean;
+  no?: NotAllowed;
   private?: ChatServicePlace;
   /** Begun without a new sign-in: the link that says who it is, and where that is. */
   through?: { linkId: string; installationId: string };
@@ -1639,7 +1639,7 @@ export class EngineRoom implements EnginePort {
 
   async returned(
     name: string,
-    given: { state: string; cookie: string | null; code: string | null; admin?: boolean },
+    given: { state: string; cookie: string | null; code: string | null; no?: NotAllowed },
   ): Promise<{ code: string } | "refused" | null> {
     this.#tidy();
     const secret = name.split(".")[1] ?? "";
@@ -1655,19 +1655,17 @@ export class EngineRoom implements EnginePort {
       digest(given.state) !== request.state
     )
       return null;
-    const admin = sealed === false && given.admin === true;
     const code = randomToken();
     this.#host.kept.put(`request:${secret}`, {
       service: request.service,
       until: request.until,
       stage: "returned",
       code: digest(code),
-      ...(sealed === false ? { admin } : { sealed }),
+      ...(sealed === false ? given.no && { no: given.no } : { sealed }),
       ...(request.read && { read: request.read }),
     } satisfies Request);
     const socket = sealed === false && this.#socket();
-    if (socket)
-      this.#frame(socket, { t: "declined", request: name, why: admin ? "admin" : "refused" });
+    if (socket) this.#frame(socket, { t: "declined", request: name, why: given.no ?? "refused" });
     return { code };
   }
 
@@ -1679,7 +1677,7 @@ export class EngineRoom implements EnginePort {
       throw new Refused("refused");
     if (request.sealed === undefined) {
       this.#host.kept.delete(`request:${secret}`);
-      throw new Refused(request.admin === true ? "admin" : "refused");
+      throw new Refused(request.no ?? "refused");
     }
     const until = this.#parts.now() + REQUEST_MS;
     const { read, service } = request;

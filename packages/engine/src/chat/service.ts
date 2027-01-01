@@ -1423,7 +1423,7 @@ export class ChatServices {
     }
     const other = typeof result !== "string" && !result.ok && result.why === "not-yours";
     const why = whyOf(result);
-    this.#readEnded.set(id, other ? "other-account" : why);
+    this.#readEnded.set(id, other ? "other-account" : readWhy(why));
     this.#give(personId, attempt, why);
     if (why === "expired") return { refused: OVER };
     return { refused: typeof result === "string" ? UNREACHABLE : NOT_READING };
@@ -1632,7 +1632,7 @@ export class ChatServices {
     if (done === undefined) {
       const why = whyOf(result);
       this.#give(personId, attempt, why);
-      if (why === "expired") return { refused: OVER };
+      if (why === "expired" || why === "cancelled") return { refused: OVER };
       return { refused: typeof result === "string" ? UNREACHABLE : REFUSED };
     }
     attempt.workspace = named(done.workspace);
@@ -1649,10 +1649,10 @@ export class ChatServices {
 
   /** Nothing was allowed in the browser: it is over here too, before anyone presses a button there. */
   #declined({ request, why: said }: ChatDeclined): void {
-    const why = said === "admin" ? said : "refused";
+    const why = said === "admin" ? said : said === "declined" ? "cancelled" : "refused";
     for (const [personId, attempt] of this.#attempts) {
       if (attempt.request !== request) continue;
-      if (attempt.reads) this.#readEnded.set(attempt.through!.id, why);
+      if (attempt.reads) this.#readEnded.set(attempt.through!.id, readWhy(why));
       else if (attempt.step?.step !== "browser") return;
       return this.#give(personId, attempt, why);
     }
@@ -2105,10 +2105,14 @@ const lasting = (request: unknown, until: unknown): request is string =>
   typeof request === "string" && stable(request) && Number.isSafeInteger(until);
 
 /** How a linking ends that the service didn't go on with. */
-const whyOf = (result: ChatCallResult): "expired" | "admin" | "refused" =>
-  typeof result !== "string" && !result.ok && (result.why === "expired" || result.why === "admin")
-    ? result.why
-    : "refused";
+const whyOf = (result: ChatCallResult): "cancelled" | "expired" | "admin" | "refused" => {
+  const why = typeof result === "string" || result.ok ? undefined : result.why;
+  if (why === "declined") return "cancelled";
+  return why === "expired" || why === "admin" ? why : "refused";
+};
+/** Reading stays off, and the card says only that it couldn't be turned on. */
+const readWhy = <Why extends string>(why: Why) =>
+  why === "cancelled" ? "refused" : (why as Exclude<Why, "cancelled">);
 
 /** What an answer gave; undefined for a refusal, or for no answer. */
 function valueOf<T>(result: ChatCallResult): Partial<T> | undefined {

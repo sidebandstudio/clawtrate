@@ -256,7 +256,7 @@ export interface ChatReadOver {
 export interface ChatDeclined {
   t: "declined";
   request: string;
-  why: "refused" | "admin";
+  why: "declined" | "refused" | "admin";
 }
 /**
  * After the last link of a workspace went: Slack never confirmed the end of the app's sign-in there.
@@ -731,8 +731,9 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: false;
-      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first. */
-      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin";
+      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first.
+       * `declined`, for it too: the person pressed Cancel there. */
+      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin" | "declined";
     };
 
 export type ChatFromService =
