@@ -192,7 +192,14 @@ async function shellNow(peer: Peer) {
   const shell = await until(peer, (frame) => frame.t === "shell");
   peer.send({ t: "unfollow", stream: "shell" });
   return shell as Frame & {
-    bots: { id: string; name: string; status: string; subscription: string; permissions: string }[];
+    bots: {
+      id: string;
+      name: string;
+      createdAt: number;
+      status: string;
+      subscription: string;
+      permissions: string;
+    }[];
     tasks: { id: string; botId: string; title: string; isMain: boolean }[];
   };
 }
@@ -1798,7 +1805,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     await at.unlinked();
     if (gone) await at.restartMac();
     const [landing] = await wrenAtHome(at);
-    return { id: landing!.id, folder };
+    return { id: landing!.id, createdAt: landing!.createdAt, folder };
   }
 
   it("#7260: a chat deleted here stays only in the unfinished copy", async () => {
@@ -1829,6 +1836,44 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(moved.botId).not.toBe(id);
     expect(moved.tasks.map((task) => task.title)).not.toContain("Launch");
   });
+
+  it.each([
+    ["the next try finds it", undefined],
+    ["the bot changed here meanwhile", MOVE_CHANGED],
+  ])(
+    "#7270: a stopped move identifies the unfinished bot on the joined engine only for managers: %s",
+    async (_, changed) => {
+      const at = await thisComputerAndHome({ joined: true });
+      if (!changed) await stoppedBeforeDrop(at, false);
+      const own = at.mac.running.own!;
+      const engineId = readWork(at.work).home!.engineId;
+      const clock = manualClock();
+      const kept = keepWork({
+        home: at.work,
+        agents: new Map([["codex", answering("On this Mac.")]]),
+        env: {},
+        own: changed ? { ...own, drop: async () => changed } : own,
+        name: () => "Wren",
+        clock,
+      });
+      onTestFinished(() => kept.close());
+      await kept.callers["bots.move"]({ botIds: [at.wren] }, new AbortController().signal);
+      await at.allowed();
+      await settle(() => {
+        clock.advance(ASK_AGAIN_MS);
+        expect(kept.shell(true).move?.state).toBe("stopped");
+      });
+      const [landing] = await wrenAtHome(at);
+      const { id: botId, createdAt } = landing!;
+      expect(createdAt).toEqual(expect.any(Number));
+      expect(kept.shell(true).move).toMatchObject({
+        bots: [{ id: at.wren }],
+        unfinished: { engineId, botId, createdAt },
+      });
+      expect(kept.shell(false).move).not.toHaveProperty("unfinished");
+      await stillHere(at);
+    },
+  );
 
   it("#7260: the refusal names the unfinished copy even when it was renamed there", async () => {
     const at = await thisComputerAndHome({ joined: true });

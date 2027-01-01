@@ -486,6 +486,17 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(off("help-program-fix")).toBe(false);
   });
 
+  it("#8989: on iPhone, a program that doesn't start says so in Get help with no Install, which wouldn't replace that copy", async () => {
+    const row = { agent: "codex", state: "unchecked", doesntStart: true } as EngineAgent;
+    const program = { agent: "codex", state: "unknown", signInCommand: null, doesntStart: true };
+    await open(engineHelpChecks(answer({ agents: [program] as Answer["agents"] }), PHONE));
+    await act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
+    expect(textOf(view!.root)).toContain(
+      `Codex is installed on ${COMPUTER}, but it doesn't start.`,
+    );
+    expect(all("help-program-fix")).toEqual([]);
+  });
+
   it("#5405: on iPhone, an install another copy already runs is said as being installed, not as one that didn't finish", async () => {
     const checks = engineHelpChecks(
       answer({ agents: [{ agent: "codex", state: "not-found", signInCommand: null }] }),
