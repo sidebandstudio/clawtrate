@@ -1053,6 +1053,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       log: questionLog,
       ...(accounts.use && { google: accounts.use }),
+      chat: options.chat,
       ...(options.computerHost
         ? { computerHost: options.computerHost }
         : COMPUTER_USE && options.control?.platform === "darwin"

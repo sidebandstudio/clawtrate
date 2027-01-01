@@ -472,6 +472,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   refresh_models: { subscription: "claude" },
   list_computers: {},
   check_for_update: {},
+  connect_app: { app: "Slack" },
   list_devices: {},
   read_app_settings: {},
   change_app_setting: { setting: "appearance", value: "dark" },

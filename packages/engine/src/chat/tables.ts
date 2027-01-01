@@ -49,6 +49,7 @@ export const ENGINE_INSIDE = [
   "check_app_update",
   "check_bot",
   "check_for_update",
+  "connect_app",
   "connect_computer_again",
   "connect_google",
   "copy_bot",

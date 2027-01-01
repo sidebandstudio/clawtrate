@@ -82,6 +82,8 @@ import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { checkBot, REPAIRS_OVER, type HelpReach } from "./check-bot.ts";
 import { createRunChecks } from "./run-checks.ts";
+import { connectApp } from "./connect-app.ts";
+import { offeredServices, type ChatServiceConfig } from "../chat/service-config.ts";
 import { installAgent } from "./install-agent.ts";
 import { DEVICE_TOOLS, listDevices } from "./devices.ts";
 import { checkForUpdate, UPDATE_TOOLS, updateClawtrate } from "./update-clawtrate.ts";
@@ -347,6 +349,8 @@ export interface ToolEndpointOptions {
   canAsk?: () => (bot: AskingBot) => CanAsk;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
+  /** The channel service as the build names it: whether a bot can say that Slack is linked here. */
+  chat?: ChatServiceConfig | undefined;
   record: EngineRecord;
   /** The agents' programs, for the tools of Settings › Providers; absent where none are looked at. */
   programs?: ToolPrograms;
@@ -597,6 +601,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ? [computer.tool, ...(options.computerHost ? [setMacAccess, setMacLevel] : [])]
     : [];
   const google = googleTools(options.google);
+  const connects = connectApp({
+    google: options.google?.groups ?? [],
+    chat: offeredServices(options.chat),
+  });
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
   /** By the hex of the token's hash: the token itself is never kept. */
@@ -862,10 +870,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const tools = elsewhere
       ? [
           ...(sendsFiles ? TOOLS_SENDING : TOOLS_ELSEWHERE),
+          connects,
           ...(options.t3Code === undefined ? [] : [setT3Code]),
         ]
       : [
           ...TOOLS,
+          connects,
           ...macTools,
           ...google,
           ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),

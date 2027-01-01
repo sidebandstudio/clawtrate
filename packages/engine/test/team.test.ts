@@ -24,6 +24,7 @@ import { ONLY_THEIRS } from "../src/chat/work.ts";
 import type { GoogleUse } from "../src/connections/accounts.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { computerTool } from "../src/tools/computer.ts";
+import { connectApp } from "../src/tools/connect-app.ts";
 import { createFileStore, taskFileReader } from "../src/tools/files.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { listTasks } from "../src/tools/list-tasks.ts";
@@ -2986,6 +2987,7 @@ describe("#3617: what each role may ask for", () => {
         "propose_bot_team",
         "connect_google",
         "computer",
+        "connect_app",
       ],
     };
     const google = googleTools({ groups: ["calendar", "mail"] } as unknown as GoogleUse);
@@ -2993,6 +2995,7 @@ describe("#3617: what each role may ask for", () => {
       ...T3_CODE_TOOLS,
       ...google,
       computerTool(null).tool,
+      connectApp({ google: [], chat: [] }),
       setMacAccess,
       setMacLevel,
     ];

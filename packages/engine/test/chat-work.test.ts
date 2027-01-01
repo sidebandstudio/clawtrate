@@ -2115,7 +2115,7 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "send_to_t3_thread",
     "start_t3_thread",
   ]);
-  const accounts = ["connect_google", "read_calendar", "read_gmail", "send_gmail"];
+  const accounts = ["connect_app", "connect_google", "read_calendar", "read_gmail", "send_gmail"];
   expect(ENGINE_INSIDE.filter((name) => !offered.includes(name))).toEqual(accounts);
 });
 

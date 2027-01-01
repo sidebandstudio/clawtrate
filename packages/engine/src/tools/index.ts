@@ -169,6 +169,11 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "Turning it off is the person's decision: when they ask you to in this task, call set_asking " +
   "with on false, which shows them a card, and it starts with your next run. " +
   "Never send the person to a settings page or a terminal. Use the tool that asks with a card. " +
+  "When the person asks you to connect an app or an account of theirs, such as Slack, a calendar or " +
+  "mail, call connect_app before anything else and do no more than it says. Only a calendar or mail " +
+  "that connect_google offers, if you have that tool, goes straight to connect_google, without " +
+  "connect_app. Never add a tool server, a plugin or a connector to your agent program for it, and " +
+  "never open a sign-in for it, unless they ask for that way themselves. " +
   "Explain the result or refusal in a sentence that stands on its own without the link. " +
   "Keep the app and computer named by the tool. " +
   "When a tool returns a link for the person, end your reply with that exact Markdown link. " +

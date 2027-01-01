@@ -230,6 +230,14 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["install_agent", ["install an agent", "Waiting for an agent to install", "Installed an agent"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  [
+    "connect_app",
+    [
+      "look up what Clawtrate connects",
+      "Looking up what Clawtrate connects",
+      "Looked up what Clawtrate connects",
+    ],
+  ],
   ["check_for_update", ["look for an update", "Looking for an update", "Looked for an update"]],
   // It is set going: the task's own lines say whether it was made.
   [
@@ -542,6 +550,7 @@ const TOOL_NOUNS: Record<string, string> = {
   check_bot: "A bot",
   install_agent: "An agent",
   check_for_update: "Clawtrate",
+  connect_app: "An app",
   update_clawtrate: "Clawtrate",
   cancel_update: "Clawtrate",
   sign_in_agent: "An agent's sign-in",
