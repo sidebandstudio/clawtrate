@@ -228,6 +228,37 @@ describe("a routine's own files", () => {
     e.untouched();
   });
 
+  it("#9467: a bot is told that its routine doesn't run while its file is missing, listed or changed, and that it does once another is chosen", async () => {
+    const e = await twoChats();
+    const id = await create(e.first.peer, { botId: e.novaId, files: [e.a.fileId] });
+    await e.first.started.close();
+    // A held turn keeps the bot's tools open.
+    const { peer, nova } = await e.start(true);
+    await done(peer, "command", "message.send", { taskId: e.b.taskId, text: "Is it on?" });
+    await vi.waitFor(() => expect(nova.turns).toHaveLength(1));
+    const mcp = await toolsOf(nova.opened[0]!);
+    const call = async (name: string, args: Frame = {}) => {
+      const result = await mcp.callTool({ name, arguments: args });
+      return (result.content as { text: string }[])[0]!.text;
+    };
+    const entry = async () => JSON.parse(await call("list_routines")).routines[0] as Frame;
+    expect(await entry()).toMatchObject({ state: "on", next_run: expect.any(String) });
+    expect(await entry()).not.toHaveProperty("missing_file");
+
+    rmSync(e.stored(FIRST));
+    e.clock.advance(HOUR);
+    await vi.waitFor(async () => expect(await runs(peer, id)).toHaveLength(1));
+    expect(await entry()).toMatchObject({ state: "on", next_run: null, missing_file: MISSING });
+    expect(
+      await call("change_routine_message", { routine_id: id, message: "Count it." }),
+    ).toContain(`it is on, but doesn't run: ${MISSING} Only the person can, on the Routines page.`);
+
+    const fileId = await e.put(e.b.taskId, "third sheet", peer, NAME, true);
+    await done(peer, "command", "checkin.update", { checkInId: id, files: [fileId] });
+    expect(await entry()).toMatchObject({ state: "on", next_run: expect.any(String) });
+    expect(await entry()).not.toHaveProperty("missing_file");
+  });
+
   it("#7940: two names for the same copy need one check per start", async () => {
     const path = join(tempDir("routine-copy-"), NAME);
     const stored = vi.fn(() => path);
