@@ -283,7 +283,7 @@ describe("a bot's own effort", () => {
     }
   });
 
-  it("#9107: a bot names every level as the person's effort menu does, and keeps the id beside one it has to call", async () => {
+  it("#9223: a bot names every level as the person's effort menu does, and keeps the id beside one it has to call", async () => {
     const s = own();
     const levels = ["low", "high", "xhigh"];
     s.relist([model("opus", { isDefault: true, efforts: levels }), model("sonnet")]);
