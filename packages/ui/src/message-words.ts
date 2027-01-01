@@ -35,6 +35,8 @@ export type MessageRef = {
   messageId: string;
   role: "user" | "assistant";
   text: string;
+  /** What a person wrote on each passage the message quotes, in order. */
+  comments?: readonly string[] | undefined;
   /** With a team, who sent a person's message. */
   from?: PersonShown | undefined;
   /** The service a person's message came through. */
@@ -96,6 +98,9 @@ export function itemText(item: TranscriptItem): string {
     .filter((text) => text.trim())
     .join("\n\n");
 }
+
+export const commentsOf = (item: TranscriptItem) =>
+  item.quotes?.map(({ comment }) => comment).filter((comment) => comment.trim());
 
 export const BRANCH_TASK = "New task from here";
 
@@ -159,6 +164,7 @@ export function messageOf(
         messageId,
         role: "user",
         text: itemText(item),
+        comments: commentsOf(item),
         cut: userCut(item),
         ...(item.from && { from: item.from }),
         ...(item.via && { via: item.via }),

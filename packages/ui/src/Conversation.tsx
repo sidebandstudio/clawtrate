@@ -278,7 +278,7 @@ import {
   userCut,
 } from "./Messages.tsx";
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
-import { routineWords } from "./message-words.ts";
+import { commentsOf, routineWords } from "./message-words.ts";
 import { routineBotOf } from "./routines/runnable.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
@@ -432,6 +432,7 @@ const Turn = memo(function Turn({
                   messageId: item.messageId,
                   role: "user",
                   text: itemText(item),
+                  comments: commentsOf(item),
                   cut: userCut(item),
                   routine: routineWords(item, true) ?? undefined,
                   routineFiles: !!item.attachments?.length,
