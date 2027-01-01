@@ -6,7 +6,7 @@ import { bot, engine, peer, until } from "../../../packages/engine-client/test/e
 import { botRow } from "../src/lists.ts";
 import { chatRows } from "../src/transcript.ts";
 
-const say = { type: "sendMessage", mode: "auto", attachmentIds: [] } as const;
+const say = { type: "sendMessage" as const, mode: "auto" as const, attachmentIds: [] };
 
 async function open() {
   const go = Promise.withResolvers<void>();
