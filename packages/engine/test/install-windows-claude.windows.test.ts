@@ -100,6 +100,7 @@ async function installed({
       return () => clearTimeout(timer);
     },
     closing: new AbortController().signal,
+    now: Date.now,
     step: () => {},
     isThere: async () => false,
     stopped: () => false,

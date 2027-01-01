@@ -66,11 +66,19 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
   );
   over.catch(() => {});
   const cancel = at.after(DOWNLOAD_LIMIT_MS, () => ended.abort());
+  const until = at.now() + DOWNLOAD_LIMIT_MS;
+  /** Throws once the time is up, also when the timer that says so comes late. */
+  const inTime = (limit: number): void => {
+    if (at.now() >= limit) throw new Error("it took too long");
+  };
   /** What `next` brings, unless it takes too long. */
   const soon = async <Value>(next: Promise<Value>): Promise<Value> => {
+    const limit = Math.min(until, at.now() + DOWNLOAD_STALL_MS);
     const stop = at.after(DOWNLOAD_STALL_MS, () => ended.abort());
     try {
-      return await Promise.race([next, over]);
+      const brought = await Promise.race([next, over]);
+      inTime(limit);
+      return brought;
     } finally {
       stop();
     }
@@ -101,6 +109,7 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
     }
     // The file's own end can take long too.
     signal.throwIfAborted();
+    inTime(until);
   } finally {
     cancel();
     ended.abort();
@@ -149,6 +158,7 @@ const CAN_CHECK = [
 
 /** Starts PowerShell with `code`, in the install's folder: the first line it says within `ms`. */
 async function ask(at: WindowsAttempt, code: string, ms: number) {
+  const until = at.now() + ms;
   const program = at.talk(
     {
       command: at.windows.powershell,
@@ -168,7 +178,8 @@ async function ask(at: WindowsAttempt, code: string, ms: number) {
   });
   const said = await Promise.race([over, program.address]);
   cancel();
-  return { said, program };
+  // Its time counts by the clock too, as the timer can come late.
+  return { said: at.now() < until ? said : undefined, program };
 }
 
 /** Its install, of a program `publisher` signed: only the tests name another. */

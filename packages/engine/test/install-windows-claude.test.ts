@@ -171,6 +171,7 @@ describe("Claude Code's install on Windows", () => {
     ["something else", "could-not-check"],
     [undefined, "could-not-check"],
     ["nothing for two minutes", "could-not-check"],
+    ["can, after two minutes", "could-not-check"],
   ] as const)(
     "#2109: PowerShell is asked first whether it can check a program: when it says %s, nothing is fetched or run: %s",
     async (word, reason) => {
@@ -180,7 +181,11 @@ describe("Claude Code's install on Windows", () => {
       expect(pc.made.asked).toEqual([]);
       if (word === undefined) first.exit(1);
       else if (word === "nothing for two minutes") pc.clock.advance(CAN_CHECK_MS);
-      else first.print(word);
+      else if (word === "can, after two minutes") {
+        // As when the timers come late: the time has passed, and none was called.
+        pc.clock.jump(CAN_CHECK_MS);
+        first.print("can");
+      } else first.print(word);
       expect(await unlessStarted(answer, pc.checks())).toEqual({ result: "failed", reason });
       expect(pc.made.asked).toEqual([]);
       expect(pc.left()).toEqual([]);
@@ -199,19 +204,22 @@ describe("Claude Code's install on Windows", () => {
     },
   );
 
-  it("#2109: an hour that passes while the file closes ends the download too", async () => {
-    const closes = Promise.withResolvers<void>();
-    disk.closes = closes.promise;
-    const pc = computer();
-    const { answer } = await pc.begins();
-    await vi.waitFor(() => expect(pc.row("claude")).toMatchObject({ installSize: "100%" }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    pc.clock.advance(DOWNLOAD_LIMIT_MS);
-    closes.resolve();
-    expect(await unlessStarted(answer, pc.checks())).toEqual({
-      ...{ result: "failed", reason: "download-failed" },
-    });
-  });
+  it.each(["advance", "jump"] as const)(
+    "#2109: an hour that passes while the file closes ends the download too, by its timer or the clock: %s",
+    async (passes) => {
+      const closes = Promise.withResolvers<void>();
+      disk.closes = closes.promise;
+      const pc = computer();
+      const { answer } = await pc.begins();
+      await vi.waitFor(() => expect(pc.row("claude")).toMatchObject({ installSize: "100%" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      pc.clock[passes](DOWNLOAD_LIMIT_MS);
+      closes.resolve();
+      expect(await unlessStarted(answer, pc.checks())).toEqual({
+        ...{ result: "failed", reason: "download-failed" },
+      });
+    },
+  );
 
   it.each(["x64", "arm64"])(
     "#2109: on a PC with %s the program for it is fetched, whatever runs this test",
@@ -232,7 +240,7 @@ describe("Claude Code's install on Windows", () => {
       };
       const answer = await installClaude.prepare({
         ...{ folder: tempDir("arch-"), windows, get: made.get, step: () => {} },
-        ...{ after: () => () => {}, over: new AbortController().signal },
+        ...{ after: () => () => {}, now: () => 0, over: new AbortController().signal },
         help: () => child,
         talk: () => child,
       });
@@ -261,14 +269,18 @@ describe("Claude Code's install on Windows", () => {
     expect(pc.left()).toEqual([]);
   });
 
-  it.each(["nothing", "held"])(
-    "#2109: a check that says %s only once its time is over starts nothing, also when it doesn't end",
-    async (word) => {
+  it.each([
+    ["nothing", "advance"],
+    ["held", "advance"],
+    ["held", "jump"],
+  ] as const)(
+    "#2109: a check that says %s only once its time is over starts nothing, also when it doesn't end, by its timer or the clock: %s",
+    async (word, passes) => {
       const pc = computer();
       pc.computer.stubborn = ["powershell.exe"];
       const { answer } = await pc.begins();
       const check = await pc.checks();
-      pc.clock.advance(CHECK_MS);
+      pc.clock[passes](CHECK_MS);
       if (word === "held") check.print(word);
       await vi.waitFor(() => expect(check.ended).toBeGreaterThan(0));
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -417,6 +429,19 @@ describe("Claude Code's install on Windows", () => {
     expect(await answer).toEqual({ result: "failed", reason: "download-failed" });
     expect(pc.made.closed).toContain(AT);
     expect(pc.left()).toEqual([]);
+  });
+
+  it("#2109: a part of the download that comes after that minute by the clock doesn't count", async () => {
+    const wait = Promise.withResolvers<void>();
+    const pc = computer(maker({ [AT]: parts(wait.promise) }));
+    const { answer } = await pc.begins();
+    await vi.waitFor(() => expect(pc.row("claude")).toMatchObject({ installSize: "45%" }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    pc.clock.jump(DOWNLOAD_STALL_MS);
+    wait.resolve();
+    expect(await unlessStarted(answer, pc.checks())).toEqual({
+      ...{ result: "failed", reason: "download-failed" },
+    });
   });
 
   it("#2109: a slow download may take longer than an installer, and no longer than an hour", async () => {
