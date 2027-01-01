@@ -1912,7 +1912,7 @@ const removed = (turn: Turn): NewEvent => ({
 });
 
 /** On the task a person's message was handed from, when `turn` is its first run and is removed. */
-function neverBegan(state: StateView, turn: Turn): NewEvent[] {
+export function neverBegan(state: StateView, turn: Turn): NewEvent[] {
   const handoff = state.handoffTo(turn.id);
   return handoff?.tool === "person" ? targetEnded(state, handoff, "stopped") : [];
 }

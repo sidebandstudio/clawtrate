@@ -413,6 +413,16 @@ describe("a person's message handed to another bot (#4324)", () => {
     },
   );
 
+  it("#9447: deleting the other bot before its run began tells the task it came from that it stopped", () => {
+    const e = handing();
+    const { boTask } = e.hand();
+    const removed = e.ok("bot.remove", { botId: "bo", stopWork: true });
+    expect(told(removed.events)).toEqual([
+      { taskId: boTask, targetState: "open", targetEnd: "stopped" },
+    ]);
+    expect(e.record().snapshot(e.taskId).messages[0]?.handedTo).toMatchObject({ end: "stopped" });
+  });
+
   it("#9447: a run that fails on a plan's limit stays failed once its message is sent again at the reset", () => {
     clockAt(1000);
     const e = handing();
