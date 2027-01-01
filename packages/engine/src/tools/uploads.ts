@@ -1,14 +1,22 @@
 // A person's file, taken in a piece at a time: `file.put.begin`, `file.put.piece` in order, then
 // `file.put.end`, which stores it in the engine's file store and puts it in its task, ready for a
 // message to carry. An upload belongs to the connection that began it; its bytes wait in
-// `<home>/uploads` until it ends, and nothing of an unfinished one outlives its connection, its
+// `<home>/uploads` until it ends, and an unfinished one closes with its connection, its
 // time, its task or the engine. Once its end is said, that may be said again, by any caller who
 // may operate its task and from any connection, and answers the same file while that file is put
 // and not sent: an answer lost on the way leaves no file the client cannot name. A client whose
 // connection was lost, or that gives the upload up, says so with its next end (`lost`), and what had
 // not all come is removed.
 import { createHash, randomUUID, type Hash } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { open as openFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Caller } from "../devices/devices.ts";
@@ -155,14 +163,31 @@ async function flushFile(path: string): Promise<void> {
 export function createUploads(options: UploadsOptions): Uploads {
   const { record, files, sweep, home, clock } = options;
   const folder = join(home, "uploads");
-  // What a run that ended left unfinished.
-  const clear = (): void => rmSync(folder, { recursive: true, force: true });
-  if (options.later) options.later(clear);
-  else clear();
   const open = new Map<string, Upload>();
   /** Each ended upload whose file is put and not sent, by its id; nothing of it is kept after. */
   const ended = new Map<string, Ended>();
   let closed = false;
+
+  // The first expiry clears unfinished uploads. Later ones retry while a file is held.
+  let leftovers = true;
+  const clear = (): void => {
+    if (!leftovers) return;
+    const root = lstatSync(folder, { throwIfNoEntry: false });
+    if (root?.isDirectory()) {
+      let retry = false;
+      for (const id of readdirSync(folder)) {
+        if (open.has(id)) continue;
+        try {
+          rmSync(join(folder, id), { force: true });
+        } catch {
+          retry = true;
+        }
+      }
+      if (retry) return;
+      if (!open.size) rmdirSync(folder);
+    } else if (root) rmSync(folder, { force: true });
+    leftovers = false;
+  };
 
   const remove = (upload: Upload): void => {
     if (open.get(upload.id) !== upload) return;
@@ -171,7 +196,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     try {
       rmSync(upload.path, { force: true });
     } catch {
-      // Such as a drive that is gone: the next start empties the folder.
+      leftovers = true;
     }
   };
   /** Removes what no task holds; what can't go now, a later sweep takes. */
@@ -236,10 +261,14 @@ export function createUploads(options: UploadsOptions): Uploads {
     // The client's own, so that it can name an upload whose answer it never got.
     const given = String(payload.uploadId);
     const free = UPLOAD_ID.test(given) && !open.has(given) && !ended.has(given);
-    const id = free ? given : randomUUID();
-    const path = join(folder, id);
+    let id: string;
+    let path: string;
     try {
       mkdirSync(folder, { recursive: true });
+      if (!lstatSync(folder).isDirectory()) throw new Error("Upload folder unavailable.");
+      id =
+        free && !lstatSync(join(folder, given), { throwIfNoEntry: false }) ? given : randomUUID();
+      path = join(folder, id);
       writeFileSync(path, new Uint8Array(), { flag: "wx", mode: 0o600 });
     } catch (error) {
       return whenFull(error, name as string);
@@ -424,6 +453,7 @@ export function createUploads(options: UploadsOptions): Uploads {
     const keptBefore = clock.now() - KEPT_FILE_DAYS * DAY_MS;
     const appsBefore = clock.now() - APP_KEEP_DAYS * DAY_MS;
     const looks = [
+      clear,
       () => {
         if (record.view((state) => state.unsentFiles(before, keptBefore).length > 0))
           commit("files.expire", { before, keptBefore });

@@ -64,6 +64,7 @@ import {
   UNCONFIRMED,
   useWhyBack,
   whyCameBack,
+  useWaitingApart,
 } from "./Composer.tsx";
 import { endWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { readDraft, unkeptDrafts, writeDraft } from "./kept-drafts.ts";
@@ -1598,6 +1599,7 @@ export function ThreadView({
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
+  const waitingApart = useWaitingApart(env?.taskKey);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
@@ -1891,7 +1893,7 @@ export function ThreadView({
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}
-                steers={run?.steerable !== false}
+                steers={run?.steerable !== false && waitingApart?.includes(message.id) !== true}
                 act={act}
                 onTakenBack={(back) =>
                   setText((current) => (current.trim() ? `${current}\n${back.text}` : back.text))

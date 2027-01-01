@@ -24,6 +24,7 @@ import {
   type SignInState,
   type Task,
 } from "@clawtrate/core";
+import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 
 export { providerName };
 
@@ -228,10 +229,11 @@ export function stateWord(
 
 /**
  * On the engine, an account whose agent's program couldn't be looked at: nothing is known of it,
- * so nothing is offered but to look again.
+ * so nothing is offered but to look again. One that is there and doesn't start says that.
  */
 export function uncheckedLine(account: GatewayAccount): string {
-  return `Couldn't check ${uncheckedAgent(account)}.`;
+  const agent = uncheckedAgent(account);
+  return account.doesntStart ? FIRST_RUN_WORDS.doesntStart(agent) : `Couldn't check ${agent}.`;
 }
 
 /** The agent an engine's account runs through, as a person reads it. */
@@ -374,7 +376,10 @@ export function engineCreateLine(
     return chosen.launcherRefused
       ? `Clawtrate can't start ${agent} on ${computer}, so it can't run this bot.`
       : `${agent} isn't on ${computer}, so it can't run this bot.`;
-  if (chosen.status === "unchecked") return uncheckedLine(chosen);
+  if (chosen.status === "unchecked")
+    return chosen.doesntStart
+      ? `${agent} doesn't start on ${computer}, so it can't run this bot.`
+      : uncheckedLine(chosen);
   if (chosen.freeModels === "offered")
     return `${agent} isn't set up on ${computer}, so it can't run this bot.`;
   if (own === "signed-out") return signedOut;
