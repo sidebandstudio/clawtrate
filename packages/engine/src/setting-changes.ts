@@ -14,7 +14,14 @@ import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { FAST_MODE } from "./bots/fast-mode.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
-import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
+import {
+  BOT_DECIDERS,
+  BOT_DELETED,
+  BOT_PICTURE,
+  deletionUndone,
+  pictureUndone,
+  type BotRow,
+} from "./bots/record.ts";
 import {
   isOwnSkillKey,
   OWN_SKILL,
@@ -305,6 +312,16 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
     write: (of) => ({ botId: of }),
     putBack: deletionUndone,
+    putBackLater: true,
+    words: () => undefined,
+  },
+  /** A bot's own picture (`set_bot_picture`), the same way: `pictureLines` says what became of it. */
+  [BOT_PICTURE]: {
+    command: "bot.picture",
+    place: "the bot's settings",
+    read: (state, of) => state.bot(of)?.picture,
+    write: (of) => ({ botId: of }),
+    putBack: pictureUndone,
     putBackLater: true,
     words: () => undefined,
   },
