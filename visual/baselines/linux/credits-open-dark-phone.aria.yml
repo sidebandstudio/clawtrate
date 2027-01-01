@@ -125,7 +125,6 @@
     - group: highlight.js 11.11.2 BSD-3-Clause
     - group: "@ungap/structured-clone 1.4.0 ISC"
     - group: "@anthropic-ai/claude-agent-sdk 0.3.337 SEE LICENSE IN README.md"
-    - group: "@homebridge/ciao 1.3.12 MIT"
     - group: "@hono/node-server 2.1.11 MIT"
     - group: "@jridgewell/gen-mapping and 2 other MIT packages MIT"
     - group: "@jridgewell/resolve-uri 3.1.3 MIT"
@@ -140,7 +139,6 @@
     - group: bail and 7 other MIT packages MIT
     - group: body-parser and 1 other MIT package MIT
     - group: boolbase 2.0.0 ISC
-    - group: buffer-from 1.1.2 MIT
     - group: bytes 3.1.2 MIT
     - group: call-bind-apply-helpers and 6 other MIT packages MIT
     - group: comma-separated-tokens and 8 other MIT packages MIT
@@ -234,8 +232,6 @@
     - group: setprototypeof 1.2.0 ISC
     - group: shebang-command 2.0.0 MIT
     - group: side-channel and 1 other MIT package MIT
-    - group: source-map 0.6.1 BSD-3-Clause
-    - group: source-map-support 0.5.21 MIT
     - group: style-to-object 2.0.2 MIT
     - group: sucrase 3.35.1 MIT
     - group: thenify 3.3.1 MIT
@@ -244,7 +240,6 @@
     - group: toqr 0.1.1 MIT
     - group: trough 2.2.0 MIT
     - group: ts-interface-checker 0.1.13 Apache-2.0
-    - group: tslib 2.9.1 0BSD
     - group: typebox 1.3.34 MIT
     - group: uhyphen 0.2.0 ISC
     - group: unified and 1 other MIT package MIT

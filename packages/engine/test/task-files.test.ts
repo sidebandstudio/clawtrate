@@ -63,7 +63,7 @@ import { taskFileReaders } from "../src/bots/work.ts";
 import { EngineRecord } from "../src/record.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { BEFORE_UNCHECKED } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the tests that need one.
 const scopes = vi.hoisted(() => ({ only: null as string[] | null }));
@@ -190,13 +190,6 @@ async function engine(parent = tempDir("engine-task-files-")) {
     peer,
     plan: (next: (folder: string) => ScriptStep[][]) => void (plan = next),
   };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

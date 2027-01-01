@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
+import { FAST_MODE } from "./bots/fast-mode.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
 import {
@@ -74,6 +75,7 @@ export function ownerChangeRefusal(setting: string) {
     return settingRefusal(refused, { place: "subscriptions" });
   if (setting === "messages-from") return settingRefusal(refused, { part: "messages" });
   if (setting === "asks-first") return settingRefusal(refused, { part: "rules" });
+  if (setting === "fast-mode") return settingRefusal(refused, { part: "fast-mode" });
   if (setting === "uses-mac") return settingRefusal(refused, { part: "mac-level" });
   return { refused };
 }
@@ -121,6 +123,11 @@ export interface SettingEntry {
    * no card in any other run, a routine's too.
    */
   readonly personsOnly?: true;
+  /**
+   * Whether the change is, or may be, billed on top of the person's plan, which always asks on a
+   * card that says so.
+   */
+  billed?(state: StateView, of: string, to: unknown): boolean;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */
   left?(state: StateView, value: unknown): unknown;
   /**
@@ -271,7 +278,28 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       };
     },
   },
+  /**
+   * Whether the bots on this computer may use T3 Code. A bot only ever turns it off this way: on is
+   * the owner's press, on the card of `set_t3_code` or this line's Undo (`tools/t3code.ts`).
+   */
+  "t3-code": {
+    command: "settings.set",
+    place: "Settings › Connections",
+    read: (state, of) => (of === "every-bot" ? state.settings().t3Code === true : undefined),
+    write: (_of, value) => ({ t3Code: value }),
+    access: (_from, to) => (to === true ? "more" : "less"),
+    words(_state, _of, from, to) {
+      if (from !== true || to !== false) return undefined;
+      return {
+        said: (bot) => `${bot} turned T3 Code off for your bots.`,
+        undone: "T3 Code is on again for your bots.",
+        card: "Turn T3 Code off for your bots?",
+      };
+    },
+  },
   ...ACCESS_SETTINGS,
+  /** Its fast mode, which a bot turns on here: `of` is the bot. */
+  "fast-mode": FAST_MODE,
   /** Whether it uses its engine's Mac without asking: `of` is the bot, the value every yes it has. */
   "uses-mac": MAC_ACCESS,
   /**

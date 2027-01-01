@@ -14,16 +14,9 @@ import {
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {

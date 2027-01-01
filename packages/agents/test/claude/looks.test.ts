@@ -13,8 +13,7 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { isLookName, mayStartAnother } from "../../src/claude/looks-settings.ts";
 import { onlyLooks, programsOf } from "../../src/claude/looks.ts";
 
-// Each test removes its own folder. The file removes their common parent too, in case
-// a Git repository is still there when the test ends.
+// The read-only tables share their folders. Cases that change files or Git settings use their own.
 let parent: string;
 beforeAll(() => {
   parent = tempDir("claude-looks-");
@@ -300,14 +299,17 @@ describe("a command that only looks", () => {
     `ls ${"a".repeat(10_001)}`,
   ];
 
+  let shared: string;
+  beforeAll(() => {
+    shared = folder();
+  });
+
   it.each(LOOKS)("in the bot's folder is one: %j", (command) => {
-    const at = folder();
-    expect(onlyLooks(command, at, at)).toBe(true);
+    expect(onlyLooks(command, shared, shared)).toBe(true);
   });
 
   it.each(ASKS)("is not one that could do or see more: %j", (command) => {
-    const at = folder();
-    expect(onlyLooks(command, at, at)).toBe(false);
+    expect(onlyLooks(command, shared, shared)).toBe(false);
   });
 
   it("is one only from inside the bot's folder, and none without a folder of its own", () => {
@@ -394,14 +396,17 @@ describe("a git command that only looks", () => {
     "cd ./sub && git status",
   ];
 
+  let shared: string;
+  beforeAll(() => {
+    shared = repository();
+  });
+
   it.each(LOOKS)("in the bot's own repository is one: %j", (command) => {
-    const at = repository();
-    expect(onlyLooks(command, at, at)).toBe(true);
+    expect(onlyLooks(command, shared, shared)).toBe(true);
   });
 
   it.each(ASKS)("is not one that could do or see more: %j", (command) => {
-    const at = repository();
-    expect(onlyLooks(command, at, at)).toBe(false);
+    expect(onlyLooks(command, shared, shared)).toBe(false);
   });
 
   it("is one in a repository that has a remote, a branch and a name of its own", () => {

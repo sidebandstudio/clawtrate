@@ -430,8 +430,6 @@ export class ChatServices {
     this.#closed = true;
   }
 
-  // --- What the service still has ---------------------------------------------------------------
-
   /** What the service's clock reads: it takes nothing that says it is from another time. */
   #served(): number {
     return this.#options.clock.now() + this.#ahead;
@@ -680,8 +678,6 @@ export class ChatServices {
     );
   }
 
-  // --- In ---------------------------------------------------------------------------------------
-
   #heard(frame: ChatHeard): void {
     if (frame.t === "place") return this.#seen(frame);
     if (frame.t === "revoked" || frame.t === "unrevoked") return this.#revoked(frame);
@@ -826,8 +822,6 @@ export class ChatServices {
       if (is(sign)) this.#signs.set(seq, sign);
     this.#pauses();
   }
-
-  // --- A new chat -------------------------------------------------------------------------------
 
   /** One line to the person alone. In a place others read, only an offer can be that. */
   #tell(to: Sign, alone: boolean, card: string, text: string, sendId?: string): void {
@@ -1277,8 +1271,6 @@ export class ChatServices {
     void this.#send(to, { as: "status", status: "waiting", why: "too-long" });
   }
 
-  // --- Reading the linked channel ---------------------------------------------------------------
-
   readonly channel: ChannelReads = {
     from: (turnId) => this.chat.fromChannel(turnId),
     read: (turnId, of, signal) => this.#read(turnId, of, signal),
@@ -1399,8 +1391,6 @@ export class ChatServices {
     if (why === "expired") return { refused: OVER };
     return { refused: typeof result === "string" ? UNREACHABLE : NOT_READING };
   }
-
-  // --- Linking ----------------------------------------------------------------------------------
 
   /** The person a call is from, when they may link. */
   #who(caller: Caller | undefined): { from: From; personId: string } | undefined {

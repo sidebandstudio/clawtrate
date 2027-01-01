@@ -29,7 +29,7 @@ import { findAcpProgram } from "../../agents/src/acp/launch.ts";
 import { spawnCodex } from "../../agents/src/codex/transport.ts";
 import { startEngine, type Engine, type ShellAgent } from "../src/index.ts";
 import { offerUnreleased } from "../src/wire/frames.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** The person's own environment, cut to what a program needs to start as they would start it. */
 const ENV: Record<string, string> = Object.fromEntries(
@@ -201,13 +201,6 @@ async function within<T>(step: string, work: Promise<T>): Promise<T> {
   } finally {
     clearTimeout(timer);
     note(step);
-  }
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
   }
 }
 

@@ -206,10 +206,16 @@ function packageItems(
   ] satisfies Item[];
 }
 
+const packages = new Map<string, Buffer>();
+
 /** A release package made by the system's own `tar`, as a publisher's would be. */
 function systemPackage(version: string, system = SYSTEM, schema = 1): Buffer {
-  const work = tempDir("update-package-");
   const top = topOf(version, system);
+  const key = `${top}/${schema}`;
+  const saved = packages.get(key);
+  if (saved) return Buffer.from(saved);
+
+  const work = tempDir("update-package-");
   for (const item of packageItems(version, version, system, schema)) {
     const path = join(work, item.name);
     if (item.type === "5") mkdirSync(path, { recursive: true });
@@ -227,7 +233,9 @@ function systemPackage(version: string, system = SYSTEM, schema = 1): Buffer {
   execFileSync("tar", ["-czf", out, "-C", work, top], {
     env: { PATH: "/usr/bin:/bin", COPYFILE_DISABLE: "1" },
   });
-  return readFileSync(out);
+  const archive = readFileSync(out);
+  packages.set(key, archive);
+  return Buffer.from(archive);
 }
 
 interface FeedChange {

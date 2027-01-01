@@ -10,7 +10,7 @@ import { BOT_COPY_FILES_MAX } from "../src/bots/index.ts";
 import type { SeenSkill } from "../src/bots/learned.ts";
 import { createTurnRunner, Live, SESSION_IDLE_MS, startEngine } from "../src/index.ts";
 import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const CONVERSATION = "conversation-1";
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -18,13 +18,6 @@ const HOLD: ScriptStep[] = [
   { type: "pause", ms: 1 },
   { type: "say", pieces: ["Done"] },
 ];
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function ask(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {

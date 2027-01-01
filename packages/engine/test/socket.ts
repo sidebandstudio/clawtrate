@@ -143,6 +143,13 @@ export async function peerOf(socket: WebSocket) {
 
 export type Peer = Awaited<ReturnType<typeof peerOf>>;
 
+export async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
 /** A client that said hello with the owner's secret. */
 /**
  * The owner, connected and welcomed. It names the agent kinds it reads, every one this engine
@@ -291,17 +298,11 @@ export async function waitedHandoff(startEngine: Start, ScriptedAgent: Scripted,
   });
   try {
     const peer = await owner(engine.port);
-    const until = async (match: (frame: Frame) => boolean) => {
-      for (;;) {
-        const frame = await peer.next();
-        if (match(frame)) return frame;
-      }
-    };
     let ids = 0;
     const command = async (kind: string, payload: Frame) => {
       const id = `c-${++ids}`;
       peer.send({ t: "command", id, kind, payload });
-      const result = await until((frame) => frame.t === "result" && frame.id === id);
+      const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
       if (result.ok !== true) throw new Error(`${kind}: ${JSON.stringify(result.error)}`);
       return (result.made as string[] | undefined)?.[0];
     };
@@ -319,6 +320,7 @@ export async function waitedHandoff(startEngine: Start, ScriptedAgent: Scripted,
       permissions: "full",
     });
     await until(
+      peer,
       (frame) =>
         frame.t === "shell" &&
         [adaId, boId].every((id) =>
@@ -330,7 +332,10 @@ export async function waitedHandoff(startEngine: Start, ScriptedAgent: Scripted,
     // Done once Ada's call completed and her turn finished: the call returned Bo's finished reply.
     for (;;) {
       peer.send({ t: "follow", stream: "task", taskId });
-      const frame = await until((each) => each.t === "task.snapshot" && each.taskId === taskId);
+      const frame = await until(
+        peer,
+        (each) => each.t === "task.snapshot" && each.taskId === taskId,
+      );
       peer.send({ t: "unfollow", stream: "task", taskId });
       const call = (frame.items as Frame[]).find((item) => item.engineTool === "message_bot");
       const turns = frame.turns as Frame[];

@@ -63,7 +63,16 @@ import {
   recordPath,
   testRecord,
 } from "./helpers.ts";
-import { connect, manualClock, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  serve,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const OWNERS: From = { allowed: "owner", owner: true };
 const PHONES: From = { allowed: "manage", owner: false };
@@ -232,13 +241,6 @@ function engine() {
 }
 
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function request(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
   const id = `ask-${++ids}`;
@@ -2911,6 +2913,7 @@ describe("#3617: what each role may ask for", () => {
         "sign_in_agent",
         "send_to_t3_thread",
         "start_t3_thread",
+        "set_t3_code",
       ],
       // The original owner's alone too, and changes nothing.
       ownersReads: [
@@ -2981,6 +2984,7 @@ describe("#3617: what each role may ask for", () => {
         "refresh_models",
         "list_bot_teams",
         "propose_bot_team",
+        "connect_google",
         "computer",
       ],
     };
@@ -4065,6 +4069,27 @@ describe("#6968: whose message waits, said before it is sent", () => {
     e.chat(e.ada, OWNERS);
     expect(await waits(kits.taskId)).toEqual([false, false]);
     expect(await sent(peers[1]!, kits.taskId)).toBe(false);
+  });
+
+  it("#8089: a waiting message is said to be kept out of a run while that holds someone else's words, to who may write there", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const mine = e.working(e.ada, OWNERS);
+    const { peers, rows } = await lists(e, ["sam"]);
+    const later = { taskId: mine.taskId, text: "And?", queue: true };
+    const messageId = e.commit("message.send", later, OWNERS).receipt.made[0]!;
+    const apart = async () => (await rows(mine.taskId)).map(({ waitingApart }) => waitingApart);
+    // The run is all the owner's: it can still be told.
+    expect(await apart()).toEqual([undefined, undefined]);
+    e.joins(mine, MEMBERS);
+    expect(await apart()).toEqual([[messageId], undefined]);
+    expect(await request(peers[0]!, "command", "queued.send-now", { messageId })).toMatchObject({
+      ok: false,
+    });
+    // Its own run holds it: nothing waits.
+    e.end(mine.turnId);
+    e.begin(e.record.view((state) => state.turnOfMessage(messageId))!.id);
+    expect(await apart()).toEqual([undefined, undefined]);
   });
 
   it("#6968: only chats with a run under way are looked at, and none with one person and no call", () => {

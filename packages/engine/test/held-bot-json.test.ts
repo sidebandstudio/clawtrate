@@ -502,7 +502,12 @@ it("#8612: once the link of a Slack message is moved to another bot, no other fi
     f.service.deliver(f.linkId, { threadId: "100.1", files });
   };
   send("F1", "F2");
-  await soon(() => expect(fetched).toBe(1));
+  await soon(() =>
+    expect(f.engine.links()?.links).toMatchObject([
+      { id: f.linkId, botId: "cedar", trouble: null },
+    ]),
+  );
+  expect(fetched).toBe(1);
   // The files of the next message there come only once those of the first are done with.
   send("F3");
   await soon(() => expect(f.service.texts()).toEqual(["Done."]));
