@@ -116,6 +116,7 @@ export async function checkRunPlan(
   current: () => Source,
   refresh: (command: Look) => Promise<Answer>,
   set: SetCheck,
+  action: "sign-in" | "check-again" = "sign-in",
 ) {
   if (!canCheck(current(), plan)) return;
   // A fresh object identifies this opening even if the same plan is checked twice.
@@ -126,9 +127,10 @@ export async function checkRunPlan(
   set(() => pending);
   const { subscription, agent, gatewayId, target } = plan;
   const named = subscription !== agent;
+  const keep = action === "sign-in" ? { keepRefusals: true as const } : {};
   const command: Look = named
-    ? { type: "refreshAccounts", fresh: true, subscription, stamp: { gatewayId, target } }
-    : { type: "refreshAccounts", fresh: true };
+    ? { type: "refreshAccounts", fresh: true, ...keep, subscription, stamp: { gatewayId, target } }
+    : { type: "refreshAccounts", fresh: true, ...keep };
   const answer = await refresh(command).catch(() => null);
   const valid =
     answer !== null &&

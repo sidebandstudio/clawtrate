@@ -1316,12 +1316,21 @@ export type BridgeCommand =
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
    * engine, each added subscription is also looked at on its own folder. `fresh`, from a person's
    * Check again: on the engine, the agents are looked at again however recent the last look.
+   * Sign in on a failed run also asks for a fresh look, with `keepRefusals` until Check again.
    */
-  | { type: "refreshAccounts"; named?: true; fresh?: true; subscription?: never; stamp?: never }
+  | {
+      type: "refreshAccounts";
+      named?: true;
+      fresh?: true;
+      keepRefusals?: true;
+      subscription?: never;
+      stamp?: never;
+    }
   /** Check just the named subscription on the engine where the person saw it. */
   | {
       type: "refreshAccounts";
       fresh: true;
+      keepRefusals?: true;
       subscription: string;
       stamp: GatewayStamp;
       named?: never;
@@ -5317,9 +5326,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, stamp: gatewayStampOf(command.stamp) };
     case "claudeCodeSetUp":
       return { type: "claudeCodeSetUp" };
-    case "refreshAccounts":
+    case "refreshAccounts": {
+      const keep = command.keepRefusals === true ? { keepRefusals: true as const } : {};
       if ("subscription" in command || "stamp" in command) {
-        only(command, ["type", "fresh", "subscription", "stamp"]);
+        only(command, ["type", "fresh", "keepRefusals", "subscription", "stamp"]);
         const subscription = id(command.subscription, "subscription");
         const stamp = gatewayStampOf(command.stamp);
         if (
@@ -5328,13 +5338,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           !stamp.gatewayId?.trim()
         )
           throw new Error("invalid subscription check");
-        return { type: command.type, fresh: true, subscription, stamp };
+        return { type: command.type, fresh: true, ...keep, subscription, stamp };
       }
       return {
         type: command.type,
         ...(command.named === true ? { named: true as const } : {}),
-        ...(command.fresh === true ? { fresh: true as const } : {}),
+        ...(command.fresh === true ? { fresh: true as const, ...keep } : {}),
       };
+    }
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };

@@ -62,6 +62,23 @@ it("#6507: an exact refresh needs a fresh look, the plan id and where it was rea
   assert.throws(() => parseBridgeCommand({ type: "refreshAccounts", subscription: "s25" }));
 });
 
+it("#9105: a fresh Sign in check keeps refusals through the bridge for either kind of plan", async () => {
+  for (const target of [{}, { subscription: "s25", stamp }]) {
+    const { run, calls } = setup(ready);
+    const command = { type: "refreshAccounts", fresh: true, keepRefusals: true, ...target };
+    const parsed = parseBridgeCommand(command);
+    assert.deepEqual(parsed, command);
+    assert.equal(parsed.type, "refreshAccounts");
+    await run(parsed);
+    assert.deepEqual(calls, [
+      [
+        "agents.look",
+        { fresh: true, keepRefusals: true, ...("stamp" in target && { subscription: "s25" }) },
+      ],
+    ]);
+  }
+});
+
 it("#6507: only the 25th named plan is checked and only its own answer comes back", async () => {
   const { run, calls } = setup({ ...ready, models: ["other"], lastSignIn: "finished" });
   assert.deepEqual(await run(), ready);
@@ -154,7 +171,7 @@ it("#6507: switching devices, losing access or updating the program invalidates 
   await assert.rejects(pending);
 });
 
-it("#6507: ordinary and bulk refreshes still return nothing and keep their original calls", async () => {
+it("#6507: ordinary and bulk refreshes return nothing and Check again reaches each named plan checked", async () => {
   const { run, calls } = setup(ready);
   assert.equal(await run({ type: "refreshAccounts" }), undefined);
   assert.equal(await run({ type: "refreshAccounts", fresh: true, named: true }), undefined);
@@ -163,5 +180,5 @@ it("#6507: ordinary and bulk refreshes still return nothing and keep their origi
     ["agents.look", { fresh: true }],
   ]);
   assert.equal(calls.length, 26);
-  assert.deepEqual(calls.at(-1), ["agents.look", { subscription: "s24" }]);
+  assert.deepEqual(calls.at(-1), ["agents.look", { subscription: "s24", fresh: true }]);
 });

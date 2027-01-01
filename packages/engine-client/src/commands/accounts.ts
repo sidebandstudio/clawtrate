@@ -92,6 +92,8 @@ const passes = new WeakMap<
   >
 >();
 
+type LookOptions = { fresh?: true; keepRefusals?: true };
+
 /**
  * Each added subscription looked at on its own folder, so its row on Providers says its own
  * sign-in: an agent's own is looked at with the agents. Only Providers, New bot and a Create that
@@ -104,7 +106,7 @@ const passes = new WeakMap<
  * - A subscription no longer listed leaves the turns.
  * Nothing is written, and an answer changes nothing here: each row follows the engine's shell.
  */
-function lookAtNamed(client: EngineClient): Promise<void> {
+function lookAtNamed(client: EngineClient, look: LookOptions): Promise<void> {
   let byEngine = passes.get(client);
   if (byEngine === undefined) passes.set(client, (byEngine = new Map()));
   const engine = engineNow(client);
@@ -133,7 +135,7 @@ function lookAtNamed(client: EngineClient): Promise<void> {
     for (let next = left.shift(); next !== undefined; next = left.shift()) {
       if (connectionNow(client) !== on) return;
       memory.sent.set(next, ++memory.count);
-      await client.call("agents.look", { subscription: next }).catch(() => undefined);
+      await client.call("agents.look", { subscription: next, ...look }).catch(() => undefined);
     }
   };
   const pass = Promise.all(Array.from({ length: NAMED_LOOKS_AT_ONCE }, lane)).then(() => {
@@ -169,11 +171,16 @@ function namedAgent(client: EngineClient, subscription: string) {
 }
 
 /** Keep the answer on this connection. The shell can arrive before or after the answer. */
-async function lookAtOne(client: EngineClient, subscription: string, stamp: GatewayStamp) {
+async function lookAtOne(
+  client: EngineClient,
+  subscription: string,
+  stamp: GatewayStamp,
+  look: LookOptions,
+) {
   heldTo(client, stamp);
   const on = { ...stamp, hello: client.state.connection.hello };
   const agent = namedAgent(client, subscription);
-  const answer = asRecord(await client.call("agents.look", { subscription, fresh: true }));
+  const answer = asRecord(await client.call("agents.look", { subscription, ...look }));
   heldToHello(client, on);
   if (
     namedAgent(client, subscription) !== agent ||
@@ -195,17 +202,18 @@ async function lookAtOne(client: EngineClient, subscription: string, stamp: Gate
 
 export const ACCOUNT_COMMANDS = {
   async refreshAccounts(command, { client }) {
+    const look: LookOptions = command.fresh
+      ? { fresh: true, ...(command.keepRefusals && { keepRefusals: true }) }
+      : {};
     if ("subscription" in command || "stamp" in command) {
       const { subscription, stamp } = command;
       if (!subscription || !stamp || command.fresh !== true || command.named !== undefined)
         throw new Error(ACCOUNT_GONE);
-      return lookAtOne(client, subscription, stamp);
+      return lookAtOne(client, subscription, stamp, look);
     }
-    // A press looks afresh; the app's own reads may be answered with a look from a moment ago.
-    const look = command.fresh ? { fresh: true } : {};
     await Promise.all([
       client.call("agents.look", look),
-      command.named ? lookAtNamed(client) : null,
+      command.named ? lookAtNamed(client, look) : null,
     ]);
   },
   async findAccounts(_command, { client }) {

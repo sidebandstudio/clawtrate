@@ -1425,7 +1425,7 @@ function RunEndingCard({
       : status === "ready";
     const canRepair =
       connection.canManage && runsComputer(connection) && (missing || plan !== null);
-    const checkAgain = () => {
+    const checkPlan = (action: "sign-in" | "check-again") => {
       activeCheck.current = null;
       if (plan)
         void checkRunPlan(
@@ -1433,6 +1433,7 @@ function RunEndingCard({
           () => bridge.getState(),
           (command) => bridge.invoke(command),
           setCheck,
+          action,
         );
     };
     // A press goes by the record as it is then: the bot can have moved to another computer or plan
@@ -1490,7 +1491,11 @@ function RunEndingCard({
                 data-variant="primary"
                 disabled={retries && (retrying || behind)}
                 onClick={
-                  retries ? () => tryHere() : missing ? () => requestAgentsPage(agent) : checkAgain
+                  retries
+                    ? () => tryHere()
+                    : missing
+                      ? () => requestAgentsPage(agent)
+                      : () => checkPlan(unpaid ? "check-again" : "sign-in")
                 }
               >
                 {retries ? "Try again" : missing ? FR.setUp : unpaid ? FR.checkAgain : FR.signIn}
@@ -1515,7 +1520,7 @@ function RunEndingCard({
             repair={{
               account,
               status,
-              checkAgain,
+              checkAgain: () => checkPlan("check-again"),
               current: () =>
                 activeCheck.current?.plan === check.plan && canCheck(bridge.getState(), check.plan),
               canStop: () => canStop(bridge.getState(), check.plan),
