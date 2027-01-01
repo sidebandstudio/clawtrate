@@ -126,8 +126,8 @@ export async function createServer({
       const given = await server.linking(engine, where, linkId, user);
       expect(await engine.call(given)).toMatchObject({ ok: true });
     },
-    engine: (got?: (delivery: ChatDelivery) => ChatGot["result"] | null) =>
-      world.engine(got ? { got } : {}, engineKey()),
+    engine: (got?: (delivery: ChatDelivery) => ChatGot["result"] | null, own = engineKey()) =>
+      world.engine(got ? { got } : {}, own),
 
     interaction: (more: object, user = BEA) =>
       world.discord.request(

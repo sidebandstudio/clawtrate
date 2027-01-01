@@ -1,5 +1,6 @@
 import { CHAT_GOT_MS, chatLength, type ChatDelivery } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_OPEN_DELIVERIES } from "../src/engine-room.ts";
 import { EVENTS_A_DAY, EVENTS_A_MINUTE } from "../src/installation-room.ts";
 import { createDiscord, DISCORD_TIMEOUT_MS } from "../src/discord.ts";
 import { createSlack, SLACK_TIMEOUT_MS, toSlackText, type SlackMethod } from "../src/slack.ts";
@@ -297,6 +298,21 @@ describe("a message from Slack", () => {
     expect(engine.deliveries.map(({ audience }) => audience)).toEqual(["shared", "shared"]);
   });
 
+  it("#9164: the engine is told which direct messages were written in no thread", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    const first = world.direct("What is 17 times 3?");
+    await world.post(world.event(first));
+    await world.post(world.event(world.direct("Are you sure?", { thread_ts: first.ts })));
+    await world.post(world.event(world.direct("And that times two?")));
+    await world.host.settled();
+    expect(engine.deliveries.map((one) => ("follows" in one ? one.follows : null))).toEqual([
+      true,
+      null,
+      true,
+    ]);
+  });
+
   it("#4187: Stop goes to the engine from the linked person alone", async () => {
     const engine = await world.engine();
     await world.link(engine);
@@ -310,6 +326,57 @@ describe("a message from Slack", () => {
     expect(await engine.seen("event")).toMatchObject({ kind: "stop", threadId: stop.thread_ts });
     await world.host.settled();
     expect(engine.deliveries).toHaveLength(1);
+  });
+
+  it("#9162: Stop is answered with 'Stopped.' in its thread, once, to the one who pressed it", async () => {
+    const got = ({ kind }: ChatDelivery) => (kind === "stop" ? "refused" : "running");
+    const engine = await world.engine({ got });
+    await world.link(engine);
+    const asked = world.direct("a long story");
+    await world.post(world.event(asked));
+    await world.host.settled();
+    expect(texts("chat.postMessage")).toEqual([]);
+    const { channel, ts: thread_ts } = asked;
+    const stop = { type: "agent_session_stopped", channel, thread_ts };
+    await world.post(world.event({ ...stop, user: "U0OTHER" }));
+    const pressed = world.event({ ...stop, user: ANA });
+    // Slack sends an event again when it isn't sure that it arrived.
+    await world.post(pressed);
+    await world.post(pressed);
+    await world.host.settled();
+    expect(world.slack.of("chat.postMessage").map(({ body }) => body)).toMatchObject([
+      { channel, thread_ts, text: "Stopped.", username: "Otto" },
+    ]);
+  });
+
+  it("#9162: a Stop that ended nothing is answered with nothing, and one that got nowhere says so", async () => {
+    const own = engineKey();
+    const got = ({ eventId, kind }: ChatDelivery) =>
+      eventId.startsWith("open-") ? null : kind === "stop" ? "duplicate" : "running";
+    const engine = await world.engine({ got }, own);
+    await world.link(engine);
+    const asked = world.direct("a long story");
+    await world.post(world.event(asked));
+    const question = await engine.seen("event");
+    const { channel, ts: thread_ts } = asked;
+    const stops = async () => {
+      await world.post(
+        world.event({ type: "agent_session_stopped", channel, thread_ts, user: ANA }),
+      );
+      await world.host.settled();
+    };
+    await stops();
+    expect(texts("chat.postMessage")).toEqual([]);
+    // As many as the engine may leave without a word at once.
+    for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+      void world.host
+        .engine(own.id)
+        .deliver({ ...question, eventId: `open-${i}`, threadId: `open-${i}` } as ChatDelivery)
+        .catch(() => {});
+    await vi.waitFor(() => expect(engine.deliveries).toHaveLength(2 + MAX_OPEN_DELIVERIES));
+    await stops();
+    expect(engine.deliveries).toHaveLength(2 + MAX_OPEN_DELIVERIES);
+    expect(texts("chat.postMessage")).toEqual(["Stop didn't get through. Press it again."]);
   });
 
   it("#4187: 'Ask' on a message goes to the engine with whose words they are, and is answered privately", async () => {

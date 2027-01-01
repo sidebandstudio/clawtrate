@@ -1033,6 +1033,8 @@ export class EngineRoom implements EnginePort {
 
   async #deliver(delivery: ChatDelivery, at: number): Promise<Delivered> {
     const { kind, linkId, threadId } = delivery;
+    const waited =
+      kind === "stop" && this.#waiting().some((run) => laneOf(run) === laneOf(delivery));
     const ended = kind === "stop" || asksNew(delivery) ? this.#endHeld(delivery) : [];
     const result = await this.#hand(delivery);
     const gone = result === "away" || result === "silent";
@@ -1071,6 +1073,8 @@ export class EngineRoom implements EnginePort {
       if (socket) this.#shut(socket, CLOSED.silent, "silent");
       return result;
     }
+    // The engine didn't know of one that only waited here, and that one has ended.
+    if (kind === "stop" && result === "duplicate" && waited) return "refused";
     return outdated ? "outdated" : result;
   }
   /**
@@ -1079,12 +1083,14 @@ export class EngineRoom implements EnginePort {
    */
   #endHeld(delivery: ChatDelivery): HeldRun[] {
     const { audience, kind, linkId, service, threadId } = delivery;
-    // A private conversation at Discord is one chat, whichever way a question there came.
-    const whole = kind !== "stop" && service === "discord" && audience === "private";
+    // A private conversation is one chat, whichever way or in which thread a question there came. In
+    // Slack only what was written there is of it, and not an "Ask" about a message elsewhere.
+    const whole = kind !== "stop" && audience === "private";
     const gone = this.#letGo(
       (one, pending) =>
         one.linkId === linkId &&
-        (whole || one.threadId === threadId) &&
+        (one.threadId === threadId ||
+          (whole && (service === "discord" || pending?.direct === true))) &&
         (kind === "stop" || (pending !== undefined && pending.sentAt < delivery.sentAt)),
       "ended",
     );

@@ -80,6 +80,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field(page)).toHaveValue(DRAFT);
     });
 
+    for (const press of ["Send", "Delete"])
+      test(`#9221: after ${press} on a message that waits the focus is in the message box, unless it went elsewhere`, async ({
+        page,
+      }) => {
+        for (const moved of [false, true]) {
+          await openFixture(page, `scene=run-queued&${OTTO_DISK}&panel=closed`);
+          await field(page).fill(DRAFT);
+          await waiting(page).getByRole("button", { name: "Edit" }).click();
+          await expect(field(page)).toHaveValue(WORDS);
+          await page.getByRole("button", { name: "Stop Otto" }).click();
+          await expect(page.getByTestId("status-line")).toHaveCount(0);
+          await line(page).getByRole("button", { name: "Cancel" }).click();
+          const row = page.getByTestId("waiting-send");
+          const button = row.getByRole("button", { name: press });
+          const chat = page.getByTestId("transcript");
+          if (moved)
+            // In one task, so that the focus has moved before the row goes.
+            await button.evaluate((each: HTMLElement) => {
+              each.focus();
+              each.click();
+              each.closest<HTMLElement>("[data-testid=transcript]")!.focus();
+            });
+          else await button.click();
+          await expect(row).toHaveCount(0);
+          await expect(moved ? chat : field(page)).toBeFocused();
+          await expect(field(page)).toHaveValue(DRAFT);
+        }
+      });
+
     test("#6500: a double click on Cancel leaves the message waiting", async ({ page }) => {
       await openFixture(page, `scene=run-queued&${OTTO_DISK}&panel=closed`);
       await field(page).fill(DRAFT);

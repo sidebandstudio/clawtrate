@@ -120,6 +120,9 @@ export function placeDestination(
     }
     case "subscriptions":
       return { section: "accounts" };
+    case "connections":
+      // Listed there for whoever can link a bot; the engine tells nobody else of the services.
+      return state.serviceLinks?.offered.length ? { section: "access" } : owner;
     case "deleted-bots":
       return connection.canManage ? { section: "general", row: "deleted-bots" } : owner;
   }
