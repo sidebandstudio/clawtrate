@@ -3,6 +3,7 @@
 // here, and what a chat and Home say while its machine isn't connected. The machines, accounts and
 // bots are made up, as the engine's client folds them; a move's answer is the test's.
 import {
+  DEFAULT_MODEL,
   initialState,
   MAX_WORK_MACHINES,
   type Bot,
@@ -660,6 +661,15 @@ describe("#9372: on iPhone, a move says what it changes before Move", () => {
 
   it("#9372: on iPhone, a move to a program that has listed no model names none", async () => {
     await pick(onCodex([]), "opencode");
+    expect(found("move-bot-starts")).toEqual([]);
+  });
+
+  it("#9372: on iPhone, a move to a program that picks its model itself names the listed model that is", async () => {
+    const own: CatalogModel = { ...paid, id: DEFAULT_MODEL, name: "OpenCode's default" };
+    await pick(onCodex([{ ...own, startingModelId: paid.id }, paid]), "opencode");
+    expect(textOf(byId("move-bot-starts"))).toBe("Model: Big. Paid through Anthropic.");
+    // Nothing is made up for a model that isn't listed.
+    await pick(onCodex([{ ...own, startingModelId: "anthropic/gone" }, paid]), "opencode");
     expect(found("move-bot-starts")).toEqual([]);
   });
 

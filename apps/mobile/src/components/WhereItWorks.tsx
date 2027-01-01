@@ -300,10 +300,16 @@ export function MoveSheet({
     !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
   const first = choice ? firstModel(offered, choice.agent, false, only) : null;
   // The Mac asks which model there. Here it is the first, said before Move.
-  const starts =
+  const listed =
     canMove && to === null && sheet.same && choice && !keeps && instead === null
-      ? modelsOf(offered, choice.agent).find((each) => each.id === first)
-      : undefined;
+      ? modelsOf(offered, choice.agent)
+      : [];
+  const row = listed.find((each) => each.id === first);
+  // The program's own default says what it is today, or only which listed model it starts on.
+  const starts =
+    row?.id === DEFAULT_MODEL && row.today === undefined
+      ? listed.find((each) => each.id === row.startingModelId)
+      : row;
   const startsOn = starts?.id === DEFAULT_MODEL ? starts.today : (starts?.name ?? starts?.id);
   const move = async (withoutAsking?: string) => {
     if (!canMove || choice === undefined) return;

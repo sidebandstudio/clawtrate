@@ -10,7 +10,7 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   ROUTINES_STOP,
   routinesUndoLine,
@@ -353,6 +353,19 @@ it("#9372: the sheet names who waits for the bot's answer and each routine that 
   await open(engineRead({ routines: { on: [], paused: 2 } }));
   expect(said()).not.toContain(ROUTINES_STOP);
   expect(said()).not.toContain("is waiting for");
+});
+
+it("#9372: a routine due tomorrow is due today once midnight has passed on an open sheet", async () => {
+  const late = new Date(2026, 9, 5, 23, 59, 50).getTime();
+  vi.useFakeTimers({ now: late, toFake: ["Date", "setInterval", "clearInterval"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const schedule = { kind: "cron", expr: "0 8 * * *", everyMs: null, tz: null, at: null } as const;
+  const nextRunAt = new Date(2026, 9, 6, 8).getTime();
+  const on = [{ id: "r1", name: "Rounds", schedule: { ...schedule, name: null }, nextRunAt }];
+  await open(engineRead({ routines: { on, paused: 0 } }));
+  expect(textOf(byId("bot-delete-routines"))).toContain("due tomorrow");
+  await act(async () => void vi.advanceTimersByTime(30_000));
+  expect(textOf(byId("bot-delete-routines"))).toContain("due today");
 });
 
 it("#8229: keeping the folder offers Undo and hands the confirmed delete to the screen under the sheet", async () => {

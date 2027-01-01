@@ -49,6 +49,7 @@ import {
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { useMinuteClock } from "./BotLine.tsx";
 import { FastModeRow } from "./FastModeRow.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, useScreenInsets } from "./ScreenFrame.tsx";
@@ -91,7 +92,7 @@ export function DeleteBotSheet({
   const on = machine === undefined ? undefined : redact(machine);
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [removeFolder, setRemoveFolder] = useState(false);
-  const [now] = useState(Date.now);
+  const now = useMinuteClock(true);
   const [typed, setTyped] = useState("");
   // The result opens once the confirmation's sheet is gone: iOS presents one sheet at a time.
   const [sheetGone, setSheetGone] = useState(false);
