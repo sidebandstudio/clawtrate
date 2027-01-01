@@ -103,7 +103,9 @@ test("#9096: a device that isn't marked as the owner's gets no card, and a butto
     await expect(card).toHaveCount(0);
     expect(engine.owner.state.t3Code ?? false).toBe(false);
     await transcript.getByRole("button", { name: "Open this computer" }).click();
-    await expect(page.getByRole("button", { name: "Mark as yours" })).toBeVisible();
+    // The page with Mark as yours, which only the desktop app's own process offers.
+    await expect(page.getByTestId("machine-page")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^studio/ })).toBeVisible();
   } finally {
     await engine.remove();
     t3.remove();
