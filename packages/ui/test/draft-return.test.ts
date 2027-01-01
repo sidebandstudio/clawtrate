@@ -357,6 +357,33 @@ it("#8165: only asking for restart saves immediately and a slow save never delay
   expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ end: 3 }));
 });
 
+it("#9097: a cursor moved while the restart asks is kept at once, and after Cancel only once it rests", async () => {
+  const { start, open, box, field, doc, save } = await windowWithDraft();
+  const next = await start();
+  next.bind(box, key, false);
+  next.show(live, task, true, open);
+  doc.activeElement = box;
+  let tell: ((now: ThisMacUpdate) => void) | undefined;
+  const thisMac = { subscribe: (listener: typeof tell) => ((tell = listener), () => {}) };
+  next.withRestart({ ...noDesktopUpdates, thisMac: thisMac as unknown as ThisMacUpdates });
+  const at = (step: ThisMacUpdate["step"]) => tell!({ step } as ThisMacUpdate);
+  const move = (to: number) => {
+    field.selectionStart = field.selectionEnd = to;
+    field.dispatchEvent(new Event("selectionchange"));
+  };
+  at({ kind: "asking" });
+  save.mockClear();
+  move(3);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ start: 3, end: 3 }));
+  at({ kind: "waiting", for: "bots" });
+  move(4);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(save).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ start: 4, end: 4 }));
+});
+
 it("#9097: a restart that begins by itself once the bots finished keeps the place first", async () => {
   const { start, open, box, field, doc, save } = await windowWithDraft();
   const next = await start();

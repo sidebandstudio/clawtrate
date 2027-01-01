@@ -79,6 +79,8 @@ export function draftReturn(host: DraftPlaceHost) {
   let focusUntil = Date.now() + IDENTITY_WAIT_MS;
   let idle: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
+  /** This Mac's update asks for its restart, or restarts. */
+  let restarts = false;
   let unfollow: (() => void) | undefined;
 
   function cancel() {
@@ -196,10 +198,13 @@ export function draftReturn(host: DraftPlaceHost) {
   // Read the finished entry only after typing stops. On blur, capture before the field goes away.
   function afterPause(readField: boolean) {
     clearTimeout(idle);
-    idle = setTimeout(() => {
-      if (readField) remember(true);
-      flush();
-    }, 2500);
+    idle = setTimeout(
+      () => {
+        if (readField) remember(true);
+        flush();
+      },
+      restarts ? 200 : 2500,
+    );
   }
 
   function capture() {
@@ -210,7 +215,7 @@ export function draftReturn(host: DraftPlaceHost) {
     /** Observe only a restart that reached the host. Its reply never waits for the note. */
     withRestart(updates: DesktopUpdates): DesktopUpdates {
       // The host restarts by itself once the bots have finished: the page hears it just before.
-      let restarts = false;
+      restarts = false;
       unfollow?.();
       unfollow = updates.thisMac?.subscribe(({ step }) => {
         const was = restarts;
