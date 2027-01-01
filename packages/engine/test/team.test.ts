@@ -2891,6 +2891,7 @@ describe("#3617: what each role may ask for", () => {
         "sign_in_agent",
         "send_to_t3_thread",
         "start_t3_thread",
+        "set_t3_code",
       ],
       // The original owner's alone too, and changes nothing.
       ownersReads: [

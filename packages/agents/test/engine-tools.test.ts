@@ -363,6 +363,8 @@ describe("a card for one of the engine's tools", () => {
 
   it("#49: says that a list of T3 Code's threads without a project checks whether it is on", () => {
     expect(engineToolPrompt("list_t3_threads", {})).toBe("Check whether T3 Code is on");
+    expect(engineToolPrompt("set_t3_code", { on: true })).toBe("Turn T3 Code on for your bots");
+    expect(engineToolPrompt("set_t3_code", { on: false })).toBe("Turn T3 Code off for your bots");
     expect(engineToolPrompt("list_t3_threads", { project: "/work/site" })).toBe(
       'List the T3 Code threads in "/work/site"',
     );
@@ -479,6 +481,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   remove_computer: { computer: "c0123456789ab" },
   list_t3_threads: { project: "/work/site" },
   read_t3_thread: { thread: "thread-a" },
+  set_t3_code: { on: true },
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },

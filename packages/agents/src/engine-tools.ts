@@ -168,6 +168,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
   "list_t3_threads",
   "read_t3_thread",
+  // Turns T3 Code off for the bots, with a line the person can undo. To turn it on it puts a card of
+  // its own to the owner, and only their press does.
+  "set_t3_code",
   // Change the bot's own job and instructions, with a line in the task the person can undo.
   "set_job",
   "set_instructions",
@@ -437,6 +440,8 @@ export function engineToolPrompt(
     case "remove_computer":
       // As connect_computer_again: the engine says which.
       return "Remove one of your computers";
+    case "set_t3_code":
+      return `Turn T3 Code ${input.on === false ? "off" : "on"} for your bots`;
     case "list_t3_threads":
       if (input.project === undefined) return "Check whether T3 Code is on";
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;

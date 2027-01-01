@@ -101,6 +101,7 @@ import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { DEVICE_TOOLS } from "../src/tools/devices.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
 import { removeOwnSkill } from "../src/tools/remove-skill.ts";
+import type { T3CodeReach } from "../src/tools/t3code.ts";
 import { UPDATE_TOOLS } from "../src/tools/update-clawtrate.ts";
 import { DECLINED } from "../src/tools/asking.ts";
 import { PROGRESS_MS } from "../src/tools/server.ts";
@@ -264,6 +265,7 @@ async function machineAndHome(
     record?: (db: DatabaseSync) => void;
     /** The agent program the machine runs `machineAgent` as. */
     agent?: string;
+    t3Code?: T3CodeReach;
   } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
@@ -285,6 +287,7 @@ async function machineAndHome(
       env: { ONLY_AT_HOME: "home-value" },
       clock,
       ...(options.computerHost && { computerHost: options.computerHost }),
+      ...(options.t3Code && { t3Code: options.t3Code }),
     });
     onTestFinished(() => running.close());
     return { running, me: await owner(running.port) };
@@ -1354,6 +1357,22 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const { items, requests } = await snapshot(at.me, at.taskId);
     expect(items).toMatchObject([{ status: "failed" }, { status: "failed" }]);
     expect(requests).toEqual([]);
+  });
+
+  it("#9096: a bot that works there says why it can't turn T3 Code on, with no card and nothing looked for", async () => {
+    const find = vi.fn(async () => undefined);
+    const call = { type: "tool" as const, id: "on", tool: "set_t3_code", input: { on: true } };
+    const at = await machineAndHome(scripted([{ ...call, tell: true }]), undefined, undefined, {
+      t3Code: { find, env: {} },
+    });
+    await at.send("enable t3code use");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const { messages, requests } = await snapshot(at.me, at.taskId);
+    expect(requests).toEqual([]);
+    expect(find).not.toHaveBeenCalled();
+    expect(messages.at(-1)!.text).toMatch(
+      /^This bot works on another computer, and only bots on .+ can use T3 Code, so ask one of those\.\nTell the person this, and call no T3 Code tool again in this run\.$/,
+    );
   });
 
   it("#4320: a bot whose computer has a Clawtrate too old to ask before a connected tool doesn't run, and says to update it there", async () => {

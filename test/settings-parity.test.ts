@@ -31,6 +31,7 @@ import { COMPUTERS_TOOLS } from "../packages/engine/src/tools/remove-computer.ts
 import { removeOwnSkill } from "../packages/engine/src/tools/remove-skill.ts";
 import { renameBot } from "../packages/engine/src/tools/rename-bot.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
+import { setT3Code } from "../packages/engine/src/tools/t3code.ts";
 import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { UPDATE_TOOLS } from "../packages/engine/src/tools/update-clawtrate.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
@@ -48,6 +49,7 @@ const SETTINGS_TOOLS = [
   removeOwnSkill,
   setMacAccess,
   setMacLevel,
+  setT3Code,
   ...RUN_SETTING_TOOLS,
   // What a person adds or changes in a bot's memory and in About you.
   rememberTool,
@@ -60,8 +62,8 @@ const SETTINGS_TOOLS = [
   ...DEVICE_TOOLS,
   ...UPDATE_TOOLS,
 ];
-/** What the engine offers: its own list, and what it adds on a Mac its bots may use. */
-const OFFERED = [...TOOLS, setMacAccess, setMacLevel];
+/** What the engine offers: its own list, and what it adds on a Mac its bots may use and for T3 Code. */
+const OFFERED = [...TOOLS, setMacAccess, setMacLevel, setT3Code];
 
 const ROOT = join(import.meta.dirname, "..");
 const UI = join(ROOT, "packages/ui/src");
