@@ -97,6 +97,8 @@ function madeUp(first: (at: WindowsAttempt) => Promise<void> | void = () => {}) 
 
 const names = (pc: ReturnType<typeof windowsComputer>) =>
   pc.started.map(({ launch }) => nameOf(launch));
+/** What closes the folder before anything else starts. */
+const CLOSED = ["icacls.exe", "icacls.exe"];
 /** Long enough for what a test expects not to come. */
 const aWhile = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -126,14 +128,15 @@ describe("an install on Windows", () => {
     const { folder, windows } = attempts[0]!;
     expect(dirname(folder)).toBe(pc.temp);
     // Closed before anything was put in it.
-    expect(names(pc)).toEqual(["icacls.exe", "powershell.exe", "powershell.exe", SETUP]);
-    expect(pc.started[0]!.launch.args).toEqual([
-      ...[folder, "/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "*S-1-5-18:(OI)(CI)RX", "/q"],
+    expect(names(pc)).toEqual([...CLOSED, "powershell.exe", "powershell.exe", SETUP]);
+    expect(pc.started.slice(0, 2).map(({ launch }) => launch.args)).toEqual([
+      [folder, "/reset", "/q"],
+      [folder, "/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "*S-1-5-18:(OI)(CI)RX", "/q"],
     ]);
     // Each start has exactly the fixed environment.
     for (const { launch } of pc.started) expect(launch.env).toEqual(windows.env);
     expect(pc.started.map(({ launch }) => launch.cwd)).toEqual([
-      ...[pc.temp, folder, folder, pc.home],
+      ...[pc.temp, pc.temp, folder, folder, pc.home],
     ]);
     expect(release).toHaveBeenCalledTimes(1);
     expect(pc.row("claude")).toMatchObject({ installing: true, installStep: "place" });
@@ -142,7 +145,7 @@ describe("an install on Windows", () => {
     expect(await answer).toEqual({ result: "installed" });
     expect(pc.row("claude")).toMatchObject({ installing: false, state: "not-signed-in" });
     expect(release).toHaveBeenCalledTimes(1);
-    expect(pc.started.map(({ ended }) => ended)).toEqual([0, 1, 1, 0]);
+    expect(pc.started.map(({ ended }) => ended)).toEqual([0, 0, 1, 1, 0]);
     expect(pc.left()).toEqual([]);
   });
 
@@ -175,7 +178,7 @@ describe("an install on Windows", () => {
         },
       });
       expect(await pc.install("claude")).toEqual(failed("cannot-start"));
-      expect(names(pc)).toEqual(["icacls.exe"]);
+      expect(names(pc)).toEqual(CLOSED);
     }
   });
 
@@ -216,7 +219,7 @@ describe("an install on Windows", () => {
       });
       expect(await pc.install("claude")).toEqual(failed(reason));
       expect(INSTALL_WORDS.failed[reason]("Codex")).toBe(words);
-      expect(names(pc)).toEqual(["icacls.exe"]);
+      expect(names(pc)).toEqual(CLOSED);
       expect(pc.left()).toEqual([]);
     },
   );
@@ -269,7 +272,7 @@ describe("an install on Windows", () => {
       }
       // Its installer's start would show here, and is none.
       expect(await Promise.race([answer, pc.begun(SETUP)])).toEqual(failed("cannot-start"));
-      expect(names(pc)).toEqual(["icacls.exe"]);
+      expect(names(pc)).toEqual(when === "as Windows closed it" ? ["icacls.exe"] : CLOSED);
       expect(readFileSync(join(folder, SETUP), "utf8")).toBe("somebody else's");
       expect(existsSync(`${folder}.moved`)).toBe(true);
     },
@@ -386,7 +389,7 @@ describe("an install on Windows", () => {
         looks.resolve();
       }
       expect(await Promise.race([answer, pc.begun(SETUP)])).toEqual(failed(reason));
-      expect(names(pc)).toEqual(["icacls.exe"]);
+      expect(names(pc)).toEqual(CLOSED);
       expect(pc.left()).toEqual([]);
     },
   );
@@ -418,7 +421,7 @@ describe("an install on Windows", () => {
       expect(await answer).toEqual({ result: "installed" });
       expect(aborted).toBe(false);
       expect(setup.ended).toBe(0);
-      expect(names(pc)).toEqual(["icacls.exe", SETUP]);
+      expect(names(pc)).toEqual([...CLOSED, SETUP]);
     },
   );
 
@@ -532,7 +535,7 @@ describe("an install on Windows", () => {
       closes.exit(0);
       late.resolve();
       await aWhile();
-      expect(names(pc)).toEqual(["icacls.exe"]);
+      expect(names(pc)).toEqual(ms === CLOSE_FOLDER_MS ? ["icacls.exe"] : CLOSED);
       expect(release).toHaveBeenCalledTimes(attempts.length);
       // Nor does a call it kept.
       if (attempts.length > 0)
@@ -574,6 +577,46 @@ describe("an install on Windows", () => {
     await pc.work.close();
     expect(attempts).toEqual([]);
     expect(names(pc)).toEqual(["icacls.exe"]);
+  });
+
+  it.each([
+    ["UNKNOWN", "could-not-check", "could-not-check"],
+    ["UNKNOWN", undefined, "cannot-start"],
+    ["ENOSPC", "could-not-check", "disk-full"],
+    ["a Stop", "could-not-check", "cannot-start"],
+  ] as const)(
+    "#2109: when the installer's start throws %s at once, and its agent's reason for that is %s, the answer is %s",
+    async (code, notStarted, reason) => {
+      const { install } = madeUp();
+      const prepare: WindowsInstall["prepare"] = async (at) => {
+        const got = await install.prepare(at);
+        return typeof got === "string" || notStarted === undefined ? got : { ...got, notStarted };
+      };
+      const pc = windowsComputer({ installs: { claude: { ...install, prepare } } });
+      const stop = new AbortController();
+      pc.computer.refuses = (launch) => {
+        if (nameOf(launch) !== SETUP) return undefined;
+        if (code === "a Stop") stop.abort();
+        return Object.assign(new Error("made up"), { code });
+      };
+      const answer = await pc.work.installUnlessStopped("claude", stop.signal, () => {});
+      expect(answer).toEqual({ value: failed(reason) });
+      expect(names(pc)).toEqual(CLOSED);
+      expect(pc.left()).toEqual([]);
+    },
+  );
+
+  it("#2109: a folder that Windows only half closed gets nothing", async () => {
+    const { installs, attempts } = madeUp();
+    const pc = windowsComputer({ installs });
+    pc.computer.closes = undefined;
+    const answer = pc.install("claude");
+    (await pc.begun(ICACLS)).exit(0);
+    await vi.waitFor(() => expect(names(pc)).toEqual(CLOSED));
+    (await pc.begun(ICACLS)).exit(5);
+    expect(await answer).toEqual(failed("cannot-start"));
+    expect(attempts).toEqual([]);
+    expect(pc.left()).toEqual([]);
   });
 
   it("#2109: the engine's close ends the installer, also right as it is said to have started, and waits until its folder is gone", async () => {
@@ -641,7 +684,7 @@ describe("an install on Windows", () => {
       const answer = await pc.work.installUnlessStopped("claude", stop.signal, began);
       expect(answer).toEqual({ value: failed("cannot-start") });
       expect(began).not.toHaveBeenCalled();
-      expect(names(pc)).toEqual(early ? [] : ["icacls.exe"]);
+      expect(names(pc)).toEqual(early ? [] : CLOSED);
       expect(attempts).toHaveLength(early ? 0 : 1);
       // Nor does it look for the program any more.
       expect(pc.computer.looks).toBe(early ? 0 : 1);
@@ -738,7 +781,7 @@ describe("an install on Windows", () => {
     const pc = windowsComputer({ installs });
     const answer = pc.install("claude");
     expect(await Promise.race([answer, pc.begun(SETUP)])).toEqual({ result: "already" });
-    expect(names(pc)).toEqual(["icacls.exe"]);
+    expect(names(pc)).toEqual(CLOSED);
     expect(pc.left()).toEqual([]);
   });
 

@@ -50,7 +50,7 @@ describe("Codex's install on Windows", () => {
       "https://chatgpt.com/codex/install.ps1",
       "https://releases.openai.com/made-up/install.ps1",
     ]);
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, POWERSHELL]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS, POWERSHELL]);
     const code = launch.args.at(-1)!;
     const [folder] = pc.started[0]!.launch.args;
     const path = join(folder!, "install.ps1");
@@ -128,7 +128,7 @@ describe("Codex's install on Windows", () => {
     expect(await Promise.race([pc.install("codex"), started])).toEqual({
       ...{ result: "failed", reason: "download-failed" },
     });
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS]);
     expect(pc.left()).toEqual([]);
   });
 
@@ -141,7 +141,7 @@ describe("Codex's install on Windows", () => {
       return answer(SCRIPT);
     });
     expect(await pc.install("codex")).toEqual({ result: "failed", reason: "disk-full" });
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS]);
     expect(pc.left()).toEqual([]);
   });
 
@@ -171,7 +171,7 @@ describe("Codex's install on Windows", () => {
     await vi.waitFor(() => expect(get).toHaveBeenCalled());
     await pc.work.close();
     await result;
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS]);
     expect(pc.left()).toEqual([]);
   });
 

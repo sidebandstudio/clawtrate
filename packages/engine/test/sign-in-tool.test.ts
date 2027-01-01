@@ -1864,6 +1864,8 @@ describe("#3873: a bot installs an agent's program", () => {
     await e.launched(1);
     expect(e.stand.launches[0]!.command).toMatch(/icacls\.exe$/u);
     e.stand.children[0]!.exit(0);
+    await e.launched(2);
+    e.stand.children[1]!.exit(0);
     expect(refusal(await e.ended(1), "install")).toBe(INSTALL_WORDS.failed["not-genuine"]("Codex"));
     expect(prepare).toHaveBeenCalledTimes(1);
   });
@@ -1901,8 +1903,10 @@ describe("#3873: a bot installs an agent's program", () => {
       await e.launched(1);
       e.stand.children[0]!.exit(0);
       await e.launched(2);
+      e.stand.children[1]!.exit(0);
+      await e.launched(3);
       e.stand.looks.codex = found;
-      e.stand.children[1]!.exit(found === SIGNED_OUT ? 0 : 1);
+      e.stand.children[2]!.exit(found === SIGNED_OUT ? 0 : 1);
       const over = await e.ended(1);
       const both = `${words} ${INSTALL_WORDS.pathLeft("Codex")}`;
       expect(said(over).map(({ text }) => text)).toEqual(found === SIGNED_OUT ? [both] : []);
