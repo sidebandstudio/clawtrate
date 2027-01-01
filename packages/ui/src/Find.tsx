@@ -25,7 +25,7 @@ import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./rea
 import { LIVE_FOLD, openLiveFold, openTeamAnswer } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { cutBlocks } from "./work/code-lines.ts";
-import { foldCase } from "./work/reader-find.ts";
+import { foldCase } from "./work/fold-case.ts";
 
 const ALL = "clawtrate-find";
 const CURRENT = "clawtrate-find-current";

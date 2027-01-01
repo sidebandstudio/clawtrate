@@ -318,6 +318,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onStatePatch",
     "onThermalState",
     "onWindowMenuKey",
+    "openPage",
     "openPicture",
     ...(process.platform === "darwin" || WINDOWS ? ["openTailscaleApp"] : []),
     "openTailscaleCertificates",
