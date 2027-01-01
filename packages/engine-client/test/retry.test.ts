@@ -621,8 +621,11 @@ describe("Send again on a run stopped before its bot had the message", () => {
 });
 
 describe("Try again on a run given several messages", () => {
-  /** A chat whose first run was given "One", "Two" and "Three", and failed; its engine `older`. */
-  async function several(older = false) {
+  /**
+   * A chat whose first run was given "One", "Two" and "Three", and failed; its engine `older`, or as
+   * one with a team marks the messages in `refused`, which would be refused at a plan's reset.
+   */
+  async function several(older = false, refused?: readonly string[]) {
     const held = Promise.withResolvers<void>();
     const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...FAIL], ANSWER], {
       agent: { clock: { sleep: () => held.promise }, capabilities: { canSteer: true } },
@@ -630,6 +633,13 @@ describe("Try again on a run given several messages", () => {
     const me = await peer(address, {
       reshape(frame) {
         if (older && frame.t === "welcome") delete frame.sendsRunAgain;
+        for (const list of [frame.events, frame.messages])
+          for (const each of refused && Array.isArray(list) ? list : []) {
+            const payload = each.payload ?? each;
+            if (payload.role !== "person") continue;
+            payload.from = { owner: true, you: true };
+            if (refused!.includes(payload.text)) payload.notAtReset = true;
+          }
       },
     });
     const { key } = await me.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
@@ -681,6 +691,24 @@ describe("Try again on a run given several messages", () => {
     expect(runOf(later, key, messageId)!.sentAgain).toBe(true);
     expect(await press(later)).toEqual(mine);
   });
+
+  it.each([
+    ["the first", ["One"], undefined, "One"],
+    ["one said into it", ["Two"], 2, "One\n\nThree"],
+    ["none", [], 3, ALL],
+  ])(
+    "#8812: the chat keeps the engine's mark on %s, and counts and shows only what is sent",
+    async (_, refused, count, words) => {
+      const { me, key, messageId, shown } = await several(false, refused);
+      const items = me.client.state.transcripts[key]!.items.filter(({ role }) => role === "user");
+      expect(items.map(({ notAtReset }) => notAtReset)).toEqual(
+        ["One", "Two", "Three"].map((text) => refused.includes(text) || undefined),
+      );
+      expect(runOf(me, key, messageId)!.sendsAgain).toBe(count);
+      await me.apply({ type: "sendAgain", key, messageId });
+      expect(shown.mock.calls.at(-1)![1]).toMatchObject({ text: words });
+    },
+  );
 
   it("#6185: an older engine gets what it always got, and the chat shows the first message alone as it goes", async () => {
     const { me, key, messageId, shown } = await several(true);

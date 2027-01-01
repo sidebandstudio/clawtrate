@@ -9,7 +9,7 @@ import { MAX_QUOTE_CHARS, type ReplyQuote, type Transcript } from "@clawtrate/co
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "../../../packages/engine/src/gfm.ts";
 
 export const QUOTE_WORDS = {
   quote: "Quote",

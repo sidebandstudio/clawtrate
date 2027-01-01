@@ -19,6 +19,7 @@ import {
   writerLabel,
   type KeptWriter,
 } from "../moved-writer.ts";
+import { isSendersOwn } from "../turns/speaker.ts";
 import type { Message, Payload, PersonShown, Task, TaskLine } from "../wire/frames.ts";
 import type { Devices } from "./devices.ts";
 import { REMOVED_WITH, routineOf } from "./people-commands.ts";
@@ -392,12 +393,19 @@ export function sentLineFor<T extends { line?: unknown; text?: unknown }>(said: 
   return { ...said, line };
 }
 
-/** A turn, or the event of its end, with why it failed as they read it (`forOthers`). */
+/**
+ * A turn, or the event of its end, with why it failed as they read it (`forOthers`): also where the
+ * same line stands beside it (`Turn.failureDetail`).
+ */
 export function failureFor<T extends object>(turn: T, seesComputers: boolean): T {
-  if (seesComputers || !("failureMessage" in turn) || typeof turn.failureMessage !== "string")
-    return turn;
-  const failureMessage = forOthers(turn.failureMessage);
-  return failureMessage === turn.failureMessage ? turn : { ...turn, failureMessage };
+  if (seesComputers) return turn;
+  const said = Object.entries(turn).flatMap(([key, line]) => {
+    if ((key !== "failureMessage" && key !== "failureDetail") || typeof line !== "string")
+      return [];
+    const told = forOthers(line);
+    return told === line ? [] : [[key, told]];
+  });
+  return said.length === 0 ? turn : { ...turn, ...Object.fromEntries(said) };
 }
 
 /** A Member, or a device that is nobody's, changes no chat but their own. */
@@ -512,13 +520,14 @@ export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Pa
  * that is nobody's, whether they can't change it. With or without a team, the writer alone
  * gets the mark on a direct instruction. A moved chat keeps its writer label.
  * That one's computer is named only to whoever may see the computers here, as in `movedLineFor`.
+ * One the viewer can't have sent again at a plan's reset says so, by the rule that refuses it.
  */
 export function whoseMessages(
   state: StateView,
   messageIds: readonly string[],
   viewer: Viewer,
   label = labelShown,
-): ReadonlyMap<string, Pick<Message, "from" | "cantChange" | "directInstruction">> {
+): ReadonlyMap<string, Pick<Message, "from" | "notAtReset" | "cantChange" | "directInstruction">> {
   if (messageIds.length === 0) return new Map();
   const writers = state.writersOf(messageIds);
   const again = state.repeatsAnswer(
@@ -548,6 +557,8 @@ export function whoseMessages(
         id,
         {
           ...(from && { from }),
+          ...(team &&
+            (isNobodys(viewer) || !isSendersOwn(state, viewer, id)) && { notAtReset: true }),
           ...(cant && { cantChange: true }),
           ...(direct && { directInstruction: true }),
         },

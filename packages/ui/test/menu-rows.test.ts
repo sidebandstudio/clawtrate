@@ -39,6 +39,23 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     expect(menuAt("@ot now", false)).toBeNull();
   });
 
+  it('#9012: opens "@" after Chinese, Japanese and Thai, which put no space before it', () => {
+    expect(menuAt("これを@ot", false)).toEqual({ trigger: "@", query: "ot", start: 3 });
+    expect(menuAt("请看，@", false)).toEqual({ trigger: "@", query: "", start: 3 });
+    expect(menuAt("ถาม@ot", false)).toEqual({ trigger: "@", query: "ot", start: 3 });
+    expect(menuAt("これを@Garden plan", false, () => true)).toEqual({
+      trigger: "@",
+      query: "Garden plan",
+      start: 3,
+    });
+    // A Japanese or Chinese keyboard types it full-width.
+    expect(menuAt("これを＠ot", false)).toEqual({ trigger: "@", query: "ot", start: 3 });
+    expect(menuAt("ﾃｽﾄ@ot", false)).toEqual({ trigger: "@", query: "ot", start: 3 });
+    for (const text of ["été@ot", "ｍａｉｌ@ot", "１２@ot", "＠＠"])
+      expect(menuAt(text, false), text).toBeNull();
+    expect(menuAt("これ/wea", false)).toBeNull();
+  });
+
   it('goes on past a space in an "@" query only where the menu says the words still match', () => {
     const asked: [string, number][] = [];
     const yes = (phrase: string, start: number) => (asked.push([phrase, start]), true);

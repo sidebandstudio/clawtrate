@@ -392,6 +392,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/bots/skill-file.ts",
   // The chat reads tags in replies as the engine does for Search and quotes.
   "packages/engine/src/reply-tags.ts",
+  // The chat reads bold and italics as the engine does for Search and quotes.
+  "packages/engine/src/gfm.ts",
   // The chat ends a bare web address where the engine does.
   "packages/engine/src/bare-addresses.ts",
   // VoiceOver hears a finished reply in the words the engine reads in it.
@@ -434,10 +436,14 @@ export const VISUAL_ENGINE_PATHS = [
  * loads. Changes to `ci.yml` itself still run every job.
  */
 const OTHER_WORKFLOW_PATHS = [
+  ".github/dependabot.yml",
+  ".github/scripts/windows-trial-build.sh",
   ".github/workflows/background-update.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/engine-proofs.yml",
+  ".github/workflows/engine-real-update.yml",
   ".github/workflows/first-run.yml",
+  ".github/workflows/full-checks.yml",
   ".github/workflows/ios.yml",
   ".github/workflows/mark-proof.yml",
   ".github/workflows/pictures.yml",
@@ -446,7 +452,10 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/release-candidate.yml",
   ".github/workflows/site.yml",
   ".github/workflows/stale-drafts.yml",
+  ".github/workflows/testflight.yml",
   ".github/workflows/two-engines.yml",
+  ".github/workflows/windows-beta-trial.yml",
+  ".github/workflows/windows-beta.yml",
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
@@ -735,6 +744,7 @@ const REPOSITORY_TESTS = ["test/**/*.test.ts", HOME_GUARD];
 const PHONE_WORKSPACE_TESTS = [
   HOME_GUARD,
   "apps/mobile/test/**/*.test.ts",
+  "packages/engine-client/test/link.test.ts",
   "packages/ui/test/appearance-paint.test.ts",
   "packages/ui/test/turn-error-row.test.ts",
   "packages/ui/test/who-answers.test.ts",

@@ -63,28 +63,34 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
     return queueCandidates(input, plan(input).plan);
   };
   const engine = ["packages/engine/src/index.ts"];
-  expect(candidates(engine)).toEqual([...engineJobs, "lint"]);
+  expect(candidates(engine)).toEqual([...engineJobs, "lint", "typecheck"]);
   expect(candidates(["e2e-updates/updates.spec.ts"])).toEqual([
     "macos",
     "windows",
     "repository",
     "lint",
+    "typecheck",
   ]);
   expect(candidates(["e2e-packaged/console-close.spec.ts"])).toEqual([
     "macos-package",
     "windows-package",
     "repository",
     "lint",
+    "typecheck",
   ]);
   expect(candidates(["packages/ui/src/App.tsx"])).toEqual([
     "desktop",
     "e2e-engine",
     "twinless",
     "lint",
+    "typecheck",
   ]);
-  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone", "lint"]);
-  expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual(["lint"]);
-  expect(candidates(["visual/one.visual.spec.ts"])).toEqual(["repository", "lint"]);
+  expect(candidates(["apps/mobile/src/App.tsx"])).toEqual(["phone", "lint", "typecheck"]);
+  expect(candidates(["apps/mobile/src/App.tsx", "docs/decisions.md"])).toEqual([
+    "lint",
+    "typecheck",
+  ]);
+  expect(candidates(["visual/one.visual.spec.ts"])).toEqual(["repository", "lint", "typecheck"]);
   expect(candidates(["site/index.html"])).toEqual(["test", "lint"]);
   expect(candidates(["visual/baselines/linux/art-light-phone.aria.yml"])).toEqual([
     "repository",
@@ -103,15 +109,17 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
     "repository",
     "twinless",
     "lint",
+    "typecheck",
   ]);
-  expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual(["lint"]);
-  expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual(["lint"]);
+  expect(candidates(["apps/mobile/test/render.test.ts"])).toEqual(["lint", "typecheck"]);
+  expect(candidates(["packages/core/test/steer-record.test.ts"])).toEqual(["lint", "typecheck"]);
   expect(candidates(["README.md"])).toEqual(["lint"]);
-  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual(["repository", "lint"]);
+  expect(candidates(["e2e-engine/example.spec.ts"])).toEqual(["repository", "lint", "typecheck"]);
   expect(candidates(["e2e-engine/one.spec.ts", "e2e-engine/two.spec.ts"])).toEqual([
     "repository",
     "e2e-engine",
     "lint",
+    "typecheck",
   ]);
   expect(candidates(["unrecognized/index.ts"])).toEqual([]);
   expect(candidates(null)).toEqual([]);
@@ -119,7 +127,7 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
     expect(candidates(engine, event)).toEqual([]);
 });
 
-it("#2761: main reuses whole-tree lint only when the queue restored the tools and ran lint", async () => {
+it("#2761: main verifies whole-tree lint and the full type check independently", async () => {
   const input = { event: "push", files: ["packages/engine/src/index.ts"] };
   const decided = plan(input);
   const candidates = queueCandidates(input, decided.plan);
@@ -147,6 +155,27 @@ it("#2761: main reuses whole-tree lint only when the queue restored the tools an
   expect(decided.plan.lint).toBe(false);
   expect(decided.why.lint).toContain(checked!.url);
   expect(decided.plan.typecheck).toBe(true);
+
+  const command = step("Run pnpm typecheck");
+  const types = { ...job, name: "typecheck", steps: [command] };
+  const typed = await proof(types);
+  expect(typed?.jobs).toEqual([...engineJobs, "typecheck"]);
+  useQueueChecks(decided, typed!.jobs, typed!.url);
+  expect(decided.plan.typecheck).toBe(false);
+  expect(decided.why.typecheck).toContain(typed!.url);
+  expect((await proof(job, types))?.jobs).toEqual(candidates);
+  for (const steps of [
+    undefined,
+    [],
+    [command, command],
+    [step("Run pnpm typecheck tsconfig.json")],
+    [{ ...command, status: "in_progress" }],
+    [step(command.name, "skipped")],
+    [step(command.name, "failure")],
+  ])
+    expect((await proof(job, { ...types, steps }))?.jobs).toEqual(checked!.jobs);
+  expect((await proof(types, types))?.jobs).toEqual(engineJobs);
+  expect((await proof({ ...types, head_sha: base }))?.jobs).toEqual(engineJobs);
 
   // A cold cache or missing lint evidence must not discard verified test and package results.
   for (const extra of [
@@ -199,7 +228,7 @@ it("#2761: a partial unit run needs every shard of the expected selection on the
     const input = { files, event: "push" };
     const decided = plan(input);
     const selected = queueCandidates(input, decided.plan);
-    expect(selected).toEqual([key, "lint"]);
+    expect(selected).toEqual([key, "lint", "typecheck"]);
     expect(decided.remainingUnits).toBeUndefined();
     const units = unitJobs({ event: "merge_group", files });
     const batch = jobs

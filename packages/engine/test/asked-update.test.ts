@@ -419,6 +419,11 @@ describe("#3873: a bot updates the engine it runs on", () => {
         '{"refused":"no-room","missing":1600000000}',
         "There isn't enough free space there to back up your data before the update. Free up about 2 GB, then try again.",
       ],
+      // #8386: an engine that says both figures.
+      [
+        '{"refused":"no-room","missing":1200000000,"room":{"needed":3000000000,"free":1800000000}}',
+        "This update needs 3 GB free there. Only 1.8 GB is free. Make some room, then try again.",
+      ],
       ['{"refused":"disk-full"}', "There isn't enough free space there for the update."],
       [
         '{"refused":"not-running"}',

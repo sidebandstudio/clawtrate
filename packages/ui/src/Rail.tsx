@@ -507,7 +507,7 @@ function RoutineRunsRow({
       onClick={onToggle}
     >
       <ClockIcon className="task-pin" />
-      <span className="task-title">{row.name}</span>
+      <bdi className="task-title">{row.name}</bdi>
       {since !== undefined && mark === "working" ? (
         <RunTime start={since} />
       ) : (
@@ -1068,7 +1068,7 @@ function TaskRows({
           onFocus={(event) => showTip(event.currentTarget, title, quiet)}
           onBlur={() => onTip(null)}
         >
-          <span className="task-title">{title}</span>
+          <bdi className="task-title">{title}</bdi>
           {task.isMain ? (
             <MainIcon className="task-pin" />
           ) : task.pinned ? (

@@ -71,11 +71,17 @@ export function zoneCity(tz: string): string {
   return (tz.split("/").at(-1) ?? tz).replaceAll("_", " ");
 }
 
+/** The clock an app's words follow; what a bot is told keeps AM and PM. */
+type Hours = Pick<Intl.DateTimeFormatOptions, "hourCycle">;
+
 /** "8:00 AM", in `zone`. */
-const clock = (ms: number, zone: string) =>
-  new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
-    ms,
-  );
+const clock = (ms: number, zone: string, hours?: Hours) =>
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    hour: "numeric",
+    minute: "2-digit",
+    ...hours,
+  }).format(ms);
 
 function cronDays(dow: Field): string {
   const days = [...dow.values].filter((day) => day !== 7).sort();
@@ -92,7 +98,7 @@ function cronDays(dow: Field): string {
  * A cron expression in words, without its zone: "weekdays at 8:00 AM", "Mondays and Thursdays at
  * 9:00 AM". Null for one that isn't one time on days of the week, which is shown as written.
  */
-export function cronWords(expr: string): string | null {
+export function cronWords(expr: string, hours?: Hours): string | null {
   const cron = parseCron(expr);
   if (
     cron === null ||
@@ -105,7 +111,7 @@ export function cronWords(expr: string): string | null {
   )
     return null;
   const at = Date.UTC(2000, 0, 1, [...cron.hour.values][0]!, [...cron.minute.values][0]!);
-  return `${cronDays(cron.dow)} at ${clock(at, "UTC")}`;
+  return `${cronDays(cron.dow)} at ${clock(at, "UTC", hours)}`;
 }
 
 /**
@@ -137,12 +143,12 @@ export function everyWords(everyMs: number): string {
 }
 
 /** "once, Jan 1, 2035 at 9:00 AM", in `zone`. */
-export function onceWords(ms: number, zone: string): string {
+export function onceWords(ms: number, zone: string, hours?: Hours): string {
   const date = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
     month: "short",
     day: "numeric",
     year: "numeric",
   }).format(ms);
-  return `once, ${date} at ${clock(ms, zone)}`;
+  return `once, ${date} at ${clock(ms, zone, hours)}`;
 }

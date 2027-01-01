@@ -13,7 +13,7 @@ import { win32 } from "node:path";
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "../gfm.ts";
 import type { RequestAction } from "../wire/frames.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import type { PushKind } from "./push.ts";

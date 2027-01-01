@@ -23,7 +23,11 @@ async function windowOn(system: string, answer: (channel: string) => unknown = (
   vi.resetModules();
   const send = vi.fn();
   const expose = vi.fn();
-  const hello = { info: { kind: "desktop", version: "test" }, state: {}, origin: "test" };
+  const hello = {
+    info: { kind: "desktop", version: "test" },
+    state: { connection: {} },
+    origin: "test",
+  };
   vi.doMock("electron", () => ({
     ipcRenderer: {
       send,

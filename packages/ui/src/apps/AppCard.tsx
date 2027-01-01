@@ -12,30 +12,37 @@ import { isMembers } from "../access.ts";
 import { Confirm } from "../bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { useLiveFrame } from "../work/live-frame.ts";
-import { movesFrames } from "../work/KeptPages.tsx";
+import { movesFrames, useKeptPages, usePagePlace } from "../work/KeptPages.tsx";
 import { useOnScreen } from "../work/PageFrame.tsx";
 import { AppSurface, type KeepAt } from "./AppSurface.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APP_WORDS } from "./words.ts";
 
-/** Opens an app in Apps. Given by the window that has a place for it. */
-export const OpenAppContext = createContext<((appId: string) => void) | null>(null);
+/**
+ * Opens an app in Apps. Given by the window that has a place for it. From the app's own card, with
+ * the place of its form, what is unfinished there goes along.
+ */
+export const OpenAppContext = createContext<((appId: string, form?: string | null) => void) | null>(
+  null,
+);
 
 export const BesideAppContext = createContext<string | null>(null);
 
 const EditedForms = createContext<RefObject<Set<symbol>> | null>(null);
 
-/** Opening one app leaves every form in the chat, including other copies of the same page. */
+/** Opening one app leaves the other forms in the chat, including other copies of the same page. */
 export function ChatApps({ children }: { children: ReactNode }) {
   const open = useContext(OpenAppContext);
   const edits = useRef(new Set<symbol>());
-  const [asking, setAsking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ id: string; text: string } | null>(null);
+  const keptPages = useKeptPages();
   const openFromChat = useCallback(
-    (id: string) => {
-      if (edits.current.size) setAsking(id);
+    (id: string, form?: string | null) => {
+      if (edits.current.size) setAsking({ id, text: LOSES_FORMS });
+      else if (form && keptPages && !keptPages.hand(form)) setAsking({ id, text: OTHER_WORDS });
       else open?.(id);
     },
-    [open],
+    [open, keptPages],
   );
   return (
     <EditedForms.Provider value={edits}>
@@ -43,19 +50,23 @@ export function ChatApps({ children }: { children: ReactNode }) {
       {asking && open && (
         <Confirm
           title="Open in Apps?"
-          text="You’ll lose any unsaved changes to forms in this chat."
+          text={asking.text}
           action="Open in Apps"
           cancel="Keep editing"
           onCancel={() => setAsking(null)}
           onAction={() => {
             setAsking(null);
-            open(asking);
+            open(asking.id);
           }}
         />
       )}
     </EditedForms.Provider>
   );
 }
+
+const LOSES_FORMS = "You’ll lose any unsaved changes to forms in this chat.";
+const OTHER_WORDS =
+  "The form in Apps has other unsaved changes. What you typed here stays in this chat.";
 
 /**
  * A frame reports only the flag, and clears it when it goes. One that is put away with its chat
@@ -119,6 +130,7 @@ export function AppCard({ file, task }: { file: ChatFile; task?: string }) {
 function LiveCard({ app, keep }: { app: AppSummary; keep: KeepAt }) {
   const bridge = useBridge();
   const openApp = useContext(OpenAppContext);
+  const place = usePagePlace(keep.task, keep.file, app.id);
   const beside = useContext(BesideAppContext) === app.id;
   const { mayKeep, member, ...stamp } = useClawtrateSelector(
     ({ connection }) => ({
@@ -161,7 +173,7 @@ function LiveCard({ app, keep }: { app: AppSummary; keep: KeepAt }) {
             data-size="sm"
             aria-disabled={(!app.saved && saving) || undefined}
             onClick={() => {
-              if (app.saved) return openApp?.(app.id);
+              if (app.saved) return openApp?.(app.id, place);
               save(async () => {
                 await bridge.invoke({
                   type: "saveApp",
@@ -177,9 +189,9 @@ function LiveCard({ app, keep }: { app: AppSummary; keep: KeepAt }) {
         )}
       </div>
       {!beside && !app.saved && member && <p className="app-card-who">{APP_WORDS.whoSaves}</p>}
-      {/* Keep a mounted frame and its unfinished edits when the chat moves beside the app. */}
+      {/* Beside the app the form is there. A frame that can't be moved stays, with its edits. */}
       <div className="app-card-page" ref={watch} hidden={beside}>
-        {live ? (
+        {live && !(beside && movesFrames()) ? (
           <AppSurface
             app={app}
             keep={keep}

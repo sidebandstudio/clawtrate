@@ -2,7 +2,11 @@
 // its own above its routines. What the engine doesn't keep isn't drawn, and its own targets,
 // outcomes and reasons are. Made-up routines.
 import {
+  emptyActivity,
   initialState,
+  newRun,
+  type Run,
+  type Transcript,
   type Bot,
   type BotHome,
   type BotTeam,
@@ -25,10 +29,13 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { Editor } from "../src/routines/Editor.tsx";
 import { ENGINE_TARGETS, skipGuard } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
+import { runFailure } from "../src/routines/run-reason.ts";
 import { runOutcome } from "../src/routines/schedule.ts";
 import { awayWait } from "../src/bots/works-on-words.ts";
 import { clockTime } from "../src/format.ts";
 import { outcomeOf } from "../src/routines/History.tsx";
+import { RunEnding } from "../src/LiveTurn.tsx";
+import { shortReason } from "../src/live.ts";
 
 // A read answers at once with what a test gives for its key; any other stays loading, as it does
 // on the server renderer, which runs no effects.
@@ -673,6 +680,176 @@ describe("the Routines page on the engine", () => {
     expect(history).toMatch(/aria-label="Morning check, Otto, [^"]+, Waiting for you"/);
   });
 
+  it("#7147: a failed run says what its chat's card says, with the program's words under Details", () => {
+    const raw = "claude exited with code 1: spawn /opt/agent/bin/run EACCES";
+    const said = (failure: RoutineRun["failure"], error: string | null) => {
+      const failed = run({ status: "error", error, ...(failure && { failure, elsewhere: false }) });
+      answer([failed]);
+      const state = stateOf([LISTED[0]!]);
+      const page = view(state, { routine: "r1", run: failed });
+      const history = (() => {
+        answer([{ ...failed, name: "Morning check", botId: "otto" } as RoutineRun]);
+        return view(state, { mode: "history" });
+      })();
+      return {
+        reason: page.match(/data-testid="run-summary">([^<]*)</)?.[1] ?? null,
+        details: page.match(/b-disclosure-body">([^<]*)</)?.[1] ?? null,
+        row: history.match(/aria-label="Morning check, Otto, [^"]+, (Failed[^"]*)"/)?.[1],
+      };
+    };
+    // The kind the engine recorded says why.
+    for (const [failure, reason] of [
+      ["process-ended", "The agent program stopped before the turn finished."],
+      ["not-signed-in", "The agent program isn&#x27;t signed in on this Mac."],
+      ["not-found", "The agent program isn&#x27;t on this Mac."],
+      ["auth-required", "This model needs a sign-in with its provider."],
+    ] as const)
+      expect(said(failure, raw), failure).toEqual({
+        reason,
+        details: raw,
+        row: `Failed: ${reason}`,
+      });
+    // Where the kind says no more, its own words do, unless they are the system's.
+    const plain = "The garden sensor is offline.";
+    expect(said("other", plain)).toEqual({ reason: plain, details: null, row: `Failed: ${plain}` });
+    expect(said("other", raw)).toEqual({ reason: null, details: raw, row: "Failed" });
+    // One whose computer went first isn't said to have failed for a reason.
+    const cut = { status: "error", failure: "machine-away", cutOff: true, error: "x".repeat(200) };
+    expect(runFailure(cut as RoutineRun, stateOf([]).connection, undefined)).toBeUndefined();
+    // One the engine couldn't start keeps the engine's sentence.
+    const engines = "That bot is not ready.";
+    expect(said(undefined, engines)).toEqual({
+      reason: engines,
+      details: null,
+      row: `Failed: ${engines}`,
+    });
+  });
+
+  it("#7147: a refused model reads the same in chat, the routine and history, even on an older engine", () => {
+    const state = stateOf([LISTED[0]!]);
+    state.accounts = {
+      ...state.accounts,
+      bindings: [{ botId: bot.id, provider: "opencode", model: "different" }],
+      models: [{ provider: "opencode", id: "small", name: "Garden Small", available: true }],
+    } as ClawtrateState["accounts"];
+    const message = "The agent would not run this model or effort. Pick another one.";
+    const detail = "Unknown model.";
+    for (const choice of ["small", undefined]) {
+      const turn: Run = {
+        ...newRun("run-1", { state: "running", origin: "local", bound: true }, 11),
+        state: "failed",
+        outcomeKnown: true,
+        anchorItemId: "m1",
+        startedAt: 11,
+        endedAt: 12,
+        error: { kind: "model-refused", message, detail, ...(choice && { choice }) },
+      };
+      const transcript = {
+        ...emptyActivity,
+        sessionKey: "garden",
+        runs: [turn],
+        outbox: [],
+        items: [
+          {
+            id: "m1",
+            role: "user",
+            timestamp: 9,
+            blocks: [],
+            model: null,
+            sender: "check-in",
+            routineId: "r1",
+          },
+        ],
+      } as unknown as Transcript;
+      const chat = render(
+        state,
+        createElement(RunEnding, { run: turn, transcript, taskKey: "garden", bot }),
+      );
+      const line = chat.match(/class="turn-error-reason">([^<]+)</)?.[1];
+      expect(line).toBe(
+        choice ? "The agent wouldn&#x27;t run Garden Small for this turn." : message,
+      );
+
+      const failed = run({
+        status: "error",
+        failure: "model-refused",
+        error: message,
+        failureDetail: detail,
+        ...(choice && { failureChoice: choice }),
+      });
+      answer([{ ...failed, name: "Morning check", botId: "otto" } as RoutineHistoryRun]);
+      const page = view(state, { routine: "r1", run: failed });
+      expect(page).toContain(`data-testid="run-summary">${line}<`);
+      expect(page).toContain(`b-disclosure-body">${detail}<`);
+      expect(view(state, { mode: "history" })).toContain(`Failed: ${line}`);
+    }
+  });
+
+  it("#7147: a run on another computer names that one, never the engine's, or none where it isn't told", () => {
+    const { connection } = stateOf([]);
+    const machines = [{ id: "laptop", name: "Spare laptop" }];
+    const reason = (more: Partial<RoutineRun>, failure: RoutineRun["failure"] = "not-signed-in") =>
+      runFailure(
+        { ...run({ status: "error" }), ...(failure && { failure }), ...more },
+        connection,
+        machines,
+      )?.reason;
+    expect(reason({ elsewhere: false })).toBe("The agent program isn't signed in on this Mac.");
+    expect(reason({ elsewhere: true, ranOn: "laptop" })).toBe(
+      "The agent program isn't signed in on Spare laptop.",
+    );
+    expect(reason({ elsewhere: true, ranOn: "laptop" }, "not-found")).toBe(
+      "The agent program isn't on Spare laptop.",
+    );
+    for (const untold of [{}, { ranOn: "gone" }])
+      expect(reason({ elsewhere: true, ...untold })).toBe(
+        "The agent program isn't signed in on the other computer.",
+      );
+    // An engine from before it said where.
+    for (const failure of ["not-found", "not-signed-in"] as const) {
+      expect(reason({}, failure)).toMatch(/ the computer this bot worked on\.$/);
+      expect(reason({}, failure)).not.toContain("this Mac");
+    }
+  });
+
+  it("#7147: the engine's own guidance stands in front beside Run now, however long, never under Details", () => {
+    const { connection } = stateOf([]);
+    const name = "The very long name of a bot that looks after the garden ".repeat(3).trim();
+    const guidance = `Codex stopped before Clawtrate could tell whether ${name} got this. Check what ${name} did before you send it again.`;
+    const failed = run({
+      ...{ status: "error", failure: "process-ended", elsewhere: false },
+      ...{ error: guidance, failureDetail: guidance },
+    });
+    expect(runFailure(failed, connection, undefined)).toEqual({ reason: guidance, details: null });
+    answer([failed]);
+    const page = view(stateOf([LISTED[0]!]), { routine: "r1", run: failed });
+    expect(page).toContain(`<p data-testid="run-summary">${guidance}</p>`);
+    expect(page).not.toContain('data-testid="run-details"');
+    // Its program's own words, where the engine kept them, are under Details.
+    const own = "context_length_exceeded";
+    expect(
+      runFailure({ ...failed, failure: "other", failureDetail: own }, connection, undefined),
+    ).toEqual({ reason: guidance, details: own });
+  });
+
+  it("#7147: a system's code or path stays under Details, and a sentence with a slash doesn't", () => {
+    for (const system of [
+      "EACCES: permission denied, open '/private/garden/bed.txt'",
+      "spawn ENOENT",
+      "getaddrinfo ENOTFOUND api.garden.example",
+      "Can't open /opt/agent/bin/run",
+      "Can't open C:\\agent\\run.exe",
+    ])
+      expect(shortReason(system), system).toBeNull();
+    for (const plain of [
+      "The garden sensor is offline.",
+      "Choose Opus and/or Sonnet, then try again.",
+      "Run /login to sign in again.",
+      "EASTER beds aren't planted yet.",
+    ])
+      expect(shortReason(plain), plain).toBe(plain);
+  });
+
   it("#2532: a run whose computer disconnected says so, and isn't said to have failed", () => {
     const error = "Spare laptop disconnected. We couldn't confirm how this run ended.";
     expect(runOutcome(run({ status: "error", error, cutOff: true }), true)).toEqual({
@@ -736,7 +913,11 @@ describe("the Routines page on the engine", () => {
     // The computer it was sent for comes first: nothing else would start it.
     const machine = { id: "laptop", name: "Spare laptop", connected: false, lastSeenAt: 1 };
     expect(awayWait([machine], { ...waits, waitsFor: "laptop" })).toBe("Waiting for Spare laptop");
-    expect(outcomeOf(run({ turn: "running", ...waits }), words(waits))).toEqual({
+    expect(
+      outcomeOf(run({ turn: "running", ...waits }), words(waits), null, stateOf([]).connection, [
+        machine,
+      ]),
+    ).toEqual({
       text: "Waiting for earlier work in “Shelf counts”",
     });
   });

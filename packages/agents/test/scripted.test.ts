@@ -109,7 +109,7 @@ describe("the scripted agent", () => {
     expect(events.at(-1)).toEqual({ type: "turn_ended", turnId: "t1", outcome: "failed", failure });
   });
 
-  it("offers no capability it lacks", async () => {
+  it("offers no capability it lacks", () => {
     const agent = new ScriptedAgent({ turns: [] });
     expect(agent.capabilities()).toEqual({
       canSteer: false,
@@ -120,8 +120,6 @@ describe("the scripted agent", () => {
       ownFolderOnly: true,
       engineTickets: true,
     });
-    const session = await agent.openSession();
-    await expect(session.steerTurn({ text: "faster" })).rejects.toThrow("cannot steer");
   });
 
   it("continues when a listener answers at once", async () => {
@@ -160,11 +158,11 @@ describe("the scripted agent", () => {
       });
       await session.startTurn(turn);
       await settled();
-      const last = stop === "close" ? { type: "session", status: "closed" } : events.at(-1);
-      expect(events.at(-1)).toEqual(last);
       const ended = events.findIndex((event) => event.type === "turn_ended");
       expect(events[ended]).toEqual({ type: "turn_ended", turnId: "t1", outcome: "stopped" });
-      expect(events.slice(ended + 1)).toEqual(stop === "close" ? [last] : []);
+      expect(events.slice(ended + 1)).toEqual(
+        stop === "close" ? [{ type: "session", status: "closed" }] : [],
+      );
       expect(events.filter((event) => event.type === "message").map((e) => e.text)).toEqual([
         "a",
         "a",

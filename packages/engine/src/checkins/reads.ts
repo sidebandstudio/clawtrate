@@ -127,6 +127,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
       `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
+         failure_detail, failure_choice, works_on,
          CASE WHEN works_on IS NULL AND failure_kind IN ('not-signed-in', 'auth-required')
            THEN subscription_id END AS sign_in,
          CASE WHEN status = 'queued' THEN works_on END AS waits_for, ${WAITS_ON} AS waits_on,
@@ -161,6 +162,15 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
         ...(row.failure_message === null
           ? {}
           : { failureMessage: routineRunReason(String(row.failure_message))! }),
+        ...(row.failure_detail === null ? {} : { failureDetail: String(row.failure_detail) }),
+        ...(row.failure_kind === "model-refused" &&
+          row.failure_choice !== null && {
+            failureChoice: String(row.failure_choice),
+          }),
+        ...(row.status === "failed" && {
+          elsewhere: row.works_on !== null,
+          ...(row.works_on !== null && { ranOn: String(row.works_on) }),
+        }),
         startedAt: number(row.started_at),
         endedAt: number(row.ended_at),
         ...(row.no_brief === 1 ? { noBrief: true } : {}),
