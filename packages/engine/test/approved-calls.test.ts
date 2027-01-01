@@ -692,7 +692,7 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     e.answer(up.id, "allow_once");
     expect(await said).toEqual(refused(CHANGED));
     const own = await e.asked("set_bot_model", { ...move, subscription: "codex" });
-    expect(own.card.prompt).toBe('Change what "Bo" runs on: gpt-b on Codex');
+    expect(own.card.prompt).toBe('Change the model of "Bo" to gpt-b');
     e.answer(own.card.id, "decline");
     expect(await own.said).toEqual(refused(DECLINED));
   });
@@ -709,9 +709,44 @@ describe("#4168: after the person's yes, the call is checked again", () => {
       subscription: "codex",
       model: "gpt-b",
     });
-    expect(up.prompt).toBe(`Change what "Bo" runs on: gpt-b on Codex\n${MODEL_COST}`);
+    expect(up.prompt).toBe(`Change the model of "Bo" to gpt-b\n${MODEL_COST}`);
     e.answer(up.id, "decline");
     expect(await said).toEqual(refused(DECLINED));
+  });
+
+  it("#9350: a card for another model gives its name in the list, and says what it costs without saying more or less", async () => {
+    const e = await engine("full");
+    const listed = (...names: string[]) => {
+      const models = names.map((name, at) => ({
+        id: `gpt-${"abc"[at]}`,
+        name,
+        isDefault: at === 0,
+        efforts: [],
+      }));
+      const db = new DatabaseSync(e.path);
+      db.prepare(
+        `INSERT INTO subscription_state (subscription_id, limits_json, models_json, models_at)
+         VALUES ('codex', '{"windows":[],"none":true}', ?, 1)
+         ON CONFLICT (subscription_id) DO UPDATE SET
+           limits_json = excluded.limits_json, models_json = excluded.models_json, models_at = 1`,
+      ).run(JSON.stringify(models));
+      db.close();
+    };
+    const asked = async () => {
+      const move = { bot: "Bo", subscription: "codex", model: "gpt-b" };
+      const { card: up, said } = await e.asked("set_bot_model", move);
+      e.answer(up.id, "decline");
+      expect(await said).toEqual(refused(DECLINED));
+      return up.prompt;
+    };
+    listed("GPT A", "GPT B");
+    expect(await asked()).toBe(
+      'Change the model of "Bo" to GPT B\n' +
+        "Replies here can be billed by use, and each model has its own price.",
+    );
+    // Two of one name can't be told apart by it.
+    listed("GPT A", "GPT B", "GPT B");
+    expect(await asked()).toMatch(/^Change the model of "Bo" to gpt-b\n/u);
   });
 
   it("#1649: a card for a move names the bot that moves, and one for a new model alone says no move", async () => {
@@ -734,10 +769,10 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     // On the subscription it is on, only the model changes, and each has its name there too.
     e.commit("bot.update", { botId: "bo", model: "gpt-b" });
     expect(await asked({ bot: "bo", subscription: "codex", model: "default" })).toBe(
-      'Change what "Bo" runs on: the model Codex picks',
+      'Change the model of "Bo" to the model Codex picks',
     );
     expect(await asked({ subscription: "codex", model: "gpt-b" })).toBe(
-      'Change what "Ada" runs on: gpt-b on Codex',
+      'Change the model of "Ada" to gpt-b',
     );
   });
 

@@ -49,7 +49,7 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
   [
     "set_bot_model",
     { bot: "Bo", subscription: "codex", model: "gpt-b" },
-    'Change what "Bo" runs on: gpt-b on codex',
+    'Change the model of "Bo" to gpt-b on codex',
   ],
   [
     "add_subscription",
@@ -325,7 +325,7 @@ describe("a card for one of the engine's tools", () => {
     const input = { bot: "Bo", subscription: "5f0c", model: "gpt-b" };
     const subscriptionName = "Codex\u00a0·\u00a0Work";
     expect(engineToolPrompt("set_bot_model", input, { subscriptionName })).toBe(
-      `Change what "Bo" runs on: gpt-b on ${subscriptionName}`,
+      `Change the model of "Bo" to gpt-b on ${subscriptionName}`,
     );
   });
 
@@ -340,13 +340,24 @@ describe("a card for one of the engine's tools", () => {
     expect(card("opus-b", moving)).toBe('Move "Bo" to Claude Code\u00a0·\u00a0Work, with opus-b');
     // Only the model changes: no move.
     expect(card("opus-b", known)).toBe(
-      'Change what "Bo" runs on: opus-b on Claude Code\u00a0·\u00a0Work',
+      'Change the model of "Bo" to opus-b on Claude Code\u00a0·\u00a0Work',
     );
-    expect(card("default", known)).toBe('Change what "Bo" runs on: the model Claude Code picks');
-    expect(card("default")).toBe('Change what "Bo" runs on: the model its program picks');
+    expect(card("default", known)).toBe('Change the model of "Bo" to the model Claude Code picks');
+    expect(card("default")).toBe('Change the model of "Bo" to the model its program picks');
     // Its name now, however the call names it.
     expect(card("opus-b", { ...moving, botName: "Kit" })).toMatch(/^Move "Kit" to /u);
-    expect(card("default", { ...known, botName: "Kit" })).toMatch(/^Change what "Kit" runs on: /u);
+    expect(card("default", { ...known, botName: "Kit" })).toMatch(
+      /^Change the model of "Kit" to /u,
+    );
+  });
+
+  it("#9350: a card for another model gives its name, and the subscription only where the bot isn't known to stay", () => {
+    const input = { bot: "Bo", subscription: "codex", model: "gpt-b" };
+    const known = { subscriptionName: "Codex", modelName: "GPT B" };
+    const card = (more: object) => engineToolPrompt("set_bot_model", input, { ...known, ...more });
+    expect(card({ moves: false })).toBe('Change the model of "Bo" to GPT B');
+    expect(card({})).toBe('Change the model of "Bo" to GPT B on Codex');
+    expect(card({ moves: true })).toBe('Move "Bo" to Codex, with GPT B');
   });
 
   it("#5153: a draft's card line names the account alone, never what the draft says or who it is to", () => {
@@ -389,7 +400,7 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
     expect(engineToolPrompt("make_bot", {})).toBe("Make a bot that asks before changes");
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
-    expect(engineToolPrompt("set_bot_model", {})).toBe("Change what it runs on: a model");
+    expect(engineToolPrompt("set_bot_model", {})).toBe("Change the model of it to a model");
     expect(engineToolPrompt("sign_in_agent", {})).toBe(
       "Open an agent's sign-in page on the bot's computer",
     );

@@ -70,7 +70,8 @@ const settingsRules = (tools: string) =>
   "can't see what a run costs: Settings › Usage shows the person tokens and cost.";
 
 export const SETTINGS_RULES = settingsRules(
-  "read_usage says how much of the person's plans is used and left, and what each bot used this week; " +
+  "read_usage says how much of the person's plans is used and left, and what each bot used this week: " +
+    'it answers "how much is left?" with nothing more, so call it then without a look at your files; ' +
     "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
     "it: repair once, then check again; " +
     "list_subscriptions shows each subscription, whether it is signed in or at its usage limit, its " +

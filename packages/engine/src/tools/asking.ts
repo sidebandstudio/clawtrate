@@ -11,6 +11,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { modelsFor } from "../bots/effort.ts";
 import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
@@ -125,6 +126,13 @@ function cardWords(
       : undefined;
   const subscription =
     tool === "set_bot_model" ? state.subscription(String(input.subscription)) : undefined;
+  // By its name in the list, unless another there has the same.
+  const models =
+    bot && subscription
+      ? modelsFor(state, { ...bot, agent: subscription.agent, subscription: subscription.id })
+      : [];
+  const model = models.find(({ id }) => id === input.model);
+  const alone = models.filter(({ name }) => name === model?.name).length === 1;
   const words = engineToolPrompt(tool, input, {
     // The zone the engine runs in, and tells the bot the time in.
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
@@ -137,6 +145,7 @@ function cardWords(
       subscriptionName: subscriptionName(subscription),
       program: AGENT_NAMES[subscription.agent],
       moves: bot !== undefined && bot.subscription !== subscription.id,
+      ...(model && alone && { modelName: model.name }),
     }),
     ...(task?.botId === botId && { taskTitle: task.title }),
   });

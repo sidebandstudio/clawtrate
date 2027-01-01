@@ -167,6 +167,12 @@ describe("the text a bot's session starts with", () => {
     expect(readFileSync(join(root, id, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
   });
 
+  it("#9350: tells a bot before it looks anywhere that how much is left is the plan's", () => {
+    expect(TOOLS_RULES).toContain(
+      'it answers "how much is left?" with nothing more, so call it then without a look at your files',
+    );
+  });
+
   it("#9140: tells a bot to answer a change in a sentence or two, with nothing added", () => {
     expect(TOOLS_RULES).toContain(
       "After a change with any of these tools, read what it returns and say how it is now in one " +
