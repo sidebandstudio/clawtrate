@@ -11,7 +11,7 @@ import {
   type ConnectionState,
   type GatewayAccount,
 } from "@clawtrate/core";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
@@ -255,6 +255,13 @@ export function RunsOnSheet({
     to ? shownStart(state, to, binding, bot?.google?.choice !== undefined) : null,
   );
   const title = useRef<HTMLHeadingElement>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // Opened before that program had listed any: its own pick, once it has.
   if (starting?.unlisted) {
     const on = accounts.accounts.find((each) => each.id === starting.account);
@@ -374,7 +381,8 @@ export function RunsOnSheet({
         stamp: await screenStamp(bridge, shownOn),
       });
       announce(`${botName} now runs on ${providerName(account, accounts.accounts)}`);
-      onClose();
+      // Closed before the answer, another bot's sheet may be open by now.
+      if (mounted.current) onClose();
     } catch (failure) {
       setMoving(null);
       const now = bridge.getState();
