@@ -696,6 +696,26 @@ it("#8449: editing an interval keeps the next half hour the engine scheduled", a
   expect(textOf(byId("routine-preview"))).toMatch(/Next: Sat Mar 13, 9:30\sAM/u);
 });
 
+it("#9444: editing a paused routine promises no run, as saving leaves it paused", async () => {
+  const routine = makeRoutine({ enabled: false, state: {} });
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ routines: [routine] }), routine.id);
+  await press("routine-edit");
+  expect(textOf(byId("routine-preview"))).toBe("Paused. It won't run until resumed.");
+});
+
+it("#9444: a form left open past its time names the next run still to come", async () => {
+  const opened = Date.parse("2026-11-16T12:50Z");
+  const routine = makeRoutine({ state: { nextRunAtMs: opened + 10 * 60_000 } });
+  const state = fixture({ routines: [routine] });
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, routine.id, undefined, alder, opened);
+  await press("routine-edit");
+  expect(textOf(byId("routine-preview"))).toMatch(/Next: Mon Nov 16, 8:00\sAM/u);
+  await render(state, routine.id, undefined, alder, opened + 75 * 60_000);
+  expect(textOf(byId("routine-preview"))).toMatch(/Next: Tue Nov 17, 8:00\sAM/u);
+});
+
 it("#8449: the engine runs a daily 2:30 routine at 3:30 on the Sunday the clocks go forward", async () => {
   const now = Date.parse("2027-03-13T17:00Z");
   const routine = makeRoutine({

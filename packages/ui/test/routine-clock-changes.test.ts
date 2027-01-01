@@ -214,6 +214,27 @@ it("#7212: a new interval counts from the current minute while the form stays op
   await act(async () => tree.unmount());
 });
 
+it("#9444: a daily routine's form left open past its time names the next run still to come", async () => {
+  vi.setSystemTime(at("2027-03-10T12:50Z"));
+  const state = stateOf([]);
+  const from = draftOf(timed("0 8 * * *", at("2027-03-10T13:00Z")), Date.now());
+  const children = createElement(Editor, {
+    state,
+    target: { mode: "new", botId: spring.botId, from },
+    onClose: () => {},
+    onSaved: () => {},
+  });
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(createElement(BridgeProvider, { bridge: bridgeOf(state, () => {}), children }));
+  });
+  const preview = () => plain(textOf(tree.root.findAllByProps({ "data-testid": "preview" })[0]!));
+  expect(preview()).toContain("Next run · Wed Mar 10 at 8:00 AM");
+  await act(async () => void vi.advanceTimersByTime(75 * 60_000));
+  expect(preview()).toContain("Next run · Thu Mar 11 at 8:00 AM");
+  await act(async () => tree.unmount());
+});
+
 it("#6503: autumn runs once at the first 1:30 and advances past the second hour", () => {
   const first = at("2027-11-06T05:30Z");
   const saved = timed("30 1 * * *", first);
