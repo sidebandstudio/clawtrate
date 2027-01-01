@@ -374,7 +374,9 @@ describe("Discord", () => {
       expect(await uses()).toBe(LINES.chosen());
       expect(await engine.seen("place")).toMatchObject({ request: second.value.request });
       expect(places(engine)).toHaveLength(1);
-      expect(first).toMatchObject({ ok: false });
+      // The later one ends it before or after its own answer: nothing is linked by it either way.
+      const ended = first.ok ? await engine.call(linking(first.value.request)) : first;
+      expect(ended).toMatchObject({ ok: false, why: first.ok ? "expired" : "refused" });
       expect(await engine.call(linking(second.value.request))).toMatchObject({ ok: true });
     });
 
