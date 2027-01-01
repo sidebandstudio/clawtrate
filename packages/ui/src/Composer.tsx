@@ -1789,7 +1789,11 @@ export function Composer({
     },
     [gateway, draftTask],
   );
-  useEffect(() => keepFiles(gateway, draftTask, files), [gateway, draftTask, files]);
+  const keptHere = useRef(files);
+  useEffect(() => {
+    keptHere.current = files;
+    keepFiles(gateway, draftTask, files);
+  }, [gateway, draftTask, files]);
   // After a restart a private name comes only from the message, never from the draft on disk.
   useEffect(() => {
     if (
@@ -1828,7 +1832,14 @@ export function Composer({
       const next = change(current);
       keepFiles(scope, task, next);
       holdFilesOf(home, next);
-      if (here.current && home === draftNow.current) return setFiles(change);
+      if (here.current && home === draftNow.current) {
+        // One another window added joins the box in this same change. Drawn without it first, the
+        // box would take it off the draft unseen.
+        const isIn = (all: readonly Attached[], { key }: Attached) =>
+          all.some((each) => each.key === key);
+        const added = current.filter((file) => !isIn(keptHere.current, file));
+        return setFiles((all) => change([...all, ...added.filter((file) => !isIn(all, file))]));
+      }
       // A late read discarded by the old box changed nothing. Reloading that list can
       // overwrite the replacement's saved id before the new box has drawn it.
       if (next !== current) draftWritten(`files:${home}`);

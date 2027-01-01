@@ -107,6 +107,7 @@ import {
   pushAllowed,
   pushKindOf,
   type PushKind,
+  type PushMoment,
 } from "./devices/push.ts";
 import {
   ALLOW_REFUSED,
@@ -1176,12 +1177,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           url: push.url,
           clock,
           gone: (id, address) => devices.dropPush(id, address),
-          kept: (id, address, { kind, botId, taskId }) =>
+          kept: (id, address, moment) =>
             alertTargets().find(
               (each) =>
                 each.id === id &&
                 each.address === address &&
-                pushAllowed(each.choices, kind, botId, taskId, clock.now()),
+                pushAllowed(each.choices, moment.kind, moment.botId, moment.taskId, clock.now()) &&
+                stillWaitsFor(id, each.scopes, moment),
             ),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
@@ -5811,6 +5813,28 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /** Whether the request a moment tells of, if any, still waits for the person of the device `id`. */
+  const stillWaitsFor = (
+    id: string,
+    scopes: readonly Scope[],
+    { waiting, taskId }: PushMoment,
+  ): boolean => {
+    if (waiting === undefined) return true;
+    const role = standing(scopes, id);
+    if (role === "removed" || role === "unclaimed") return false;
+    const viewer = { standing: role, owner: isOwners(scopes, id), person: devices.person(id) };
+    return record.view((state) => {
+      const { turnId, requestId } = waiting;
+      const request = state
+        .everyOpenRequest()
+        .find((each) => each.turnId === turnId && each.id === requestId);
+      if (request === undefined || state.task(taskId)?.archivedAt !== null) return false;
+      // A stopped run takes no yes. A question can still be answered after it.
+      const stopped = state.turn(turnId)?.stopRequested === true;
+      return !(stopped && request.kind === "approval") && tells(state, request, viewer);
+    });
+  };
+
   /** The requests already notified of, by turn: a card raised once notifies once. */
   const notified = new Map<string, Set<string>>();
   /**
@@ -5888,7 +5912,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           pushAllowed(choices, moment.kind, moment.botId, taskId, at),
         );
       });
-      const base = { ...shared, engineId: record.engineId, taskId };
+      const base = {
+        ...shared,
+        engineId: record.engineId,
+        taskId,
+        ...(request && { waiting: { turnId: request.turnId, requestId: request.id } }),
+      };
       if (approval === undefined) return notifier.notify(allowed, base);
       // Only a device that may answer the card, and is sent the words of what it allows, is told
       // which approval it is, to answer it there.
