@@ -81,12 +81,23 @@ async function list(
     others = [],
     connection = {},
     restore = { kind: "restored" },
-  }: { others?: DeletedBot[]; connection?: object; restore?: unknown } = {},
+    openedAt = null,
+    at = "b-section-title",
+  }: {
+    others?: DeletedBot[];
+    connection?: object;
+    restore?: unknown;
+    /** The row Settings was opened at, and what has the keyboard by the time the list is drawn. */
+    openedAt?: string | null;
+    at?: string;
+  } = {},
 ) {
   const sent: BridgeCommand[] = [];
   const said: string[] = [];
   const focused: string[] = [];
+  const openedAtRef = { current: openedAt };
   vi.stubGlobal("document", {
+    activeElement: { id: at },
     getElementById: (id: string) => ({ focus: () => void focused.push(id) }),
   });
   state = { ...initialState, connection: { ...CONNECTED, putsBack: true, canManage: true } };
@@ -106,11 +117,14 @@ async function list(
   } as unknown as ClawtrateBridge;
   let view!: Renderer;
   onTestFinished(() => act(() => view.unmount()));
-  const page = createElement(DeletedBots, { announce: (text: string) => void said.push(text) });
+  const page = createElement(DeletedBots, {
+    ...{ announce: (text: string) => void said.push(text), openedAtRef },
+  });
   await act(async () => {
     view = create(page, {
       createNodeMock: () => ({
         contains: () => true,
+        scrollIntoView: () => void focused.push("in view"),
         querySelector: () => ({ focus: () => void focused.push("next") }),
       }),
     });
@@ -156,6 +170,44 @@ it("#9152: Settings lists each deleted bot that can come back with Put back, and
   await page.press("Put back Ada");
   expect(page.text()).toBe("");
   expect(page.focused.at(-1)).toBe("b-section-title");
+});
+
+it("#9152: a bot that can come back is always in the list, however many were deleted for good since", async () => {
+  const at = Date.now() - 100_000;
+  const others = Array.from({ length: 60 }, (_, i): DeletedBot => {
+    return { id: i + 1, botId: `bot-${i}`, name: `Bot ${i}`, at: at + i, by: "Kit", forGood: true };
+  });
+  const page = await list([gone("otto", "Otto", { at: at - 1000 })], { others });
+  expect(page.buttons().map((props) => props["aria-label"])).toEqual(["Put back Otto"]);
+  expect(page.text()).toContain("Otto was deleted");
+  // Of the others the newest 50.
+  expect(page.text()).toContain("Kit deleted Bot 10 for good");
+  expect(page.text()).not.toContain("Kit deleted Bot 9 for good");
+});
+
+it("#9152: before the press the list names the other bots' routines that stay paused too", async () => {
+  const plan = { bot: "Ada", name: "Morning plan" };
+  const line = async (routines: number, teamRoutines: object[]) => {
+    const page = await list([gone("otto", "Otto", { routines, teamRoutines } as never)]);
+    return page.text().replace(/^.*?\d [AP]M\./, "");
+  };
+  expect(await line(1, [plan])).toBe(
+    "Its routine stays paused. Ada's routine Morning plan stays paused too.Put back",
+  );
+  expect(await line(0, [plan])).toBe("Ada's routine Morning plan stays paused.Put back");
+  expect(await line(0, [plan, plan])).toBe(
+    "Ada's routine Morning plan and 1 other stay paused.Put back",
+  );
+  expect(await line(2, [plan, plan, plan])).toBe(
+    "Its routines stay paused. Ada's routine Morning plan and 2 others stay paused too.Put back",
+  );
+});
+
+it("#9152: Open Deleted bots lands on the list once it is read, and takes the keyboard from nowhere else", async () => {
+  const otto = [gone("otto", "Otto")];
+  expect((await list(otto, { openedAt: "deleted-bots" })).focused).toEqual(["in view", "next"]);
+  expect((await list(otto, { openedAt: "deleted-bots", at: "turn-limit" })).focused).toEqual([]);
+  expect((await list(otto)).focused).toEqual([]);
 });
 
 it("#9152: a bot that couldn't come back stays in the list, with why and what to do", async () => {

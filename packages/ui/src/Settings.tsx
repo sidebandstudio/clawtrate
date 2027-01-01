@@ -744,6 +744,7 @@ export function Settings({
               announce={announce}
               aboutYou={aboutYou}
               onOpenAboutYou={() => openPage("about-you")}
+              openedAtRef={openedAtRef}
             />
           ),
           foot: null,

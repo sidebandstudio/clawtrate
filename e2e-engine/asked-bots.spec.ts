@@ -30,7 +30,7 @@ test("#3873: a bot copies one of the person's bots and deletes one after a card,
     await ask(["delete_bot", { bot: "Moss" }]);
     await expect(card).toBeVisible();
     await expect(row("Moss")).toHaveCount(1);
-    await allow("Delete Moss?", "You can put it back in Settings.");
+    await allow("Delete Moss?", "You can put it back in Settings on your computer.");
     await expect(status("Pip deleted Moss.")).toBeVisible();
     await expect(row("Moss")).toHaveCount(0);
     await undone("Pip deleted Moss.", "Moss is back.");

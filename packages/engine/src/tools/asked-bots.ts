@@ -9,6 +9,7 @@ import {
   botGoesLine,
   FOLDER_LINE,
   leadLine,
+  notBackLine,
   onlyCopyLine,
   saidElsewhereLine,
   staysOffLine,
@@ -30,7 +31,7 @@ import { defineTool, refuse, receiptRefusal, type ToolContext } from "./tool.ts"
 
 const NOT_COPIED = "The copy could not be made. Nothing was changed.";
 const NOT_DELETED = "That bot could not be deleted. It is still there.";
-const NOT_BACK = "That bot could not be put back. It is still deleted.";
+const NOT_BACK = "That bot could not be put back. It is still deleted. Try again in a moment.";
 /** What the bot says of the folder once the bot is deleted: its settings are gone until Undo. */
 const FOLDER_AFTER = "Only the person can delete its folder, after Undo.";
 
@@ -145,7 +146,7 @@ export function deleteCard(
       (itself
         ? "It leaves your sidebar with this chat, its other tasks and its routines."
         : "It leaves your sidebar with its tasks and routines.") +
-      " You can put it back in Settings." +
+      " You can put it back in Settings on your computer." +
       (appsStay ? ` ${appsStay}` : ""),
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
@@ -162,7 +163,7 @@ export const deleteBot = defineTool({
     'once when the person asks, for "delete yourself" too, with the bot named as they named it. It ' +
     "always asks them first with a card that says what goes, and waits for their answer, so don't " +
     "ask or warn them yourself. Deleting yourself ends this run. The person can put a deleted bot " +
-    "back in Settings. " +
+    "back in Settings on their computer. " +
     "A bot that is working isn't deleted until that is done or stopped. The task shows a line " +
     "the person can undo from this chat on their computer. Returns what was deleted, or why nothing was.",
   input: {
@@ -205,7 +206,7 @@ export const deleteBot = defineTool({
     return {
       text:
         `Deleted ${target.name}. Its folder stays on this computer. The task shows a line saying ` +
-        `so with Undo, and the person can put it back in Settings later. ${FOLDER_AFTER}`,
+        `so with Undo, and the person can put it back in Settings on their computer later. ${FOLDER_AFTER}`,
       title: target.name,
     };
   },
@@ -235,6 +236,15 @@ export const putBackBot = defineTool({
     const gone = record.view((state) => canPutBack(state, botsRoot));
     const [target, second] = gone.filter(({ name }) => sameName(name, bot.trim()));
     if (target === undefined) {
+      // Asked for twice at once, or pressed in Settings just now.
+      const coming = record.view((state) =>
+        state
+          .bots()
+          .find(
+            ({ id, name }) => sameName(name, bot.trim()) && state.botWorkWaiting(id, "bot.restore"),
+          ),
+      );
+      if (coming) return `${coming.name} is being put back already. Tell the person so.`;
       const names = [...new Set(gone.map(({ name }) => nameInLine(name)))].slice(0, 20);
       return refuse(
         "No deleted bot with that name can be put back. Nothing was changed. " +
@@ -245,7 +255,7 @@ export const putBackBot = defineTool({
       return refuse(
         settingRefusal(
           `More than one deleted bot was called ${target.name}, so nothing was changed. The person ` +
-            "can choose which one to put back in Settings.",
+            "can choose which one to put back in Settings on their computer.",
           { place: "deleted-bots" },
         ),
       );
@@ -257,8 +267,15 @@ export const putBackBot = defineTool({
     );
     if (settled === undefined)
       return `${target.name} is being put back. The task will say once it is.`;
-    if (settled.payload.status !== "ready") return refuse(NOT_BACK);
-    const off = staysOffLine(target);
+    if (settled.payload.status !== "ready")
+      return refuse(
+        `${target.name} is still deleted. ${notBackLine(settled.payload.failure, target.botId)}`,
+      );
+    // Everyone who sees the chat reads it, as they do the card of a delete.
+    const off = staysOffLine(
+      target,
+      record.view((state) => state.team()),
+    );
     return {
       text:
         `${target.name} is back, with its chats, memory and files. Tell the person so in one short ` +

@@ -1387,6 +1387,8 @@ export interface RemovedBot {
   at: number;
   /** How many routines its delete paused. They stay paused. */
   routines: number;
+  /** The other bots' team routines its delete paused, each with its bot's name. They stay paused. */
+  teamRoutines?: { bot: string; name: string }[];
   /** To the original owner: it had access to an account, or a Slack or Discord link, and lost it. */
   accounts?: true;
   links?: true;

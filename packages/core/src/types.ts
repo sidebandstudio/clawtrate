@@ -2252,14 +2252,15 @@ export type DeletedBot = {
 /** Newest first. With `wait`, whether one's folder goes too isn't known yet: read again. */
 export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
 /**
- * A deleted bot that can be put back, deleted at `at`: how many routines stay paused then, and, to
- * the owner, whether it lost access to their accounts or a Slack or Discord link.
+ * A deleted bot that can be put back, deleted at `at`: how many routines stay paused then, which
+ * team routines of other bots do too, and, to the owner, whether it lost access to their accounts or a Slack or Discord link.
  */
 export type RemovedBot = {
   botId: string;
   name: string;
   at: number;
   routines: number;
+  teamRoutines?: { bot: string; name: string }[];
   accounts?: boolean;
   links?: boolean;
 };

@@ -6,7 +6,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Command, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import { nobodysDevice, type NobodysDevice } from "../turns/sender.ts";
-import type { DeletedBots, RemovedBots } from "../wire/frames.ts";
+import { pausedWith } from "../checkins/helper.ts";
+import type { DeletedBots, RemovedBot, RemovedBots } from "../wire/frames.ts";
 import { isOffered } from "../wire/frames.ts";
 import { removedThere } from "./index.ts";
 
@@ -73,6 +74,8 @@ export interface RemovedRow {
   at: number;
   /** How many routines its delete paused. */
   routines: number;
+  /** The other bots' routines its delete paused with it, as it was a helper in their teams. */
+  teamRoutines: NonNullable<RemovedBot["teamRoutines"]>;
   /** It had access to an account, or a Slack or Discord link, which its delete ended. */
   accounts: boolean;
   links: boolean;
@@ -140,6 +143,7 @@ export const deletedView = (db: DatabaseSync): DeletedView => ({
           ...{ botId: String(row.id), name: String(row.name), entry },
           at: Number(entry.split("-").at(-1)),
           routines: Number(row.routines),
+          teamRoutines: pausedWith(db, String(row.id), entry),
           ...{ accounts: ended.includes("accounts"), links: ended.includes("links") },
         };
       })
@@ -158,8 +162,9 @@ export function removedBots(
   owner: boolean,
 ): RemovedBots {
   const bots = canPutBack(state, botsRoot).map(
-    ({ botId, name, at, routines, accounts, links }) => ({
+    ({ botId, name, at, routines, teamRoutines, accounts, links }) => ({
       ...{ botId, name, at, routines },
+      ...(teamRoutines.length > 0 && { teamRoutines }),
       ...(owner && accounts && { accounts: true as const }),
       ...(owner && links && { links: true as const }),
     }),

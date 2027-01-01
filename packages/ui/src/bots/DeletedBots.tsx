@@ -9,7 +9,7 @@ import {
   type RemovedBots,
 } from "@clawtrate/core";
 import { staysOffLine } from "@clawtrate/engine/delete-words";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import type { RailNotice } from "../RailActions.tsx";
@@ -19,7 +19,7 @@ import { SettingsCard, SettingsGroup, SettingsPage, SettingsRow } from "../setti
 import { restoreDeletedBot, UNDO_DELETE } from "./delete-words.ts";
 import { DELETED_WORDS, deletedLine, deletedNotice } from "./deleted-words.ts";
 
-/** The list keeps the newest; the engine may still have older ones the owner wasn't told of. */
+/** Of those that can't be put back the list keeps the newest; one that can is always there. */
 const SHOWN_MAX = 50;
 /** One deleted just now is read again after this, once what became of its folder is known. */
 const WAIT_MS = 10_000;
@@ -63,7 +63,14 @@ const useOthersDeleted = () =>
   useBotsRead("listDeletedBots", true) as Deleted["bots"] | "failed" | null;
 
 /** The whole group. Whoever may delete a bot may put one back. */
-export function DeletedBots({ announce }: { announce: (text: string) => void }) {
+export function DeletedBots({
+  announce,
+  openedAtRef,
+}: {
+  announce: (text: string) => void;
+  /** The row Settings was opened at, until it has been shown. */
+  openedAtRef?: RefObject<string | null> | undefined;
+}) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
   const offered = connection.putsBack === true && connection.canManage;
@@ -79,6 +86,15 @@ export function DeletedBots({ announce }: { announce: (text: string) => void }) 
   useEffect(() => {
     if (back.length > 0) group.current?.querySelector("button")?.focus();
   }, [back]);
+  // Settings has put focus on the page's title, as the list wasn't there yet.
+  useEffect(() => {
+    if (openedAtRef?.current !== "deleted-bots" || group.current === null) return;
+    openedAtRef.current = null;
+    const at = document.activeElement;
+    if (at && at !== document.body && at.id !== "b-section-title") return;
+    group.current.scrollIntoView?.({ block: "center" });
+    group.current.querySelector("button")?.focus({ preventScroll: true });
+  });
   if (others === null || (offered && kept === null)) return null;
   const failed = others === "failed" || (offered && kept === "failed");
   const removed = offered && Array.isArray(kept) ? kept.filter((bot) => !back.includes(bot)) : [];
@@ -92,7 +108,9 @@ export function DeletedBots({ announce }: { announce: (text: string) => void }) 
     ...removed
       .filter(({ botId }) => !told.some((bot) => !bot.forGood && bot.botId === botId))
       .map((held) => ({ name: held.name, at: held.at, key: held.botId, held })),
-  ].toSorted((a, b) => b.at - a.at);
+  ]
+    .toSorted((a, b) => b.at - a.at)
+    .filter(({ held }, i) => held || i < SHOWN_MAX);
   if (!failed && rows.length === 0) return null;
   const putBack = async (bot: RemovedBot) => {
     if (going !== null) return;
@@ -116,7 +134,7 @@ export function DeletedBots({ announce }: { announce: (text: string) => void }) 
             {failed ? (
               <SettingsRow title={DELETED_WORDS.readFailed} />
             ) : (
-              rows.slice(0, SHOWN_MAX).map(({ key, held, ...bot }) => (
+              rows.map(({ key, held, ...bot }) => (
                 <SettingsRow
                   key={key}
                   title={deletedLine(bot, now)}

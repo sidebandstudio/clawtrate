@@ -660,7 +660,7 @@ describe("#4726: a delete the app can undo", () => {
     expect(undoable(kept, false)).toBe(false);
   });
 
-  it("#9152: on an engine that lists deleted bots, the dialog says the bot can still be put back", () => {
+  it("#9152: the sentence for a bot that can still be put back names it and where", () => {
     expect(putBackLaterLine("Pip")).toBe("After that, you can still put Pip back in Settings.");
   });
 

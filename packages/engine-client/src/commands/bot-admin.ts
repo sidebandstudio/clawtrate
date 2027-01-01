@@ -18,6 +18,7 @@ import {
   type BotRoutinesNow,
   type ChangedReason,
 } from "@clawtrate/core";
+import { notBackLine } from "@clawtrate/engine/delete-words";
 import type { BotTeamLeft, BotWaitedFor, ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -33,7 +34,6 @@ export const NOT_CONFIRMED = "What was typed isn't the bot's name, so nothing wa
 /** Why Undo of a delete brought nothing back, or why nothing says so yet. */
 export const RESTORE_REFUSED = {
   folderGone: "Its folder is gone.",
-  folderTaken: "Another folder is in its place.",
   folderFailed: "Its folder couldn't be put back.",
   /** An engine without the command. */
   unsupported: "This engine can't bring it back.",
@@ -43,6 +43,7 @@ export const RESTORE_REFUSED = {
 
 /** Why the engine's restore left the bot as it is, and whether another try may bring it back. */
 export function whyNotBack(bot: ShellBot | undefined): { message: string; again: boolean } {
+  const message = notBackLine(bot?.failure, bot?.id ?? "");
   switch (bot?.failure) {
     case null:
       return { message: RESTORE_REFUSED.unconfirmed, again: true };
@@ -51,11 +52,10 @@ export function whyNotBack(bot: ShellBot | undefined): { message: string; again:
       return { message: RESTORE_REFUSED.folderGone, again: false };
     // Either can be over by the next press.
     case "exists":
-      return { message: RESTORE_REFUSED.folderTaken, again: true };
     case "unavailable":
-      return { message: RESTORE_REFUSED.folderFailed, again: true };
+      return { message, again: true };
     default:
-      return { message: RESTORE_REFUSED.folderFailed, again: false };
+      return { message, again: false };
   }
 }
 

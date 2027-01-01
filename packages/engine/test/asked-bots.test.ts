@@ -17,6 +17,8 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { botChanges, lookOutside } from "../src/bots/changes.ts";
+import { removedBots } from "../src/bots/deleted.ts";
+import { localPerson } from "../src/connections/record.ts";
 import { cardSetting, settingCommand } from "../src/setting-changes.ts";
 import { copyBot, deleteBot, putBackBot } from "../src/tools/asked-bots.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED } from "../src/tools/asking.ts";
@@ -396,7 +398,7 @@ describe("#3873: a bot copies a bot when the person asks", () => {
 
 const DELETED =
   "Deleted Writer. Its folder stays on this computer. The task shows a line saying so with Undo, " +
-  "and the person can put it back in Settings later. Only the person can delete its folder, after Undo.";
+  "and the person can put it back in Settings on their computer later. Only the person can delete its folder, after Undo.";
 
 describe("#3873: a bot deletes a bot when the person asks, once they allow it", () => {
   /** The change its line keeps, in Ana's chat. */
@@ -425,7 +427,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.cards[0]).toMatchObject({
       prompt:
         "Delete Writer? It leaves your sidebar with its tasks and routines. You can put it back " +
-        "in Settings.",
+        "in Settings on your computer.",
       text: [
         "Writer leads the team Homes. The team stays and needs a new lead.",
         "",
@@ -514,7 +516,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: DECLINED });
     expect(e.cards[0]?.prompt).toBe(
       "Delete Writer? This may be the only full copy of Writer. It leaves your sidebar with its " +
-        "tasks and routines. You can put it back in Settings.",
+        "tasks and routines. You can put it back in Settings on your computer.",
     );
   });
 
@@ -694,7 +696,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({ refused: DECLINED });
     expect(e.cards[0]!.prompt).toBe(
       "Delete Ana? It leaves your sidebar with this chat, its other tasks and its routines. You " +
-        "can put it back in Settings.",
+        "can put it back in Settings on your computer.",
     );
     expect(e.bot("ana")?.status).toBe("ready");
     expect(await e.call(deleteBot, { bot: "Ana" })).toBe(
@@ -906,6 +908,185 @@ describe("#9152: a bot puts a deleted bot back when the person asks", () => {
     );
   });
 
+  /** Writer deleted as a helper in Ana's team, where Ana has a routine, `names` of them. */
+  async function helperGone(...names: string[]) {
+    const e = await gone();
+    e.ok("bot.restore", { botId: "writer", later: true });
+    await e.worker.drain();
+    const member = (botId: string) => ({ botId, role: "Reads" });
+    const teamId = e.ok("botTeam.create", {
+      ...{ name: "Homes", leadBotId: "ana", route: "open", members: ["ana", "writer"].map(member) },
+    }).receipt.made[0]!;
+    const taskId = e.ok("botTeam.chat", { teamId }).receipt.made[0]!;
+    const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+    for (const name of names)
+      e.ok("checkin.schedule", {
+        ...{ botId: "ana", name, text: "Look for flats.", target: "one-task", taskId, schedule },
+      });
+    const remove = async () => {
+      e.ok("bot.remove", { botId: "writer" });
+      await e.worker.drain();
+    };
+    await remove();
+    const team = () => {
+      const { value } = e.record.readers()["checkins.list"]!({ botId: "ana", limit: 10 }) as {
+        value: { checkIns: CheckIn[] };
+      };
+      return value.checkIns;
+    };
+    return { ...e, remove, team };
+  }
+
+  it("#9152: a helper put back later leaves its lead's team routine paused, and the list and the bot's answer name it", async () => {
+    const e = await helperGone("Morning plan");
+    expect(e.team()).toMatchObject([{ enabled: false, pausedReason: "team" }]);
+    const listed = () => e.record.view((state) => removedBots(state, e.root, 0, true)).bots;
+    expect(listed()).toMatchObject([{ teamRoutines: [{ bot: "Ana", name: "Morning plan" }] }]);
+    e.asked();
+    expect(await e.call(putBackBot, { bot: "Writer" })).toBe(
+      "Writer is back, with its chats, memory and files. Tell the person so in one short sentence, " +
+        "and this: Ana's routine Morning plan stays paused.",
+    );
+    expect(e.team()).toMatchObject([{ enabled: false, pausedReason: "person", nextRunAt: null }]);
+    // The person turns it on again as any they paused.
+    const checkInId = e.team()[0]!.id;
+    e.ok("checkin.enable", { checkInId });
+    expect(e.team()).toMatchObject([{ enabled: true, pausedReason: null }]);
+    // Undo right after the delete still starts it again.
+    await e.remove();
+    expect(e.team()).toMatchObject([{ enabled: false, pausedReason: "team" }]);
+    e.ok("bot.restore", { botId: "writer" });
+    await e.worker.drain();
+    expect(e.team()).toMatchObject([{ enabled: true, pausedReason: null }]);
+    // One the person paused meanwhile, or before, was not paused by the delete.
+    e.ok("checkin.disable", { checkInId });
+    await e.remove();
+    expect(listed()[0]).not.toHaveProperty("teamRoutines");
+  });
+
+  it("#9152: an engine stopped in the middle of a later put back ends it at its next start, with every routine still paused", async () => {
+    const e = await helperGone("Morning plan", "Evening plan");
+    e.sql(
+      "UPDATE check_ins SET enabled = 0, paused_reason = 'bot-removed' WHERE bot_id = 'writer'",
+    );
+    await e.worker.drain();
+    await e.worker.stop();
+    e.ok("bot.restore", { botId: "writer", later: true });
+    // Its folder moved, and nothing was written of that.
+    const db = new DatabaseSync(e.path);
+    const row = db
+      .prepare("SELECT payload_json FROM effects WHERE kind = 'bot.restore' ORDER BY rowid DESC")
+      .get()!;
+    db.close();
+    const payload = JSON.parse(String(row.payload_json)) as Payload;
+    await e.handlers["bot.restore"]!({ payload } as never, () => {});
+    expect(existsSync(join(e.root, "writer", "bot.json"))).toBe(true);
+    e.sql(
+      "UPDATE effects SET status = 'running' WHERE kind = 'bot.restore' AND status = 'pending'",
+    );
+    expect(e.bot("writer")?.status).toBe("removed");
+    const again = testRecord(e.path, { newId: randomUUID });
+    const worker = again.startWorker({
+      handlers: botEffectHandlers(again, e.root),
+      now: () => 1e6,
+    });
+    await worker.drain();
+    expect(e.bot("writer")?.status).toBe("ready");
+    expect(e.scheduled()).toMatchObject({ enabled: false, pausedReason: "person" });
+    const paused = { enabled: false, pausedReason: "person", nextRunAt: null };
+    expect(e.team()).toMatchObject([paused, paused]);
+  });
+
+  it("#9152: where others read the chat, the answer never says which access or link the bot had", async () => {
+    const say = async (had: boolean) => {
+      const e = await gone();
+      if (!had) e.sql("DELETE FROM meta WHERE key LIKE 'removed-access:%'");
+      addPersonTo(e.path);
+      e.asked("ana", OWNERS);
+      return e.call(putBackBot, { bot: "Writer" });
+    };
+    const answer = await say(true);
+    expect(answer).toBe(
+      "Writer is back, with its chats, memory and files. Tell the person so in one short sentence, " +
+        "and this: Its routine stays paused. Any access it had to your accounts and any Slack or " +
+        "Discord link has to be given again.",
+    );
+    expect(await say(false)).toBe(answer);
+  });
+
+  it("#9152: the same bot put back twice at once comes back once, and nobody is told it can't", async () => {
+    const e = await gone();
+    e.asked();
+    const answers = await Promise.all([
+      e.call(putBackBot, { bot: "Writer" }),
+      e.call(putBackBot, { bot: "Writer" }),
+    ]);
+    expect(answers).toEqual([
+      expect.stringContaining("Writer is back, with its chats"),
+      "Writer is being put back already. Tell the person so.",
+    ]);
+    expect(e.said()).toMatchObject([{ text: "Ana put Writer back." }]);
+    // Pressed in Settings by two at once.
+    e.ok("bot.remove", { botId: "writer" });
+    await e.worker.drain();
+    e.commit("bot.restore", { botId: "writer", later: true });
+    e.commit("bot.restore", { botId: "writer", later: true });
+    await e.worker.drain();
+    expect(e.bot("writer")).toMatchObject({ name: "Writer", status: "ready", failure: null });
+    expect(e.ids().filter((id) => id.startsWith("writer"))).toEqual(["writer"]);
+    expect(e.scheduled()).toMatchObject({ enabled: false, nextRunAt: null });
+    expect(e.said()).toHaveLength(1);
+  });
+
+  it.each(["slack", "discord"])(
+    "#9152: the owner's own message from %s puts no bot back, and isn't told which were deleted",
+    async (via) => {
+      const e = await gone();
+      const db = new DatabaseSync(e.path);
+      const person = localPerson(db);
+      db.close();
+      const taskId = e.mainOf("ana");
+      const message = { botId: "ana", taskId, person, text: "Put Writer back.", via, waits: false };
+      const { receipt } = e.record.commit({
+        ...{ id: `effect:chat:${via}`, kind: "chat.message", payload: message, at: 2000 },
+      });
+      expect(receipt.error).toBeNull();
+      e.ok("turn.begin", { turnId: e.record.snapshot(taskId).turns.at(-1)!.id });
+      for (const bot of ["Writer", "Otto"]) {
+        const { refused } = (await e.call(putBackBot, { bot })) as { refused: string };
+        expect(refused).toMatch(/message of their own in this chat|Only the owner can ask/);
+        expect(refused).not.toContain("Writer");
+      }
+      expect(e.bot("writer")?.status).toBe("removed");
+    },
+  );
+
+  it.each([
+    [
+      "exists",
+      "Another folder called writer is in its place. Move or rename that folder, then try again.",
+    ],
+    [
+      "unavailable",
+      "Its folder couldn't be moved back. Close any program that uses it, then try again.",
+    ],
+    ["disk-full", "The disk of the bot's computer is full. Free some space there, then try again."],
+  ])(
+    "#9152: a bot whose folder can't go back (%s) says why and what to do",
+    async (failure, why) => {
+      const e = await gone();
+      e.asked();
+      e.instead.set("bot.restore", async ({ payload }) => ({
+        kind: "bot.settle",
+        payload: { ...payload, work: "restore", ok: false, failure },
+      }));
+      expect(await e.call(putBackBot, { bot: "Writer" })).toEqual({
+        refused: `Writer is still deleted. ${why}`,
+      });
+      expect(e.bot("writer")?.status).toBe("removed");
+    },
+  );
+
   it("#9152: in the chat it was deleted from, the line of the delete says it is back, and no second line does", async () => {
     const e = await bots();
     e.asked();
@@ -963,7 +1144,7 @@ describe("#9152: a bot puts a deleted bot back when the person asks", () => {
     expect(await e.call(putBackBot, { bot: "Writer" })).toEqual({
       refused:
         "More than one deleted bot was called Writer, so nothing was changed. The person can " +
-        "choose which one to put back in Settings.",
+        "choose which one to put back in Settings on their computer.",
     });
     expect([e.bot("writer")?.status, e.bot(second)?.status]).toEqual(["removed", "removed"]);
   });

@@ -8,7 +8,7 @@ import {
   type HelloStamp,
   type MemoryItems,
 } from "@clawtrate/core";
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -33,11 +33,14 @@ export function GeneralPage({
   announce,
   aboutYou,
   onOpenAboutYou,
+  openedAtRef,
 }: {
   announce: (text: string) => void;
   /** What is kept about the person; null, and no row, where the engine doesn't say. */
   aboutYou: MemoryItems | null;
   onOpenAboutYou: () => void;
+  /** The row Settings was opened at, until it has been shown. */
+  openedAtRef?: RefObject<string | null>;
 }) {
   return (
     <SettingsPage>
@@ -62,7 +65,7 @@ export function GeneralPage({
           <TurnLimitRow announce={announce} />
         </SettingsCard>
       </SettingsGroup>
-      <DeletedBots announce={announce} />
+      <DeletedBots announce={announce} openedAtRef={openedAtRef} />
     </SettingsPage>
   );
 }
