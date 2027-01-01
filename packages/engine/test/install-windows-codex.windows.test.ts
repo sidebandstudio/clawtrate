@@ -137,6 +137,8 @@ function profile() {
 }
 
 interface Options {
+  /** The script's last line, where it is meant to throw or exit there: see `meant`. */
+  last?: string;
   /** PowerShell lines that fill the stand-in registry (`$machine`, `$person`, `$own`). */
   has?: string;
   /** More to run before the holder's first line. */
@@ -167,6 +169,10 @@ async function install(script: string, options: Options = {}) {
   const folder = own("installs");
   mkdirSync(folder);
   const path = own("path.txt");
+  const reached = own("reached.txt");
+  const { last } = options;
+  const text =
+    last === undefined ? script : `${script}\n[IO.File]::WriteAllText(${ps(reached)},'')\n${last}`;
   const { home } = place;
   const windows = windowsPlaces({ ...ENV, ...place.env }, home, existsSync);
   expect(windows, "a temporary profile on a drive, and PowerShell").toBeDefined();
@@ -184,7 +190,7 @@ async function install(script: string, options: Options = {}) {
       status: 200,
       location: null,
       body: (async function* () {
-        yield new TextEncoder().encode(script);
+        yield new TextEncoder().encode(text);
       })(),
       close: () => {},
     }),
@@ -233,6 +239,9 @@ async function install(script: string, options: Options = {}) {
       existsSync(path)
         ? readFileSync(path, "utf8")
         : `no word of the PATH: PowerShell ended with ${ended} before it was noted`,
+    /** PowerShell's own exit code, where the script came to its `last` line: no other error did it. */
+    meant: () =>
+      existsSync(reached) ? ended : `ended with ${ended} before the script's last line`,
   };
 }
 
@@ -414,16 +423,19 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
     "#2109: a script that ends with `exit 0`, or ends its process itself with 0, never counts as installed",
     async () => {
       const [left, ended] = await Promise.all([
-        install(`${CODEX_PATH}\nexit 0`, {
+        install(CODEX_PATH, {
           has: "$own.SetValue('Path','%NOPE%\\x','ExpandString')",
+          last: "exit 0",
         }),
-        install("[Environment]::Exit(0)"),
+        install("", { last: "[Environment]::Exit(0)" }),
       ]);
       expect([await left.result, await ended.result]).toEqual([
         "installer-failed",
         "installer-failed",
       ]);
+      expect([left.meant(), ended.meant()]).toEqual([0, 0]);
       expect(left.path()).toBe(`ExpandString|${place.bin};%NOPE%\\x`);
+      expect(ended.path()).toBe("no word of the PATH: PowerShell ended with 0 before it was noted");
     },
     SLOW,
   );
@@ -438,7 +450,14 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       const edit = (text: string, kind: string) => `\n$own.SetValue('Path',${text},'${kind}')`;
       const cases: Record<
         string,
-        { was: [text: string, kind: string]; more?: string; ends: string; how?: string }
+        {
+          was: [text: string, kind: string];
+          more?: string;
+          /** The script's last line, and PowerShell's exit code after it. */
+          last?: [line: string, code: number];
+          ends: string;
+          how?: string;
+        }
       > = {
         variables: { was: [own, X], ends: `${X}|${bin};${own}` },
         "the script's own variable": {
@@ -468,7 +487,9 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
         },
         "can't be put right, and failed": {
           ...{ was: [own, X], how: "installer-failed, PATH left" },
-          more: "\nSet-StrictMode -Version Latest; $clawtrate.Read={throw 'a stand-in'}; exit 1",
+          more: "\nSet-StrictMode -Version Latest; $clawtrate.Read={throw 'a stand-in'}",
+          // The holder's own code for it, in place of the script's.
+          last: ["exit 7", 0x43540000 + 84],
           ends: `String|${bin};${filled}`,
         },
         "changed before the second try": {
@@ -490,25 +511,30 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
           ends: `${X}|%NEW%\\x`,
         },
         "failed after the write": {
-          ...{ was: [own, X], more: "\nthrow 'a stand-in'", how: "installer-failed" },
+          ...{ was: [own, X], last: ["throw 'a stand-in'", 1], how: "installer-failed" },
           ends: `${X}|${bin};${own}`,
         },
         "ended itself after the write": {
-          ...{ was: [own, X], more: "\nexit 1", how: "installer-failed" },
+          ...{ was: [own, X], last: ["exit 7", 7], how: "installer-failed" },
           ends: `${X}|${bin};${own}`,
         },
       };
       const ends = await Promise.all(
-        Object.entries(cases).map(async ([name, { was, more = "" }]) => {
+        Object.entries(cases).map(async ([name, { was, more = "", last }]) => {
           const at = await install(CODEX_PATH + more, {
             has: was[1] && `$own.SetValue('Path',${ps(was[0])},'${was[1]}')`,
+            ...(last && { last: last[0] }),
           });
-          return [name, `${await at.result} ${at.path()}`];
+          const end = `${await at.result} ${at.path()}`;
+          return [name, last ? [end, at.meant()] : end];
         }),
       );
       expect(Object.fromEntries(ends)).toEqual(
         Object.fromEntries(
-          Object.entries(cases).map(([name, { ends, how = "ran" }]) => [name, `${how} ${ends}`]),
+          Object.entries(cases).map(([name, { ends, how = "ran", last }]) => [
+            name,
+            last ? [`${how} ${ends}`, last[1]] : `${how} ${ends}`,
+          ]),
         ),
       );
     },
@@ -520,13 +546,15 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
     async () => {
       const [number, failed] = await Promise.all([
         install(leave("number.txt"), { has: "$own.SetValue('Path',5,'DWord')" }),
-        install("throw 'a stand-in'", {
+        install("", {
           has: "$own.SetValue('Path','%NOPE%\\x','ExpandString')",
+          last: "throw 'a stand-in'",
         }),
       ]);
       expect(await number.result).toBe("path-unreadable");
       expect(existsSync(join(place.home, "number.txt"))).toBe(false);
       expect(await failed.result).toBe("installer-failed");
+      expect(failed.meant()).toBe(1);
       expect(failed.path()).toBe("ExpandString|%NOPE%\\x");
     },
     SLOW,
