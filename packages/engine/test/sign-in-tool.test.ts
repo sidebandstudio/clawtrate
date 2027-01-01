@@ -66,7 +66,16 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  owner,
+  SECRET,
+  serve,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const ASK = "Sign in to Codex";
 const NOT_THE_OWNER =
@@ -108,13 +117,6 @@ const CARD: ScriptStep = {
 
 /** Waits until `check` holds. */
 const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 5_000, interval: 5 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame, id?: string) {

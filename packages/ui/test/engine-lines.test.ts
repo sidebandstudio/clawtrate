@@ -376,7 +376,7 @@ describe("the words of the engine's lines", () => {
     ]);
     // A level the engine lists by its own id is named as the effort menu names it.
     expect(words({ ...effort, from: "xhigh", to: "low" } as EngineLine)).toBe(
-      "Pip changed how hard it thinks from Xhigh to Low.",
+      "Pip changed how hard it thinks from Extra high to Low.",
     );
   });
 

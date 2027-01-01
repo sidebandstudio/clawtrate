@@ -10,7 +10,16 @@ import { migrateTo, openDatabase, UNREAD_CHATS_MIGRATION } from "../src/schema.t
 import type { From } from "../src/turns/speaker.ts";
 import { REACTION_TOO_MANY, type Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, manualClock, markOwn, owner, serve, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  serve,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const FROM = {
   me: { allowed: "owner", owner: true },
@@ -19,13 +28,6 @@ const FROM = {
 } satisfies Record<string, From>;
 type Person = keyof typeof FROM;
 const DEVICES: Scope[] = ["read", "operate", "manage"];
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function request(peer: Peer, kind: string, payload: Frame, t = "command") {

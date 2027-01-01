@@ -55,6 +55,7 @@ import {
   owner,
   SECRET,
   serve,
+  until,
   type Frame,
   type Peer,
 } from "./socket.ts";
@@ -81,13 +82,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const settle = () => sleep(150);
 
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;

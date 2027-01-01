@@ -57,7 +57,7 @@ import type { From } from "../src/turns/speaker.ts";
 import { createTaskFiles } from "../src/turns/files.ts";
 import type { StoredEvent } from "../src/types.ts";
 import { googleServer } from "./google-server.ts";
-import { addPerson, recordPath } from "./helpers.ts";
+import { addPerson, emptyRecordPath } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
@@ -137,7 +137,7 @@ async function open({
 }: { team?: boolean; mac?: boolean; before?: Before } = {}) {
   const remote = before?.remote ?? (await googleServer());
   if (before === undefined) onTestFinished(remote.close);
-  const path = before?.path ?? recordPath();
+  const path = before?.path ?? emptyRecordPath();
   const botsRoot = before?.botsRoot ?? tempDir("bots-");
   const db = openDatabase(path);
   const record = new EngineRecord(db, { botsRoot });

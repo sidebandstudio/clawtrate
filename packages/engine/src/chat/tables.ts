@@ -103,6 +103,7 @@ export const ENGINE_INSIDE = [
   "set_reads_about_you",
   "set_run_limit",
   "set_run_time_limit",
+  "set_t3_code",
   "set_week_limit",
   "sign_in_agent",
   "turn_sharing_off",

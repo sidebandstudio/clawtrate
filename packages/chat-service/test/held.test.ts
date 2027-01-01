@@ -12,10 +12,12 @@ import { sign } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CALLS_A_DAY,
+  CLOSED,
   HELD_A_DAY,
   MAX_HELD,
   MAX_OPEN_DELIVERIES,
   SAY_MS,
+  SIGN_IN_MS,
 } from "../src/engine-room.ts";
 import { Awake, EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
 import { DAY, HOLD_MS, type Delivered, type HeldRun, type InstallationPort } from "../src/room.ts";
@@ -49,6 +51,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
     held: async (_: string, run: HeldRun, now: Delivered) => void told.push([run.eventId, now]),
     away: async () => {},
     send: async () => ({ outcome: "posted" }),
+    gone: async () => null,
     ...more,
   };
   const parts = {
@@ -69,6 +72,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
   const connects = async (got: (one: ChatDelivery) => string | null = () => "running") => {
     const events: string[] = [];
     const frames: ChatFromService[] = [];
+    const closed: number[] = [];
     const say = (frame: object) => room.message(socket, JSON.stringify(frame));
     const socket: RoomSocket = {
       state: null,
@@ -82,7 +86,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
         const result = got(frame);
         if (result) void Promise.resolve().then(() => say({ t: "got", linkId, eventId, result }));
       },
-      close: () => cut(),
+      close: (code) => (closed.push(code), cut()),
     };
     const cut = () => {
       const at = sockets.indexOf(socket);
@@ -101,7 +105,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
       signature: signature.toString("base64url"),
     });
     await passes(0);
-    return { cut, events, frames, say };
+    return { closed, cut, events, frames, say };
   };
   /** Time passes, and the host wakes the room when it asked to be. */
   const passes = async (ms: number) => {
@@ -522,13 +526,21 @@ describe("a question whose computer can't be reached", () => {
     expect(awake()).toBeCloseTo(60, 1);
   });
 
-  it("#5847: waits at most so often a day for one computer", async () => {
-    const { connects, passes, room } = createRoom();
+  it.each([
+    ["#5847: waits at most so often a day for one computer", undefined],
+    ["#6381: is counted from zero where an older room kept no count of those", {}],
+    ["#6381: is counted from zero where an older room left none that is a number", { held: null }],
+  ])("%s", async (_, before) => {
+    const kept = new Map<string, unknown>();
+    const today = { since: Date.now(), calls: 3, starts: 2, idle: 1 };
+    if (before) kept.set("today", { ...today, ...before });
+    const { connects, passes, room } = createRoom(kept);
     for (let i = 0; i < HELD_A_DAY; i += 1) {
       expect(await room.deliver(question(`e${i}`))).toBe("held");
       (await connects(() => "refused")).cut();
     }
     expect(await room.deliver(question("one more"))).toBe("away");
+    if (before) expect(kept.get("today")).toEqual({ ...today, held: HELD_A_DAY });
     await passes(DAY);
     expect(await room.deliver(question("the day after"))).toBe("held");
   });
@@ -763,5 +775,182 @@ describe("a question whose computer can't be reached", () => {
     const before = written();
     for (let i = 0; i < 3; i += 1) (await connects(() => null)).cut();
     expect(written()).toBe(before);
+  });
+});
+
+describe("a link that is over at its installation, whose word of that never came", () => {
+  type Gone = Awaited<ReturnType<InstallationPort["gone"]>>;
+  /** A room whose installation says that as the test does, and which links it was asked about. */
+  const asking = (gone: (linkId: string) => Gone | Promise<Gone>) => {
+    const asked: string[] = [];
+    const room = createRoom(new Map(), {
+      gone: async (_, linkId) => (asked.push(linkId), gone(linkId)),
+    });
+    return { ...room, asked };
+  };
+
+  it("#6381: takes with it what waited, and the rest is handed over in its order", async () => {
+    const { asked, connects, kept, passes, room, told } = asking((linkId) =>
+      linkId === "link-1" ? { why: "app-removed" } : linkId === "link-3" ? {} : null,
+    );
+    for (const [i, linkId] of ["link-1", "link-2", "link-3", "link-2"].entries()) {
+      expect(await room.deliver(question(`e${i}`, { linkId }))).toBe("held");
+      await passes(1);
+    }
+    const { cut, events, frames } = await connects();
+    expect(asked).toEqual(["link-1", "link-2", "link-3"]);
+    expect(events).toEqual(["e1", "e3"]);
+    expect(frames[1]).toMatchObject({
+      t: "ready",
+      links: ["link-2", "link-4"],
+      ended: [{ linkId: "link-1", why: "app-removed" }],
+    });
+    expect(kept.has("held")).toBe(false);
+    cut();
+    // Nothing waits, so nothing is asked.
+    await connects();
+    expect(asked).toHaveLength(3);
+    await passes(5 * HOLD_MS);
+    expect(told.filter(([, now]) => now === "away")).toEqual([]);
+  });
+
+  it("#6381: takes with it a question and a press that the line was cut with", async () => {
+    let over = false;
+    const { connects, room } = asking(() => (over ? { why: "moved" } : null));
+    const first = await connects(() => null);
+    const {
+      files: _,
+      text: __,
+      ...press
+    } = question("e2", {
+      ...{ kind: "press", press: "post", card: "card-1" },
+    }) as unknown as Record<string, unknown>;
+    const results = [question("e1"), press as unknown as ChatDelivery].map((one) =>
+      room.deliver(one),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.events).toEqual(["e1", "e2"]);
+    first.cut();
+    over = true;
+    const { events, frames } = await connects();
+    expect(events).toEqual([]);
+    expect(frames[1]).toMatchObject({ t: "ready", links: ["link-2", "link-3", "link-4"] });
+    expect(await Promise.all(results)).toEqual(["ended", "ended"]);
+  });
+
+  it("#6381: keeps back everything while an installation can't say, for two minutes at most", async () => {
+    let away = true;
+    const { asked, connects, room } = asking(() => {
+      if (away) throw new Error("The room can't be reached.");
+      return null;
+    });
+    await room.deliver(question("e1"));
+    const { events, frames } = await connects();
+    expect(frames.map(({ t }) => t)).toEqual(["hello"]);
+    away = false;
+    expect((await connects()).events).toEqual(["e1"]);
+    expect(events).toEqual([]);
+    expect(asked).toEqual(["link-1", "link-1"]);
+
+    const second = asking(() => Promise.reject(new Error("The room can't be reached.")));
+    await second.room.deliver(question("e2"));
+    expect((await second.connects()).events).toEqual([]);
+    await second.passes(HOLD_MS + SECOND);
+    expect(second.told.at(-1)).toEqual(["e2", "away"]);
+    const later = await second.connects();
+    expect(later.frames[1]).toMatchObject({ t: "ready" });
+    expect(later.events).toEqual([]);
+  });
+
+  it("#6381: is asked about again for what came meanwhile, and only the newest connection gets it", async () => {
+    const waits: ((gone: Gone) => void)[] = [];
+    const { asked, connects, room } = asking(() => new Promise((resolve) => waits.push(resolve)));
+    await room.deliver(question("e1"));
+    // Its signature is checked first, and that takes no time of this clock.
+    const first = connects();
+    await vi.waitFor(() => expect(asked).toEqual(["link-1"]));
+    await room.deliver(question("e2", { linkId: "link-2" }));
+    const second = connects();
+    await vi.waitFor(() => expect(asked).toEqual(["link-1", "link-1", "link-2"]));
+    for (const answer of waits) answer(null);
+    expect((await first).events).toEqual([]);
+    expect((await first).frames.map(({ t }) => t)).toEqual(["hello"]);
+    expect((await second).events).toEqual(["e1", "e2"]);
+
+    // One question more, of another link, while the first link is asked about.
+    (await second).cut();
+    waits.length = 0;
+    await room.deliver(question("e3"));
+    const third = connects();
+    await vi.waitFor(() => expect(waits).toHaveLength(1));
+    await room.deliver(question("e4", { linkId: "link-2" }));
+    waits[0]!(null);
+    await vi.waitFor(() => expect(waits).toHaveLength(2));
+    expect(asked.slice(3)).toEqual(["link-1", "link-2"]);
+    waits[1]!({ why: "place-gone" });
+    expect((await third).events).toEqual(["e3"]);
+  });
+
+  it("#6381: is over only with the connection that hears it, whatever an earlier one was told", async () => {
+    const { promise, resolve } = Promise.withResolvers<Gone>();
+    const { asked, connects, kept, room } = asking(() => promise);
+    await room.deliver(question("e1"));
+    const first = connects();
+    await vi.waitFor(() => expect(asked).toEqual(["link-1"]));
+    // Its question is deleted, so the next connection has nothing to ask about.
+    await room.takeBack("link-1", { eventId: "e1" });
+    const second = await connects();
+    expect(second.frames[1]).toMatchObject({ t: "ready" });
+    resolve({ why: "app-removed" });
+    expect((await first).frames.map(({ t }) => t)).toEqual(["hello"]);
+    expect(kept.has("link:link-1")).toBe(true);
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(second.closed).toEqual([CLOSED.replaced]);
+    expect((await connects()).frames[1]).toMatchObject({
+      t: "ready",
+      ended: [{ linkId: "link-1", why: "app-removed" }],
+    });
+  });
+
+  it("#6381: is over only once every installation could say, and the engine that is there hears it", async () => {
+    const { asked, connects, kept, passes, room } = asking((linkId) => {
+      if (linkId === "link-2") throw new Error("The room can't be reached.");
+      return { why: "app-removed" };
+    });
+    const first = await connects(() => null);
+    void room.deliver(question("e1"));
+    void room.deliver(question("e2", { linkId: "link-2" }));
+    await passes(0);
+    expect(first.events).toEqual(["e1", "e2"]);
+    expect((await connects()).closed).toEqual([CLOSED.busy]);
+    expect(asked).toEqual(["link-1", "link-2"]);
+    expect(first.closed).toEqual([]);
+    expect(kept.has("link:link-1")).toBe(true);
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(first.closed).toEqual([CLOSED.replaced]);
+  });
+
+  it("#6381: says what waited for a link that moved each time it is asked, for a day", async () => {
+    const { passes, room } = createRoom();
+    await room.deliver(question("e1"));
+    const ended = () => room.ended({ linkId: "link-1", why: "moved" });
+    expect(await ended()).toMatchObject([{ eventId: "e1" }]);
+    expect(await ended()).toMatchObject([{ eventId: "e1" }]);
+    await passes(DAY);
+    expect(await ended()).toEqual([]);
+  });
+
+  it("#6381: hands nothing to a connection that closed before the answer came", async () => {
+    const { promise, resolve } = Promise.withResolvers<Gone>();
+    const { asked, connects, room } = asking(() => promise);
+    await room.deliver(question("e1"));
+    const connecting = connects();
+    await vi.waitFor(() => expect(asked).toEqual(["link-1"]));
+    await vi.advanceTimersByTimeAsync(SIGN_IN_MS + 1);
+    resolve(null);
+    const { events, frames } = await connecting;
+    expect(frames.map(({ t }) => t)).toEqual(["hello"]);
+    expect(events).toEqual([]);
+    expect((await connects()).events).toEqual(["e1"]);
   });
 });

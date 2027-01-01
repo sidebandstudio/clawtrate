@@ -18,7 +18,7 @@ import type { GoogleUse } from "../src/connections/accounts.ts";
 import type { Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { standInSender } from "./push-sender.ts";
-import { connect, markOwn, serve, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, serve, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const DIGEST = "a".repeat(64);
@@ -210,12 +210,6 @@ async function setup({
 type Setup = Awaited<ReturnType<typeof setup>>;
 
 let ids = 0;
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 /** What `peer` is answered: a read's or a call's value or refusal, or a command's result. */
 async function ask(peer: Peer, t: "read" | "call" | "command", kind: string, payload: Frame) {
   const id = `ask-${++ids}`;

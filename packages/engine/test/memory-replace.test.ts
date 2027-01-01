@@ -10,7 +10,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
 import { startEngine } from "../src/index.ts";
 import type { MemoryChange, MemoryEntry, TurnContext } from "../src/wire/frames.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const THURSDAY = "The piano tuner comes Thursday morning.";
 const FRIDAY = "The piano tuner comes Friday at 2 PM.";
@@ -76,13 +76,6 @@ async function setUp() {
   });
   onTestFinished(() => engine.close());
   return { home, opened, peer: await owner(engine.port) };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

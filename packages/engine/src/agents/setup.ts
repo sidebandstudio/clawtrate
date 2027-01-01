@@ -1,17 +1,19 @@
 // Getting each agent's program ready on the engine's computer: a look at whether it is there and
 // signed in, an install with its maker's own installer, and the start of its own sign-in. Of what
 // an installer prints the engine takes only the step it names and that download's size
-// (`stepSaid`). It never reads what a sign-in prints, and never sees a credential: a look's
-// checks answer only found, signed in, a known plan's name and the models the program lists, which
-// are kept in the record, one list a subscription, until a look replaces it. The one exception is
-// an away sign-in, for a person at another computer: of Claude Code's output only its sign-in
-// address is read, and of Codex's app-server only its device answer's three fields. The address
-// and the short code go in the one answer to who asked, and the code pasted back goes in one write
-// to the program; none of them is kept, shown, logged or put in an error.
+// (`stepSaid`). It never sees a credential: a look's checks answer only found, signed in, a known
+// plan's name and the models the program lists, which are kept in the record, one list a
+// subscription, until a look replaces it. Of what a sign-in prints it takes one line, the page's
+// address (`sign-in-link.ts` for one on this computer), and of Codex's app-server only its device
+// answer's three fields. The address and the short code go in the one answer to who asked, and the
+// code pasted back goes in one write to the program; none of them is kept, shown, logged or put in
+// an error.
 import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { closeSync, existsSync } from "node:fs";
+import type { Socket } from "node:net";
 import { dirname, join } from "node:path";
+import type { Readable } from "node:stream";
 import {
   asksNotYet,
   CLAUDE_HOME_VARIABLE,
@@ -56,6 +58,7 @@ import {
   windowsSignInProgram,
   type WindowsPrograms,
 } from "./windows-sign-in.ts";
+import { SIGN_IN_LINKS } from "./sign-in-link.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   AGENT_NAMES,
@@ -170,6 +173,10 @@ export const WINDOWS_COPY_MS = 2_000;
 export const LOCK_TRY_MS = 10_000;
 /** How often a sign-in under way looks again, and for how long at most it is waited on. */
 export const SIGN_IN_LOOK_MS = 5_000;
+/** How long a sign-in on this computer goes on before its row says so (`signInSlow`). */
+export const SIGN_IN_SLOW_MS = 20_000;
+/** How long the start of a sign-in on this computer waits for the link its program prints. */
+export const SIGN_IN_LINK_WAIT_MS = 10_000;
 /** How long the looks go on once a sign-in's program says it completed, before it has failed. */
 export const SIGN_IN_DONE_WAIT_MS = 30_000;
 export const SIGN_IN_LIMIT_MS = 10 * 60_000;
@@ -204,7 +211,7 @@ export interface SetUpEnd {
   readonly started: boolean;
 }
 
-/** An installer or a sign-in, started by the engine. Nothing of its output is here. */
+/** An installer or a sign-in, started by the engine. */
 export interface SetUpChild {
   /** Settles once its own exit is seen, or it never started. */
   readonly exited: Promise<SetUpEnd>;
@@ -212,23 +219,39 @@ export interface SetUpChild {
   readonly started?: Promise<boolean>;
   /** Ends it by its own handle, never a group: asked to stop, then killed after a grace. */
   end(): Promise<void>;
+  /**
+   * What was asked for with `SignInReads`: the first line `pick` takes, undefined once it ends or
+   * prints too much first.
+   */
+  readonly address?: Promise<string | undefined>;
+  /** Writes `text` to its standard input, which stays open; only the first write is made. */
+  write?(text: string): boolean;
+}
+
+/** What is read of a sign-in's program on this computer. */
+export interface SignInReads {
+  /** A line's address, or none; every other line is dropped where it is read. */
+  readonly pick: (line: string) => string | undefined;
+  /** Its standard input stays open, for the code its page may show. */
+  readonly input: boolean;
 }
 
 /**
  * Starts an installer or a sign-in; tests give a stand-in. It may throw before anything starts.
- * `output`: the open file an installer prints to (`outputOf`), instead of nowhere.
+ * `output`: the open file an installer prints to (`outputOf`), or what is read of a sign-in's
+ * program, instead of nowhere.
  */
-export type StartSetUpProgram = (launch: ProgramLaunch, output?: number) => SetUpChild;
+export type StartSetUpProgram = (
+  launch: ProgramLaunch,
+  output?: number | SignInReads,
+) => SetUpChild;
 
 /** An away sign-in's program: the address it printed, and its standard input, once. */
-export interface AwayChild extends SetUpChild {
-  /** The first line `pick` takes; undefined once it ends or prints too much first. */
-  readonly address: Promise<string | undefined>;
-  /** Writes `text` to its standard input, which stays open; only the first write is made. */
-  write(text: string): boolean;
-  /** Whether its process runs now, asked of the system: false before `exited`, which waits for its output. */
-  isRunning?(): boolean;
-}
+export type AwayChild = SetUpChild &
+  Required<Pick<SetUpChild, "address" | "write">> & {
+    /** Whether its process runs now, asked of the system: false before `exited`, which waits for its output. */
+    isRunning?(): boolean;
+  };
 
 /** Starts an away sign-in's program; `pick` gives a line's address, or none. It may throw. */
 export type StartAwayProgram = (
@@ -277,22 +300,37 @@ const within = (promise: Promise<unknown>, ms: number): Promise<boolean> =>
  * Starts a program as a plain child of the engine: no shell, in the engine's own process group,
  * and all three streams ignored, or what it prints put in `output`'s file, so the engine holds no
  * pipe or terminal to it. On Windows no console window opens for it either. It is ended only
- * through its own handle.
+ * through its own handle. With `SignInReads` both outputs are read instead, as neither program says
+ * which it prints its link on for good: until one line is taken or it has ended, then unread.
  */
 export const setUpStarter =
   (spawn: typeof nodeSpawn = nodeSpawn): StartSetUpProgram =>
-  (launch, output) =>
-    handleOf(
-      spawn(launch.command, [...launch.args], {
-        cwd: launch.cwd,
-        env: { ...launch.env },
-        stdio: ["ignore", output ?? "ignore", output ?? "ignore"],
-        detached: false,
-        shell: false,
-        windowsHide: true,
-        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-      }),
-    );
+  (launch, output) => {
+    const reads = typeof output === "object" ? output : undefined;
+    const to = typeof output === "object" ? "pipe" : (output ?? "ignore");
+    const child = spawn(launch.command, [...launch.args], {
+      cwd: launch.cwd,
+      env: { ...launch.env },
+      stdio: [reads?.input ? "pipe" : "ignore", to, to],
+      detached: false,
+      shell: false,
+      windowsHide: true,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    });
+    const handle = handleOf(child);
+    if (reads === undefined) return handle;
+    const outputs = [child.stdout!, child.stderr!];
+    const looks = outputs.map((stream) => readAddress(stream, reads.pick));
+    const address = Promise.race([
+      ...looks.map((look) => look.address.then((found) => found ?? new Promise<never>(() => {}))),
+      Promise.all(looks.map((look) => look.address)).then(() => undefined),
+      handle.exited.then(() => undefined),
+    ]);
+    void address.then(() => looks.forEach((look) => look.stop()));
+    // A browser it opened may hold its outputs: they go on being emptied, and keep nothing alive.
+    for (const stream of outputs) (stream as Partial<Socket>).unref?.();
+    return { ...handle, address, ...(reads.input && { write: writeOnce(child, handle) }) };
+  };
 
 /** A started program's end, and its end by its own handle. */
 function handleOf(child: ChildProcess): SetUpChild {
@@ -331,12 +369,86 @@ function handleOf(child: ChildProcess): SetUpChild {
 export const spawnSetUpProgram: StartSetUpProgram = setUpStarter();
 
 /**
+ * The first line of `stream` that `pick` takes: only whole lines of at most
+ * `SIGN_IN_ADDRESS_MAX_CHARS` that end within the first `SIGN_IN_OUTPUT_MAX_CHARS` are given to it,
+ * however the stream is cut into pieces, until it takes one or `stop` is called; a line it does not
+ * take is dropped there, and everything after is dropped unread.
+ */
+function readAddress(
+  stream: Readable,
+  pick: (line: string) => string | undefined,
+): { address: Promise<string | undefined>; stop: () => void } {
+  let found!: (address: string | undefined) => void;
+  const address = new Promise<string | undefined>((resolve) => (found = resolve));
+  let looking = true;
+  let seen = 0;
+  let line = "";
+  // A line's end, a line break of two characters, is let past the address's own length.
+  const longest = SIGN_IN_ADDRESS_MAX_CHARS + 2;
+  /** The line under way is too long to be an address: it is dropped up to its end. */
+  let dropping = false;
+  const done = (given: string | undefined): void => {
+    looking = false;
+    line = "";
+    found(given);
+  };
+  const offer = (whole: string): boolean => {
+    const given = pick(whole);
+    if (given !== undefined) done(given);
+    return given !== undefined;
+  };
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk: string) => {
+    if (!looking) return;
+    let rest = chunk;
+    for (let end = rest.indexOf("\n"); end !== -1; end = rest.indexOf("\n")) {
+      const whole = dropping ? undefined : line + rest.slice(0, end);
+      line = "";
+      dropping = false;
+      rest = rest.slice(end + 1);
+      seen += end + 1;
+      if (seen > SIGN_IN_OUTPUT_MAX_CHARS) return done(undefined);
+      if (whole !== undefined && whole.length <= longest && offer(whole)) return;
+    }
+    seen += rest.length;
+    if (!dropping) line += rest;
+    if (line.length > longest) {
+      line = "";
+      dropping = true;
+    }
+    if (seen > SIGN_IN_OUTPUT_MAX_CHARS) done(undefined);
+  });
+  stream.on("close", () => {
+    if (!looking) return;
+    if (!dropping && line !== "" && offer(line)) return;
+    done(undefined);
+  });
+  return { address, stop: () => done(undefined) };
+}
+
+/** Writes to `child`'s standard input once, and not once it has ended: nothing would read it. */
+function writeOnce(child: ChildProcess, handle: SetUpChild): (text: string) => boolean {
+  // A write after the program ended fails here instead of throwing.
+  child.stdin!.on("error", () => {});
+  let over = false;
+  void handle.exited.then(() => (over = true));
+  return (text) => {
+    if (over) return false;
+    over = true;
+    try {
+      child.stdin!.write(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/**
  * Starts an away sign-in's program as a plain child, as `setUpStarter` does, with its standard
  * output read and its standard input open; its standard error is ignored. It has ended once it
- * has exited and its output has closed, or `STOP_GRACE_MS` after its exit. Of its output only whole
- * lines of at most `SIGN_IN_ADDRESS_MAX_CHARS` are given to `pick`, until it takes one or
- * `SIGN_IN_OUTPUT_MAX_CHARS` have come; a line it does not take is dropped there, and everything
- * after is dropped unread.
+ * has exited and its output has closed, or `STOP_GRACE_MS` after its exit. Its output is read by
+ * `readAddress`.
  */
 export const awayStarter =
   (spawn: typeof nodeSpawn = nodeSpawn): StartAwayProgram =>
@@ -351,53 +463,10 @@ export const awayStarter =
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const handle = handleOf(child);
-    // A write after the program ended fails here instead of throwing.
-    child.stdin!.on("error", () => {});
-    let found!: (address: string | undefined) => void;
-    const address = new Promise<string | undefined>((resolve) => (found = resolve));
-    let looking = true;
-    let seen = 0;
-    let line = "";
-    /** The line under way is too long to be an address: it is dropped up to its end. */
-    let dropping = false;
-    const done = (given: string | undefined): void => {
-      looking = false;
-      line = "";
-      found(given);
-    };
-    const offer = (whole: string): boolean => {
-      const given = pick(whole);
-      if (given !== undefined) done(given);
-      return given !== undefined;
-    };
     const stdout = child.stdout!;
-    stdout.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      if (!looking) return;
-      seen += chunk.length;
-      let rest = chunk;
-      for (let end = rest.indexOf("\n"); end !== -1; end = rest.indexOf("\n")) {
-        const whole = dropping ? undefined : line + rest.slice(0, end);
-        line = "";
-        dropping = false;
-        rest = rest.slice(end + 1);
-        if (whole !== undefined && offer(whole)) return;
-      }
-      if (!dropping) line += rest;
-      // A line's end, a line break of two characters, is let past the address's own length.
-      if (line.length > SIGN_IN_ADDRESS_MAX_CHARS + 2) {
-        line = "";
-        dropping = true;
-      }
-      if (seen > SIGN_IN_OUTPUT_MAX_CHARS) done(undefined);
-    });
-    stdout.on("close", () => {
-      if (!looking) return;
-      if (!dropping && line !== "" && offer(line)) return;
-      done(undefined);
-    });
+    const { address, stop } = readAddress(stdout, pick);
     void handle.exited.then(({ started }) => {
-      if (!started) done(undefined);
+      if (!started) stop();
     });
     // Its end is seen once what it printed has been read too, so its address comes first.
     const closed = new Promise<void>((resolve) => stdout.once("close", () => resolve()));
@@ -405,8 +474,6 @@ export const awayStarter =
       if (end.started) await within(closed, STOP_GRACE_MS);
       return end;
     });
-    let written = false;
-    // No code is taken once the program has ended: nothing would read it.
     let ended = false;
     void handle.exited.then(() => (ended = true));
     return {
@@ -414,16 +481,7 @@ export const awayStarter =
       end: handle.end,
       address,
       isRunning: () => !ended && child.kill(0),
-      write(text) {
-        if (written || ended) return false;
-        written = true;
-        try {
-          child.stdin!.write(text);
-          return true;
-        } catch {
-          return false;
-        }
-      },
+      write: writeOnce(child, handle),
     };
   };
 
@@ -468,9 +526,12 @@ export type SignInAnswer =
   | { result: "already" }
   /**
    * `id`: this sign-in's own mark, the one its end carries on the row (`lastSignInId`), so a page
-   * tells its own end from an earlier one's whatever order the two reach it in. Nothing else.
+   * tells its own end from an earlier one's whatever order the two reach it in. `link`, for the
+   * client that asked only: the page's own address, as its program printed it (`SIGN_IN_LINKS`),
+   * where it did within `SIGN_IN_LINK_WAIT_MS`; `takesCode`, that page can end on a code for
+   * `agent.sign-in.code`.
    */
-  | { result: "started"; id: string }
+  | { result: "started"; id: string; link?: string; takesCode?: true }
   /**
    * An away sign-in under way, for the client that asked only: the page's address (and, the device
    * way, the short code to type there). `expiresAt` is when the engine's own limit ends it, in
@@ -770,10 +831,15 @@ interface Away {
   by: string | null;
   /** The app's mark, known even when the answer with the program's id never arrives. */
   attempt: string | undefined;
-  /** The paste way's program's standard input, once its address has been handed over. */
-  write?: (text: string) => boolean;
+}
+
+/** The program's standard input for the code its page shows, once its address has been handed over. */
+interface TakesCode {
+  /** As `Away`'s: who it was handed to, who alone may send the code. */
+  by: string | null;
+  write: (text: string) => boolean;
   /** A code has been written to it. */
-  codeSent: boolean;
+  sent: boolean;
 }
 
 interface SignIn {
@@ -794,6 +860,9 @@ interface SignIn {
       }
     | undefined;
   away?: Away;
+  code?: TakesCode;
+  /** One on this computer that has waited `SIGN_IN_SLOW_MS`. */
+  slow?: true;
   over: boolean;
   cancel: (() => void)[];
   /** Ends every wait of it at once. */
@@ -1402,11 +1471,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         installCommand: seen?.broke?.again ?? line,
         // For the person to copy, where they run it or an app can't start it.
         signInCommand:
-          canSignIn || !everyApp ? signInCommand(agent, platform, startsHere.get(agent)) : null,
+          canSignIn || !everyApp
+            ? signInCommand(agent, platform, startsHere.get(agent), env)
+            : null,
         installing: installersRunning.has(agent) || following.has(agent),
         ...progress.get(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
+        ...(everyApp && !away && signIns.get(agent)?.slow && { signInSlow: true }),
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
         lastSignInId: lastSignIns.get(agent)?.id ?? null,
         signingInId: signIns.get(agent)?.child === undefined ? null : signIns.get(agent)!.id,
@@ -1439,6 +1511,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
       signingIn: going?.child !== undefined,
       signingInId: going?.child === undefined ? null : going.id,
+      ...(going?.slow && { signInSlow: true as const }),
       lastSignIn,
       // Its mark, with the end it is of: none without one, as for a folder no longer there.
       ...(lastSignIn === null ? {} : { lastSignInId: lastSignIns.get(key)?.id ?? null }),
@@ -1469,6 +1542,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           // The folder it is of: another folder's answer is news even when it reads the same.
           namedSeen(id)?.identity,
           activeOf(id)?.child === undefined ? null : activeOf(id)!.id,
+          activeOf(id)?.slow,
           lastOf(id),
           lastSignIns.get(id)?.id,
         ]),
@@ -2493,12 +2567,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * How a sign-in whose program ended, or whose login completed, ended when the look after says it
-   * is not signed in: an away one that took a code, `code-refused`; any other away one, `failed`
-   * or, when the program said its code ran out, `expired`.
+   * is not signed in: one that took a code, `code-refused`; any other away one, `failed` or, when
+   * the program said its code ran out, `expired`.
    */
   const unready = (signIn: SignIn, how: unknown): SignInEnd => {
+    if (signIn.code?.sent) return "code-refused";
     if (signIn.away === undefined) return "not-finished";
-    if (signIn.away.codeSent) return "code-refused";
     return how === "expired" ? "expired" : "failed";
   };
 
@@ -2515,6 +2589,23 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           )
         : clock.after(AWAY_SIGN_IN_LIMIT_MS, () => endSignIn(target, signIn, "expired", false)),
     );
+    if (signIn.away === undefined) {
+      let ended = false;
+      signIn.cancel.push(
+        clock.after(SIGN_IN_SLOW_MS, () => {
+          if (ended) return;
+          signIn.slow = true;
+          changed();
+        }),
+      );
+      // Its page is no way in from here, whatever the look after it says.
+      void child.exited.then(() => {
+        ended = true;
+        if (signIn.over || !signIn.slow) return;
+        delete signIn.slow;
+        changed();
+      });
+    }
     const next = (): void => {
       if (signIn.over) return;
       signIn.cancel.push(
@@ -2676,7 +2767,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     };
     if (starter !== undefined) {
       const way = agents.get(target.agent)?.deviceSignIn === undefined ? "paste" : "device";
-      going.away = { way, ...starter, codeSent: false };
+      going.away = { way, ...starter };
     }
     const stopped = new Promise<"stopped">((resolve) => (going.stop = () => resolve("stopped")));
     signIns.set(target.id, going);
@@ -2763,6 +2854,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "not-found" };
     }
     if (away) return pasteSignIn(target, going, launch, release);
+    const link = isKnown(target.agent) ? SIGN_IN_LINKS[target.agent] : undefined;
     let child: SetUpChild;
     try {
       const checked = await foundInTime(going, (signal) =>
@@ -2775,7 +2867,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         release();
         return { result: "failed", reason: "could-not-start" };
       }
-      child = setUp!.start(launch);
+      child = setUp!.start(launch, link && { pick: link.pick, input: link.takesCode });
     } catch {
       release();
       return { result: "failed", reason: "could-not-start" };
@@ -2795,7 +2887,33 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     going.child = child;
     changed();
     waitForSignIn(target, going, child);
-    return { result: "started", id: going.id };
+    const url = await inSignIn(going, SIGN_IN_LINK_WAIT_MS, child.address);
+    if (url === undefined) return { result: "started", id: going.id };
+    if (link?.takesCode && child.write !== undefined)
+      going.code = { by: null, write: (text) => child.write!(text), sent: false };
+    return {
+      result: "started",
+      id: going.id,
+      link: url,
+      ...(going.code !== undefined && { takesCode: true }),
+    };
+  };
+
+  /** What `given` settles with within `ms`, while `going` isn't over; else undefined. */
+  const inSignIn = async (
+    going: SignIn,
+    ms: number,
+    given: Promise<string | undefined> | undefined,
+  ): Promise<string | undefined> => {
+    if (given === undefined || going.over) return undefined;
+    let cancel = (): void => {};
+    const late = new Promise<undefined>((resolve) => {
+      cancel = clock.after(ms, () => resolve(undefined));
+    });
+    const over = new Promise<undefined>((resolve) => going.cancel.push(() => resolve(undefined)));
+    const found = await Promise.race([given, late, over]);
+    cancel();
+    return going.over || closed ? undefined : found;
   };
 
   /**
@@ -2828,13 +2946,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const expiresAt = clock.now() + AWAY_SIGN_IN_LIMIT_MS;
     changed();
     waitForSignIn(target, going, child);
-    let cancel = (): void => {};
-    const late = new Promise<undefined>((resolve) => {
-      cancel = clock.after(SIGN_IN_ADDRESS_WAIT_MS, () => resolve(undefined));
-    });
-    const over = new Promise<undefined>((resolve) => going.cancel.push(() => resolve(undefined)));
-    const url = await Promise.race([child.address, late, over]);
-    cancel();
+    const url = await inSignIn(going, SIGN_IN_ADDRESS_WAIT_MS, child.address);
     if (going.over || closed) return { result: "failed", reason: "could-not-start" };
     if (stale(target)) {
       dropStale(target, going);
@@ -2844,7 +2956,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       endSignIn(target, going, "failed", false);
       return { result: "failed", reason: "no-address" };
     }
-    going.away!.write = (text) => child.write(text);
+    going.code = { by: going.away!.by, write: (text) => child.write(text), sent: false };
     return { result: "started", id: going.id, way: "paste", url, expiresAt };
   };
 
@@ -3196,11 +3308,17 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const code = typeof payload.code === "string" ? payload.code.trim() : "";
         if (code === "" || code.length > SIGN_IN_CODE_MAX_CHARS || /[\s\p{Cc}]/u.test(code))
           return NOT_A_CODE;
-        const away = activeOf(target.id)?.away;
-        if (away?.write === undefined || away.codeSent || away.by !== starterOf(caller))
+        const going = activeOf(target.id);
+        const waits = going?.code;
+        if (waits === undefined || waits.sent || waits.by !== starterOf(caller))
           return NO_CODE_WAITED;
-        if (!away.write(`${code}\n`)) return NO_CODE_WAITED;
-        away.codeSent = true;
+        // One on this computer is any owner's app's to send to, so its code names the sign-in whose
+        // page showed it: a late one never reaches the sign-in after it.
+        const { attempt } = payload;
+        if (attempt === undefined ? going?.away === undefined : attempt !== going?.id)
+          return NO_CODE_WAITED;
+        if (!waits.write(`${code}\n`)) return NO_CODE_WAITED;
+        waits.sent = true;
         return { value: { result: "sent" } };
       },
       async "agent.sign-in.away.stop"(payload, _signal, caller) {

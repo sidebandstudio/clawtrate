@@ -62,9 +62,9 @@ function cardFirst(
 ) {
   const access = entry.access?.(from, to);
   if (context.record.view((state) => entry.billed?.(state, of, to))) return true;
+  if (entry.final || access === "more") return true;
   // Refused already where it would ask.
   if (entry.personsOnly) return false;
-  if (entry.final || access === "more") return true;
   if (access === "less") return runAsks(context, "manage", false);
   return runAsks(context, commandScope(entry.command));
 }

@@ -60,7 +60,7 @@ import { TURN_LIMIT_DEFAULT_MINUTES } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { commandScope } from "../src/wire/scopes.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const OPERATOR = "operator-secret-3873-5d1a-4e7c-b290";
@@ -991,9 +991,9 @@ describe("#9107: a bot turns on its fast mode", () => {
     s.asked();
     const lowered = (from: string, to: string) =>
       `Your effort went down from ${from} to ${to}, from your next run. The task shows it with Undo. ${SHORT}`;
-    expect(await faster(s)).toBe(lowered("high", "medium"));
+    expect(await faster(s)).toBe(lowered("High", "Medium"));
     expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
-    expect(await faster(s)).toBe(lowered("medium", "low"));
+    expect(await faster(s)).toBe(lowered("Medium", "Low"));
     expect(efforts(s)[1]).toMatchObject({ setting: "effort", from: "medium", to: "low" });
     // No level is lower, and there is no fast mode to offer: one sentence, and nothing changes.
     expect(await faster(s)).toBe(
@@ -1013,13 +1013,13 @@ describe("#9107: a bot turns on its fast mode", () => {
       // The effort is down before the card is answered.
       s.meanwhile.push(() => expect(ada(s)).toMatchObject({ effort: "medium", fast: false }));
       expect(await faster(s)).toBe(
-        "Your effort went down from high to medium, from your next run. The task shows it with " +
+        "Your effort went down from High to Medium, from your next run. The task shows it with " +
           `Undo. Fast mode was offered on a card and stays off. ${SHORT}`,
       );
       expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
       expect(s.lines()).toEqual([]);
       expect(await faster(s)).toBe(
-        "Your effort went down from medium to low, and fast mode is on, from your next run. The " +
+        "Your effort went down from Medium to Low, and fast mode is on, from your next run. The " +
           `task shows it with Undo. ${SHORT}`,
       );
       expect(ada(s)).toMatchObject({ effort: "low", fast: true });
@@ -1572,21 +1572,16 @@ describe("#3873: a bot changes its own access", () => {
       }
     });
 
-    it("#5129: only the person can remove a rule or change another bot's list", async () => {
+    it("#5129: only the person can change another bot's list", async () => {
       const s = setting();
       const askFirst = [own("message_bot")];
       for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
       s.asked();
       const asks = (more: Record<string, unknown>, name = "message_bot") =>
         s.call(askBeforeEachUse, { name, ...more });
-      const off = {
-        refused: `You can only add to this list. Only the person can take one off.${NOTHING}`,
-      };
-      expect(await asks({ on: false })).toEqual(off);
-      expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
       for (const on of [true, false, undefined])
         expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
-          refused: "You can only add to your own list. Only the person can change Kit's list.",
+          refused: "You can only change your own list. Only the person can change Kit's list.",
         });
       expect(await asks({ bot: "Nobody" })).toEqual({
         refused: `No bot of the person's has that name.${NOTHING}`,
@@ -1596,17 +1591,15 @@ describe("#3873: a bot changes its own access", () => {
       expect(s.lines()).toEqual([]);
     });
 
-    it("#5129: a bot only ever adds to its list: nothing it sends takes an entry off or puts another in its place", () => {
+    it("#5129, #9112: a bot's change is of the one entry it names: nothing it sends takes another off or puts one in its place", () => {
       const s = claude();
       const askFirst = [own("message_bot"), "shell", "mcp__mail"];
       s.ok("bot.update", { botId: "ada", askFirst });
       const turnId = s.asked();
       const tries: [string, unknown][] = [
-        ["ada:message_bot", []],
         ["ada:message_bot", null],
         ["ada:message_bot", ["web"]],
         ["ada:message_bot", [own("message_bot"), "web"]],
-        ["ada:shell", []],
         ["ada:shell", ["web"]],
         ["ada:mcp__mail", ["mcp__mail__send"]],
         ["ada:web", { remove: ["shell"] }],
@@ -1622,12 +1615,14 @@ describe("#3873: a bot changes its own access", () => {
       }
       expect(ada(s).askFirst).toEqual(askFirst);
       expect(s.lines()).toEqual([]);
-      // Whatever it is given, what it writes is an addition.
-      for (const value of [[], null, ["web"], { remove: ["shell"] }]) {
-        const wrote = s.record.view((state) =>
+      // What it writes takes off only what it is of, and whatever else it is given is an addition.
+      const write = (value: unknown) =>
+        s.record.view((state) =>
           SETTINGS["asks-first"]!.write("ada:shell", value, ["shell"], state),
         );
-        expect(wrote).toEqual({ botId: "ada", edit: { askFirst: { add: value } } });
+      expect(write([])).toEqual({ botId: "ada", edit: { askFirst: { remove: ["shell"] } } });
+      for (const value of [null, ["web"], { remove: ["shell"] }]) {
+        expect(write(value)).toEqual({ botId: "ada", edit: { askFirst: { add: value } } });
       }
     });
 
@@ -1797,6 +1792,85 @@ describe("#3873: a bot changes its own access", () => {
       expect(ada(s).askFirst).toEqual([own("message_bot")]);
     });
 
+    describe("#9112: a bot told it needn't ask before one thing", () => {
+      const stop = (s: Setting, name: string) => s.call(askBeforeEachUse, { name, on: false });
+      const ON = [own("message_bot"), "web", "mcp__mail__send"];
+      /** Ada, who asks before three things, in a run the person began. */
+      const asking = (askFirst = ON) => {
+        const s = claude();
+        s.ok("bot.update", { botId: "ada", askFirst });
+        s.asked();
+        return s;
+      };
+
+      it("#9112: only the press on its card takes that one thing off, and Undo puts it back", async () => {
+        const s = asking();
+        s.answers.push(DECLINE, ALLOW);
+        expect(await stop(s, "message_bot")).toEqual({ refused: DECLINED });
+        expect(ada(s).askFirst).toEqual(ON);
+        const said = "Ada no longer asks each time before messaging another bot.";
+        expect(await stop(s, "message_bot")).toBe(`${said}${TOLD}`);
+        expect(s.cards.map(({ prompt }) => prompt)).toEqual(
+          Array(2).fill("Let Ada stop asking each time before messaging another bot?"),
+        );
+        expect(ada(s).askFirst).toEqual(["web", "mcp__mail__send"]);
+        expect(texts(s)).toEqual([said]);
+        expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+        expect([...ada(s).askFirst].sort()).toEqual([...ON].sort());
+        expect(s.lines()[0]!.change).toMatchObject({
+          undone: true,
+          undoneText: "Ada asks each time before messaging another bot again.",
+        });
+      });
+
+      it("#9112: what its program does holds from the next run, and the line says when Ask before changes stays on", async () => {
+        const s = asking();
+        s.answers.push(ALLOW, ALLOW);
+        const web = "From its next run, Ada no longer asks each time before using the web.";
+        expect(await stop(s, "web")).toBe(`${web}${TOLD}`);
+        s.ok("bot.update", { botId: "ada", permissions: "ask" });
+        await stop(s, "message_bot");
+        expect(texts(s)[1]).toBe(
+          "Ada no longer asks each time before messaging another bot.\nAsk before changes is still on, so it may still ask.",
+        );
+      });
+
+      it("#9112: what isn't on the list changes nothing, and the bot is told what is", async () => {
+        const s = asking();
+        expect(await stop(s, "send_file")).toEqual({
+          refused:
+            "That isn't on what you ask about each time. Nothing was changed. On it: message_bot, web, mcp__mail__send.",
+        });
+        const all = asking(["mcp__mail", "mcp__mail__send"]);
+        expect(await stop(all, "mcp__mail__send")).toMatchObject({
+          refused: expect.stringContaining("All of mail is on your list too"),
+        });
+        for (const each of [s, all]) expect([each.cards, each.lines()]).toEqual([[], []]);
+      });
+
+      it("#9112: sending Gmail always asks, whatever the bot is told", async () => {
+        const s = asking();
+        expect(await stop(s, "send_gmail")).toEqual({
+          refused:
+            "Sending from a connected Google account always asks the person. Nothing was changed.",
+        });
+        expect(s.cards).toEqual([]);
+      });
+
+      it("#9112: a routine or another bot's message gets no card for it", async () => {
+        for (const began of ["routine", "messaged"] as const) {
+          const s = claude();
+          s.ok("bot.update", { botId: "ada", askFirst: ON });
+          await s[began]();
+          expect(await stop(s, "message_bot"), began).toMatchObject({
+            refused: expect.any(String),
+          });
+          expect(s.cards, began).toEqual([]);
+          expect(ada(s).askFirst, began).toEqual(ON);
+        }
+      });
+    });
+
     it("#5129: in a routine's run it is refused, never put on a card", async () => {
       const s = setting();
       s.routine();
@@ -1840,13 +1914,6 @@ describe("#3873: a bot changes its own access", () => {
     expect(ada(s)).toEqual(before);
   });
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame = {}) {
