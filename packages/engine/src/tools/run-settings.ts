@@ -5,6 +5,7 @@
 // for a person who names nothing, and never turns fast mode on for that without their press.
 import { levelName } from "@clawtrate/agents";
 import { z } from "zod";
+import type { BotRow } from "../bots/record.ts";
 import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
 import { modelsFor } from "../bots/effort.ts";
@@ -19,6 +20,7 @@ import {
   WEEK_TOKENS_MIN,
   type BotWeek,
 } from "../wire/frames.ts";
+import { OTHER_BOT, otherBot } from "./asked-bots.ts";
 import { changeSetting, runAsks } from "./change-setting.ts";
 import { ofPerson } from "./subscriptions.ts";
 import {
@@ -38,14 +40,15 @@ const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
 
 /** The level `asked` names from `now`, the one that runs: itself, or one up or down in `offered`. */
-function levelFrom(asked: string, offered: readonly string[], now: string | null) {
+function levelFrom(asked: string, offered: readonly string[], now: string | null, whose = "Your") {
   if (asked !== "higher" && asked !== "lower") return { level: asked };
   const at = now === null ? -1 : offered.indexOf(now);
   const level = at < 0 ? undefined : offered[at + (asked === "higher" ? 1 : -1)];
   if (level !== undefined) return { level };
   const end = asked === "higher" ? "highest" : "lowest";
+  const model = `${whose === "Your" ? "your" : "its"} model`;
   return {
-    unchanged: `Your effort is already ${now === null ? "your model's own" : levelName(now)}, the ${end} your model offers. Nothing was changed.`,
+    unchanged: `${whose} effort is already ${now === null ? `${model}'s own` : levelName(now)}, the ${end} ${model} offers. Nothing was changed.`,
   };
 }
 
@@ -84,6 +87,24 @@ function own(context: ToolContext) {
   });
   if (found?.bot.status !== "ready" || !isOffered(found.bot.agent)) return refuse(NOT_READY);
   return found;
+}
+
+/** What a change of another bot's effort to `asked` is, or what to say when it changes nothing. */
+function otherEffort(asked: string, bot: BotRow, context: ToolContext) {
+  const model = context.record.view((state) => modelOf(state, bot));
+  const offered = model?.efforts ?? [];
+  if (offered.length === 0)
+    return refuse(`${bot.name}'s model doesn't offer a choice of effort. Nothing was changed.`);
+  const now = effortOn(model, bot.effort);
+  const found = levelFrom(asked, offered, now, `${bot.name}'s`);
+  if (found.level === undefined) return { unchanged: found.unchanged };
+  if (!offered.includes(found.level))
+    return refuse(
+      `${bot.name}'s model doesn't offer that effort. It offers: ${offered.map(levelWithId).join(", ")}. Nothing was changed.`,
+    );
+  return now === found.level
+    ? { unchanged: `${bot.name}'s effort is already ${levelName(now!)}. Nothing was changed.` }
+    : { level: found.level };
 }
 
 /** A level by the name the person's menu has, and the id `set_effort` takes where that is another. */
@@ -145,7 +166,8 @@ function effortChange(asked: string, context: ToolContext) {
 export const setEffort = defineTool({
   name: "set_effort",
   description:
-    "Changes your own effort, how hard you think, as the effort menu in your settings does. Call " +
+    "Changes your own effort, how hard you think, as the effort menu in your settings does, or " +
+    'another bot\'s, as in "make Otto think harder", with that one as bot. Call ' +
     'it at once with higher for "think harder" or "think more", and with lower for "think less" or ' +
     '"don\'t overthink": that is one level from what runs now, whatever it is set to. Or name a ' +
     "level your model offers. Higher uses the person's plan faster. The task shows a line saying " +
@@ -159,9 +181,17 @@ export const setEffort = defineTool({
       .describe(
         "higher or lower for one level up or down, or a level your model offers, such as medium.",
       ),
+    bot: OTHER_BOT,
   },
-  refusal({ effort: asked }, context) {
+  refusal({ effort: asked, bot: named }, context) {
     const { botId, taskId, turnId } = context;
+    const other = otherBot(context, named);
+    if (other !== undefined) {
+      const { level: to } = otherEffort(asked, other, context);
+      if (to === undefined) return undefined;
+      const change = { botId, taskId, turnId, setting: "bot-effort", of: other.id, to };
+      return context.refusal("setting.change.bot", change);
+    }
     const chat = chatEffort(asked, context);
     if (chat !== undefined) {
       if (chat.to === undefined) return undefined;
@@ -173,7 +203,14 @@ export const setEffort = defineTool({
     const payload = { botId, taskId, setting: "effort", effort: change.effort };
     return context.refusal("bot.run-setting.change", payload);
   },
-  async run({ effort: asked }, context) {
+  async run({ effort: asked, bot: named }, context) {
+    const other = otherBot(context, named);
+    if (other !== undefined) {
+      const change = otherEffort(asked, other, context);
+      if (change.level === undefined) return change.unchanged;
+      const said = await changeSetting(context, "bot-effort", other.id, change.level, "");
+      return `${said} It holds from ${other.name}'s next run.`;
+    }
     const chat = chatEffort(asked, context);
     if (chat !== undefined) {
       if (chat.to === undefined) return chat.unchanged;
