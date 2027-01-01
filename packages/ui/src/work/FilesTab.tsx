@@ -103,8 +103,11 @@ import {
 
 export type Level =
   | { kind: "task" }
-  /** `shown`: on the engine, its path in the engine's names; the path itself is never shown. */
-  | { kind: "folder"; path: string; shown?: string; from: string | null }
+  /**
+   * `shown`: on the engine, its path in the engine's names; the path itself is never shown. `filter`:
+   * what was typed over its list when something was opened from it, for Back.
+   */
+  | { kind: "folder"; path: string; shown?: string; filter?: string; from: string | null }
   | {
       kind: "file";
       source: "task" | "workspace";
@@ -749,6 +752,7 @@ export function FilesTab({
           bot={bot}
           path={level.path}
           loaded={loaded}
+          filtered={level.filter}
           name={level.shown?.split("/").pop()}
           engine={connection.engine === true}
           online={online}
@@ -758,8 +762,9 @@ export function FilesTab({
           headingRef={headingRef}
           onRows={settleLevel}
           onBack={back}
-          onOpen={(entry) =>
-            entry.kind === "directory"
+          onOpen={(entry, filter) => {
+            setStack((raw) => raw.map((each) => (each === level ? { ...level, filter } : each)));
+            return entry.kind === "directory"
               ? push(
                   {
                     kind: "folder",
@@ -782,8 +787,8 @@ export function FilesTab({
                     from: null,
                   },
                   `folder:${entry.path}`,
-                )
-          }
+                );
+          }}
         />
       )}
       {level.kind === "file" && (
@@ -1472,6 +1477,7 @@ function FolderLevel({
   bot,
   path,
   loaded,
+  filtered = "",
   name,
   engine,
   online,
@@ -1488,6 +1494,8 @@ function FolderLevel({
   bot: string;
   path: string;
   loaded: React.RefObject<Record<string, number>>;
+  /** What was typed over the list when something was opened from it. */
+  filtered?: string | undefined;
   /** On the engine, the folder's name as it gave it. */
   name: string | undefined;
   engine: boolean;
@@ -1499,7 +1507,7 @@ function FolderLevel({
   /** Called once the folder's rows have rendered: focus and scroll can go back to them. */
   onRows: () => void;
   onBack: () => void;
-  onOpen: (entry: WorkspaceEntry) => void;
+  onOpen: (entry: WorkspaceEntry, filter: string) => void;
 }) {
   const folder = useWorkspaceFolder(bridge, botId, path, online, loaded);
   const rowsAt = folder.checkedAt;
@@ -1515,7 +1523,7 @@ function FolderLevel({
   };
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(filtered);
   const query = folded(filter.trim());
   const sorted = useMemo(
     () =>
@@ -1547,10 +1555,10 @@ function FolderLevel({
           mark={marks.get(entry.path)}
           bot={bot}
           now={now}
-          onOpen={() => open(entry)}
+          onOpen={() => open(entry, filter)}
         />
       )),
-    [shown, marks, bot, now, open],
+    [shown, marks, bot, now, open, filter],
   );
   const partial = folder.entries.length < folder.totalEntries;
   const moreRef = useRef<HTMLButtonElement>(null);
