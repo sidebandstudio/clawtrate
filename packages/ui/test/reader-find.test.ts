@@ -5,12 +5,12 @@
 
 import { MAX_FIND_MATCHES, type ChatFile } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { foldCase } from "../src/work/fold-case.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
 import {
   findCount,
   findMatches,
   findScope,
-  foldCase,
   isFindKey,
   PART_SHOWN,
   workspaceScope,

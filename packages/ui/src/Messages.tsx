@@ -42,6 +42,7 @@ import {
   type RefObject,
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { ControlsContext } from "./announcer.ts";
 import { haptic } from "./haptics.ts";
 import { composing } from "./held-keys.ts";
 import { newDraft, type Draft } from "./routines/draft.ts";
@@ -153,7 +154,10 @@ type MessageEnv = {
 const MessageContext = createContext<MessageEnv | null>(null);
 // The toolbar and the speaker's name do not depend on the stream of text in this chat.
 // Only quotes and the open thread need the whole transcript.
-type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot" | "task"> & {
+export type MessageControls = Omit<
+  MessageEnv,
+  "transcript" | "connected" | "routineBot" | "task"
+> & {
   reactions: Transcript["reactions"];
   branch?: ((messageId: string) => Promise<void>) | undefined;
   replies: ReadonlySet<string> | undefined;
@@ -163,7 +167,6 @@ type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot
    */
   makeRoutine?: ((words: string, filesOf?: string) => void) | undefined;
 };
-const ControlsContext = createContext<MessageControls | null>(null);
 const RepliesContext = createContext<ReadonlyMap<string, Replies> | null>(null);
 
 export function MessageProvider({ env, children }: { env: MessageEnv; children: ReactNode }) {
@@ -343,9 +346,6 @@ export const useMessageTranscript = () => useContext(MessageContext)?.transcript
 
 /** The task a message is drawn in, and what may be done there; null outside a transcript. */
 export const useMessageEnv = () => useContext(ControlsContext);
-
-/** The conversation's one polite live region, where a message is drawn in one; else null. */
-export const useConversationAnnounce = () => useMessageEnv()?.announce ?? null;
 
 /**
  * A bubble with what can be done with it: its reactions under it, its replies link, and react,

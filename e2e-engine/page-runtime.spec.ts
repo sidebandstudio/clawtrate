@@ -397,7 +397,6 @@ test("F-065 a page that loses its view after it has started says so too", async 
     }`,
   });
   await expect(react.getByRole("button")).toHaveText("1 card");
-  await page.waitForTimeout(400);
   await react.getByRole("button").click();
   await expect(page.locator("body")).toHaveAttribute("data-error", /null|length/);
 
@@ -410,7 +409,6 @@ test("F-065 a page that loses its view after it has started says so too", async 
     </script>`,
   });
   await expect(grown.getByRole("button")).toBeVisible();
-  await page.waitForTimeout(400);
   await grown.getByRole("button").click();
   await expect(page.locator("body")).toHaveAttribute("data-error", /too complex/);
 });
@@ -714,7 +712,6 @@ test("F-065 a failure with no words, or after a held-back start, still says the 
       return <button onClick={() => breakIt(true)}>Break</button>
     }`,
   });
-  await page.waitForTimeout(400);
   await react.getByRole("button").click();
   await expect(page.locator("body")).toHaveAttribute("data-error", /^The page stopped\./);
 

@@ -22,6 +22,7 @@ import { LAN_FOLDER, LAN_KEY_FILE } from "../src/lan/key.ts";
 import { runCopied, runLanOn, runPair, runServe, runStatus } from "../src/serve.ts";
 import { PortTakenError } from "../src/start.ts";
 import { identityOf } from "../src/subscriptions/home.ts";
+import { chatEngine, chatService, soon } from "./chat-service-stand-in.ts";
 import { addDevice } from "./helpers.ts";
 import {
   connect,
@@ -489,6 +490,31 @@ it("#7319: only the folders that came with the home count as the ones they were,
   });
   expect(before.home).not.toBe(at);
   expect(named(copy, "Mine")).toMatchObject({ home: realpathSync(elsewhere), identity: "1:1" });
+});
+
+it("#9203: a copy stays off the chat service until its bots work here, and is an engine of its own there", async () => {
+  const service = await chatService();
+  const old = await chatEngine(service, { serial: OLD_MAC });
+  await old.link();
+  await old.close();
+  const [first] = service.signedIn;
+  const times = service.signedIn.length;
+
+  const copy = await chatEngine(service, { home: copyOf(old.home), serial: NEW_MAC });
+  await expect(copy.call("start", { service: "slack" })).rejects.toThrow("was copied to");
+  copy.clock.advance(HOUR);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(service.signedIn).toHaveLength(times);
+
+  // The service knows this engine for nobody's: the links stay with the one it was copied from.
+  service.ready = { links: [] };
+  const calls = service.calls.length;
+  expect((await copy.ask("call", "copied.answer", { here: true })).ok).toBe(true);
+  await soon(() => expect(service.signedIn).toHaveLength(times + 1));
+  expect(service.signedIn.at(-1)).not.toBe(first);
+  await soon(() => expect(copy.links()?.links).toMatchObject([{ trouble: "ended" }]));
+  expect(service.calls.slice(calls)).toEqual([]);
+  expect(service.links.size).toBe(1);
 });
 
 it("#7319: a home that is another folder on the same Mac is the same engine: what waited in it runs", async () => {

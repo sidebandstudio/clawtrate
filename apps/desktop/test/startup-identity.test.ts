@@ -2074,7 +2074,9 @@ describe("Mac computer use at launch", () => {
       `if (process.argv.length === 2) console.log("ready");
       else process.stdin.on("data", (data) => {
         const asked = String(data);
-        const use = "0 0 0 0 0 0 60.000 0";
+        const typed = ${at("typed")};
+        const keys = fs.existsSync(typed) ? [...fs.readFileSync(typed, "utf8")].length : 0;
+        const use = keys + " 0 0 0 0 0 60.000 0";
         if (asked === "i" && fs.existsSync(${at("screen")}))
           return process.stdout.write(require("node:child_process").execFileSync(${at("asks")}, [fs.readFileSync(${at("screen")}, "utf8")]));
         if (asked === "i") return console.log(fs.existsSync(${at("prompt")}) ? "dialog" : "clear");
