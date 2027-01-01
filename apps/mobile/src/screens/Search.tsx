@@ -84,8 +84,6 @@ import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
-const BAR_RESIZE_MS = 500;
-
 /** Where a result goes: the app pushes it over Search. */
 export type SearchTarget =
   | SearchPlace
@@ -302,7 +300,8 @@ export function Search({
   useLayoutEffect(() => {
     bar?.setOptions({
       title: W.search,
-      headerTransparent: false,
+      // The stacked field can grow without resizing the screen. Follow its local safe area.
+      headerTransparent: true,
       headerBackTitle: "",
       headerSearchBarOptions: {
         ref: systemField,
@@ -335,19 +334,6 @@ export function Search({
       },
     });
   }, [bar, search, c]);
-  // When the text size changes mid-search, the field grows over the scopes until the bar is laid out
-  // again, which a change of headerTransparent does. Asked for at once, it comes before iOS has
-  // resized the field and changes nothing.
-  const barScale = useRef(fontScale);
-  useEffect(() => {
-    if (barScale.current === fontScale) return;
-    barScale.current = fontScale;
-    const timer = setTimeout(() => {
-      bar?.setOptions({ headerTransparent: true });
-      requestAnimationFrame(() => bar?.setOptions({ headerTransparent: false }));
-    }, BAR_RESIZE_MS);
-    return () => clearTimeout(timer);
-  }, [bar, fontScale]);
   // The bar's field takes focus only once the push has drawn it, and its first push only, so Back
   // from a result leaves the keyboard down. Folding the Duo gives it the query typed beside the
   // list.
@@ -735,7 +721,7 @@ export function Search({
   return (
     <ScreenFrame
       pane={besideChat ? "list" : undefined}
-      top={!bar}
+      top={bar ? "local" : true}
       bottom={false}
       style={{ flex: 1, backgroundColor: c.bg }}
     >

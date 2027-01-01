@@ -105,6 +105,7 @@ vi.mock("react-native-reanimated", async (load) => {
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaView: "SafeAreaView",
+  SafeAreaProvider: "SafeAreaProvider",
 }));
 vi.mock("@legendapp/list/keyboard", async () =>
   (await import("./legend-list-native.ts")).legendListKeyboard(),
@@ -1173,7 +1174,7 @@ describe("#3483: Search under the system navigation bar", () => {
     const { renderer, setOptions, options, systemField, pushEnds } = await barred();
     expect(setOptions.mock.lastCall![0]).toMatchObject({
       title: "Search",
-      headerTransparent: false,
+      headerTransparent: true,
     });
     expect(options()).toMatchObject({
       placeholder: "Search",
@@ -1342,19 +1343,15 @@ describe("#3483: Search under the system navigation bar", () => {
     expect(cancelled).toEqual([1]);
   });
 
-  it("#8493: the bar's Close reaches Search on every iOS, and the bar is laid out again when the text size changes, so its field stays clear of the scopes", async () => {
-    const { cover, options, setOptions } = await barred();
-    // iOS tells the app of Close only for a field in a row of its own.
+  it("#8493: the stacked field keeps Close and the scopes use the bar's own safe area at larger sizes", async () => {
+    const { renderer, options, cover } = await barred();
     expect(options().placement).toBe("stacked");
-    const before = setOptions.mock.calls.length;
     native.window.fontScale = 3.12;
     await cover(false);
-    // Not at once: iOS hasn't resized the field yet.
-    expect(setOptions.mock.calls).toHaveLength(before);
-    await act(() => sleep(600));
-    expect(
-      setOptions.mock.calls.slice(before).map(([{ headerTransparent }]) => headerTransparent),
-    ).toEqual([true, false]);
+    const local = renderer.root.findByType("SafeAreaProvider" as never);
+    const frame = local.findByType("SafeAreaView" as never);
+    expect(frame.props.edges).toContain("top");
+    expect(frame.findAllByProps({ testID: "search-scope-row" }).length).toBeGreaterThan(0);
   });
 
   it("#3220: the bar's Close hides the scopes at once and goes a frame later with what it found, so they never show through its field as the bar grows back", async () => {
