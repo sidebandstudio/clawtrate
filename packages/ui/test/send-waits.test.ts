@@ -166,6 +166,32 @@ it("#6968: once someone joins the engine, the owner's field says After beside a 
   expect(mine.notices).toEqual([]);
 });
 
+it("#8089: with a team, a message waiting beside someone else's run offers no Tell it now, and one beside the owner's own run does", async () => {
+  const at = await world({ people: true });
+  const own = await chat(at, at.owner);
+  await own.begin();
+  at.got.length = 0;
+  const shared = await chat(at, at.owner);
+  await (await chat(at, await unmarked(at), shared.key)).begin();
+  await at.person("Sam", "member");
+  for (const here of [own, shared]) {
+    const { key } = here;
+    await here.apply({
+      ...{ type: "sendMessage", key, text: TEXT, mode: "queue", attachmentIds: [] },
+    });
+    await here.settled(() => here.turns().at(-1)?.status === "queued", "it to wait");
+  }
+  await shared.settled(() => shared.row()?.waitingApart?.length === 1, "the engine to say so");
+  expect(shared.offersNow()).toBe(false);
+  expect(own.offersNow()).toBe(true);
+  // Told to its own run, as that is still offered.
+  await own.apply({
+    ...{ type: "sendQueuedNow", key: own.key, messageId: own.turns().at(-1)!.messageId },
+  });
+  await own.settled(() => at.got.some((each) => each.how === "told"), "the run to be told");
+  expect(shared.kept(TEXT)).toBe(1);
+});
+
 it("#6968: beside a run the owner speaks in on a call, another device's field says After, and the owner's Now", async () => {
   const at = await world();
   const { client } = at.owner;

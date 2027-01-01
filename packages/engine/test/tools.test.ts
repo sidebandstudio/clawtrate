@@ -3109,6 +3109,7 @@ if (process.argv[2] === "serve") {
       "ask_again",
       "ask_before_each_use",
       "check_bot",
+      "read_usage",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",

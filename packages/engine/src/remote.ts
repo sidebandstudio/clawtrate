@@ -1082,7 +1082,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const move = async (machineId: string, link: Link, body: Members): Promise<void> => {
     const { id } = body;
     if (!isText(id)) return;
-    const answer = (reply: { value: Payload } | { reason: string }): void => {
+    const answer = (
+      reply:
+        | { value: Payload }
+        | { reason: string; unfinishedBot?: string; unfinishedCreatedAt?: number },
+    ): void => {
       // A refused part ends its move, also while the link stays up. Once the time ran out nothing
       // is held, and the list stays: if a person allows more, the rest comes only held again.
       if ("reason" in reply && reply.reason !== MOVE_NOT_ALLOWED) link.arriving.clear();
@@ -1130,7 +1134,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       answer({ value });
     } catch (error) {
       // Only the move's own words reach the machine.
-      answer({ reason: error instanceof MoveRefused ? error.message : MOVE_NOT_TAKEN });
+      if (!(error instanceof MoveRefused)) return answer({ reason: MOVE_NOT_TAKEN });
+      const { message: reason, unfinishedBot } = error;
+      answer({
+        reason,
+        ...(unfinishedBot && {
+          unfinishedBot: unfinishedBot.id,
+          unfinishedCreatedAt: unfinishedBot.createdAt,
+        }),
+      });
     }
   };
 

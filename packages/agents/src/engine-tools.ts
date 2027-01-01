@@ -165,6 +165,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "list_devices",
   // Shows the person the button that opens Invite; it invites nobody.
   "invite_someone",
+  // Reads what the plans have left and what the bots used; it changes nothing.
+  "read_usage",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
   "check_for_update",
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
@@ -194,8 +196,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // back on, and changing when it runs or what it is sent, ask as making one does.
   "pause_routine",
   "remove_routine",
-  // Turns the bot's own fast mode off, with a line in the task the person can undo: it only uses
-  // less of the person's plan. It never turns it on, and changing its effort asks.
+  // Makes the bot quicker, or turns its own fast mode on or off, with a line in the task the person
+  // can undo. Only the person's own message does, and what costs them money asks on a card of its own.
   "set_fast_mode",
   // Lowers the bot's own daily run limit when the person asks it to, with a line in the task the
   // person can undo. It never raises it or turns it off.
@@ -321,8 +323,9 @@ function newTimes(input: Record<string, unknown>): string | undefined {
   return words === null ? undefined : `${words} ${zoneCity(zone)}`;
 }
 
-/** An effort level as the effort menu names it: "high" is "High". */
-export const levelName = (level: string): string => level.charAt(0).toUpperCase() + level.slice(1);
+/** An effort level as the effort menu names it (`levelWord` in `@clawtrate/ui`): "high" is "High". */
+export const levelName = (level: string): string =>
+  level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1);
 
 /** "send_file" as a person would read it: "Send file". */
 const readable = (tool: string) => {
@@ -426,6 +429,8 @@ export function engineToolPrompt(
       return "Offer to open Voice settings";
     case "invite_someone":
       return "Offer to open Invite";
+    case "read_usage":
+      return "Read what was used and what is left";
     case "list_devices":
       return "List your paired devices";
     case "check_for_update":

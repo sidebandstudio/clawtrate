@@ -71,7 +71,8 @@ const settingsRules = (tools: string) =>
   "can't see what a run costs: Settings › Usage shows the person tokens and cost.";
 
 export const SETTINGS_RULES = settingsRules(
-  "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
+  "read_usage says how much of the person's plans is used and left, and what each bot used this week; " +
+    "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
     "it: repair once, then check again; " +
     "list_subscriptions shows each subscription, whether it is signed in or at its usage limit, its " +
     "models and the bots on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
@@ -121,7 +122,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
-  "set_fast_mode turns your own fast mode off, never on; set_run_limit lowers your own daily run " +
+  "set_fast_mode makes you quicker, and turns fast mode on or off when they name it; set_run_limit lowers your own daily run " +
   "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
   "weekly limit in tokens; " +
   (elsewhere

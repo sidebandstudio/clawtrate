@@ -18,7 +18,7 @@ import type {
   ProgramLaunch,
   SignInInput,
 } from "../adapter.ts";
-import { COULD_NOT_LOOK } from "../adapter.ts";
+import { COULD_NOT_LOOK, doesntStart } from "../adapter.ts";
 import { ASK_DEADLINE_MS, askPrompt, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
@@ -342,7 +342,7 @@ export class ClaudeAdapter implements AgentAdapter {
    * limits when `readLimits` says so. Signed out on macOS, the keychain list too.
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const { claudePath, platform, files } = this.#options;
+    const { claudePath, platform = process.platform, files } = this.#options;
     const noted = notingLauncher("claude", files ?? THESE_FILES);
     const executable = await findClaude(input.env, claudePath, platform, noted.files).catch(
       () => undefined,
@@ -364,15 +364,18 @@ export class ClaudeAdapter implements AgentAdapter {
         if (waitMs !== undefined)
           void (this.#options.clock ?? SYSTEM_CLOCK).sleep(waitMs).then(stop);
         try {
-          const { code, stdout } = await runProgram(start, call, "Claude Code", cut.signal);
-          return { exitCode: code ?? -1, stdout };
+          const ended = await runProgram(start, call, "Claude Code", cut.signal);
+          const { code, signal, stdout } = ended;
+          return { exitCode: code ?? -1, ...(signal && { signal }), stdout };
         } finally {
           input.signal.removeEventListener("abort", stop);
         }
       },
-      this.#options.platform,
+      platform,
     );
     this.#keepVersion(executable, stamp, status.version);
+    if (status.doesntStart !== undefined)
+      return doesntStart(platform === "win32" && status.doesntStart === "refused", stamp);
     if (status.signedIn === null) return COULD_NOT_LOOK;
     const seen = {
       ...(status.version === undefined ? {} : { version: status.version }),

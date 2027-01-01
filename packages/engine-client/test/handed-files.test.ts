@@ -872,7 +872,7 @@ describe("a handed file read for a save, a piece at a time", () => {
     expect(save).toMatchObject({ name: file!.name, size: big.length });
     const got = await all(save.pieces());
     expect(got.map((piece) => piece.length)).toEqual([512 * 1024, 512 * 1024, 4321]);
-    expect(Buffer.concat(got)).toEqual(big);
+    expect(Buffer.concat(got).equals(big)).toBe(true);
     const offsets = fileReads(me)
       .slice(before)
       .map((frame) => (frame.payload as { offset: number }).offset);
@@ -1028,7 +1028,7 @@ describe("a picture a bot hands over that is larger than a viewer is handed whol
       offset += parts.at(-1)!.byteLength;
       if (read.done) break;
     }
-    expect(Buffer.concat(parts)).toEqual(banner);
+    expect(Buffer.concat(parts).equals(banner)).toBe(true);
   });
 
   it("#3358: is a picture up to the most a person can send, and a file past it", () => {

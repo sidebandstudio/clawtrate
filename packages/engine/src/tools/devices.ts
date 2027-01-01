@@ -324,7 +324,6 @@ export const turnSharingOff = defineTool({
   },
 });
 
-/** The tools for the devices paired with the engine. */
 export const inviteSomeone = defineTool({
   name: "invite_someone",
   description:
@@ -344,4 +343,5 @@ export const inviteSomeone = defineTool({
   },
 });
 
+/** The tools for the devices paired with the engine. */
 export const DEVICE_TOOLS = [listDevices, renameDevice, removeDevice, turnSharingOff] as const;

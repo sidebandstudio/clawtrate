@@ -24,7 +24,13 @@ import {
 import { botInstalls } from "./install-agent.ts";
 import { botNamed } from "./message-bot.ts";
 import type { SettingTarget } from "../setting-refusal.ts";
-import { agentRow, opensSignIn, refusedCopy, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
+import {
+  agentRow,
+  brokenCopy,
+  opensSignIn,
+  refusedCopy,
+  SUBSCRIPTION_REFUSALS,
+} from "./subscriptions.ts";
 import { defineTool, NO_TURN, refuse, type ToolContext, type ToolPrograms } from "./tool.ts";
 
 /** What the engine's own look has besides the programs, once its server listens (`readHelp`). */
@@ -155,7 +161,7 @@ function cantStart(state: StateView, bot: BotRow): { line: string; choose?: true
 
 /** The program, on the engine's computer. */
 function program(
-  { agent, state, launcherRefused }: HelpAnswer["agents"][number],
+  { agent, state, launcherRefused, doesntStart }: HelpAnswer["agents"][number],
   context: ToolContext,
   programs: ToolPrograms,
   answer: HelpAnswer,
@@ -186,6 +192,11 @@ function program(
   };
   // With no subscription, or one nothing starts on, how the program stands isn't what to repair.
   if (subscription === null || subscription?.homeChanged === true) return;
+  if (doesntStart) {
+    found.setting = { place: "agent", id: agent };
+    found.wrong.push(`${brokenCopy(agent)}. Only the person can install it again.`);
+    return;
+  }
   if (state === "not-found" || state === "not-signed-in") {
     found.setting =
       state === "not-found" || !subscription || subscription.id === agent
