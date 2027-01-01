@@ -1089,12 +1089,14 @@ export class EngineRoom implements EnginePort {
    */
   #endHeld(delivery: ChatDelivery): HeldRun[] {
     const { audience, kind, linkId, service, threadId } = delivery;
-    // A private conversation at Discord is one chat, whichever way a question there came.
-    const whole = kind !== "stop" && service === "discord" && audience === "private";
+    // A private conversation is one chat, whichever way or in which thread a question there came. In
+    // Slack only what was written there is of it, and not an "Ask" about a message elsewhere.
+    const whole = kind !== "stop" && audience === "private";
     const gone = this.#letGo(
       (one, pending) =>
         one.linkId === linkId &&
-        (whole || one.threadId === threadId) &&
+        (one.threadId === threadId ||
+          (whole && (service === "discord" || pending?.direct === true))) &&
         (kind === "stop" || (pending !== undefined && pending.sentAt < delivery.sentAt)),
       "ended",
     );
