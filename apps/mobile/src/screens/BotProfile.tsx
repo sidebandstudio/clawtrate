@@ -496,7 +496,7 @@ export function BotProfile({
   tasks,
 }: Props) {
   const runtime = useRuntime();
-  const { client, send, engine } = runtime;
+  const { client, drafts, redact, send, engine } = runtime;
   const machine = useMachine();
   const { c, scheme } = useTheme();
   const navBar = useNavBar();
@@ -936,9 +936,13 @@ export function BotProfile({
   const memoriesPage = detail?.kind === "memories";
   // Keep Memory mounted under its pages so Back finds the list and draft where they were left.
   const memoriesShown = memoriesPage || inMemories;
+  const { createdAt } = bot;
   const editor = useMemo(
-    () => (memoriesShown ? memoryEditor(client, draftKey) : undefined),
-    [client, draftKey, memoriesShown],
+    () =>
+      memoriesShown
+        ? memoryEditor({ client, drafts, redact }, draftKey, { id: bot.id, createdAt })
+        : undefined,
+    [bot.id, client, createdAt, draftKey, drafts, memoriesShown, redact],
   );
   const rootShown =
     roots.status !== "ready" || roots.value.some(({ file, error }) => error || file?.hash);

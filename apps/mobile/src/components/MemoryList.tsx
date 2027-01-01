@@ -58,6 +58,7 @@ import {
 } from "../../../../packages/ui/src/memory/memory-edits.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { tasksToCome } from "../presentation/access.ts";
+import { memoryKey } from "../drafts.ts";
 import { profileDrafts } from "../profile-drafts.ts";
 import { profileWords } from "../profile-read.ts";
 import type { Runtime } from "../runtime.ts";
@@ -133,16 +134,35 @@ type Editing = {
 const blank: Editing = { busy: false, draft: null, failure: null, forgotten: null, lost: null };
 const drafts = profileDrafts<Store<Editing>>();
 
-/** Keep the person's words across visits, never an untouched source or a read still out. */
-export function memoryEditor(client: Runtime["client"], key: string) {
+/**
+ * Keep the person's words across visits and launches, never an untouched source or a read still
+ * out. Without `bot`, About you's.
+ */
+export function memoryEditor(
+  { client, drafts: saved, redact }: Pick<Runtime, "client" | "drafts" | "redact">,
+  key: string,
+  bot?: { id: string; createdAt: number | undefined },
+) {
   const kept = drafts(client);
   const existing = kept.get(key);
   if (existing) return existing;
   const store = createStore(blank);
+  const place = memoryKey(client.store.get().connection, bot);
+  let before: MemoryDraft | null = null;
   store.subscribe(({ draft }) => {
-    if (draft && draft.text !== ("item" in draft ? draft.source : "")) kept.set(key, store);
+    const changed = draft && draft.text !== ("item" in draft ? draft.source : "");
+    if (changed) kept.set(key, store);
     else if (kept.get(key) === store) kept.delete(key);
+    if (place && draft !== before && (changed || before))
+      saved.setMemory(place, changed ? draft : null, redact);
+    before = draft;
   });
+  const restore = () => {
+    const draft = place && saved.memory(place);
+    if (draft && !store.get().draft) store.update((was) => ({ ...was, draft }));
+  };
+  if (saved.loaded()) restore();
+  else void saved.ready.then(restore);
   return store;
 }
 
