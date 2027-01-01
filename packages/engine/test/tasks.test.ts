@@ -1031,9 +1031,13 @@ describe("text cut short", () => {
   it("#9463: a preview leaves out the marks of a list and a quote, and keeps a dash in the words", () => {
     const record = testRecord();
     const taskId = newTask(record, 1000, "bot-1", "Marks");
-    say(record, taskId, "Left to do:\n\n- Milk\n  - 10 - 3 eggs\n> - Bread\n\n5 > 3 - easy.");
+    say(
+      record,
+      taskId,
+      "Left to do:\n\n- Milk\n  - 10 - 3 eggs\n> - Bread\n* Tea\n\n5 > 3 - easy.",
+    );
     expect(listed(record, taskId)?.preview).toBe(
-      "Left to do: Milk 10 - 3 eggs Bread 5 > 3 - easy.",
+      "Left to do: Milk 10 - 3 eggs Bread Tea 5 > 3 - easy.",
     );
   });
 

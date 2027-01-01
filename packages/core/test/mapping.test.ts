@@ -159,12 +159,18 @@ describe("plainPreview", () => {
       "I booked the table for 7. See you there!",
       "10 - 3 is 7, 2 + 2 is 4, 3 * 4 is 12 and 5 > 3.",
       "Saved it as garden_plan_2027.pdf in about ~20 minutes.",
+      "width * height, 5 * x and 2*3",
+      "मेरी_फ़ाइल.pdf and cafe\u0301_plan.pdf",
     ])
       expect(plainPreview(said)).toBe(said);
     expect(plainPreview("_Nice_ **and** __easy__, *5* ~~old~~ `new`")).toBe(
       "Nice and easy, 5 old new",
     );
-    expect(plainPreview("> - Milk\n- Eggs")).toBe("Milk Eggs");
+    expect(plainPreview("It was ~old~ new")).toBe("It was old new");
+    expect(plainPreview("> - Milk\n- Eggs\n* Tea")).toBe("Milk Eggs Tea");
+    const rows = ["| Item | Cost |", "| - | :-: |", "| Milk | 3 |"];
+    for (const end of ["\n", " "])
+      expect(plainPreview(rows.join(end))).toBe("Item · Cost · Milk · 3");
   });
 
   it("#9015: a break is a space, and a tag the chat draws is its words", () => {

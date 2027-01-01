@@ -708,7 +708,7 @@ export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskL
           : {
               preview: cutLine(
                 // On one line the app can't tell a list's mark from a dash in the words.
-                String(row.last_said ?? "").replace(/^[ \t]*(?:[-+>][ \t]+)+/gm, ""),
+                String(row.last_said ?? "").replace(/^[ \t]*(?:[-+*>][ \t]+)+/gm, ""),
                 PREVIEW_MAX_CHARS,
               ),
             }),
