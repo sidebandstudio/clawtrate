@@ -14,6 +14,7 @@ export { appearanceStore } from "./appearance/store.ts";
 export { leaveUndoKeyToMenu, runUndoOnOffer } from "./undo-shortcut.ts";
 export { followStorageWrites } from "./storage-writes.ts";
 export { draftCopy } from "./draft-copy.ts";
+export { undoJoins } from "./kept-drafts.ts";
 export { followCopied } from "./copied-words.ts";
 export { followUnsent } from "./unsent-here.ts";
 export { askLastChatAhead } from "./last-chat.ts";

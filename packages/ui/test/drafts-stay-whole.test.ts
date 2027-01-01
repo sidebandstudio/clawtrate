@@ -58,6 +58,8 @@ async function openWindow() {
     await import("../src/bots/forget-typed.ts"),
     await import("../src/unsent-message.ts"),
   ];
+  // As a start of the app does.
+  drafts.undoJoins();
   // As its message box writes what is typed.
   const writeDraft = (key: string, words: string) => drafts.writeEntry(key, words, false, "", null);
   return { ...composer, ...drafts, ...quotes, ...forget, ...unsent, writeDraft };

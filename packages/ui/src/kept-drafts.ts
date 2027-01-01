@@ -569,8 +569,12 @@ export function endJoin(to: string): void {
     // Storage may be unavailable: then nothing is kept there.
   }
 }
-/** The app ended in a join: both drafts are as they were, to be joined again as their chat opens. */
-function undoJoins(): void {
+/**
+ * The app ended in a join: both drafts are as they were, to be joined again as their chat opens. At a
+ * start, before anything reads a draft or tells the host which files the drafts still name, but once
+ * the second copy of drafts is back (#6853).
+ */
+export function undoJoins(): void {
   for (const joining of storedNames(JOINING))
     try {
       const store = storage();
@@ -586,9 +590,6 @@ function undoJoins(): void {
       // It stays, for the next start.
     }
 }
-// Before anything reads a draft, or tells the host which files the drafts still name.
-undoJoins();
-
 /** All a chat's box holds, in the order an older build has to find it. */
 const WHOLE = new Set([...COPY_ORDER, "-quotes"] as const);
 const wholeAt = (part: "-quotes" | (typeof MOVED)[number], key: string) =>

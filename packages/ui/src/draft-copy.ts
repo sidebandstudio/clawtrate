@@ -14,6 +14,7 @@ import { useSyncExternalStore } from "react";
 import { copiedEntries, fingerprint, followEntryCopy, keepEntry } from "./apps/entry-copy.ts";
 import { isPageDraft } from "./bots/page-drafts.ts";
 import { sayWhy } from "./draft-why.ts";
+import { undoJoins } from "./kept-drafts.ts";
 
 /** Over words from the copy: something may have been changed or sent after it was written. */
 export const OLDER_COPY = {
@@ -106,6 +107,7 @@ export function draftCopy(host: DraftCopyHost) {
           leftThemes = taken;
         }
         if (taken) older = drafts.flatMap(([name]) => copiedDraftOf(name) ?? []);
+        undoJoins();
         const kept = new Map(copiedHere());
         const waiting: NonNullable<DraftCopy["only"]> = [];
         for (const [name, value] of extra) {
@@ -143,6 +145,7 @@ export function draftCopy(host: DraftCopyHost) {
         followEntryCopy((entry) => send(entry, true));
       } catch {
         // No storage or no room in it, or a host that doesn't answer.
+        undoJoins();
       }
       follows = true;
       for (const key of new Set(older)) if (isChat(key)) sayWhy(key, OLDER_COPY);

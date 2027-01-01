@@ -48,6 +48,8 @@ async function page() {
   const drafts = await import("../src/kept-drafts.ts");
   const quotes = await import("../src/quotes.ts");
   const files = await import("../src/kept-files.ts");
+  // As a start of the app does.
+  drafts.undoJoins();
   const arrive = () => composer.followDraft(scope, "garden", bot, chat);
   return { ...drafts, ...composer, ...quotes, ...files, arrive };
 }
