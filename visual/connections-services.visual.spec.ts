@@ -1288,7 +1288,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test("#9205: with only channels linked, the person's own Slack messages can be linked again", async ({
         page,
       }) => {
-        await connections(page, "channels", theme);
+        await connections(page, "channels", theme, { says: "wait" });
         await service(page, "slack:T0HARBOUR", "Slack");
         const again = page.getByRole("button", { name: "Link direct messages" });
         await expect(again).toHaveCount(0);
