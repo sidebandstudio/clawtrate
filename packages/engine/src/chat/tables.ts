@@ -70,6 +70,7 @@ export const ENGINE_INSIDE = [
   "read_app_settings",
   "read_calendar",
   "read_gmail",
+  "read_usage",
   "refresh_models",
   "remember",
   "remove_computer",

@@ -163,6 +163,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "open_voice_settings",
   // Lists the devices paired with the bot's computer as Settings does; it changes nothing.
   "list_devices",
+  // Reads what the plans have left and what the bots used; it changes nothing.
+  "read_usage",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
   "check_for_update",
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
@@ -422,6 +424,8 @@ export function engineToolPrompt(
       return "Look for an update of the app";
     case "open_voice_settings":
       return "Offer to open Voice settings";
+    case "read_usage":
+      return "Read what was used and what is left";
     case "list_devices":
       return "List your paired devices";
     case "check_for_update":

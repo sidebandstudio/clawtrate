@@ -59,6 +59,7 @@ const ENGINE_QUIET = [
   "list_devices",
   "list_routines",
   "list_subscriptions",
+  "read_usage",
   "list_t3_threads",
   "list_tasks",
   "preview_page",

@@ -2919,6 +2919,8 @@ describe("#3617: what each role may ask for", () => {
       ],
       // Theirs who connected the account.
       connected: ["read_calendar", "read_gmail", "save_gmail_draft", "send_gmail"],
+      // Refused in a turn with a Member's words, and changes nothing.
+      managersReads: ["read_usage"],
       // Refused in a turn with a Member's words: a bot's settings and routines, then its memory.
       managers: [
         "rename_bot",

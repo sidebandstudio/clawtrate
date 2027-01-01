@@ -70,7 +70,11 @@ function asNamed(state: SubscriptionView, { id, agent, name, isDefault }: Subscr
 }
 
 /** What the engine's sentences call `subscription` (`programNameOf`), one line. */
-export const subscriptionName = ({ agent, name, isDefault }: Subscription): string =>
+export const subscriptionName = ({
+  agent,
+  name,
+  isDefault,
+}: Pick<Subscription, "agent" | "name" | "isDefault">): string =>
   programNameOf(agent, isDefault ? null : cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS));
 
 /**

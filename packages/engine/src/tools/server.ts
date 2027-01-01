@@ -75,6 +75,7 @@ import { MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { previewPage, renderPage } from "./page.ts";
 import { proposeBrief } from "./propose-brief.ts";
 import { publishBrief } from "./publish-brief.ts";
+import { readUsage } from "./read-usage.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
@@ -184,6 +185,7 @@ export const TOOLS: readonly Tool[] = [
   ...RUN_SETTING_TOOLS,
   ...ACCESS_TOOLS,
   checkBot,
+  readUsage,
   ...SETTINGS_TOOLS,
   installAgent,
   signInAgent,
@@ -211,6 +213,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== proposeBotTeam &&
       tool !== sendFile &&
       tool !== checkBot &&
+      tool !== readUsage &&
       tool !== installAgent &&
       tool !== signInAgent &&
       tool !== removeOwnSkill &&
