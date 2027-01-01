@@ -290,7 +290,7 @@ export function LinkingDialog({
   onChoose: (botId: string) => void;
   /** Closes the card here at once, whatever the engine answers. Never once Link is pressed. */
   onCancel: () => void;
-  onConfirm: (botId: string, replaces: string | null) => void;
+  onConfirm: (botId: string, replaces: string | null, instead: boolean) => void;
   /** Starts what ran out of time once more. */
   onAgain: () => void;
   /** The person is done with a card that says how linking ended. */
@@ -491,7 +491,11 @@ export function LinkingDialog({
           ? SERVICE_WORDS.onlyYouSlack(confirm.workspace)
           : SERVICE_WORDS.onlyYou,
     ]);
-  const action = moving ? SERVICE_WORDS.move : SERVICE_WORDS.link;
+  const action = confirm?.elsewhere
+    ? SERVICE_WORDS.linkHere
+    : moving
+      ? SERVICE_WORDS.move
+      : SERVICE_WORDS.link;
   return (
     <Card
       service={service}
@@ -503,7 +507,7 @@ export function LinkingDialog({
             ? (noBotsLine(state, bots) ?? undefined)
             : undefined
       }
-      answer={answer}
+      answer={[confirm?.elsewhere && SERVICE_WORDS.elsewhere, answer].filter(Boolean).join(" ")}
       onClose={committing ? () => {} : onCancel}
       testId="link-confirm"
       actions={
@@ -516,7 +520,10 @@ export function LinkingDialog({
             data-link=""
             data-b-focus=""
             disabled={busy || making || !chosen || !confirm}
-            onClick={() => chosen && onConfirm(chosen.id, stands ? replaces!.id : null)}
+            onClick={() =>
+              chosen &&
+              onConfirm(chosen.id, stands ? replaces!.id : null, confirm?.elsewhere === true)
+            }
           >
             {making ? SERVICE_WORDS.linking : action}
           </button>

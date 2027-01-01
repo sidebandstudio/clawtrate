@@ -266,13 +266,17 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
     },
     async link(person: Person, where: Where, botId = "maple", replaces: string | null = null) {
       const { request, placeId } = await person.allows(where);
+      const was = engine.links()?.links.find(({ id }) => id === replaces)?.botId ?? null;
       const { linkId } = await engine.call<{ linkId: string }>("confirm", {
         request,
         placeId,
         botId,
         replaces,
+        was,
       });
       await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked", linkId }));
+      if (person.service === "slack" && where === "own")
+        await world.greeted(`${botId[0]!.toUpperCase()}${botId.slice(1)}`);
       // Nobody asks within a blink of that, and each look moves the service's clock on a little.
       await ends.passes(3_000);
       return linkId;

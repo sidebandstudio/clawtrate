@@ -311,21 +311,203 @@ it("#4187: the first place stays the one to confirm, even if the service names a
   await soon(() => expect(engine.links()?.links).toMatchObject([{ placeId: "C1" }]));
 });
 
-it("#4187: a link in the same place is replaced only when the person saw it there", async () => {
+it("#4187: a link in the same place goes to another bot only when the person saw it there", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
   const first = await engine.link(CHANNEL.placeId);
   await expect(engine.link(CHANNEL.placeId, "cedar")).rejects.toThrow("has changed");
   await engine.cancel();
   expect(engine.links()?.links).toMatchObject([{ id: first, botId: "maple" }]);
-  // Seen there, it goes, though the service says that it is over before it says yes to the new one.
-  const second = await engine.link(CHANNEL.placeId, "cedar", first);
+  expect(await engine.link(CHANNEL.placeId, "cedar", first)).toBe(first);
   await soon(() =>
-    expect(engine.links()?.links).toMatchObject([{ id: second, botId: "cedar", trouble: null }]),
+    expect(engine.links()?.links).toMatchObject([{ id: first, botId: "cedar", trouble: null }]),
   );
-  expect([...service.links.keys()]).toEqual([second]);
-  // The engine's word that it has that end comes to the service on a line of its own.
-  await soon(() => expect(service.ended.size).toBe(0));
+  expect([...service.links.keys()]).toEqual([first]);
+  expect(service.ended.size).toBe(0);
+});
+
+/** A channel that Maple answers in, and the person about to confirm Cedar there. */
+const moving = async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { placeId } = CHANNEL;
+  const linkId = await engine.link(placeId);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  service.mention(request, CHANNEL);
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+  const confirm = { request, placeId, botId: "cedar", replaces: linkId, was: "maple" };
+  /** Whose task the next message there begins. */
+  const answers = async () => {
+    const before = new Set(engine.tasks().map(({ id }) => id));
+    service.deliver(linkId);
+    const added = () => engine.tasks().filter(({ id }) => !before.has(id));
+    await soon(() => expect(added()).toHaveLength(1));
+    return added()[0]!.botId;
+  };
+  /** The next link waits at the service until the promise is over. */
+  const holds = () => {
+    const held = Promise.withResolvers<{ refused: "refused" } | undefined>();
+    onTestFinished(() => held.resolve(undefined));
+    service.calling = ({ kind }) => (kind === "link" ? held.promise : undefined);
+    return held;
+  };
+  return { answers, confirm, engine, holds, linkId, service };
+};
+
+it("#6414: the bot in a place answers until the engine has the next one there", async () => {
+  const { answers, confirm, engine, holds, linkId, service } = await moving();
+  const held = holds();
+  const made = engine.call("confirm", confirm);
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linking" }));
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, botId: "maple", trouble: null }]);
+  expect(await answers()).toBe("maple");
+  held.resolve(undefined);
+  expect(await made).toEqual({ linkId });
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([{ id: linkId, botId: "cedar", trouble: null }]),
+  );
+  await soon(() => expect(service.faces.get(linkId)).toBe("Cedar"));
+  expect(service.calls.findLast(({ kind }) => kind === "link")).toMatchObject({
+    linkId,
+    keeps: true,
+  });
+  expect(await answers()).toBe("cedar");
+  expect(service.calls.map(({ kind }) => kind)).not.toContain("end");
+});
+
+it.each(["is lost", "is no", "comes once another device chose the bot"])(
+  "#6414: the bot in a place stays when the service's answer %s",
+  async (how) => {
+    const { answers, confirm, engine, holds, linkId, service } = await moving();
+    const held = holds();
+    const other = how.startsWith("comes");
+    const made = engine.call("confirm", confirm);
+    void made.catch(() => {});
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linking" }));
+    if (how === "is lost") {
+      service.cut();
+      await soon(() => expect(engine.links()?.reachable).toBe(false));
+      await engine.call("retry");
+    }
+    // With Cedar there by now, it isn't what the person saw as they pressed Link.
+    if (other) await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+    held.resolve(how === "is no" ? { refused: "refused" } : undefined);
+    await expect(made).rejects.toThrow("Nothing was");
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ why: "refused" }));
+    const botId = other ? "cedar" : "maple";
+    expect(engine.links()?.links).toMatchObject([{ id: linkId, botId, trouble: null }]);
+    expect([...service.links.keys()]).toEqual([linkId]);
+    expect(await answers()).toBe(botId);
+    expect(service.calls.map(({ kind }) => kind)).not.toContain("end");
+  },
+);
+
+it("#6414: a place goes to another bot only from the one the person saw there", async () => {
+  const { confirm, engine, linkId, service } = await moving();
+  const { was: _, ...unsaid } = confirm;
+  for (const each of [unsaid, { ...confirm, was: "cedar" }, { ...confirm, replaces: null }])
+    await expect(engine.call("confirm", each)).rejects.toThrow("has changed");
+  expect(service.calls.filter(({ kind }) => kind === "link")).toHaveLength(1);
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, botId: "maple" }]);
+});
+
+it("#6414: a channel linked with another account of theirs is another link, and the first one ends once it is made", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { placeId } = CHANNEL;
+  const first = await engine.link(placeId);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  service.mention(request, { ...CHANNEL, senderId: "U0SECOND" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+  const confirm = { request, placeId, botId: "cedar", replaces: first, was: "maple" };
+  const { linkId } = await engine.call<{ linkId: string }>("confirm", confirm);
+  expect(linkId).not.toBe(first);
+  await soon(() => expect([...service.links.keys()]).toEqual([linkId]));
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([{ id: linkId, botId: "cedar", trouble: null }]),
+  );
+  const link = service.calls.findLast(({ kind }) => kind === "link");
+  expect(link).toMatchObject({ linkId });
+  expect(link).not.toHaveProperty("keeps");
+});
+
+it("#6414: a place that another computer has is linked only after a yes to that", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const { placeId } = DIRECT;
+  service.elsewhere.add(placeId);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+  expect(engine.links()?.linking).not.toHaveProperty("elsewhere");
+  const confirm = { request, placeId, botId: "maple", replaces: null };
+  const asks = { step: "confirm", request, placeId, elsewhere: true };
+  // A yes from before the question is none.
+  for (const more of [{ instead: true }, {}, { instead: "true" }]) {
+    expect(await engine.call("confirm", { ...confirm, ...more })).toBeNull();
+    await soon(() => expect(engine.links()?.linking).toMatchObject(asks));
+    expect(service.calls.at(-1)).toMatchObject({ kind: "link", placeId });
+    expect(service.calls.at(-1)).not.toHaveProperty("instead");
+    // Nothing is left of the try, also not as a link that is being removed.
+    expect(engine.links()?.links).toEqual([]);
+  }
+  await engine.call("confirm", { ...confirm, instead: true });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked" }));
+  expect(engine.links()?.links).toMatchObject([{ placeId, botId: "maple", trouble: null }]);
+  const kinds = service.calls.map(({ kind }) => kind);
+  for (const kind of ["end", "cancel"]) expect(kinds).not.toContain(kind);
+});
+
+it.each([
+  ["comes as a no", "refused"],
+  ["got lost inside the service", "unsure"],
+  ["is lost", "unsure"],
+])(
+  "#6414: a yes to that whose answer %s says no more than the engine knows (%s)",
+  async (how, why) => {
+    const service = await chatService();
+    const engine = await chatEngine(service);
+    const { placeId } = DIRECT;
+    service.elsewhere.add(placeId);
+    const { request } = await start(engine);
+    await engine.call("finish", { request, code: "good" });
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+    const confirm = { request, placeId, botId: "maple", replaces: null };
+    await engine.call("confirm", confirm);
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ elsewhere: true }));
+    const { promise, resolve } = Promise.withResolvers<{ refused: "refused" | "unsure" }>();
+    onTestFinished(() => resolve({ refused: "refused" }));
+    service.calling = ({ kind }) => (kind === "link" ? promise : undefined);
+    const made = engine.call("confirm", { ...confirm, instead: true });
+    void made.catch(() => {});
+    await soon(() => expect(service.calls.at(-1)).toMatchObject({ kind: "link", instead: true }));
+    if (how === "is lost") service.cut();
+    else resolve({ refused: why as "refused" | "unsure" });
+    await expect(made).rejects.toThrow("Nothing was");
+    await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "ended", why }));
+  },
+);
+
+it("#6414: that question is of the one place, and not of another they choose instead", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  service.elsewhere.add(DIRECT.placeId);
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
+  const confirm = { request, botId: "maple", replaces: null };
+  await engine.call("confirm", { ...confirm, placeId: DIRECT.placeId });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ elsewhere: true }));
+  service.mention(request, CHANNEL);
+  const { placeId } = CHANNEL;
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+  expect(engine.links()?.linking).not.toHaveProperty("elsewhere");
+  await engine.call("confirm", { ...confirm, placeId, instead: true });
+  expect(service.calls.at(-1)).not.toHaveProperty("instead");
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ placeId }]));
 });
 
 it("#4187: signing in again for a permission asks about the direct messages that lack it, and linking them repairs it", async () => {
@@ -351,11 +533,11 @@ it("#4187: signing in again for a permission asks about the direct messages that
   await soon(() =>
     expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId, direct: true }),
   );
-  await engine.call("confirm", { request, placeId, botId: "maple", replaces: first });
+  const confirm = { request, placeId, botId: "maple", replaces: first, was: "maple" };
+  await engine.call("confirm", confirm);
   await soon(() =>
-    expect(engine.links()?.links).toMatchObject([{ placeId, botId: "maple", trouble: null }]),
+    expect(engine.links()?.links).toMatchObject([{ id: first, botId: "maple", trouble: null }]),
   );
-  expect(engine.links()?.links[0]?.id).not.toBe(first);
 });
 
 it("#4187: only a conversation on Discord is in no workspace", () => {

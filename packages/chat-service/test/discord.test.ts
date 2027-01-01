@@ -99,7 +99,7 @@ const signIn = async (engine: StandInEngine) => {
 };
 const link = async (engine: StandInEngine, linkId = "link-1") => {
   const { request } = await signIn(engine);
-  const given = { kind: "link", linkId, request, placeId: BEA, face: FACE };
+  const given = { kind: "link", linkId, request, placeId: BEA, face: FACE, instead: true };
   expect(await engine.call(given)).toMatchObject({ ok: true });
 };
 const shared = async (engine: StandInEngine, linkId = "link-1") => {

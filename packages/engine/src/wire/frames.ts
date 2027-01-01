@@ -490,17 +490,26 @@ export type ServiceLinking =
   | { step: "browser"; service: ChatService }
   /** Allowed there, and waiting for the person to use the app in the place they choose. */
   | { step: "command"; service: ChatService; person: string | null }
-  /** `laterIgnored`: the person used the app somewhere else since, and the place stays the first. */
+  /**
+   * `laterIgnored`: the person used the app somewhere else since, and the place stays the first.
+   * `elsewhere`: another engine has that place of theirs. A confirm with `instead` ends it there.
+   */
   | ({
       step: "confirm";
       request: string;
       chosenAt: number | null;
       laterIgnored: boolean;
+      elsewhere?: true;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
   /** `appId`: the app's own id at the service, when the person signed in there for this link. */
   | { step: "linked"; service: ChatService; linkId: string; appId?: string }
-  | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
+  /** `unsure`: after a confirm with `instead`, whether the link on the other engine ended. */
+  | {
+      step: "ended";
+      service: ChatService;
+      why: "cancelled" | "expired" | "admin" | "refused" | "unsure";
+    };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */
 export interface ShellServiceLinks {

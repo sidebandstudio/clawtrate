@@ -540,7 +540,7 @@ export function useServiceLinks({
       answer={answer}
       onChoose={(botId) => setChoice({ botId, request })}
       onCancel={cancel}
-      onConfirm={(botId, replaces) => {
+      onConfirm={(botId, replaces, instead) => {
         if (carded.step !== "confirm") return;
         void run(
           () =>
@@ -550,6 +550,7 @@ export function useServiceLinks({
               placeId: carded.placeId,
               botId,
               replaces,
+              ...(instead && { instead }),
               reviewed,
               stamp,
             }),

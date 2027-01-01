@@ -48,7 +48,7 @@ async function connections(
     says,
     google = true,
   }: {
-    says?: "refuse" | "wait" | "late" | "not";
+    says?: "refuse" | "wait" | "late" | "not" | "held";
     google?: boolean | "offered" | "mixed" | "off";
   } = {},
 ) {
@@ -1586,6 +1586,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await engineStep(page, "made");
         await expect(page.getByTestId("service-links")).toContainText("Goes to Otto.");
         await expect(page.getByTestId("link-done")).toHaveCount(0);
+      });
+
+      test("#6414: a conversation on another computer says what linking it here ends, and Link here instead links it", async ({
+        page,
+      }) => {
+        await connections(page, "confirm", theme, { says: "held" });
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("alert")).toHaveCount(0);
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await expect(confirm.getByRole("alert")).toHaveText(
+          "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+        );
+        const instead = confirm.getByRole("button", { name: "Link here instead" });
+        await expect(instead).toBeFocused();
+        await expect(confirm.getByRole("button", { name: "Link", exact: true })).toHaveCount(0);
+        await picture(page, name("elsewhere"));
+        await page.keyboard.press("Enter");
+        await expect(page.getByTestId("link-done")).toBeVisible();
       });
 
       test("#4187: what the engine refuses is said on the card, and Cancel and Escape close it all the same", async ({

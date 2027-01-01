@@ -46,8 +46,8 @@ async function linking({
     return opened.at(-1)!;
   };
   const at = (step: string) => until(me.client, () => links().linking?.step === step);
-  /** Links the bot to the place asked about, and gives that link. */
-  const confirm = async (placeId: string, botId: string) => {
+  /** Links the bot to the place asked about, and gives that link. `replaces`: the one there. */
+  const confirm = async (placeId: string, botId: string, replaces: string | null = null) => {
     const asked = await until(me.client, () => {
       const { linking: now } = links();
       return now?.step === "confirm" && now;
@@ -61,7 +61,7 @@ async function linking({
       request,
       placeId,
       botId,
-      replaces: null,
+      replaces,
       reviewed,
       stamp,
     });
@@ -204,6 +204,48 @@ describe("#4187: linking a bot to Slack or Discord", () => {
       },
     });
     expect(links().cannotLink).toEqual(cannotLink);
+  });
+
+  it("#6414: a linked channel goes to another bot, and stays the same link", async () => {
+    const { ada, bea, channel, confirm, links, me, service } = await linking();
+    const linkChannel = await channel();
+    const chosen = async (request: string) => {
+      await linkChannel();
+      await until(me.client, () => links().linking?.step === "command");
+      service.mention(`${service.signedIn.at(-1)}.${request}`, CHANNEL);
+    };
+    await chosen("r2");
+    const { id } = await confirm(CHANNEL.placeId, ada);
+    await chosen("r3");
+    await confirm(CHANNEL.placeId, bea, id);
+    await until(me.client, () =>
+      links().links.some((each) => each.id === id && each.botId === bea),
+    );
+    expect(links().links).toHaveLength(2);
+  });
+
+  it("#6414: what another computer has is asked about once more, and linked after the yes", async () => {
+    const { ada, at, links, me, service, start } = await linking();
+    const { placeId } = DIRECT;
+    service.elsewhere.add(placeId);
+    const { finish, request } = await start();
+    await finish("good");
+    await at("confirm");
+    const confirming = (more: { instead?: true } = {}) =>
+      me.apply({
+        ...{ type: "confirmServiceLink", request, placeId, botId: ada, replaces: null },
+        ...{ reviewed: links().reviewed, stamp: stampOf(me), ...more },
+      });
+    expect(links().linking).not.toHaveProperty("elsewhere");
+    await confirming();
+    await until(me.client, () => {
+      const { linking: now } = links();
+      return now?.step === "confirm" && now.elsewhere;
+    });
+    expect(links().links).toEqual([]);
+    await confirming({ instead: true });
+    const link = await until(me.client, () => links().links[0]);
+    expect(link).toMatchObject({ placeId, botId: ada, trouble: null });
   });
 
   it("#4187: a page says whether its linking still waits for the browser, went on, or is over", async () => {

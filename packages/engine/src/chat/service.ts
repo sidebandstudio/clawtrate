@@ -128,6 +128,8 @@ interface Attempt {
   places: { place: ChatServicePlace; name: string; at: number | null }[];
   /** They used the app in another place after the first. */
   later: boolean;
+  /** The place that another engine has. */
+  elsewhere?: string;
   workspace: string | null;
   person: string | null;
   /** The app's own id at the service, for the card once it is linked. In memory, as that card is. */
@@ -1446,7 +1448,7 @@ export class ChatServices {
   #give(
     personId: string,
     attempt: Attempt,
-    why: "cancelled" | "expired" | "admin" | "refused",
+    why: "cancelled" | "expired" | "admin" | "refused" | "unsure",
   ): void {
     if (this.#attempts.get(personId) !== attempt) return;
     attempt.stop();
@@ -1702,6 +1704,7 @@ export class ChatServices {
       request,
       chosenAt: at,
       laterIgnored: attempt.later,
+      ...(attempt.elsewhere === place.placeId && { elsewhere: true as const }),
       ...this.#shownPlace(place, attempt.workspace, named(chosen.name)),
     });
   }
@@ -1724,51 +1727,93 @@ export class ChatServices {
     };
   }
 
-  #confirm: DirectCall = async ({ botId, placeId, replaces, request }, _signal, caller) => {
+  /** `was` is the bot the person saw there, with `replaces`; `instead` their yes to `elsewhere`. */
+  #confirm: DirectCall = async (
+    { botId, instead, placeId, replaces, request, was },
+    _signal,
+    caller,
+  ) => {
     const theirs = this.#theirs(caller, request);
     const chosen = theirs?.attempt.places.find(({ place }) => place.placeId === placeId);
-    if (theirs === undefined || chosen === undefined || theirs.attempt.step?.step !== "confirm")
+    const asked = theirs?.attempt.step;
+    if (theirs === undefined || chosen === undefined || asked?.step !== "confirm")
       return { refused: OVER };
     if (typeof botId !== "string" || !this.chat.linkable(botId)) return { refused: CANT_LINK };
     const { attempt, from, personId } = theirs;
     const { place } = chosen;
     const there = this.chat.links().find((link) => same(link, place));
-    if ((there?.id ?? null) !== (replaces ?? null)) return { refused: CHANGED };
+    if ((there?.id ?? null) !== (replaces ?? null) || (there?.botId ?? null) !== (was ?? null))
+      return { refused: CHANGED };
     if (there !== undefined && there.personId !== personId) return { refused: REFUSED };
-    const linkId = randomUUID();
+    // The service has it for this account: it stays the same link, and its bot answers until this
+    // engine has written down which one does now. Another account's there is another link.
+    const stands = there?.senderId === place.senderId;
+    const linkId = stands ? there.id : randomUUID();
     const name = named(chosen.name);
     const shown = this.#shownPlace(place, attempt.workspace, name);
     const title =
       shown.place ?? [SERVICE_NAMES[place.service], attempt.workspace].filter(Boolean).join(" · ");
-    this.#making.add(linkId);
-    // Written first: whatever happens next, the engine knows of it and can end it at the service.
-    this.#db
-      .prepare(
-        `INSERT INTO chat_service_links (id, service, workspace_id, workspace, place_id, place,
-           audience, person_id, bot_id, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        linkId,
-        place.service,
-        place.workspaceId,
-        shown.workspace,
-        place.placeId,
-        shown.place,
-        place.audience,
-        personId,
-        botId,
-        this.#options.clock.now(),
-      );
+    if (!stands) {
+      this.#making.add(linkId);
+      // Written first: whatever happens next, the engine knows of it and can end it at the service.
+      this.#db
+        .prepare(
+          `INSERT INTO chat_service_links (id, service, workspace_id, workspace, place_id, place,
+             audience, person_id, bot_id, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          linkId,
+          place.service,
+          place.workspaceId,
+          shown.workspace,
+          place.placeId,
+          shown.place,
+          place.audience,
+          personId,
+          botId,
+          this.#options.clock.now(),
+        );
+    }
     this.#step(personId, attempt, { step: "linking", service: place.service, botId });
     const face = { name: this.#nameOf(botId), picture: null };
+    const moves = asked.elsewhere === true && instead === true;
     const linked = await new Promise<true | ChatCallResult>((resolve) =>
       this.#socket.call(
-        { kind: "link", linkId, request: attempt.request, placeId: place.placeId, face },
+        {
+          kind: "link",
+          linkId,
+          request: attempt.request,
+          placeId: place.placeId,
+          face,
+          ...(stands && { keeps: true as const }),
+          ...(moves && { instead: true as const }),
+        },
         // In the same step as the answer: a message there can be the very next frame.
         (result) => {
           if (typeof result === "string" || !result.ok || this.#attempts.get(personId) !== attempt)
             return resolve(result);
           const server = named(valueOf<ChatLinked>(result)?.server);
+          if (stands) {
+            const moved =
+              this.chat.links().some((link) => link.id === linkId && link.botId === was) &&
+              this.chat.move(from, linkId, botId, title);
+            if (moved) {
+              this.#db
+                .prepare(
+                  `UPDATE chat_service_links SET bot_id = ?, linked_at = ?, trouble = NULL,
+                     workspace = coalesce(?, workspace), place = coalesce(?, place) WHERE id = ?`,
+                )
+                .run(
+                  botId,
+                  this.#options.clock.now(),
+                  server ?? shown.workspace,
+                  shown.place,
+                  linkId,
+                );
+              this.#stopReading(linkId);
+            }
+            return resolve(moved || result);
+          }
           if (server !== null)
             this.#db
               .prepare("UPDATE chat_service_links SET workspace = ? WHERE id = ?")
@@ -1784,10 +1829,19 @@ export class ChatServices {
     );
     this.#making.delete(linkId);
     if (linked !== true) {
-      if (linked === "unsent")
+      const no = typeof linked === "string" || linked.ok ? undefined : linked.why;
+      const elsewhere = no === "elsewhere";
+      if (!stands && (linked === "unsent" || elsewhere))
         this.#db.prepare("DELETE FROM chat_service_links WHERE id = ?").run(linkId);
       this.#settle();
-      const why = whyOf(linked);
+      if (elsewhere && this.#attempts.get(personId) === attempt) {
+        attempt.elsewhere = place.placeId;
+        this.#choose(personId, attempt);
+        return { value: null };
+      }
+      // The service may have ended the one there all the same, and the person has to know.
+      const unsure = moves && linked !== "unsent" && (no === undefined || no === "unsure");
+      const why = unsure ? "unsure" : whyOf(linked);
       this.#give(personId, attempt, why);
       if (why === "expired") return { refused: OVER };
       return { refused: linked === "unsent" ? UNREACHABLE : REFUSED };

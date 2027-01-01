@@ -43,7 +43,8 @@
 //   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
 // `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, the service stays
 // open in the browser when a channel is linked, and Slack also at a first link; `late`, a place's
-// time runs out just before it is confirmed; `not`, linking it ends with nothing linked.
+// time runs out just before it is confirmed; `not`, linking it ends with nothing linked; `held`,
+// another computer has the place until the person says to link it here instead.
 // `clawtrateServices(step)` in the page has it take the next step: the person
 // comes `back` from Slack, or `mentioned` Clawtrate in a channel there, which in Discord is its
 // command used in #rota; the wait `expired`, was `refused` or needs the `admin`; a link was `made`
@@ -390,7 +391,7 @@ export function servicesScene(scene: ServicesScene, state: ClawtrateState): Claw
   return { ...state, serviceLinks: identified(sceneState(scene, state.bots)) };
 }
 
-const SAYS = ["refuse", "wait", "late", "not"] as const;
+const SAYS = ["refuse", "wait", "late", "not", "held"] as const;
 let says: (typeof SAYS)[number] | null = null;
 /** How the engine answers link commands from now on (`servicesay=`): at once, unless named. */
 export const servicesSay = (value: string | null) => {
@@ -511,8 +512,12 @@ export function servicesCommand(
       );
       if ((there?.id ?? null) !== command.replaces)
         return Promise.reject(new Error("That link has changed. Look at it again."));
+      if (says === "held" && !command.instead) {
+        put({ linking: { ...linking, elsewhere: true } });
+        return Promise.resolve();
+      }
       const made: ServiceLink = {
-        id: `link-${linking.service}-${links.reviewed}`,
+        id: there?.id ?? `link-${linking.service}-${links.reviewed}`,
         ...placeOf(linking),
         botId: command.botId,
         by: null,

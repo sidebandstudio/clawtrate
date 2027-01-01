@@ -836,6 +836,28 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
   expect(f.record.snapshot(f.taskOf(relinked)).task?.botId).toBe("maple");
 });
 
+it("#6414: linked there once more to the same bot, it starts anew, as with another one", async () => {
+  const f = await open();
+  const link = f.link();
+  f.clock.advance(1000);
+  const old = f.message(link);
+  f.clock.advance(1000);
+  await f.take(f.undated(link));
+  // Nothing was changed: what waits goes on waiting.
+  expect(f.chat.move(SAM, link.id, "maple")).toBe(true);
+  expect(f.chat.waiting(SAM)).toHaveLength(1);
+  expect(f.chat.links()).toEqual([link]);
+
+  expect(f.chat.move(SAM, link.id, "maple", "#boats")).toBe(true);
+  expect(f.chat.waiting(SAM)).toEqual([]);
+  expect(f.chat.links()).toEqual([{ ...link, name: "#boats", linkedAt: f.now }]);
+  expect(f.chat.receive(old)).toEqual({ result: "changed" });
+  f.clock.advance(1000);
+  expect(f.chat.outcome(await f.take(f.message(link)))).toBe("posted");
+  expect(f.chat.move(KIM, link.id, "cedar", "#boats")).toBe(false);
+  expect(f.chat.links()).toMatchObject([{ botId: "maple" }]);
+});
+
 it("#4187: a late message or one of no exact time waits for its own person's Start, and one dismissed goes", async () => {
   const f = await open();
   const link = f.link();

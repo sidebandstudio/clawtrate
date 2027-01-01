@@ -199,6 +199,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     linkedAs: null as unknown,
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
+    /** The places another engine has, by their ids. */
+    elsewhere: new Set<string>(),
     faces: new Map<string, string>(),
     /** Each end the engine hasn't said it has, told at every sign-in until then. */
     ended: new Map<string, ChatEnded>(),
@@ -235,7 +237,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       outcome: "posted",
     }),
     /** Refuses a call, or holds it until the promise ends. */
-    calling: (_call: ChatCall): Refusal | undefined | Promise<undefined> => undefined,
+    calling: (_call: ChatCall): Refusal | undefined | Promise<Refusal | undefined> => undefined,
     frame: (frame: unknown) => s.socket?.send(JSON.stringify(frame)),
     cut: () => s.socket?.terminate(),
     /** The person used the app in a place: the first is the request's, a later one is only said. */
@@ -466,7 +468,16 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         if (request.through !== undefined && !s.links.has(request.through))
           return refuse("expired");
         if (!request.finished || place === undefined) return refuse("refused");
-        if (s.links.has(call.linkId)) return refuse("used");
+        const there = s.links.get(call.linkId);
+        if (call.keeps) {
+          if (there?.placeId !== place.placeId || there.senderId !== place.senderId)
+            return refuse("refused");
+          asked.delete(call.request);
+          return void say(s.linkedAs);
+        }
+        if (there !== undefined) return refuse("used");
+        if (s.elsewhere.has(place.placeId) && !call.instead) return refuse("elsewhere");
+        s.elsewhere.delete(place.placeId);
         // The person's place goes to its newer link, and the engine of the older one hears of it
         // before this is answered.
         for (const [linkId, each] of s.links)
@@ -807,7 +818,9 @@ export async function chatEngine(
       await call("finish", { request, code: "good" });
       if (place?.audience === "shared") service.mention(request, place);
       await soon(() => expect(f.links()?.linking).toMatchObject({ step: "confirm", placeId }));
-      const made = await call<{ linkId: string }>("confirm", { request, placeId, botId, replaces });
+      const was = f.links()?.links.find(({ id }) => id === replaces)?.botId ?? null;
+      const confirm = { request, placeId, botId, replaces, was };
+      const made = await call<{ linkId: string }>("confirm", confirm);
       return made.linkId;
     },
   };

@@ -778,6 +778,13 @@ it("#4187: another bot in the channel starts with it off, and so does what the s
   await soon(() => expect(readOf(engine, linkId)).toBe("off"));
 });
 
+it("#6414: linked there once more it is off, for the same bot too", async () => {
+  const { engine, linkId, service } = await reading();
+  expect(await engine.link(CHANNEL.placeId, "maple", linkId)).toBe(linkId);
+  await soon(() => expect(linkOf(engine, linkId)).toMatchObject({ botId: "maple", read: "off" }));
+  await soon(() => expect(service.reading.size).toBe(0));
+});
+
 it("#4187: what the service alone has as readable is turned off there", async () => {
   const { engine, linkId, service } = await reading({ on: false });
   service.reading.add(linkId);

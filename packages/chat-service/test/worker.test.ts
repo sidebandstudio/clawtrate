@@ -256,6 +256,10 @@ describe("the service on Cloudflare", () => {
     installations.rest();
     const face = { name: "Otto", picture: null };
     await call({ kind: "link", linkId: "link-1", request, placeId: "U0ANA", face });
+    await installations.settled();
+    expect(slack.of("chat.postMessage").map(({ body }) => body.text)).toEqual([
+      LINES.hello("Otto"),
+    ]);
     engines.rest();
     installations.rest();
 
@@ -290,7 +294,7 @@ describe("the service on Cloudflare", () => {
     };
     expect(await call({ ...send, what })).toEqual({ outcome: "posted" });
     expect(await call({ ...send, what })).toEqual({ outcome: "posted" });
-    expect(slack.of("chat.postMessage")).toHaveLength(1);
+    expect(slack.of("chat.postMessage")).toHaveLength(2);
     // Both objects have a time to wake at, for what they keep only for a while.
     expect(engines.objects.get(own.id)!.alarm).toBeGreaterThan(Date.now());
     expect(installations.objects.get("slack:T0")!.alarm).toBeGreaterThan(Date.now());

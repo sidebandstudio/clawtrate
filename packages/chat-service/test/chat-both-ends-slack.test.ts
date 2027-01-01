@@ -224,6 +224,152 @@ it("#9164: in Slack the next message goes on with the chat, and says so when tha
   expect(await ends.chats()).toEqual([["person: And the red one?", "bot: The blue one."]]);
 });
 
+describe("another bot is chosen for a linked channel", () => {
+  /** Maple answers in a channel, and its person is about to give that to Cedar. */
+  const moving = async () => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const direct = await ends.link(person, "own");
+    const linkId = await ends.link(person, "channel");
+    const { request } = await ends.engine.call<{ request: string }>("channel", { linkId: direct });
+    await person.chooses("channel");
+    const place = await chosen(ends, request, "C0GENERAL");
+    const confirm = { ...place, botId: "cedar", replaces: linkId, was: "maple" };
+    /** The next question there runs once, and this bot is the one that has it. */
+    const answers = async (botId: string) => {
+      const before = new Set(ends.engine.tasks().map(({ id }) => id));
+      const given = ends.given.length;
+      await person.types("Is the light on?", "channel");
+      await soon(() => expect(person.sees("channel").at(-1)).toContain(ANSWER));
+      await ends.quiet();
+      expect(ends.given).toHaveLength(given + 1);
+      const added = ends.engine.tasks().filter(({ id }) => !before.has(id));
+      expect(added).toMatchObject([{ botId }]);
+      expect(ends.engine.links()?.links).toMatchObject([
+        { direct: true, botId: "maple", trouble: null },
+        { id: linkId, botId, trouble: null },
+      ]);
+    };
+    return { answers, confirm, ends, linkId, person };
+  };
+
+  it("#6414: the first bot goes on when the service has said yes and the engine never hears it", async () => {
+    const { answers, confirm, ends } = await moving();
+    ends.world.host.unanswered.add("link");
+    await expect(ends.engine.call("confirm", confirm)).rejects.toThrow("Nothing was");
+    ends.world.host.unanswered.delete("link");
+    // Whatever would be ended there after a while is ended by then.
+    await ends.passes(2 * MINUTE);
+    await ends.quiet();
+    await answers("maple");
+  });
+
+  it.each(["before", "after"])(
+    "#6414: exactly one bot answers when the engine starts again just %s it had the move",
+    async (when) => {
+      const { answers, confirm, ends, linkId } = await moving();
+      const link = InstallationRoom.prototype.link;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const held = vi.spyOn(InstallationRoom.prototype, "link").mockImplementation(async function (
+        this: InstallationRoom,
+        given,
+      ) {
+        const linked = await link.call(this, given);
+        if (when === "before") await promise;
+        return linked;
+      });
+      onTestFinished(() => {
+        resolve();
+        held.mockRestore();
+      });
+      const made = ends.engine.call("confirm", confirm);
+      void made.catch(() => {});
+      await soon(() => expect(held).toHaveBeenCalledOnce());
+      if (when === "after") await made;
+      const home = await ends.cutOff();
+      resolve();
+      await ends.start(home);
+      await ends.quiet();
+      expect(ends.engine.links()?.linking).toBeNull();
+      expect((await ends.world.host.everything()).includes(linkId)).toBe(true);
+      await answers(when === "before" ? "maple" : "cedar");
+    },
+  );
+
+  it("#6414: a bot answers on where another computer has the conversation, until the person says yes there", async () => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const linkId = await ends.link(person, "own");
+    const other = await ends.world.engine();
+    const { finished, request } = await ends.world.signIn(other);
+    const { placeId } = finished.places[0]!.place;
+    const face = { name: "Pip", picture: null };
+    const link = { kind: "link", linkId: "link-other", request, placeId, face };
+    expect(await other.call(link)).toMatchObject({ ok: false, why: "elsewhere" });
+    await ends.quiet();
+    await person.types("Is the light on?");
+    await soon(() => expect(person.sees()).toEqual([ANSWER]));
+    expect(ends.engine.links()?.links).toMatchObject([{ id: linkId, trouble: null }]);
+
+    expect(await other.call({ ...link, instead: true })).toMatchObject({ ok: true });
+    await soon(() =>
+      expect(ends.engine.links()?.links).toMatchObject([{ id: linkId, trouble: "moved" }]),
+    );
+    await person.types("And now?");
+    expect(await other.seen("event")).toMatchObject({ text: "And now?" });
+    expect(ends.given).toHaveLength(1);
+  });
+
+  it.each(["between the service's rooms", "on its way to the engine"])(
+    "#6414: a yes to that whose answer is lost %s leaves no link on either side, until the person links it again",
+    async (where) => {
+      const ends = await bothEnds();
+      const person = atSlack(ends);
+      const other = await ends.world.engine();
+      await ends.world.link(other);
+      const place = await person.allows("own");
+      const confirm = { ...place, botId: "maple", replaces: null, was: null };
+      expect(await ends.engine.call("confirm", confirm)).toBeNull();
+      await soon(() => expect(ends.engine.links()?.linking).toMatchObject({ elsewhere: true }));
+
+      const inside = where.startsWith("between");
+      if (inside) ends.world.host.unanswered.add("link");
+      else ends.sticks("in");
+      const made = ends.engine.call("confirm", { ...confirm, instead: true });
+      void made.catch(() => {});
+      // The service has it: the bot on the other computer has stopped.
+      const removed = await other.seen("event", (one) => one.kind === "removed");
+      expect(removed).toMatchObject({ linkId: "link-1", why: "moved" });
+      if (!inside) {
+        await soon(() => expect(ends.stuck()).toContain('"ok":true'));
+        // The line is cut. The engine comes back only to end this, so nobody waits to see it there.
+        await ends.online();
+      }
+      await expect(made).rejects.toThrow("Nothing was");
+      // Never that nothing changed.
+      await soon(() =>
+        expect(ends.engine.links()?.linking).toMatchObject({ step: "ended", why: "unsure" }),
+      );
+      ends.world.host.unanswered.delete("link");
+      await ends.passes(2 * MINUTE);
+      await soon(() => expect(ends.engine.links()?.links).toEqual([]));
+      await ends.world.host.settled();
+      expect(ends.world.host.everything()).not.toMatch(/"(link|ending):/);
+      // Slack says so too, once.
+      const over = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+      expect(person.sees()).toEqual([over]);
+      await person.types("Is the light on?");
+      expect(ends.given).toEqual([]);
+      expect(other.deliveries.filter((one) => "text" in one)).toEqual([]);
+
+      await ends.link(person, "own");
+      await person.types("And now?");
+      await soon(() => expect(person.sees()).toEqual([over, ANSWER]));
+      expect(ends.given).toHaveLength(1);
+    },
+  );
+});
+
 describe("another channel is being linked", () => {
   /** Their own messages and a channel are linked, and Link a channel was pressed since. */
   const asking = async () => {

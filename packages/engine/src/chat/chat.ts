@@ -640,21 +640,24 @@ export class Chat {
   /**
    * The person who linked it gives the place to another bot. All that was open for the old one
    * ends in the same step, its chats stay its own, and nothing sent before now starts the new one.
-   * Real work and reading are off for the new one, as on any new link.
+   * Real work and reading are off for the new one, as on any new link. `name`: they linked that
+   * place once more, and it is called this now. Then the same bot starts anew there too.
    */
-  move(from: From, linkId: string, botId: string): boolean {
+  move(from: From, linkId: string, botId: string, name?: string): boolean {
     const link = this.#linkOf(linkId);
     if (!this.#on() || link === undefined || link.personId !== this.linker(from)) return false;
     if (!this.linkable(botId)) return false;
-    if (link.botId === botId) return true;
+    if (link.botId === botId && name === undefined) return true;
     this.#endChanged(linkId);
-    this.#db
-      .prepare(
-        `UPDATE chat_links SET bot_id = ?, linked_at = ?, work = work + work % 2,
+    const title = name === undefined ? link.name : titleFrom(name);
+    const db = this.#db;
+    transaction(db, () => {
+      db.prepare(
+        `UPDATE chat_links SET bot_id = ?, name = ?, linked_at = ?, work = work + work % 2,
            reads = reads + reads % 2 WHERE id = ?`,
-      )
-      .run(botId, this.#options.clock.now(), linkId);
-    this.#db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
+      ).run(botId, title, this.#options.clock.now(), linkId);
+      db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
+    });
     this.sweep();
     return true;
   }

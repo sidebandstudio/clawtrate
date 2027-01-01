@@ -416,7 +416,9 @@ export function talks(way: Way): void {
       // No line there promises that answer any more.
       if (ready) await soon(() => expect(person.sees("channel")).not.toContain(ready[0]));
       if (ready) expect(person.sees("channel")).toContain(dont[0]);
-      await person.presses("Post", "channel");
+      // Discord takes its card away. At Slack that stands until it is pressed, and posts nothing.
+      if (person.service === "slack") await person.presses("Post", "channel");
+      else await soon(() => expect(person.sees("channel").join()).not.toContain("[Post]"));
       await ends.world.host.settled();
       expect(person.sees("channel")).not.toContain(ANSWER);
       const now = person.sees("channel");

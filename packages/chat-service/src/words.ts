@@ -67,6 +67,9 @@ export const LINES = {
   chosenLinked: () =>
     "Go back to Clawtrate to finish linking this channel. Your message wasn't sent to a bot. If you finish, this bot replaces the one linked here.",
   chosenElsewhere: () => "You're already linking another channel. Finish or cancel that first.",
+  /** In their own conversation once it is linked, which has nothing in it otherwise. */
+  hello: (bot: string) =>
+    `Hi, this is ${bot}. Write to me here. My answer comes in a thread under your message.`,
   /** To a direct message while its writer is linking and has no bot there yet. */
   linking: () => "Go back to Clawtrate to finish linking your bot.",
   onlyYou: () => "Only you can see this.",

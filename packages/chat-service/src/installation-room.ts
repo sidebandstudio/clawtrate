@@ -218,8 +218,8 @@ export abstract class InstallationRoom implements InstallationPort {
       if (hold.through === linkId && hold.engineId === engineId) kept.delete(name);
   }
 
-  async link(given: Parameters<InstallationPort["link"]>[0]): Promise<boolean> {
-    const { linkId, engineId, request, placeId, face } = given;
+  async link(given: Parameters<InstallationPort["link"]>[0]): ReturnType<InstallationPort["link"]> {
+    const { linkId, engineId, request, placeId, face, instead, keeps } = given;
     const { kept } = this.host;
     const hold = kept.get<Hold>(`hold:${request}`);
     if (!this.ready() || hold?.engineId !== engineId) return false;
@@ -227,6 +227,13 @@ export abstract class InstallationRoom implements InstallationPort {
     if (placeId !== senderId && placeId !== shared?.placeId) return false;
     const name = linkKey(placeId, senderId);
     const before = kept.get<Link>(name);
+    if (keeps) {
+      // Its engine alone changes the bot: until then the one before answers, under its own name.
+      if (before?.linkId !== linkId || before.engineId !== engineId) return false;
+      kept.delete(`hold:${request}`);
+      return true;
+    }
+    if (before && before.engineId !== engineId && !instead) return "elsewhere";
     kept.put(name, {
       linkId,
       engineId,

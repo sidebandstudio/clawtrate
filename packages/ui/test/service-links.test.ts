@@ -162,6 +162,15 @@ describe("#4187: Slack and Discord in Connections", () => {
     );
   });
 
+  it("#6414: only a link that took over from another computer and got no answer isn't said to have changed nothing", () => {
+    const note = (why: "refused" | "unsure") =>
+      endedNote({ step: "ended", service: "slack", why }, "slack");
+    expect(note("refused")).toBe("Couldn't link. Nothing changed.");
+    expect(note("unsure")).toBe(
+      "Couldn't link. The bot on your other computer may have stopped answering. Link this conversation again.",
+    );
+  });
+
   it("#5721: says that messages aren't saved or logged wherever it says how they travel", () => {
     const words = "It doesn't save or log them.";
     expect(SERVICE_WORDS.transit).toContain(words);

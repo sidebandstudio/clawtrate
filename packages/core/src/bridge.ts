@@ -2244,7 +2244,8 @@ export type BridgeCommand =
   /**
    * Links the bot to the place the service verified for `request`, as the person saw it at
    * `reviewed`. `replaces`: the person's own link that still stands in that place, which this one
-   * takes over from; null where none does, also after one that ended.
+   * takes over from; null where none does, also after one that ended. `instead`: their yes that the
+   * bot on another of their computers stops answering there (`elsewhere`).
    */
   | {
       type: "confirmServiceLink";
@@ -2252,6 +2253,7 @@ export type BridgeCommand =
       placeId: string;
       botId: string;
       replaces: string | null;
+      instead?: true;
       reviewed: number;
       stamp: HelloStamp;
     }
@@ -7744,13 +7746,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "confirmServiceLink": {
-      only(command, ["type", "request", "placeId", "botId", "replaces", "reviewed", "stamp"]);
+      only(command, [
+        "type",
+        "request",
+        "placeId",
+        "botId",
+        "replaces",
+        "instead",
+        "reviewed",
+        "stamp",
+      ]);
       return {
         type: command.type,
         request: id(command.request, "request"),
         placeId: id(command.placeId, "place"),
         botId: botId(command.botId),
         replaces: command.replaces === null ? null : id(command.replaces, "link"),
+        ...(command.instead === true && { instead: true as const }),
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };

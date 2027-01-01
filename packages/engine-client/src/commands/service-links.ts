@@ -106,9 +106,11 @@ export const SERVICE_LINK_COMMANDS = {
     offered(client, stamp);
     await call(client, "cancel", { linkingId });
   },
-  async confirmServiceLink({ botId, placeId, replaces, request, reviewed, stamp }, { client }) {
-    if (offered(client, stamp).reviewed > reviewed) throw new Error(LINK_CHANGED);
-    await call(client, "confirm", { request, placeId, botId, replaces });
+  async confirmServiceLink({ replaces, reviewed, stamp, type: _, ...confirm }, { client }) {
+    const { links, reviewed: now } = offered(client, stamp);
+    if (now > reviewed) throw new Error(LINK_CHANGED);
+    const was = links.find(({ id }) => id === replaces)?.botId ?? null;
+    await call(client, "confirm", { ...confirm, replaces, was });
   },
   async changeServiceLinkBot({ botId, linkId, reviewed, stamp }, { client }) {
     const { botId: was } = own(client, stamp, linkId, reviewed);

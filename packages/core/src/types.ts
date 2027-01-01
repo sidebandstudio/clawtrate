@@ -3575,6 +3575,8 @@ export type ServiceLinking =
       chosenAt: number | null;
       /** The person mentioned the app somewhere else since: the place stays the first. */
       laterIgnored: boolean;
+      /** A bot on another of their computers answers there, and stops once it is linked here. */
+      elsewhere?: true;
     } & ServiceLinkPlace)
   /** Confirmed: the engine is making the link. */
   | { step: "linking"; service: ChatServiceName; botId: string }
@@ -3582,10 +3584,11 @@ export type ServiceLinking =
   | { step: "linked"; service: ChatServiceName; linkId: string; appId?: string }
   /**
    * Ended with no link and nothing changed. `admin`: the workspace's admin has to approve the app
-   * first. `expired`: it took too long. `refused`: the service or the engine refused it.
+   * first. `expired`: it took too long. `refused`: the service or the engine refused it. `unsure`:
+   * no link either, but the bot on another of their computers may have stopped there (`elsewhere`).
    */
   | {
       step: "ended";
       service: ChatServiceName;
-      why: "cancelled" | "expired" | "admin" | "refused";
+      why: "cancelled" | "expired" | "admin" | "refused" | "unsure";
     };

@@ -99,7 +99,10 @@ const linkIn = (place: ServiceLinkPlace, over: Partial<ServiceLink> = {}): Servi
   trouble: null,
   ...over,
 });
-const asks = (place: ServiceLinkPlace, request = "r1"): ServiceLinking => ({
+const asks = (
+  place: ServiceLinkPlace,
+  request = "r1",
+): Extract<ServiceLinking, { step: "confirm" }> => ({
   step: "confirm",
   request,
   chosenAt: place.direct ? null : 0,
@@ -238,6 +241,25 @@ it("#6401: Cancel names the linking it stands beside, and closes that one alone"
   await at.says({ linking: browser, linkingId: "l2" });
   await act(() => (button("Cancel")!.props.onClick as () => void)());
   expect(invoke.mock.calls.at(-1)).toMatchObject([{ linkingId: "l2" }]);
+});
+
+it("#6414: a place on another computer says so, and Link here instead is the yes to that", async () => {
+  const at = await shows({ linking: asks(DIRECT), linkingId: "l1" });
+  const pressed = () => at.invoke.mock.calls.at(-1)![0];
+  const { promise, resolve } = Promise.withResolvers<null>();
+  at.invoke.mockReturnValueOnce(promise);
+  expect(alerts()).toEqual([]);
+  await press({ "data-link": "" });
+  expect(pressed()).toMatchObject({ type: "confirmServiceLink" });
+  expect(pressed()).not.toHaveProperty("instead");
+  await at.says({ linking: { ...asks(DIRECT), elsewhere: true }, linkingId: "l1" });
+  await act(async () => resolve(null));
+  expect(alerts()).toEqual([
+    "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+  ]);
+  expect(button("Link")).toBeUndefined();
+  await act(() => (button("Link here instead")!.props.onClick as () => void)());
+  expect(pressed()).toMatchObject({ type: "confirmServiceLink", request: "r1", instead: true });
 });
 
 it("#6401: once Link is pressed, Cancel and Escape do nothing until its answer is there", async () => {

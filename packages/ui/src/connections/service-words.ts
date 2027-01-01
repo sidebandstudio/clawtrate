@@ -229,6 +229,8 @@ export const SERVICE_WORDS = {
     expired: `${EXPIRED.title}. ${EXPIRED.line}`,
     admin: "Not linked. Your Slack admin has to approve Clawtrate first.",
     refused: "Couldn't link. Nothing changed.",
+    unsure:
+      "Couldn't link. The bot on your other computer may have stopped answering. Link this conversation again.",
   },
   /** For an end this app doesn't know, as a newer engine may send: something may be linked. */
   endedOther:
@@ -281,6 +283,9 @@ export const SERVICE_WORDS = {
   place: "Place",
   openIn: (service: ChatServiceName) => `Open in ${SERVICE_NAMES[service]}`,
   laterIgnored: "A later mention was ignored.",
+  elsewhere:
+    "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+  linkHere: "Link here instead",
   linkedTitle: (bot: string) => `${bot} is linked`,
   linkedDirect: (bot: string, service: ChatServiceName) =>
     `Send Clawtrate a message in ${SERVICE_NAMES[service]} to ask ${bot}.`,
