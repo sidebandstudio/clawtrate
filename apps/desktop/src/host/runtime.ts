@@ -106,8 +106,11 @@ export type EngineHostRuntime = {
    * socket that went first leaves it waiting, with what it holds, as a drop does.
    */
   reattach(engine: { port: number; ownerSecret: string; engineId: string }): Promise<void>;
-  /** The engine is down: the client lets go and dials nothing until `reattach`. */
-  detach(): void;
+  /**
+   * The engine is down: the client lets go and dials nothing until `reattach`. `diskFull`: for want
+   * of room (`ConnectionState.diskFull`).
+   */
+  detach(diskFull?: boolean): void;
   /** Stops the client, and closes the engine when it runs in this process. */
   stop(): Promise<void>;
 };

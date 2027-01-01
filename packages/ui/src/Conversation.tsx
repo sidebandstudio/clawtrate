@@ -4160,7 +4160,9 @@ export function Conversation({
       {away !== null && (reconnecting !== null || needs?.line?.kind === "approval") && (
         <div className="saved-wait" role="status">
           {/* With no box here there is nothing to keep writing in. */}
-          <span className="other-wrap">{hasComposer ? away : OTHER_WORDS.away}</span>
+          <span className="other-wrap">
+            {hasComposer || connection.diskFull ? away : OTHER_WORDS.away}
+          </span>
         </div>
       )}
       {hasComposer &&

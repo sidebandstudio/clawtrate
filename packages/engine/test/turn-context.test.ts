@@ -1191,7 +1191,7 @@ describe("one note shared with a bot team", () => {
     const memory = async () => {
       const peer = on.peer;
       const id = `list-${++ids}`;
-      peer.send({ t: "read", id, kind: "bot.memory", payload: { botId } });
+      peer.send({ t: "read", id, kind: "bot.memory", payload: { botId, importNotes: true } });
       const result = await until(peer, (f) => f.id === id && f.t === "answer");
       return result.value as { items: Frame[]; missingShares?: Frame[] };
     };
@@ -1319,6 +1319,28 @@ describe("one note shared with a bot team", () => {
     const { opened } = await e.run();
     expect(opened.instructions).toContain(part.text.trimEnd());
     expect(opened.instructions).not.toContain("Other plans.");
+  });
+
+  it("#8114: undoing a note import stops supplying its shared note to the team", async () => {
+    const e = await team();
+    const text = "Pack boots.";
+    const botId = e.botId;
+    const saved = await e.peer().call("bot.memory.import", {
+      botId,
+      notes: [{ name: "packing.txt", text }],
+    });
+    expect(saved.ok).toBe(true);
+    const note = (await e.list()).find((item) => item.text === text)!;
+    expect(await e.share(note)).toMatchObject({ ok: true });
+    expect(await e.memory()).toMatchObject({ importNotes: true, shareTeams: [e.teamId] });
+    expect(textOf(await e.preview())).toContain(text);
+    const { undo } = saved.value as Frame;
+    expect(await e.peer().call("bot.memory.undo-import", { botId, undo })).toMatchObject({
+      ok: true,
+      value: { removed: 1 },
+    });
+    expect(textOf(await e.preview())).not.toContain(text);
+    expect((await e.memory()).missingShares).toEqual([{ teamId: e.teamId, entryId: note.entryId }]);
   });
 
   it("#8114: editing, forgetting and undoing follow the same note, never a replacement", async () => {

@@ -2653,6 +2653,8 @@ describe("#3617: what each role may ask for", () => {
       "bot.memory.restore",
       "bot.memory.revert",
       "bot.memory.add",
+      "bot.memory.import",
+      "bot.memory.undo-import",
       "bot.memory.write",
       "bot.reference.add",
       "bot.reference.remove",

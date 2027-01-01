@@ -11,6 +11,7 @@ import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
 import {
+  diskFullTitle,
   lineText,
   OTHER_WORDS,
   LocalNetworkButton,
@@ -228,6 +229,16 @@ export function stripFor(
           countdown: false,
         };
       }
+      // A full disk keeps this computer's own engine closed.
+      if (connection.diskFull)
+        return {
+          tone: "danger",
+          text: diskFullTitle(state.botHomes),
+          more: OTHER_WORDS.diskFullLine,
+          action: "tryAgain",
+          countdown: false,
+          whole: true,
+        };
       // This computer's own engine, away past the host's limit while its host keeps starting it:
       // it stopped responding, and the one fix there is, a restart now.
       if (
