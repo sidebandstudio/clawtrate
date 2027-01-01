@@ -46,7 +46,7 @@
     - button "Change"
     - term: Who sees the answers
     - definition: Only you, in your direct messages with Clawtrate in Harbour Press
-    - paragraph: Otto answers from its memory and Knowledge.
+    - paragraph: Otto can answer from its own files.
     - alert: This conversation is linked on another of your computers. If you link it here, the bot there stops answering.
     - button "Cancel"
     - button "Link here instead"
