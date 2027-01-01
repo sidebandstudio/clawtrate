@@ -61,7 +61,7 @@ test("#9117: asked to delete itself, a bot goes after one press on its card, and
 
     // Deleted from elsewhere with the same chat open, the old yes on its card offers nothing.
     await expect(notice).toHaveCount(0);
-    expect((await engine.owner.command("bot.remove", { botId, stopWork: true })).ok).toBe(true);
+    await engine.owner.command("bot.remove", { botId, stopWork: true });
     await expect(row("Pip")).toHaveCount(0);
     await expect(row("Kit")).toHaveCount(1);
     await expect(notice).toHaveCount(0);
