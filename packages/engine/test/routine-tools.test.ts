@@ -1257,7 +1257,7 @@ describe("a bot's routines over weeks", () => {
       "It runs Monday 2027-01-04 09:00, Monday 2027-01-18 09:00, Monday 2027-02-01 09:00, ",
     );
     // A time on days of the week can't be misread so.
-    expect(await said("0 9 * * 1-5")).toMatch(/Its first run is at 2026-12-22 09:00 \(\S+\)\.$/);
+    expect(await said("0 9 * * 1-5")).toMatch(/Its first run is at 2026-12-22 09:00 \(\S+\)\.\n/);
   });
 });
 
