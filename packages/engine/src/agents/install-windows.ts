@@ -365,7 +365,6 @@ export async function clearLeft(
 ): Promise<void> {
   const budget = { tries: REMOVE_TRIES };
   for (const { agent, ...made } of notes.all()) {
-    if (closing.aborted) return;
     const files = installs[agent as BotAgent]?.files;
     if (files === undefined) continue;
     let lock: HomeLock | undefined;
