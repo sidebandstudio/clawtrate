@@ -301,6 +301,7 @@ describe("accounts' words on the engine", () => {
   it.each([
     ["blocked-by-policy", "blocked-by-policy"],
     ["could-not-check", "could-not-check"],
+    ["check-too-long", "check-too-long"],
     ["a-new-reason", "unknown"],
   ] as const)(
     "#2109: %s hides the install command and reads as %s until the engine drops the refusal",

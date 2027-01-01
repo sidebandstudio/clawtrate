@@ -34,6 +34,10 @@ export const INSTALL_WORDS = {
       : signIn === "ready"
         ? " It's signed in already."
         : ""),
+  /** Said after any of these, where the answer says so (`InstallAnswer.pathLeft`). */
+  pathLeft: (program: string) =>
+    `${program}'s installer may have changed a Windows setting (PATH), and Clawtrate couldn't put ` +
+    "it back. If a program isn't found in a new terminal, check PATH in Windows' settings.",
   /** Said to the bot, and in the task when the run was over before the install was. */
   failed: {
     "not-supported": (program) => `Clawtrate can't install ${program} on the bot's computer.`,
@@ -57,14 +61,16 @@ export const INSTALL_WORDS = {
     "could-not-check": () =>
       "Clawtrate couldn't check whether this PC allows the installer, so it didn't run it. " +
       "Whoever manages this PC can help.",
+    "check-too-long": () =>
+      "Clawtrate couldn't finish checking the installer, so it didn't run it.",
     "as-administrator": () =>
       "Clawtrate doesn't run an installer as administrator. Quit Clawtrate and open it normally.",
     "path-unreadable": (program) =>
-      "Clawtrate couldn't read a Windows setting it needs (PATH) on this PC, so it didn't " +
+      "Clawtrate couldn't read or change a Windows setting it needs (PATH), so it didn't " +
       `install ${program}.`,
     "disk-full": () => `${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`,
     "too-long": (program) =>
-      `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
+      `${program} didn't finish installing. It took too long, so Clawtrate stopped its installer.`,
     "timed-out": (program) =>
       `Installing ${program} is taking longer than usual. It may still finish by itself.`,
   } satisfies Record<Failure, (program: string) => string>,
@@ -77,7 +83,8 @@ export const INSTALL_LINE_DECIDERS: Record<string, Decider> = {
   /**
    * The engine's, once an install the bot `botId` began from its task `taskId` ended, also after
    * the run that began it; no client sends it. Its line, and nothing else: `failed` is why it
-   * didn't install, else `signIn` is the agent's state as the look after it found it.
+   * didn't install, else `signIn` is the agent's state as the look after it found it. `pathLeft`
+   * is the answer's.
    */
   "agent.install.said"(state, command, newId) {
     const bot = state.bot(text(command, "botId") ?? "");
@@ -109,9 +116,10 @@ export const INSTALL_LINE_DECIDERS: Record<string, Decider> = {
             messageId: newId(),
             role: "system",
             text:
-              failed === undefined
+              (failed === undefined
                 ? INSTALL_WORDS.installed(bot.name, program, text(command, "signIn"))
-                : INSTALL_WORDS.failed[failed](program),
+                : INSTALL_WORDS.failed[failed](program)) +
+              (command.payload.pathLeft === true ? ` ${INSTALL_WORDS.pathLeft(program)}` : ""),
             status: "whole",
             ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
             change,

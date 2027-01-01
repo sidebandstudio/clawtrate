@@ -4,7 +4,7 @@
 // ends the installer at its time limit and as it closes, and nothing starts once it is closing.
 // One signal says that an install is over: every wait ends with it and at a limit of its own, and
 // what comes later starts nothing.
-import { lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep, win32 } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import { HomeInUseError } from "../home.ts";
@@ -14,8 +14,10 @@ import type { BotAgent, InstallStep } from "../wire/frames.ts";
 import type { InstallerGet } from "./install.ts";
 import { variable } from "./installers.ts";
 import type { AwayChild, InstallAnswer, SetUpChild, SetUpEnd } from "./setup.ts";
+import { isJobGone, JOB_EMPTY, type Job } from "./install-windows-check.ts";
 import { installClaude } from "./install-windows-claude.ts";
 import { installCodex } from "./install-windows-codex.ts";
+import type { Made, MadeNotes } from "./install-left.ts";
 
 /** Off until the screens say what an install does here: then every row on Windows offers none. */
 const WINDOWS_INSTALLS_ON: boolean = false;
@@ -26,7 +28,7 @@ export const windowsInstallsNow = (): WindowsInstalls =>
   WINDOWS_INSTALLS_ON ? WINDOWS_INSTALLS : {};
 export type WindowsInstalls = Readonly<Partial<Record<BotAgent, WindowsInstall>>>;
 
-type Reason = Extract<InstallAnswer, { result: "failed" }>["reason"];
+export type InstallReason = Extract<InstallAnswer, { result: "failed" }>["reason"];
 
 /** How an agent installs. */
 export interface WindowsInstall {
@@ -34,34 +36,40 @@ export interface WindowsInstall {
   readonly files: readonly string[];
   /**
    * Gets the install ready in `at.folder`, and says what to start; or why not, and nothing starts.
-   * What it checked has to be what runs: protected from the check until its start, or `release`.
+   * What is checked has to be what runs: so the program that `launch` starts checks it, and runs what it
+   * holds open or has read by then.
    * A full disk's error it throws as it is, and the answer is `disk-full`.
    */
-  prepare(at: WindowsAttempt): Promise<WindowsReady | Reason>;
+  prepare(at: WindowsAttempt): Promise<WindowsReady | InstallReason>;
 }
 
 /** A program to start. Its environment and its working folder are never the agent's to say. */
 export type WindowsLaunch = Pick<ProgramLaunch, "command" | "args">;
 
-/** The installer, checked and ready to start. */
+/** The installer, ready to start. */
 export interface WindowsReady {
   /** One of the install's `files`, in its folder, or Windows' PowerShell. It runs in the home folder. */
   readonly launch: WindowsLaunch;
-  /** Why it failed, from how it ended; undefined when it ended well. */
-  failed(end: SetUpEnd): Reason | undefined;
-  /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
-  readonly notStarted?: Reason;
   /**
-   * Lets go of what kept it as it was checked: called once, after its start or if none comes.
-   * Nothing waits for it, so it is no async function.
+   * The job that `launch` joins before anything of the installer runs. A line to its holder ends it,
+   * and the holder's own end with `JOB_EMPTY` says that Windows counts no program in it any more.
    */
-  release?(): undefined;
+  readonly job: Job;
+  /**
+   * Why it failed, from how it ended; undefined when it ended well. Any but `installer-failed` is its
+   * own word, and stands: with that one, `WindowsAttempt.checked` says whether the check had passed.
+   */
+  failed(end: SetUpEnd): InstallReason | undefined;
+  /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
+  readonly notStarted?: InstallReason;
 }
 
 /** What an agent's install has to work with. */
 export interface WindowsAttempt {
   /** Its own new folder, that only the person can write to. */
   readonly folder: string;
+  /** The file there that `launch` leaves once the check has passed, before anything of the installer runs. */
+  readonly checked: string;
   readonly windows: WindowsPlaces;
   /** Fetches from the maker; Node's own HTTPS when not given. */
   readonly get?: InstallerGet | undefined;
@@ -82,6 +90,8 @@ export interface WindowsAttempt {
   talk(launch: WindowsLaunch, pick: (line: string) => string | undefined): AwayChild;
   /** Shows what it does now; `size` is of its download. */
   step(step: InstallStep, size?: string): void;
+  /** Says that the installer may have changed the person's PATH, and it couldn't be put back. */
+  pathLeft(): void;
 }
 
 /** Windows' own programs and the fixed variables an install runs with. */
@@ -107,9 +117,9 @@ function isBelow(folder: string, path: string): boolean {
 /**
  * Those of this PC; none where Windows' own folder, the profile, the local application data or `home`
  * is not a plain path on a drive, the temporary folder, where installs have theirs, isn't in `home`,
- * which others can't write to, or Windows' programs can't be run. libuv gives a child the engine's own
- * value of each logon variable that its environment lacks, and Node does with
- * `NODE_V8_COVERAGE`, so every one of them is named here, the unused ones empty.
+ * which others can't write to, Windows' programs can't be run, or its processor is another kind.
+ * libuv gives a child the engine's own value of each logon variable that its environment lacks, and
+ * Node does with `NODE_V8_COVERAGE`, so every one of them is named here, the unused ones empty.
  */
 export function windowsPlaces(
   env: Readonly<Record<string, string>>,
@@ -118,6 +128,7 @@ export function windowsPlaces(
   isPlain: (path: string) => boolean = isPlainPath,
   arch: string = process.arch,
 ): WindowsPlaces | undefined {
+  if (arch !== "x64" && arch !== "arm64") return undefined;
   const root = variable(env, "SYSTEMROOT", true) ?? "C:\\Windows";
   const profile = variable(env, "USERPROFILE", true) ?? home;
   const local = variable(env, "LOCALAPPDATA", true) ?? win32.join(profile, "AppData", "Local");
@@ -157,6 +168,21 @@ export function windowsPlaces(
   };
 }
 
+/**
+ * Whether this PC has an ARM processor, by what the engine is built for or by Windows' own emulator
+ * for x64 programs, which only such a PC has: under it an x64 engine's `process.arch` says x64.
+ * Without a sign of it, it is none.
+ */
+export const isArm = (
+  env: Readonly<Record<string, string>>,
+  canRun: (path: string) => boolean,
+  arch: string = process.arch,
+): boolean =>
+  arch === "arm64" ||
+  canRun(
+    win32.join(variable(env, "SYSTEMROOT", true) ?? "C:\\Windows", "System32", "xtajit64.dll"),
+  );
+
 /** How long the look for the program may take, Windows to close a folder, and an agent's own part. */
 export const LOOK_LIMIT_MS = 60_000;
 export const CLOSE_FOLDER_MS = 10_000;
@@ -164,11 +190,21 @@ export const PREPARE_LIMIT_MS = 75 * 60_000;
 /** How long a program has to end once it is told to: longer than `SetUpChild.end` tries. */
 export const END_MS = 5_000;
 /**
+ * How long what holds the job has to end it and count, until the engine ends that too. Windows then
+ * ends all that is in the job, and nobody has counted. And how often Windows is then asked for the job.
+ */
+export const COUNT_MS = 60_000;
+/** How long the engine's close waits, after `END_MS`, for what holds the job once it ends that. */
+export const HOLDER_END_MS = 2_000;
+/**
  * How often what Windows holds for a moment after its program's end is tried again, for all of an
- * attempt together. With `END_MS` that is the longest the engine's close waits: about 7 seconds.
+ * attempt together. With `END_MS` that is the longest the engine's close waits: about 7 seconds, as
+ * with `HOLDER_END_MS`, after which nothing is removed.
  */
 export const REMOVE_TRIES = 10;
 export const REMOVE_AGAIN_MS = 200;
+/** The name of `WindowsAttempt.checked`, which goes with the install's own files. */
+const CHECKED = "checked";
 /** Why an install is over that took too long. */
 const LATE = new Error("It took too long.");
 
@@ -250,16 +286,7 @@ function takeLock(home: string, agent: BotAgent): HomeLock {
   return takeHomeLock(folder, name);
 }
 
-/** An attempt's folder, and the folders that led to it as it was made (`foldersTo`). */
-interface Made {
-  readonly folder: string;
-  readonly folders: string;
-}
-
-/**
- * A new folder with a random name in the person's temporary one. If the engine crashes, it stays
- * there until they or Windows clear it.
- */
+/** A new folder with a random name in the person's temporary one. */
 function makeAttempt(home: string, temp: string): Made {
   foldersTo(home, temp, true);
   const folder = mkdtempSync(join(temp, "clawtrate-install-"));
@@ -279,15 +306,19 @@ function isStill(home: string, { folder, folders }: Made): boolean {
  * Removes the attempt: the files its install may put there, then the folder, which goes only empty.
  * The folder was new and only the person can write to it, so a file there with such a name counts as
  * the install's. Anything else stays, and so does a folder that isn't the one that was made. While
- * Windows holds one it is tried again, `REMOVE_TRIES` times in all.
+ * Windows holds one it is tried again, as often as `budget` still has it, and no more once `stop` has
+ * fired. Its note goes then too, unless Windows still held something.
  */
 async function removeMade(
   home: string,
   made: Made,
   files: readonly string[],
   after: After,
+  notes: MadeNotes,
+  budget = { tries: REMOVE_TRIES },
+  stop?: AbortSignal,
 ): Promise<void> {
-  let tries = REMOVE_TRIES;
+  let held = false;
   const removed = async (remove: () => void): Promise<void> => {
     for (;;) {
       try {
@@ -296,29 +327,72 @@ async function removeMade(
         return;
       } catch (error) {
         if (!["EBUSY", "EPERM", "EACCES"].includes(String(codeOf(error)))) return;
-        if (tries === 0) return;
-        tries -= 1;
+        if (budget.tries === 0 || stop?.aborted === true) {
+          held = true;
+          return;
+        }
+        budget.tries -= 1;
       }
-      await new Promise<void>((resolve) => after(REMOVE_AGAIN_MS, resolve));
+      await new Promise<void>((resolve) => {
+        const cancel = after(REMOVE_AGAIN_MS, resolve);
+        const stopped = (): void => {
+          cancel();
+          resolve();
+        };
+        stop?.addEventListener("abort", stopped, { once: true });
+      });
     }
   };
-  for (const name of files) {
+  for (const name of [...files, CHECKED]) {
     const path = join(made.folder, name);
     await removed(() => {
       if (lstatSync(path).isFile()) unlinkSync(path);
     });
   }
   await removed(() => rmdirSync(made.folder));
+  if (!held) notes.drop(made);
+}
+
+/**
+ * Clears what earlier installs left, as an engine starts: the folders `notes` names, each only while
+ * it is still the very one that was made. Those of an agent whose install runs now, in another copy
+ * of Clawtrate too, are left for the next start, and so is what Windows still holds after
+ * `REMOVE_TRIES` for all of them together, or as the engine closes. One noted with its job waits
+ * until Windows has that no more (`askForJob`).
+ */
+export async function clearLeft(
+  home: string,
+  notes: MadeNotes,
+  installs: WindowsInstalls,
+  after: After,
+  closing: AbortSignal,
+): Promise<void> {
+  const budget = { tries: REMOVE_TRIES };
+  for (const { agent, ...made } of notes.all()) {
+    const files = installs[agent as BotAgent]?.files;
+    if (files === undefined || made.job !== undefined) continue;
+    let lock: HomeLock | undefined;
+    try {
+      lock = takeLock(home, agent as BotAgent);
+      await removeMade(home, made, files, after, notes, budget, closing);
+    } catch {
+      // What couldn't be cleared now stays noted.
+    } finally {
+      lock?.release();
+    }
+  }
 }
 
 /** What an install takes from the engine. */
 export interface WindowsInstalling extends Pick<
   WindowsAttempt,
-  "windows" | "get" | "after" | "now" | "step"
+  "windows" | "get" | "after" | "now" | "step" | "pathLeft"
 > {
   readonly agent: BotAgent;
   readonly install: WindowsInstall;
   readonly home: string;
+  /** Where its folder is noted while it is there. */
+  readonly notes: MadeNotes;
   /** Aborts as the engine closes. */
   readonly closing: AbortSignal;
   /** Aborts at a Stop of the bot's run that asked for it, which counts while `stopped` says so. */
@@ -338,26 +412,79 @@ export interface WindowsInstalling extends Pick<
    */
   began(): void;
   ended(runs: boolean): void;
-  /** Called when an installer that didn't end when it was told to has ended after all. */
+  /**
+   * Called once when an installer that hadn't ended has after all: all of it is counted, or Windows
+   * has its job no more.
+   */
   endedLate(): void;
+  /** Takes what goes on after the answer, which the engine's close waits for. */
+  owns(work: Promise<void>): void;
   /** How long the installer may run. */
   readonly limitMs: number;
 }
 
 /**
+ * Asks Windows for the job `name` at each `ask` and every `COUNT_MS` from then on, one question at a
+ * time, until Windows has it no more, and `gone` then follows; or until `stop`, or the engine's close.
+ */
+export function askForJob(
+  engine: Pick<
+    WindowsInstalling,
+    "windows" | "home" | "now" | "after" | "closing" | "startTalk" | "owns"
+  >,
+  name: string,
+  gone: () => Promise<void>,
+): { ask(): void; stop(): void } {
+  const { windows, home, now, after, closing } = engine;
+  let over = closing.aborted;
+  let cancel = (): void => {};
+  /** What asks for the job, until it has ended. */
+  let asks: AwayChild | undefined;
+  const stop = (): void => {
+    over = true;
+    cancel();
+  };
+  closing.addEventListener("abort", stop, { once: true });
+  const talk: WindowsAttempt["talk"] = ({ command, args }, pick) => {
+    const child = engine.startTalk({ command, args, env: { ...windows.env }, cwd: home }, pick);
+    asks = child;
+    void child.exited.then(() => (asks = undefined));
+    return child;
+  };
+  const askOn = async (): Promise<void> => {
+    cancel();
+    if (over) return;
+    cancel = after(COUNT_MS, ask);
+    if (asks !== undefined) return;
+    const at = { windows, now, after, over: closing, talk };
+    if (!(await isJobGone(at, name, END_MS).catch(() => false))) return;
+    stop();
+    await gone();
+  };
+  const ask = (): void => engine.owns(askOn());
+  return { ask, stop };
+}
+
+/**
  * One install, from the look that finds no program to the installer's end: `ran` when that was
- * good, and the look after it says what came of it. `timed-out`: the engine told the installer to
- * end and it hasn't said that it did, so it may still run. Until all it started has ended, the lock
- * is kept and nothing is removed.
+ * good, and the look after it says what came of it. That one, `installer-failed`, `too-long` and
+ * `timed-out` say that the check had passed, and no other does. `timed-out`: not all that the installer
+ * started is known to have ended, though the engine ended its job, so some of it may still run. Until all
+ * of it has, the lock is kept and nothing is removed, whatever the answer.
  */
 export async function installOnWindows(
   engine: WindowsInstalling,
-): Promise<"ran" | "already" | Reason> {
-  const { agent, windows, home, install, closing, after, now } = engine;
+): Promise<"ran" | "already" | InstallReason> {
+  const { agent, windows, home, install, notes, closing, after, now } = engine;
   /** Fires once, when the install is over: every wait, look and start here ends with it. */
   const over = new AbortController();
   const { signal } = over;
   let installer: SetUpChild | undefined;
+  /** Its job, and whether all that ran in it is known to have ended. */
+  let job: Job | undefined;
+  let empty: Promise<boolean> = Promise.resolve(true);
+  /** Whether a program of the installer's may still run. */
+  let left = false;
   const close = (): void => over.abort();
   // From the installer's start on, a Stop ends nothing.
   const stop = (): void => {
@@ -392,25 +519,26 @@ export async function installOnWindows(
     void child.exited.then(() => running.delete(child));
     return child;
   };
-  const allEnded = () => Promise.all([...running].map((child) => child.exited));
+  const allEnded = async (): Promise<boolean> => {
+    await Promise.all([...running].map((child) => child.exited));
+    return await empty;
+  };
   let ending: Promise<unknown> | undefined;
   /** Ends the install and what still runs of it, once, and waits a while for that. */
   const endAll = (): Promise<unknown> => {
     over.abort();
     return (ending ??= (async () => {
-      for (const child of running) void child.end().catch(() => {});
-      if (running.size > 0) await inTime(allEnded(), after, END_MS, new AbortController());
+      // The job's holder is asked, and not ended yet: without it nobody can count what still runs.
+      job?.holder.write("\n");
+      for (const child of running) if (child !== job?.holder) void child.end().catch(() => {});
+      if (running.size > 0 || left) await inTime(allEnded(), after, END_MS, new AbortController());
     })());
-  };
-  let release: WindowsReady["release"];
-  const letGo = (): void => {
-    const once = release;
-    release = undefined;
-    // An error in it changes nothing: what held it ends with the install in any case.
-    void (async () => once?.())().catch(() => {});
   };
   let lock: HomeLock | undefined;
   let made: Made | undefined;
+  const fixed = (launch: WindowsLaunch, cwd: string): ProgramLaunch => ({
+    ...{ command: launch.command, args: launch.args, env: { ...windows.env }, cwd },
+  });
   try {
     const there = await isThere();
     if (there !== false) return there ? "already" : "cannot-start";
@@ -418,30 +546,35 @@ export async function installOnWindows(
     engine.step("fetch");
     const attempt = makeAttempt(home, windows.env.TEMP);
     made = attempt;
+    // Before anything is in it.
+    notes.keep(agent, attempt);
     const { folder } = attempt;
+    const checked = join(folder, CHECKED);
     for (const launch of closeFolder(windows, folder)) {
       const closes = started(() => engine.start(launch));
       if ((await soon(() => closes.exited, CLOSE_FOLDER_MS))?.code !== 0) return "cannot-start";
       if (!isStill(home, attempt)) return "cannot-start";
     }
-    const fixed = (launch: WindowsLaunch, cwd: string): ProgramLaunch => ({
-      ...{ command: launch.command, args: launch.args, env: { ...windows.env }, cwd },
-    });
-    const preparing = async () => {
-      const got = await install.prepare({
-        ...{ folder, windows, after, now, over: signal, get: engine.get },
+    const preparing = () =>
+      install.prepare({
+        ...{
+          folder,
+          checked,
+          windows,
+          after,
+          now,
+          over: signal,
+          get: engine.get,
+          pathLeft: engine.pathLeft,
+        },
         step: (step, size) => {
           if (!signal.aborted) engine.step(step, size);
         },
         help: (launch) => started(() => engine.start(fixed(launch, folder))),
         talk: (launch, pick) => started(() => engine.startTalk(fixed(launch, folder), pick)),
       });
-      if (typeof got !== "string") release = () => got.release?.();
-      if (signal.aborted) letGo();
-      return got;
-    };
     const got = await soon(preparing, PREPARE_LIMIT_MS);
-    if (got === undefined) return signal.reason === LATE ? "too-long" : "cannot-start";
+    if (got === undefined) return "cannot-start";
     if (typeof got === "string") return got;
     const { launch } = got;
     const own = [windows.powershell, ...install.files.map((name) => join(folder, name))];
@@ -450,6 +583,7 @@ export async function installOnWindows(
     if (still !== false) return still ? "already" : "cannot-start";
     // With no wait from here to the start.
     if (!isStill(home, attempt)) return "cannot-start";
+    if (got.job.holder.isRunning?.() === false) return "cannot-start";
     const notStarted = got.notStarted ?? "cannot-start";
     let child: SetUpChild;
     try {
@@ -459,33 +593,83 @@ export async function installOnWindows(
       return notStarted;
     }
     installer = child;
-    letGo();
+    job = got.job;
+    left = true;
+    empty = Promise.all([child.exited, job.holder.exited]).then(([, { code }]) => {
+      left = code !== JOB_EMPTY;
+      return !left;
+    });
     engine.step("place");
     engine.began();
     const end = await inTime(child.exited, after, engine.limitMs, over);
-    if (end !== undefined) return end.started ? (got.failed(end) ?? "ran") : notStarted;
+    const why = end?.started === false ? notStarted : end && got.failed(end);
     await endAll();
-    if (signal.reason !== LATE) return "cannot-start";
-    return running.has(child) ? "timed-out" : "too-long";
+    const late = signal.reason === LATE;
+    if (end === undefined && !late) return "cannot-start";
+    // What the check said stands, however long the rest takes to end.
+    if (why !== undefined && why !== "installer-failed") return why;
+    if ((late || why !== undefined) && !existsSync(checked))
+      return late ? "check-too-long" : "could-not-check";
+    if (left) return "timed-out";
+    return late ? "too-long" : (why ?? "ran");
   } catch (error) {
     if (isFull(error)) return "disk-full";
     return error instanceof HomeInUseError ? "busy" : "cannot-start";
   } finally {
-    const all = endAll();
-    letGo();
-    await all;
-    if (installer !== undefined) engine.ended(running.has(installer));
-    // The program can be there from then on, whatever else still runs.
-    if (installer !== undefined && running.has(installer))
-      void installer.exited.then(() => engine.endedLate());
-    const tidy = async (): Promise<void> => {
-      try {
-        if (made !== undefined) await removeMade(home, made, install.files, after);
-      } finally {
-        lock?.release();
-      }
+    await endAll();
+    if (installer !== undefined) engine.ended(left);
+    let runsOn = left;
+    /** Says once that what was left has ended: the program can be there from then on. */
+    const freed = (): void => {
+      if (runsOn) engine.endedLate();
+      runsOn = false;
     };
-    if (running.size === 0) await tidy();
-    else void allEnded().then(tidy);
+    let tidied: Promise<void> | undefined;
+    const tidy = (): Promise<void> =>
+      (tidied ??= (async () => {
+        try {
+          if (made !== undefined) await removeMade(home, made, install.files, after, notes);
+        } finally {
+          lock?.release();
+        }
+      })());
+    if (running.size === 0 && !left) await tidy();
+    else {
+      const asking =
+        job &&
+        askForJob(engine, job.name, async () => {
+          await tidy();
+          freed();
+        });
+      // One that hangs is ended after a while, and then the job's name says whether it is: also where
+      // what holds it, or the installer, won't end.
+      const cancel = after(COUNT_MS, () => {
+        if (!left) return;
+        void job!.holder.end().catch(() => {});
+        asking!.ask();
+      });
+      /**
+       * The engine's close doesn't wait that long. What holds the job is ended by its own handle, so it
+       * is never another program, and Windows then ends the rest. Nobody has counted, so the next start
+       * asks for the job before it installs the agent again.
+       */
+      const endHolder = async (): Promise<void> => {
+        cancel();
+        if (!runsOn) return;
+        notes.keep(agent, { ...made!, job: job!.name });
+        void job!.holder.end().catch(() => {});
+        await inTime(job!.holder.exited, after, HOLDER_END_MS, new AbortController());
+      };
+      // The program can be there from then on, whatever else still runs.
+      void empty.then((all) => void (all && freed()));
+      void allEnded().then((all) => {
+        cancel();
+        if (!all) return asking!.ask();
+        asking?.stop();
+        return tidy();
+      });
+      if (closing.aborted) await endHolder();
+      else closing.addEventListener("abort", () => engine.owns(endHolder()), { once: true });
+    }
   }
 }

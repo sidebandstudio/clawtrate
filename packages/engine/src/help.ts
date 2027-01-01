@@ -8,7 +8,7 @@ import type { EngineRecord } from "./record.ts";
 import { freeBytes, roomFor, type FreeBytes } from "./record-copy.ts";
 import type { AgentState, BotAgent, HelpAnswer, Payload, ShellAgent } from "./wire/frames.ts";
 
-type Programs = Pick<AgentWork, "list" | "signInOf">;
+type Programs = Pick<AgentWork, "list" | "signInOf" | "asksToInstall" | "isInstalling">;
 /** `agents.look`, as the server's calls have it. */
 type Look = (
   payload: Payload,
@@ -66,12 +66,19 @@ function facts(
   const program = (agent: BotAgent, state?: AgentState) => {
     const row = rows.find((each) => each.agent === agent);
     // No row: this engine doesn't look at programs, so whether it is there is not known.
-    const stands = unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown");
+    const found = unfinished(row) ? "unknown" : (state ?? row?.state ?? "unknown");
+    // An app offers Install for a program that isn't there or doesn't start. On Windows, where an
+    // install asks first, that isn't said while an installer may still run.
+    const mayCome =
+      (found === "not-found" || row?.doesntStart === true) &&
+      programs?.asksToInstall === true &&
+      programs.isInstalling(agent);
+    const stands = mayCome ? "looking" : found;
     return {
       agent,
       state: stands,
       ...(stands === "not-found" && row?.launcherRefused && { launcherRefused: true as const }),
-      ...(row?.doesntStart && { doesntStart: true as const }),
+      ...(row?.doesntStart && !mayCome && { doesntStart: true as const }),
       ...(row?.version === undefined ? {} : { version: row.version }),
       signInCommand: row?.signInCommand ?? null,
     };

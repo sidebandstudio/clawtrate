@@ -17,6 +17,8 @@ import {
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { madeNotes } from "../src/agents/install-left.ts";
+import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
 import {
   installOnWindows,
   windowsPlaces,
@@ -39,7 +41,7 @@ function computer() {
   )!;
   const run = (install: WindowsInstall) =>
     installOnWindows({
-      ...{ agent: "codex", install, windows, home },
+      ...{ agent: "codex", install, windows, home, notes: madeNotes(join(home, "left")) },
       start: (launch) => spawnSetUpProgram(launch),
       startTalk: spawnAwayProgram,
       after(ms, fn) {
@@ -49,11 +51,13 @@ function computer() {
       now: Date.now,
       closing: new AbortController().signal,
       step: () => {},
+      pathLeft: () => {},
       isThere: async () => false,
       stopped: () => false,
       began: () => {},
       ended: () => {},
       endedLate: () => {},
+      owns: () => {},
       limitMs: 60_000,
     });
   return { home, temp, windows, run };
@@ -120,6 +124,14 @@ describe.runIf(process.platform === "win32")("an install on real Windows", () =>
         const code = `fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`;
         return {
           launch: { command, args: ["-e", code] },
+          // It starts no other program, so it runs in none.
+          job: {
+            name: "",
+            holder: {
+              exited: Promise.resolve({ code: JOB_EMPTY, signal: null, started: true }),
+              ...{ address: Promise.resolve(undefined), end: async () => {}, write: () => true },
+            },
+          },
           failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
         };
       },

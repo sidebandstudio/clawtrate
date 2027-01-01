@@ -27,6 +27,11 @@ import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { nowOf, onNow, readStampOf } from "../../../packages/ui/src/bots/half-way-words.ts";
+import {
+  END_MS,
+  REMOVE_AGAIN_MS,
+  REMOVE_TRIES,
+} from "../../../packages/engine/src/agents/install-windows.ts";
 import { RUNS_PAUSED_MS } from "../../../packages/engine/src/start.ts";
 import { FIRST_WRITE, noRoomAt } from "../../../packages/engine/test/helpers.ts";
 import { freePort, manualClock } from "../../../packages/engine/test/socket.ts";
@@ -407,6 +412,10 @@ describe("the engine's process, from the main process", () => {
     children[0]!.emit("exit", 0);
     await closed;
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("#2109: a quit gives the engine longer than an install on Windows needs to end and clear its folder", () => {
+    expect(STOP_WAIT_MS).toBeGreaterThan(END_MS + REMOVE_TRIES * REMOVE_AGAIN_MS);
   });
 
   it("on quit asks the engine to stop, and ends only its process, only past the deadline", async () => {

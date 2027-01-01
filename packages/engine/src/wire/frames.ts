@@ -4042,7 +4042,8 @@ export interface ShellAgent {
   signInCommand: string | null;
   /**
    * While an installer runs that the engine started, not while it fetches or looks first; on Linux
-   * also one from before the engine started again.
+   * also one from before the engine started again. On Windows also after its answer, while the engine
+   * can't tell whether the installer still runs, and until the look after that.
    */
   installing: boolean;
   /**
@@ -4050,7 +4051,7 @@ export interface ShellAgent {
    * not there while its installer hasn't named a step. Absent from an engine from before it.
    */
   installStep?: InstallStep;
-  /** The size of the download, in the installer's own words, when it gives one. */
+  /** The size of the download, in the installer's own words, or how much of it is there (`45%`). */
   installSize?: string;
   /** That install has gone on for `INSTALL_SLOW_MS`. */
   installSlow?: true;
@@ -4061,9 +4062,9 @@ export interface ShellAgent {
   installUnfinished: boolean;
   /**
    * Why the last install here didn't run, on Windows: a setting of the PC doesn't allow the
-   * installer, or the engine couldn't tell whether it does. It stands until an install got past that
-   * check or a look finds a program that starts, also through a restart. `installCommand` is null
-   * meanwhile, and `canInstall` isn't changed by it.
+   * installer, the engine couldn't tell whether it does, or the check only took too long. It
+   * stands until an install got past that check or a look finds a program that starts, also through
+   * a restart. `installCommand` is null meanwhile, and `canInstall` isn't changed by it.
    */
   installRefused?: InstallRefusal;
   /** While the sign-in program the engine started runs. */
@@ -4096,7 +4097,7 @@ export interface ShellAgent {
 export type InstallStep = "fetch" | "download" | "place" | "check";
 
 /** Why an install wasn't allowed to run: see `ShellAgent.installRefused`. */
-export type InstallRefusal = "blocked-by-policy" | "could-not-check";
+export type InstallRefusal = "blocked-by-policy" | "could-not-check" | "check-too-long";
 
 /** Why a look at an agent's program did not finish: see `ShellAgent.checkFailed`. */
 export type CheckFailure = "timed-out" | "failed" | "could-not-look";

@@ -445,7 +445,9 @@ const agentOf = (agent: ShellAgent, windows: boolean): EngineAgent => ({
     : {
         installCommand: null,
         installRefused:
-          agent.installRefused === "blocked-by-policy" || agent.installRefused === "could-not-check"
+          agent.installRefused === "blocked-by-policy" ||
+          agent.installRefused === "could-not-check" ||
+          agent.installRefused === "check-too-long"
             ? agent.installRefused
             : "unknown",
       }),

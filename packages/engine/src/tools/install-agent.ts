@@ -106,7 +106,9 @@ export const installAgent = defineTool({
     if (programs.isInstalling(agent)) return stopped(failed.busy(program));
 
     /** The line that says how it ended; the text of it. */
-    const say = (ended: { signIn: string | undefined } | { failed: string }): string => {
+    const say = (
+      ended: ({ signIn: string | undefined } | { failed: string }) & { pathLeft: boolean },
+    ): string => {
       const { receipt, events } = context.commit("agent.install.said", {
         ...{ botId, taskId, agent },
         ...ended,
@@ -146,17 +148,21 @@ export const installAgent = defineTool({
       // One that ends with the engine, or whose task is gone by then, has nowhere to say it.
       void installing
         .then((ended) => {
+          const pathLeft = ended.pathLeft === true;
           if (ended.result === "installed")
-            say(unchecked() ? { failed: "unchecked" } : { signIn: signIn() });
-          else if (ended.result === "failed") say({ failed: ended.reason });
+            say({ ...(unchecked() ? { failed: "unchecked" } : { signIn: signIn() }), pathLeft });
+          else if (ended.result === "failed") say({ failed: ended.reason, pathLeft });
         })
         .catch(() => undefined);
       return refuse(INSTALL_TOOL_WORDS.leftGoing(program));
     }
     if (answer.result === "already") return already();
-    if (answer.result === "failed") return stopped(failed[answer.reason](program));
-    if (unchecked()) return stopped(failed.unchecked(program));
-    const said = say({ signIn: signIn() });
+    const pathLeft = answer.pathLeft === true;
+    const notInstalled = (why: string): never =>
+      stopped(pathLeft ? `${why} ${INSTALL_WORDS.pathLeft(program)}` : why);
+    if (answer.result === "failed") return notInstalled(failed[answer.reason](program));
+    if (unchecked()) return notInstalled(failed.unchecked(program));
+    const said = say({ signIn: signIn(), pathLeft });
     context.checks?.repaired(context, (bot) => bot.agent === agent);
     const text = `${said} The task shows a line saying so.${signInNext(context, programs, agent)}`;
     return signIn() === "not-signed-in" ? { text, setting } : text;

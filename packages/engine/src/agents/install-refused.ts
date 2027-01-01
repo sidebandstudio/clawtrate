@@ -8,6 +8,7 @@ import type { BotAgent, InstallRefusal } from "../wire/frames.ts";
 const REFUSALS: readonly string[] = [
   "blocked-by-policy",
   "could-not-check",
+  "check-too-long",
 ] satisfies InstallRefusal[];
 export const isRefusal = (reason: string): reason is InstallRefusal => REFUSALS.includes(reason);
 

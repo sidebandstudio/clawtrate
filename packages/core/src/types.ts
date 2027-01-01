@@ -1797,18 +1797,18 @@ export type EngineAgent = {
   installing: boolean;
   /** What an install does now, while the engine knows it. */
   installStep?: InstallStep;
-  /** The size of its download, in the installer's own words, when it gives one. */
+  /** The size of its download, in the installer's own words, or how much of it is there (`45%`). */
   installSize?: string;
   /** It has gone on for half a minute. */
   installSlow?: true;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
   /**
-   * Why the last install didn't run, on Windows: a setting of the PC doesn't allow the installer, or
-   * the engine couldn't tell whether it does. While it stands `installCommand` is null, and a press
+   * Why the last install didn't run, on Windows: a setting of the PC doesn't allow the installer, the
+   * engine couldn't tell whether it does, or the check only took too long. While it stands `installCommand` is null, and a press
    * tries again. A reason this app doesn't recognize is `unknown`. Older engines omit the field.
    */
-  installRefused?: "blocked-by-policy" | "could-not-check" | "unknown";
+  installRefused?: "blocked-by-policy" | "could-not-check" | "check-too-long" | "unknown";
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
@@ -2078,11 +2078,12 @@ export type AgentInstallEnd =
         | "not-supported"
         | "download-failed"
         | "cannot-start"
-        // On Windows only: the first two as `EngineAgent.installRefused`; what was fetched isn't known
+        // On Windows only: the first three as `EngineAgent.installRefused`; what was fetched isn't known
         // to be its maker's; the person's PATH can't be read; the engine is an administrator's; no
         // room to get the installer ready; and the engine ended the installer at its time limit.
         | "blocked-by-policy"
         | "could-not-check"
+        | "check-too-long"
         | "not-genuine"
         | "path-unreadable"
         | "as-administrator"
