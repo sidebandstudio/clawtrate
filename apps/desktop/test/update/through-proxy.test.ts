@@ -769,7 +769,7 @@ describe("updates through the system's proxy", () => {
     }
   });
 
-  it("#0000: no name an update needs is looked up by Node, which a quit would wait for", async () => {
+  it("#9361: no name an update needs is looked up by Node, which a quit would wait for", async () => {
     const node = vi.spyOn(dns, "lookup");
     const proxy = await proxyThat("tunnel", { host: "proxy.test" });
     const port = portOf(servers.good);

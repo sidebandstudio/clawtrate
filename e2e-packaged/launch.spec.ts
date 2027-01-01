@@ -1710,7 +1710,7 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
   }
 });
 
-test("#0000: quitting while another computer's name can't be found closes the app at once", async () => {
+test("#9361: quitting while another computer's name can't be found closes the app at once", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "name-")),

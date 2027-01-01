@@ -14,7 +14,7 @@ const both = [
 const told = (lookup: LookupFunction, options: object) =>
   new Promise<unknown[]>((resolve) => lookup("studio.local", options, (...each) => resolve(each)));
 
-it("#0000: a name is looked up by the system beside the quit, and answered as Node answers it", async () => {
+it("#9361: a name is looked up by the system beside the quit, and answered as Node answers it", async () => {
   const resolve = vi.fn(async () => ({ endpoints: both }));
   const lookup = lookUpBy(resolve);
   expect(await told(lookup, { all: true })).toEqual([
@@ -36,7 +36,7 @@ it("#0000: a name is looked up by the system beside the quit, and answered as No
   ]);
 });
 
-it("#0000: a name nobody answers for is not found", async () => {
+it("#9361: a name nobody answers for is not found", async () => {
   for (const resolve of [
     async () => ({ endpoints: [] }),
     () => Promise.reject(new Error("net::ERR_NAME_NOT_RESOLVED")),
@@ -44,7 +44,7 @@ it("#0000: a name nobody answers for is not found", async () => {
     expect(await told(lookUpBy(resolve), {})).toMatchObject([{ code: "ENOTFOUND" }, ""]);
 });
 
-it("#0000: another computer's name is never looked up by Node, which a quit would wait for", async () => {
+it("#9361: another computer's name is never looked up by Node, which a quit would wait for", async () => {
   const node = vi.spyOn(dns, "lookup");
   onTestFinished(() => node.mockRestore());
   const reached: string[] = [];
