@@ -92,6 +92,8 @@ export const SERVICE_WORDS = {
   faceLine: "Answers in Slack carry the bot's name.",
   /** From the person's own conversation: it waits for a mention or the command in the channel. */
   linkChannel: "Link a channel",
+  /** In its place while only channels are linked: that link starts from their own messages. */
+  linkDirect: "Link direct messages",
   linkChannelAsking: (service: ChatServiceName) => `Asking ${SERVICE_NAMES[service]}…`,
   readName: "Read channel",
   readLine: (place: string) =>

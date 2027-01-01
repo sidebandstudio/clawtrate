@@ -1285,6 +1285,27 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("rooms-discord"));
       });
 
+      test("#9205: with only channels linked, the person's own Slack messages can be linked again", async ({
+        page,
+      }) => {
+        await connections(page, "channels", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        const again = page.getByRole("button", { name: "Link direct messages" });
+        await expect(again).toHaveCount(0);
+        await page
+          .getByTestId("link-link-slack")
+          .getByRole("button", { name: /^Unlink/ })
+          .click();
+        const ask = page.getByTestId("confirm");
+        await ask.getByRole("button", { name: "Unlink", exact: true }).click();
+        await expect(page.getByTestId("link-link-slack")).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Link a channel" })).toHaveCount(0);
+        await again.click();
+        await expect(page.getByTestId("service-linking")).toContainText(
+          "Press Allow in your browser",
+        );
+      });
+
       test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({
         page,
       }) => {
