@@ -41,6 +41,7 @@ import { startInstead } from "../../../../packages/ui/src/bots/reviewed-start.ts
 import {
   carryOnWith,
   providerName,
+  endsTriesLine,
   RUNS_ON_WORDS,
   subscriptionName,
   untilWords,
@@ -461,6 +462,7 @@ export function TurnError({
   const held = state.bots.find((each) => each.id === env.botId)?.google?.choice !== undefined;
   const instead =
     other && binding ? startInstead(state.accounts, other, binding, { bot: env.bot, held }) : null;
+  const ends = other ? endsTriesLine(state.tasksByBot, [env.botId], env.taskKey) : null;
   // As the Mac's: the person's own message, the chat's last, can go again at the reset the run
   // gave, where the engine holds that wait and the person may send. One that waits stands until
   // the engine says what became of it.
@@ -805,6 +807,11 @@ export function TurnError({
       {instead && (
         <Txt testID="turn-error-move-model" size={S["text-sm"]} color="text-muted">
           {redact(instead.line)}
+        </Txt>
+      )}
+      {ends && (
+        <Txt testID="turn-error-move-ends" size={S["text-sm"]} color="text-muted">
+          {ends}
         </Txt>
       )}
       {refused && (
