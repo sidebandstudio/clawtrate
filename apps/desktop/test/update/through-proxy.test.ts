@@ -770,8 +770,9 @@ describe("updates through the system's proxy", () => {
   });
 
   it("#9361: no name an update needs is looked up by Node, which a quit would wait for", async () => {
-    const node = vi.spyOn(dns, "lookup");
     const proxy = await proxyThat("tunnel", { host: "proxy.test" });
+    // A server that listens looks its own address up: only what comes after counts.
+    const node = vi.spyOn(dns, "lookup");
     const port = portOf(servers.good);
     const feed = feedFor(`https://feed.test:${port}`, "0.3.0", { ...sized, path: "/app.zip" });
     routes.set(`feed.test:${port}/feed.json`, Buffer.from(JSON.stringify(feed)));

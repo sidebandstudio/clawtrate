@@ -45,8 +45,6 @@ it("#9361: a name nobody answers for is not found", async () => {
 });
 
 it("#9361: another computer's name is never looked up by Node, which a quit would wait for", async () => {
-  const node = vi.spyOn(dns, "lookup");
-  onTestFinished(() => node.mockRestore());
   const reached: string[] = [];
   const server = createServer((socket) => {
     socket.on("error", () => {});
@@ -57,6 +55,9 @@ it("#9361: another computer's name is never looked up by Node, which a quit woul
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   onTestFinished(() => void server.close());
+  // A server that listens looks its own address up: only what comes after counts.
+  const node = vi.spyOn(dns, "lookup");
+  onTestFinished(() => node.mockRestore());
   const resolve = vi.fn(async (_host: string) => ({
     endpoints: [{ address: "127.0.0.1", family: "ipv4" as const }],
   }));
