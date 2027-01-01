@@ -132,6 +132,8 @@ export async function startEngineRuntime(
     showsLimit: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
+    readsBack: true,
+    readsRoutineFiles: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).
     liveness: true,
   });
@@ -143,10 +145,16 @@ export async function startEngineRuntime(
       connection: { ...state.connection, joined: { codeId, deviceId, name } },
     })),
   );
+  /** A start that may find room again: the screens no longer say that the disk is full. */
+  const notFull = () => {
+    const { diskFull, ...connection } = client.state.connection;
+    if (diskFull) client.store.update((state) => ({ ...state, connection }));
+  };
   /** Whether an engine has let this host in once: later attaches bring the client back to it. */
   let attachedOnce = false;
   /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
   const attach = async (next: typeof listening) => {
+    notFull();
     await client.connect({
       url: engineUrl(next.port),
       token: next.ownerSecret,
@@ -186,12 +194,23 @@ export async function startEngineRuntime(
     }
   };
   /** Nothing dials until the host says where the engine listens; the screens say it reconnects. */
-  const detach = () => {
+  const detach = (diskFull = false) => {
+    // Looked at again, and still no room: nothing on the screens moves.
+    if (diskFull && client.state.connection.diskFull) return;
     client.suspend();
+    notFull();
     client.store.update((state) => ({
       ...state,
-      connection: { ...state.connection, status: "reconnecting", retryAt: null },
+      connection: {
+        ...{ ...state.connection, status: "reconnecting", retryAt: null },
+        ...(diskFull && { diskFull }),
+      },
     }));
+  };
+  /** A window's Try again: the screens say it connects, until that start finds no room either. */
+  const retry = () => {
+    notFull();
+    return attached?.retry?.();
   };
   try {
     await attach(listening);
@@ -231,7 +250,7 @@ export async function startEngineRuntime(
     // The client reconnects to an engine of this process by itself; to one the host started, a
     // window's retry asks the host.
     session: (policy, recovery = createStartRecovery()) =>
-      windowSession(client, policy, attached === null, attached?.retry, recovery),
+      windowSession(client, policy, attached === null, retry, recovery),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
     workFile: (stamp, file) => workFileForSave(client, stamp, file),
     reattach: attach,

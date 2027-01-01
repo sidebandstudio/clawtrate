@@ -332,6 +332,7 @@ const ALLOWED: Record<string, string> = {
     "the missed requests on computers that answered, kept only while choosing what to notify in this pass",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
+  "packages/core/src/routines.ts:MISSED_WHYS": "static, the two reasons nothing ran a routine",
   "packages/core/src/routines.ts:RUN_WAITS": "static, the five things a run waits for",
   "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":

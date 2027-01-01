@@ -406,7 +406,11 @@ export interface ProgramSeen {
 }
 
 export type AgentLook =
-  | { readonly found: false }
+  /**
+   * `launcherRefused`: on Windows, a `.cmd` of the program's name is on the PATH, and it is none
+   * Clawtrate starts (`notingLauncher`).
+   */
+  | { readonly found: false; readonly launcherRefused?: true }
   /**
    * The program is there but could not be looked at: it did not start, ended badly or answered
    * nothing usable. It says nothing of the sign-in.
@@ -422,12 +426,14 @@ export type AgentLook =
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
    * asks before changes (`asks`), and `tooOld` is then the version it said; `version` when it
    * should have said one and didn't. `untried` is the first number of a version too new to have been
-   * tried here: no bot runs on it, and nothing else of the program was looked at.
+   * tried here: no bot runs on it, and nothing else of the program was looked at. `program` is the
+   * file that was started, with `needs` on Windows, where an adapter gives it: for the engine alone.
    */
   | {
       readonly found: true;
       readonly needs?: ProgramNeeds;
       readonly tooOld?: string;
+      readonly program?: string;
       readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
@@ -912,6 +918,8 @@ export type TurnFailure =
       readonly kind: "usage_limit";
       readonly resetsAt?: string;
       readonly free?: true;
+      /** The weekly window Claude Code explicitly rejected, when it named one model. */
+      readonly choice?: "seven_day_opus" | "seven_day_sonnet";
       readonly message?: string;
     }
   /** `not_found`: the agent's program is not on this computer. */

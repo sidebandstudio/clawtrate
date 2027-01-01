@@ -274,6 +274,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             tool: value.toolName,
             card: value.raw !== null && value.raw !== undefined,
             messaged: value.messaged ?? null,
+            ...(value.toolCallId === "stopped-typing" && { typing: value.result?.text ?? null }),
           });
         Object.values(value).forEach(walk);
       };

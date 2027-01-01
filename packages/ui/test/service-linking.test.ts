@@ -41,8 +41,15 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
   return {
     Confirm: () => null,
-    Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
-      react.createElement("dialog", { "data-testid": testId }, children),
+    Dialog: ({
+      testId,
+      children,
+      onClose,
+    }: {
+      testId: string;
+      children: React.ReactNode;
+      onClose: () => void;
+    }) => react.createElement("dialog", { "data-testid": testId, onCancel: onClose }, children),
   };
 });
 vi.mock("react-dom", async (actual) => ({
@@ -191,6 +198,31 @@ const choosePip = async () => {
   await press({ "data-change": "" });
   await press({ "data-pick": "pip" });
 };
+
+const cancelButton = () =>
+  tree!.root.findAllByType("button").find((button) => words(button) === "Cancel")!;
+const escape = () =>
+  act(() => {
+    (tree!.root.findAllByType("dialog")[0]!.props.onCancel as () => void)();
+  });
+
+it("#6401: Cancel and Escape wait for the answer as soon as Link is pressed", async () => {
+  const at = await shows({ linking: asks(DIRECT) });
+  expect(cancelButton().props.disabled).toBeFalsy();
+  await press({ "data-link": "" });
+  expect(cancelButton().props.disabled).toBe(true);
+  await escape();
+  expect(titles()).toEqual(["Let Otto answer you in Slack?"]);
+  expect(at.invoke.mock.calls.map(([command]) => command.type)).toEqual(["confirmServiceLink"]);
+});
+
+it("#6401: a device that first sees a link being made cannot cancel it", async () => {
+  const at = await shows({ linking: { step: "linking", service: "slack", botId: "otto" } });
+  expect(cancelButton().props.disabled).toBe(true);
+  await escape();
+  expect(titles()).toHaveLength(1);
+  expect(at.invoke).not.toHaveBeenCalled();
+});
 
 it("#4187: the bot that answers in a place already is offered there before the one the person came from", async () => {
   const from = { asked: null, first: "pip" };

@@ -38,6 +38,7 @@ import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { botOf, checkedLinks } from "./links.ts";
+import { inTask } from "./task-list.ts";
 
 /** The words a screen already shows for a file this host cannot send. */
 export const NO_FILES = "This host does not take files.";
@@ -222,52 +223,73 @@ const drop = (client: EngineClient, engineId: string | null, fileIds: readonly s
 };
 
 /**
- * An upload whose connection dropped before its last answer: the engine may still be taking it in,
- * or hold its file. The same end, said as `lost`, removes the one and names the other, which is
- * dropped. An engine from before `lost` keeps what hasn't all come until it sees the drop itself.
+ * An upload whose connection dropped before its last answer, or whose message was taken back: the
+ * engine may still be taking it in, or hold its file. The same end, said as `lost`, removes the one
+ * and names the other, which is dropped. After a drop, an engine from before `lost` keeps what
+ * hasn't all come until it sees the drop itself. `begun`: its id, which such an engine may give.
  */
-const dropLost = (client: EngineClient, uploadId: string, engineId: string | null) =>
+const dropLost = (client: EngineClient, begun: Promise<string>, engineId: string | null) =>
   freeOn(client, engineId, async () => {
+    const uploadId = await begun;
     const ended = await client.call("file.put.end", { uploadId, lost: true });
     await client.call("file.drop", { fileId: (ended as { fileId: string }).fileId });
   });
 
-/** One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a routine's save. */
+/**
+ * One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a
+ * routine's save. `over`: its message's (`Outgoing`). Once that ends, nothing more of the file goes
+ * up, and its upload is given up as soon as the engine has answered its begin, so that it takes no
+ * room from the next one (#8854).
+ */
 async function put(
   client: EngineClient,
   taskId: string,
   file: OutgoingAttachment,
   routine = false,
   pace: Pace = { bytes: FIRST_PIECE_BYTES },
+  over?: Promise<never>,
 ) {
   const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
-  let uploadId = randomId();
-  try {
-    const begun = await client.call("file.put.begin", {
+  const ownId = randomId();
+  let givenUp = false;
+  const end = over?.catch(() => {
+    givenUp = true;
+    throw new Error(NOT_CONNECTED);
+  });
+  const answer = <T>(asked: Promise<T>) => (end ? Promise.race([asked, end]) : asked);
+  // An engine from before `uploadId` gives its own.
+  const begun = client
+    .call("file.put.begin", {
       taskId,
-      uploadId,
+      uploadId: ownId,
       name,
       size: sizeOf(content),
       type,
       ...(routine && { routine }),
-    });
-    // An engine from before `uploadId` gives its own.
-    ({ uploadId } = begun as { uploadId: string });
+    })
+    .then((made) => (made as { uploadId: string }).uploadId);
+  try {
+    const uploadId = await answer(begun);
     for (let at = 0; at < content.length;) {
       // Whole groups of base64.
       const chars = Math.floor(pace.bytes / 3) * 4;
       const bytes = content.slice(at, at + chars);
       const asked = monotonic();
-      await client.call("file.put.piece", { uploadId, offset: (at / 4) * 3, bytes });
+      await answer(client.call("file.put.piece", { uploadId, offset: (at / 4) * 3, bytes }));
       // A short last piece says little of the pace: most of its time is the way there and back.
       if (bytes.length === chars) pace.bytes = paced(pace.bytes, monotonic() - asked);
       at += bytes.length;
     }
-    const ended = await client.call("file.put.end", { uploadId });
+    const ended = await answer(client.call("file.put.end", { uploadId }));
     return (ended as { fileId: string }).fileId;
   } catch (error) {
-    if (error instanceof OutcomeUnknownError) dropLost(client, uploadId, engineId);
+    if (givenUp || error instanceof OutcomeUnknownError)
+      dropLost(
+        client,
+        begun.catch(() => ownId),
+        engineId,
+      );
     throw refusalOf(error, name, routine);
   }
 }
@@ -377,6 +399,13 @@ export async function sendWithFiles(
     return messages.some(({ id, files }) => id !== from && files.some(({ id }) => id === fileId));
   };
   const sent = ids.filter((id) => taken.has(id) && inMessage(id));
+  // One let go while older messages are read counts too, while the engine still has it.
+  for (const { messageId, fileId } of client.record(taskId)?.filesLetGo ?? []) {
+    if (!ids.includes(fileId) || sent.includes(fileId)) continue;
+    const from = taken.get(fileId);
+    if (from && from.from !== messageId && (await inTask(client, taskId, messageId)))
+      sent.push(fileId);
+  }
   if (lost.length > 0 || sent.length > 0) {
     const missing = [
       ...lost.map((id) => ({ id, why: "gone" as const })),
@@ -429,7 +458,7 @@ export async function sendWithFiles(
           // Taken back while it waited: nothing more of it goes up.
           if (client.going(taskId, outgoing.id) === undefined) throw new Error(NOT_CONNECTED);
           engineId = client.state.connection.gatewayId;
-          return await put(client, taskId, file, false, pace);
+          return await put(client, taskId, file, false, pace, outgoing.over);
         } catch (error) {
           const again = client.goesAgain(outgoing.id);
           if (again === null) throw error;

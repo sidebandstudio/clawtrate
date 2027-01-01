@@ -133,6 +133,7 @@
 }
 
 /* Opened, the detail is whole: Readable leaves out a command the line shows (rule 16). */
+.app-retry .action-detail,
 .action[open] > summary .action-detail,
 .step[open] > summary > .step-detail {
   white-space: normal;
@@ -380,6 +381,10 @@
 
 .action-help {
   margin: 0 0 10px;
+}
+
+.app-retry > .action-help {
+  margin: 8px 0 0;
 }
 
 .memory-row-actions {
@@ -848,6 +853,28 @@
   white-space: nowrap;
   font-size: var(--text-md);
   color: var(--text-muted);
+}
+
+/* What a bot changed of itself in a run (OwnChanges.tsx), opened: each change a plain row, its Undo
+   at the right. */
+.own-changes > .run-actions > .c-composer-note.engine-note {
+  min-height: 30px;
+  margin-block: 0;
+  padding: 4px 6px;
+  background: transparent;
+}
+
+.own-changes > .run-actions > .skill-line {
+  width: 100%;
+  min-height: 38px;
+  margin-top: 0;
+  padding: 0 6px;
+}
+
+.own-changes > .run-actions > .skill-line > .run-single {
+  flex: 1;
+  font-size: var(--text-sm);
+  color: var(--text);
 }
 
 /* A learned skill's row (SkillLine.tsx): a finished tool row whose pill is its Undo. */

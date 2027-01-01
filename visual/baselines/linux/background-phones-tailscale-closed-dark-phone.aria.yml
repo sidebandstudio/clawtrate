@@ -17,7 +17,8 @@
   - button "About Connect a phone or computer"
   - text: Once you let devices in, they can connect from anywhere with Tailscale.
   - button "Try again"
-  - alert: Tailscale isn't running on this Mac. Open it, then press Try again.
+  - alert: Tailscale isn't running on this Mac.
+  - button "Open Tailscale"
   - button "Use Wi-Fi instead"
   - text: Disconnects every phone and app from your bots on this Mac, this app too.
   - button "Remove all phones and apps"

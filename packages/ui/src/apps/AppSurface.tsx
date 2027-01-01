@@ -325,7 +325,7 @@ function Running({
   );
   const { status, connected, pending, unsaved } = state;
   const refusal =
-    state.needsRestore && canUndo
+    state.review?.needsRestore && canUndo
       ? "An entry was deleted. In Apps, check What changed for Undo."
       : state.why;
   const computer = useClawtrateSelector(({ connection }) => connection.computer);
@@ -421,11 +421,6 @@ function Running({
               <span key={index}>{detail}</span>
             ))}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
-            {why &&
-              status !== "failed" &&
-              state.review?.items.some(({ op }) => op.op === "remove") && (
-                <span>Discard this change, then check the entry before deleting it.</span>
-              )}
           </p>
           {updates}
           {unsaved > 0 && (
@@ -441,7 +436,7 @@ function Running({
               Discard
             </button>
           )}
-          {connected && unsaved > 0 && state.canRetry && (
+          {connected && unsaved > 0 && state.canRetry && !state.discardOnly && (
             <button
               type="button"
               className="button"

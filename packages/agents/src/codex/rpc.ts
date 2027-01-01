@@ -5,7 +5,7 @@ import { UnansweredError } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNeedsError, programNeedsLine } from "../find.ts";
 import { refuseUntried, TRIED } from "../tried.ts";
-import type { AgentTransport, ProgramExit } from "../transport.ts";
+import { ProgramEndedError, type AgentTransport, type ProgramExit } from "../transport.ts";
 import type { InitializeParams } from "./protocol/InitializeParams.ts";
 import type { InitializeResponse } from "./protocol/InitializeResponse.ts";
 
@@ -82,7 +82,7 @@ export class Rpc {
     this.#unsubscribe = [
       transport.onFrame((frame) => this.#receive(frame, handlers)),
       transport.onExit((exit) => {
-        this.#end(new Error("the Codex process ended"));
+        this.#end(new ProgramEndedError("the Codex process ended"));
         try {
           handlers.exit(exit);
         } catch {

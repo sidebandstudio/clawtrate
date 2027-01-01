@@ -107,6 +107,7 @@ import {
   pushAllowed,
   pushKindOf,
   type PushKind,
+  type PushMoment,
 } from "./devices/push.ts";
 import {
   ALLOW_REFUSED,
@@ -422,6 +423,8 @@ function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
     frame.kind === "bot.memory.edit" ||
     frame.kind === "bot.memory.remove" ||
     frame.kind === "bot.memory.put-back" ||
+    frame.kind === "bot.memory.import" ||
+    frame.kind === "bot.memory.undo-import" ||
     frame.kind === "bot.memory.add" ||
     frame.kind === "bot.memory.write" ||
     frame.kind === "profile.memory.item" ||
@@ -613,6 +616,7 @@ type Answered =
       connectionId?: string;
       botIds?: string[];
       oldest?: string;
+      through?: number;
     };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
@@ -1173,12 +1177,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           url: push.url,
           clock,
           gone: (id, address) => devices.dropPush(id, address),
-          kept: (id, address, { kind, botId, taskId }) =>
+          kept: (id, address, moment) =>
             alertTargets().find(
               (each) =>
                 each.id === id &&
                 each.address === address &&
-                pushAllowed(each.choices, kind, botId, taskId, clock.now()),
+                pushAllowed(each.choices, moment.kind, moment.botId, moment.taskId, clock.now()) &&
+                stillWaitsFor(id, each.scopes, moment),
             ),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
@@ -1532,17 +1537,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : undefined;
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
+    const checking = ({ running }: ShellTask) =>
+      running !== undefined && tools?.checkingApps?.has(running.turnId);
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
     const limitOf = (id: string) => (connection.limitIn ? near?.minutes(id) : undefined);
     const rows =
       personAt === undefined &&
       usedIn === undefined &&
-      !tasks.some(({ id }) => loading?.has(id) || limitOf(id) !== undefined)
+      !tasks.some(
+        (task) => checking(task) || loading?.has(task.id) || limitOf(task.id) !== undefined,
+      )
         ? tasks
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
+            ...(checking(task) && { checkingApp: true as const }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
             ...(limitOf(task.id) !== undefined && { limitIn: limitOf(task.id)! }),
           }));
@@ -1637,6 +1647,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         reviewsStarts: true as const,
+        ...(managing &&
+          doesOwners(viewer.standing) &&
+          Object.hasOwn(readers, "bot.folder.preview") && { projectFolders: true as const }),
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
         ...((member || onlyReads) && { cantMakeBots: true as const }),
@@ -3287,7 +3300,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           // A press taken while another task has the Mac would end the wait with nothing looked at.
           const inUse =
             request.status === "open" && request.action?.macBlocked !== undefined && !declines
-              ? tools?.macInUse?.(request.turnId)
+              ? tools?.macInUse?.(request.turnId, watchesMac(connection))
               : undefined;
           if (inUse !== undefined) return { t: "result", id, ok: false, reason: inUse };
           // Its card stays as it is while the bot's settings file can't be opened, to be pressed again.
@@ -3425,6 +3438,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
         const reason = error === STILL_ARRIVING ? stillArriving(payload.botId) : error;
+        // A replay can arrive after the brief has moved or been replaced. A receipt
+        // never points to the replacement or reveals a routine in a different chat.
+        const briefId = refusedDetail?.briefId;
+        const showBrief =
+          kind === "checkin.create" &&
+          receipt.kind === kind &&
+          scopes.includes("read") &&
+          typeof briefId === "string" &&
+          typeof payload.taskId === "string" &&
+          payload.purpose === "brief" &&
+          record.view((state) => {
+            const existing = state.checkIn(briefId);
+            return (
+              existing?.purpose === "brief" &&
+              existing.botId === payload.botId &&
+              existing.target === "one-task" &&
+              existing.taskId === payload.taskId
+            );
+          });
         if (refusedKind === "app-record-changed") {
           // As it is now, for the writer to look at: the receipt keeps no value.
           const { appId } = payload;
@@ -3446,6 +3478,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           id,
           ok: false,
           reason,
+          ...(showBrief && { briefId }),
           ...(refusedFor !== null && { taskId: refusedFor }),
           ...(refusedKind !== null && { kind: refusedKind }),
           ...(refusedKind === "week-limit" &&
@@ -3732,6 +3765,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
             ...(answered.botIds !== undefined && { botIds: answered.botIds }),
             ...(answered.oldest !== undefined && { oldest: answered.oldest }),
+            ...(answered.through !== undefined && { through: answered.through }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
@@ -4929,7 +4963,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {}, branchTask: true }),
-      botTeams: { proposals: true, open: true },
+      botTeams: { proposals: true, open: true, pause: true },
       ...(APPS_OFF === undefined && {
         apps: true as const,
         appsStay: true as const,
@@ -4938,6 +4972,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       widgets: true as const,
       shellChanges: true,
       shellMarks: true,
+      historyBelow: true,
       shellPages: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
@@ -5276,10 +5311,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           );
           const deliver = readingPage ? writeText : sendText;
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return deliver(connection, text);
-          const messages =
+          const page =
             history && answer.t === "answer" && answer.ok
-              ? (answer.value as { messages: Message[] }).messages
+              ? (answer.value as { messages: Message[]; through?: number })
               : undefined;
+          const messages = page?.messages;
           // Escaping and the viewer's fields can put a page over the limit after its size check.
           if (messages && messages.length > 1) {
             const payload = { ...request.payload, limit: Math.floor(messages.length / 2) };
@@ -5294,6 +5330,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ok: false,
             reason: ANSWER_TOO_LARGE,
             ...(oldest !== undefined && { oldest }),
+            ...(page?.through !== undefined && { through: page.through }),
           };
           deliver(connection, JSON.stringify(tooLarge));
         };
@@ -5303,6 +5340,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const from = fromOf(scopes, deviceId);
         const caller: Caller = {
           deviceId,
+          canManage: scopes.includes("manage"),
           ...(from && { from }),
           cantWrite: (taskId) => {
             const viewer = viewerOf(connection);
@@ -5776,6 +5814,28 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /** Whether the request a moment tells of, if any, still waits for the person of the device `id`. */
+  const stillWaitsFor = (
+    id: string,
+    scopes: readonly Scope[],
+    { waiting, taskId }: PushMoment,
+  ): boolean => {
+    if (waiting === undefined) return true;
+    const role = standing(scopes, id);
+    if (role === "removed" || role === "unclaimed") return false;
+    const viewer = { standing: role, owner: isOwners(scopes, id), person: devices.person(id) };
+    return record.view((state) => {
+      const { turnId, requestId } = waiting;
+      const request = state
+        .everyOpenRequest()
+        .find((each) => each.turnId === turnId && each.id === requestId);
+      if (request === undefined || state.task(taskId)?.archivedAt !== null) return false;
+      // A stopped run takes no yes. A question can still be answered after it.
+      const stopped = state.turn(turnId)?.stopRequested === true;
+      return !(stopped && request.kind === "approval") && tells(state, request, viewer);
+    });
+  };
+
   /** The requests already notified of, by turn: a card raised once notifies once. */
   const notified = new Map<string, Set<string>>();
   /**
@@ -5853,7 +5913,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           pushAllowed(choices, moment.kind, moment.botId, taskId, at),
         );
       });
-      const base = { ...shared, engineId: record.engineId, taskId };
+      const base = {
+        ...shared,
+        engineId: record.engineId,
+        taskId,
+        ...(request && { waiting: { turnId: request.turnId, requestId: request.id } }),
+      };
       if (approval === undefined) return notifier.notify(allowed, base);
       // Only a device that may answer the card, and is sent the words of what it allows, is told
       // which approval it is, to answer it there.
@@ -6023,6 +6088,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
+  const unsubscribeChecking = tools?.checkingApps?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
   const unsubscribeTrying = live?.onTrying((taskId, turnId, trying) => {
     for (const connection of connections)
@@ -6051,6 +6117,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();
+    unsubscribeChecking?.();
     unsubscribeLoading?.();
     unsubscribeTrying?.();
     devices.close();

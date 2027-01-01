@@ -29,6 +29,10 @@ it("#8504: a shared skill link names one engine, bot and skill and accepts no co
   expect(parseSettingAddress(settingAddress(link))).toEqual(link);
   for (const bad of [
     "unknown/mill/one",
+    "routine/mill/one",
+    "routine/mill/one/",
+    "routine/mill/one/tide/resume",
+    "routine/mill/one/tide%0A",
     "delete/mill/one/yes",
     "ask-first/mill/one?on=false",
     "shared-skill/mill/one",
@@ -37,6 +41,16 @@ it("#8504: a shared skill link names one engine, bot and skill and accepts no co
   ]) {
     expect(parseSettingAddress("clawtrate-setting:" + bad)).toBeNull();
   }
+});
+
+it("#8662: a routine link keeps its engine, bot and exact routine even with punctuation", () => {
+  const link: SettingLink = {
+    part: "routine",
+    engine: "mill",
+    botId: "one",
+    routineId: "daily (1)/2",
+  };
+  expect(parseSettingAddress(settingAddress(link))).toEqual(link);
 });
 
 it("#8504: a reply links a known bot on this engine only, without using the supplied label", () => {

@@ -13,6 +13,8 @@ import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as clipboard from "../src/clipboard.ts";
+
 type Node = {
   type: unknown;
   props: Record<string, unknown> & {
@@ -95,6 +97,36 @@ async function opened(answer: (name: string) => Promise<unknown>) {
 }
 const RUNNING: MachineRun = { name: "homelab", step: "connected", status: "running", results: {} };
 const STARTED = async () => ({ state: "started" });
+
+it("#8738: Copy uses the public line and Check again resumes setup once with the same name", async () => {
+  const page = await opened(STARTED);
+  await page.type("homelab");
+  await page.press(W.add);
+  await page.runs(RUNNING);
+  const identity = {
+    line: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+    file: "studio.pub",
+  };
+  const reach = { state: "sign-in-failed", why: "keys-only", user: "maria", identity };
+  await page.runs({ ...RUNNING, status: "stopped", results: { reach } });
+  expect(page.says()).toContain("Public key file: studio.pub");
+  expect(page.says()).not.toContain(identity.line);
+  expect(page.says()).toContain("in maria's home folder on homelab");
+  expect(page.button("Check name and user")).toBeDefined();
+  const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue("copied");
+  try {
+    await page.press("Copy this Mac's key");
+    expect(copy.mock.calls.map(([line]) => line)).toEqual([identity.line]);
+  } finally {
+    copy.mockRestore();
+  }
+  expect(page.added).toEqual(["homelab"]);
+  await page.press("Check again");
+  expect(page.added).toEqual(["homelab", "homelab"]);
+  await page.runs({ ...RUNNING, step: "installing" });
+  expect(page.says()).toContain("Installing Clawtrate on homelab");
+  expect(page.button("Copy this Mac's key")).toBeUndefined();
+});
 
 it("#7112: a name too long for ssh is said beside the field, stays there whole, and starts nothing", async () => {
   // The bridge would refuse it, as a set-up link pasted there.

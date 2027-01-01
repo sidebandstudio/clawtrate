@@ -28,7 +28,14 @@ const { create, act } = createRequire(import.meta.url)(
   act(work: () => Promise<void> | void): Promise<void>;
 };
 let bridge: ClawtrateBridge;
-vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
+vi.mock("../src/bridge.tsx", async () => {
+  const { initialState } = await import("@clawtrate/core");
+  return {
+    useBridge: () => bridge,
+    shallowEqual: Object.is,
+    useClawtrateSelector: (select: (state: typeof initialState) => unknown) => select(initialState),
+  };
+});
 vi.mock("../src/bots/Dialog.tsx", async () => {
   const react = await import("react");
   return {
@@ -65,7 +72,10 @@ afterEach(async () => {
 });
 
 /** The page with one agent row; each install is answered when the test says. */
-async function mount(first = row(), fromNewBot = false) {
+async function mount(
+  first = row(),
+  { computer = "Fixture", look = () => Promise.resolve(), fromNewBot = false } = {},
+) {
   const answers: ((end: AgentInstallEnd) => void)[] = [];
   const calls: string[] = [];
   const stamps: (HelloStamp | undefined)[] = [];
@@ -75,7 +85,7 @@ async function mount(first = row(), fromNewBot = false) {
     getState: () => ({ connection }),
     invoke: ({ type, stamp }: { type: string; stamp?: HelloStamp }) => {
       calls.push(type);
-      if (type === "refreshAccounts") return Promise.resolve();
+      if (type === "refreshAccounts") return look();
       stamps.push(stamp);
       return new Promise((resolve, reject) => {
         answers.push(resolve as never);
@@ -94,7 +104,7 @@ async function mount(first = row(), fromNewBot = false) {
       hello: connection.hello,
       agents: [agent],
       accounts: [],
-      computer: "Fixture",
+      computer,
       onClose: () => {},
       onStart: () => {},
     });
@@ -117,6 +127,8 @@ async function mount(first = row(), fromNewBot = false) {
     answer: (index: number, end: AgentInstallEnd) => act(async () => answers[index]!(end)),
     press: (words: string) =>
       act(() => (buttons().find((each) => text(each) === words)!.props.onClick as () => void)()),
+    /** The words of the whole page. */
+    words: () => text(tree!.root),
     offers: (words: string) => buttons().some((each) => text(each) === words),
     /** The install step's title and its line. */
     says: () => {
@@ -125,6 +137,106 @@ async function mount(first = row(), fromNewBot = false) {
     },
   };
 }
+
+describe("#8657: Check again on a Windows computer", () => {
+  const NPM = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+  const openCode = { agent: "opencode", canInstall: false, installCommand: NPM } as const;
+  const AGAIN = "If you just installed it, quit Clawtrate and open it again.";
+
+  it.each([
+    ["this PC", AGAIN],
+    ["STUDIO-PC", "If you just installed it, quit Clawtrate on STUDIO-PC and open it again."],
+    // One whose name isn't known.
+    [
+      "this computer",
+      "If you just installed it, quit Clawtrate on your computer and open it again.",
+    ],
+  ])(
+    "#8657: that finds nothing on %s says which Clawtrate to open again",
+    async (computer, said) => {
+      const page = await mount(row(openCode), { computer });
+      await page.press(W.moreAgents);
+      expect(page.words()).not.toContain("If you just installed it");
+      await page.press(W.checkAgain);
+      expect(page.words()).toContain(said);
+      await page.give({ ...openCode, state: "looking" });
+      expect(page.words()).not.toContain("If you just installed it");
+      // Found, then gone again: only another press says it.
+      await page.give({ ...openCode, state: "ready" });
+      await page.give(openCode);
+      expect(page.words()).not.toContain("If you just installed it");
+    },
+  );
+
+  it("#8657: that couldn't be answered says nothing of it, and neither does one on a Mac", async () => {
+    const page = await mount(row(openCode), {
+      computer: "this PC",
+      look: () => Promise.reject(new Error("away")),
+    });
+    await page.press(W.moreAgents);
+    await page.press(W.checkAgain);
+    expect(page.words()).not.toContain("If you just installed it");
+    await act(() => tree!.unmount());
+    const curl = { ...openCode, installCommand: "curl -fsSL https://opencode.ai/install | bash" };
+    const mac = await mount(row(curl), { computer: "this Mac" });
+    await mac.press(W.moreAgents);
+    await mac.press(W.checkAgain);
+    expect(mac.words()).not.toContain("If you just installed it");
+  });
+
+  it("#8657: says so for one that Clawtrate installs there too", async () => {
+    const installCommand = "irm https://claude.ai/install.ps1 | iex";
+    const claude = row({ agent: "claude", installCommand, installUnfinished: true });
+    const page = await mount(claude, { computer: "this PC" });
+    await page.press(W.setUp);
+    await page.answer(0, { result: "failed", reason: "installer-failed" });
+    expect(page.words()).not.toContain(AGAIN);
+    await page.press(W.checkAgain);
+    expect(page.words()).toContain(AGAIN);
+  });
+});
+
+describe("#8992: Check again under a copy too old on a Windows computer", () => {
+  const STILL =
+    "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+  const old: Partial<EngineAgent> = {
+    ...{ agent: "claude", state: "ready", programNeeds: "runs", canInstall: false },
+    installCommand: "irm https://claude.ai/install.ps1 | iex",
+  };
+
+  it.each([
+    ["the command", { updateCommand: "winget upgrade Anthropic.ClaudeCode" }],
+    ["no command", {}],
+  ])("#8992: with %s, that found the same copy says the old one comes first", async (_, more) => {
+    let answered = () => {};
+    const look = new Promise<void>((resolve) => (answered = resolve));
+    const page = await mount(row({ ...old, ...more }), { computer: "this PC", look: () => look });
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    // As the engine does it: the row says it looks until the look is over.
+    await page.give({ ...old, ...more, state: "looking" });
+    await act(async () => answered());
+    expect(page.words()).not.toContain(STILL);
+    await page.give({ ...old, ...more, sameCopy: true });
+    expect(page.words()).toContain(STILL);
+    // Another copy, too old as well: nothing of it.
+    await page.give({ ...old, ...more });
+    expect(page.words()).not.toContain(STILL);
+    // The same one again, found by a look nobody asked for here.
+    await page.give({ ...old, ...more, sameCopy: true });
+    expect(page.words()).not.toContain(STILL);
+  });
+
+  it("#8992: nobody pressed it, or it couldn't be answered: nothing of an old copy", async () => {
+    const page = await mount(row({ ...old, sameCopy: true }), {
+      computer: "this PC",
+      look: () => Promise.reject(new Error("away")),
+    });
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    expect(page.words()).not.toContain(STILL);
+  });
+});
 
 const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page.";
 const LONG = "This can take a few minutes. It keeps going if you leave this page.";
@@ -146,7 +258,7 @@ describe("an install on the first-run page", () => {
   });
 
   it("#7948: New bot explains a refused install on the selected program’s page", async () => {
-    const page = await mount(row(), true);
+    const page = await mount(row(), { fromNewBot: true });
     await page.press("Install");
     await page.move();
     await page.refuse();

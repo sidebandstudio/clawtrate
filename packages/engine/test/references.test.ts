@@ -231,6 +231,24 @@ describe("references a person gives a bot", () => {
     expect(await start()).toContain("The owner has given you no files in references/.");
   });
 
+  it("#7152: a reference with another link keeps the existing note and its source intact", () => {
+    const { folder, call, read } = setUp();
+    const text = "See [the plan](https://example.com/one).";
+    const scope = "bot";
+    expect(call("bot.memory.write", { scope, text })).toEqual({ value: {} });
+    const before = read("bot.memory");
+    const from = FILE;
+    expect(call("bot.memory.add", { scope, text: text.replace("/one", "/two"), from })).toEqual({
+      refused:
+        "Another note already has these words, with a different link or formatting. Change the words, or edit that note.",
+    });
+    expect(read("bot.memory")).toEqual(before);
+    expect(read("bot.references")).toMatchObject({ value: { memory: [] } });
+    expect(call("bot.memory.add", { scope, text, from })).toEqual({ value: {} });
+    expect(read("bot.references")).toMatchObject({ value: { memory: [{ from }] } });
+    expect(readFileSync(join(folder, "MEMORY.md"), "utf8")).toBe(`- ${text}\n`);
+  });
+
   it("#6390: of two memories that read the same, the one removed is the one listed there", () => {
     const { folder, call, read } = setUp();
     call("bot.memory.add", { scope: "bot", text: "The hall is open late.", from: FILE });

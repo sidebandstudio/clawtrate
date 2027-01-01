@@ -72,6 +72,7 @@ function send(
   past?: true,
   app?: string,
   retryOn?: RetryTarget,
+  setup?: true,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -96,6 +97,7 @@ function send(
       ...(queue && !outgoing.now && { queue: true as const }),
       ...(past && { pastWeekLimit: true as const }),
       ...(retryOn && { retryOn }),
+      ...(setup && { setup }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -302,6 +304,7 @@ export const TASK_COMMANDS = {
         past,
         undefined,
         command.retryOn,
+        command.setup,
       ),
     });
     if (id === undefined) return go();
@@ -481,7 +484,11 @@ export const TASK_COMMANDS = {
       await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
       return;
     }
-    const payload = { turnId: request.turnId, requestId: request.id, answer };
+    const payload = {
+      ...{ turnId: request.turnId, requestId: request.id, answer },
+      // An engine from before it takes the answer as it did.
+      ...(command.liveOnly && { liveOnly: true }),
+    };
     // A private one goes once. After a drop its question says whether it is needed again.
     if (request.secret)
       await client.commandOnce("request.answer", payload, `private-answer:${randomId()}`);

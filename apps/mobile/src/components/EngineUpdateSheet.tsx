@@ -5,13 +5,15 @@ import { repairFor, type ConnectionState, type EngineUpdateState } from "@clawtr
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
 import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
-import { sharedMachineInside } from "../machine.ts";
+import { computerName, sharedMachineInside } from "../machine.ts";
 import {
+  appUpdatesIt,
   mayUpdateEngine,
   UPDATE_COMMAND,
   updateAsked,
   updateEnded,
   updateOn,
+  updatesWithApp,
   updateView,
   workingBots,
   type UpdatePress,
@@ -188,7 +190,10 @@ export function EngineUpdateSheet({
   );
 }
 
-/** The sheet over any page, for `runtime`'s computer. It looks for a newer version as it opens. */
+/**
+ * The sheet over any page, for `runtime`'s computer. It looks for a newer version as it opens,
+ * unless the app there updates the engine.
+ */
 export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: () => void }) {
   const { client, send, redact, engineSession } = runtime;
   const state = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -198,7 +203,7 @@ export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: 
   const asked = updateAsked(engineUpdate);
   // Again once an update that was asked for is cleared, as Cancel does: nothing else is known then.
   useEffect(() => {
-    if (!asked) press({ type: "checkEngineUpdate" });
+    if (!asked && !updatesWithApp(runtime)) press({ type: "checkEngineUpdate" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked]);
   const gone = !mayUpdateEngine(runtime, connection) || !(connected || asked);
@@ -210,7 +215,10 @@ export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: 
   const update = engineUpdate ?? { phase: "checking" };
   return (
     <EngineUpdateSheet
-      view={updateView(update, { computer, working: workingBots(state).map(redact), connected })}
+      view={
+        appUpdatesIt(runtime, () => computerName(runtime), engineUpdate) ??
+        updateView(update, { computer, working: workingBots(state).map(redact), connected })
+      }
       update={update}
       computer={computer}
       version={connection.serverVersion}

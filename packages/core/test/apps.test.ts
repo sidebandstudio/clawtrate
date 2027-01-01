@@ -17,11 +17,21 @@ const stamp = { gatewayId: "g", target: 1 };
 const add = { op: "add", id: "r1", collection: "sets", values: { reps: 8 } };
 
 describe("apps", () => {
+  it("#7317: the bridge keeps an update's list and refuses a malformed one", () => {
+    const edit = { op: "update", id: "a", set: { reps: 2 }, was: { reps: 1 } };
+    const ops = [edit, { ...edit, collection: "sets" }];
+    const write = { type: "writeApp", appId: "app-1", writeId: "w1", ops, stamp };
+    expect(parseBridgeCommand(write)).toEqual(write);
+    for (const collection of [null, "Not a key", 5])
+      expect(appOpsOf([{ ...edit, collection }])).toBeNull();
+  });
+
   it("#6634: the bridge takes a write of records whole, and refuses one of another shape", () => {
     const ops = [
       { ...add, values: { exercise: "Squat", reps: 8, kg: 82.5, warmup: false, note: null } },
       { op: "update", id: "r2", set: { reps: 6 }, was: { reps: 5 } },
       { op: "remove", id: "r3", revision: 4 },
+      { op: "remove", id: "r4", revision: 3, collection: "sets" },
     ];
     const write = { type: "writeApp", appId: "app-1", writeId: "w1", ops, stamp };
     expect(parseBridgeCommand(write)).toEqual(write);
@@ -34,6 +44,7 @@ describe("apps", () => {
       [{ ...add, id: "" }],
       [{ ...add, id: "a\nb" }],
       [{ ...add, collection: "Sets" }],
+      [{ op: "remove", id: "r4", revision: 3, collection: "Sets" }],
       [{ ...add, values: null }],
       [{ ...add, values: { reps: Number.NaN } }],
       [{ ...add, values: { reps: { nested: 1 } } }],

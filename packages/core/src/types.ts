@@ -18,7 +18,12 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
-import { initialRoutinesState, type RoutineSchedule, type RoutinesState } from "./routines.ts";
+import {
+  initialRoutinesState,
+  type MissedWhy,
+  type RoutineSchedule,
+  type RoutinesState,
+} from "./routines.ts";
 import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
@@ -244,6 +249,8 @@ export type ConnectionState = {
    * (its welcome's `botTeams.open`). False on an engine from before: the choice isn't offered.
    */
   botTeamOpen?: boolean;
+  /** A helper can be paused in just one team. */
+  botTeamPause?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.
@@ -334,6 +341,11 @@ export type ConnectionState = {
   engine?: true;
   /** The host started this engine from its own build. A separately installed service has no mark. */
   bundledEngine?: true;
+  /**
+   * That engine ended and a full disk keeps it closed. Its host looks again every few minutes, and
+   * at once for a Try again.
+   */
+  diskFull?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner there, the computer's name to a paired app or to an owner's on another
@@ -997,6 +1009,8 @@ export type Task = {
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
   activityAt?: number | null;
+  /** The first run waits for this bot to resume on its team. */
+  teamHeld?: true;
   /** On the engine, it is a chat of a bot team, not of one since removed. */
   teamChat?: TeamChat;
   /** The team chat that asked for this task's latest run. */
@@ -1019,6 +1033,8 @@ export type Task = {
    * true only meanwhile.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * On the engine, how many whole minutes are left before the time limit stops its run, as the
    * engine counts them: present only in the last few, and not while the run waits for the person.
@@ -1271,6 +1287,11 @@ export type MissedRun = {
   timeZone: string;
   /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
   wallAt: number | null;
+  /** For several missed in one gap, up to this one: the first's `wallAt`, and on how many days. */
+  sinceWallAt?: number;
+  days?: number;
+  /** Why nothing ran, where the engine knows. */
+  why?: MissedWhy;
   /** The plan's id, what it was called then, and when it resets. */
   plan?: { id: string; name: string; until: number };
 };
@@ -1306,7 +1327,13 @@ export type LimitLowered = {
   from?: number;
   to: number;
   undone: boolean;
-};
+} & MadeInRun;
+
+/**
+ * On the line of what a bot changed of itself: the run it did that in, and `setup` when that run was
+ * asked to set the bot up. Neither when the engine didn't say.
+ */
+export type MadeInRun = { turnId?: string; setup?: true };
 
 /** On the engine, someone of a team, as this connection is told of them. */
 export type PersonShown = {
@@ -1766,6 +1793,11 @@ export type EngineAgent = {
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
+   * With `not-found`: a launcher of its name is on that Windows computer, and Clawtrate can't start
+   * it. Absent from an engine from before it.
+   */
+  launcherRefused?: true;
+  /**
    * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */
@@ -1793,6 +1825,8 @@ export type EngineAgent = {
   updateTo?: string;
   /** The same, where any later one will do too. */
   updateFrom?: string;
+  /** On Windows, too old: the last look found the same copy as the one before, not updated since. */
+  sameCopy?: true;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
@@ -2227,6 +2261,8 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
   | {
       kind: "folder-settings-off";
@@ -2292,7 +2328,7 @@ export type EngineLine =
    * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
    * `noUndo` when there is none: Undo could not bring all of it back.
    */
-  | {
+  | ({
       kind: "skill-learned";
       botId: string;
       changeId: string;
@@ -2300,7 +2336,7 @@ export type EngineLine =
       change: "made" | "changed";
       noUndo?: true;
       undone: boolean;
-    }
+    } & MadeInRun)
   /**
    * `brief-proposed`: the task's bot proposed a brief on a schedule: its `days` (0 Sunday to 6
    * Saturday, in order), `time` (HH:MM) in `timeZone`, and `phone` when the bot chose. It schedules
@@ -2394,7 +2430,7 @@ export type EngineLine =
    * it, cut when `jobCut`) or its instructions, or turned Ask before changes on (`asking`);
    * `undoBotSetting` naming `changeId` puts back what was there. `undone` once the record says so.
    */
-  | {
+  | ({
       kind: "bot-setting-changed";
       botId: string;
       changeId: string;
@@ -2402,12 +2438,12 @@ export type EngineLine =
       job?: string;
       jobCut?: boolean;
       undone: boolean;
-    }
+    } & MadeInRun)
   /**
    * `mac-view-only`: the task's bot changed itself to View only in Computer use (`Bot.macLevel`);
    * `undoMacLevel` naming `changeId` puts back what was there. `undone` once the record says so.
    */
-  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
+  | ({ kind: "mac-view-only"; botId: string; changeId: string; undone: boolean } & MadeInRun)
   /**
    * `asking-turned-off`: a person turned the task's bot's Ask before changes off on the card it
    * asked with: the engine's owner, or a device not marked as theirs, by its name `device`.
@@ -2441,7 +2477,7 @@ export type EngineLine =
    * offers none. `back` is the level Undo sets, left out where none was set: the engine refuses one
    * the bot's model doesn't offer (`BotBinding`'s `levels`).
    */
-  | {
+  | ({
       kind: "run-setting-changed";
       botId: string;
       changeId: string;
@@ -2450,7 +2486,7 @@ export type EngineLine =
       to?: string;
       back?: string;
       undone: boolean;
-    }
+    } & MadeInRun)
   /**
    * `accounts-ended`: with a team, words that aren't known to be the owner's came into their chat,
    * so its bot can't use their connected accounts there any more: a message, or with `answered` an
@@ -2546,6 +2582,16 @@ export type Transcript = TaskActivity & {
    * or what a read reads. Present and true only then.
    */
   earlierLimit?: true;
+  /**
+   * With `earlierLimit`: the page before what is shown can be read all the same (`loadEarlier` with
+   * a `way`), and what is farthest from it is let go.
+   */
+  readsBack?: true;
+  /**
+   * Messages between two parts shown were let go: the first item below them, empty when none below
+   * is drawn. Above it is what the reader reads, from it on the newest messages, which always stay.
+   */
+  gapBefore?: string;
   /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
@@ -2854,6 +2900,8 @@ export type ClawtrateState = {
   runsHeld?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
+  /** This connection may preview a project on this engine for New bot. */
+  projectFolders?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** A hint to read the result when no progress reached this window. */
@@ -2874,6 +2922,8 @@ export type ClawtrateState = {
    * read otherwise now. Absent anywhere else, and Settings then has no People.
    */
   people?: number;
+  /** Whether the engine had a team when it sent the current bot list. Unknown before that read. */
+  hasTeam?: boolean;
   /** On the desktop app: a bot on another computer asks for a change to its computers. */
   computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */

@@ -33,9 +33,9 @@ export const TEAM_CHAT_WORDS = {
     [
       `Your messages go to ${lead}, or to the bot you name with @.`,
       route === "lead"
-        ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
+        ? `From this chat, each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
         : `${who} may see messages here, including details from your accounts. Helpers may get only part of the chat.`,
-      "Joining shares no logins, accounts, memory or other chats.",
+      "Joining shares no logins, accounts or other chats. Bots here also get the notes shared with this team.",
     ]
       .filter(Boolean)
       .join(" "),
@@ -90,6 +90,7 @@ export function atWorkWords({ members }: TeamAtWork, name: Name): AtWorkWords {
   return {
     ...{ needs, works },
     past: [
+      ...said(of("paused"), "is paused", "are paused"),
       ...said(of("answered"), "has answered", "have answered"),
       ...said(of("failed"), "couldn't answer", "couldn't answer"),
       ...said(of("no-answer"), "finished without an answer", "finished without an answer"),
@@ -114,6 +115,8 @@ export function memberWord(
   switch (state) {
     case "needs":
       return "Needs you";
+    case "paused":
+      return "Paused";
     case "working":
       return "Working";
     case "waiting":
@@ -205,6 +208,7 @@ export function teamSaid(before: TeamHeard, now: TeamHeard, name: Name): string 
     (now.atWork?.members ?? [])
       .filter((each) => each.state === state && was.get(each.botId)?.state !== state)
       .map(({ botId }) => botId);
+  for (const botId of turned("paused")) news.push(`${name(botId)} is paused.`);
   const answered = turned("answered").map(name);
   if (answered.length > 0)
     news.push(`${joinNames(answered)} ${answered.length > 1 ? "have" : "has"} answered.`);

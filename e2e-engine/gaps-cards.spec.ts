@@ -808,6 +808,35 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
   }
 });
 
+test("#8638: a reply with no tool call opens the bot's main chat without sending the request again", async ({
+  page,
+}) => {
+  const name = "Dotterel";
+  await seedBot(own.url, name);
+  await openMain(page, name);
+  await page.getByRole("button", { name: `New task with ${name}`, exact: true }).click();
+  const current = page
+    .getByRole("list", { name: `${name}'s tasks` })
+    .locator('[data-testid="task"][aria-current="true"]');
+  await expect(current).toHaveCount(1);
+  const request = "Please make a new bot without a tool call";
+  await send(page, request);
+  const button = transcript(page).getByRole("button", { name: `Open chat with ${name}` });
+  await expect(button).toHaveCount(1);
+  await expect(transcript(page).getByTestId("tool-call")).toHaveCount(0);
+  await page.reload();
+  await botRow(page, name).click();
+  await page
+    .getByRole("list", { name: `${name}'s tasks` })
+    .getByTestId("task")
+    .click();
+  await button.click();
+  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Dotterel\b/);
+  await expect(current).toHaveCount(0);
+  await expect(userRows(page)).toHaveCount(0);
+  expect(own.turns.filter((turn) => turn.text === request)).toHaveLength(1);
+});
+
 test("F-726: a bot asked for a new bot in another of its tasks makes none, and the failed card opens its main chat", async ({
   page,
 }) => {

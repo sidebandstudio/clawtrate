@@ -57,7 +57,10 @@ const COPIED = [
   "Composer.tsx keptAnswers(was",
   "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
+  "editing.ts storage().setItem(NAME + home",
   "kept-drafts.ts storage().setItem(name",
+  "kept-drafts.ts storage().setItem(now",
+  "kept-drafts.ts storage().setItem(was",
   "kept-drafts.ts storage().setItem(ENTRY + key",
   "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
   "kept-drafts.ts storage().setItem(arrivedMark(key)",
@@ -108,6 +111,7 @@ const LEFT_OUT = {
     "appearance/theme-panel-place.ts writePreference(KEY",
     "app-settings.ts deviceSwitch(useShowCommands",
     "app-settings.ts deviceSwitch(useShowThinking",
+    "import/left-out.ts writePreference(key(computer)",
     "panel-width.ts writePreference(KEY",
     "panel-width.ts writePreference(READING_KEY",
     'preferences.ts deviceSwitch("commands"',
@@ -161,8 +165,9 @@ it("#6853: all that is kept on this device is named here, as in the copy or with
 /** Names in the browser's storage as the app writes them, each kind once. */
 const NAMES = {
   copied: [
-    ...["", "-app", "-arrived", "-chips", "-engine-files", "-entry", "-file-order", "-files"],
+    ...["", "-app", "-arrived", "-chips", "-editing", "-engine-files", "-entry", "-file-order"],
     ...[
+      "-files",
       "-hand-to",
       "-held-files",
       "-private-files",

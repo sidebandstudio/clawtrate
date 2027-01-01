@@ -1120,6 +1120,8 @@ export async function pairByCode(options: {
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsBack: true,
+      readsRoutineFiles: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1727,6 +1729,8 @@ export async function withOtherComputer(
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsBack: true,
+      readsRoutineFiles: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -2290,7 +2294,7 @@ export async function withOtherComputer(
         ? local.workFile(stamp, file)
         : workFileForSave(current(), stamp, file),
     reattach: (engine) => local.reattach(engine),
-    detach: () => local.detach(),
+    detach: (diskFull) => local.detach(diskFull),
     async stop() {
       stop();
       await runtime.written();

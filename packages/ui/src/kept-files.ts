@@ -18,7 +18,7 @@ import {
   type AttachmentInfo,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { carry, onCarried, onDropped, storage } from "./kept-drafts.ts";
 import {
   ENGINE_FILES,
   filesIn,
@@ -33,7 +33,7 @@ import {
 } from "./kept-file-lists.ts";
 import { isKeptSend, savedUpload, type KeptSendFile } from "./kept-sends.ts";
 import { unnamed, type SavedFile } from "./private-files.ts";
-import { holdFiles, reachable } from "./unsent-here.ts";
+import { holdFiles, onReachable, reachable } from "./unsent-here.ts";
 
 export { restoredReading, type Attached } from "./kept-file-lists.ts";
 
@@ -96,6 +96,15 @@ export const holdFilesOf = (key: string, files: readonly Attached[]) => {
     here.filter(isOnlyHere).map((file) => file.key),
   );
 };
+onCarried((from, to) => {
+  carry(kept, from, to);
+  // What is known of them goes along: one taken off stays off, and one asked of is asked of there.
+  for (const known of [stuck, unsure, refused, gaveWay, seen, looked, unchecked])
+    carry<unknown>(known, from, to);
+  // Once what called this is through: a box may be being drawn.
+  void Promise.resolve().then(tellStuck);
+  for (const key of [from, to]) holdFilesOf(key, kept.get(key) ?? []);
+});
 /** The ids of those the host holds for this window. */
 export const heldIds = (files: readonly Attached[]): string[] =>
   files.flatMap((file) => (file.info && isHere(file) ? [file.info.id] : []));
@@ -758,8 +767,13 @@ function sweepFiles(bridge: Host): void {
 
 /** Since when the chat of a draft with files is gone, though Undo may still bring it back. */
 const goneSince = new Map<string, number>();
-function letGoOfGoneChats(now: number) {
+const endGone = () => {
   for (const key of goneSince.keys()) if (!kept.has(key) || reachable(key)) goneSince.delete(key);
+};
+// As Undo brings it back, not at the next look: deleted again before that, its time starts anew.
+onReachable(endGone);
+function letGoOfGoneChats(now: number) {
+  endGone();
   for (const [key, files] of [...kept]) {
     // What the disk has stays as long as the draft's words do.
     const ids = heldIds(files.filter(isOnlyHere));

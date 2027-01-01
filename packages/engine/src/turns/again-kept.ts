@@ -2,13 +2,16 @@
 // its id, for as long as that is there. One taken back no longer sent anything.
 import { sendAgainPrefix } from "@clawtrate/core";
 import type { DatabaseSync } from "node:sqlite";
-import { writeMeta } from "../schema.ts";
+import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { isMessageSendId } from "../wire/frames.ts";
+import { LEFT_OUT } from "./left-out.ts";
 
 const AGAIN = "sent-again:";
 /** With a copy's id: whether what it sends again was an instruction, `1`, or not or not known, `0`. */
 export const INSTRUCTION = "again-instruction:";
+/** With a message's id: it asked its bot to set itself up (`message.send`'s `setup`). */
+const SETUP = "asks-setup:";
 const SQL_COPY = `SELECT messages.id FROM meta
   JOIN messages ON messages.id = substr(meta.key, ${AGAIN.length + 1})
   WHERE meta.key >= '${AGAIN}' AND meta.key < 'sent-again;' AND meta.value = ? LIMIT 1`;
@@ -24,6 +27,12 @@ export const keepAgain = (db: DatabaseSync, copy: string, messageId: string): vo
 
 export const keepInstruction = (db: DatabaseSync, copy: string, was: boolean): void =>
   writeMeta(db, INSTRUCTION + copy, was ? "1" : "0");
+
+export const keepSetup = (db: DatabaseSync, messageId: string): void =>
+  writeMeta(db, SETUP + messageId, "1");
+
+export const asksSetup = (db: DatabaseSync, messageId: string): boolean =>
+  readMeta(db, SETUP + messageId) !== undefined;
 
 /** The message that sent `messageId` again, while it is there. */
 export function sentAgain(db: DatabaseSync, messageId: string): string | undefined {
@@ -59,6 +68,6 @@ export function passAgain(db: DatabaseSync, messageId: string): void {
 
 /** The marks of messages about to be removed: `ids` is SQL that lists them, by `value`. */
 export function forgetAgain(db: DatabaseSync, ids: string, value: string): void {
-  for (const mark of [AGAIN, INSTRUCTION])
+  for (const mark of [AGAIN, INSTRUCTION, LEFT_OUT, SETUP])
     db.prepare(`DELETE FROM meta WHERE key IN (SELECT '${mark}' || id FROM (${ids}))`).run(value);
 }

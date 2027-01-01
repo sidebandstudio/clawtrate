@@ -48,7 +48,8 @@
     - button "About With Tailscale"
     - text: Connects from anywhere when it uses Tailscale too.
     - button "Try again"
-    - alert: Tailscale on this PC isn't signed in. Sign in, then press Try again.
+    - alert: Tailscale on this PC isn't signed in.
+    - button "Open Tailscale"
     - button "Have a secure address?"
   - region "Paired devices":
     - heading "Paired devices" [level=4]

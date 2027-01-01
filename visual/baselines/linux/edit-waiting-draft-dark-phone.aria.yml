@@ -1,0 +1,7 @@
+- status: Editing a waiting message. Your draft comes back after this.
+- button "Cancel"
+- button "Attach files"
+- textbox "Message Otto": Then send me a summary.
+- 'button "How to send: Now"': Now
+- button "Stop Otto"
+- button "Tell it now"

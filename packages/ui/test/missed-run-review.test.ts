@@ -7,6 +7,7 @@ import {
   type ClawtrateState,
   type MissedRun,
   type Routine,
+  type RoutineWhole,
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -57,7 +58,7 @@ const connection = {
   ...{ canOperate: true, canManage: true, gatewayId: "engine-a", target: 1, connectedAt: 10 },
   routineFiles: true,
 };
-type Detail = { [K in keyof Routine]?: Routine[K] | undefined } & { runGuard?: unknown };
+type Detail = { [K in keyof RoutineWhole]?: RoutineWhole[K] | undefined } & { runGuard?: unknown };
 type Sent = BridgeCommand & Record<string, unknown>;
 
 /** A click as the page gives it: the elements around it hear it first, and can stop it. */
@@ -254,7 +255,7 @@ it("#6571: the review names the files its run is given, and offers no run while 
   await view.detail({ files });
   expect(view.said("run-review-files")).toBe("Files: Delivery.xlsx, Shelves.csv");
   // Another file in its place is another review, though the list tells of no other change.
-  await view.list({ files: [file("Delivery.xlsx")] });
+  await view.list({ fileIds: ["Delivery.xlsx"] });
   expect(view.reads).toHaveLength(2);
   await view.detail({ files: [{ ...files[0]!, lost: true }], runGuard: B });
   expect(view.status()).toBe("blocked");
@@ -348,21 +349,25 @@ it.each([
   [
     "a routine given without a guard",
     { runGuard: undefined },
-    "Check the routine and its chat in Routines.",
+    "Clawtrate couldn't confirm that this routine can run here.",
   ],
   [
     "a guard in capitals",
     { runGuard: "A".repeat(64) },
-    "Check the routine and its chat in Routines.",
+    "Clawtrate couldn't confirm that this routine can run here.",
   ],
-  ["a short guard", { runGuard: "a".repeat(63) }, "Check the routine and its chat in Routines."],
+  [
+    "a short guard",
+    { runGuard: "a".repeat(63) },
+    "Clawtrate couldn't confirm that this routine can run here.",
+  ],
   [
     "a guard with a line after it",
     { runGuard: `${A}\n` },
-    "Check the routine and its chat in Routines.",
+    "Clawtrate couldn't confirm that this routine can run here.",
   ],
   ["a cut instruction", { textCut: true }, "too long to show in full"],
-  ["no routine read", null, "couldn't be read. Look for it in Routines, or check again."],
+  ["no routine read", null, "couldn't be read."],
   ["another person's routine", { cantReword: true }, "can't be run from here now"],
   ["another routine", { id: "other" }, "can't be run from here now"],
   ["a routine that ran since", { lastStatus: "ok" }, "can't be run from here now"],
@@ -384,24 +389,46 @@ it.each([
   ["Studio", "Studio"],
   [undefined, "your computer"],
 ])(
-  "#7061: an engine from before reviews (%s) says to update that computer and where it still runs",
+  "#7061: an engine from before reviews (%s) identifies the computer that cannot run from chat",
   async (computer, named) => {
     const older = { ...connection, computer, routineFiles: false };
     const view = await drawn({ connection: older } as Partial<ClawtrateState>);
     await view.detail({ runGuard: undefined });
     expect(view.all()).toContain(
-      `Update Clawtrate on ${named} to run it from here. You can still run it in Routines.`,
+      `The engine on ${named} needs an update to run this routine from here.`,
     );
-    expect(view.all()).not.toContain("Check the routine and its chat");
+    expect(view.button("Open in Routines")).toBeDefined();
     expect(view.button("Run now")).toBeUndefined();
     expect(view.runs).toHaveLength(0);
+  },
+);
+
+it.each([true, false])(
+  "#8620: a blocked missed run opens only the routine just reviewed (routine files %s)",
+  async (routineFiles) => {
+    const view = await drawn({
+      connection: { ...connection, routineFiles },
+    } as Partial<ClawtrateState>);
+    await view.detail({ runGuard: undefined });
+    await view.press("Open in Routines");
+    expect(view.pages).toEqual([{ id: "stock", botId: "sol" }]);
+    expect(Boolean(view.button("Check again"))).toBe(routineFiles);
+    expect(view.runs).toEqual([]);
+    const gone = await drawn();
+    await gone.detail(null);
+    expect(gone.button("Open in Routines")).toBeUndefined();
+    const other = await drawn();
+    await other.detail({ id: "other", runGuard: undefined });
+    expect(other.button("Open in Routines")).toBeUndefined();
   },
 );
 
 it("#7116: an engine from before reviews offers no Check again, and once it is updated the review comes by itself", async () => {
   const view = await drawn({ connection: { ...connection, routineFiles: false } } as never);
   await view.detail({ runGuard: undefined });
-  expect(view.all()).toContain("Update Clawtrate on");
+  expect(view.all()).toContain(
+    "The engine on this Mac needs an update to run this routine from here.",
+  );
   expect(view.button("Check again")).toBeUndefined();
   await view.connect({ routineFiles: true, connectedAt: 20 }, 5);
   expect(view.reads).toHaveLength(2);

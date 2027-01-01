@@ -1,6 +1,6 @@
 // The rail's "Needs you": every question and approval a task waits on, across the bots listed, each
-// a row that leads with the decision and says what answering it changes. A row opens its task,
-// where the request is answered; nothing is answered from here. A request answered or closed on
+// a row that leads with the decision and says what answering it changes. A row opens its task at
+// the request, where it is answered; nothing is answered from here. A request answered or closed on
 // any device leaves the list at once: its task's chat keeps the record of it. The keyboard on it then
 // goes to the row in its place, or to a bot where none is left.
 
@@ -32,7 +32,7 @@ export function NeedsYou({
   /** The person points at the list, or drags a bot in it: the bots under it stay where they are. */
   pointing: boolean;
   dragging: boolean;
-  onOpen: (botId: string, key: string, home?: BotHome) => void;
+  onOpen: (row: NeedsYouRow, home?: BotHome) => void;
   /** The last row went with the keyboard on it. */
   onLeft: () => void;
 }) {
@@ -108,7 +108,7 @@ export function NeedsYou({
             key={JSON.stringify([row.home?.id, row.taskKey, row.asking.requestId])}
             words={needsYouWords(row, false, row.home ? homeLabel(row.home) : on, true)}
             kind={row.asking.kind}
-            onOpen={() => onOpen(row.botId, row.taskKey, row.home)}
+            onOpen={() => onOpen(row, row.home)}
             onGone={() => (gone.current = above + at)}
           />
         ))}

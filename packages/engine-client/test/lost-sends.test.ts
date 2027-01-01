@@ -77,12 +77,12 @@ const said = (me: Peer, key: string) =>
 const rows = (me: Peer, key: string) => me.client.state.transcripts[key]!.outbox;
 
 /** The host's store of a person's files, a session of its own with it, and one file in it. */
-const withFile = async (me: Peer, key: string) => {
+const withFile = async (me: Peer, key: string, room = 1024) => {
   const store = new (class extends AttachmentStore {
     override check(meta: { fileName: unknown; mimeType: unknown }) {
       return validateAttachmentMeta(meta.fileName, meta.mimeType);
     }
-  })({ newId: randomUUID, maxTotalBytes: 1024 });
+  })({ newId: randomUUID, maxTotalBytes: room });
   const session = createEngineSession(me.client, { attachments: store });
   await session.apply({ type: "openSession", key });
   const { id } = store.add({ fileName: "a.txt", mimeType: "text/plain" }, 2, () =>
@@ -1136,10 +1136,11 @@ describe("a file that goes again in a chat that is almost full", () => {
     if (step === "begin") await expect.poll(() => me.hold.frames.length).toBe(1);
     else if (step === "end") await expect.poll(disk!.begun).toBe(true);
     else await expect.poll(() => calls(me)).toContain("file.put.piece");
+    const held = me.hold.frames;
     me.hold.when = null;
     me.hold.frames = [];
     lost.on = false;
-    return { ...made, disk, ended, connection: unheard(me) };
+    return { ...made, disk, held, ended, connection: unheard(me) };
   }
 
   const cases = (["begin", "piece", "end"] as const).flatMap((step) =>
@@ -1725,6 +1726,211 @@ describe("a file that goes again in a chat that is almost full", () => {
     expect(said(me, key)).toEqual(["Hi"]);
     expect(await kept()).toEqual([]);
   });
+
+  const takeBack = async (me: Peer, key: string) =>
+    me.apply({ type: "cancelQueued", key, messageId: rows(me, key)[0]!.id });
+  const isPiece = (frame: Frame) => frame.kind === "file.put.piece";
+
+  it.each(cases)(
+    "#8854: taken back at its file's file.put.$step, the same file fits again at once (room in: $limit)",
+    async ({ step, limit }) => {
+      const { me, key, disk, held, ended, pressed, kept } = await lostAt(step, limit);
+      const before = calls(me).length;
+      await takeBack(me, key);
+      expect(takenBackSend(await ended)).toBe(true);
+      // Pressed before the engine has answered anything of the first.
+      const again = pressed();
+      if (step !== "piece") {
+        await answered(me);
+        // It still counts, so the file waits for it.
+        expect(calls(me).slice(before)).toEqual(step === "begin" ? [] : ["file.put.end lost"]);
+      }
+      for (const { deliver } of held) deliver();
+      disk?.go();
+      expect(await again).toBeNull();
+      await until(me.client, () => rows(me, key).length === 0);
+      expect(calls(me)[before]).toBe("file.put.end lost");
+      expect(said(me, key)).toEqual(["Hi", "Next"]);
+      expect(await kept()).toEqual([["a.txt", true]]);
+    },
+  );
+
+  it("#8854: nothing more of a file goes up once its message was taken back", async () => {
+    const { me, key } = await idle();
+    const { store, session } = await withFile(me, key, 200_000);
+    const { id } = store.add({ fileName: "big.txt", mimeType: "text/plain" }, 150_000, () =>
+      Buffer.alloc(150_000, "a").toString("base64"),
+    );
+    const command = { type: "sendMessage", key, text: "Next", mode: "auto" } as const;
+    me.hold.when = (frame) => (frame.value as Frame | undefined)?.received !== undefined;
+    const ended = endOf(session.apply({ ...command, attachmentIds: [id] }));
+    await expect.poll(() => me.hold.frames.length).toBe(1);
+    await takeBack(me, key);
+    expect(takenBackSend(await ended)).toBe(true);
+    const upTo = ["file.put.begin", "file.put.piece", "file.put.end lost"];
+    // At the press, not once its piece is answered.
+    expect(calls(me)).toEqual(upTo);
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames) deliver();
+    await answered(me);
+    await answered(me);
+    expect(calls(me)).toEqual(upTo);
+    expect(await endOf(session.apply({ ...command, attachmentIds: [id] }))).toBeNull();
+  });
+
+  it("#8854: taken back again and again, its file is never one too many going up", async () => {
+    let lost = true;
+    const { me, key, pressed, kept } = await almostFull("chat", {
+      withhold: (frame) => lost && isPiece(frame) && (frame.payload as Frame).bytes === "aGk=",
+    });
+    const pieces = () => calls(me).filter((kind) => kind === "file.put.piece").length;
+    for (let time = 1; time <= 5; time++) {
+      const ended = pressed();
+      await expect.poll(pieces).toBe(time);
+      await takeBack(me, key);
+      expect(takenBackSend(await ended)).toBe(true);
+    }
+    lost = false;
+    expect(await pressed()).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(await kept()).toEqual([["a.txt", true]]);
+  });
+
+  /** Two files that just fit: the first is up, and a piece of the second is on its way. */
+  async function secondOnItsWay() {
+    let pieces = 0;
+    const made = await almostFull(
+      "chat",
+      { withhold: (frame) => isPiece(frame) && ++pieces === 3 },
+      4,
+    );
+    const second = made.store.add({ fileName: "b.txt", mimeType: "text/plain" }, 2, () => "aGk=");
+    const both = () => made.pressed([made.id, second.id]);
+    const ended = both();
+    await expect.poll(() => pieces).toBe(3);
+    return { ...made, both, ended };
+  }
+
+  it("#8854: taken back with one file up and one on its way, neither is left", async () => {
+    const { me, key, ended, kept } = await secondOnItsWay();
+    await takeBack(me, key);
+    expect(takenBackSend(await ended)).toBe(true);
+    await expect.poll(() => calls(me).slice(-2)).toEqual(["file.put.end lost", "file.drop"]);
+    await answered(me);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("#8854: both files of a message taken back fit again at once", async () => {
+    const { me, key, ended, both, kept } = await secondOnItsWay();
+    await takeBack(me, key);
+    expect(takenBackSend(await ended)).toBe(true);
+    expect(await both()).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect((await kept()).toSorted()).toEqual([
+      ["a.txt", true],
+      ["b.txt", true],
+    ]);
+  });
+
+  it.each(["begin", "piece"] as const)(
+    "#8854: an engine from before uploads could be given up lets go of one taken back at file.put.%s too",
+    async (step) => {
+      let lost = step === "piece";
+      const { me, key, pressed, kept } = await almostFull("chat", {
+        withhold: (frame) => lost && isPiece(frame) && (frame.payload as Frame).bytes === "aGk=",
+        rewrite: ({ kind, payload }) => {
+          if (kind === "file.put.begin") delete (payload as Frame).uploadId;
+          if (kind === "file.put.end") delete (payload as Frame).lost;
+        },
+      });
+      if (step === "begin")
+        me.hold.when = (frame) => (frame.value as Frame | undefined)?.uploadId !== undefined;
+      const ended = pressed();
+      if (step === "begin") await expect.poll(() => me.hold.frames.length).toBe(1);
+      else await expect.poll(() => calls(me)).toContain("file.put.piece");
+      lost = false;
+      await takeBack(me, key);
+      expect(takenBackSend(await ended)).toBe(true);
+      const again = pressed();
+      me.hold.when = null;
+      for (const { deliver } of me.hold.frames) deliver();
+      expect(await again).toBeNull();
+      await until(me.client, () => rows(me, key).length === 0);
+      expect(await kept()).toEqual([["a.txt", true]]);
+    },
+  );
+
+  it("#8854: a message the engine took just before Take back was pressed keeps its file", async () => {
+    const { me, key, pressed, kept } = await almostFull("chat");
+    // The engine has it, and nothing it says of it has come yet.
+    let went = false;
+    me.hold.when = () => (went ||= sends(me).at(-1)!.length > 0);
+    const ended = pressed();
+    await expect.poll(() => me.hold.frames.some(({ frame }) => frame.t === "result")).toBe(true);
+    await takeBack(me, key);
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames) deliver();
+    expect(takenBackSend(await ended)).toBe(false);
+    await until(me.client, () => rows(me, key).length === 0);
+    await answered(me);
+    expect(said(me, key)).toEqual(["Hi", "Next"]);
+    expect(calls(me)).toEqual(["file.put.begin", "file.put.piece", "file.put.end"]);
+    expect(await kept()).toEqual([["a.txt", true]]);
+  });
+
+  it("#8854: taken back just before its whole file is answered, the message never goes and leaves no file", async () => {
+    const { me, key, pressed, kept } = await almostFull("chat");
+    me.hold.when = (frame) => (frame.value as Frame | undefined)?.fileId !== undefined;
+    const ended = pressed();
+    await expect.poll(() => me.hold.frames.length).toBe(1);
+    await takeBack(me, key);
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames) deliver();
+    expect(takenBackSend(await ended)).toBe(true);
+    await expect.poll(() => calls(me).slice(-2)).toEqual(["file.put.end lost", "file.drop"]);
+    await answered(me);
+    expect(sends(me).at(-1)).toEqual([]);
+    expect(said(me, key)).toEqual(["Hi"]);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("#8854: what couldn't be given up before the connection ended is given up on the next", async () => {
+    const { me, key, ended, pressed, connection, kept } = await lostAt("piece", "chat");
+    me.hold.when = () => true;
+    await takeBack(me, key);
+    expect(takenBackSend(await ended)).toBe(true);
+    const waits = pressed();
+    connection.end();
+    // Its engine answers no more: the next one doesn't wait for that.
+    expect((await waits)?.message).toBe(NOT_CONNECTED);
+    me.hold.when = null;
+    await back(me);
+    expect(await pressed()).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(await kept()).toEqual([["a.txt", true]]);
+  });
+
+  it.each(["stop", "disconnect", "pause"] as const)(
+    "#8854: taken back in the middle of its file, then the app's %s: it has ended and nothing waits",
+    async (leave) => {
+      for (const step of ["begin", "piece"] as const) {
+        const { me, key, ended, pressed } = await lostAt(step, "chat");
+        await takeBack(me, key);
+        const again = pressed();
+        await me.client[leave]();
+        expect(takenBackSend(await ended)).toBe(true);
+        if (leave !== "pause") {
+          expect((await again)?.message).toBe(NOT_CONNECTED);
+          continue;
+        }
+        // The second wasn't taken back: it goes by itself once the app is opened again.
+        me.client.retry();
+        expect(await again).toBeNull();
+        await until(me.client, () => rows(me, key).length === 0);
+        expect(said(me, key)).toEqual(["Hi", "Next"]);
+      }
+    },
+  );
 });
 
 describe("what became of a message sent before", () => {

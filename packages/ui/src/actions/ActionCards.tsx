@@ -12,16 +12,19 @@ import {
   FORGOTTEN_PUT_BACK,
   forgottenItem,
   gatewayStamp,
+  HostReplyLost,
   isOpenOutcome,
   lineOf,
   makeBotMainChat,
-  openChatWith,
+  newSendId,
   outcomeCounts,
   insideWords,
   outcomeOf,
   readableOf,
   screenControlRefusal,
   tookOf,
+  unansweredSend,
+  unsureSend,
   type ActionCall,
   type ActionLine,
   type FoldLine,
@@ -54,6 +57,7 @@ import {
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import { CardEnvContext, OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
+import { OpenMainChat } from "../MainChatButton.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { asRunning, clawtrateToolName, clawtrateToolRow, elapsed, ownToolWords } from "../live.ts";
@@ -73,6 +77,7 @@ const { tookWords, elapsedWords, thoughtFor, durationWords } = actionWords;
 export type ActionEnv = {
   taskKey: string;
   sessionKey: string;
+  retryApp?: { runId: string; callId: string } | undefined;
   ctx: ReadingContext;
   /** The engine's step a call was read from, and its run's id (`CallSteps.of`). */
   stepOf: RawEnv["stepOf"];
@@ -430,6 +435,52 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   );
 }
 
+/** A fresh request in this chat. Replaying the whole turn could repeat unrelated changes. */
+function TryAppAgain({ env }: { env: ActionEnv }) {
+  const chat = useContext(CardEnvContext);
+  const [sent, setSent] = useState(false);
+  const sendId = useRef<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  if (!chat || env.readOnly || chat.othersChat) return null;
+  const ask = async () => {
+    if (sent || env.lost || !chat.connected) return;
+    setSent(true);
+    setFailure(null);
+    try {
+      await chat.invoke({
+        type: "sendMessage",
+        key: env.taskKey,
+        text: "Try publishing the app again",
+        mode: "queue",
+        sendId: (sendId.current ??= newSendId()),
+        attachmentIds: [],
+      });
+    } catch (error) {
+      // An unanswered message already has an outbox row. If only the reply was lost,
+      // another press must use the same id so the engine can recognize it.
+      if (unansweredSend(error)) return;
+      if (!unsureSend(error) && !(error instanceof HostReplyLost)) sendId.current = null;
+      setFailure(error instanceof Error ? error.message : String(error));
+      setSent(false);
+    }
+  };
+  return (
+    <div className="action-help">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        data-variant="primary"
+        disabled={sent || env.lost || !chat.connected}
+        onClick={() => void ask()}
+      >
+        Try again
+      </button>
+      {failure && <p role="alert">{failure}</p>}
+    </div>
+  );
+}
+
 /** A `make_bot` call that failed outside its bot's main chat: the one way there, under the line. */
 function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const openTask = useContext(OpenTaskContext);
@@ -438,15 +489,7 @@ function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
   if (!mainChat || !openTask) return null;
   return (
     <p className="action-help">
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        data-testid="open-main-chat"
-        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
-      >
-        {openChatWith(mainChat.bot.name)}
-      </button>
+      <OpenMainChat name={mainChat.bot.name} open={() => openTask(mainChat.bot.id, mainChat.key)} />
     </p>
   );
 }
@@ -914,7 +957,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
   };
   if (line) {
     const member = members[0]!;
-    return (
+    const card = (
       <details
         {...common}
         data-kind={line.kind}
@@ -945,6 +988,20 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         {open && <ActionBody call={calls[0]!} thought={member.thought} revision={revision} />}
       </details>
     );
+    const retry = env.retryApp;
+    if (
+      retry &&
+      retry.runId === member.call.runId &&
+      retry.callId === member.call.id &&
+      line.outcome === "failed"
+    )
+      return (
+        <div className="app-retry">
+          {card}
+          <TryAppAgain env={env} />
+        </div>
+      );
+    return card;
   }
   const f = fold!;
   const label = `${f.verb} ${f.object}`.trim();

@@ -46,5 +46,5 @@
     - radio "Let it work without asking" [checked]
   - paragraph: Changes you made to a bot here are kept.
   - paragraph: The new bots can change or delete files and run commands on this Mac without checking with you.
-  - button "Bring over what's new"
+  - button "Bring over what's new and add 2 bots"
 - status

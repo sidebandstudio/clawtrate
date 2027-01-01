@@ -811,9 +811,7 @@ it("#6484: after a restart, Remove takes off the file that had its place in the 
   // The other gate's map waits with a message, and is as long.
   const west = { id: "west", fileName: "map.txt", mimeType: "text/plain", sizeBytes: 15 };
   first.back = { text: "And west", attachments: [west] };
-  await at.ask(WAITS);
-  await at.edit();
-  await at.ask(QUIET);
+  await act(() => first.settle());
   const list = (part: string): string[] =>
     JSON.parse(kept.get(`clawtrate.draft-${part}-files.engine:${engine}|t1`) ?? "[]").map(
       ({ id }: AttachmentInfo) => id,
@@ -824,7 +822,7 @@ it("#6484: after a restart, Remove takes off the file that had its place in the 
   const next = await start(engine, dir);
   const back = await next.chat();
   expect(back.chips()).toHaveLength(2);
-  await back.takeOff("map.txt, 1 of 2");
+  await back.takeOff("map.txt, 2 of 2");
   expect([list("held"), list("engine")]).toEqual([[], ["west"]]);
   expect(inFolder(dir)).toEqual([]);
   await next.quit();
@@ -2044,6 +2042,11 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
     const later = await start(engine, dir);
     later.keepsWhy = true;
     const back = await later.chat();
+    // What was begun to that question keeps the box, though it is gone by now.
+    if (typed) {
+      expect(back.words()).toBe(typed);
+      await back.type("");
+    }
     expect(back.words()).toContain(WHOLE.text);
     expect(later.why()).toMatchObject([{ title: "Couldn't send this message." }]);
     expect(JSON.stringify(later.why())).not.toMatch(PRIVATE);
@@ -2640,9 +2643,7 @@ describe("#6448 #6484: wherever the app ends while files are added, saved again,
           step = "edit";
           const west = { id: "west", fileName: NAME, mimeType: "text/plain", sizeBytes: 12 };
           app.back = { text: "And west", attachments: [west] };
-          await at.ask(WAITS);
-          await at.edit();
-          await at.ask(QUIET);
+          await act(() => app.settle());
         },
       };
       const todo = [does.add, does.retry, does.edit].map((run) => ({ run, at: random() }));

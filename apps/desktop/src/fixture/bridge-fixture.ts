@@ -245,6 +245,7 @@ function loaded(now: number, gateway: boolean): ClawtrateState {
   const connected = linked(gateway);
   return {
     connection: { ...connected, connectedAt: now - 1000 },
+    hasTeam: false,
     discovery: {
       status: "ready",
       error: null,
@@ -751,6 +752,7 @@ export function createFixtureBridge(
   refuseReopen(key: string, error: string): void;
   /** The operating system opens a Clawtrate link, checked as the desktop host checks one. */
   openLink(raw: string): void;
+  connectDevice(): void;
   /** The last unread count the interface gave for the dock badge. */
   badge: number | null;
   /** From now on, refuse the rail's commands of this type, as a gateway refuses a change. */
@@ -1065,6 +1067,7 @@ export function createFixtureBridge(
     return true;
   };
   const reopens = new Set<(key: string, error: string | null) => void>();
+  let connectDevice: (() => void) | undefined;
   const linkListeners = new Set<(link: ChatLinkDelivery) => void>();
   let linksOpened = 0;
   const reads: string[] = [];
@@ -1946,6 +1949,7 @@ export function createFixtureBridge(
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
     openTailscaleCertificates: async () => true,
+    openTailscaleApp: async () => true,
     info: {
       ...FIXTURE_INFO,
       ...(!gateway && { engine: true }),
@@ -2043,6 +2047,15 @@ export function createFixtureBridge(
         publish();
       }
       for (const listener of reopens) listener(key, error);
+    },
+    onConnectDevice(listener) {
+      connectDevice = listener;
+      return () => {
+        if (connectDevice === listener) connectDevice = undefined;
+      };
+    },
+    connectDevice() {
+      connectDevice?.();
     },
     onChatLink(listener) {
       linkListeners.add(listener);

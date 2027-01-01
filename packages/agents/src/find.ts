@@ -443,3 +443,18 @@ export async function windowsProgramOnPath(
   }
   return undefined;
 }
+
+/**
+ * `files` for one search of the PATH for `name`, and whether that search met a `<name>.cmd`: where
+ * it found no program, that is a launcher Clawtrate doesn't start. Nothing is asked for it that the
+ * search doesn't ask anyway, so a slow PATH folder costs a look no more time.
+ */
+export function notingLauncher(name: string, files: WindowsFiles) {
+  let met = false;
+  const isFile = async (path: string) => {
+    const there = await files.isFile(path);
+    met ||= there && win32.basename(path) === `${name}.cmd`;
+    return there;
+  };
+  return { files: { ...files, isFile }, met: () => met };
+}

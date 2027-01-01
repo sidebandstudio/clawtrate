@@ -11,6 +11,7 @@ import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
 import type { Outside } from "./chat/tables.ts";
+import type { AwakeTime } from "./turns/awake.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
 import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
@@ -92,6 +93,8 @@ export interface Command {
   payload: Payload;
   /** The last sequence its app had as the person pressed, on a press sent again (`changed-since.ts`). */
   since?: number;
+  /** The turn whose tool call made it, supplied by the engine (`bots/own-changes.ts`). */
+  turnId?: string;
   /** Milliseconds since the epoch. */
   at: number;
 }
@@ -223,6 +226,8 @@ export interface StateView
   readonly engineId: string;
   modelsThere: ModelsThere;
   movingBots: ReadonlySet<string>;
+  /** How long this computer was awake, once the engine runs turns. */
+  awake?: AwakeTime | undefined;
   firstSuggestions(): { taskId: string; messageId: string } | undefined;
   task(id: string): Task | undefined;
   /**
@@ -449,6 +454,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** Whether the message asked the bot to set itself up, as the app that sent it said. */
+  asksSetup(messageId: string): boolean;
   /** The message a command that names none sends again, by its own id (`turns/again-kept.ts`). */
   againById(taskId: string, commandId: string): string | undefined;
   /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
@@ -718,6 +725,8 @@ export interface StateView
   privateAtStop(): { taskId: string; turnId: string; requestId: string; maybe: boolean }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
+  /** How long this computer had been awake since it started as the running turn first began. */
+  awakeAt(turnId: string): number | undefined;
   /**
    * The attempts a restart put back for the turn at `since` or later, counted after its last one
    * the agent answered on: restarts with nothing to show between them.
@@ -924,7 +933,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string; oldest?: string };
+) => { value: unknown } | { refused: string; oldest?: string; through?: number };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

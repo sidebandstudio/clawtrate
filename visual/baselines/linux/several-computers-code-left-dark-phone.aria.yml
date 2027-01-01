@@ -2,8 +2,8 @@
 - region "studio":
   - button "Back to Computers": Computers
   - heading "studio" [level=3]
-  - text: Setup code This code has expired. Make a new one on that computer. Not connected
+  - text: Setup code This code has expired. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code. Not connected
   - button "Paste a setup code"
   - button "Remove studio from this Mac…"
-  - status: This code has expired. Make a new one on that computer.
+  - status: This code has expired. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.
 - status

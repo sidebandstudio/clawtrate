@@ -114,13 +114,17 @@ import {
 import {
   addItem,
   addProfileItem,
+  importNotes,
+  undoNoteImport,
   changeItem,
   changeProfileItem,
   type ChangeRef,
   editItem,
   editProfileItem,
   itemSource,
-  listGiven,
+  memoryWithTeams,
+  teamNotes,
+  shareableItem,
   type Listed,
   listMemory,
   listProfile,
@@ -764,7 +768,10 @@ export function createBotResolver(options: {
       if (elsewhere && ever) remoteReferences = given;
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
       const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
+      const chat =
+        taskId === undefined ? undefined : record.view((state) => state.botTeamChat(taskId));
       parts = turnParts(botsRoot, botId, {
+        ...(chat && { teamNotes: teamNotes({ record, botsRoot }, chat.teamId, botId, look) }),
         agentsMd,
         ...(!elsewhere && {
           references: { files: referenceFiles(join(botsRoot, botId), given), ever },
@@ -1206,9 +1213,15 @@ export function botReaders(options: {
         return refusalOf(error);
       }
     },
-    "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
-      listGiven(placeFor(options, caller), botId),
-    ),
+    "bot.memory": aboutReadyBot(record, (botId, payload, caller) => ({
+      ...memoryWithTeams(
+        placeFor(options, caller),
+        botId,
+        caller?.canManage ?? caller === undefined,
+      ),
+      ...(payload.importNotes === true &&
+        isOffered(record.view((state) => state.bot(botId))?.agent) && { importNotes: true }),
+    })),
     // The person's profile alone, for the page about them in Settings (#4658).
     "profile.memory": aboutProfile(options, profileHidden, listProfile),
     // One item as its file holds it, for an edit to start from (#6382).
@@ -1646,6 +1659,38 @@ export function botCallers(options: {
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return left;
     }),
+    "bot.memory.share": aboutReadyBot(record, (botId, payload, caller) => {
+      const teamId = payloadText(payload, "teamId");
+      const entryId = payloadText(payload, "entryId");
+      shareableItem(
+        placeFor(options, caller),
+        botId,
+        payloadText(payload, "id"),
+        listedItem(payload),
+      );
+      const { receipt } = record.commit({
+        id: randomUUID(),
+        kind: "teamNote.share",
+        payload: { botId, teamId, entryId },
+        at: Date.now(),
+      });
+      if (receipt.status !== "accepted")
+        throw new BotError("invalid", receipt.error ?? "That note could not be shared.");
+      return {};
+    }),
+    "bot.memory.unshare": ({ teamId, entryId }: Payload) => {
+      if (typeof teamId !== "string" || typeof entryId !== "string")
+        return { refused: "Choose a note and team." };
+      const { receipt } = record.commit({
+        id: randomUUID(),
+        kind: "teamNote.unshare",
+        payload: { teamId, entryId },
+        at: Date.now(),
+      });
+      return receipt.status === "accepted"
+        ? { value: {} }
+        : { refused: receipt.error ?? "Could not stop sharing." };
+    },
     "bot.memory.item": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
@@ -1716,6 +1761,20 @@ export function botCallers(options: {
         itemWritten(botId);
       }
       return {};
+    }),
+    "bot.memory.import": aboutReadyBot(record, (botId, payload, caller) => {
+      itemScope(botId, { scope: "bot" }, caller);
+      const place = placeFor(options, caller, checked.own);
+      const saved = importNotes(place, botId, payload.notes, Date.now());
+      itemWritten(botId);
+      return saved;
+    }),
+    "bot.memory.undo-import": aboutReadyBot(record, (botId, payload, caller) => {
+      itemScope(botId, { scope: "bot" }, caller);
+      const place = placeFor(options, caller, checked.own);
+      const result = undoNoteImport(place, botId, payloadText(payload, "undo"), Date.now());
+      if (result.removed) itemWritten(botId);
+      return result;
     }),
     "bot.memory.add": aboutReadyBot(record, (botId, payload, caller) => {
       const { scope, taskId } = itemScope(botId, payload, caller);

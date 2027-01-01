@@ -450,7 +450,9 @@ const WRITES_NOT = [
   ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
   ...["checkin.enable", "checkin.disable", "checkin.skip", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
+  ...["bot.memory.share", "bot.memory.unshare"],
   ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
+  ...["bot.memory.import", "bot.memory.undo-import"],
   ...["bot.memory.add", "bot.memory.write", "bot.memory.remove", "bot.memory.put-back"],
   // Bots, and what they have.
   ...["bot.create", "bot.duplicate", "bot.rename", "bot.rename.undo", "bot.runs-on.undo"],
@@ -458,6 +460,7 @@ const WRITES_NOT = [
   ...["bot.picture", "bot.remove", "bot.restore", "bot.purge", "bots.deleted.said", "bots.move"],
   ...["bot.file.write", "bot.kept-always.remove", "bot.reference.add", "bot.reference.remove"],
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
+  "botTeam.pause",
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
   ...["bot.skill.remove-checked", "library.delete-checked"],
