@@ -70,6 +70,8 @@ export function windowsComputer({
   /** How Windows closes a folder: 0 is well; undefined, and it takes until a test ends it. */
   const computer = {
     closes: 0 as number | undefined,
+    /** What PowerShell says at once to the question before any download; undefined, and a test does. */
+    may: undefined as string | undefined,
     /** What a start throws at once, if anything, as Node does for some that Windows refuses. */
     refuses: undefined as ((launch: ProgramLaunch) => unknown) | undefined,
     /** The programs, by their files' names, that don't end when they are told to. */
@@ -105,6 +107,10 @@ export function windowsComputer({
     started.push(child);
     void end.promise.then(() => said.resolve(undefined));
     if (launch.command === ICACLS && computer.closes !== undefined) child.exit(computer.closes);
+    if (computer.may !== undefined && launch.args.at(-1)?.endsWith("\n'can'")) {
+      child.print(computer.may);
+      child.exit(0);
+    }
     return {
       exited: end.promise,
       async end() {

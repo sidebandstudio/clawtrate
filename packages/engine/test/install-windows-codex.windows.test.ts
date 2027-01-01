@@ -2,13 +2,12 @@
 // temporary profiles. OpenAI's script is never fetched or run, and neither is a Codex. Nothing of the
 // PC's or the person's is read or written: each PowerShell finds registry hives of the test's own
 // where the machine's and the person's registry are (`RegOverridePredefKey`), the machine's only while
-// the policies are read. A hosted runner has administrator rights, which the install refuses, so
-// there the one line that does is left out of all but its own case. Made-up scripts carry no
+// the policies are read. The question before the download, as for rights an install isn't given, is
+// Claude Code's file's, and answered here with yes. Made-up scripts carry no
 // signature, so a stand-in says OpenAI's is on them, but where the signature is what a case is about:
 // that one asks Windows, with a file Microsoft signed. A PowerShell takes many seconds
 // to start there, so the cases run side by side, four PowerShells at a time. Elsewhere they are
 // skipped; the engine's side is checked in install-windows-codex.test.ts.
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -23,19 +22,12 @@ const until = (check: () => void) => vi.waitFor(check, { timeout: 180_000, inter
 const GROUP_POLICY = "Software\\Policies\\Microsoft\\Windows\\PowerShell";
 const RESTRICTIONS = "Software\\Policies\\Microsoft\\Windows\\Safer\\CodeIdentifiers";
 const OWN_POLICY = "Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell";
-/** The holder's refusal of administrator rights, its own line. */
-const NO_ADMINISTRATOR = /^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu;
 
 /** `text` as a string in PowerShell's own text. */
 const ps = (text: string) => `'${text.replaceAll(/['\u2018-\u201b]/gu, "$&$&")}'`;
 /** A script line that leaves a file named `name` in the profile: proof that the script ran. */
 const leave = (name: string) => `[IO.File]::WriteAllText("$env:USERPROFILE\\${name}", 'ran')`;
 const system = (program: string) => join(process.env.SystemRoot!, "System32", program);
-/** Whether the tests run with administrator rights, as a hosted runner's do: at the high level. */
-const asAdministrator = () =>
-  /S-1-16-(?:12288|16384)\b/u.test(
-    spawnSync(system("whoami.exe"), ["/groups", "/fo", "csv", "/nh"], { encoding: "utf8" }).stdout,
-  );
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -143,8 +135,6 @@ interface Options {
   has?: string;
   /** More to run before the holder's first line. */
   first?: string;
-  /** The refusal of administrator rights stays in. */
-  whole?: true;
   /** What `signs` says; `windows`, and Windows itself is asked. */
   signed?: string | "windows";
   /** The signer that counts, in OpenAI's place. */
@@ -179,11 +169,15 @@ async function install(script: string, options: Options = {}) {
   const never = () => {
     throw new Error("Codex's install starts no program that helps.");
   };
+  const can = {
+    ...{ exited: new Promise<never>(() => {}), end: async () => {}, write: () => true },
+    address: Promise.resolve("can"),
+  };
   let left = "";
   const ready = await installCodex.prepare({
     now: () => 0,
     pathLeft: () => void (left = ", PATH left"),
-    ...{ folder, windows: windows!, step: never, help: never, talk: never },
+    ...{ folder, windows: windows!, step: never, help: never, talk: () => can },
     after: () => () => {},
     over: new AbortController().signal,
     get: async () => ({
@@ -202,7 +196,6 @@ async function install(script: string, options: Options = {}) {
     expect(code.split(from), String(from)).toHaveLength(2);
     code = code.replace(from, () => to);
   };
-  if (options.whole !== true && asAdministrator()) swap(NO_ADMINISTRATOR, "");
   // The machine's own registry is back once the policies are read.
   swap("\n$bytes=", "\nUse-Hive -2147483646 ([IntPtr]::Zero)\n$bytes=");
   if (options.signer !== undefined) swap("'OpenAI OpCo, LLC'", ps(options.signer));
@@ -347,26 +340,22 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
   );
 
   it(
-    "#2109: a limited PowerShell session, administrator rights, a 32-bit PowerShell and a text other than the one fetched each end it with nothing run",
+    "#2109: a limited PowerShell session, a 32-bit PowerShell and a text other than the one fetched each end it with nothing run",
     async () => {
       const cases = [
         [leave("limited.txt"), { first: LIMITED }],
-        [leave("whole.txt"), { whole: true }],
         [leave("other.txt"), { swapped: `${leave("other.txt")} ` }],
         [leave("narrow.txt"), { narrow: true }],
       ] as const;
-      const [limited, whole, other, narrow] = await Promise.all(
+      const [limited, other, narrow] = await Promise.all(
         cases.map(async ([script, options]) => (await install(script, options)).result),
       );
-      const admin = asAdministrator();
-      expect([limited, whole, other, narrow]).toEqual([
+      expect([limited, other, narrow]).toEqual([
         "blocked-by-policy",
-        admin ? "as-administrator" : "ran",
         "not-genuine",
         "cannot-start",
       ]);
       expect(existsSync(join(place.home, "limited.txt"))).toBe(false);
-      expect(existsSync(join(place.home, "whole.txt"))).toBe(!admin);
       expect(existsSync(join(place.home, "other.txt"))).toBe(false);
       expect(existsSync(join(place.home, "narrow.txt"))).toBe(false);
     },

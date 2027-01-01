@@ -10,13 +10,13 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CAN_CHECK_MS,
   CHECK_MS,
   DOWNLOAD_LIMIT_MS,
   DOWNLOAD_STALL_MS,
   installClaude,
 } from "../src/agents/install-windows-claude.ts";
 import { INSTALLER_FETCH_MS } from "../src/agents/install.ts";
+import { MAY_INSTALL_MS } from "../src/agents/install-windows-check.ts";
 import { END_MS, windowsPlaces } from "../src/agents/install-windows.ts";
 import { awayStarter, INSTALL_LIMIT_MS } from "../src/agents/setup.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -191,10 +191,10 @@ describe("Claude Code's install on Windows", () => {
       const first = await pc.begun(POWERSHELL);
       expect(pc.made.asked).toEqual([]);
       if (word === undefined) first.exit(1);
-      else if (word === "nothing for two minutes") pc.clock.advance(CAN_CHECK_MS);
+      else if (word === "nothing for two minutes") pc.clock.advance(MAY_INSTALL_MS);
       else if (word === "can, after two minutes") {
         // As when the timers come late: the time has passed, and none was called.
-        pc.clock.jump(CAN_CHECK_MS);
+        pc.clock.jump(MAY_INSTALL_MS);
         first.print("can");
       } else first.print(word);
       expect(await unlessStarted(answer, pc.checks())).toEqual({ result: "failed", reason });
@@ -250,7 +250,7 @@ describe("Claude Code's install on Windows", () => {
         address: Promise.resolve("can"),
       };
       const answer = await installClaude.prepare({
-        ...{ folder: tempDir("arch-"), windows, get: made.get, step: () => {} },
+        ...{ folder: tempDir("arch-"), windows, get: made.get, step: () => {}, pathLeft: () => {} },
         ...{ after: () => () => {}, now: () => 0, over: new AbortController().signal },
         help: () => child,
         talk: () => child,

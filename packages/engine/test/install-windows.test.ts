@@ -15,6 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { INSTALL_WORDS } from "../src/agents/install-line.ts";
+import type { InstallerGet } from "../src/agents/install.ts";
 import {
   CLOSE_FOLDER_MS,
   END_MS,
@@ -220,6 +221,24 @@ describe("an install on Windows", () => {
       expect(await pc.install("claude")).toEqual(failed(reason));
       expect(INSTALL_WORDS.failed[reason]("Codex")).toBe(words);
       expect(names(pc)).toEqual(CLOSED);
+      expect(pc.left()).toEqual([]);
+    },
+  );
+
+  it.each(["claude", "codex"] as const)(
+    "#2109: an engine with administrator rights installs no %s: PowerShell says so first, nothing is fetched or run, and the command for an install by hand stays",
+    async (agent) => {
+      const get = vi.fn<InstallerGet>();
+      const pc = windowsComputer({ installs: WINDOWS_INSTALLS, get });
+      await pc.work.lookAll();
+      const { installCommand } = pc.row(agent);
+      pc.computer.may = "administrator";
+      expect(await pc.install(agent)).toEqual(failed("as-administrator"));
+      expect(names(pc)).toEqual([...CLOSED, "powershell.exe"]);
+      expect(pc.started.at(-1)!.launch.args.at(-1)).toContain("WindowsBuiltInRole]::Administrator");
+      expect(get).not.toHaveBeenCalled();
+      expect(installCommand).not.toBeNull();
+      expect(pc.row(agent)).toMatchObject({ canInstall: true, installCommand });
       expect(pc.left()).toEqual([]);
     },
   );

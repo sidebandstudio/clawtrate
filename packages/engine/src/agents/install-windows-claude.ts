@@ -14,8 +14,8 @@ import {
   INSTALLERS,
   type InstallerGet,
 } from "./install.ts";
+import { ask, whyNot } from "./install-windows-check.ts";
 import type { WindowsAttempt, WindowsInstall } from "./install-windows.ts";
-import type { AwayChild } from "./setup.ts";
 
 /** The host its maker's script downloads from, and the folder of its versions there. */
 const HOST = "downloads.claude.ai";
@@ -32,8 +32,6 @@ const MAX_BYTES = 1024 ** 3;
 /** How long the download may bring nothing, and how long it may take in all. */
 export const DOWNLOAD_STALL_MS = 60_000;
 export const DOWNLOAD_LIMIT_MS = 60 * 60_000;
-/** How long the first question may take: PowerShell's first start for a person can be half a minute. */
-export const CAN_CHECK_MS = 2 * 60_000;
 /** How long the check may take: it reads the whole program, and so does what looks for viruses. */
 export const CHECK_MS = 3 * 60_000;
 
@@ -160,57 +158,12 @@ export const checkCode = (publisher: string, checksum: string): string =>
     "[void][Console]::In.ReadLine()",
   ].join("\n");
 
-/**
- * Asked before the download: whether that check can be made here at all. A policy that limits
- * PowerShell's language leaves it nothing to check with.
- */
-const CAN_CHECK = [
-  "$ErrorActionPreference='Stop'",
-  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {'limited'; exit}",
-  "$null=Get-Command Get-AuthenticodeSignature",
-  "'can'",
-].join("\n");
-
-/**
- * Starts PowerShell with `code`, in the install's folder: the first line it says within `ms`, and
- * none when Windows won't start it.
- */
-async function ask(at: WindowsAttempt, code: string, ms: number) {
-  const until = at.now() + ms;
-  const launch = {
-    command: at.windows.powershell,
-    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
-  };
-  let program: AwayChild;
-  try {
-    program = at.talk(launch, (line) => line.trim() || undefined);
-  } catch (error) {
-    if (isFull(error) || at.over.aborted) throw error;
-    return {};
-  }
-  let cancel = (): void => {};
-  // Settled before the program is told to end: what it says after that counts for nothing.
-  const over = new Promise<undefined>((resolve) => {
-    const end = (): void => resolve(undefined);
-    at.over.addEventListener("abort", end, { once: true });
-    cancel = at.after(ms, () => {
-      end();
-      void program.end().catch(() => {});
-    });
-  });
-  const said = await Promise.race([over, program.address]);
-  cancel();
-  // Its time counts by the clock too, as the timer can come late.
-  return { said: at.now() < until ? said : undefined, program };
-}
-
 /** Its install, of a program `publisher` signed: only the tests name another. */
 export const claudeInstall = (publisher: string): WindowsInstall => ({
   files: [PROGRAM],
   async prepare(at) {
-    const first = await ask(at, CAN_CHECK, CAN_CHECK_MS);
-    if (first.said !== "can")
-      return first.said === "limited" ? "blocked-by-policy" : "could-not-check";
+    const not = await whyNot(at);
+    if (not !== undefined) return not;
     const path = join(at.folder, PROGRAM);
     let program: Program;
     try {

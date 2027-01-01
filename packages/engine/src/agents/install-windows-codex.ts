@@ -10,8 +10,8 @@
 // counts as that too: it asks for a signer trusted on that PC for what was downloaded, and that isn't
 // asked here. The PC's own `RemoteSigned` doesn't, and a setting of the person's own isn't
 // asked. Software restriction policies may say no to this one file, which isn't asked here, so a PC
-// that has any gets no install. An administrator's session is refused. The holder passes no
-// execution policy, and changes none that is stored.
+// that has any gets no install. The holder passes no execution policy, and changes none that
+// is stored. An administrator's session is refused before the script is fetched (`whyNot`).
 //
 // The holder puts itself in a job that Windows closes when it ends, however it ends, and the
 // processes the script started end with it: at its end, at the time limit and as the engine closes.
@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fetchInstaller, INSTALLERS, type InstallerSpec } from "./install.ts";
+import { POWERSHELL_ARGS, whyNot } from "./install-windows-check.ts";
 import type { WindowsInstall, WindowsReady } from "./install-windows.ts";
 
 /** The script: where the one for a Mac is, with the same variables. */
@@ -42,7 +43,6 @@ const FINISHED = OWN + 76;
 const POLICY = OWN + 77;
 const NOT_HELD = OWN + 78;
 const FINISHED_PATH_LEFT = OWN + 79;
-const ADMINISTRATOR = OWN + 80;
 const PATH_UNREADABLE = OWN + 81;
 const NOT_GENUINE = OWN + 82;
 const NOT_CHECKED = OWN + 83;
@@ -52,7 +52,6 @@ const ENDS: Readonly<Record<number, ReturnType<WindowsReady["failed"]>>> = {
   [POLICY]: "blocked-by-policy",
   [NOT_HELD]: "cannot-start",
   [FINISHED_PATH_LEFT]: undefined,
-  [ADMINISTRATOR]: "as-administrator",
   [PATH_UNREADABLE]: "path-unreadable",
   [NOT_GENUINE]: "not-genuine",
   [NOT_CHECKED]: "could-not-check",
@@ -83,8 +82,6 @@ const holder = (path: string, sum: string) =>
     `if ([IntPtr]::Size -ne 8) {exit ${NOT_HELD}}`,
     // Where application control limits scripts, PowerShell limits the session.
     `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit ${POLICY}}`,
-    "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
-    `if ([Security.Principal.WindowsPrincipal]::new($me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit ${ADMINISTRATOR}}`,
     "try {",
     "$t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ClawtrateInstall'),'Run').DefineDynamicModule('ClawtrateInstall').DefineType('Job','Public, Class')",
     native("kernel32", "CreateJobObjectW", "[IntPtr]", "[IntPtr],[IntPtr]"),
@@ -227,6 +224,8 @@ const prepare: WindowsInstall["prepare"] = async (attempt) => {
   const { powershell, env } = windows;
   // On a PATH that holds variables it would be read as one.
   if (env.LOCALAPPDATA!.includes("%")) return "cannot-start";
+  const not = await whyNot(attempt);
+  if (not !== undefined) return not;
   let bytes: Uint8Array;
   try {
     bytes = await fetchInstaller(CODEX, after, get, undefined, over);
@@ -242,7 +241,7 @@ const prepare: WindowsInstall["prepare"] = async (attempt) => {
   return {
     launch: {
       command: powershell,
-      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", holder(path, sum)],
+      args: [...POWERSHELL_ARGS, holder(path, sum)],
     },
     failed({ code }) {
       if (code === FINISHED_PATH_LEFT || code === FAILED_PATH_LEFT) attempt.pathLeft();

@@ -1,7 +1,10 @@
 // Claude Code's install on a real Windows PC, in its own Windows PowerShell, with nothing of its
 // maker's: nothing is fetched, and Node, which its own maker signed, stands in for the program. In
 // a profile that no PowerShell ran in before, one can take half a minute on a hosted runner, so the
-// cases run side by side, each with a profile of its own.
+// cases run side by side, each with a profile of its own. Such a runner has administrator rights,
+// which an install isn't given, so there the one line that refuses them is left out of all but its
+// own case.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -54,6 +57,34 @@ const maker =
       close: () => {},
     };
   };
+
+/** Whether the tests run with administrator rights, as a hosted runner's do: at the high level. */
+const asAdministrator = () =>
+  /S-1-16-(?:12288|16384)\b/u.test(
+    spawnSync(
+      join(process.env.SystemRoot!, "System32", "whoami.exe"),
+      ["/groups", "/fo", "csv", "/nh"],
+      { encoding: "utf8" },
+    ).stdout,
+  );
+
+/** `install` where the text PowerShell is given is `changed` first. */
+const withText = (install: WindowsInstall, changed: (text: string) => string): WindowsInstall => ({
+  ...install,
+  prepare: (at) =>
+    install.prepare({
+      ...at,
+      talk: ({ command, args }, pick) =>
+        at.talk({ command, args: [...args.slice(0, -1), changed(args.at(-1)!)] }, pick),
+    }),
+});
+/** Claude Code's install of a program `publisher` signed, for an administrator too. */
+const installOf = (publisher: string) =>
+  asAdministrator()
+    ? withText(claudeInstall(publisher), (text) =>
+        text.replace(/^if \(\[Security\.Principal\.WindowsPrincipal\].*\n/mu, ""),
+      )
+    : claudeInstall(publisher);
 
 const sum = (program: Buffer) => createHash("sha256").update(program).digest("hex");
 
@@ -135,9 +166,9 @@ describe.runIf(process.platform === "win32")(
         const tried: string[] = [];
         const got = await installed({
           install: {
-            ...claudeInstall(SIGNER),
+            ...installOf(SIGNER),
             async prepare(at) {
-              const ready = await claudeInstall(SIGNER).prepare(at);
+              const ready = await installOf(SIGNER).prepare(at);
               const path = join(at.folder, "claude.exe");
               for (const change of [
                 () => writeFileSync(path, "another program"),
@@ -166,6 +197,17 @@ describe.runIf(process.platform === "win32")(
       SLOW,
     );
 
+    it(
+      "#2109: a person with administrator rights gets no install, and nothing is fetched",
+      async () => {
+        const admin = asAdministrator();
+        expect(await installed({ install: claudeInstall(SIGNER) })).toMatchObject({
+          ...{ result: admin ? "as-administrator" : "ran", fetched: !admin, left: [] },
+        });
+      },
+      SLOW,
+    );
+
     /** Node with one byte of its code another: its signature is there, and no longer good. */
     const altered = () => {
       const other = Buffer.from(node);
@@ -174,21 +216,21 @@ describe.runIf(process.platform === "win32")(
       return other;
     };
     it.each<[string, string, () => Parameters<typeof installed>[0]]>([
-      ["another maker signed", "not-genuine", () => ({ install: claudeInstall(PUBLISHER) })],
+      ["another maker signed", "not-genuine", () => ({ install: installOf(PUBLISHER) })],
       [
         "was changed after it was signed",
         "not-genuine",
-        () => ({ install: claudeInstall(SIGNER), program: altered() }),
+        () => ({ install: installOf(SIGNER), program: altered() }),
       ],
       [
         "isn't what its maker's list says",
         "download-failed",
-        () => ({ install: claudeInstall(SIGNER), checksum: "0".repeat(64) }),
+        () => ({ install: installOf(SIGNER), checksum: "0".repeat(64) }),
       ],
       [
         "can't be checked, as a policy limits PowerShell's language",
         "blocked-by-policy",
-        () => ({ install: limited }),
+        () => ({ install: limited() }),
       ],
     ])(
       "#2109: a program that %s never runs, and nothing is left: %s",
@@ -205,14 +247,8 @@ describe.runIf(process.platform === "win32")(
 );
 
 /** The install where PowerShell has only the language that such a policy leaves it. */
-const limited: WindowsInstall = {
-  ...claudeInstall(SIGNER),
-  prepare: (at) =>
-    claudeInstall(SIGNER).prepare({
-      ...at,
-      talk({ command, args }, pick) {
-        const limit = "$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'\n";
-        return at.talk({ command, args: [...args.slice(0, -1), limit + args.at(-1)!] }, pick);
-      },
-    }),
-};
+const limited = () =>
+  withText(
+    installOf(SIGNER),
+    (text) => `$ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'\n${text}`,
+  );

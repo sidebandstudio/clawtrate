@@ -32,8 +32,20 @@ const answer = (
 /** The holder's own ends begin here; the last of them, 76, is the good one. */
 const OWN = 0x43540000;
 const FAILED = { result: "failed" };
-const computer = (get: InstallerGet = async () => answer(SCRIPT)) =>
-  windowsComputer({ installs: { codex: installCodex }, get });
+const computer = (get: InstallerGet = async () => answer(SCRIPT)) => {
+  const pc = windowsComputer({ installs: { codex: installCodex }, get });
+  pc.computer.may = "can";
+  return pc;
+};
+/** What is started before anything is fetched: the folder is closed, and PowerShell asked. */
+const FIRST = [ICACLS, ICACLS, POWERSHELL];
+/** The PowerShell that runs the script, once the engine has started it. */
+const runs = (pc: ReturnType<typeof computer>) =>
+  vi.waitFor(() => {
+    const [, found] = pc.started.filter(({ launch }) => launch.command === POWERSHELL);
+    expect(found).toBeDefined();
+    return found!;
+  });
 
 describe("Codex's install on Windows", () => {
   it("#2109: OpenAI's script is put in the closed folder as it was fetched, and fixed code alone is given to PowerShell, with no PowerShell setting", async () => {
@@ -45,12 +57,12 @@ describe("Codex's install on Windows", () => {
         : answer(SCRIPT);
     });
     const result = pc.install("codex");
-    const { launch, exit } = await pc.begun(POWERSHELL);
+    const { launch, exit } = await runs(pc);
     expect(fetched).toEqual([
       "https://chatgpt.com/codex/install.ps1",
       "https://releases.openai.com/made-up/install.ps1",
     ]);
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS, POWERSHELL]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual([...FIRST, POWERSHELL]);
     const code = launch.args.at(-1)!;
     const [folder] = pc.started[0]!.launch.args;
     const path = join(folder!, "install.ps1");
@@ -84,7 +96,6 @@ describe("Codex's install on Windows", () => {
   it.each([
     [OWN + 77, "blocked-by-policy"],
     [OWN + 78, "cannot-start"],
-    [OWN + 80, "as-administrator"],
     [OWN + 81, "path-unreadable"],
     [OWN + 82, "not-genuine"],
     [OWN + 83, "could-not-check"],
@@ -94,9 +105,9 @@ describe("Codex's install on Windows", () => {
   ])("#2109: PowerShell's end %i is answered with %s", async (code, reason) => {
     const pc = computer();
     // Whether the program is there doesn't matter to an end that isn't the holder's good one.
-    void pc.begun(POWERSHELL).then(() => pc.there.add("codex"));
+    void runs(pc).then(() => pc.there.add("codex"));
     const result = pc.install("codex");
-    (await pc.begun(POWERSHELL)).exit(code);
+    (await runs(pc)).exit(code);
     expect(await result).toEqual({ result: "failed", reason });
     expect(pc.left()).toEqual([]);
   });
@@ -124,11 +135,11 @@ describe("Codex's install on Windows", () => {
     ["can't be reached", () => Promise.reject(new Error("no network"))],
   ])("#2109: nothing starts when the script %s", async (_, get) => {
     const pc = computer(get);
-    const started = pc.begun(POWERSHELL).then(() => "PowerShell started");
+    const started = runs(pc).then(() => "PowerShell started");
     expect(await Promise.race([pc.install("codex"), started])).toEqual({
       ...{ result: "failed", reason: "download-failed" },
     });
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual(FIRST);
     expect(pc.left()).toEqual([]);
   });
 
@@ -141,7 +152,7 @@ describe("Codex's install on Windows", () => {
       return answer(SCRIPT);
     });
     expect(await pc.install("codex")).toEqual({ result: "failed", reason: "disk-full" });
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual(FIRST);
     expect(pc.left()).toEqual([]);
   });
 
@@ -153,7 +164,7 @@ describe("Codex's install on Windows", () => {
     async (_, code, answer) => {
       const pc = computer();
       const result = pc.install("codex");
-      const { exit } = await pc.begun(POWERSHELL);
+      const { exit } = await runs(pc);
       pc.there.add("codex");
       exit(code);
       expect(await result).toEqual(answer);
@@ -169,8 +180,11 @@ describe("Codex's install on Windows", () => {
     ["ENOSPC", "disk-full"],
   ])("#2109: when PowerShell's start throws %s at once, the answer is %s", async (code, reason) => {
     const pc = computer();
+    let starts = 0;
     pc.computer.refuses = ({ command }) =>
-      command === POWERSHELL ? Object.assign(new Error("made up"), { code }) : undefined;
+      command === POWERSHELL && ++starts === 2
+        ? Object.assign(new Error("made up"), { code })
+        : undefined;
     expect(await pc.install("codex")).toEqual({ result: "failed", reason });
     expect(pc.left()).toEqual([]);
   });
@@ -182,7 +196,7 @@ describe("Codex's install on Windows", () => {
     await vi.waitFor(() => expect(get).toHaveBeenCalled());
     await pc.work.close();
     await result;
-    expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS, ICACLS]);
+    expect(pc.started.map(({ launch }) => launch.command)).toEqual(FIRST);
     expect(pc.left()).toEqual([]);
   });
 
