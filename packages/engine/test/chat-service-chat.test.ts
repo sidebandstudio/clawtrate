@@ -516,12 +516,12 @@ it("#5897: that the chat was deleted is said where an Ask about it is answered",
   service.deliver(linkId, there);
   await soon(() => expect(service.texts()).toEqual(["Nine."]));
   await engine.ask("command", "task.delete", { taskId: engine.tasks()[0]!.id });
-  const token = "https://slack.example/answers/1";
-  const reply = { token, until: engine.clock.now() + 60_000 };
+  const answersAt = "https://slack.example/answers/1";
+  const reply = { token: answersAt, until: engine.clock.now() + 60_000 };
   const ask = { ...there, kind: "ask", own: true, question: "", text: "How many?", reply };
   service.deliver(linkId, ask as never);
   await soon(() => expect(service.texts()).toHaveLength(3));
   const lost = "Your last chat was deleted in Clawtrate, so this is a new one.";
   const said = service.sends.filter(({ what }) => what.as === "post" && what.text === lost);
-  expect(said.map((send) => send.reply)).toEqual([token]);
+  expect(said.map((send) => send.reply)).toEqual([answersAt]);
 });

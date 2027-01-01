@@ -1179,9 +1179,10 @@ it("#5897: an idle Discord room forgets command addresses at their individual wa
         alone: true as const,
       };
     };
-    const earlier = await begin("token-one");
+    const [first, second] = ["token-one", "token-two"] as const;
+    const earlier = await begin(first);
     await later(3 * MINUTE);
-    const laterOne = await begin("token-two");
+    const laterOne = await begin(second);
     await later(13 * MINUTE);
     // Look before either deadline again. An away line can use a remembered address
     // even when the original message's stored record has expired.
@@ -1190,7 +1191,7 @@ it("#5897: an idle Discord room forgets command addresses at their individual wa
     await room.away(own.id, earlier);
     expect(answers()).toEqual([]);
     await room.away(own.id, laterOne);
-    expect(answers()).toMatchObject([{ call: EDIT, token: "token-two" }]);
+    expect(answers()).toMatchObject([{ call: EDIT, token: second }]);
     await later(7 * MINUTE);
     world.pass(-4 * MINUTE);
     await room.away(own.id, laterOne);
