@@ -67,6 +67,8 @@ import {
   SETTINGS_WORDS,
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
+import { createDrafts } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { PROVIDERS_TITLE, SIGN_IN_ON_COMPUTER, UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
@@ -722,6 +724,7 @@ function pairedSettings(
           return store.get();
         },
       },
+      drafts: createDrafts(memoryStorage(), store),
       send: vi.fn(async () => {}),
       redact: (s: string) => s,
       redactExcerpt: (s: string) => s,
@@ -1601,6 +1604,7 @@ async function usageSettings(
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
     client: { store: { get: () => state, subscribe: () => () => {} } },
+    drafts: createDrafts(memoryStorage()),
     saves: createSwitchSaves(send, secrets.redact),
     ...(engine && { engine: true }),
   } as unknown as Runtime;
