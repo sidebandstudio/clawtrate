@@ -18,11 +18,9 @@ import { all, makeAgentDatabase, makeHome, write } from "./make-home.ts";
 
 const AGENT_DB = "agents/main/agent/openclaw-agent.sqlite";
 
-/** A home whose settings file holds `settings` as written, with bot `main`'s chats. */
 function homeWith(settings: string): string {
   const dir = tempDir("oc-answers-");
   write(join(dir, "openclaw.json"), settings);
-  makeAgentDatabase(join(dir, AGENT_DB));
   return dir;
 }
 
@@ -174,7 +172,6 @@ describe("a bot's database a newer OpenClaw wrote", () => {
   const newer = (sql: string) => {
     const dir = homeWith(JSON.stringify({ agents: { entries: { main: {} } } }));
     const path = join(dir, AGENT_DB);
-    rmSync(path);
     makeAgentDatabase(path, 48);
     const writer = new DatabaseSync(path);
     writer.exec(sql);
@@ -201,8 +198,7 @@ describe("a bot's database a newer OpenClaw wrote", () => {
 
   it("is still `unreadableStores` when it can't be opened for another reason", () => {
     const dir = homeWith(JSON.stringify({ agents: { entries: { main: {} } } }));
-    rmSync(join(dir, AGENT_DB));
-    mkdirSync(join(dir, AGENT_DB));
+    mkdirSync(join(dir, AGENT_DB), { recursive: true });
     const left = readOpenClawHome(dir).summary.each[0]?.left;
     expect(left?.unreadableStores).toBe(1);
     expect(left?.storesFromNewer).toBe(0);

@@ -192,6 +192,12 @@ export const TRASH_TEXT =
   "Outside your own folder, move things to the Trash instead of deleting them, and say so. Never " +
   "delete a folder you didn't make unless the person asks for it.";
 
+/**
+ * Of the bot's own files whose text comes ahead of this (`turnText`, and `AGENTS.md` from either the
+ * engine or the agent's program): without it a bot reads them in the shell before the smallest request.
+ */
+export const GIVEN_FILES_TEXT = "The first four are shown here: one you don't see is empty.";
+
 /** What every bot is told of codes and names, also one that may run no command. */
 export const COPY_TEXT = "Copy codes and names exactly as they are written.";
 /** What a bot is told of figures, its own and another bot's. Nothing checks an answer against it. */
@@ -390,9 +396,9 @@ export function buildSituation(facts: SituationFacts): string {
   const name = value(facts.name);
   const lines = [
     `You are ${name}, a bot in Clawtrate. That is your name, whatever your own files say.`,
-    `${whereTurnsStart(facts.folder)}. Your own files, to read ` +
-      `and change: ${list([...BOT_OWN_FILES, ...BOT_OWN_FOLDERS])}. Clawtrate writes ` +
-      `${list(BOT_ENGINE_FILES)}: leave them as they are.`,
+    `${whereTurnsStart(facts.folder)}. Yours to change: ` +
+      `${list([...BOT_OWN_FILES, ...BOT_OWN_FOLDERS])}. ${GIVEN_FILES_TEXT} ` +
+      `Leave ${list(BOT_ENGINE_FILES)} to Clawtrate.`,
   ];
   const { computer } = facts;
   if (computer !== undefined) {

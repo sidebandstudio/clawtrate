@@ -102,3 +102,45 @@ for (const action of [...choices, "Dismiss", "Third message"] as const) {
     }
   });
 }
+
+test("#9154: the next message stands as far from the things to try as from the answer under it", async ({
+  page,
+}) => {
+  const own = await startRecordingEngine();
+  try {
+    await seedBot(own.url, "Fern");
+    await page.goto(own.url);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Fern(,|$)/ })
+      .click();
+    const field = page.getByTestId("composer-input");
+    const answers = page
+      .getByTestId("transcript")
+      .getByText("Hello from the scripted bot.", { exact: true });
+    const row = page.getByRole("group", { name: "Things to try" });
+    for (const [count, words] of ["Hello", "My own words"].entries()) {
+      await field.fill(words);
+      await field.press("Enter");
+      await expect(answers).toHaveCount(count + 1);
+      await expect(row).toBeVisible();
+    }
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const spaces = await row.evaluate((things) => {
+        const message = things.nextElementSibling!;
+        const under = (each: Element) =>
+          each.nextElementSibling!.getBoundingClientRect().top -
+          each.getBoundingClientRect().bottom;
+        return { words: message.textContent, above: under(things), below: under(message) };
+      });
+      expect(spaces.words).toBe("My own words");
+      expect(spaces.above).toBeGreaterThanOrEqual(8);
+      expect(spaces.above).toBeCloseTo(spaces.below, 0);
+      const folder = process.env.CLAWTRATE_REFERENCE_PICTURES;
+      if (folder) await page.screenshot({ path: join(folder, `own-words-${width}.png`) });
+    }
+  } finally {
+    await own.stop();
+  }
+});

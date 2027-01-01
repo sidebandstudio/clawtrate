@@ -1,7 +1,7 @@
 // A Start as new task whose answer never came: the conversation it was sent from says so once, by
 // the error's own fields, never its words, and asks the person to look before sending again.
 import { describe, expect, it } from "vitest";
-import { unconfirmedNewTask } from "../src/Composer.tsx";
+import { unconfirmedNewTask } from "../src/live.ts";
 
 const words =
   "Your bots' computer didn't confirm this. Check whether it changed before you try again.";

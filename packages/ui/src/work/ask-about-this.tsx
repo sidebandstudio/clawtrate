@@ -16,11 +16,10 @@ import {
   type RefObject,
 } from "react";
 import { canOperate } from "../access.ts";
-import { command } from "../Composer.tsx";
 import { menuHasKeyboard } from "../window-keys.ts";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { takesChats } from "../whose.ts";
-import { shortcutKeys } from "../shortcut-keys.ts";
+import { command, shortcutKeys } from "../shortcut-keys.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
 import { allLayers, sameSelection } from "./pdf-selection.ts";
 import { officeWhere } from "./office-quote.ts";
