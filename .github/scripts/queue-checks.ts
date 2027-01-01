@@ -31,6 +31,7 @@ export const QUEUE_JOBS = {
   visual: visualJobs,
   twinless: visualJobs,
   lint: ["lint"],
+  typecheck: ["typecheck"],
 };
 type QueueJob = keyof typeof QUEUE_JOBS;
 const SHA = /^[0-9a-f]{40}$/;
@@ -40,6 +41,7 @@ export const OLDER_STEP =
   'Run bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"';
 
 function testStep(name: string, selection: UnitJob | undefined, themes: "all" | "twinless") {
+  if (name === "typecheck") return "Run pnpm typecheck";
   if (name === "older-clients") return OLDER_STEP;
   if (QUEUE_JOBS["e2e-engine"].includes(name)) return "Run pnpm e2e:engine";
   if (selection) {
@@ -170,9 +172,8 @@ export async function passedQueueRun(
     const verified: QueueJob[] = [];
     for (const key of wanted) {
       if (QUEUE_JOBS[key].every(confirmed)) verified.push(key);
-      // A warm lint cache or a full pass of both themes can each save a repeat.
-      // Missing either leaves that job on main without losing the other results.
-      else if (key !== "lint" && key !== "visual") return;
+      // Keep independent results when one of these jobs needs to run again.
+      else if (key !== "lint" && key !== "typecheck" && key !== "visual") return;
     }
     if (!verified.length) return;
     return { url: `https://github.com/${REPO}/actions/runs/${run.id}`, jobs: verified };
