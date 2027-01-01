@@ -1,6 +1,7 @@
 import {
   initialState,
   type BridgeCommand,
+  type KeyValueStore,
   type MemoryEntry,
   type MemoryFile,
 } from "@clawtrate/core";
@@ -10,12 +11,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { memoryEdits } from "../../../packages/ui/src/memory/memory-edits.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { countedHolds } from "../src/holds.ts";
-import { MemoryList } from "../src/components/MemoryList.tsx";
+import { createDrafts, memoryKey } from "../src/drafts.ts";
+import { memoryEditor, MemoryList } from "../src/components/MemoryList.tsx";
 import { folderWords } from "../../../packages/ui/src/live.ts";
 import { connected, plainClient, plainBot } from "./fixtures/plain-state.ts";
 import { run, said, task, transcript } from "./fixtures/run-model.ts";
 import { mount } from "./fixtures/render.ts";
-import { deferred } from "./fixtures/waits.ts";
+import { deferred, memoryStorage } from "./fixtures/waits.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("react-native", () => ({
@@ -508,4 +510,60 @@ it("#8962: editing a memory opens with the cursor after its last word, and only 
   props.selection.value = { start: 2, end: 2 };
   appear();
   expect(props.selection.value).toEqual({ start: 2, end: 2 });
+});
+
+describe("a memory that couldn't be saved", () => {
+  const phone = (storage: KeyValueStore, redact = String as (text: string) => string) => {
+    const client = plainClient(
+      connected({ connection: { ...initialState.connection, gatewayId: "studio" } }),
+    );
+    const drafts = createDrafts(storage, client.store);
+    return { client, drafts, redact } as unknown as Runtime;
+  };
+  const otto = { id: "otto", createdAt: 1 };
+
+  it("#9318: comes back in its form after iOS closes the app, for its own bot only, until it is saved", async () => {
+    const storage = memoryStorage();
+    const first = phone(storage);
+    await first.drafts.ready;
+    memoryEditor(first, "page", otto).update((was) => ({
+      ...was,
+      draft: { scope: "bot", text: "Feeds at dusk" },
+    }));
+    const edited = { item: items[0]!, text: "Likes tea", source: "Likes coffee" };
+    memoryEditor(first, "about").update((was) => ({ ...was, draft: edited }));
+    await first.drafts.saveBeforePairing();
+
+    const again = phone(storage);
+    // Opened before the Keychain answered.
+    const early = memoryEditor(again, "page", otto);
+    expect(early.get().draft).toBeNull();
+    await again.drafts.ready;
+    await vi.waitFor(() =>
+      expect(early.get().draft).toEqual({ scope: "bot", text: "Feeds at dusk" }),
+    );
+    expect(memoryEditor(again, "about").get().draft).toEqual(edited);
+    expect(memoryEditor(again, "new", { ...otto, createdAt: 2 }).get().draft).toBeNull();
+
+    early.update((was) => ({ ...was, draft: null }));
+    await again.drafts.saveBeforePairing();
+    const last = phone(storage);
+    await last.drafts.ready;
+    expect(memoryEditor(last, "page", otto).get().draft).toBeNull();
+    expect(memoryEditor(last, "about").get().draft).toEqual(edited);
+  });
+
+  it("#9318: words with a secret in them are not stored", async () => {
+    const storage = memoryStorage();
+    const first = phone(storage, (text) => text.replace("hunter2", "…"));
+    await first.drafts.ready;
+    memoryEditor(first, "page", otto).update((was) => ({
+      ...was,
+      draft: { scope: "bot", text: "The password is hunter2" },
+    }));
+    await first.drafts.saveBeforePairing();
+    const again = phone(storage);
+    await again.drafts.ready;
+    expect(again.drafts.memory(memoryKey({ gatewayId: "studio" }, otto)!)).toBeNull();
+  });
 });

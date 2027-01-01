@@ -26,6 +26,7 @@ import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { BotModel, TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
+import { deferred } from "./fixtures/waits.ts";
 
 const { useRuntime } = vi.hoisted(() => ({ useRuntime: vi.fn() }));
 vi.mock("react-native", async () => ({
@@ -538,6 +539,16 @@ it("#5230: a model chosen on a bot's Model page is sent as the Mac's menu sends 
   expect(other.send).toHaveBeenLastCalledWith(
     expect.objectContaining({ model: "garden-small", effort: null }),
   );
+});
+
+it("#9319: a model saved after its page was left closes nothing", async () => {
+  const { send, onSaved, choose } = await botPage({});
+  const answer = deferred<void>();
+  send.mockReturnValueOnce(answer.promise);
+  await choose("Garden Small");
+  await act(async () => view?.unmount());
+  await act(async () => answer.resolve());
+  expect(onSaved).not.toHaveBeenCalled();
 });
 
 it("#5230: a bot's Model page holds every model for someone who may not change bots", async () => {
