@@ -1618,12 +1618,18 @@ export function askedInTeam(state: StateView, turn: Turn): Handoff | undefined {
 /**
  * The hand-off to a task of the same bot whose first run ended with a question open, when `turn` is
  * the run of the person's answer to it. Nothing came back from that run, as when a restart ended it,
- * so this one's answer does. Undefined once the person stopped the work, or for any other turn.
+ * so this one's answer does. Undefined once the person stopped the work, while the answer to another
+ * question of that run waits for a run of its own, or for any other turn.
  */
 export function answeredStart(state: StateView, turn: Turn): Handoff | undefined {
   const handoff = state.handoffOf(turn.taskId);
   if (handoff?.tool !== "start_task" || handoff.turnId === null) return undefined;
   const first = state.turn(handoff.turnId)?.messageId;
+  if (turn.messageId === first) return undefined;
+  const waits = ({ id, answers }: Message) =>
+    answers &&
+    id !== turn.messageId &&
+    state.turnsOfMessage(id).some(({ status }) => status === "queued");
   // The run of an answer can end the same way with a question of its own, and a retry of the first
   // has its message.
   let run: Turn | undefined = turn;
@@ -1632,7 +1638,7 @@ export function answeredStart(state: StateView, turn: Turn): Handoff | undefined
     run = answers && state.turn(answers.turnId);
     if (run && (run.status === "finished" || stoppedByPerson(run))) return undefined;
   }
-  return run && handoff;
+  return run && !state.messages(turn.taskId).some(waits) ? handoff : undefined;
 }
 
 /** The engine's word that the run `turn` ended without finishing. */
