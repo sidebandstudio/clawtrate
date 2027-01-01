@@ -125,5 +125,8 @@ it("#9425: a long answer cut beside its files still says that it is cut, and nam
   const given = replyGiven(messages, 8000);
   expect(given).toMatch(/word…\n\nFiles handed over: a\.csv$/);
   expect(isCutReply(given)).toBe(true);
+  const broken = replyGiven([...messages, answer("", "b\nc.csv")], 8000);
+  expect(broken).toMatch(/: a\.csv, b c\.csv$/);
+  expect(isCutReply(broken)).toBe(true);
   expect(isCutReply(replyGiven([answer("Short.", "a.csv")], 8000))).toBe(false);
 });

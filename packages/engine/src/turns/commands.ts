@@ -1484,7 +1484,10 @@ export const isCutReply = (text: string): boolean => CUT_REPLY.test(text);
 export function replyGiven(messages: Message[], most?: number): string {
   const whole = replyWords(messages);
   const words = most === undefined ? whole : cutAtWord(whole, most);
-  const files = new Set(messages.flatMap(({ file }) => (file === null ? [] : [file.name])));
+  // A name can hold a line break, and they all stand on one line.
+  const files = new Set(
+    messages.flatMap(({ file }) => (file === null ? [] : [file.name.replace(/\s+/g, " ")])),
+  );
   const named = files.size > 0 ? `${FILES_LINE}${[...files].join(", ")}` : "";
   return [words, named].filter(Boolean).join("\n\n");
 }
