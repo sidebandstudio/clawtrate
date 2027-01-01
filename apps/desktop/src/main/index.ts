@@ -1654,6 +1654,7 @@ async function startInterface(): Promise<void> {
       confirmQuit,
       askQuit.losses,
       pageEdits,
+      askQuit,
     );
   let saver = false;
   let locked = false;
@@ -1908,6 +1909,7 @@ async function startInterface(): Promise<void> {
         pause,
         () => caughtUp([local]),
         afterQuestion && process.platform === "darwin" ? LINK_BACK_MS : 0,
+        () => afterQuestion === true && askQuit.overtaken(),
       );
     },
     ...(process.platform === "darwin" && {
@@ -1994,6 +1996,7 @@ async function startInterface(): Promise<void> {
         sendsGoing.any() ||
         calling?.going() === true,
       question: updateQuestion,
+      overtaken: askQuit.overtaken,
       notes: thisMacNotes(userDir),
       open: (url) => openExternally(url, (page) => shell.openExternal(page)),
       changed(now) {

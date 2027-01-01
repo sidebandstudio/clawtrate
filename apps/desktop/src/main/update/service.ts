@@ -1304,7 +1304,7 @@ export class DesktopUpdateService {
       if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
     } else choice = asked;
     if (choice === "cancel") return this.reply("accepted");
-    answered = true;
+    answered = !ready;
     const letGo = () => {
       if (!runs.paused) return;
       runs.paused = false;

@@ -72,6 +72,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
   };
   let busy = false;
   let quits = false;
+  let overtaken = false;
   let separate: { row: UpdateComputer; state: ClawtrateState } | null = null;
   const seen: ThisMacUpdate[] = [];
   const set = (state: DesktopUpdateState, more: Partial<DesktopUpdateSnapshot> = {}) => {
@@ -133,6 +134,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     own: () => own,
     busy: () => busy,
     question,
+    overtaken: () => overtaken,
     notes,
     open,
     changed: (now) => seen.push(now),
@@ -205,6 +207,7 @@ function stand(options: { running?: string; dir?: ReturnType<typeof tempDir> } =
     attempt(lastAttempt: DesktopUpdateSnapshot["lastAttempt"]) {
       snapshot = { ...snapshot, lastAttempt, state: { kind: "not-checked" } };
     },
+    overtake: (on: boolean) => (overtaken = on),
     at: (kind: string) => vi.waitFor(() => expect(mac.get().step.kind).toBe(kind)),
   };
 }
@@ -674,4 +677,32 @@ it("#9097: a restart that Settings asked about at the same moment isn't called a
   await s.at("restarting");
   await vi.waitFor(() => expect(s.askRestart).toHaveBeenCalledTimes(2), { timeout: 3_000 });
   expect(s.mac.get().last).toBeNull();
+});
+
+it("#9097: after Keep working in a quit's question the update waits for the bot again, and says nothing failed", async () => {
+  const s = stand();
+  await s.mac.open();
+  s.bot("running");
+  s.mac.update(id);
+  await s.at("waiting");
+  const ended = vi.fn();
+  s.askRestart.mockImplementationOnce(async (_id, _seen, question) => {
+    expect(await question()).toBe("stop");
+    // The quit asked about since then ended the restart before it asked again.
+    s.overtake(true);
+    s.answers.push("cancel");
+    ended();
+    return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
+  });
+  s.answers.push("stop");
+  s.mac.update(id, { now: true });
+  await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+  await s.at("waiting");
+  // The question was told, so it asks about the same bot anew.
+  expect(s.answers).toEqual([]);
+  expect(s.mac.get().last).toBeNull();
+  s.overtake(false);
+  s.bot("idle");
+  await s.at("restarting");
+  expect(s.askRestart).toHaveBeenCalledTimes(2);
 });

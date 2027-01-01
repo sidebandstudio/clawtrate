@@ -1014,7 +1014,7 @@ describe("the main process's own part of a quit", () => {
       "const choice = confirmQuit();",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
-      "const updateQuestion = () => updateRestartQuestion( () => pageHere()?.recording ?? null, () => thisMac?.state ?? null, confirmQuit, askQuit.losses, pageEdits, );",
+      "const updateQuestion = () => updateRestartQuestion( () => pageHere()?.recording ?? null, () => thisMac?.state ?? null, confirmQuit, askQuit.losses, pageEdits, askQuit, );",
     );
     expect(main).toContain("updates.askRestart(id, seen, updateQuestion())");
     expect(part("const updateMenu = menuUpdates(", "\n  });")).toContain(
@@ -1064,7 +1064,7 @@ describe("the main process's own part of a quit", () => {
   it("#9097: every restart for an update, from the chat, the menu or Settings, waits for a lost connection, and an ordinary quit doesn't", () => {
     const pause = part("pauseRuns: async (on, startsOnly", "\n    },").replace(/\s+/g, " ");
     expect(pause).toContain(
-      'pausedAndRead( pause, () => caughtUp([local]), afterQuestion && process.platform === "darwin" ? LINK_BACK_MS : 0, )',
+      'pausedAndRead( pause, () => caughtUp([local]), afterQuestion && process.platform === "darwin" ? LINK_BACK_MS : 0, () => afterQuestion === true && askQuit.overtaken(), )',
     );
     expect(main.match(/pausedAndRead\(/g)).toHaveLength(1);
     expect(part("const askQuit", "\n});")).toContain("return caughtUp([");

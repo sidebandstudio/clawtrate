@@ -56,6 +56,8 @@ export interface ThisMacOptions {
    * where there is nothing to ask.
    */
   question(): (asking: () => void) => RestartAnswer | Promise<RestartAnswer>;
+  /** A quit was asked about since that question, or still is. The question then answers Cancel. */
+  overtaken?(): boolean;
   notes: ThisMacNotes;
   /** Opens a page in the browser. */
   open(url: string): void;
@@ -506,6 +508,7 @@ export function thisMacUpdate(options: ThisMacOptions) {
         await next();
         continue;
       }
+      if (!stays && options.overtaken?.()) stays = (await of.question(() => {})) === "cancel";
       if (!stays) return void fail("restart", of.app!, "failed");
       if (hold() === null) return;
       of.now = false;

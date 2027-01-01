@@ -303,15 +303,18 @@ const AGAIN_MS = 250;
  * Pauses the bots and reads what the engine said before that. An update's question holds this
  * process, and the engine cuts a connection that is silent for so long (`PING_INTERVAL_MS`): then
  * both are tried again for `ms`, until the app is connected again. `pause` answers `true` only
- * while the engine runs, so one that is gone isn't waited for.
+ * while the engine runs, so one that is gone isn't waited for. Once `over`, nothing is paused or
+ * waited for any more.
  */
 export async function pausedAndRead(
   pause: () => Promise<boolean | void>,
   read: () => Promise<boolean>,
   ms: number,
+  over: () => boolean = () => false,
 ): Promise<boolean> {
   const until = performance.now() + ms;
   for (;;) {
+    if (over()) return false;
     const paused = await pause();
     if (paused === false) return false;
     if (await read()) return true;
@@ -345,6 +348,9 @@ export function quitAsker(app: {
 }) {
   let asking = false;
   let agreed = false;
+  /** The quits asked about so far, and how many of them came before the restart under way. */
+  let quits = 0;
+  let before = 0;
   const named = ({ dialog }: QuitAsk, answer: number): "keep" | "stop" | "cancel" =>
     answer === 1 ? "stop" : dialog.buttons[answer] === "Keep working" ? "keep" : "cancel";
   const hold = async (said: QuitAsk, shown: number | Promise<number>) => {
@@ -405,6 +411,7 @@ export function quitAsker(app: {
     const ask = current(update, added);
     if (ask === null) return undefined;
     asking = true;
+    if (!update) quits += 1;
     const shown = app.show(ask.dialog, Boolean(update));
     // On Windows a restart's question doesn't hold this process either. The restart waits for it.
     if (update && typeof shown !== "number")
@@ -435,23 +442,44 @@ export function quitAsker(app: {
     const entries = Array.from({ length: ask?.entries ?? 0 }, (_, at) => `app entry ${at + 1}`);
     return [...(ask?.loses ?? []), ...entries];
   };
-  return Object.assign(choose, { losses });
+  return Object.assign(choose, {
+    losses,
+    /** A restart for an update looks for the first time whether it has to ask. */
+    restarts: () => void (before = quits),
+    /** A quit was asked about since, or still is: its answer is the newer one. */
+    overtaken: () => asking || quits !== before,
+  });
 }
+
+type Quits = Pick<ReturnType<typeof quitAsker>, "restarts" | "overtaken">;
 
 /**
  * The engine's pause can lapse while the question is open. Ask again at handoff only
- * for new work or draft keys the last question did not cover.
+ * for new work or draft keys the last question did not cover. A quit asked about since the first
+ * look (`quits`) takes back what was said before it, and the next restart asks anew.
  */
 export function restartQuestion(
   own: () => Engine,
   ask: (edits?: PageEdits) => QuitAnswer | Promise<QuitAnswer>,
   losses: () => readonly string[] = () => [],
   edits: () => PageEdits = () => none,
+  quits?: Quits,
 ) {
-  let confirmed = edits();
+  const first = edits();
+  let confirmed = first;
   let named: string[] | undefined;
   let covered: readonly string[] = [];
+  let looked = false;
   return (beforeAsk?: () => void) => {
+    if (!looked) quits?.restarts();
+    looked = true;
+    if (quits?.overtaken()) {
+      looked = false;
+      confirmed = first;
+      named = undefined;
+      covered = [];
+      return "cancel";
+    }
     const engine = own();
     const stops = engine ? stoppedRuns(engine) : [];
     const loses = losses();
@@ -491,6 +519,7 @@ export function updateRestartQuestion(
   ask: (update: true | "move", edits?: PageEdits) => QuitAnswer | Promise<QuitAnswer>,
   losses: (update: true | "move") => readonly string[],
   edits?: () => PageEdits,
+  quits?: Quits,
 ) {
   const named = recording();
   const since = () => [recording()].filter((each) => each !== null && each !== named);
@@ -500,6 +529,7 @@ export function updateRestartQuestion(
     (added) => ask(as(), added),
     () => [...losses(as()), ...since().map(String)],
     edits,
+    quits,
   );
 }
 
