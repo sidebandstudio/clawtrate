@@ -590,6 +590,9 @@ describe("A mention in a server", () => {
     const own = engineKey();
     const got: Got = ({ eventId }) => (eventId.startsWith("open-") ? null : "running");
     const { engine, message, delivery } = await mentioned(got, own);
+    // The engine has answered the question, so that one takes no place among the open ones. Its line
+    // alone doesn't say so: it comes after a moment also without an answer.
+    await server.world.host.settled();
     for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
       void server.world.host
         .engine(own.id)
