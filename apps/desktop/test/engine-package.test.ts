@@ -393,14 +393,13 @@ function world(options: WorldOptions = {}) {
     if (command === "pnpm" && args[0] === "engine:build") {
       const file = join(root, ENGINE_BUILT);
       mkdirSync(dirname(file), { recursive: true });
+      const chat =
+        options.chat ?? Object.keys(CHAT_SERVICE).flatMap((name) => opts.env?.[name] ?? []);
       const built = {
         version: opts.env?.CLAWTRATE_ENGINE_VERSION,
         team: opts.env?.CLAWTRATE_ENGINE_TEAM_ID,
         computerLink: opts.env?.CLAWTRATE_ENGINE_TEAM_ID && 1,
-        chat: options.chat ?? [
-          opts.env?.CLAWTRATE_ENGINE_CHAT_URL,
-          opts.env?.CLAWTRATE_ENGINE_DISCORD_KEY,
-        ],
+        ...(chat.length > 0 && { chat }),
       };
       writeFileSync(file, `// engine ${JSON.stringify(built)}\n`);
       return ok();
