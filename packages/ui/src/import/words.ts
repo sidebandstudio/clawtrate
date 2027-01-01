@@ -1,6 +1,7 @@
 // The words of bringing bots over, for any screen: plain text, no React and no DOM.
 import type { ImportProduct, ImportRoutineWarning } from "@clawtrate/core";
 import { PRODUCT_NAMES } from "../engine-lines.ts";
+import { listed } from "../format.ts";
 
 export { PRODUCT_NAMES };
 
@@ -58,13 +59,13 @@ export function limitsLine(name: string, limits: string[]): string {
   const parts = new Set(
     limits.map((kind) => limitWords.get(kind) ?? "had limits that Clawtrate couldn't read"),
   );
-  return `${name} ${new Intl.ListFormat("en").format(parts)}.`;
+  return `${name} ${listed([...parts], "and")}.`;
 }
 
 export const BRING_WORDS = {
   limitsStay: "These limits don't come along.",
   chosenFor: (names: string[], possible: boolean) =>
-    `Chosen because ${new Intl.ListFormat("en").format(names)} ${possible ? "may have had" : "had"} limits.`,
+    `Chosen because ${listed(names, "and")} ${possible ? "may have had" : "had"} limits.`,
   title: "Bring your bots over",
   /** What Search finds it by, each from its first letters on. */
   foundBy: [
