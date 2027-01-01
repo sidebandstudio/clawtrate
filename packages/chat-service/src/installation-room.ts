@@ -59,7 +59,7 @@ export interface Hold {
   senderId: string;
   workspaceId: string;
   until: number;
-  /** When they signed in at Discord for it. */
+  /** When they signed in for it. */
   at?: number;
   /** Their own link that proved who they are, when they didn't sign in again. */
   through?: string;
@@ -308,14 +308,22 @@ export abstract class InstallationRoom implements InstallationPort {
     this.#unhold(link);
   }
 
-  /** Every link here ends, at its engine too. */
-  protected endAll(why: ChatEnded): void {
+  /**
+   * Every link here ends, at its engine too. Of a removal that is told late only what there was by
+   * then: a later sign-in has nothing to do with it.
+   */
+  protected endAll(why: ChatEnded, by = Infinity): void {
     const { kept } = this.host;
+    const over = new Set<string>();
     for (const [name, link] of kept.list<Link>("link:")) {
+      if (link.at > by) continue;
       kept.delete(name);
+      over.add(`${link.engineId} ${link.linkId}`);
       this.tellEnded(link, why);
     }
-    for (const [name] of kept.list("hold:")) kept.delete(name);
+    // One without a sign-in of its own goes with the link that it goes by.
+    for (const [name, { at = Infinity, engineId, through }] of kept.list<Hold>("hold:"))
+      if (at <= by || over.has(`${engineId} ${through}`)) kept.delete(name);
   }
   protected tellEnded(link: Link, why: ChatEnded): void {
     const at = this.parts.now();
@@ -467,6 +475,8 @@ export abstract class InstallationRoom implements InstallationPort {
         .catch((): Delivered | Promise<Delivered> => {
           if (settles(delivery)) return "running";
           if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
+          // The link may have ended meanwhile, and its engine's room not know that yet.
+          if (!this.find(engineId, linkId)) return "not-linked";
           // The engine takes a question by its id, once.
           return this.parts
             .engine(engineId)

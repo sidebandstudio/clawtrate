@@ -945,7 +945,11 @@ describe("Discord", () => {
     expect([...other.deliveries, ...(await world.engine({}, own)).deliveries]).toEqual([]);
   });
 
-  it.each(["as it is said again", "though its engine came back before"])(
+  it.each([
+    "as it is said again",
+    "though its engine came back before",
+    "though the first answer to that was lost",
+  ])(
     "#6381: a command that waits where another engine took the place over has its end there %s",
     async (when) => {
       const engine = await world.engine({}, own);
@@ -954,12 +958,13 @@ describe("Discord", () => {
       await engine.closed;
       await world.post(ask("anyone?"));
       await later(SAY_MS);
-      world.host.lost.add("ended");
+      const fails = when.endsWith("answer to that was lost") ? "unanswered" : "lost";
+      world.host[fails].add("ended");
       const other = await world.engine();
       await link(other, "link-2");
       await world.host.settled();
-      world.host.lost.clear();
-      const back = when.startsWith("though") ? await world.engine({}, own) : undefined;
+      world.host[fails].clear();
+      const back = when.includes("came back") ? await world.engine({}, own) : undefined;
       expect(answers().map(({ body }) => body.content)).toEqual([LINES.held("Otto")]);
       await later(MINUTE);
       const said = [LINES.held("Otto"), LINES.pressEnded()];
@@ -1000,6 +1005,31 @@ describe("Discord", () => {
     const { ready } = await world.engine({}, own);
     expect(ready).toMatchObject({ links: [], ended: [{ linkId, why: "app-removed" }] });
     expect(world.host.inRooms()).not.toContain('"gone:');
+  });
+
+  it("#6381: Discord's late word that the app was taken away ends what was linked before that, and nothing since", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    engine.socket.close();
+    await engine.closed;
+    await world.post(ask("Is the light on?"));
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+    world.pass(2_000);
+    const earlier = world.now();
+    world.pass(2_000);
+    const other = await world.engine();
+    await shared(other, "link-2");
+    await takenAway(earlier);
+    await world.host.settled();
+    const again = await world.engine({}, own);
+    expect(again.ready).toMatchObject({
+      links: [],
+      ended: [{ linkId: "link-1", why: "app-removed" }],
+    });
+    expect(again.deliveries).toEqual([]);
+    await world.post(ask("And here?"));
+    expect(await other.seen("event", (one) => "text" in one)).toMatchObject({ linkId: "link-2" });
   });
 
   it.each([

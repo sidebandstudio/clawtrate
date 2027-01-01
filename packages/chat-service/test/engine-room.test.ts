@@ -20,7 +20,9 @@ import {
   MAX_LATE,
   SIGN_IN_MS,
 } from "../src/engine-room.ts";
+import { digest } from "../src/crypto.ts";
 import {
+  createInstallationRoom,
   EngineRoom,
   type InstallationPort,
   type Kept,
@@ -48,7 +50,12 @@ function store(entries: [string, unknown][] = []) {
   return { values, listed, kept };
 }
 
-function createRoom(entries: [string, unknown][], port: Partial<InstallationPort>, id = "engine") {
+function createRoom(
+  entries: [string, unknown][],
+  port: Partial<InstallationPort>,
+  id = "engine",
+  seal?: Pick<Parts["seal"], "open">,
+) {
   const { values, kept } = store(entries);
   const sockets: RoomSocket[] = [];
   const working: Promise<unknown>[] = [];
@@ -56,6 +63,7 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
     now: Date.now,
     log: () => {},
     settings: { origin: "https://chat.example.com" },
+    seal,
     installation: () => ({ gone: async () => null, ...port }),
   };
   const room = new EngineRoom(id, parts as unknown as Parts, {
@@ -418,6 +426,32 @@ describe("a link that is over while another one is made", () => {
     expect(values.has("ended:link-1")).toBe(true);
   });
 
+  it("#6381: is told to its engine once that knows what came of a sign-in", async () => {
+    const { promise, resolve } = Promise.withResolvers<null>();
+    const request = {
+      ...{ service: "slack", until: Date.now() + MINUTE, stage: "returned" },
+      ...{ code: digest("code"), sealed: "sealed" },
+    };
+    const { room, signed } = createRoom(
+      [
+        ["link:link-1", { installationId: "slack:T0" }],
+        ["request:secret", request],
+      ],
+      {},
+      "engine",
+      { open: () => promise },
+    );
+    const { closed, frames, made } = signed();
+    const finish = { t: "call", id: "c1", kind: "finish", request: "engine.secret", code: "code" };
+    const finishing = room.message(made, JSON.stringify(finish));
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(closed).toEqual([]);
+    resolve(null);
+    await finishing;
+    expect(frames).toMatchObject([{ t: "answer", id: "c1" }]);
+    expect(closed).toEqual([CLOSED.replaced]);
+  });
+
   it("#6381: closes no connection that came meanwhile", async () => {
     const { linking, made, resolve, room, socket, values } = begins();
     await vi.waitFor(() => expect(values.has("link:link-2")).toBe(true));
@@ -427,6 +461,45 @@ describe("a link that is over while another one is made", () => {
     resolve(true);
     await linking;
     expect(next.closed).toEqual([]);
+  });
+});
+
+describe("a workspace's room", () => {
+  it("#6381: hands a question over again only while its link is there", async () => {
+    const at = Date.now() - MINUTE;
+    const ana = { senderId: "U0ANA", placeId: "U0ANA", workspaceId: "T0", audience: "private" };
+    const face = { name: "Otto", picture: null };
+    const { kept, values } = store([
+      ["sign-in", { sealed: "sealed", botUserId: "U0BOT", workspaceId: "T0", at }],
+      ["link:U0ANA:U0ANA", { ...ana, linkId: "link-1", engineId: "engine", face, at }],
+    ]);
+    const { promise, reject } = Promise.withResolvers<never>();
+    const deliver = vi.fn(() => promise);
+    const ended = () => Promise.reject(new Error("The room can't be reached."));
+    const parts = {
+      now: Date.now,
+      log: () => {},
+      settings: { origin: "https://chat.example.com", slack: {} },
+      seal: { open: async () => "token" },
+      fetch: async () => Response.json({ ok: true }),
+      engine: () => ({ deliver, ended }),
+    };
+    const working: Promise<unknown>[] = [];
+    const room = createInstallationRoom("slack:T0", parts as unknown as Parts, {
+      kept,
+      background: (work) => void working.push(work.catch(() => {})),
+      after: () => () => {},
+    });
+    const says = (id: string, event: object) =>
+      room.slackEvent({ event_id: id, event_time: Math.floor(Date.now() / 1000), event }, false);
+    const message = { type: "message", channel_type: "im", channel: "D0ANA", user: "U0ANA" };
+    await says("Ev1", { ...message, text: "Is the light on?", ts: "1700000000.000200" });
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    await says("Ev2", { type: "app_uninstalled" });
+    expect([...values.keys()].filter((key) => /^(link|sign-in)/.test(key))).toEqual([]);
+    reject(new Error("The room can't be reached."));
+    await Promise.all(working);
+    expect(deliver).toHaveBeenCalledTimes(1);
   });
 });
 

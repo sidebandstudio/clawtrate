@@ -37,7 +37,6 @@ import {
   outcome,
   pressOf,
   SAID,
-  type Hold,
   type Link,
   type Sign,
 } from "./installation-room.ts";
@@ -130,10 +129,7 @@ export class DiscordRoom extends InstallationRoom {
   }
 
   override async removed(at: number): Promise<void> {
-    const { kept } = this.host;
-    // An older removal says nothing about a link made since, or once they signed in again.
-    const since = [...kept.list<Link>("link:"), ...kept.list<Hold>("hold:")];
-    if (since.every(([, one]) => (one.at ?? 0) <= at)) this.endAll("app-removed");
+    this.endAll("app-removed", at);
     await this.leave();
   }
 
