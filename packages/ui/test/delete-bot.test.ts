@@ -18,6 +18,7 @@ import {
   deleteOffer,
   finalLine,
   finalUndoLine,
+  putBackLaterLine,
   folderLabel,
   folderOption,
   newestOnly,
@@ -657,6 +658,10 @@ describe("#4726: a delete the app can undo", () => {
     expect(undoable(kept, true, "this Mac")).toBe(false);
     expect(undoable(read(), false, "this Mac")).toBe(false);
     expect(undoable(kept, false)).toBe(false);
+  });
+
+  it("#9152: on an engine that lists deleted bots, the dialog says the bot can still be put back", () => {
+    expect(putBackLaterLine("Pip")).toBe("After that, you can still put Pip back in Settings.");
   });
 
   it("#4726: with Undo, the dialog says how long, and what doesn't come back; without it, that it can't be undone", () => {
