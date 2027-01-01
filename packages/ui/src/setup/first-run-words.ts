@@ -284,11 +284,26 @@ export const FIRST_RUN_WORDS = {
   signingInFor: (subscription: string) =>
     `${subscription} is already signing in. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
+  /** Under that once it has waited a while: the page again, where its link is known. */
+  noPageOpened: "No page opened?",
+  openPageAgain: "Open the page again",
+  copyLink: "Copy link",
+  /** The system couldn't open it: said as it is pressed. */
+  browserDidntOpen: "Couldn't open your browser. Copy the link and open it yourself.",
+  /** A link that leads back to the program on this computer, as Codex's. */
+  linkHereOnly: "The link works only in a browser on this computer.",
+  /** Once the page was opened or its link copied, where it can end on a code. */
+  codeFromPage: "If the page shows a code, paste it here.",
+  startAgain: "Start again",
+  signInWithCode: "Sign in with a code",
+  runInstead: (shell: string) => `Run this in ${shell} instead.`,
   /** After Cancel on this computer, until the engine answers; then where no answer came. */
   stoppingSignIn: "Stopping the sign-in…",
   stopUnconfirmed: "Sign-in may still be running.",
   stopUnconfirmedLine: "Couldn't confirm that it stopped, so check again or cancel it again.",
   signInDidnt: "Sign-in didn't finish.",
+  /** Under that, where signing in with the command ends the sign-in that waited, as Codex's does. */
+  signingInByHand: "Signing in with the command? Finish there, then press Check again.",
   /** Under that, after the person's own Cancel. */
   youCancelledIt: "You cancelled it.",
   /** On home, after Skip for now: the same as the page says, by the program's name. */
@@ -315,6 +330,8 @@ export const FIRST_RUN_WORDS = {
   pasteCode: "Paste the code",
   waitingForCode: "Waiting for the code",
   codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
+  /** The same where the page is opened with `openPageAgain`. */
+  codeRefusedHere: "That code didn't work. Open the page again for a new one.",
   deviceStart: "Sign in with a code on OpenAI's page.",
   deviceLine: "Enter this code on OpenAI's page.",
   /** Before another sign-in takes the place of one whose page or code shows. */

@@ -77,9 +77,7 @@ test("#4093: a bot lists the subscriptions, moves itself to one with Undo, and r
     await expect(moved.getByRole("status")).toHaveText(
       "Ostrel moved itself to Sonnet on Claude Code.",
     );
-    await expect(
-      said(/^Ostrel now runs on Claude Code, sonnet \(Sonnet\), effort medium\./),
-    ).toBeVisible();
+    await expect(said(/^Ostrel now runs on Claude Code, with Sonnet\./)).toBeVisible();
     await expect
       .poll(() => engine.owner.bot(botId))
       .toMatchObject({ agent: "claude", subscription: "claude", model: "sonnet" });

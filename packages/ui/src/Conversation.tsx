@@ -5,7 +5,6 @@ import { BesideAppContext, ChatApps } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
-import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ApprovalCard,
   ReadingContext,
@@ -157,7 +156,6 @@ import type { ShownWait } from "./cards/service-waits.ts";
 import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
-  command,
   Composer,
   draftHome,
   followDraft,
@@ -218,6 +216,7 @@ import {
   showAction,
   TurnPictures,
 } from "./actions/index.ts";
+import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
@@ -327,7 +326,7 @@ import {
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
-import { shortcutKeys } from "./shortcut-keys.ts";
+import { command, shortcutKeys } from "./shortcut-keys.ts";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();

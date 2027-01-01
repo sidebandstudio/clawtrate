@@ -165,8 +165,12 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "open_voice_settings",
   // Lists the devices paired with the bot's computer as Settings does; it changes nothing.
   "list_devices",
+  // Reads what the plans have left and what the bots used; it changes nothing.
+  "read_usage",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
   "check_for_update",
+  // Says whether Clawtrate connects an app, and changes nothing.
+  "connect_app",
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
   "list_t3_threads",
   "read_t3_thread",
@@ -324,8 +328,9 @@ function newTimes(input: Record<string, unknown>): string | undefined {
   return words === null ? undefined : `${words} ${zoneCity(zone)}`;
 }
 
-/** An effort level as the effort menu names it: "high" is "High". */
-export const levelName = (level: string): string => level.charAt(0).toUpperCase() + level.slice(1);
+/** An effort level as the effort menu names it (`levelWord` in `@clawtrate/ui`): "high" is "High". */
+export const levelName = (level: string): string =>
+  level === "xhigh" ? "Extra high" : level.charAt(0).toUpperCase() + level.slice(1);
 
 /** "send_file" as a person would read it: "Send file". */
 const readable = (tool: string) => {
@@ -338,7 +343,7 @@ const readable = (tool: string) => {
  * input, cleaned and bounded: never the tool's bare title. What the engine says comes first and the
  * bot's own text last, so a long text hides none of it and no text reads on into the engine's words.
  * `known.botName`: the current name of the bot a message goes to, as the engine resolves it, or of
- * the bot whose effort `set_effort` changes; without it the bot is named as typed, or as "it".
+ * the bot another tool changes, such as `set_effort`; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
  * by id. `known.subscriptionName`: what Settings calls the subscription a bot moves to, which the
  * input gives only by id. `known.moves`: the bot isn't on that one yet; without it only the bot's
@@ -427,8 +432,12 @@ export function engineToolPrompt(
       return "Look for an update of the app";
     case "open_voice_settings":
       return "Offer to open Voice settings";
+    case "read_usage":
+      return "Read what was used and what is left";
     case "list_devices":
       return "List your paired devices";
+    case "connect_app":
+      return "Look up whether Clawtrate can connect an app";
     case "check_for_update":
       return "Look for an update of Clawtrate";
     case "connect_computer_again":

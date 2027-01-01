@@ -1,6 +1,6 @@
 // Reads whats-new.json (F-554) as the feed is read: one bounded GET, no redirect.
 
-import { open, readAll, Transfer } from "@clawtrate/engine/desktop-transfer";
+import { open, readAll, Transfer, type FindProxy } from "@clawtrate/engine/desktop-transfer";
 import {
   MAX_WHATS_NEW_BYTES,
   parseWhatsNew,
@@ -17,12 +17,21 @@ export async function readWhatsNew(
   feed: URL,
   userAgent: string,
   limits: { maxBytes?: number; timeoutMs?: number } = {},
+  findProxy?: FindProxy,
 ): Promise<BuildNotes[] | null> {
   const maxBytes = Math.min(limits.maxBytes ?? MAX_WHATS_NEW_BYTES, MAX_WHATS_NEW_BYTES);
   const timeoutMs = Math.min(limits.timeoutMs ?? WHATS_NEW_TIMEOUT_MS, WHATS_NEW_TIMEOUT_MS);
   const transfer = new Transfer(timeoutMs, timeoutMs);
   try {
-    const response = await open(whatsNewAddress(feed), transfer, maxBytes, userAgent);
+    const response = await open(
+      whatsNewAddress(feed),
+      transfer,
+      maxBytes,
+      userAgent,
+      undefined,
+      "bundled",
+      findProxy,
+    );
     const body = await readAll(response, transfer, maxBytes);
     // A file that is not valid UTF-8 is no list: a lenient decode would show its
     // bad bytes as replacement characters, which the title rule accepts.

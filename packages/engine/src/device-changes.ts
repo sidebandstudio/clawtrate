@@ -31,11 +31,8 @@ export interface PairedDevices {
   /** The computers that joined to run its bots, by name: turning sharing off ends them too. */
   machines(): string[];
   sharing(): boolean;
-  /**
-   * What the person types on the engine's computer to turn sharing off, where no app holds the
-   * owner's credential it needs; undefined where the app there turns it off.
-   */
-  readonly sharingOffCommand: string | undefined;
+  /** Whether an app on the engine's computer can turn sharing off: it needs the owner's credential. */
+  readonly sharingOffByApp: boolean;
   /** Whether `id` is the last device that could let the app on the device `app` back in. */
   lastWayBack(id: string, app: string | undefined): boolean;
   /** False when it is no longer paired. */

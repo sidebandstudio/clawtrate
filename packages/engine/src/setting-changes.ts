@@ -12,9 +12,19 @@ import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
+import { ANOTHER_BOT, isOtherFileKey, otherFileBack, otherFileUndone } from "./bots/another-bot.ts";
 import { FAST_MODE } from "./bots/fast-mode.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
-import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
+import {
+  BOT_DECIDERS,
+  BOT_DELETED,
+  BOT_NAME,
+  BOT_PICTURE,
+  deletionUndone,
+  nameUndone,
+  pictureUndone,
+  type BotRow,
+} from "./bots/record.ts";
 import {
   isOwnSkillKey,
   OWN_SKILL,
@@ -32,6 +42,8 @@ import {
   subscriptionName,
   type Subscription,
 } from "./subscriptions/record.ts";
+import { TASK_DECIDERS } from "./tasks/commands.ts";
+import { CHAT_MODEL } from "./tasks/own-model.ts";
 import { personBegan } from "./turns/run-limit.ts";
 import { ownersTurn, wordsMayManage } from "./turns/speaker.ts";
 import { UPDATE_CALL, UPDATE_KEY } from "./update-calls.ts";
@@ -108,8 +120,11 @@ export interface SettingEntry {
   write(of: string, value: unknown, from: unknown, state: StateView): Payload;
   /** It can't be undone: it always asks on a card, and its line has no Undo from the start. */
   final?: true;
-  /** How Undo puts `was` back, for a setting whose own command only ever takes away. */
-  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision;
+  /**
+   * How Undo puts `was` back, for a setting whose own command only ever takes away; undefined when
+   * the command itself does it.
+   */
+  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision | undefined;
   /** Whether `putBack` only starts work, whose own report marks the line undone once it is done. */
   readonly putBackLater?: true;
   /**
@@ -120,7 +135,7 @@ export interface SettingEntry {
   access?(from: unknown, to: unknown): "more" | "less";
   /**
    * Only a person's own message asks for it, each of whose words may change settings: refused with
-   * no card in any other run, a routine's too.
+   * no card in any other run, a routine's too. In theirs only more access asks on a card.
    */
   readonly personsOnly?: true;
   /**
@@ -128,6 +143,8 @@ export interface SettingEntry {
    * card that says so.
    */
   billed?(state: StateView, of: string, to: unknown): boolean;
+  /** Anyone who may change a bot's settings may ask for it, where else only the original owner may. */
+  readonly managers?: true;
   /** What is left now of a value a line keeps, for one that names what a person may delete since. */
   left?(state: StateView, value: unknown): unknown;
   /**
@@ -298,10 +315,13 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
   },
   ...ACCESS_SETTINGS,
+  ...ANOTHER_BOT,
   /** Its fast mode, which a bot turns on here: `of` is the bot. */
   "fast-mode": FAST_MODE,
   /** Whether it uses its engine's Mac without asking: `of` is the bot, the value every yes it has. */
   "uses-mac": MAC_ACCESS,
+  /** The model one chat has for itself: `of` is the chat, the value its own model and effort. */
+  "chat-model": CHAT_MODEL,
   /**
    * A bot deleted with `delete_bot`: `of` is its id. Only its line and Undo go through here: the
    * tool's own command deletes it (`bot.delete`), and `deletionLines` says what became of it.
@@ -315,6 +335,26 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
     write: (of) => ({ botId: of }),
     putBack: deletionUndone,
+    putBackLater: true,
+    words: () => undefined,
+  },
+  /** A bot's own picture (`set_bot_picture`), the same way: `pictureLines` says what became of it. */
+  [BOT_PICTURE]: {
+    command: "bot.picture",
+    place: "the bot's settings",
+    read: (state, of) => state.bot(of)?.picture,
+    write: (of) => ({ botId: of }),
+    putBack: pictureUndone,
+    putBackLater: true,
+    words: () => undefined,
+  },
+  /** The name another bot gave it (`rename_bot`), the same way. */
+  [BOT_NAME]: {
+    command: "bot.rename",
+    place: "the bot's settings",
+    read: (state, of) => state.bot(of)?.name,
+    write: (of, value) => ({ botId: of, name: value }),
+    putBack: nameUndone,
     putBackLater: true,
     words: () => undefined,
   },
@@ -334,6 +374,8 @@ export function settingOf(
 const OTHER_CARDS: Readonly<Record<string, string>> = {
   "bot-copied": "bot.duplicate",
   [OWN_SKILL]: "bot.skill.remove",
+  "bot-job": "bot.file.write",
+  "bot-instructions": "bot.file.write",
   ...DEVICE_CALLS,
 };
 
@@ -388,6 +430,7 @@ const own = (
     ...SETTINGS_DECIDERS,
     ...BOT_DECIDERS,
     "computer.set": macPermission,
+    "task.model.set": TASK_DECIDERS["task.model.set"]!,
   };
   return OWN[entry.command]!(state, { ...command, payload }, newId);
 };
@@ -454,6 +497,10 @@ export const notBegun = (state: StateView, turn: Turn): { refused: string } | un
     ? undefined
     : NOT_ASKED;
 
+/** Whether the words of the run may ask for a change of `entry`. */
+export const mayAskFor = (state: StateView, entry: SettingEntry, turnId: string): boolean =>
+  entry.managers ? wordsMayManage(state, turnId) : ownersTurn(state, turnId);
+
 /** Why a change of `entry` is refused in the run for how it began; undefined when it isn't. */
 function unasked(state: StateView, entry: SettingEntry, turn: Turn) {
   if (entry.personsOnly)
@@ -482,7 +529,7 @@ export const settingChangeBot =
         ? SETTINGS[setting]
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
-    if (!ownersTurn(state, turn.id)) return ownerChangeRefusal(String(setting));
+    if (!mayAskFor(state, entry, turn.id)) return ownerChangeRefusal(String(setting));
     const refused = unasked(state, entry, turn);
     if (refused !== undefined) return refused;
     const from = entry.read(state, of);
@@ -542,7 +589,9 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
             ? appSettingUndone
             : isOwnSkillKey(found.change.setting)
               ? ownSkillUndone
-              : undefined);
+              : isOtherFileKey(found.change.setting)
+                ? otherFileUndone
+                : undefined);
     if (found !== undefined && putElsewhere !== undefined) {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
@@ -555,6 +604,9 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
           { kind: "setting.undone", taskId, payload },
           ...(skill?.back && !(keptOther && state.bot(change.botId)?.agent === "codex")
             ? [skillGone(change.botId, skill.name)]
+            : []),
+          ...(isOtherFileKey(change.setting)
+            ? [otherFileBack(change.changeId, messageId, taskId)]
             : []),
         ],
         effects: [],
