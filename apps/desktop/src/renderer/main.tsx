@@ -76,7 +76,14 @@ async function boot() {
       : import.meta.env.MODE === "engine-test"
         ? (window as Window & { clawtrateTestBadge?: (count: number) => void }).clawtrateTestBadge
         : undefined;
-    const page = <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />;
+    const page = (
+      <App
+        onRestartWarning={api?.onRestartWarning}
+        info={bridge.info}
+        onUnreadCount={onUnreadCount}
+        windowMenu={windowMenu}
+      />
+    );
     const app =
       bridge.info.draftReturn && api?.draftPlace ? (
         <DraftReturn.Provider value={draftReturn(api.draftPlace)}>{page}</DraftReturn.Provider>

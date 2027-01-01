@@ -950,7 +950,11 @@ describe("the main process's own part of a quit", () => {
       "const choice = confirmQuit();",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
-      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(true, edits), askQuit.losses, pageEdits, ), )",
+      "const updateQuestion = () => restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(true, edits), askQuit.losses, pageEdits, );",
+    );
+    expect(main).toContain("updates.askRestart(id, seen, updateQuestion())");
+    expect(part("const updateMenu = menuUpdates(", "\n  });")).toContain(
+      "question: updateQuestion,",
     );
     expect(main.replace(/\s+/g, " ")).toContain(
       "return restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(as(), edits), () => askQuit.losses(as()), pageEdits, );",

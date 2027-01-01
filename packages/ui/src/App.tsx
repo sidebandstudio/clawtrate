@@ -175,9 +175,11 @@ function ConnectionsLink({
 export function App({
   info,
   onUnreadCount,
+  onRestartWarning,
   windowMenu,
 }: {
   info: HostInfo;
+  onRestartWarning?: ((warning: string) => () => void) | undefined;
   /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
   /** The host's window menu, where it shows no menu bar (Windows): the title row opens it. */
@@ -387,6 +389,7 @@ export function App({
   const moving = updated.snapshot && misplacedLines(updated.snapshot.install);
   const atRisk = moving ? { ...unsentHere, recording: null } : unsentHere;
   const waitingMessages = restartWaitingMessages(state, atRisk, keepsSend);
+  useLayoutEffect(() => onRestartWarning?.(waitingMessages), [onRestartWarning, waitingMessages]);
   const openUpdates = useCallback(
     (row?: "update-changes") => openSettings("updates", false, row),
     [openSettings],
