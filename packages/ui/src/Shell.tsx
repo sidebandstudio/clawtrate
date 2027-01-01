@@ -1000,9 +1000,12 @@ export function Shell({
       }),
     [],
   );
+  // The open chat's bot, once the person allowed it there to delete itself.
+  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp; until: number } | null>(null);
   const mayReturn = useCallback(
     (id: string) =>
       (deleting?.on === gatewayId && deleting.id === id) ||
+      (leaving.current?.gone.on === gatewayId && leaving.current.gone.id === id) ||
       undos.some(({ bot }) => bot.on === gatewayId && bot.id === id),
     [deleting, undos, gatewayId],
   );
@@ -1575,6 +1578,38 @@ export function Shell({
               ? "list"
               : "covered",
   );
+  // A bot the person allowed to delete itself (`leaving`): gone, it has Undo here,
+  // as a delete of the person's own has. `asked` is the card seen waiting there: only its own yes
+  // counts, once, and never one from before. The yes stands for no other delete: it ends with a run
+  // that goes on and ends, as one whose delete was refused does, and after a minute.
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    const { bots, connection, transcripts } = state;
+    const left = leaving.current;
+    if (left !== null && !bots.some((each) => each.id === left.gone.id)) {
+      leaving.current = null;
+      const { stamp, until } = left;
+      if (connection.gatewayId === stamp.gatewayId && Date.now() < until && deleting === null)
+        offerRestore(left.gone, left.gone.name, stamp);
+      return;
+    }
+    const { bot, task } = selection;
+    if (!bot || !task) return;
+    const card = transcripts[task.key]?.approvals.findLast(
+      ({ id, setting }) => setting === "bot-deleted" && id.includes(`:bot-deleted:${bot.id}:`),
+    );
+    if (card?.status === "pending") asked.current = card.id;
+    else if (card?.decision === "allow-once" && card.id === asked.current) {
+      asked.current = null;
+      const { id, name, isDefault } = bot;
+      leaving.current = {
+        gone: { id, name, isDefault, open: task.key, on: connection.gatewayId },
+        stamp: gatewayStamp(connection),
+        until: Date.now() + 60_000,
+      };
+    } else if (left?.gone.open === task.key && ["done", "failed", "idle"].includes(task.status))
+      leaving.current = null;
+  });
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.
