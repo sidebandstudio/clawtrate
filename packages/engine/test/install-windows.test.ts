@@ -19,6 +19,7 @@ import {
   CLOSE_FOLDER_MS,
   END_MS,
   isPlainPath,
+  LOOK_LIMIT_MS,
   PREPARE_LIMIT_MS,
   REMOVE_AGAIN_MS,
   REMOVE_TRIES,
@@ -33,8 +34,14 @@ import { INSTALL_LIMIT_MS, INSTALL_SETTLE_MS, spawnSetUpProgram } from "../src/a
 import { ICACLS, nameOf, POWERSHELL, windowsComputer } from "./windows-installs.ts";
 
 const SETUP = "setup.exe";
-/** What the made-up disk does: names of files it holds, no room, and times that move by themselves. */
-const disk = vi.hoisted(() => ({ holds: [] as string[], tries: 0, full: false, moves: false }));
+/** What the made-up disk does: names of files it holds, no room, times that move, reads it blocks. */
+const disk = vi.hoisted(() => ({
+  holds: [] as string[],
+  tries: 0,
+  full: false,
+  moves: false,
+  blocked: 0,
+}));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof fsModule>();
   const error = (code: string) => Object.assign(new Error("made up"), { code });
@@ -51,6 +58,10 @@ vi.mock("node:fs", async (original) => {
       return fs.mkdtempSync(prefix);
     },
     lstatSync(path: string, options: { bigint: true }) {
+      if (disk.blocked > 0 && /clawtrate-install-\w+$/u.test(path)) {
+        disk.blocked -= 1;
+        throw error("EBUSY");
+      }
       const found = fs.lstatSync(path, options);
       if (!disk.moves || options?.bigint !== true) return found;
       moved += 1_000_000n;
@@ -58,7 +69,9 @@ vi.mock("node:fs", async (original) => {
     },
   };
 });
-beforeEach(() => void Object.assign(disk, { holds: [], tries: 0, full: false, moves: false }));
+beforeEach(
+  () => void Object.assign(disk, { holds: [], tries: 0, full: false, moves: false, blocked: 0 }),
+);
 const CLOSING = { refused: "The engine is closing." };
 const failed = (reason: string) => ({ result: "failed", reason });
 
@@ -323,6 +336,122 @@ describe("an install on Windows", () => {
     },
   );
 
+  it.each([
+    ["once", 1],
+    ["for good", Infinity],
+  ])(
+    "#2109: when Windows blocks a look at its folder %s, the folder is tried again for a while, and only then left",
+    async (_, times) => {
+      const { installs } = madeUp(() => {
+        disk.blocked = times;
+        throw new Error("made up");
+      });
+      const pc = windowsComputer({ installs });
+      const answer = pc.install("claude");
+      let over = false;
+      void answer.then(() => (over = true));
+      let waited = 0;
+      await vi.waitFor(
+        () => {
+          pc.clock.advance(REMOVE_AGAIN_MS);
+          waited += 1;
+          expect(over).toBe(true);
+        },
+        { interval: 1 },
+      );
+      expect(await answer).toEqual(failed("cannot-start"));
+      expect(pc.left()).toHaveLength(times === 1 ? 0 : 1);
+      if (times !== 1) expect(waited).toBeGreaterThanOrEqual(REMOVE_TRIES);
+    },
+  );
+
+  it.each([
+    ["it is made ready", PREPARE_LIMIT_MS, "too-long"],
+    ["the last look goes on", LOOK_LIMIT_MS, "cannot-start"],
+  ] as const)(
+    "#2109: nothing starts once the time is up as %s, also before its timer says so",
+    async (_, ms, reason) => {
+      const looks = Promise.withResolvers<void>();
+      const { installs } = madeUp((at) => {
+        if (ms === LOOK_LIMIT_MS) return void (pc.computer.look = looks.promise);
+        // As when the timers come late: the time has passed, and none was called.
+        pc.clock.jump(ms);
+        expect(() => at.help({ command: POWERSHELL, args: [] })).toThrow("over");
+      });
+      const pc = windowsComputer({ installs });
+      const answer = pc.install("claude");
+      if (ms === LOOK_LIMIT_MS) {
+        await vi.waitFor(() => expect(pc.computer.looks).toBe(2));
+        pc.clock.jump(ms);
+        looks.resolve();
+      }
+      expect(await Promise.race([answer, pc.begun(SETUP)])).toEqual(failed(reason));
+      expect(names(pc)).toEqual(["icacls.exe"]);
+      expect(pc.left()).toEqual([]);
+    },
+  );
+
+  it.each(["help", "talk"] as const)(
+    "#2109: a late %s call cannot start a helper or stop a running installer",
+    async (kind) => {
+      const { installs, attempts } = madeUp((at) => {
+        const ask = () => {
+          const launch = { command: POWERSHELL, args: [] };
+          try {
+            if (kind === "help") at.help(launch);
+            else at.talk(launch, () => undefined);
+          } catch {
+            // Refusing a late call must leave the installer running.
+          }
+        };
+        at.after(1_000, ask);
+        at.after(LOOK_LIMIT_MS, ask);
+      });
+      const pc = windowsComputer({ installs });
+      const answer = pc.install("claude");
+      const setup = await pc.begun(SETUP);
+      pc.clock.advance(1_000);
+      pc.clock.advance(LOOK_LIMIT_MS - 1_000);
+      const aborted = attempts[0]!.over.aborted;
+      pc.there.add("claude");
+      setup.exit(0);
+      expect(await answer).toEqual({ result: "installed" });
+      expect(aborted).toBe(false);
+      expect(setup.ended).toBe(0);
+      expect(names(pc)).toEqual(["icacls.exe", SETUP]);
+    },
+  );
+
+  it("#2109: an installer that ended well in time counts as that, also where its timer was about to come", async () => {
+    const pc = windowsComputer({ installs: madeUp().installs });
+    const answer = pc.install("claude");
+    const setup = await pc.begun(SETUP);
+    pc.clock.jump(INSTALL_LIMIT_MS);
+    pc.there.add("claude");
+    setup.exit(0);
+    expect(await answer).toEqual({ result: "installed" });
+  });
+
+  it("#2109: when the installer ends late, the row says at once what is there, also while a helper still runs: that keeps the lock and the folder", async () => {
+    const { installs } = madeUp((at) => void at.help({ command: POWERSHELL, args: [] }));
+    const pc = windowsComputer({ installs });
+    pc.computer.stubborn = [SETUP, "powershell.exe"];
+    const answer = pc.install("claude");
+    const setup = await pc.begun(SETUP);
+    pc.clock.advance(INSTALL_LIMIT_MS);
+    await vi.waitFor(() => expect(setup.ended).toBe(1));
+    pc.clock.advance(END_MS);
+    expect(await answer).toEqual(failed("timed-out"));
+    pc.there.add("claude");
+    setup.exit(0);
+    await vi.waitFor(() => expect(pc.row("claude").state).toBe("not-signed-in"));
+    expect(pc.left()).toHaveLength(1);
+    const other = windowsComputer({ home: pc.home, installs: madeUp().installs });
+    expect(await other.install("claude")).toEqual(failed("busy"));
+    (await pc.begun(POWERSHELL)).exit(0);
+    await vi.waitFor(() => expect(pc.left()).toEqual([]));
+  });
+
   it("#2109: the engine's close waits seven seconds at most, for an installer that ends late and files that Windows holds then", async () => {
     const { install } = madeUp((at) => writeFileSync(join(at.folder, "second.txt"), "made up"));
     const files = [SETUP, "second.txt"];
@@ -340,6 +469,7 @@ describe("an install on Windows", () => {
       expect(closed).toBe(false);
       pc.clock.advance(REMOVE_AGAIN_MS);
     }
+    await vi.waitFor(() => expect(closed).toBe(true));
     await closing;
     expect(END_MS + REMOVE_TRIES * REMOVE_AGAIN_MS).toBe(7_000);
     // What Windows holds stays.
@@ -376,7 +506,7 @@ describe("an install on Windows", () => {
     pc.there.add("claude");
     setup.exit(0);
     await vi.waitFor(() => expect(pc.row("claude").state).toBe("not-signed-in"));
-    expect(pc.left()).toEqual([]);
+    await vi.waitFor(() => expect(pc.left()).toEqual([]));
   });
 
   it.each([

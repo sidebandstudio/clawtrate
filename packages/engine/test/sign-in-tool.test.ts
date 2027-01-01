@@ -25,7 +25,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -247,6 +247,7 @@ async function engineWith(
 ) {
   const { stand = standIn(), log, before } = options;
   const home = join(tempDir("engine-sign-in-"), "home");
+  const person = realpathSync(tempDir("person-"));
   if (before !== undefined) {
     mkdirSync(home, { mode: 0o700 });
     const path = join(home, "record.sqlite");
@@ -300,12 +301,17 @@ async function engineWith(
     home,
     ownerSecret: SECRET,
     agents: new Map(KNOWN_AGENTS.map((kind) => [kind, adapterFor(kind)] as const)),
-    env: { PATH: stand.path, ...(options.windowsInstalls && { USERPROFILE: "C:\\Users\\Ada" }) },
+    env: {
+      PATH: stand.path,
+      ...(options.windowsInstalls && {
+        ...{ USERPROFILE: "C:\\Users\\Ada", LOCALAPPDATA: join(person, "AppData", "Local") },
+      }),
+    },
     clock,
     setUp: {
       start: stand.start,
       platform: options.platform ?? "darwin",
-      home: options.windowsInstalls ? dirname(home) : realpathSync(tempDir("person-")),
+      home: person,
       ...(options.windowsInstalls && {
         ...{ windowsInstalls: options.windowsInstalls, isPlain: () => true },
       }),

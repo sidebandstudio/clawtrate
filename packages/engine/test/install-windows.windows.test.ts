@@ -46,6 +46,7 @@ function computer() {
         const timer = setTimeout(fn, ms);
         return () => clearTimeout(timer);
       },
+      now: Date.now,
       closing: new AbortController().signal,
       step: () => {},
       isThere: async () => false,

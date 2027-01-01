@@ -64,12 +64,17 @@ export interface WindowsAttempt {
   /** Fetches from the maker; Node's own HTTPS when not given. */
   readonly get?: InstallerGet | undefined;
   after(ms: number, fn: () => void): () => void;
+  /** The time in milliseconds: what `after` calls can come late. */
+  now(): number;
   /**
    * Aborts when the install is over: as the engine closes, at a Stop, at a time limit and at its
    * end. Whatever the agent waits for has to end with it.
    */
   readonly over: AbortSignal;
-  /** Starts a program that helps, in the folder, ended with the install. It throws once that is over. */
+  /**
+   * Starts a program that helps, in the folder, ended with the install. Helpers start only before the
+   * installer runs: it throws from then on, and once the install is over.
+   */
   help(launch: WindowsLaunch): SetUpChild;
   /** The same for one the engine talks with: `pick` takes the line it waits for. */
   talk(launch: WindowsLaunch, pick: (line: string) => string | undefined): AwayChild;
@@ -279,7 +284,8 @@ async function removeMade(
   const removed = async (remove: () => void): Promise<void> => {
     for (;;) {
       try {
-        if (isStill(home, made)) remove();
+        // A folder that can't be read now is no other one: that is tried again too.
+        if (foldersTo(home, made.folder) === made.folders) remove();
         return;
       } catch (error) {
         if (!["EBUSY", "EPERM", "EACCES"].includes(String(codeOf(error)))) return;
@@ -301,7 +307,7 @@ async function removeMade(
 /** What an install takes from the engine. */
 export interface WindowsInstalling extends Pick<
   WindowsAttempt,
-  "windows" | "get" | "after" | "step"
+  "windows" | "get" | "after" | "now" | "step"
 > {
   readonly agent: BotAgent;
   readonly install: WindowsInstall;
@@ -337,7 +343,7 @@ export interface WindowsInstalling extends Pick<
 export async function installOnWindows(
   engine: WindowsInstalling,
 ): Promise<"ran" | "already" | Reason> {
-  const { agent, windows, home, install, closing, after } = engine;
+  const { agent, windows, home, install, closing, after, now } = engine;
   /** Fires once, when the install is over: every wait, look and start here ends with it. */
   const over = new AbortController();
   const { signal } = over;
@@ -351,13 +357,26 @@ export async function installOnWindows(
   engine.stop?.addEventListener("abort", stop, { signal });
   if (closing.aborted) close();
   stop();
-  const soon = async <Value>(work: () => Promise<Value>, ms: number) =>
-    signal.aborted ? undefined : inTime(work(), after, ms, over);
+  /** When the time of the step under way, or of the last one, is up. */
+  let until = Infinity;
+  /** Whether the install is over, also when the timer that says so comes late. */
+  const isOver = (): boolean => {
+    if (now() >= until) over.abort(LATE);
+    return signal.aborted;
+  };
+  /** What a step before the installer's start brings. */
+  const soon = async <Value>(work: () => Promise<Value>, ms: number) => {
+    if (isOver()) return undefined;
+    until = now() + ms;
+    const brought = await inTime(work(), after, ms, over);
+    return isOver() ? undefined : brought;
+  };
   const isThere = () => soon(() => engine.isThere(signal), LOOK_LIMIT_MS);
   /** What was started and hasn't said that it ended. */
   const running = new Set<SetUpChild>();
   const started = <Child extends SetUpChild>(start: () => Child): Child => {
-    if (signal.aborted) throw new Error("This install is over.");
+    // In this order: a helper that comes late is refused before it can end the install.
+    if (installer !== undefined || isOver()) throw new Error("This install is over.");
     const child = start();
     running.add(child);
     void child.exited.then(() => running.delete(child));
@@ -398,7 +417,7 @@ export async function installOnWindows(
     });
     const preparing = async () => {
       const got = await install.prepare({
-        ...{ folder, windows, after, over: signal, get: engine.get },
+        ...{ folder, windows, after, now, over: signal, get: engine.get },
         step: (step, size) => {
           if (!signal.aborted) engine.step(step, size);
         },
@@ -415,8 +434,8 @@ export async function installOnWindows(
     const { launch } = got;
     const own = [windows.powershell, ...install.files.map((name) => join(folder, name))];
     if (!own.includes(launch.command)) return "cannot-start";
-    const now = await isThere();
-    if (now !== false) return now ? "already" : "cannot-start";
+    const still = await isThere();
+    if (still !== false) return still ? "already" : "cannot-start";
     // With no wait from here to the start.
     if (!isStill(home, attempt)) return "cannot-start";
     const child = started(() => engine.start(fixed(launch, home)));
@@ -424,7 +443,7 @@ export async function installOnWindows(
     letGo();
     engine.step("place");
     engine.began();
-    const end = await soon(() => child.exited, engine.limitMs);
+    const end = await inTime(child.exited, after, engine.limitMs, over);
     if (end !== undefined) return end.started ? (got.failed(end) ?? "ran") : "cannot-start";
     await endAll();
     if (signal.reason !== LATE) return "cannot-start";
@@ -437,7 +456,9 @@ export async function installOnWindows(
     letGo();
     await all;
     if (installer !== undefined) engine.ended();
-    const late = installer !== undefined && running.has(installer);
+    // The program can be there from then on, whatever else still runs.
+    if (installer !== undefined && running.has(installer))
+      void installer.exited.then(() => engine.endedLate());
     const tidy = async (): Promise<void> => {
       try {
         if (made !== undefined) await removeMade(home, made, install.files, after);
@@ -446,9 +467,6 @@ export async function installOnWindows(
       }
     };
     if (running.size === 0) await tidy();
-    else
-      void allEnded()
-        .then(tidy)
-        .then(() => late && engine.endedLate());
+    else void allEnded().then(tidy);
   }
 }
