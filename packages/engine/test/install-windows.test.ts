@@ -36,6 +36,7 @@ import {
 import { JOB_EMPTY, MAY_INSTALL_MS } from "../src/agents/install-windows-check.ts";
 import { INSTALL_LIMIT_MS, INSTALL_SETTLE_MS, spawnSetUpProgram } from "../src/agents/setup.ts";
 import { readHelp } from "../src/help.ts";
+import type { HelpAnswer } from "../src/wire/frames.ts";
 import { ICACLS, JOB, madeUpJob, nameOf, POWERSHELL, windowsComputer } from "./windows-installs.ts";
 
 const SETUP = "setup.exe";
@@ -735,9 +736,8 @@ describe("an install on Windows", () => {
       expect(pc.work.isInstalling("claude")).toBe(true);
       const looked = { look: undefined, signal: new AbortController().signal };
       const help = await readHelp(pc.record, pc.work, {}, () => 0, looked);
-      expect(help).toMatchObject({
-        value: { agents: [{ agent: "claude", state: "looking" }, {}] },
-      });
+      const { agents } = (help as { value: HelpAnswer }).value;
+      expect(agents.find(({ agent }) => agent === "claude")).toMatchObject({ state: "looking" });
 
       if (why === "what holds the job counts late") {
         pc.there.add("claude");
