@@ -992,9 +992,12 @@ export function Shell({
       }),
     [],
   );
+  // The open chat's bot, once the person allowed it there to delete itself.
+  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp; until: number } | null>(null);
   const mayReturn = useCallback(
     (id: string) =>
       (deleting?.on === gatewayId && deleting.id === id) ||
+      (leaving.current?.gone.on === gatewayId && leaving.current.gone.id === id) ||
       undos.some(({ bot }) => bot.on === gatewayId && bot.id === id),
     [deleting, undos, gatewayId],
   );
@@ -1567,12 +1570,11 @@ export function Shell({
               ? "list"
               : "covered",
   );
-  // The open chat's bot, once the person allowed it there to delete itself: gone, it has Undo here,
+  // A bot the person allowed to delete itself (`leaving`): gone, it has Undo here,
   // as a delete of the person's own has. `asked` is the card seen waiting there: only its own yes
   // counts, once, and never one from before. The yes stands for no other delete: it ends with a run
   // that goes on and ends, as one whose delete was refused does, and after a minute.
   const asked = useRef<string | null>(null);
-  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp; until: number } | null>(null);
   useEffect(() => {
     const { bots, connection, transcripts } = state;
     const left = leaving.current;
@@ -1593,7 +1595,7 @@ export function Shell({
       asked.current = null;
       const { id, name, isDefault } = bot;
       leaving.current = {
-        gone: { id, name, isDefault, open: task.key },
+        gone: { id, name, isDefault, open: task.key, on: connection.gatewayId },
         stamp: gatewayStamp(connection),
         until: Date.now() + 60_000,
       };

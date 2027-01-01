@@ -52,12 +52,15 @@ test("#9117: asked to delete itself, a bot goes after one press on its card, and
     await ask(["delete_bot", { bot: "Pip" }]);
     await expect(card).toContainText("Delete Pip?");
     await expect(row("Pip")).toHaveCount(1);
+    // What is typed and not sent is there again after Undo.
+    await page.getByTestId("composer-input").fill("Water the beds");
     await card.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(row("Pip")).toHaveCount(0);
     const notice = page.locator(".rail-notice").filter({ hasText: "Pip was deleted" });
     await notice.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(row("Pip")).toHaveCount(1);
     await expect(transcript).toContainText("#call delete_bot");
+    await expect(page.getByTestId("composer-input")).toHaveValue("Water the beds");
 
     // Deleted from elsewhere with the same chat open, the old yes on its card offers nothing.
     await expect(notice).toHaveCount(0);
