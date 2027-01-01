@@ -100,16 +100,8 @@ import { COMPARE_WORDS, ReaderCompare } from "./ReaderCompare.tsx";
 import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
 import { namedOpening, TableView } from "./TableView.tsx";
-import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
-import {
-  keepCells,
-  keepPlayed,
-  keepZoom,
-  keptCells,
-  keptPlayed,
-  keptZoom,
-  type ShownAs,
-} from "./read-places.ts";
+import { artifactWhere, useKeptRange, useReadPlace } from "./useReadPlace.ts";
+import { keepPlayed, keepZoom, keptPlayed, keptZoom } from "./read-places.ts";
 
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import type { ArtifactRequest } from "./artifact-request.ts";
@@ -670,31 +662,21 @@ export function ArtifactReader({
     () => (askQuote ? { title: file.name, ask: askQuote } : null),
     [askQuote, file.name],
   );
-  // And kept with the file's place as they change, for this content (#3864): the file opens again,
-  // or in the whole window, with the same cells selected, each sheet its own. Read as a table is
-  // drawn, so a table drawn again (Source, then Preview, or another sheet and back) finds them.
-  // Opened at a row an answer named (#3880), the first table drawn takes it instead.
-  // The order and filter of each table outlive one drawing of it too, but not the file's closing.
-  const [shownAs] = useState(() => new Map<string | null, ShownAs>());
+  // Opened at a row an answer named (#3880), the first table drawn takes it, not its kept cells.
+  const keptCellsHere = useKeptRange(zoomWhere, version);
   const keptRange = useMemo(
     () =>
-      version === null
-        ? null
-        : {
-            shownAs: (sheet: string | null) => shownAs.get(sheet) ?? null,
-            showAs: (sheet: string | null, now: ShownAs) => void shownAs.set(sheet, now),
-            kept: (sheet: string | null) => keptCells(zoomWhere, version, sheet),
-            keep: (sheet: string | null, kept: Parameters<typeof keepCells>[3]) =>
-              keepCells(zoomWhere, version, sheet, kept),
-            at: (sheet: string | null) => {
-              const at = pending.current;
-              return sheet === null && at && "row" in at ? at.row : null;
-            },
-            took: () => {
-              pending.current = null;
-            },
-          },
-    [version, zoomWhere, shownAs],
+      keptCellsHere && {
+        ...keptCellsHere,
+        at: (sheet: string | null) => {
+          const at = pending.current;
+          return sheet === null && at && "row" in at ? at.row : null;
+        },
+        took: () => {
+          pending.current = null;
+        },
+      },
+    [keptCellsHere],
   );
   // A row or a page the file doesn't have, said plainly; a row past the part of a table shown may
   // be in the file, and the reader already says only part is shown.
