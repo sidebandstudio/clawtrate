@@ -1247,6 +1247,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const reason = agent in WINDOWS_INSTALLS ? refusedFiles.read(agent) : undefined;
     if (reason !== undefined) notAllowed.set(agent, reason);
   }
+  /** Those whose reason is over and still in its file, as when that couldn't be removed. */
+  const toRemove = new Set<BotAgent>();
   /** Those whose last install had one of `NO_COMMAND_AFTER`: until the next, or this engine's end. */
   const noCommand = new Set<BotAgent>();
   /** Those whose installer didn't end when it was told to, until it has: none starts beside it. */
@@ -1254,7 +1256,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** An installer of `agent` was let run, or its program starts. */
   const allowed = (agent: BotAgent): void => {
     noCommand.delete(agent);
-    if (notAllowed.delete(agent)) quietly(() => refusedFiles.remove(agent));
+    if (notAllowed.delete(agent)) toRemove.add(agent);
+    if (!toRemove.has(agent)) return;
+    quietly(() => {
+      refusedFiles.remove(agent);
+      toRemove.delete(agent);
+    });
   };
   /** Whether `agent`'s row has the command for an install by hand: on Windows not while one runs. */
   const showsCommand = (agent: BotAgent): boolean =>
@@ -2281,6 +2288,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (letRun) allowed(agent);
     if (isRefusal(end)) {
       notAllowed.set(agent, end);
+      toRemove.delete(agent);
       quietly(() => refusedFiles.keep(agent, end));
     }
     if (NO_COMMAND_AFTER.includes(end)) noCommand.add(agent);

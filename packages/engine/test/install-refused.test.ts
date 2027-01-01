@@ -194,6 +194,17 @@ describe("an install on Windows that wasn't allowed to run", () => {
     },
   );
 
+  it("#2109: a kept reason that couldn't be removed goes with the next look that finds the program", async () => {
+    const pc = await refusedOne();
+    pc.there.add("claude");
+    disk.keeps = true;
+    await pc.work.lookAll();
+    expect(said(pc)).toEqual(OPEN);
+    disk.keeps = false;
+    await pc.work.lookAll();
+    expect(said(await restarted(pc))).toEqual(OPEN);
+  });
+
   it("#2109: with no room to write a reason down, the one from before is still there after a restart", async () => {
     const pc = await refusedOne("could-not-check");
     disk.full = true;
