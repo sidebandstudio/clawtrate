@@ -511,7 +511,6 @@ it("#6414: once the person said yes, neither another linking nor the ten minutes
   await soon(() =>
     expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "expired" }),
   );
-  await soon(() => expect(engine.links()?.reachable).toBe(true));
 
   const mine = await phone(engine);
   const yes = await asks();

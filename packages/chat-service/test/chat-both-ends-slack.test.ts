@@ -355,8 +355,9 @@ describe("another bot is chosen for a linked channel", () => {
       await soon(() => expect(ends.engine.links()?.links).toEqual([]));
       await ends.world.host.settled();
       expect(ends.world.host.everything()).not.toMatch(/"(link|ending):/);
-      // Slack says so too, once.
-      const over = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+      // Its hello had gone out. Slack says that it is over too, once.
+      await ends.world.greeted("Maple");
+      const over = "No bot is linked here anymore. [Open Clawtrate]";
       expect(person.sees()).toEqual([over]);
       await person.types("Is the light on?");
       expect(ends.given).toEqual([]);

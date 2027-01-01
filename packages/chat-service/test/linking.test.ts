@@ -774,10 +774,9 @@ describe("linking", () => {
     expect(world.host.everything()).not.toContain("hold:");
     await answers("the last one");
     expect((await world.engine({}, own)).ready.links).toEqual(["link-1"]);
-    // It said hello once, as it was linked.
+    // It said hello as it was linked (`world.link`), and not again.
     await world.host.settled();
-    const posted = world.slack.of("chat.postMessage").map(({ body }) => body.text);
-    expect(posted).toEqual([LINES.hello(FACE.name)]);
+    expect(world.slack.of("chat.postMessage")).toEqual([]);
   });
 
   it("#6414: an engine keeps a link only in its own place, and no longer than it stands", async () => {
