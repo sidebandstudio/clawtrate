@@ -748,6 +748,35 @@ describe("a message from Slack", () => {
     expect(ready).toMatchObject({ links: ["link-2"], ended: [{ linkId, why: "app-removed" }] });
   });
 
+  it("#6381: Slack's late word that the app was removed ends what was linked before that, and nothing since", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    const { request, finished } = await world.signIn(engine);
+    engine.socket.close();
+    await engine.closed;
+    await world.post(world.event(world.direct("Is the light on?")));
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+    world.pass(2_000);
+    const event_time = Math.floor(world.now() / 1000);
+    world.pass(2_000);
+    const other = await world.engine();
+    await world.link(other, { user: "U0BEN", linkId: "link-2" });
+    await world.post(world.event({ type: "app_uninstalled" }, { event_time }));
+    await world.host.settled();
+    const again = await world.engine({}, own);
+    expect(again.ready).toMatchObject({ links: [], ended: [{ linkId, why: "app-removed" }] });
+    expect(again.deliveries).toEqual([]);
+    // What Ana signed in for before that is over too.
+    const { placeId } = finished.places[0]!.place;
+    const late = { kind: "link", linkId: "link-3", request, placeId, face: FACE };
+    expect(await again.call(late)).toMatchObject({ ok: false });
+    await world.post(world.event(world.direct("And mine?", {}, "U0BEN")));
+    expect(await other.seen("event")).toMatchObject({ linkId: "link-2", text: "And mine?" });
+    expect(world.slack.of("auth.revoke")).toEqual([]);
+  });
+
   it("#6381: an engine that heard it hears it once, though the answer to that was lost", async () => {
     const engine = await world.engine();
     await world.link(engine);

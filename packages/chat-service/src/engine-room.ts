@@ -372,8 +372,8 @@ export class EngineRoom implements EnginePort {
   /** How many sign-ins began. A newer one takes the place of one that isn't done. */
   #signIns = 0;
   /**
-   * What waited for a link that moved, when a sign-in heard of that first: its installation ends it
-   * for the person, once it says so itself.
+   * What waited for a link that moved, for a day at most: its installation ends it for the person,
+   * and may ask again, as the answer to that can be lost.
    */
   readonly #moved = new Map<string, HeldRun[]>();
   /** How many linkings the engine still waits for, and the socket that is closed after them. */
@@ -449,7 +449,8 @@ export class EngineRoom implements EnginePort {
     if (frame.t === "got") return this.#got(socket, frame);
     if (frame.t !== "call" || !token(frame.id)) return socket.close(CLOSED.frame, "frame");
     const { id, kind } = frame;
-    if (kind === "link") this.#linking += 1;
+    const links = kind === "finish" || kind === "link";
+    if (links) this.#linking += 1;
     let answer: ChatAnswer;
     try {
       if (!this.#calls()) throw new Refused("full");
@@ -464,7 +465,7 @@ export class EngineRoom implements EnginePort {
       };
     }
     this.#frame(socket, answer);
-    if (kind === "link") this.#linked();
+    if (links) this.#linked();
   }
   /** Closes what a link's end left open for the answer to a linking. */
   #linked(): void {
@@ -511,10 +512,7 @@ export class EngineRoom implements EnginePort {
     this.#stopLate(state.id);
     const { kept } = this.#host;
     // Only now, as this connection is the one that hears of it.
-    for (const [linkId, gone] of asked) {
-      const held = gone ? this.#over(linkId, gone.why) : [];
-      if (gone?.why === "moved" && held.length > 0) this.#moved.set(linkId, held);
-    }
+    for (const [linkId, gone] of asked) if (gone) this.#over(linkId, gone.why);
     if (this.#isOutdated()) kept.delete("outdated");
     const away = kept.get<Away>("away");
     if (away) kept.delete("away");
@@ -1260,11 +1258,7 @@ export class EngineRoom implements EnginePort {
 
   async ended(...[removed]: Parameters<EnginePort["ended"]>): Promise<HeldRun[]> {
     const { linkId, why } = removed;
-    if (!this.#host.kept.get(`link:${linkId}`)) {
-      const moved = this.#moved.get(linkId) ?? [];
-      this.#moved.delete(linkId);
-      return moved;
-    }
+    if (!this.#host.kept.get(`link:${linkId}`)) return this.#moved.get(linkId) ?? [];
     const held = this.#over(linkId, why);
     const socket = this.#socket();
     if (!socket) return held;
@@ -1280,6 +1274,7 @@ export class EngineRoom implements EnginePort {
     for (const open of this.#open.values())
       if (open.linkId === linkId && open.press) open.over = "ended";
     const held = this.#letGo((one) => one.linkId === linkId, "ended");
+    if (why === "moved" && held.length > 0) this.#moved.set(linkId, held);
     this.#change((runs) => runs.filter((run) => run.linkId !== linkId));
     // Until the engine says it has it: `ready` tells one that is away now. With no reason that is
     // said by the links it names.
@@ -1996,6 +1991,8 @@ export class EngineRoom implements EnginePort {
     for (const [name, request] of this.#host.kept.list<Request>("request:"))
       if (request.until <= now)
         this.#host.background(this.#drop(name.slice("request:".length), request).catch(() => {}));
+    for (const [linkId, [held]] of this.#moved)
+      if (held!.at + KEEP_MS <= now) this.#moved.delete(linkId);
   }
 
   async wake(): Promise<void> {

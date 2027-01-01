@@ -930,6 +930,16 @@ describe("a link that is over at its installation, whose word of that never came
     expect(first.closed).toEqual([CLOSED.replaced]);
   });
 
+  it("#6381: says what waited for a link that moved each time it is asked, for a day", async () => {
+    const { passes, room } = createRoom();
+    await room.deliver(question("e1"));
+    const ended = () => room.ended({ linkId: "link-1", why: "moved" });
+    expect(await ended()).toMatchObject([{ eventId: "e1" }]);
+    expect(await ended()).toMatchObject([{ eventId: "e1" }]);
+    await passes(DAY);
+    expect(await ended()).toEqual([]);
+  });
+
   it("#6381: hands nothing to a connection that closed before the answer came", async () => {
     const { promise, resolve } = Promise.withResolvers<Gone>();
     const { asked, connects, room } = asking(() => promise);

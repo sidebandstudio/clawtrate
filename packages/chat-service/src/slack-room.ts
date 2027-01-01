@@ -183,7 +183,14 @@ export class SlackRoom extends InstallationRoom {
       ...(read && { read }),
     } satisfies SignIn);
     const reads = given.reads && { reads: given.reads };
-    this.keepHold(request, { engineId, senderId, workspaceId, until, ...reads });
+    this.keepHold(request, {
+      engineId,
+      senderId,
+      workspaceId,
+      until,
+      at: this.parts.now(),
+      ...reads,
+    });
     return this.place(workspaceId, senderId, senderId, "private");
   }
   protected override ready(): boolean {
@@ -344,6 +351,15 @@ export class SlackRoom extends InstallationRoom {
     this.endAll(why);
   }
 
+  /** Slack says that the app, or its sign-in, went at that time. It counts in seconds. */
+  #ended(why: ChatEnded, at: number, signIn: SignIn): void {
+    const by = at + 999;
+    if (signIn.at <= by) return this.#over(why);
+    // The app was added again since. What was linked before that is over all the same.
+    this.endAll(why, by);
+    this.host.background(this.leave());
+  }
+
   /** One call with this workspace's sign-in. One that ended there ends here. */
   async #call(
     method: SlackMethod,
@@ -379,13 +395,11 @@ export class SlackRoom extends InstallationRoom {
     const signIn = this.host.kept.get<SignIn>("sign-in");
     if (!event || !eventId || !signIn) return;
     const at = typeof event_time === "number" ? event_time * 1000 : 0;
-    // An older installation's end says nothing about this one. Slack counts in seconds.
-    const current = at + 1000 > signIn.at;
-    if (event.type === "app_uninstalled") return void (current && this.#over("app-removed"));
+    if (event.type === "app_uninstalled") return this.#ended("app-removed", at, signIn);
     if (event.type === "tokens_revoked") {
       const bots = record(event.tokens)?.bot;
-      if (current && Array.isArray(bots) && bots.includes(signIn.botUserId))
-        this.#over("sign-in-ended");
+      if (Array.isArray(bots) && bots.includes(signIn.botUserId))
+        this.#ended("sign-in-ended", at, signIn);
       return;
     }
     const channel = stableId(event.channel);
