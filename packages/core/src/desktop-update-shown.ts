@@ -38,3 +38,28 @@ export function downloadBlocked(install: DesktopUpdateSnapshot["install"]) {
       install.reason === "mac-in-applications")
   );
 }
+
+/**
+ * Why the update source wasn't reached through the proxy this computer uses, after the line that
+ * says what failed. `installer`: beside it the page has that of the version that didn't download.
+ */
+export function proxyLine(reason: string, device: string | undefined, installer: boolean) {
+  const here = device === "Windows" ? "this PC" : device === "Mac" ? "this Mac" : "this computer";
+  switch (reason) {
+    case "proxy-sign-in":
+      return (
+        ` The proxy on ${here} asks for a sign-in, which Clawtrate can't do.` +
+        (installer ? " You can download the new version in your browser." : "")
+      );
+    case "proxy-refused":
+      return ` The proxy on ${here} refused the connection.`;
+    case "proxy-unreachable":
+      return ` The proxy set on ${here} didn't answer.`;
+    case "proxy-unsupported":
+      return ` Clawtrate can't use the kind of proxy set on ${here}.`;
+    case "certificate-refused":
+      return " The connection to the update source couldn't be verified.";
+    default:
+      return "";
+  }
+}

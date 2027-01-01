@@ -186,6 +186,15 @@ const DETAILS: Record<
   "in-app": (on) => updateInApp(`on ${on}`),
 };
 
+/** Why the separate engine on this Mac kept its version, by its reason or detail; null: not known. */
+export function engineWhy(reason: string, missing?: number, room?: UpdateRoom): string | null {
+  if (Object.hasOwn(DETAILS, reason))
+    return DETAILS[reason as EngineUpdateDetail]("this Mac", missing, room);
+  if (Object.hasOwn(FAILURES, reason))
+    return FAILURES[reason as EngineUpdateFailure].why("this Mac", "This Mac");
+  return null;
+}
+
 /**
  * Whether the card has something to press, to wait for, or to say of an update that was asked. A place
  * that says itself why the engine has to be updated shows no other one.
