@@ -328,8 +328,6 @@ it("OpenCode offers no asking before changes on Windows alone, and no other agen
   expect(asksNotYet(undefined)).toBe(false);
 });
 
-// --- On a whole engine -------------------------------------------------------------------
-
 const MODELS = [{ id: "bravo/one", name: "bravo/one", isDefault: true, efforts: [], fast: false }];
 
 /**

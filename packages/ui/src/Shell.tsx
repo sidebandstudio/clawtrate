@@ -1264,7 +1264,6 @@ export function Shell({
   };
   // Duplicate <Bot>: the bot as it was when chosen.
   const [duplicating, setDuplicating] = useState<CopySelection | null>(null);
-  // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
   // Keep the review in place when a dialog opens Settings.

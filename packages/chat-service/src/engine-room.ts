@@ -375,8 +375,6 @@ export class EngineRoom implements EnginePort {
     this.#framesToday = minuteLimit(FRAMES_A_DAY, parts.now, DAY);
   }
 
-  // --- The socket ----------------------------------------------------------------------------
-
   opened(socket: RoomSocket): void {
     const now = this.#parts.now();
     const unsigned = this.#host
@@ -560,8 +558,6 @@ export class EngineRoom implements EnginePort {
     kept.delete(`link:${linkId}`);
     if (this.#isOutdated() && kept.list("link:").length === 0) kept.delete("outdated");
   }
-
-  // --- What runs -------------------------------------------------------------------------------
 
   /** The socket is no engine's any more. What ran there. */
   #off(socket: RoomSocket): Run[] {
@@ -934,8 +930,6 @@ export class EngineRoom implements EnginePort {
     return this.#host.sockets().find((one) => one.state?.signed);
   }
 
-  // --- In ------------------------------------------------------------------------------------
-
   async deliver(delivery: ChatDelivery): Promise<Delivered> {
     const at = this.#parts.now();
     if (!("text" in delivery)) return this.#deliver(delivery, at);
@@ -1184,8 +1178,6 @@ export class EngineRoom implements EnginePort {
     return held;
   }
 
-  // --- Calls ---------------------------------------------------------------------------------
-
   async #call(frame: Record<string, unknown>): Promise<Extract<ChatAnswer, { ok: true }>["value"]> {
     this.#tidy();
     const { kept } = this.#host;
@@ -1382,8 +1374,6 @@ export class EngineRoom implements EnginePort {
     }).catch(() => {});
     throw new Refused("refused");
   }
-
-  // --- Reading a channel -----------------------------------------------------------------------
 
   #setReads(linkId: string, on: boolean): boolean {
     const { kept } = this.#host;
@@ -1730,8 +1720,6 @@ export class EngineRoom implements EnginePort {
       this.#frame(socket, { t: "place", request: `${this.#id}.${secret}`, name, ...shared });
   }
 
-  // --- Out -----------------------------------------------------------------------------------
-
   #send(frame: Record<string, unknown>): ChatSendOutcome | Promise<ChatSendOutcome> {
     const { kept } = this.#host;
     const { sendId, linkId, threadId, at, eventId } = frame;
@@ -1842,8 +1830,6 @@ export class EngineRoom implements EnginePort {
     kept.put(`send:${sendId}`, { at, outcome } satisfies Sent);
   }
 
-  // --- Files -----------------------------------------------------------------------------------
-
   async fileOf(linkId: string, fileId: string | null): Promise<string | null> {
     const { kept } = this.#host;
     const link = kept.get<Link>(`link:${linkId}`);
@@ -1873,8 +1859,6 @@ export class EngineRoom implements EnginePort {
   async endFileSend(send: ChatFileSend, outcome: ChatSendOutcome): Promise<void> {
     this.#settle(send.sendId, outcome);
   }
-
-  // --- What goes in time ----------------------------------------------------------------------
 
   #wake(time: number, anew = false): void {
     const { kept } = this.#host;

@@ -130,7 +130,6 @@ describe("#4791: a message taken back to edit", () => {
     const { files } = await refused(send(window, t.key, "Then this", [], [seeds!, beds!]));
     expect(files).toEqual({ kept: [], missing: [{ id: seeds!.id, why: "gone" }] });
     expect(texts(t.me, t.key)).toEqual(before);
-    // Added again, both go.
     const again = t.hold("seeds.txt");
     const { messageId } = await send(window, t.key, "Then this", [again], [beds!]);
     const sent = await until(t.me.client, () => message(t.me, t.key, messageId));

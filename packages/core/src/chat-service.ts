@@ -156,8 +156,6 @@ export interface ChatFace {
   picture: string | null;
 }
 
-// --- Signing in ------------------------------------------------------------------------------
-
 /**
  * First, from the service. These four fields, `ChatSignIn` and `chatSignInText` stay as they are in
  * every later version, as an older engine has to be able to say that it is one.
@@ -257,8 +255,6 @@ export interface ChatRevoked {
 }
 /** `moved`: the same person linked that place from another engine. */
 export type ChatEnded = "app-removed" | "sign-in-ended" | "place-gone" | "moved";
-
-// --- Linking ---------------------------------------------------------------------------------
 
 /** `reply` answers the call with this `id`; every call gets one. */
 export type ChatCall =
@@ -416,8 +412,6 @@ export interface ChatPlaceSeen {
   later?: true;
 }
 
-// --- What happens at Slack or Discord ---------------------------------------------------------
-
 /**
  * Something the linked person did. Sent once for each `eventId`, the provider's own, however often
  * the provider repeats it. The engine answers `got` once it is in its record. A question it gave no
@@ -512,8 +506,6 @@ export interface ChatHere {
   t: "here";
 }
 
-// --- Files ----------------------------------------------------------------------------------------
-
 // A file travels over HTTPS beside the socket, streamed through and never kept. Each request is
 // signed with the engine's key: `x-clawtrate-key`, `x-clawtrate-at` and `x-clawtrate-signature`
 // over `chatFileText`. A GET of `chatFilePath(linkId, id)` reads one a delivery named. A POST to
@@ -548,8 +540,6 @@ export interface ChatFileHandedOver {
   id: string;
 }
 export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "eventId" | "reply">;
-
-// --- What the engine wants posted --------------------------------------------------------------
 
 /**
  * One post at most, for ever: the service consumes `sendId` before it calls the provider, and gives
