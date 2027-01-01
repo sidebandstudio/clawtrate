@@ -12,13 +12,17 @@ import { isDeepStrictEqual } from "node:util";
 import { INSTALL_CALL, isInstallKey } from "./agents/install-line.ts";
 import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
+import { ANOTHER_BOT, isOtherFileKey, otherFileBack, otherFileUndone } from "./bots/another-bot.ts";
 import { FAST_MODE } from "./bots/fast-mode.ts";
+import { LIMIT_SETTINGS } from "./bots/limit-settings.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
 import {
   BOT_DECIDERS,
   BOT_DELETED,
+  BOT_NAME,
   BOT_PICTURE,
   deletionUndone,
+  nameUndone,
   pictureUndone,
   type BotRow,
 } from "./bots/record.ts";
@@ -84,6 +88,8 @@ export function ownerChangeRefusal(setting: string) {
     return settingRefusal(refused, { place: "subscriptions" });
   if (setting === "messages-from") return settingRefusal(refused, { part: "messages" });
   if (setting === "asks-first") return settingRefusal(refused, { part: "rules" });
+  if (setting === "run-limit" || setting === "week-limit")
+    return settingRefusal(refused, { part: setting });
   if (setting === "fast-mode") return settingRefusal(refused, { part: "fast-mode" });
   if (setting === "uses-mac") return settingRefusal(refused, { part: "mac-level" });
   return { refused };
@@ -312,6 +318,8 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
   },
   ...ACCESS_SETTINGS,
+  ...LIMIT_SETTINGS,
+  ...ANOTHER_BOT,
   /** Its fast mode, which a bot turns on here: `of` is the bot. */
   "fast-mode": FAST_MODE,
   /** Whether it uses its engine's Mac without asking: `of` is the bot, the value every yes it has. */
@@ -344,6 +352,16 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     putBackLater: true,
     words: () => undefined,
   },
+  /** The name another bot gave it (`rename_bot`), the same way. */
+  [BOT_NAME]: {
+    command: "bot.rename",
+    place: "the bot's settings",
+    read: (state, of) => state.bot(of)?.name,
+    write: (of, value) => ({ botId: of, name: value }),
+    putBack: nameUndone,
+    putBackLater: true,
+    words: () => undefined,
+  },
 };
 
 /** The entry and what it is of, for a line's key; undefined for one this engine doesn't know. */
@@ -360,6 +378,8 @@ export function settingOf(
 const OTHER_CARDS: Readonly<Record<string, string>> = {
   "bot-copied": "bot.duplicate",
   [OWN_SKILL]: "bot.skill.remove",
+  "bot-job": "bot.file.write",
+  "bot-instructions": "bot.file.write",
   ...DEVICE_CALLS,
 };
 
@@ -573,7 +593,9 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
             ? appSettingUndone
             : isOwnSkillKey(found.change.setting)
               ? ownSkillUndone
-              : undefined);
+              : isOtherFileKey(found.change.setting)
+                ? otherFileUndone
+                : undefined);
     if (found !== undefined && putElsewhere !== undefined) {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
@@ -586,6 +608,9 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
           { kind: "setting.undone", taskId, payload },
           ...(skill?.back && !(keptOther && state.bot(change.botId)?.agent === "codex")
             ? [skillGone(change.botId, skill.name)]
+            : []),
+          ...(isOtherFileKey(change.setting)
+            ? [otherFileBack(change.changeId, messageId, taskId)]
             : []),
         ],
         effects: [],

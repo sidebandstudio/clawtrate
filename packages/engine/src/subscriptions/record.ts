@@ -83,7 +83,11 @@ export const MODEL_COST =
   "Replies here can be billed by use, and another model can cost more for each one.";
 
 /** What the engine's sentences call `subscription` (`programNameOf`), one line. */
-export const subscriptionName = ({ agent, name, isDefault }: Subscription): string =>
+export const subscriptionName = ({
+  agent,
+  name,
+  isDefault,
+}: Pick<Subscription, "agent" | "name" | "isDefault">): string =>
   programNameOf(agent, isDefault ? null : cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS));
 
 /**

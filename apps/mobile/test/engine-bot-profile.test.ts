@@ -21,7 +21,8 @@ import {
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
-import { sleep } from "./fixtures/waits.ts";
+import { createDrafts } from "../src/drafts.ts";
+import { memoryStorage, sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -232,6 +233,7 @@ async function pip(
   const sent: BridgeCommand[] = [];
   runtime.mockReturnValue({
     client,
+    drafts: createDrafts(memoryStorage(), client.store),
     send: (command: BridgeCommand) => {
       sent.push(command);
       return session.apply(command);

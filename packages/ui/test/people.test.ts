@@ -124,7 +124,6 @@ async function open(
 ) {
   asked = [];
   answers = { listPeople: read, listUnclaimedRoutines: { kind: "listed", routines: [] }, ...more };
-  answers.listDeletedBots ??= { bots: [] };
   const connection: ClawtrateState["connection"] = {
     ...initialState.connection,
     status,
@@ -843,12 +842,6 @@ it.each([
   await press("Continue");
   expect(text()).toContain(words);
   expect(buttons()).toContain("Try again");
-});
-
-it("#3617: the bots others deleted stand at the foot of People", async () => {
-  const bots = [{ id: 1, name: "Otto", at: Date.now(), forGood: true, by: "Sam" }];
-  await open(listed([OWNER, SAM]), { listDeletedBots: { bots } });
-  expect(text()).toMatch(/Invite someone.*Deleted bots.*Sam deleted Otto for good today at/);
 });
 
 it("#3617: this Mac is named as elsewhere in the app, and by its network name only for a phone on its Wi-Fi", async () => {

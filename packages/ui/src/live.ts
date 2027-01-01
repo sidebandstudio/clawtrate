@@ -200,6 +200,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["make_bot", ["create a bot", "Creating a bot", "Created a bot"]],
   ["copy_bot", ["copy a bot", "Copying a bot", "Copied a bot"]],
   ["delete_bot", ["delete a bot", "Deleting a bot", "Deleted a bot"]],
+  ["put_back_bot", ["put a bot back", "Putting a bot back", "Put a bot back"]],
   ["list_bot_teams", ["list your bot teams", "Listing your bot teams", "Listed your bot teams"]],
   ["propose_bot_team", ["propose a bot team", "Proposing a bot team", "Proposed a bot team"]],
   ["remember", ["remember something", "Remembering", "Remembered"]],
@@ -230,6 +231,14 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["install_agent", ["install an agent", "Waiting for an agent to install", "Installed an agent"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  [
+    "connect_app",
+    [
+      "look up what Clawtrate connects",
+      "Looking up what Clawtrate connects",
+      "Looked up what Clawtrate connects",
+    ],
+  ],
   ["check_for_update", ["look for an update", "Looking for an update", "Looked for an update"]],
   // It is set going: the task's own lines say whether it was made.
   [
@@ -266,6 +275,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "list_devices",
     ["list your paired devices", "Listing your paired devices", "Listed your paired devices"],
   ],
+  ["invite_someone", ["offer to open Invite", "Offering to open Invite", "Offered to open Invite"]],
+  ["read_usage", ["read what was used", "Reading what was used", "Read what was used"]],
   ["rename_device", ["rename a device", "Renaming a device", "Renamed a device"]],
   ["remove_device", ["remove a device", "Removing a device", "Removed a device"]],
   ["turn_sharing_off", ["turn off sharing", "Turning off sharing", "Turned off sharing"]],
@@ -542,6 +553,7 @@ const TOOL_NOUNS: Record<string, string> = {
   check_bot: "A bot",
   install_agent: "An agent",
   check_for_update: "Clawtrate",
+  connect_app: "An app",
   update_clawtrate: "Clawtrate",
   cancel_update: "Clawtrate",
   sign_in_agent: "An agent's sign-in",

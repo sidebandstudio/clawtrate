@@ -4,6 +4,7 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_PROTOCOL,
+  CHAT_SERVER_PATH,
   chatEngineId,
   chatFilePath,
   chatFileText,
@@ -13,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import { discordSigned, engineSigned, fromBase64url, slackSigned } from "./crypto.ts";
 import { DiscordRoom } from "./discord-room.ts";
+import { addToServer } from "./discord.ts";
 import { takes } from "./engine-room.ts";
 import { fileName, postFile, putFile, readFile } from "./files.ts";
 import { outcome, type InstallationRoom } from "./installation-room.ts";
@@ -26,7 +28,7 @@ import {
   type RoomHost,
 } from "./room.ts";
 import { SlackRoom } from "./slack-room.ts";
-import { NOT_ALLOWED, record, stableId } from "./slack.ts";
+import { DECLINED, NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
 
 export { EngineRoom, type RoomSocket, type SocketState } from "./engine-room.ts";
@@ -222,17 +224,22 @@ export function createHandler(parts: Parts): Handler {
     if (!engineId || !engineIdOf(`/engine/${engineId}`) || !secret || !state || more !== undefined)
       return page(410, PAGES.over);
     const name = `${engineId}.${secret}`;
-    const admin = !given && url.searchParams.get("error") === NOT_ALLOWED;
+    const said = given ? null : url.searchParams.get("error");
+    const no = said === NOT_ALLOWED ? "admin" : said === DECLINED ? "declined" : undefined;
     const taken = await parts.engine(engineId).returned(name, {
       state,
       cookie: cookieOf(request),
       code,
-      admin,
+      ...(no && { no }),
     });
     if (taken === null) return page(410, PAGES.over);
     if (taken === "refused") return page(200, PAGES.refused);
     const link = `clawtrate://chat-link?${new URLSearchParams({ request: name, code: taken.code })}`;
-    return page(200, admin ? PAGES.admin : code === null ? PAGES.refused : PAGES.back, link);
+    return page(
+      200,
+      no === "admin" ? PAGES.admin : code === null ? PAGES.refused : PAGES.back,
+      link,
+    );
   };
 
   /** The raw body when Slack signed it, lately. */
@@ -270,7 +277,11 @@ export function createHandler(parts: Parts): Handler {
     if (workspace) {
       const room = parts.installation(`slack:${workspace}`);
       const full = await parts.day.full();
-      await (kind === "events" ? room.slackEvent(sent, full) : room.slackAction(sent, full));
+      if (kind === "events") await room.slackEvent(sent, full);
+      else {
+        const said = await room.slackAction(sent, full);
+        if (said) return Response.json(said);
+      }
     }
     return answer(200);
   };
@@ -429,6 +440,12 @@ export function createHandler(parts: Parts): Handler {
         // Whoever is linking right now goes on with that afterwards.
         open.headers.delete("set-cookie");
         return open;
+      }
+      if (pathname === CHAT_SERVER_PATH && settings.discord) {
+        if (method !== "GET") return answer(405);
+        const location = addToServer(settings.discord.applicationId);
+        const headers = { location, "cache-control": "no-store", "referrer-policy": "no-referrer" };
+        return new Response(null, { status: 302, headers });
       }
       const name = /^\/link\/([A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{1,64})$/.exec(pathname)?.[1];
       const returning = pathname === "/slack/return" || pathname === "/discord/return";

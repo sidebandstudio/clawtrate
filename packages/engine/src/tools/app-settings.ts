@@ -319,6 +319,8 @@ export const changeAppSetting = defineTool({
     "for their yes still shows in the app, and an iPhone keeps its own notification settings. " +
     "Downloading updates in the background and installing them while the Mac is idle " +
     `aren't among these. Asked for either, say: "${W.personOnly}" ` +
+    "Clawtrate has no setting for sounds: asked to turn them off, say so in one sentence and ask " +
+    "whether to turn off notifications here instead. " +
     "Returns what it is now, or why nothing was changed.",
   input: {
     setting: z

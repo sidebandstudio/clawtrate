@@ -151,6 +151,10 @@ interface Request {
 /** How the event of a link's end is named. */
 const ENDED = "ended-";
 
+/** An answer as others in a Discord channel read it, to what `interaction` asks. */
+export const underQuestion = (answer: string, question = "Is the light on?") =>
+  `**Maple**\n${question && `> ${question}\n`}\n${answer}`;
+
 /** `atEnd` is told how to stop it: the running test, or an end-to-end test that stops it itself. */
 export async function chatService(atEnd: (stop: () => void) => unknown = onTestFinished) {
   const http = createServer((request, response) => {
@@ -191,10 +195,13 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
     slack: { workspace: "Harbour", direct: DIRECT },
     /** What the place a person uses the app in is called there. */
     placeName: "",
+    discordAccount: { person: "Ana", place: DISCORD_DIRECT },
     /** What it answers once a place is linked: with a Discord channel, its server's name. */
     linkedAs: null as unknown,
     socket: undefined as WebSocket | undefined,
     links: new Map<string, ChatServicePlace>(),
+    /** The places another engine has, by their ids. */
+    elsewhere: new Set<string>(),
     faces: new Map<string, string>(),
     /** Each end the engine hasn't said it has, told at every sign-in until then. */
     ended: new Map<string, ChatEnded>(),
@@ -231,7 +238,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       outcome: "posted",
     }),
     /** Refuses a call, or holds it until the promise ends. */
-    calling: (_call: ChatCall): Refusal | undefined | Promise<undefined> => undefined,
+    calling: (_call: ChatCall): Refusal | undefined | Promise<Refusal | undefined> => undefined,
     frame: (frame: unknown) => s.socket?.send(JSON.stringify(frame)),
     cut: () => s.socket?.terminate(),
     /** The person used the app in a place: the first is the request's, a later one is only said. */
@@ -341,7 +348,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       Number(of("protocol")),
     );
     const known = verify(null, Buffer.from(said), key, Buffer.from(of("signature"), "base64url"));
-    if (!known || !s.links.has(linkId)) return void response.writeHead(401).end();
+    const late = Math.abs(Date.now() + s.ahead - Number(of("at"))) > 5 * 60_000;
+    if (!known || late || !s.links.has(linkId)) return void response.writeHead(401).end();
     const refused = await s.filing(method);
     if (refused !== undefined) return void response.writeHead(refused).end();
     if (method === "GET") {
@@ -354,6 +362,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       return void response.writeHead(413).end();
     const id = `F-out-${s.handed.length + 1}`;
     const send = of("send") === "" ? undefined : (JSON.parse(of("send")) as ChatFileSend);
+    if (send && Math.abs(Date.now() + s.ahead - send.at) > CHAT_SEND_MAX_AGE_MS)
+      return void response.end(JSON.stringify({ outcome: "failed", why: "too-late" }));
     s.handed.push({
       linkId,
       id,
@@ -445,21 +455,30 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
                 places: [{ place: s.slack.direct, name: "" }],
               }
             : {
-                ...{ workspace: "", person: "Ana", appId: DISCORD_APP },
-                places: [{ place: DISCORD_DIRECT, name: "" }],
+                ...{ workspace: "", person: s.discordAccount.person, appId: DISCORD_APP },
+                places: [{ place: s.discordAccount.place, name: "" }],
               },
         );
       }
       case "link": {
         const request = asked.get(call.request);
-        const own = request?.service === "slack" ? s.slack.direct : DISCORD_DIRECT;
+        const own = request?.service === "slack" ? s.slack.direct : s.discordAccount.place;
         const places = [request?.through === undefined ? own : undefined, request?.shared?.place];
         const place = places.find((one) => one?.placeId === call.placeId);
         if (request === undefined) return refuse("expired");
         if (request.through !== undefined && !s.links.has(request.through))
           return refuse("expired");
         if (!request.finished || place === undefined) return refuse("refused");
-        if (s.links.has(call.linkId)) return refuse("used");
+        const there = s.links.get(call.linkId);
+        if (call.keeps) {
+          if (there?.placeId !== place.placeId || there.senderId !== place.senderId)
+            return refuse("refused");
+          asked.delete(call.request);
+          return void say(s.linkedAs);
+        }
+        if (there !== undefined) return refuse("used");
+        if (s.elsewhere.has(place.placeId) && !call.instead) return refuse("elsewhere");
+        s.elsewhere.delete(place.placeId);
         // The person's place goes to its newer link, and the engine of the older one hears of it
         // before this is answered.
         for (const [linkId, each] of s.links)
@@ -655,7 +674,7 @@ function talk(peer: Peer) {
       ).filter(({ isMain }) => !isMain),
     /** A task as it is now. */
     snapshot: (taskId: string) =>
-      new Promise<Pick<Snapshot, "messages" | "turns" | "items">>((resolve) => {
+      new Promise<Pick<Snapshot, "messages" | "turns" | "items" | "requests">>((resolve) => {
         answers.set(`task ${taskId}`, (frame) => resolve(frame as never));
         peer.send({ t: "follow", stream: "task", taskId });
         peer.send({ t: "unfollow", stream: "task", taskId });
@@ -791,6 +810,8 @@ export async function chatEngine(
     },
     links: () => shell().serviceLinks as ShellServiceLinks | undefined,
     waiting: () => call<ServiceWaiting[]>("waiting"),
+    /** Cancel, pressed beside the linking this app shows. */
+    cancel: () => call("cancel", { linkingId: f.links()?.linkingId }),
     /** Links the bot to `placeId`, step by step as a person does, and gives the link's id. */
     async link(placeId = DIRECT.placeId, botId = "maple", replaces: string | null = null) {
       const place = [CHANNEL, OTHER_CHANNEL, DISCORD_DIRECT, DISCORD_CHANNEL].find(
@@ -802,7 +823,9 @@ export async function chatEngine(
       await call("finish", { request, code: "good" });
       if (place?.audience === "shared") service.mention(request, place);
       await soon(() => expect(f.links()?.linking).toMatchObject({ step: "confirm", placeId }));
-      const made = await call<{ linkId: string }>("confirm", { request, placeId, botId, replaces });
+      const was = f.links()?.links.find(({ id }) => id === replaces)?.botId ?? null;
+      const confirm = { request, placeId, botId, replaces, was };
+      const made = await call<{ linkId: string }>("confirm", confirm);
       return made.linkId;
     },
   };

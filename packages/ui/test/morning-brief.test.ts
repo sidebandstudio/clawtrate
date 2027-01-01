@@ -90,7 +90,6 @@ async function show(element: (state: ClawtrateState) => unknown, start: Clawtrat
     subscribe: (watcher: () => void) => (watchers.add(watcher), () => watchers.delete(watcher)),
     invoke: async (command: BridgeCommand) => {
       if (command.type === "listBotChangers") return [];
-      if (command.type === "listDeletedBots") return { bots: [], wait: false };
       sent.push(command);
       return command.type === "setGoogleAccess" ? undefined : new Promise(() => {});
     },

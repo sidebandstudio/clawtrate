@@ -1,6 +1,9 @@
-- region "Post this in Discord?":
-  - heading "Post this in Discord?" [level=2]
+- region "Post this in the channel you linked on Dec 22 at 9:02 AM?":
+  - heading "Post this in the channel you linked on Dec 22 at 9:02 AM?" [level=2]
   - paragraph: Everyone there sees it.
+  - link "Open in Discord, the channel you linked on Dec 22 at 9:02 AM":
+    - /url: https://discord.com/channels/880000000000000001/880000000000000002
+    - text: Open in Discord
   - article "The reply":
     - paragraph: The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday.
   - button "Post"

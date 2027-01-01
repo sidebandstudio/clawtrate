@@ -89,6 +89,7 @@ import { sendBack } from "../src/update.ts";
 import { killedAt, WAIT_MS } from "./held-start-kill.ts";
 import {
   BEFORE_LAST_MIGRATION,
+  BEFORE_UNCHECKED,
   FIRST_WRITE,
   noRoomAt,
   noRoomToMigrate,
@@ -152,7 +153,8 @@ function oldHome(from = BEFORE): {
   writeFileSync(record, "", { mode: 0o600 });
   openDatabase(record).close();
   const db = new DatabaseSync(record);
-  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${from}' WHERE key = 'schema_version';
+  const undone = from === BEFORE ? BEFORE_LAST_MIGRATION : BEFORE_UNCHECKED;
+  db.exec(`${undone} UPDATE meta SET value = '${from}' WHERE key = 'schema_version';
     INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${from}');`);
   db.close();
   return { home, record, before: rowsAt(record) };

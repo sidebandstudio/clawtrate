@@ -92,7 +92,7 @@ export class DiscordRoom extends InstallationRoom {
       taken: (user, one, full) => this.taken(user, one, full),
       tellUsedUp: (user, whose) => this.tellUsedUp(user, whose),
       events: (linkId) => this.events(linkId),
-      named: (files) => this.#named(files),
+      named: (files, own) => this.#named(files, own),
       hand: (link, delivery) =>
         this.hand(link.engineId, { ...delivery, service: "discord" } as ChatDelivery),
       drop: (link) => this.drop(link),
@@ -236,12 +236,12 @@ export class DiscordRoom extends InstallationRoom {
     if (data.type === 3) {
       const message = record(record(resolved?.messages)?.[String(data.target_id)]);
       if (!message) return null;
-      const author = stableId(record(message.author)?.id);
+      const own = this.id === `discord:${stableId(record(message.author)?.id)}`;
       return {
         kind: "ask" as const,
         text: typeof message.content === "string" ? message.content : "",
-        files: this.#named(Array.isArray(message.attachments) ? message.attachments : []),
-        own: this.id === `discord:${author}`,
+        files: this.#named(Array.isArray(message.attachments) ? message.attachments : [], own),
+        own,
         question: "",
       };
     }
@@ -251,11 +251,11 @@ export class DiscordRoom extends InstallationRoom {
     const text = option("question");
     if (typeof text !== "string") return null;
     const file = record(resolved?.attachments)?.[String(option("file"))];
-    return { kind: "message" as const, text, files: this.#named(file ? [file] : []) };
+    return { kind: "message" as const, text, files: this.#named(file ? [file] : [], true) };
   }
 
-  /** The files as the engine hears of them. Their addresses stay here, for ten minutes. */
-  #named(files: unknown[]): ChatServiceFile[] {
+  /** The files as the engine hears of them. Only the sender's own addresses stay here, for ten minutes. */
+  #named(files: unknown[], own: boolean): ChatServiceFile[] {
     const now = this.parts.now();
     for (const [id, one] of this.#files) if (one.until <= now) this.#files.delete(id);
     return files.slice(0, CHAT_FILES_MAX).flatMap((one) => {
@@ -264,13 +264,15 @@ export class DiscordRoom extends InstallationRoom {
       if (!file || !id || typeof file.size !== "number") return [];
       const { url, filename, content_type, size } = file;
       if (typeof url !== "string" || URL.parse(url)?.origin !== DISCORD_FILES) return [];
-      this.#files.set(id, { url, until: now + FILE_MS });
-      this.host.background(
-        this.parts.seal.close(url, `${this.id} file ${id}`).then((sealed) => {
-          this.host.kept.put(`file:${id}`, { at: now, sealed });
-          this.plan(now + FILE_MS);
-        }),
-      );
+      if (own) {
+        this.#files.set(id, { url, until: now + FILE_MS });
+        this.host.background(
+          this.parts.seal.close(url, `${this.id} file ${id}`).then((sealed) => {
+            this.host.kept.put(`file:${id}`, { at: now, sealed });
+            this.plan(now + FILE_MS);
+          }),
+        );
+      }
       return [
         {
           id,
@@ -292,8 +294,10 @@ export class DiscordRoom extends InstallationRoom {
       return this.turn(`${link.linkId} ${delivery.threadId}`, () =>
         this.showHeld(link, { threadId: delivery.threadId, reply: token }, result),
       );
-    // Whatever the engine says to a stop, what ran there has stopped.
     if (delivery.kind === "stop") {
+      if (result === "full")
+        return void (await this.#toThem(link, token, "line", LINES.stopLost()));
+      // What the engine ended says so itself.
       if (result !== "away" && result !== "silent") return;
       const { threadId } = delivery;
       // Nobody is there to end the working line.
@@ -323,6 +327,8 @@ export class DiscordRoom extends InstallationRoom {
       if (stands?.shows === "line") await this.#toThem(link, reply, "line", LINES.working(bot));
       return;
     }
+    // The engine confirms a new chat in the command's own first answer.
+    if (now === "duplicate" && link.audience === "shared") return;
     if (isOver(now)) {
       if (!stands || stands.shows === "post") return;
       this.#stands(reply, { at: stands.at, shows: "post" });
@@ -428,6 +434,8 @@ export class DiscordRoom extends InstallationRoom {
       case "offer": {
         if (!cardId(what.card) || typeof what.text !== "string" || what.text.length > MESSAGE_MAX)
           return { outcome: "failed", why: "refused" };
+        if (link.audience === "shared" && what.card === send.eventId)
+          return outcome(await this.#toThem(link, token, "line", what.text));
         return outcome(
           await this.#toThem(link, token, "post", what.text, {
             id: what.card,

@@ -61,8 +61,8 @@ export interface Way {
   late: string[];
   /** After its link ended while it was gone. */
   gone: string[];
-  /** After Stop, in a channel. */
-  stopped: string[];
+  /** After Stop. */
+  stopped: Record<"own" | "channel", string[]>;
   /** The post its file is in. */
   posted: string;
   /** After Don't post. */
@@ -91,7 +91,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stays: { own: [], channel: [`(only you) ${AWAY}`] },
     late: ["Maple's whole answer is in Clawtrate."],
     gone: [UNLINKED],
-    stopped: [],
+    stopped: { own: ["Stopped."], channel: ["(only you) Stopped."] },
     posted: "<https://team.slack.com/files/U0BOT/F0UP1/F0UP1.pdf|F0UP1.pdf>",
     dont: [],
     unlinked: [UNLINKED],
@@ -113,7 +113,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     // Discord takes nothing more for a command by then.
     late: [`(only you) ${AWAY}`],
     gone: [`(only you) ${UNLINKED}`],
-    stopped: [],
+    stopped: { own: [], channel: [] },
     posted: "(plan.txt)",
     dont: [],
     unlinked: ["(only you) No bot of yours is linked here. [Open Clawtrate]"],
@@ -144,7 +144,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stays: { own: [], channel: [] },
     late: ["Maple's whole answer is in Clawtrate."],
     gone: [],
-    stopped: ["No answer was posted."],
+    stopped: { own: [], channel: ["No answer was posted."] },
     posted: "(plan.txt)",
     dont: ["No answer was posted."],
     unlinked: ["No bot of yours is linked here. [Open Clawtrate]"],
@@ -226,7 +226,7 @@ export function talks(way: Way): void {
     };
 
     if (way !== WRITTEN) {
-      it("#5896: declining in the browser ends linking and the person can start again at once", async () => {
+      it("#9167: declining in the browser ends linking in Clawtrate with no press there, and the person can start again at once", async () => {
         const {
           ends: { engine, world },
           person,
@@ -240,11 +240,13 @@ export function talks(way: Way): void {
         const query = new URLSearchParams({ error: "access_denied", state });
         const finish = await declined(await world.get(`/${service}/return?${query}`, { cookie }));
         expect(finish.request).toBe(request);
-        await expect(engine.call("finish", finish)).rejects.toThrow("Nothing was linked.");
         await soon(() =>
-          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" }),
+          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" }),
         );
         expect(engine.links()?.links).toEqual([]);
+        // The button on that page brings Clawtrate forward and changes nothing.
+        await expect(engine.call("finish", finish)).rejects.toThrow("can't be finished");
+        expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" });
         await person.allows("own");
       });
     }
@@ -414,7 +416,9 @@ export function talks(way: Way): void {
       // No line there promises that answer any more.
       if (ready) await soon(() => expect(person.sees("channel")).not.toContain(ready[0]));
       if (ready) expect(person.sees("channel")).toContain(dont[0]);
-      await person.presses("Post", "channel");
+      // Discord takes its card away. At Slack that stands until it is pressed, and posts nothing.
+      if (person.service === "slack") await person.presses("Post", "channel");
+      else await soon(() => expect(person.sees("channel").join()).not.toContain("[Post]"));
       await ends.world.host.settled();
       expect(person.sees("channel")).not.toContain(ANSWER);
       const now = person.sees("channel");
@@ -866,7 +870,8 @@ export function talks(way: Way): void {
           expect(person.sees(where)).not.toContain(working[where][0]);
           await only(
             ...person.sees(where).filter((line) => line.includes("won't run")),
-            ...way.stopped.slice(0, where === "own" ? 0 : 1),
+            // Slack's person just read that it won't run.
+            ...(way === SLACK ? [] : way.stopped[where]),
           );
         },
       );
@@ -1593,7 +1598,7 @@ export function talks(way: Way): void {
             else await soon(() => expect(ends.stuck()).toContain('"stop"'));
             arrives();
           }
-          lines.push(...way.stopped);
+          if (how !== "away" || way !== SLACK) lines.push(...way.stopped.channel);
           await goes();
         },
       );
@@ -1656,8 +1661,8 @@ export function talks(way: Way): void {
         },
       );
 
-      it("#5427: is over with its engine starting again after its person read that, and Post works after it", async () => {
-        const { ends, givenUp, goes, lines, press, shown, stands, waits } = await shows();
+      it("#5427: is over with its engine starting again after its person read that, and Post works after it where it can", async () => {
+        const { ends, givenUp, goes, lines, only, press, shown, stands } = await shows();
         ends.world.pressMs = 2_000;
         ends.sticks("out");
         await press();
@@ -1666,7 +1671,9 @@ export function talks(way: Way): void {
         const home = await ends.cutOff();
         ends.unsticks();
         await ends.start(home);
-        await (outlives ? goes([...lines, ...strands(shown)]) : waits());
+        if (outlives) return goes([...lines, ...strands(shown)]);
+        await only([...lines, ...shown]);
+        await stands([]);
       });
 
       it.each([
@@ -1763,6 +1770,35 @@ export function talks(way: Way): void {
   );
 
   it.each(stops)(
+    "#6396: what its person stopped is over, though its computer was gone for longer than the service knows of that ($name)",
+    async ({ at, own }) => {
+      const ends = await bothEnds();
+      const person = at(ends);
+      ends.answer = () => LONG_RUN;
+      await ends.link(person, "own");
+      const thread = await person.types("Is the light on?");
+      await begun(ends);
+      await ends.world.host.settled();
+      await ends.offline();
+      await person.stops!(thread);
+      await soon(() => expect(person.sees()).toEqual([expect.stringContaining(WONT)]));
+      const after = person.sees();
+      await ends.alone(24 * 60 * MINUTE);
+      expect(ends.world.host.inRooms()).not.toContain('"stop:');
+      ends.engine.clock.advance(24 * 60 * MINUTE);
+      await ends.online();
+      await stopped(ends);
+      ends.answer = () => ANSWER;
+      await person.types("Is the light on now?");
+      const all = [...after, own(ANSWER)].toSorted();
+      await soon(() => expect(person.sees().toSorted()).toEqual(all));
+      await ends.quiet();
+      expect(person.sees().toSorted()).toEqual(all);
+    },
+    40_000,
+  );
+
+  it.each(stops)(
     "#4187: what its person stopped as its engine stopped too is only over ($name)",
     async ({ at, own }) => {
       const ends = await bothEnds();
@@ -1805,7 +1841,7 @@ export function talks(way: Way): void {
         );
         await soon(() => expect(ends.given).toHaveLength(1));
         await person.stops!(thread, where);
-        const after = where === "own" ? [] : [...before, ...stopped];
+        const after = [...(where === "own" ? [] : before), ...stopped[where]];
         await soon(() => expect(person.sees(where).toSorted()).toEqual(after.toSorted()));
         await soon(async () => {
           const [task] = ends.engine.tasks();
@@ -1825,10 +1861,10 @@ export function talks(way: Way): void {
       });
       await soon(() => expect(person.sees()).toEqual(working.own));
       await person.stops!(thread);
-      await soon(() => expect(person.sees()).toEqual([]));
+      await soon(() => expect(person.sees()).toEqual(stopped.own));
       release();
       await person.types("Is the light on?", "own", { thread });
-      await soon(() => expect(person.sees()).toEqual([ANSWER]));
+      await soon(() => expect(person.sees()).toEqual([...stopped.own, ANSWER]));
       expect(ends.given).toHaveLength(1);
       expect(ends.given[0]).toContain("Is the light on?");
     });

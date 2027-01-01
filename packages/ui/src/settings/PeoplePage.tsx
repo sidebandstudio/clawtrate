@@ -1,12 +1,10 @@
 // Settings › People: who uses the bots of the engine in use, with the devices of each, and Invite
-// someone; and, for whoever may, another device for someone, what they can do, and Remove. The bots
-// others deleted stand at its foot. All of it is what the engine answered (`listPeople`), read
+// someone; and, for whoever may, another device for someone, what they can do, and Remove. All of it is what the engine answered (`listPeople`), read
 // again whenever it says the list may read otherwise (`ClawtrateState.people`).
 import type { CodeFor, PeopleRead, Person, PersonRole } from "@clawtrate/core";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { inside } from "../computer-title.ts";
 import { askedAgain } from "../EngineKey.tsx";
 import { hereOf } from "../format.ts";
@@ -37,7 +35,13 @@ import {
   type Problem,
   type Routine,
 } from "./PeopleSheets.tsx";
-import { nameOf, PEOPLE_WORDS as W, ROLE_NAMES, type Accounts } from "./people-words.ts";
+import {
+  INVITE_ROW,
+  nameOf,
+  PEOPLE_WORDS as W,
+  ROLE_NAMES,
+  type Accounts,
+} from "./people-words.ts";
 import "./people.css";
 
 /** Someone here other than the original owner: only they have an id, and a name always. */
@@ -103,12 +107,15 @@ export function PeoplePage({
   announce,
   onComputers,
   focusTitle,
+  atInvite = false,
 }: {
   announce: (text: string) => void;
   /** Opens Settings › Computers, where the owner's own devices are marked. */
   onComputers: () => void;
   /** Puts the keyboard on the page's heading, once what it was on has gone. */
   focusTitle: () => void;
+  /** Opened by a bot's link to Invite: its sheet comes up once who is here is read. */
+  atInvite?: boolean;
 }) {
   const bridge = useBridge();
   const { bots, connection } = useClawtrateState();
@@ -279,6 +286,13 @@ export function PeoplePage({
     setSheet((was) => was ?? { kind: "invite" });
   };
 
+  const opens = useRef(atInvite);
+  useEffect(() => {
+    if (!opens.current || listed === null) return;
+    opens.current = false;
+    void invite();
+  });
+
   // The row the keyboard was on goes with whoever was removed, once the list is without them.
   const leaving = useRef<string | null>(null);
   useEffect(() => {
@@ -396,7 +410,7 @@ export function PeoplePage({
           <SettingsCard testId="people">
             {!alone && people.map(row)}
             <SettingsOpenRow
-              testId="invite-someone"
+              testId={INVITE_ROW}
               title={W.invite}
               line={offer?.name === undefined ? W.inviteLine : W.offer(offer.name, offer.expiresAt)}
               off={away}
@@ -405,7 +419,6 @@ export function PeoplePage({
           </SettingsCard>
         )}
       </SettingsPage>
-      <DeletedBots />
       {menu && (
         <PersonMenu
           name={menu.person.name}

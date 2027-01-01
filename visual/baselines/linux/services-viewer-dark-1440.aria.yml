@@ -29,7 +29,7 @@
   - heading "Connections" [level=3]
   - button "Add app"
   - heading "No connections to show" [level=4]
-  - paragraph: Connect an account to choose what bots can do.
+  - paragraph: Connect an account to choose what bots can do. Add Slack or Discord to write to them there.
   - button "Add an app"
   - status
 - status

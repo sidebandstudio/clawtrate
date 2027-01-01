@@ -7,8 +7,9 @@ import {
 } from "@clawtrate/core";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DiscordRoom } from "../src/discord-room.ts";
 import { toDiscordText } from "../src/discord.ts";
-import { SAY_MS } from "../src/engine-room.ts";
+import { EngineRoom, SAY_MS } from "../src/engine-room.ts";
 import { MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
@@ -99,7 +100,7 @@ const signIn = async (engine: StandInEngine) => {
 };
 const link = async (engine: StandInEngine, linkId = "link-1") => {
   const { request } = await signIn(engine);
-  const given = { kind: "link", linkId, request, placeId: BEA, face: FACE };
+  const given = { kind: "link", linkId, request, placeId: BEA, face: FACE, instead: true };
   expect(await engine.call(given)).toMatchObject({ ok: true });
 };
 const shared = async (engine: StandInEngine, linkId = "link-1") => {
@@ -152,6 +153,38 @@ describe("Discord", () => {
     expect(kept).not.toContain(PERSON);
     expect(kept).not.toMatch(/bearer|renews/);
     expect(world.lines.join() + JSON.stringify(engine.frames)).not.toMatch(/bearer|renews/);
+  });
+
+  it("#9201: adding the app to a server asks for the bot and five rights there, and for nothing else", async () => {
+    const answer = await world.get("/discord/server?permissions=8&scope=email");
+    expect(answer.status).toBe(302);
+    expect(answer.headers.get("set-cookie")).toBeNull();
+    const { origin, pathname, searchParams } = new URL(answer.headers.get("location")!);
+    expect(origin + pathname).toBe("https://discord.com/oauth2/authorize");
+    expect([...searchParams]).toEqual([
+      ["client_id", APP],
+      ["scope", "bot"],
+      // View Channels, Send Messages, Attach Files, Create Public Threads, Send Messages in Threads.
+      ["permissions", String(1_024 + 2_048 + 32_768 + 34_359_738_368 + 274_877_906_944)],
+      ["integration_type", "0"],
+    ]);
+    expect((await world.post({ path: "/discord/server", init: { method: "POST" } })).status).toBe(
+      405,
+    );
+    expect(world.discord.calls).toEqual([]);
+  });
+
+  it("#9201: linking direct messages asks who the person is and for the commands, and for no right in a server", async () => {
+    const { there } = await signIn(await world.engine({}, own));
+    const { state, ...asked } = Object.fromEntries(there.searchParams);
+    expect(state).toBeTruthy();
+    expect(asked).toEqual({
+      client_id: APP,
+      response_type: "code",
+      scope: "identify applications.commands",
+      integration_type: "1",
+      redirect_uri: `${ORIGIN}/discord/return`,
+    });
   });
 
   it("#5450: the sign-in names the app, whose profile leads to the person's conversation with it", async () => {
@@ -342,7 +375,9 @@ describe("Discord", () => {
       expect(await uses()).toBe(LINES.chosen());
       expect(await engine.seen("place")).toMatchObject({ request: second.value.request });
       expect(places(engine)).toHaveLength(1);
-      expect(await engine.call(linking(first.value.request))).toMatchObject({ why: "expired" });
+      // The later one ends it before or after its own answer: nothing is linked by it either way.
+      const ended = first.ok ? await engine.call(linking(first.value.request)) : first;
+      expect(ended).toMatchObject({ ok: false, why: first.ok ? "expired" : "refused" });
       expect(await engine.call(linking(second.value.request))).toMatchObject({ ok: true });
     });
 
@@ -1060,3 +1095,168 @@ describe("Discord", () => {
     expect(world.host.everything() + world.lines.join()).not.toContain("canary");
   });
 });
+
+it("#5897: a server command confirms a new chat in the private original without a button", async () => {
+  const engine = await world.engine({}, own);
+  await shared(engine);
+  expect((await said(ask("new chat"))).value).toEqual({ type: 5, data: { flags: 64 } });
+  const delivery = await engine.seen("event");
+  const eventId = delivery.eventId;
+  const text = "New chat. What should Otto do?";
+  await send(engine, delivery, { as: "offer", card: eventId, text }, { eventId });
+  expect(answers()).toMatchObject([
+    { call: EDIT, body: { content: text, allowed_mentions: { parse: [] }, components: [] } },
+  ]);
+  await send(
+    engine,
+    delivery,
+    { as: "offer", card: "new-chat-1", text: "Begin again?" },
+    { eventId },
+  );
+  expect(answers()[1]?.body.components).toMatchObject([
+    { components: [{ label: "Start a new chat" }] },
+  ]);
+});
+
+it("#5897: Ask my bot names either person's file and keeps only the sender's own address", async () => {
+  const engine = await world.engine({}, own);
+  await link(engine);
+  const heard = vi.spyOn(DiscordRoom.prototype, "discordInteraction");
+  try {
+    for (const [author, id] of [
+      ["1", "81"],
+      [BEA, "82"],
+    ] as const) {
+      const file = {
+        id,
+        filename: "notes.txt",
+        size: 7,
+        url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+      };
+      const message = { author: { id: author }, content: "Read this.", attachments: [file] };
+      await world.post(
+        command({
+          type: 3,
+          name: "Ask my bot",
+          target_id: "9",
+          resolved: { messages: { 9: message } },
+        }),
+      );
+      const mine = author === BEA;
+      expect(
+        await engine.seen("event", (one) => one.kind === "ask" && one.own === mine),
+      ).toMatchObject({ files: [{ id, name: file.filename }] });
+      await world.host.settled();
+      const room = heard.mock.contexts.at(-1) as DiscordRoom;
+      const source = await room.fileSource(own.id, "link-1", id);
+      expect(source?.url).toBe(mine ? file.url : undefined);
+      expect(world.host.everything().includes(`file:${id}`)).toBe(mine);
+    }
+  } finally {
+    heard.mockRestore();
+  }
+});
+
+it("#5897: an idle Discord room forgets command addresses at their individual wakes", async () => {
+  const engine = await world.engine({}, own);
+  await shared(engine);
+  const heard = vi.spyOn(DiscordRoom.prototype, "discordInteraction");
+  try {
+    const begin = async (token: string) => {
+      const data = {
+        type: 1,
+        name: "ask",
+        options: [{ type: 3, name: "question", value: "Where?" }],
+      };
+      await world.post(command(data, { token }));
+      const delivery = await engine.seen("event", (one) => one.reply?.token === token);
+      await world.host.settled();
+      return {
+        linkId: delivery.linkId,
+        eventId: delivery.eventId,
+        threadId: delivery.threadId,
+        at: world.now(),
+        alone: true as const,
+      };
+    };
+    const [first, second] = ["token-one", "token-two"] as const;
+    const earlier = await begin(first);
+    await later(3 * MINUTE);
+    const laterOne = await begin(second);
+    await later(13 * MINUTE);
+    // Look before either deadline again. An away line can use a remembered address
+    // even when the original message's stored record has expired.
+    world.pass(-4 * MINUTE);
+    const room = heard.mock.contexts[0] as DiscordRoom;
+    await room.away(own.id, earlier);
+    expect(answers()).toEqual([]);
+    await room.away(own.id, laterOne);
+    expect(answers()).toMatchObject([{ call: EDIT, token: second }]);
+    await later(7 * MINUTE);
+    world.pass(-4 * MINUTE);
+    await room.away(own.id, laterOne);
+    expect(answers()).toHaveLength(1);
+  } finally {
+    heard.mockRestore();
+  }
+});
+
+it.each(["refused", "duplicate", "waiting"] as const)(
+  "#5897: only an open command keeps a fallback address after delivery (%s)",
+  async (result) => {
+    const engine = await world.engine({ got: () => result }, own);
+    await shared(engine);
+    await world.post(ask(result === "duplicate" ? "new chat" : "Where?"));
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    const what = { as: "status", status: "restarted", alone: delivery.eventId };
+    const sent = await send(engine, delivery, what, { reply: undefined });
+    expect(sent).toMatchObject({
+      value: result === "waiting" ? { outcome: "posted" } : { outcome: "failed", why: "too-late" },
+    });
+  },
+);
+
+it("#5897: a command handed over twice keeps its address, as it may run since the first time", async () => {
+  const engine = await world.engine({ got: () => "duplicate" }, own);
+  await shared(engine);
+  const deliver = vi.spyOn(EngineRoom.prototype, "deliver");
+  try {
+    deliver.mockRejectedValueOnce(new Error("The line was cut."));
+    await world.post(ask("Where?"));
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    expect(deliver).toHaveBeenCalledTimes(2);
+    const what = { as: "status", status: "restarted", alone: delivery.eventId };
+    expect(await send(engine, delivery, what, { reply: undefined })).toMatchObject({
+      value: { outcome: "posted" },
+    });
+  } finally {
+    deliver.mockRestore();
+  }
+});
+
+it.each(["posted", "not posted", "an offer beside it"])(
+  "#5897: a command's address is forgotten once its answer's card is settled (%s)",
+  async (how) => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("Where?"));
+    const delivery = await engine.seen("event");
+    await send(engine, delivery, { as: "card", card: "card-1", text: "On the pier." });
+    // Only an answer's own card is the last of it.
+    const offer = how === "an offer beside it";
+    const gone = offer ? { card: "offer-1", text: "New chat." } : { card: "card-1", posted: false };
+    await send(engine, delivery, {
+      as: "card-gone",
+      ...gone,
+      ...(how === "posted" && { posted: true }),
+    });
+    const before = answers().length;
+    const what = { as: "status", status: "restarted", alone: delivery.eventId };
+    expect(await send(engine, delivery, what, { reply: undefined })).toMatchObject({
+      value: offer ? { outcome: "posted" } : { outcome: "failed", why: "too-late" },
+    });
+    expect(answers()).toHaveLength(before + (offer ? 1 : 0));
+  },
+);

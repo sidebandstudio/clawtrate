@@ -1,18 +1,19 @@
 // What a room needs from its host. A room is one engine's or one installation's part of the
 // service: a Durable Object on Cloudflare, an object over one SQLite file on Node. Rooms call each
 // other through these ports alone, with plain values.
-import type {
-  ChatDelivery,
-  ChatEnded,
-  ChatFace,
-  ChatFileSend,
-  ChatGot,
-  ChatRead,
-  ChatReadCall,
-  ChatSend,
-  ChatSendOutcome,
-  ChatServiceName,
-  ChatServicePlace,
+import {
+  CHAT_KEPT_MS,
+  type ChatDelivery,
+  type ChatEnded,
+  type ChatFace,
+  type ChatFileSend,
+  type ChatGot,
+  type ChatRead,
+  type ChatReadCall,
+  type ChatSend,
+  type ChatSendOutcome,
+  type ChatServiceName,
+  type ChatServicePlace,
 } from "@clawtrate/core";
 import type { Seal } from "./crypto.ts";
 import type { Deleted, Heard, ListenerCall } from "./listener/protocol.ts";
@@ -130,11 +131,14 @@ export type HeldRun = Run & { reply?: string };
 /** A question as its service names it when it is deleted: by its event, or by when it was sent. */
 export type Question = { eventId: string } | { sentAt: number };
 
+/** What Slack or Discord said in place of a code: an admin has to allow the app, or the person declined. */
+export type NotAllowed = "admin" | "declined";
+
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
   /**
-   * The link is over at its installation. What still waited for its computer, which won't run. Told
-   * again later, it comes with its reason alone.
+   * The link is over at its installation. What still waited for its computer, which won't run, and
+   * what runs there where it `moved`. Told again later, it comes with its reason alone.
    */
   ended(removed: ChatRemoved | Pick<ChatRemoved, "linkId" | "why">): Promise<HeldRun[]>;
   /**
@@ -166,12 +170,12 @@ export interface EnginePort {
   beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null>;
   endFileSend(send: ChatFileSend, outcome: ChatSendOutcome): Promise<void>;
   /**
-   * The one-use code for the device, or null when this return isn't taken. With `admin` there is one
-   * too, so that the device hears why nothing can be linked yet.
+   * The one-use code for the device, or null when this return isn't taken. With `no` there is one
+   * too, so that the device hears why nothing was linked.
    */
   returned(
     request: string,
-    given: { state: string; cookie: string | null; code: string | null; admin?: boolean },
+    given: { state: string; cookie: string | null; code: string | null; no?: NotAllowed },
   ): Promise<{ code: string } | "refused" | null>;
 }
 
@@ -197,13 +201,20 @@ export interface InstallationPort {
     request: string;
     until: number;
   }): Promise<boolean>;
+  /**
+   * Makes the link that `request` is for. With `keeps` it is there already and stays as it is.
+   * `elsewhere`: another engine has that place, and keeps it without `instead`. Neither that nor
+   * false changes anything, and the request can still be used.
+   */
   link(given: {
     linkId: string;
     engineId: string;
     request: string;
     placeId: string;
     face: ChatFace;
-  }): Promise<boolean>;
+    keeps?: true;
+    instead?: true;
+  }): Promise<boolean | "elsewhere">;
   face(engineId: string, linkId: string, face: ChatFace): Promise<boolean>;
   /** Null while this link is there. Else why it is over, where that is known. */
   gone(engineId: string, linkId: string): Promise<{ why?: ChatEnded } | null>;
@@ -231,7 +242,8 @@ export interface InstallationPort {
   held(engineId: string, run: HeldRun, now: Delivered): Promise<void>;
   /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
   slackEvent(envelope: unknown, full: boolean): Promise<void>;
-  slackAction(payload: unknown, full: boolean): Promise<void>;
+  /** What Slack is answered, where that isn't nothing: what is wrong in a window of ours. */
+  slackAction(payload: unknown, full: boolean): Promise<object | void>;
   /** What Discord is answered at once. `signed` is what it sent, byte for byte. */
   discordInteraction(
     interaction: unknown,
@@ -299,8 +311,8 @@ export const DAY = 24 * 60 * MINUTE;
 export const HOLD_MS = 2 * MINUTE;
 /** How the id of a link's last event begins, whichever room makes it. */
 export const ENDED = "ended-";
-/** How long an id and its outcome are kept: a day at most, with time for `wake` to come late. */
-export const KEEP_MS = 23 * 60 * MINUTE;
+/** How long an id and its outcome are kept. */
+export const KEEP_MS = CHAT_KEPT_MS;
 const MAX_KEYS = 10_000;
 
 /**

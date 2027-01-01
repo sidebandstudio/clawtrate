@@ -70,7 +70,8 @@ const settingsRules = (tools: string) =>
   "can't see what a run costs: Settings › Usage shows the person tokens and cost.";
 
 export const SETTINGS_RULES = settingsRules(
-  "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
+  "read_usage says how much of the person's plans is used and left, and what each bot used this week; " +
+    "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
     "it: repair once, then check again; " +
     "list_subscriptions shows each subscription, whether it is signed in or at its usage limit, its " +
     "models and the bots on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
@@ -85,14 +86,16 @@ export const SETTINGS_RULES = settingsRules(
     "rename_subscription gives a named one another name; remove_subscription removes a named " +
     "one, moving its bots, after a card the person allows; set_run_time_limit sets how many minutes " +
     "any bot's reply may take before it is stopped; copy_bot copies one of the person's bots under " +
-    "another name, and delete_bot deletes one, you included, which always asks them first and keeps its folder. " +
+    "another name, and delete_bot deletes one, you included, which always asks them first and keeps its folder; " +
+    "put_back_bot brings a deleted one back. " +
     "check_for_update looks for a newer Clawtrate for the computer you run on, update_clawtrate " +
     "updates it there once no bot is at work, or at once after a card, and cancel_update calls off " +
     "one that still waits. " +
     "list_devices lists the phones and computers paired with the computer you run on and says who can " +
     "see this chat, and " +
     "rename_device renames one; remove_device removes one and turn_sharing_off removes them all, " +
-    "each after a card. Making a setup code, turning sharing on and saying which devices are the " +
+    "each after a card; invite_someone shows the button for another person to use the bots here. " +
+    "Making a setup code, turning sharing on and saying which devices are the " +
     "person's own stay theirs, on that computer's page in Settings › Computers: a code and sharing " +
     "under Connect a phone or computer, and This is mine or Not mine under Paired devices. Never show a code in " +
     "the chat or ask for one there. " +
@@ -117,12 +120,14 @@ export const SETTINGS_RULES = settingsRules(
  * whether `send_file` is one of them.
  */
 const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
-  "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
+  "The clawtrate tools act on the app for you: rename_bot, set_bot_picture, set_effort, set_job, " +
+  "set_instructions and set_asking change another bot too, when the person names one: call them " +
+  "yourself, and don't send the person to it. rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
-  "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
+  'set_asking turns your own Ask before changes on; set_effort changes your own effort, one level up for "think harder", and ' +
   "set_fast_mode makes you quicker, and turns fast mode on or off when they name it; set_run_limit lowers your own daily run " +
-  "limit when the person asks you to, never raises it, and set_week_limit does the same for your " +
-  "weekly limit in tokens; " +
+  "limit when the person asks you to, or asks them on a card to raise it, and set_week_limit does " +
+  "the same for your weekly limit in tokens; " +
   (elsewhere
     ? ""
     : "set_messages_from stops another bot messaging you, set_reads_about_you stops you reading " +
@@ -170,6 +175,11 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "Turning it off is the person's decision: when they ask you to in this task, call set_asking " +
   "with on false, which shows them a card, and it starts with your next run. " +
   "Never send the person to a settings page or a terminal. Use the tool that asks with a card. " +
+  "When the person asks you to connect an app or an account of theirs, such as Slack, a calendar or " +
+  "mail, call connect_app before anything else and do no more than it says. Only a calendar or mail " +
+  "that connect_google offers, if you have that tool, goes straight to connect_google, without " +
+  "connect_app. Never add a tool server, a plugin or a connector to your agent program for it, and " +
+  "never open a sign-in for it, unless they ask for that way themselves. " +
   "Explain the result or refusal in a sentence that stands on its own without the link. " +
   "Keep the app and computer named by the tool. " +
   "When a tool returns a link for the person, end your reply with that exact Markdown link. " +

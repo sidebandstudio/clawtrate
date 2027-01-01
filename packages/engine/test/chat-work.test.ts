@@ -600,7 +600,9 @@ it("#4187: a message whose files come first is real work once it runs", async ()
   await f.press(turnId, "allow_request");
   await f.over(turnId);
   expect(f.opened[0]).toMatchObject({ asksEveryTime: true, ownFolderOnly: true });
-  expect(f.posts.map((each) => each.text)).toEqual(["Lunch."]);
+  expect(f.posts.map((each) => each.text)).toEqual([
+    `Lunch.\n\nClawtrate couldn't get "notes.txt" from Slack.`,
+  ]);
 });
 
 it("#3617: with a team, real work is held to its own rules and the team's in one session, and a Member's message gets another", async () => {
@@ -2115,7 +2117,7 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "send_to_t3_thread",
     "start_t3_thread",
   ]);
-  const accounts = ["connect_google", "read_calendar", "read_gmail", "send_gmail"];
+  const accounts = ["connect_app", "connect_google", "read_calendar", "read_gmail", "send_gmail"];
   expect(ENGINE_INSIDE.filter((name) => !offered.includes(name))).toEqual(accounts);
 });
 

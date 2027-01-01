@@ -85,6 +85,7 @@ async function drawn(
   accounts: ClawtrateState["accounts"],
   child: (state: ClawtrateState) => ReturnType<typeof createElement>,
   refusal?: string,
+  answer?: Promise<void>,
 ) {
   let state = {
     ...{ ...initialState, connection, accounts },
@@ -103,7 +104,7 @@ async function drawn(
     invoke: async (command: Sent) => {
       sent.push(command);
       if (command.type === "changeBotAccount" && refusal !== undefined) throw new Error(refusal);
-      if (command.type === "changeBotAccount") return;
+      if (command.type === "changeBotAccount") return answer;
       // What a page reads as it is drawn waits.
       if (command.type !== "useFreeModels") return new Promise(() => {});
       state = { ...state, freeModelChoice: "chosen" };
@@ -139,6 +140,30 @@ const sheet = (accounts: ClawtrateState["accounts"], chosen = true, chat?: strin
       chat,
     }),
   );
+
+it("#9328: a move that goes through after its sheet was closed closes no other sheet", async () => {
+  const accounts = accountsWith({ agent: "codex", model: "gpt-a", effort: null }, [
+    { id: "gpt-a" },
+  ]);
+  const onClose = vi.fn();
+  let arrive = () => {};
+  const at = await drawn(
+    accounts,
+    (state) =>
+      createElement(RunsOnSheet, {
+        ...{ botId: "otto", botName: "Otto", accounts, connection, admin: true, chosen: true },
+        ...{ binding: bindingOf(state.accounts), announce: () => {}, onClose },
+      }),
+    undefined,
+    new Promise((done) => (arrive = done)),
+  );
+  await at.press(at.find("data-account", "codex:work"));
+  expect(at.moves()).toHaveLength(1);
+  await act(() => trees.pop()!.unmount());
+  await act(async () => arrive());
+  expect(onClose).not.toHaveBeenCalled();
+});
+
 const usedUp = (accounts: ClawtrateState["accounts"], refusal?: string, chat?: string) =>
   drawn(
     accounts,

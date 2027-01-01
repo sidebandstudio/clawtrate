@@ -43,7 +43,8 @@
 //   elsewhere  offered, and the person linking Slack on another device: nothing of it comes here
 // `servicesay=` says how it answers: `refuse`, every command is refused; `wait`, the service stays
 // open in the browser when a channel is linked, and Slack also at a first link; `late`, a place's
-// time runs out just before it is confirmed; `not`, linking it ends with nothing linked.
+// time runs out just before it is confirmed; `not`, linking it ends with nothing linked; `held`,
+// another computer has the place until the person says to link it here instead.
 // `clawtrateServices(step)` in the page has it take the next step: the person
 // comes `back` from Slack, or `mentioned` Clawtrate in a channel there, which in Discord is its
 // command used in #rota; the wait `expired`, was `refused` or needs the `admin`; a link was `made`
@@ -165,7 +166,7 @@ export const DESK: OwnLink = {
   read: "off",
 };
 /** As an engine says them that offers nothing beyond the bot: it reads no channel, named or not. */
-const ANSWERS: { slack: OwnLink; discord: OwnLink; desk: OwnLink; rota: OwnLink } = {
+export const ANSWERS: { slack: OwnLink; discord: OwnLink; desk: OwnLink; rota: OwnLink } = {
   slack: { ...SLACK, offers: [] },
   discord: {
     ...DISCORD,
@@ -229,6 +230,7 @@ const BACK_FROM_SLACK: Confirming = {
 const BACK_FROM_DISCORD: Confirming = {
   step: "confirm",
   request: "request-discord",
+  person: "Sky",
   ...placeOf(ANSWERS.discord),
   chosenAt: null,
   laterIgnored: false,
@@ -253,6 +255,7 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
     reviewed: 1,
     offered: ["slack", "discord"],
     reachable: true,
+    addToServer: "https://chat.example.com/discord/server",
     links: [],
     cannotLink: [{ botId: "marlow", why: "codex" }],
     linking: null,
@@ -374,14 +377,22 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
   }
 }
 
+/** With the id of the linking under way, as an engine sends it: each has its own. */
+function identified(state: ServiceLinksState, begins = false): ServiceLinksState {
+  const { linkingId = `linking-${state.reviewed}`, ...rest } = state;
+  const { step } = rest.linking ?? {};
+  if (step === undefined || step === "linked" || step === "ended") return rest;
+  return { ...rest, linkingId: begins ? `linking-${state.reviewed}` : linkingId };
+}
+
 /** Whether the engine lets a link's person change more than its bot, as it says of each link. */
 let offersMore = true;
 export function servicesScene(scene: ServicesScene, state: ClawtrateState): ClawtrateState {
   offersMore = scene !== "answers" && scene !== "rooms";
-  return { ...state, serviceLinks: sceneState(scene, state.bots) };
+  return { ...state, serviceLinks: identified(sceneState(scene, state.bots)) };
 }
 
-const SAYS = ["refuse", "wait", "late", "not"] as const;
+const SAYS = ["refuse", "wait", "late", "not", "held"] as const;
 let says: (typeof SAYS)[number] | null = null;
 /** How the engine answers link commands from now on (`servicesay=`): at once, unless named. */
 export const servicesSay = (value: string | null) => {
@@ -428,7 +439,8 @@ export function servicesStep(
                 why: step,
               },
             };
-  return { ...state, serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } };
+  const serviceLinks = identified({ ...links, ...next, reviewed: links.reviewed + 1 });
+  return { ...state, serviceLinks };
 }
 
 /**
@@ -445,32 +457,32 @@ export function servicesCommand(
   if (!links) return undefined;
   if (says === "refuse" && /ServiceLink|ServiceChannel|unlinkService/.test(command.type))
     return Promise.reject(new Error("The engine refused that. Nothing changed."));
-  const put = (next: Partial<ServiceLinksState>) =>
-    set({ ...get(), serviceLinks: { ...links, ...next, reviewed: links.reviewed + 1 } });
+  const put = (next: Partial<ServiceLinksState>, begins = false) => {
+    const serviceLinks = identified({ ...links, ...next, reviewed: links.reviewed + 1 }, begins);
+    set({ ...get(), serviceLinks });
+  };
   switch (command.type) {
-    case "startServiceLink":
-      put({
-        linking:
-          command.service === "slack"
-            ? says === "wait"
-              ? { step: "browser", service: "slack" }
-              : BACK_FROM_SLACK
-            : BACK_FROM_DISCORD,
-      });
+    case "startServiceLink": {
+      const linking: ServiceLinking =
+        command.service === "slack"
+          ? says === "wait"
+            ? { step: "browser", service: "slack" }
+            : BACK_FROM_SLACK
+          : BACK_FROM_DISCORD;
+      put({ linking }, true);
       return Promise.resolve();
+    }
     case "linkServiceChannel": {
       const service = links.links.find((each) => each.id === command.linkId)?.service ?? "slack";
-      put({
-        linking:
-          says === "wait"
-            ? { step: "browser", service }
-            : { step: "command", service, person: null },
-      });
+      const linking: ServiceLinking =
+        says === "wait" ? { step: "browser", service } : { step: "command", service, person: null };
+      put({ linking }, true);
       return Promise.resolve();
     }
     case "cancelServiceLink":
-      if (links.linking)
-        put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
+      if (!links.linking || command.linkingId !== links.linkingId)
+        return Promise.reject(new Error("This can't be finished any more. Start again."));
+      put({ linking: { step: "ended", service: links.linking.service, why: "cancelled" } });
       return Promise.resolve();
     case "confirmServiceLink": {
       const { linking } = links;
@@ -501,8 +513,12 @@ export function servicesCommand(
       );
       if ((there?.id ?? null) !== command.replaces)
         return Promise.reject(new Error("That link has changed. Look at it again."));
+      if (says === "held" && !command.instead) {
+        put({ linking: { ...linking, elsewhere: true } });
+        return Promise.resolve();
+      }
       const made: ServiceLink = {
-        id: `link-${linking.service}-${links.reviewed}`,
+        id: there?.id ?? `link-${linking.service}-${links.reviewed}`,
         ...placeOf(linking),
         botId: command.botId,
         by: null,

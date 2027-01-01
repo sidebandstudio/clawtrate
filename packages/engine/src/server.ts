@@ -49,6 +49,7 @@ import { sameSaveBot, type SaveCheck, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
 import { nameInLine } from "./bots/make.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
+import { isOtherFileKey } from "./bots/another-bot.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
 import {
   markFromTerminal,
@@ -562,6 +563,8 @@ export interface EngineServerOptions {
   };
   /** The bots' own skills, for the Undo of a bot's change to one. */
   skills?: OwnSkills;
+  /** Puts back the file of another bot that a bot changed (`putOtherBack`), or says why not. */
+  otherFileBack?: (change: SettingChange) => NotPutBack | undefined;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
   /**
@@ -582,8 +585,8 @@ export interface EngineServerOptions {
    * an account known not to be an administrator (`markAdministrator`), whose `sudo` runs nothing.
    */
   administratorCommand?: string;
-  /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
-  sharingOffCommand?: string;
+  /** False where no app holds the owner's credential, which turning sharing off needs. */
+  sharingOffByApp?: boolean;
   /**
    * Whether the administrator's Terminal can confirm a device as the owner's own here, asked anew
    * each time (`pair --mine`); with none, it can't. `markProgram` is the program they run then, by
@@ -4826,7 +4829,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     machines: () =>
       devices.list(deviceConnected, "machines").map(({ id, name }) => names.machine(id) ?? name),
     sharing: () => devices.sharing().on,
-    sharingOffCommand: options.sharingOffCommand,
+    sharingOffByApp: options.sharingOffByApp ?? true,
     // As Paired devices works it out for the app it is open in, where one on the engine's own
     // computer needs a yes from another device to join.
     lastWayBack: (id, app) =>
@@ -4861,6 +4864,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (change.undone || change.replacedBy !== undefined) return undefined;
     if (record.view((state) => state.bot(change.botId))?.status !== "ready") return undefined;
     return putSkillBack(options.skills, change, { from }) ?? true;
+  };
+  /** The same for another bot's job or instructions that it names a bot's change of. */
+  const fileBack = ({ changeId }: Payload): NotPutBack | true | undefined => {
+    if (typeof changeId !== "string") return undefined;
+    const change = record.view((state) => state.settingChange(changeId))?.change;
+    if (change === undefined || !isOtherFileKey(change.setting) || !options.otherFileBack)
+      return undefined;
+    if (change.undone || change.replacedBy !== undefined) return undefined;
+    return options.otherFileBack(change) ?? true;
   };
   /** The other computer a bot works on, for Get help: as a move would find it now. */
   const helpThere: HelpThere = (worksOn, agent) => {
@@ -4976,6 +4988,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {}, branchTask: true }),
       botTeams: { proposals: true, open: true, pause: true },
+      putsBack: true as const,
       ...(APPS_OFF === undefined && {
         apps: true as const,
         appsStay: true as const,
@@ -5177,11 +5190,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           scopes.includes("manage") &&
           copyRefuses() === undefined &&
           roleRefusal(role, kind) === undefined;
-        // The Undo of a paired device's new name, or of what a bot did to its own skill: the server has
-        // the name, or the folder, and puts it back.
+        // The Undo of a paired device's new name, of what a bot did to its own skill, or of another
+        // bot's job or instructions: the server has the name, or the file, and puts it back.
         const back =
           may && frame.kind === "setting.undo"
-            ? (deviceNameBack(frame.payload) ?? skillBack(frame.payload, fromOf(scopes, deviceId)))
+            ? (deviceNameBack(frame.payload) ??
+              skillBack(frame.payload, fromOf(scopes, deviceId)) ??
+              fileBack(frame.payload))
             : undefined;
         if (back === true || back === "keptOther") return answer(role, back);
         if (back !== undefined)

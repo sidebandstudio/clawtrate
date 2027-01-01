@@ -422,6 +422,21 @@ describe("a question whose computer can't be reached", () => {
     },
   );
 
+  it("#9162: a Stop that ends only what waited here has ended something", async () => {
+    const { connects, passes, room, told } = createRoom();
+    const { files: _, text: __, ...stop } = question("s1") as unknown as Record<string, unknown>;
+    const stops = (eventId: string) =>
+      room.deliver({ ...stop, eventId, kind: "stop" } as unknown as ChatDelivery);
+    // The engine is there and gives no word of the question, and knows of none to end.
+    await connects((it) => (it.eventId === "e1" ? null : "duplicate"));
+    const asked = room.deliver(question("e1"));
+    await passes(CHAT_GOT_MS);
+    expect(await asked).toBe("held");
+    expect(await stops("s1")).toBe("refused");
+    expect(told.at(-1)).toEqual(["e1", "ended"]);
+    expect(await stops("s2")).toBe("duplicate");
+  });
+
   it("#5896: a question the engine took keeps that answer when it is handed over again", async () => {
     const { connects, kept, room } = createRoom();
     const { events } = await connects((it) => (it.eventId === "e1" ? "running" : null));
@@ -676,6 +691,20 @@ describe("a question whose computer can't be reached", () => {
       ]);
     },
   );
+
+  it("#9164: new chat in Slack's direct messages ends each earlier question there, in any thread", async () => {
+    const { connects, passes, room, told } = createRoom();
+    const sentAt = Date.now();
+    await room.deliver(question("earlier", { direct: true, threadId: "2", sentAt: sentAt - 2 }));
+    await room.deliver(question("elsewhere", { threadId: "3", sentAt: sentAt - 1 }));
+    await room.deliver(question("later", { direct: true, threadId: "4", sentAt: sentAt + 1 }));
+    const reset = { direct: true, threadId: "5", sentAt, text: "new chat", files: [] };
+    await room.deliver(question("reset", reset));
+    await passes(0);
+    expect(told).toContainEqual(["earlier", "ended"]);
+    const { events } = await connects();
+    expect(events.toSorted()).toEqual(["elsewhere", "later", "reset"]);
+  });
 
   it("#5721: is over with a Stop or a new chat in its own chat, and in no other", async () => {
     for (const [what, more] of [

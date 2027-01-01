@@ -9,16 +9,21 @@ import {
   botGoesLine,
   FOLDER_LINE,
   leadLine,
+  notBackLine,
   onlyCopyLine,
   saidElsewhereLine,
+  staysOffLine,
   TASKS_STAY,
 } from "../bots/delete-words.ts";
+import { backNotAsked } from "../bots/asked.ts";
+import { canPutBack } from "../bots/deleted.ts";
 import { nameInLine } from "../bots/make.ts";
 import { BOT_DELETED, neverMade, sameName, type BotRow } from "../bots/record.ts";
-import type { SettingWords } from "../setting-changes.ts";
+import { runOf, type SettingWords } from "../setting-changes.ts";
+import { settingRefusal } from "../setting-refusal.ts";
 import { settingKey } from "../setting-written.ts";
 import type { Payload } from "../types.ts";
-import type { BotTeamLeft } from "../wire/frames.ts";
+import { isOffered, type BotTeamLeft } from "../wire/frames.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { CHANGED } from "./asking.ts";
 import { ask, heldToRun, runAsks } from "./change-setting.ts";
@@ -26,8 +31,51 @@ import { defineTool, refuse, receiptRefusal, type ToolContext } from "./tool.ts"
 
 const NOT_COPIED = "The copy could not be made. Nothing was changed.";
 const NOT_DELETED = "That bot could not be deleted. It is still there.";
+const NOT_BACK = "That bot could not be put back. It is still deleted. Try again in a moment.";
 /** What the bot says of the folder once the bot is deleted: its settings are gone until Undo. */
 const FOLDER_AFTER = "Only the person can delete its folder, after Undo.";
+
+const NOT_ASKED =
+  "You can change another bot only when the person asks you to in the chat. Nothing was changed.";
+
+/** The input of a tool that changes the bot itself, and another where the person names one. */
+export const OTHER_BOT = z
+  .string()
+  .optional()
+  .describe("Another bot's name, when the person wants that one changed. Leave it out for you.");
+
+/**
+ * The other bot a call changes (#9114); undefined where it is the bot itself. Only a message of the
+ * person's own, whose words may all change settings, may change another.
+ */
+export function otherBot(context: ToolContext, named: string | undefined): BotRow | undefined {
+  if (named === undefined) return undefined;
+  heldToRun(context);
+  const found = theBot(context, named);
+  if (found.id === context.botId) return undefined;
+  if (runAsks(context, "manage", false)) return refuse(NOT_ASKED);
+  if (found.status !== "ready" || !isOffered(found.agent))
+    return refuse(`${found.name}'s settings can't be changed now. Nothing was changed.`);
+  return found;
+}
+
+/** Asks before another bot is changed, where the bot that is asked asks before changes. */
+export async function askForOther(
+  context: ToolContext,
+  key: string,
+  other: BotRow,
+  card: string,
+): Promise<void> {
+  if (!runAsks(context, "manage")) return;
+  await ask(context, key, { card }, {});
+  sameBot(context, other);
+}
+
+/** Refuses after a card whose bot was renamed, deleted or made anew meanwhile. */
+export function sameBot(context: ToolContext, { id, name, createdAt }: BotRow): void {
+  const now = context.record.view((state) => state.bot(id));
+  if (now?.status !== "ready" || now.name !== name || now.createdAt !== createdAt) refuse(CHANGED);
+}
 
 /** The one bot called `named`, removed ones left out; or a refusal. */
 function theBot(context: ToolContext, named: string) {
@@ -138,8 +186,9 @@ export function deleteCard(
     card:
       `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
       (itself
-        ? "It leaves your sidebar with this chat, its other tasks and its routines. Its folder stays on this computer. You can undo this only right after, on your computer with this chat open."
-        : "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.") +
+        ? "It leaves your sidebar with this chat, its other tasks and its routines."
+        : "It leaves your sidebar with its tasks and routines.") +
+      " You can put it back in Settings on your computer." +
       (appsStay ? ` ${appsStay}` : ""),
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
@@ -155,8 +204,8 @@ export const deleteBot = defineTool({
     "Deletes one of the person's bots, you included. Its folder stays on the computer. Call it at " +
     'once when the person asks, for "delete yourself" too, with the bot named as they named it. It ' +
     "always asks them first with a card that says what goes, and waits for their answer, so don't " +
-    "ask or warn them yourself. Deleting yourself ends this run, and the person can undo it only " +
-    "right after, on their computer with this chat open. " +
+    "ask or warn them yourself. Deleting yourself ends this run. The person can put a deleted bot " +
+    "back in Settings on their computer. " +
     "A bot that is working isn't deleted until that is done or stopped. The task shows a line " +
     "the person can undo from this chat on their computer. Returns what was deleted, or why nothing was.",
   input: {
@@ -199,10 +248,83 @@ export const deleteBot = defineTool({
     return {
       text:
         `Deleted ${target.name}. Its folder stays on this computer. The task shows a line saying ` +
-        `so, and the person can undo this from this chat on their computer. ${FOLDER_AFTER}`,
+        `so with Undo, and the person can put it back in Settings on their computer later. ${FOLDER_AFTER}`,
       title: target.name,
     };
   },
 });
 
-export const ASKED_BOT_TOOLS = [copyBot, deleteBot];
+export const putBackBot = defineTool({
+  name: "put_back_bot",
+  description:
+    'Puts back a bot the person deleted, for "bring Otto back" or "I want Otto again": with its ' +
+    "chats, memory and files, and its routines paused. Call it at once when the person asks for it " +
+    "in the chat, with the bot named as they named it; it needs no card, so don't ask them first. " +
+    "A bot deleted for good can't come back. The task shows a line saying so. Returns what the " +
+    "person has to turn on again, or why nothing was changed.",
+  input: {
+    bot: z.string().describe("The name of the deleted bot, as the person gave it."),
+  },
+  ownCard: true,
+  async run({ bot }, context) {
+    heldToRun(context);
+    const { botId, taskId, turnId, record, botsRoot } = context;
+    // Which bots were deleted is told to nobody else.
+    const run = record.view((state) => {
+      const found = runOf(state, { botId, taskId, turnId });
+      return "refused" in found ? found : backNotAsked(state, found.turn);
+    });
+    if (run !== undefined) return refuse(run.refused);
+    const gone = record.view((state) => canPutBack(state, botsRoot));
+    const [target, second] = gone.filter(({ name }) => sameName(name, bot.trim()));
+    if (target === undefined) {
+      // Asked for twice at once, or pressed in Settings just now.
+      const coming = record.view((state) =>
+        state
+          .bots()
+          .find(
+            ({ id, name }) => sameName(name, bot.trim()) && state.botWorkWaiting(id, "bot.restore"),
+          ),
+      );
+      if (coming) return `${coming.name} is being put back already. Tell the person so.`;
+      const names = [...new Set(gone.map(({ name }) => nameInLine(name)))].slice(0, 20);
+      return refuse(
+        "No deleted bot with that name can be put back. Nothing was changed. " +
+          (names.length === 0 ? "None can." : `These can: ${names.join(", ")}.`),
+      );
+    }
+    if (second !== undefined)
+      return refuse(
+        settingRefusal(
+          `More than one deleted bot was called ${target.name}, so nothing was changed. The person ` +
+            "can choose which one to put back in Settings on their computer.",
+          { place: "deleted-bots" },
+        ),
+      );
+    const payload = { botId, taskId, turnId, targetId: target.botId };
+    const { receipt } = context.commit("bot.put-back", payload);
+    if (receipt.status === "refused") throw receiptRefusal(receipt, NOT_BACK);
+    const settled = await context.nextEvent(
+      (event) => event.kind === "bot.settled" && event.payload.botId === target.botId,
+    );
+    if (settled === undefined)
+      return `${target.name} is being put back. The task will say once it is.`;
+    if (settled.payload.status !== "ready")
+      return refuse(
+        `${target.name} is still deleted. ${notBackLine(settled.payload.failure, target.botId)}`,
+      );
+    // Everyone who sees the chat reads it, as they do the card of a delete.
+    const off = staysOffLine(
+      target,
+      record.view((state) => state.team()),
+    );
+    return {
+      text:
+        `${target.name} is back, with its chats, memory and files. Tell the person so in one short ` +
+        `sentence${off === "" ? "." : `, and this: ${off}`}`,
+      title: target.name,
+    };
+  },
+});
+
+export const ASKED_BOT_TOOLS = [copyBot, deleteBot, putBackBot];

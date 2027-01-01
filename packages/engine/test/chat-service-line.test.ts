@@ -301,6 +301,54 @@ it("#4187: a service that says it is another address, or takes the engine for an
   expect(service.calls).toEqual([]);
 });
 
+it("#5898: the first link keeps the update reason on its own device after the service disconnects", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const phone = await engine.device();
+  await phone.marked();
+  service.protocol++;
+  const refused = engine.call("start", { service: "slack" });
+  await soon(() =>
+    expect(engine.links()).toMatchObject({ outdated: true, linking: { step: "browser" } }),
+  );
+  engine.clock.advance(11_000);
+  await expect(refused).rejects.toThrow("Nothing was linked.");
+  await soon(() =>
+    expect(engine.links()).toMatchObject({
+      links: [],
+      reachable: false,
+      linking: { step: "ended", service: "slack", why: "outdated" },
+    }),
+  );
+  expect(engine.links()).not.toHaveProperty("outdated");
+  expect(phone.shell().serviceLinks).toMatchObject({ linking: null });
+  expect(service.calls).toEqual([]);
+  service.protocol--;
+  await expect(engine.call("start", { service: "slack" })).resolves.toMatchObject({
+    url: expect.any(String),
+  });
+  await soon(() => expect(engine.links()?.linking).toEqual({ step: "browser", service: "slack" }));
+  await engine.cancel();
+  await soon(() => expect(engine.links()?.linking).toBeNull());
+});
+
+it("#5898: no update is asked for once the service takes the engine again", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  service.protocol += 1;
+  service.cut();
+  await soon(() => expect(engine.links()).toMatchObject({ outdated: true }));
+  const refused = engine.call("start", { service: "slack" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "browser" }));
+  engine.clock.advance(11_000);
+  await expect(refused).rejects.toThrow("Nothing was linked.");
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ why: "outdated" }));
+  service.protocol -= 1;
+  await engine.call("retry");
+  await soon(() => expect(engine.links()).toMatchObject({ reachable: true, linking: null }));
+});
+
 it("#5859: an engine too old for the service says so, tries again only after an hour, and is let in once updated", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
