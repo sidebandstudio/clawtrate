@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
-import { agentUpdate } from "../src/setup/agent-update.ts";
+import { agentUpdate, updateByHand } from "../src/setup/agent-update.ts";
 import { AgentUpdate, FirstRun } from "../src/setup/FirstRun.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -327,26 +327,59 @@ describe("Update under the line of an old OpenCode", () => {
     expect(shown.buttons()).toEqual(["Get Claude Code", "Check again"]);
   });
 
-  it("#8992: on Windows the command that updates this copy stands open, with no Get and nothing folded", async () => {
-    const claude = {
-      ...{ ...byHand, agent: "claude" as const, canInstall: false },
-      installCommand: "irm https://claude.ai/install.ps1 | iex",
-    };
-    const line = "Run this in PowerShell to update it, then press Check again.";
-    const bots = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
-    expect(bots.lines()).toEqual([line]);
-    expect(bots.commands()).toEqual([COMMAND]);
-    expect(bots.buttons()).toEqual(["Copy", "Check again"]);
-    const setup = await drawn(claude, page(claude));
-    expect(setup.lines()).toContain(line);
-    expect(setup.commands()).toEqual([COMMAND]);
-    expect(setup.buttons()).not.toContain("Get Claude Code");
-    expect([...bots.folds(), ...setup.folds()]).toEqual([]);
-    // How it came can't be told: Get and Check again, and no command.
-    const { updateCommand: _command, ...told } = claude;
-    const without = await drawn(told, createElement(AgentUpdate, { agent: "claude" }));
-    expect(without.commands()).toEqual([]);
-    expect(without.buttons()).toEqual(["Get Claude Code", "Check again"]);
+  it.each([
+    // From an engine that doesn't name its system.
+    ["as its install command says", { installCommand: "irm https://claude.ai/install.ps1 | iex" }],
+    ["as its row says, with no command to install it", { windows: true as const }],
+  ])(
+    "#8992 #2109: on Windows, %s, the command that updates this copy stands open, with no Get and nothing folded",
+    async (_, pc) => {
+      const claude = { ...byHand, agent: "claude" as const, canInstall: false, ...pc };
+      const line = "Run this in PowerShell to update it, then press Check again.";
+      const bots = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
+      expect(bots.lines()).toEqual([line]);
+      expect(bots.commands()).toEqual([COMMAND]);
+      expect(bots.buttons()).toEqual(["Copy", "Check again"]);
+      const setup = await drawn(claude, page(claude));
+      expect(setup.lines()).toContain(line);
+      expect(setup.commands()).toEqual([COMMAND]);
+      expect(setup.buttons()).not.toContain("Get Claude Code");
+      expect([...bots.folds(), ...setup.folds()]).toEqual([]);
+      // How it came can't be told: Get and Check again, and no command.
+      const { updateCommand: _command, ...told } = claude;
+      const without = await drawn(told, createElement(AgentUpdate, { agent: "claude" }));
+      expect(without.commands()).toEqual([]);
+      expect(without.buttons()).toEqual(["Get Claude Code", "Check again"]);
+    },
+  );
+
+  it("#2109: an update by hand names PowerShell on a Windows PC, whether the row or its command says so", () => {
+    const line = (row: Partial<EngineAgent>) => updateByHand({ ...byHand, ...row })?.line;
+    const powershell = "Run this in PowerShell to update it, then press Check again.";
+    const irm = "irm https://claude.ai/install.ps1 | iex";
+    expect(line({ windows: true, installCommand: null })).toBe(powershell);
+    expect(line({ windows: true, installCommand: irm })).toBe(powershell);
+    // From an engine that doesn't name its system.
+    expect(line({ installCommand: irm })).toBe(powershell);
+    expect(line({ installCommand: "curl -fsSL https://claude.ai/install.sh | bash" })).not.toBe(
+      powershell,
+    );
+    expect(line({ installCommand: null })).not.toBe(powershell);
+  });
+
+  it("#2109: a Windows PC's row with no command to install it names PowerShell for its sign-in, and says to open Clawtrate again once Check again finds nothing", async () => {
+    const codex = { ...untold, agent: "codex" as const, canInstall: false, windows: true as const };
+    const { programNeeds: _needs, ...row } = codex;
+    const signedOut = { ...row, state: "not-signed-in" as const, signInCommand: "codex.cmd login" };
+    const signIn = await drawn(signedOut, page(signedOut));
+    expect(signIn.lines()).toContain("Run OpenAI's command in PowerShell, then press Check again.");
+    const missing = { ...row, state: "not-found" as const };
+    const open = /^If you just installed it, quit Clawtrate/u;
+    const shown = await drawn(missing, page(missing));
+    expect(shown.lines().filter((line) => open.test(line))).toEqual([]);
+    await shown.press("Check again");
+    await shown.end({} as never);
+    expect(shown.lines().filter((line) => open.test(line))).toHaveLength(1);
   });
 
   it("#8992: on a bot's page too, Check again names an old copy found again, until a look finds another", async () => {

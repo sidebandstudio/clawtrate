@@ -150,6 +150,8 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  /** The engine's computer runs Windows (its welcome's `computer`). */
+  windows?: boolean;
   /** The engine can schedule a message in a bot team's own chat (its welcome's `teamRoutines`). */
   teamRoutines?: boolean;
   routineSkip?: boolean;
@@ -1773,6 +1775,8 @@ export type EngineAgent = {
   canAskFirst?: boolean;
   /** Its bots can't ask before changes on this computer yet: one that is to doesn't run. */
   asksNotYet?: true;
+  /** The engine's computer runs Windows, as its welcome says (`ConnectionState.windows`). */
+  windows?: true;
   canInstall: boolean;
   canSignIn: boolean;
   /**
@@ -1799,6 +1803,12 @@ export type EngineAgent = {
   installSlow?: true;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
+  /**
+   * Why the last install didn't run, on Windows: a setting of the PC doesn't allow the installer, or
+   * the engine couldn't tell whether it does. While it stands `installCommand` is null, and a press
+   * tries again. A reason this app doesn't recognize is `unknown`. Older engines omit the field.
+   */
+  installRefused?: "blocked-by-policy" | "could-not-check" | "unknown";
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
@@ -2067,7 +2077,17 @@ export type AgentInstallEnd =
         | "unfinished"
         | "not-supported"
         | "download-failed"
-        | "cannot-start";
+        | "cannot-start"
+        // On Windows only: the first two as `EngineAgent.installRefused`; what was fetched isn't known
+        // to be its maker's; the person's PATH can't be read; the engine is an administrator's; no
+        // room to get the installer ready; and the engine ended the installer at its time limit.
+        | "blocked-by-policy"
+        | "could-not-check"
+        | "not-genuine"
+        | "path-unreadable"
+        | "as-administrator"
+        | "disk-full"
+        | "too-long";
       /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
       during?: InstallStep;
     };

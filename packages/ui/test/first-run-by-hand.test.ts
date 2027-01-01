@@ -503,6 +503,10 @@ describe("#8989: Claude Code that is there and doesn't start", () => {
         expect(shown(command, computer)).toContain(
           `${LINE}Run this in PowerShell to install it again, then press Check again.|${command}|Copy|Check again|Get help|`,
         );
+    // A command of the program's own, which says nothing of Windows: the row does (#2109).
+    expect(shown("claude install --force", "studio", { windows: true })).toContain(
+      `${LINE}Run this in PowerShell to install it again, then press Check again.|`,
+    );
   });
 
   it("#8989: on a Mac the command is for Terminal, npm's too, and Get stays", () => {

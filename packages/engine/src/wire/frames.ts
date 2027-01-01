@@ -4033,7 +4033,10 @@ export interface ShellAgent {
    * name as `account`; not there for an agent that isn't told.
    */
   signInAccounts?: ("google" | "github" | "builder-id")[];
-  /** The one line an install runs on this computer, as text to show; null with none for it. */
+  /**
+   * The one line an install runs on this computer, as text to show; null with none for it. On
+   * Windows also null while an install runs there, and after one that a command wouldn't help.
+   */
   installCommand: string | null;
   /** The one command a person runs to sign in on this computer, as text to show. */
   signInCommand: string | null;
@@ -4056,6 +4059,13 @@ export interface ShellAgent {
    * engine's hold), and no program is found. The person can run `installCommand` by hand.
    */
   installUnfinished: boolean;
+  /**
+   * Why the last install here didn't run, on Windows: a setting of the PC doesn't allow the
+   * installer, or the engine couldn't tell whether it does. It stands until an install got past that
+   * check or a look finds a program that starts, also through a restart. `installCommand` is null
+   * meanwhile, and `canInstall` isn't changed by it.
+   */
+  installRefused?: InstallRefusal;
   /** While the sign-in program the engine started runs. */
   signingIn: boolean;
   /** How the last sign-in the engine started for it ended; null before one has. */
@@ -4084,6 +4094,9 @@ export interface ShellAgent {
  * puts it in place, and the engine looks whether it is there.
  */
 export type InstallStep = "fetch" | "download" | "place" | "check";
+
+/** Why an install wasn't allowed to run: see `ShellAgent.installRefused`. */
+export type InstallRefusal = "blocked-by-policy" | "could-not-check";
 
 /** Why a look at an agent's program did not finish: see `ShellAgent.checkFailed`. */
 export type CheckFailure = "timed-out" | "failed" | "could-not-look";

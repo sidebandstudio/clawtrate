@@ -83,9 +83,13 @@ export const AGENT_FACTS: Readonly<
  */
 export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command);
 
-/** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
+/** Whether an install's command is for Windows' PowerShell. */
 export const onWindows = (command: string | null): boolean =>
   command !== null && /^(?:npm\.cmd|winget) |\| iex$/u.test(command);
+
+/** Whether the engine's computer runs Windows. Where the row doesn't say, its command does. */
+export const isWindowsPc = (row: Pick<EngineAgent, "windows" | "installCommand">): boolean =>
+  row.windows === true || onWindows(row.installCommand);
 
 /** An agent's program that is there and doesn't start, while nothing installs it. */
 export const isBroken = (row: EngineAgent): boolean =>
@@ -241,7 +245,7 @@ export const FIRST_RUN_WORDS = {
   /** One that is there, starts and fails; above the command that installs that copy again. */
   doesntStart: (name: string) => `${name} is installed, but it doesn't start.`,
   installAgain: (row: EngineAgent) =>
-    `Run this in ${onWindows(row.installCommand) ? "PowerShell" : "Terminal"} to install it again, then press Check again.`,
+    `Run this in ${isWindowsPc(row) ? "PowerShell" : "Terminal"} to install it again, then press Check again.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,

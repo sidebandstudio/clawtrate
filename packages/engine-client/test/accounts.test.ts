@@ -280,6 +280,52 @@ describe("accounts' words on the engine", () => {
     expect(says(seen({ state: "ready" }, old))).toEqual([null, null, true]);
   });
 
+  it("#2109: each agent's row says that its engine runs on Windows, also without a command, and no other's does", () => {
+    const rowOn = (computer: Parameters<typeof welcomedOn>[0], from?: ClawtrateState) => {
+      const shell = shellOf([subscription("codex")], [agentRow("codex", { installCommand: null })]);
+      const on = welcomedOn(computer);
+      const state = from ? { ...from, connection: on.connection } : on;
+      return enforceState(foldShell(state, shell, READ));
+    };
+    const pc = rowOn({ host: "tower", os: "Windows (Windows_NT 10.0.26100)", arch: "x64" });
+    expect(pc.connection.windows).toBe(true);
+    expect(pc.engineAgents).toMatchObject([{ agent: "codex", windows: true }]);
+    // Another computer after it, or an engine that doesn't name its system, leaves none.
+    for (const computer of [MAC, { host: "box", os: "Linux 6.8.0", arch: "x64" }, undefined]) {
+      const other = rowOn(computer, pc);
+      expect(other.connection.windows).toBe(false);
+      expect(other.engineAgents?.[0]).not.toHaveProperty("windows");
+    }
+  });
+
+  it.each([
+    ["blocked-by-policy", "blocked-by-policy"],
+    ["could-not-check", "could-not-check"],
+    ["a-new-reason", "unknown"],
+  ] as const)(
+    "#2109: %s hides the install command and reads as %s until the engine drops the refusal",
+    (reason, expected) => {
+      const pc = welcomedOn({ host: "tower", os: "Windows 11", arch: "x64" });
+      const row = agentRow("codex", {
+        state: "not-found",
+        canInstall: true,
+        installCommand: "install by hand",
+      });
+      const seen = (agent: ShellAgent, from = pc) =>
+        enforceState(foldShell(from, shellOf([subscription("codex")], [agent]), READ));
+      const refused = seen({
+        ...row,
+        installRefused: reason as NonNullable<ShellAgent["installRefused"]>,
+      });
+      expect(refused.engineAgents).toMatchObject([
+        { canInstall: true, installCommand: null, installRefused: expected },
+      ]);
+      const after = seen(row, refused);
+      expect(after.engineAgents?.[0]?.installCommand).toBe(row.installCommand);
+      expect(after.engineAgents?.[0]).not.toHaveProperty("installRefused");
+    },
+  );
+
   it("#5684: a Codex launcher Clawtrate can't start says so wherever it said not there, for its own and a named subscription, and an engine that doesn't send it reads as before", () => {
     const PC = { host: "studio", os: "Windows 11", arch: "x64" };
     const named = { id: "work", name: "Work", isDefault: false, state: "not-found" } as const;
