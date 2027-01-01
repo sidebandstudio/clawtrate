@@ -1,7 +1,7 @@
 // The settings that say what may reach a bot, or what it may do, which it changes for itself from
 // its chat (#3873), as entries of `setting-changes.ts`: which bots may message it, whether it reads
-// About you, what it does without asking, and what it asks about before each use (#5129). Less goes
-// at once; more always asks on a card.
+// About you, what it does without asking, and what it asks about before each use (#5129, #9112).
+// Less goes at once; more always asks on a card.
 import { cleanText, ruledOut, type AllowedAction } from "@clawtrate/agents";
 import { basename } from "node:path";
 import type { SettingEntry } from "../setting-changes.ts";
@@ -149,6 +149,13 @@ function doing(action: AllowedAction): Doing {
 const isNames = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((each) => typeof each === "string");
 
+/** Whether `to` is `from` with something taken off and nothing else changed. */
+const takesOff = (from: unknown, to: unknown): boolean =>
+  isNames(from) &&
+  isNames(to) &&
+  to.length < from.length &&
+  to.every((each) => from.includes(each));
+
 export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
   /** The bots it takes no message from: `of` is the bot, the value its `closedTo`. */
   "messages-from": {
@@ -249,16 +256,23 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
       const bot = state.bot(botId);
       return bot && patterns.filter((each) => bot.askFirst.includes(each));
     },
-    // Only ever adds: a bot takes nothing off its list, whatever it asks for.
-    write: (of, value) => ({
+    access: (from, to) => (takesOff(from, to) ? "more" : "less"),
+    // It adds, or takes off this one entry, which asks on a card: never any other entry.
+    write: (of, value, from) => ({
       botId: asksFirstNamed(of).botId,
-      edit: { askFirst: { add: value } },
+      edit: {
+        askFirst: takesOff(from, value)
+          ? { remove: (from as string[]).filter((each) => !(value as string[]).includes(each)) }
+          : { add: value },
+      },
     }),
-    // The person's Undo takes off what the line put on, and nothing else.
+    // The person's Undo takes off what the line put on, and nothing else. What a line took off goes
+    // back on with the person's own command.
     putBack(state, of, was, commandId) {
       const { botId, patterns } = asksFirstNamed(of);
       const bot = state.bot(botId);
       if (bot === undefined || !isNames(was)) return { refused: "That bot does not exist." };
+      if (was.some((each) => !bot.askFirst.includes(each))) return undefined;
       const added = patterns.filter((each) => !was.includes(each));
       const askFirst = bot.askFirst.filter((each) => !added.includes(each));
       return {
@@ -273,13 +287,25 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
       const { botId, patterns } = asksFirstNamed(of);
       const bot = state.bot(botId);
       if (bot === undefined || !isNames(from) || !isNames(to)) return undefined;
-      // More of this one entry, and never less of it or any of another.
+      const doing = cleanText(askedDoing(patterns[0]!), COMMAND_CHARS);
+      if (takesOff(from, to)) {
+        const asks = `${bot.name} no longer asks each time before ${doing}.`;
+        return {
+          said: () =>
+            (ownOf(patterns[0]!) ? asks : `From its next run, ${asks}`) +
+            (bot.permissions === "ask"
+              ? "\nAsk before changes is still on, so it may still ask."
+              : ""),
+          undone: `${bot.name} asks each time before ${doing} again.`,
+          card: `Let ${bot.name} stop asking each time before ${doing}?`,
+        };
+      }
+      // More of this one entry, and never any of another.
       const adds =
         to.length > from.length &&
         from.every((each) => to.includes(each)) &&
         to.every((each) => patterns.includes(each));
       if (!adds) return undefined;
-      const doing = cleanText(askedDoing(patterns[0]!), COMMAND_CHARS);
       // Under the line, in small: the rule it still needs to hold. The bot runs as it says this, and
       // no bot runs with programs on its list and its program not asking before them.
       const asksPrograms = [...bot.askFirst, ...to].includes("shell");

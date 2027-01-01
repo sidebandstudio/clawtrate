@@ -1846,6 +1846,8 @@ export type EngineAgent = {
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
+  /** That sign-in has waited a while on its own page here, which may not have opened. */
+  signInSlow?: true;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
   /**
@@ -2165,15 +2167,17 @@ export type AgentAskEnd =
   | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
- * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
- * code, are for the screen that asked alone: never kept in the state, a log or an error.
+ * How `signInAgent` started: the engine's own answer. An address, and the device way's code, are for
+ * the screen that asked alone: never kept in the state, a log or an error.
  */
 /**
  * `id`, on a start: that sign-in's own mark, which its end carries as the agent's `lastSignInId`;
- * absent from an engine that doesn't give one.
+ * absent from an engine that doesn't give one. `link`, on one whose page opens on this computer: that
+ * page's address, where its program printed one, and with `takesCode` the page can end on a code for
+ * `sendAgentSignInCode`.
  */
 export type AgentSignInStart =
-  | { result: "started" | "already"; id?: string }
+  | { result: "started" | "already"; id?: string; link?: string; takesCode?: true }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
   /**

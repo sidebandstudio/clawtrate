@@ -1629,14 +1629,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(needsWidgets(connection) && { widgets }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
-        subscriptions: shell.subscriptions.map(({ home, ...each }) => ({
-          ...each,
-          ...(member && { limits: null }),
-          ...(home !== undefined && seesFolders(connection) && { home }),
-          ...(connection.needsPlan
-            ? programs?.signInOf(each)
-            : earlierSignIn(programs?.signInOf(each))),
-        })),
+        subscriptions: shell.subscriptions.map(({ home, ...each }) => {
+          const signIn = programs?.signInOf(each);
+          // As on an agent's row: only the app that starts one on this computer has its help.
+          if (signIn && !seesAccounts(connection)) delete signIn.signInSlow;
+          return {
+            ...each,
+            ...(member && { limits: null }),
+            ...(home !== undefined && seesFolders(connection) && { home }),
+            ...(connection.needsPlan ? signIn : earlierSignIn(signIn)),
+          };
+        }),
         // An app without the owner's scope signs in by code (`seesAccounts` is that scope).
         ...(programs === undefined
           ? {}

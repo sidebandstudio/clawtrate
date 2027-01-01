@@ -1,7 +1,6 @@
 // A failed turn is said once (parity F-301): the gateway's own row of the error is not a reply.
-import { newRun, type Run, type TranscriptItem } from "@clawtrate/core";
+import { echoesError, newRun, type Run, type TranscriptItem } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { echoesError } from "../src/Conversation.tsx";
 
 const row = (text: string): TranscriptItem => ({
   id: "a:1",

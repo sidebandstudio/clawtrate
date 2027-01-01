@@ -284,7 +284,7 @@ describe("a card for one of the engine's tools", () => {
       "Change how hard Pip thinks: High",
     );
     expect(engineToolPrompt("set_effort", { effort: "xhigh" }, { botName: "Pip" })).toBe(
-      "Change how hard Pip thinks: Xhigh",
+      "Change how hard Pip thinks: Extra high",
     );
     // The longest level a model's list may name is said whole, so no two read the same.
     const long = "x".repeat(100);

@@ -7,7 +7,7 @@
 
 import { typedMarks } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { foldCase } from "../src/work/reader-find.ts";
+import { foldCase } from "../src/work/fold-case.ts";
 
 /** Each place `query` is in `text`, letter case ignored, as Find looks: its offset and letters. */
 function found(text: string, query: string): string[] {

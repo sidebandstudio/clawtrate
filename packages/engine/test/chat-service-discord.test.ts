@@ -1,6 +1,7 @@
 // Discord through the channel service (#4187): what Discord signed is what counts, whatever the
 // service says beside it. Its key and signatures are made for the test; nothing is Discord's.
 import { describe, expect, it } from "vitest";
+import type { ServiceWaiting } from "../src/wire/frames.ts";
 import {
   chatEngine,
   chatService,
@@ -231,6 +232,96 @@ it("#4187: after its fifteen minutes an answer is in Clawtrate alone", async () 
     engine.call("post", { seq: waits!.seq, digest: waits!.reply!.digest }),
   ).rejects.toThrow("already settled");
   expect(service.texts()).toEqual([]);
+});
+
+describe("an answer in a server whose address went with a restart", () => {
+  /** An engine that starts again with the card of a command's answer shown there. */
+  const shown = async () => {
+    const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+    service.deliver(linkId, at.interaction());
+    await soon(() => expect(service.cards()).toHaveLength(1));
+    const [{ reply, seq, taskId }] = (await engine.waiting()) as [ServiceWaiting];
+    const { card } = service.cards()[0]!;
+    const press = () => {
+      const pressed = at.interaction({ type: 3, data: { custom_id: `post ${card}` } });
+      service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
+      return pressed;
+    };
+    const startsAgain = async () => {
+      await engine.close();
+      const again = await chatEngine(service, {
+        home: engine.home,
+        clock: engine.clock,
+        config: { origin: service.origin, discordKey: at.key },
+      });
+      await soon(() => expect(again.links()?.reachable).toBe(true));
+      const stands = () => again.call<ServiceWaiting[]>("waiting", { taskId });
+      return { again, stands };
+    };
+    return { engine, linkId, press, reply: reply!, seq, service, startsAgain, taskId };
+  };
+
+  it("#6396: is said to be in Clawtrate alone, and no Post is offered or taken", async () => {
+    const { press, reply, seq, service, startsAgain } = await shown();
+    const { again, stands } = await startsAgain();
+    expect(await again.waiting()).toEqual([]);
+    expect(again.links()?.waiting ?? []).toEqual([]);
+    expect(await stands()).toMatchObject([
+      { stands: "expired", reply: { text: "The light is on." } },
+    ]);
+    await expect(again.call("post", { seq, digest: reply.digest })).rejects.toThrow(
+      "already settled",
+    );
+    expect(await service.got(press().eventId)).toBe("let-go");
+    expect(service.texts()).toEqual([]);
+  });
+
+  it("#6396: isn't offered again where its post had failed", async () => {
+    const { engine, press, seq, service, startsAgain, taskId } = await shown();
+    service.sending = ({ what }) =>
+      what.as === "post" ? { outcome: "failed", why: "slow-down" } : { outcome: "posted" };
+    press();
+    await soon(async () =>
+      expect(await engine.call("waiting", { taskId })).toMatchObject([
+        { stands: "failed", reply: { again: true } },
+      ]),
+    );
+    service.sending = () => ({ outcome: "posted" });
+    const { again, stands } = await startsAgain();
+    const [failed] = await stands();
+    expect(failed).toMatchObject({ stands: "failed" });
+    expect(failed!.reply).not.toHaveProperty("again");
+    await expect(again.call("again", { seq })).rejects.toThrow("already settled");
+    expect(service.texts()).toEqual([]);
+  });
+
+  it("#6396: is in Clawtrate alone too when the press on it came to nothing", async () => {
+    const { linkId, press, service, startsAgain } = await shown();
+    service.sending = ({ what }) => (what.as === "post" ? "silent" : { outcome: "posted" });
+    const { eventId } = press();
+    await soon(() => expect(service.sends.map(({ what }) => what.as)).toContain("post"));
+    service.sending = () => ({ outcome: "posted" });
+    service.ready = { late: [{ linkId, eventId }] };
+    const { again, stands } = await startsAgain();
+    expect(await stands()).toMatchObject([{ stands: "expired" }]);
+    expect(await again.waiting()).toEqual([]);
+  });
+
+  it("#6396: still waits for Post where it was a message, which has no address to lose", async () => {
+    const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+    service.deliver(linkId, written());
+    await soon(() => expect(service.cards()).toHaveLength(1));
+    await engine.close();
+    const again = await chatEngine(service, {
+      home: engine.home,
+      config: { origin: service.origin, discordKey: at.key },
+    });
+    await soon(() => expect(again.links()?.reachable).toBe(true));
+    const [waits] = await again.waiting();
+    expect(waits).toMatchObject({ stands: "post" });
+    await again.call("post", { seq: waits!.seq, digest: waits!.reply!.digest });
+    expect(service.texts()).toEqual(["The light is on."]);
+  });
 });
 
 /**

@@ -1,18 +1,19 @@
 // What a room needs from its host. A room is one engine's or one installation's part of the
 // service: a Durable Object on Cloudflare, an object over one SQLite file on Node. Rooms call each
 // other through these ports alone, with plain values.
-import type {
-  ChatDelivery,
-  ChatEnded,
-  ChatFace,
-  ChatFileSend,
-  ChatGot,
-  ChatRead,
-  ChatReadCall,
-  ChatSend,
-  ChatSendOutcome,
-  ChatServiceName,
-  ChatServicePlace,
+import {
+  CHAT_KEPT_MS,
+  type ChatDelivery,
+  type ChatEnded,
+  type ChatFace,
+  type ChatFileSend,
+  type ChatGot,
+  type ChatRead,
+  type ChatReadCall,
+  type ChatSend,
+  type ChatSendOutcome,
+  type ChatServiceName,
+  type ChatServicePlace,
 } from "@clawtrate/core";
 import type { Seal } from "./crypto.ts";
 import type { Deleted, Heard, ListenerCall } from "./listener/protocol.ts";
@@ -299,8 +300,8 @@ export const DAY = 24 * 60 * MINUTE;
 export const HOLD_MS = 2 * MINUTE;
 /** How the id of a link's last event begins, whichever room makes it. */
 export const ENDED = "ended-";
-/** How long an id and its outcome are kept: a day at most, with time for `wake` to come late. */
-export const KEEP_MS = 23 * 60 * MINUTE;
+/** How long an id and its outcome are kept. */
+export const KEEP_MS = CHAT_KEPT_MS;
 const MAX_KEYS = 10_000;
 
 /**
