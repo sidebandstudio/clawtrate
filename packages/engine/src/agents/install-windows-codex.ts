@@ -127,10 +127,15 @@ const holder = (path: string, sum: string) =>
     `if ($opened -ne 0) {exit ${NOT_CHECKED}}`,
     "[Microsoft.Win32.RegistryKey]::FromHandle([Microsoft.Win32.SafeHandles.SafeRegistryHandle]::new($key,$true))",
     "}",
-    // On a PC that has none, Windows keeps one switch of these there, off.
+    // On a PC that has none, Windows keeps one switch of these there, off. Any other value there, and
+    // one that isn't read as a number that says off, is no clear answer.
     "foreach ($root in -2147483646,-2147483647) {",
     `$rules=& $open $root '${RESTRICTIONS}'`,
-    `if ($rules -and ($rules.SubKeyCount -gt 0 -or $rules.GetValue('AuthenticodeEnabled') -eq 1 -or @($rules.GetValueNames() | Where-Object {$_ -ne 'AuthenticodeEnabled'}).Count -gt 0)) {exit ${NOT_CHECKED}}`,
+    "if (!$rules) {continue}",
+    `if ($rules.SubKeyCount -gt 0) {exit ${NOT_CHECKED}}`,
+    "foreach ($name in $rules.GetValueNames()) {",
+    `if ($name -ne 'AuthenticodeEnabled' -or [string]$rules.GetValueKind($name) -ne 'DWord' -or $rules.GetValue($name) -ne 0) {exit ${NOT_CHECKED}}`,
+    "}",
     "}",
     // Each place a policy for the whole PC or from its managers is kept. PowerShell calls one it
     // can't read unset and one it doesn't know restricted, so each place is read here too, and a no

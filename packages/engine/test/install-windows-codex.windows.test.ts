@@ -54,6 +54,14 @@ const set = (hive: "$machine" | "$person", key: string, policy: string, on = tru
   // A group policy says beside it that it is on; PowerShell passes over one that doesn't.
   (key === GROUP_POLICY && on ? "; $at.SetValue('EnableScripts',1)" : "");
 
+/** Lines that set the one switch of software restriction policies that a PC without any has too. */
+const signerRules = (hive: "$machine" | "$person", value: string) =>
+  `$machine.CreateSubKey('${RESTRICTIONS}').DeleteValue('AuthenticodeEnabled')` +
+  `; ${hive}.CreateSubKey('${RESTRICTIONS}').SetValue('AuthenticodeEnabled',${value})`;
+/** From here on no value's kind can be read. */
+const UNREADABLE =
+  "Update-TypeData -TypeName Microsoft.Win32.RegistryKey -MemberType ScriptMethod -MemberName GetValueKind -Value {throw 'a stand-in'} -Force";
+
 /** What runs before the holder's first line: the hives in the registry's place, `lines` in them. */
 const standIn = (machine: string, person: string, lines: string) => `
 $t=[AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('Hives'),'Run').DefineDynamicModule('Hives').DefineType('Hives','Public, Class')
@@ -283,14 +291,27 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
           `$at=$person.CreateSubKey('${RESTRICTIONS}'); $at.SetValue('DefaultLevel',262144)`,
           "could-not-check",
         ],
+        "rules-none-may-run": [
+          `$at=$person.CreateSubKey('${RESTRICTIONS}'); $at.SetValue('DefaultLevel',0)`,
+          "could-not-check",
+        ],
         "rules-of-files": [
           `[void]$machine.CreateSubKey('${RESTRICTIONS}\\0\\Hashes')`,
           "could-not-check",
         ],
-        "rules-of-signers": [
-          `$at=$machine.CreateSubKey('${RESTRICTIONS}'); $at.SetValue('AuthenticodeEnabled',1)`,
-          "could-not-check",
-        ],
+        // The machine's is off in every other case.
+        "signers-person-off": [signerRules("$person", "0"), "ran"],
+        ...Object.fromEntries(
+          (["$machine", "$person"] as const).flatMap((hive) =>
+            Object.entries({
+              on: signerRules(hive, "1"),
+              unknown: signerRules(hive, "2"),
+              text: signerRules(hive, "'0','String'"),
+              // Its name is there, and reading it fails.
+              unreadable: `${signerRules(hive, "0")}; ${UNREADABLE}`,
+            }).map(([name, has]) => [`signers-${hive.slice(1)}-${name}`, [has, "could-not-check"]]),
+          ),
+        ),
         "pc-signed": [set("$machine", OWN_POLICY, "RemoteSigned"), "ran"],
         lets: [set("$machine", GROUP_POLICY, "Unrestricted"), "ran"],
         own: [set("$person", OWN_POLICY, "Restricted"), "ran"],
@@ -384,7 +405,7 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
   );
 
   it(
-    "#2109: a script that ends PowerShell itself never counts as installed, whatever it says as it ends",
+    "#2109: a script that ends with `exit 0`, or ends its process itself with 0, never counts as installed",
     async () => {
       const [left, ended] = await Promise.all([
         install(`${CODEX_PATH}\nexit 0`, {
