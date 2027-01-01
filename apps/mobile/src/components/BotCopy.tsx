@@ -448,11 +448,14 @@ export function DuplicateSheet({
   state,
   bot,
   onClose,
+  onMaking,
 }: {
   state: ClawtrateState;
   bot: Bot;
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
+  /** The copy is being made, or what came of it is known. */
+  onMaking?: (making: boolean) => void;
 }) {
   const { send, redact, client } = useRuntime();
   const [stamp] = useState(() => openedOn(state.connection));
@@ -484,6 +487,7 @@ export function DuplicateSheet({
           : null));
   const [selection] = useState(() => selectedForCopy(bot, state.connection.gatewayId));
   const ended = (outcome: BotCopyOutcome) => {
+    onMaking?.(false);
     if (!live.current) return;
     if (outcome.kind === "made") return close.current(outcome.plan.botId);
     if (outcome.kind === "unconfirmed") {
@@ -504,6 +508,7 @@ export function DuplicateSheet({
   const duplicate = () => {
     if (named === null || phase !== "form" || refusedName || notYet !== null) return;
     setPhase("making");
+    onMaking?.(true);
     send({
       type: "duplicateBot",
       botId: bot.id,

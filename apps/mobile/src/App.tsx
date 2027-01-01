@@ -444,6 +444,7 @@ function Screens({
   const [duplicating, setDuplicating] = useState<Bot | null>(
     destination?.name === "duplicate" ? destination.bot : null,
   );
+  const copying = useRef(false);
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
   const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
   useEffect(() => {
@@ -747,6 +748,8 @@ function Screens({
 
     setTap(null);
     setSettingsOpen(false);
+    // Only the sheet says what came of a copy on its way.
+    if (!copying.current) setDuplicating(null);
     setPaneSearching(false);
     // Each tap draws its chat afresh, even when that task was open already.
     if (tappedTo.name === "task") {
@@ -2496,6 +2499,9 @@ function Screens({
           onClose={(copy) => {
             setDuplicating(null);
             if (copy !== null) openBot(copy);
+          }}
+          onMaking={(making) => {
+            copying.current = making;
           }}
         />
       )}
