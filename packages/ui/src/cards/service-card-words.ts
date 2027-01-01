@@ -114,7 +114,10 @@ export function outcomeWords(
     return { title: "Posting…", line: `Waiting for ${name} to confirm it.` };
   if (stands === "expired")
     return {
-      title: `Not posted. ${name} stopped waiting, so the answer is only here.`,
+      title:
+        service === "discord"
+          ? "The answer is here, but it can no longer be posted to Discord."
+          : `Not posted. ${name} stopped waiting, so the answer is only here.`,
       line: null,
     };
   // The link went while it was on its way: nobody can say now whether it is there.

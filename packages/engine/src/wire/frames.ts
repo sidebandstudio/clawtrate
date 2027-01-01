@@ -395,6 +395,12 @@ export interface Message {
    */
   from?: PersonShown;
   /**
+   * With a team, on a message a person sent: it doesn't name this app's person as its sender, so the
+   * engine refuses them to have it sent again at a plan's reset (`message.at-reset`), and no other
+   * message goes with it (`saidInto`). Absent from an engine before it.
+   */
+  notAtReset?: true;
+  /**
    * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
    * the person's own. Also on one with no `from`, where the label over the message before it stands
    * for it too. An app from before this leaves it alone.
@@ -753,7 +759,7 @@ export const REPLY_PREVIEW_CHARS = 512;
  * What a person said into the run of their message `first`, that one first and the rest in order:
  * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
  * run and those it retries. A message that got a run of its own is in none of them, and one that
- * `went` again by itself has gone already.
+ * `went` again by itself has gone already. One marked `notAtReset` goes with no other.
  */
 export function saidInto(
   first: Message,
@@ -764,6 +770,8 @@ export function saidInto(
   const more = messages.filter(
     (each) =>
       each.id !== first.id &&
+      !first.notAtReset &&
+      !each.notAtReset &&
       each.role === "person" &&
       // A client sent it: no routine's, no other bot's and none of the engine's own words.
       each.commandId !== null &&
@@ -3692,6 +3700,8 @@ export interface SubscriptionSignIn {
   lastSignInId?: string | null;
   /** As on an agent's row (#6713). */
   signingInId?: string | null;
+  /** As on an agent's row (#8994). */
+  signInSlow?: true;
   /**
    * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
    * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
@@ -3937,6 +3947,11 @@ export interface ShellAgent {
    */
   launcherRefused?: true;
   /**
+   * With `unchecked` only: the program is there and doesn't start, not even to say its version.
+   * One that Windows doesn't start at all is `launcherRefused`.
+   */
+  doesntStart?: true;
+  /**
    * With `unknown` only: the program isn't signed in, and all it can run are its own models.
    * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
    */
@@ -3972,7 +3987,8 @@ export interface ShellAgent {
   updateFrom?: string;
   /**
    * With `programNeeds`, on Windows: the last look found the very copy the one before it found, the
-   * same file saying the same version. Never where it is: that is a path of the person's.
+   * same file saying the same version. Never where it is: that is a path of the person's. With one
+   * that doesn't start, on any system: the same file, not changed since.
    */
   sameCopy?: true;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
@@ -4044,6 +4060,12 @@ export interface ShellAgent {
   installUnfinished: boolean;
   /** While the sign-in program the engine started runs. */
   signingIn: boolean;
+  /**
+   * That sign-in, whose page opens on the engine's computer, has waited for `SIGN_IN_SLOW_MS`, and
+   * its program still runs: the page may not have opened. Only Claude Code's and Codex's own, and
+   * only told to an app that starts them.
+   */
+  signInSlow?: true;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
   /**
@@ -4192,6 +4214,12 @@ export interface ShellTask extends Task {
    * only to who may write in the task. Absent while one can join, and from an engine before it.
    */
   sendsApart?: true;
+  /**
+   * While a turn of it runs: the messages waiting in it that `queued.send-now` would not tell to that
+   * turn, by their ids, as the turn holds words that aren't their person's alone. Said only to who
+   * may write in the task. Absent while there are none, and from an engine before it.
+   */
+  waitingApart?: string[];
   /**
    * While a run of it is in progress, one a request holds included: the machine bots work on it runs
    * on, by its session's id, whatever its bot moved to since; null for this engine's own computer.
@@ -4657,6 +4685,8 @@ export interface HelpProgram {
   state: AgentState;
   /** With `not-found` (`ShellAgent.launcherRefused`); absent from an engine before it. */
   launcherRefused?: true;
+  /** The program is there and doesn't start (`ShellAgent.doesntStart`), whatever `state` a bot's own is in. */
+  doesntStart?: true;
   version?: string;
   /** The command a person runs to sign in, where it is the program's own; null otherwise. */
   signInCommand: string | null;
@@ -5125,6 +5155,8 @@ export interface ShellMove {
    * go once it is taken out.
    */
   cantGo?: string;
+  /** Where the unfinished copy is, for someone who can manage this move. */
+  unfinished?: { engineId: string; botId: string; createdAt: number };
 }
 
 /**

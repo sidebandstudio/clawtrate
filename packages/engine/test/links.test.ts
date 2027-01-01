@@ -26,7 +26,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may send but not read.
 const SENDER = "sender-secret-5c1f-4a2e-8d73-9b0e";
@@ -99,13 +99,6 @@ async function engine(
     for (const resolve of held.splice(0)) resolve();
   };
   return { port: started.port, given, steered, release };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

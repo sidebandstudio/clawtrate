@@ -41,7 +41,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 import { ASKED_HERE } from "../src/tools/start-brief.ts";
 import { taskResult } from "../src/turns/task-result.ts";
 import type { Handoff, StateView, Turn } from "../src/types.ts";
@@ -79,13 +79,6 @@ function agent(scripts: (readonly ScriptStep[])[][], { canSteer = false } = {}) 
     },
   };
   return { adapter, prompts, opened, steers };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 /** What each of `calls` returns to the session of `server`, called as its program calls it. */

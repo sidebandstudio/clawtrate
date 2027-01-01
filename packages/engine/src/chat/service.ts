@@ -23,6 +23,7 @@ import type {
 } from "@clawtrate/core/chat-service";
 import {
   CHAT_CARD_MAX,
+  CHAT_KEPT_MS,
   CHAT_SEND_MAX_AGE_MS,
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
@@ -224,7 +225,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 
 /** The id of what is said of a message once: the same each time, also after a restart. */
 const fixedId = (
-  what: "card" | "last" | "new chat" | "result",
+  what: "card" | "last" | "lost chat" | "new chat" | "result",
   { eventId, linkId }: Sign,
 ): string => createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
 const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
@@ -333,6 +334,7 @@ export class ChatServices {
       origin: config.origin,
       key,
       clock,
+      at: () => this.#served(),
       uploads,
       bytes,
       reach: (ms) => this.#socket.within(ms),
@@ -340,6 +342,7 @@ export class ChatServices {
     this.#out = new ChatOut({
       db,
       clock,
+      at: () => this.#served(),
       socket: this.#socket,
       files,
       token: (seq) => this.#tokens.get(seq),
@@ -359,11 +362,19 @@ export class ChatServices {
       },
       written: (seq) => this.#written(seq),
     });
+    // An address at Discord is in memory alone, so an answer that would need a yes to go there no
+    // longer can. Whoever looks at it reads that, in place of a Post that fails.
+    db.exec(
+      `UPDATE chat_events SET reply_until = 0
+       WHERE reply_until > 0 AND EXISTS (
+         SELECT 1 FROM chat_links l WHERE l.id = link_id AND l.service = 'discord'
+           AND (answer_digest IS NOT NULL OR ifnull(chat_events.audience, l.audience) = 'shared'))`,
+    );
     // What the engine before this one left there.
     const signs = db
       .prepare(
         `SELECT seq, link_id, thread_id, event_id, reply_until,
-           iif(c.seq IS NULL, NULL, received_at) AS unsure
+           iif(c.seq IS NULL, NULL, provider_at) AS unsure
          FROM chat_signs JOIN chat_events USING (seq) LEFT JOIN chat_cards c USING (seq)`,
       )
       .all();
@@ -419,7 +430,10 @@ export class ChatServices {
     this.#closed = true;
   }
 
-  // --- What the service still has ---------------------------------------------------------------
+  /** What the service's clock reads: it takes nothing that says it is from another time. */
+  #served(): number {
+    return this.#options.clock.now() + this.#ahead;
+  }
 
   /** The links the service may have. */
   #held(): string[] {
@@ -431,6 +445,8 @@ export class ChatServices {
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
     this.#results.clear();
+    const { proved = -Infinity } = this.#socket;
+    const away = at - (proved + this.#ahead);
     this.#ahead = at - this.#options.clock.now();
     this.chat.setRight();
     this.#canRead = reads === true;
@@ -446,6 +462,8 @@ export class ChatServices {
         const { linkId, threadId } = (each ?? {}) as Payload;
         if (stable(linkId) && typeof threadId === "string") this.#stopped(linkId, threadId);
       }
+      // So long that the service may have forgotten a Stop.
+      if (away >= CHAT_KEPT_MS) this.chat.outlived(at - CHAT_KEPT_MS, this.#ahead);
     } finally {
       this.#hushed = false;
     }
@@ -660,8 +678,6 @@ export class ChatServices {
     );
   }
 
-  // --- In ---------------------------------------------------------------------------------------
-
   #heard(frame: ChatHeard): void {
     if (frame.t === "place") return this.#seen(frame);
     if (frame.t === "revoked" || frame.t === "unrevoked") return this.#revoked(frame);
@@ -700,13 +716,21 @@ export class ChatServices {
     if (checked?.what.kind === "removed") this.#over(linkId, checked.what.why);
   }
 
-  #take({ direct, eventId, linkId, place, reply, sentAt, what }: Delivered): ChatGot["result"] {
+  #take({
+    direct,
+    eventId,
+    follows,
+    linkId,
+    place,
+    reply,
+    sentAt,
+    what,
+  }: Delivered): ChatGot["result"] {
     switch (what.kind) {
       case "removed":
         return "gone";
       case "stop":
-        this.chat.stop(place, linkId);
-        return "refused";
+        return this.chat.stop(place, linkId) ? "refused" : "duplicate";
       case "press": {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);
@@ -729,7 +753,7 @@ export class ChatServices {
         const carries = what.files.some((file) => !file.unreadable);
         if (what.kind === "message" && !carries && wantsNewChat(what.text))
           return this.#asksNew(eventId, linkId, place, reply);
-        const came = { linkId, eventId, place, sentAt, reply, direct };
+        const came = { linkId, eventId, place, sentAt, reply, direct, ...(follows && { follows }) };
         return this.#receive(came, text, files, others);
       }
     }
@@ -739,6 +763,7 @@ export class ChatServices {
     {
       direct,
       eventId,
+      follows,
       linkId,
       place,
       reply,
@@ -758,6 +783,7 @@ export class ChatServices {
       files,
       others,
       direct,
+      ...(follows && { follows }),
       sentAt,
       ahead: this.#ahead,
       ...(reply && { replyUntil: reply.until, alone: true }),
@@ -770,6 +796,10 @@ export class ChatServices {
       const { threadId } = place;
       const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
       this.#signs.set(received.seq, sign);
+      if (received.lost) {
+        const line = `Your last chat was ${received.lost} in Clawtrate, so this is a new one.`;
+        queueMicrotask(() => this.#tell(sign, true, eventId, line, fixedId("lost chat", sign)));
+      }
       this.#db.prepare("INSERT INTO chat_signs (seq) VALUES (?)").run(received.seq);
       // Its sign took the place of one there that waits for its person in Clawtrate.
       if (!reply)
@@ -792,8 +822,6 @@ export class ChatServices {
       if (is(sign)) this.#signs.set(seq, sign);
     this.#pauses();
   }
-
-  // --- A new chat -------------------------------------------------------------------------------
 
   /** One line to the person alone. In a place others read, only an offer can be that. */
   #tell(to: Sign, alone: boolean, card: string, text: string, sendId?: string): void {
@@ -972,7 +1000,7 @@ export class ChatServices {
             ? { as: "status", status: "waiting", why: "too-long" }
             : card;
       // The same id and time each time it goes, so it stands there once.
-      const at = unsure ?? this.#options.clock.now();
+      const at = unsure ?? this.#served();
       const sendId = fixedId("card", { ...to, eventId: digest });
       void this.#send(to, what, sendId, at).then((sent) => {
         const signed = this.#signs.get(seq);
@@ -1069,7 +1097,8 @@ export class ChatServices {
         let full = false;
         for (const target of targets) {
           const { sendId } = target;
-          this.#socket.call({ kind: "send", ...to, what, ...target, at }, (sent) => {
+          const then = at + this.#ahead;
+          this.#socket.call({ kind: "send", ...to, what, ...target, at: then }, (sent) => {
             if (typeof sent === "string") return;
             if (--left === 0) this.#results.delete(eventId);
             if (this.chat.pressed(seq) !== eventId) return;
@@ -1228,12 +1257,7 @@ export class ChatServices {
     return { as: "status", status: "failed", ...failed, ...event };
   }
 
-  #send(
-    to: Sign,
-    what: ChatSend["what"],
-    sendId: string = randomUUID(),
-    at = this.#options.clock.now(),
-  ) {
+  #send(to: Sign, what: ChatSend["what"], sendId: string = randomUUID(), at = this.#served()) {
     const send = { sendId, at, what };
     return this.#out.send({ ...addressOf(to), ...send });
   }
@@ -1246,8 +1270,6 @@ export class ChatServices {
   #tooLong(to: Sign): void {
     void this.#send(to, { as: "status", status: "waiting", why: "too-long" });
   }
-
-  // --- Reading the linked channel ---------------------------------------------------------------
 
   readonly channel: ChannelReads = {
     from: (turnId) => this.chat.fromChannel(turnId),
@@ -1369,8 +1391,6 @@ export class ChatServices {
     if (why === "expired") return { refused: OVER };
     return { refused: typeof result === "string" ? UNREACHABLE : NOT_READING };
   }
-
-  // --- Linking ----------------------------------------------------------------------------------
 
   /** The person a call is from, when they may link. */
   #who(caller: Caller | undefined): { from: From; personId: string } | undefined {

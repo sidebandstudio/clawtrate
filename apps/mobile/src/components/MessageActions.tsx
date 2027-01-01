@@ -17,6 +17,7 @@ import {
   draftDiscarded,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
+  readsRightToLeft,
   sameStamp,
   unansweredSend,
   WHOLE_READ_TASK_CHANGED,
@@ -110,7 +111,7 @@ import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, CopyIcon } from "./icons.tsx";
-import { Txt, foldState } from "./ui.tsx";
+import { RIGHT_TO_LEFT, Txt, foldState } from "./ui.tsx";
 
 /** How long a finger holds a message before its menu opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -206,6 +207,7 @@ const say = (words: string) =>
  * for. The words of a draft stay (`drafts.ts`).
  */
 export function useMessageActions({
+  tightQuote,
   taskKey,
   transcript,
   botName,
@@ -218,6 +220,7 @@ export function useMessageActions({
   branched,
   makeRoutine,
 }: {
+  tightQuote: boolean;
   taskKey: string;
   transcript: Transcript | undefined;
   botName: string;
@@ -758,6 +761,7 @@ export function useMessageActions({
     inlineQuote: openQuote && inlineOps && (
       <InlineQuoteBar
         key={`${openQuote.messageId}:${openQuote.passage.at}:${openQuote.passage.text.length}`}
+        short={tightQuote}
         bot={inlineOps.bot}
         passage={openQuote.passage}
         sends={openQuote.sends}
@@ -1465,10 +1469,11 @@ function QuotedBody({
   return (
     <View
       style={{
-        borderLeftWidth: 2,
-        borderLeftColor: c[color],
-        paddingLeft: S["space-3"],
+        borderStartWidth: 2,
+        borderStartColor: c[color],
+        paddingStart: S["space-3"],
         opacity: 0.85,
+        ...(readsRightToLeft(text) && { direction: "rtl" }),
       }}
     >
       <SentTextBody text={text} color={color} selectable={selectable} />
@@ -1487,20 +1492,29 @@ function SentTextBody({
 }) {
   const links = useContext(ThreadLinksContext);
   const held = useHeldText();
+  const rightToLeft = readsRightToLeft(text);
+  const direction = rightToLeft && RIGHT_TO_LEFT;
   const nodes = links && color === "bubble-user-text" ? sentThreadLinks(text) : null;
   return nodes ? (
     <ThreadLine
       nodes={nodes}
       mine
+      rightToLeft={rightToLeft}
       spoken={held}
       renderText={(nodes) => (
-        <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+        <Txt
+          size={TOUCH.bodyText}
+          color={color}
+          style={direction}
+          selectable={selectable}
+          {...held}
+        >
           {inlineText(nodes)}
         </Txt>
       )}
     />
   ) : (
-    <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+    <Txt size={TOUCH.bodyText} color={color} style={direction} selectable={selectable} {...held}>
       {text}
     </Txt>
   );

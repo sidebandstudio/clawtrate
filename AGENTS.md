@@ -24,7 +24,7 @@ Clawtrate may keep credentials only in the cases below. Every other sign-in, key
 - **Clawtrate accounts** are optional. Signing in helps a person find their machines. It gives no access to an engine, a bot or a connected account. Keep the sign-in on the device in protected storage. Make and keep private device keys there. Only the engine grants access. The relay may forward encrypted traffic between approved devices and the engine. It never gets the keys to read it, an engine credential or a pairing code. Without an account, the app and the engine never contact these services.
 - **Connections** may hold a Google sign-in. Use `openid` and `email` to identify the account. Match grants by Google’s stable account ID and show the verified email address. Never match grants by address. The token stays in the keychain on the engine's machine. Only the owner changes grants, separately for each bot and account. A new bot starts with everything Off. The engine keeps an access log, including attempts it refuses. Start with reading and drafting. Send is Off or Ask, never Allow. Each send needs approval of the exact recipients, subject and message. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval.
 - **Slack and Discord** use official Clawtrate apps.
-  - _What the service holds._ A separate service may keep an encrypted Slack installation token, the Discord app’s own bot login and the links it serves. A Discord reply token stays in memory only until the reply ends or expires. The service can read addressed messages, replies, their files and what a bot reads from its linked channel, in transit. It never stores or logs any of it. No bot gets a token.
+  - _What the service holds._ A separate service may keep an encrypted Slack installation token, the Discord app’s own bot login and the links it serves. A Discord reply token stays in memory only until the reply ends or expires. The service can read addressed messages, replies, their files and what a bot reads from its linked channel, in transit. A question whose computer can't be reached waits in memory for up to two minutes. The service never writes any of it down or logs it. No bot gets a token.
   - _Who can link and start work._ Only an Owner may link a direct message or channel to one bot. Only the person who linked it may start work there, even on an engine with several Owners.
   - _Who it is._ Match people and destinations by stable IDs. The engine verifies Discord’s own signature on each command and press. A mention in a Discord server has none, so it can start only an answer.
   - _Reading a channel._ A bot may read the last messages of the one public Slack channel it is linked to, only while the person who linked it keeps Read channel on. That starts Off.
@@ -105,11 +105,13 @@ A builder may change this layout when it has a reason. Record the reason in `doc
 
 ## Before you hand over
 
+While editing, run `pnpm check:changed` and the affected browser specs. Keep the running process and collect its exit status. Avoid fixed sleeps and restarting a slow check to see how far it got.
+
 Run the [checks](CONTRIBUTING.md#checks). `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm e2e:engine` and `pnpm visual` must pass, and `pnpm check:packaged` too when you change packaging or the main process. Read the visual records that `pnpm visual:update <spec>` writes before you commit them.
 
 A check that fails only sometimes is a defect. Find out whether the app or the check is wrong before you touch the check. A test that passed only on CI's retry still needs fixing.
 
-Follow [Pull requests](CONTRIBUTING.md#pull-requests) for the issue, the title, the body, pictures and review. When asked to merge, use the merge queue, and leave the branch alone when only `main` has moved. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and pull request titles.
+Follow [Pull requests](CONTRIBUTING.md#pull-requests) for the issue, the title, the body, pictures and review. When asked to merge, use the merge queue, and leave the branch alone when only `main` has moved. Use completion notifications when available. Verify the latest run on the queue commit before reporting a pass. Leave co-author trailers, "generated with" lines and tool credits out of commit messages and pull request titles.
 
 ## Documentation
 

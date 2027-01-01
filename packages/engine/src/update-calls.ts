@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { isFull } from "./record-copy.ts";
 import type { EngineRecord } from "./record.ts";
 import type { DirectCall } from "./server.ts";
+import { roomSaid, type UpdateRoomSaid } from "./update-words.ts";
 import { VERSION_PATTERN } from "./version.ts";
 
 /**
@@ -37,10 +38,10 @@ export type UpdateOutcome =
   | { result: "updated"; from: string; to: string }
   /**
    * The program's refusal (`refusal.ts`), `cut-off`, `turns-running`, or `not-supported`; `missing`
-   * with `no-room`: how many bytes more have to be free. `inApp`, with `not-packaged`: the desktop
-   * app runs this engine, and updates it with itself.
+   * with `no-room`: how many bytes more have to be free, and `room` how many have to be and are.
+   * `inApp`, with `not-packaged`: the desktop app runs this engine, and updates it with itself.
    */
-  | { result: "failed"; reason: string; missing?: number; inApp?: true };
+  | { result: "failed"; reason: string; missing?: number; room?: UpdateRoomSaid; inApp?: true };
 
 /**
  * Starts `clawtrate-engine update <args>` as a program outside the engine's service, its output to a
@@ -87,9 +88,11 @@ export function outcomeOf(printed: string | undefined): UpdateOutcome {
   if (typeof said.refused === "string" && /^[a-z-]{1,32}$/.test(said.refused)) {
     const { missing } = said;
     const more = Number.isSafeInteger(missing) && (missing as number) > 0;
+    const room = roomSaid(said.room);
     return {
       ...{ result: "failed", reason: said.refused },
       ...(more && { missing: missing as number }),
+      ...(room && { room }),
     };
   }
   return UNEXPECTED;

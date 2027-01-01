@@ -201,6 +201,7 @@ import {
   askOf,
   keepSend,
   keepWaiting,
+  lookedAt,
   keyIn,
   NO_ROOM,
   onKeptSends,
@@ -356,7 +357,7 @@ import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, sentBy, takesChats } from "./whose.ts";
-import { isMac, shortcutKeys } from "./shortcut-keys.ts";
+import { command, isMac, shortcutKeys } from "./shortcut-keys.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -924,11 +925,12 @@ export function cancelEdit(
 }
 
 /** Send on the row of a message that Cancel left beside the box: it goes as it was, once. */
-export function sendCanceled(
+export async function sendCanceled(
   bridge: ClawtrateBridge,
   taskKey: string,
   { name, send }: WaitingSend,
-): void {
+): Promise<void> {
+  await lookedAt(send.id);
   const { said: _said, canceled: _canceled, ...original } = send;
   const kept = keepWaiting(name, original);
   if (kept) sendAsItWas(bridge, keyIn(name, send), taskKey, kept, original);
@@ -1270,9 +1272,6 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList | File[]) => void;
-
-export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
-  isMac() ? event.metaKey : event.ctrlKey;
 
 /** Whether the composer holds a message: words, or a file, chip, quote or task with none. */
 export const holdsContent = (draft: {
@@ -2909,6 +2908,7 @@ export function Composer({
       state.tasksByBot[bot.id]?.some((task) => task.key === taskKey && task.sendsApart === true) ===
       true,
   );
+  const waitingApart = useWaitingApart(taskKey);
   const decided =
     sendsApart || !canJoin(files.length > 0 || reading !== null)
       ? "queue"
@@ -5140,7 +5140,9 @@ export function Composer({
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
-        steers={canJoin(message.attachments.length > 0)}
+        steers={
+          canJoin(message.attachments.length > 0) && waitingApart?.includes(message.id) !== true
+        }
         act={act}
         engine={engine}
         offline={!connected}
@@ -6541,6 +6543,15 @@ function isLive(run: Run): boolean {
 const queuedWords = (runsHeld: boolean) =>
   runsHeld ? "Sends after the update" : "Sends when it's done";
 
+/** The chat's waiting messages that its run can't be told, by whose words it holds (`waitingApart`). */
+export const useWaitingApart = (taskKey: string | undefined): string[] | undefined =>
+  useClawtrateSelector(
+    (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((task) => task.key === taskKey)?.waitingApart,
+  );
+
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
   const { bots, accounts, workMachines, connection } = useClawtrateState();
@@ -6639,7 +6650,7 @@ export function ShelfRow({
   taskKey: string;
   stopping: boolean;
   asking: boolean;
-  /** False when the engine says the running turn takes no message: it refuses Tell it now then. */
+  /** False when the engine says the running turn doesn't take it: it refuses Tell it now then. */
   steers: boolean;
   /**
    * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send

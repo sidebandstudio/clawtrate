@@ -71,6 +71,7 @@ function facts(
       agent,
       state: stands,
       ...(stands === "not-found" && row?.launcherRefused && { launcherRefused: true as const }),
+      ...(row?.doesntStart && { doesntStart: true as const }),
       ...(row?.version === undefined ? {} : { version: row.version }),
       signInCommand: row?.signInCommand ?? null,
     };

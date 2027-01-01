@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import type { ShownWidget } from "./widgets.ts";
 import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
@@ -997,6 +998,11 @@ export type Task = {
    */
   sendsApart?: true;
   /**
+   * On the engine, while a run of it goes on: the waiting messages that run can't be told, by their
+   * ids, as it holds someone else's words.
+   */
+  waitingApart?: string[];
+  /**
    * On the engine, the machine its run in progress is on (`WorkMachine.id`), whatever its bot moved
    * to since; null for the engine's own computer. Absent with no run in progress, and from an engine
    * that doesn't say.
@@ -1497,6 +1503,11 @@ export type TranscriptItem = {
   /** On the engine, a message in the person's place of a chat brought over from another app. */
   broughtOver?: true;
   /**
+   * On the engine, with a team: it refuses this person to have the message sent again at a plan's
+   * reset. An engine from before says nothing, and refuses the press.
+   */
+  notAtReset?: true;
+  /**
    * On the engine, with a team, to a Member: the message isn't theirs to cancel, take back, send
    * now, delete or unlink.
    */
@@ -1796,6 +1807,11 @@ export type EngineAgent = {
    */
   launcherRefused?: true;
   /**
+   * With `unchecked`: it is there and doesn't start, and `installCommand` installs that copy again.
+   * Absent from an engine from before it.
+   */
+  doesntStart?: true;
+  /**
    * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */
@@ -1823,11 +1839,13 @@ export type EngineAgent = {
   updateTo?: string;
   /** The same, where any later one will do too. */
   updateFrom?: string;
-  /** On Windows, too old: the last look found the same copy as the one before, not updated since. */
+  /** Too old, or not starting: the last look found the same copy as the one before, not changed since. */
   sameCopy?: true;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
+  /** That sign-in has waited a while on its own page here, which may not have opened. */
+  signInSlow?: true;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
   /**
@@ -1938,6 +1956,8 @@ export type EngineUpdateState =
       detail?: EngineUpdateDetail;
       /** With `no-room`: how many bytes more have to be free, where the engine said it. */
       missing?: number;
+      /** With `no-room`: how many have to be free and how many are, where the engine said both. */
+      room?: UpdateRoom;
       ssh?: EngineUpdateSsh;
     };
 
@@ -2145,15 +2165,17 @@ export type AgentAskEnd =
   | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
- * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
- * code, are for the screen that asked alone: never kept in the state, a log or an error.
+ * How `signInAgent` started: the engine's own answer. An address, and the device way's code, are for
+ * the screen that asked alone: never kept in the state, a log or an error.
  */
 /**
  * `id`, on a start: that sign-in's own mark, which its end carries as the agent's `lastSignInId`;
- * absent from an engine that doesn't give one.
+ * absent from an engine that doesn't give one. `link`, on one whose page opens on this computer: that
+ * page's address, where its program printed one, and with `takesCode` the page can end on a code for
+ * `sendAgentSignInCode`.
  */
 export type AgentSignInStart =
-  | { result: "started" | "already"; id?: string }
+  | { result: "started" | "already"; id?: string; link?: string; takesCode?: true }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
   /**

@@ -24,7 +24,8 @@ export const LINES = {
     `${bot}'s computer can't be reached right now. If it's back within a day, the answer comes here or in Clawtrate.`,
   /** In the place of that one after a day. */
   wasAway: (bot: string) => `${bot}'s computer wasn't back in time. Ask again.`,
-  gone: (bot: string) => `${bot} isn't in Clawtrate any more. Link another bot there.`,
+  /** Only the link is known to be gone. Its bot may still be in Clawtrate. */
+  gone: () => "No bot is linked here anymore. Link one in Clawtrate.",
   busy: (bot: string) => `${bot} has too much to do right now, so this won't run. Try again soon.`,
   refused: (bot: string) => `${bot} can't answer right now. You can see why in Clawtrate.`,
   /** The engine never gets such a message, so there is nothing to see in Clawtrate. */
@@ -61,6 +62,10 @@ export const LINES = {
   "new-chat": () => "Start a new chat",
   see: () => "See it",
   stop: () => "Stop",
+  /** To whoever pressed it, as the working line alone goes without a word. */
+  stopped: () => "Stopped.",
+  /** To a Stop that never reached the engine, which has too much on its hands. */
+  stopLost: () => "Stop didn't get through. Press it again.",
   notYours: () => "This is for the person who asked.",
   threadName: () => "Clawtrate",
   // In a Discord server everyone reads these, so they say nothing of the bot, its work or the

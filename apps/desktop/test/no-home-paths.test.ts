@@ -24,6 +24,7 @@ it("names no home directory in any tracked file", () => {
     } catch {
       return [];
     }
+    if (!HOME.test(text)) return [];
     return text
       .split("\n")
       .map((line, i) => (HOME.test(line) ? `${path}:${i + 1}` : null))

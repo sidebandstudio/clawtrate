@@ -39,7 +39,7 @@ import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { addPerson, BEFORE_LAST_MIGRATION } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const CHILD = fileURLToPath(new URL("./resume-child.ts", import.meta.url));
 const ENV = { ENGINE_TEST: "yes" };
@@ -91,13 +91,6 @@ async function start(
   const engine = await startEngine({ home, ownerSecret: SECRET, agents, env: ENV, ...more });
   onTestFinished(() => engine.close());
   return engine;
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

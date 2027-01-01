@@ -2,7 +2,7 @@
 // then the ones with no run left and the paused ones; and the templates a new routine can start
 // from. A row opens the routine's page; with admin access it has its switch and its menu.
 
-import type { Bot, Routine, WorkMachine } from "@clawtrate/core";
+import { CLOCK_HOURS, type Bot, type Routine, type WorkMachine } from "@clawtrate/core";
 import type { MouseEvent, ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
@@ -68,12 +68,13 @@ export const monthDay = (ms: number) =>
     day: "numeric",
   }).format(ms);
 
-/** "6:00 PM" as its time and its half of the day, in `tz`. */
+/** "6:00 PM" as its time and its half of the day, none on a 24-hour clock, in `tz`. */
 function clockParts(ms: number, tz: string): [string, string] {
   const words = new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     hour: "numeric",
     minute: "2-digit",
+    ...CLOCK_HOURS,
   }).format(ms);
   const [time = words, half = ""] = words.split(/\s+/u);
   return [time, half];
@@ -115,7 +116,7 @@ function cadence(routine: Routine, clock?: ReturnType<typeof rowClock>): string 
   if (words.written) return "Custom schedule";
   // With no next run, the button's name still includes the scheduled time shown on the row.
   if (clock?.time && clock.next === null) return words.text + (clock.zone ? ` ${clock.zone}` : "");
-  return words.text.replace(/ at \d{1,2}:\d{2}\s[AP]M$/u, "");
+  return words.text.replace(/ at \d{1,2}:\d{2}(?:\s[AP]M)?$/u, "");
 }
 
 /** Off, with a time still to come once it is resumed. */
@@ -157,7 +158,7 @@ function limitSkip(routine: Routine): string | null {
 /** Its last run, for a screen reader, on the viewer's day: "Last today, done", "No runs yet". */
 function lastWords(routine: Routine, now: number, wait?: string): string {
   if (routine.lastRunAt === null) return "No runs yet";
-  const day = when(routine.lastRunAt, now, viewerZone()).replace(/ \d+:\d+\s[AP]M$/u, "");
+  const day = when(routine.lastRunAt, now, viewerZone()).replace(/ \d+:\d+(?:\s[AP]M)?$/u, "");
   if (routine.waitingSessionKey && routine.lastStatus === "ok") return `Last ${day}`;
   const limit = limitSkip(routine);
   if (limit) {

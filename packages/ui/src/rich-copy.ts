@@ -19,7 +19,7 @@ import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
 import type { Nodes, Parent, PhrasingContent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 import { addressBeside, isFileLink } from "./link-paths.ts";
 import { inLines, LINES } from "./message-lines.ts";
 import { nestingOf } from "./work/artifact.ts";

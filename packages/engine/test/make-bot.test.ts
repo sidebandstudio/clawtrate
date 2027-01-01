@@ -36,8 +36,6 @@ const HOLD: ScriptStep[] = [
   { type: "say", pieces: ["Done"] },
 ];
 
-/** Ada's refusal outside its main chat, which its failed card shows the person too. */
-const NOT_MAIN = "Ada makes new bots only from its main chat.";
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';
@@ -283,21 +281,32 @@ describe("make_bot", () => {
     },
   );
 
-  it("is refused from a check-in's turn, another bot's message, a task it started and any task but its main one", async () => {
+  it("#9108: a bot makes the new bot in a chat that isn't its main one, with its line there, and Undo takes it away", async () => {
+    const e = await engine();
+    const side = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    await e.say(side, "Make me a second bot for flights.");
+    const made = await e.call(side, "make_bot", { name: "Scout", job: "Finds flights." });
+    expect(made.error).toBe(false);
+    expect(botIds(e.record)).toContain("scout");
+    const last = e.record.snapshot(side).messages.at(-1);
+    expect(last).toMatchObject({ text: "Ada made Scout.", line: { kind: "bot-made" } });
+    await e.finish();
+    expect(e.undo(lineOf(last).makeId)).toMatchObject({ status: "accepted" });
+  });
+
+  it("is refused from a check-in's turn, another bot's message and a task it started", async () => {
     const e = await engine([{ name: "Ada" }, { name: "Bo" }]);
     const ask = { name: "Scout", job: "Finds flights." };
     const main = e.mainOf("ada");
 
-    // A task of its own that is not its main one, and a task it started from there.
-    const other = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
-    await e.say(other);
-    expect(await e.call(other, "make_bot", ask)).toEqual(refused(NOT_MAIN));
-    const started = await e.call(other, "start_task", {
+    // A task it started.
+    await e.say(main);
+    const started = await e.call(main, "start_task", {
       handoff: "background",
       message: "Make me a bot.",
     });
     const own = await e.runningTask(started.text);
-    expect(await e.call(own, "make_bot", ask)).toEqual(refused(NOT_MAIN));
+    expect(await e.call(own, "make_bot", ask)).toEqual(refused(NOT_ASKED));
     await e.finish();
 
     // Another bot's message.
@@ -307,7 +316,7 @@ describe("make_bot", () => {
       message: "Make a bot.",
     });
     const fromBo = await e.runningTask(sent.text);
-    expect(await e.call(fromBo, "make_bot", ask)).toEqual(refused(NOT_MAIN));
+    expect(await e.call(fromBo, "make_bot", ask)).toEqual(refused(NOT_ASKED));
     await e.finish();
 
     // A check-in it scheduled in its main task, run.
@@ -829,9 +838,9 @@ describe("a record from before bots made bots", () => {
   });
 });
 
-it("#8638: a bot outside its main chat explains the limit without giving device directions", () => {
-  for (const words of [TOOLS_RULES, makeBot.description]) {
-    expect(words).toContain("only from your main chat.");
-    expect(words).not.toMatch(/choosing your name in the sidebar|your row on Home/);
-  }
+it("#9108: a bot is told to make a new bot in whichever chat the person asks", () => {
+  expect(TOOLS_RULES).toContain("in whichever chat they ask");
+  expect(makeBot.description).toContain("any chat with you");
+  for (const words of [TOOLS_RULES, makeBot.description])
+    expect(words).not.toMatch(/only (from|in) your main/);
 });

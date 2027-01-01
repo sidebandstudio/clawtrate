@@ -330,7 +330,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             id: "access",
             role: "system",
             ordinal: 2,
-            text: "Otto can't use a Google account yet.",
+            text: "Otto needs access to Google for this.",
             line: { kind: "google-access", botId: "otto", botSequence: 7 },
           },
         ];

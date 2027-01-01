@@ -7,6 +7,7 @@ import {
   firstWords,
   MAX_QUOTES,
   QUOTE_CUT_WORDS,
+  readsRightToLeft,
   splitQuotes,
 } from "@clawtrate/core";
 import { useState, type ReactNode } from "react";
@@ -187,11 +188,18 @@ export function QuotedText({ text, words }: { text: string; words: (rest: string
       {quotes.length > 0 && (
         <div className="sent-quotes">
           {quotes.map((quote, index) => (
-            <blockquote className="sent-quote" data-testid="sent-quote" key={index}>
+            <blockquote
+              className="sent-quote"
+              data-testid="sent-quote"
+              dir={!fromCode(quote.where) && readsRightToLeft(quote.text) ? "rtl" : undefined}
+              key={index}
+            >
               <p className="sent-quote-from">
-                {[quote.title, shownPlace(quote.where), quote.cut ? QUOTE_CUT_WORDS : null]
-                  .filter(Boolean)
-                  .join(" · ")}
+                <bdi>
+                  {[quote.title, shownPlace(quote.where), quote.cut ? QUOTE_CUT_WORDS : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </bdi>
               </p>
               <p className="sent-quote-text" data-code={fromCode(quote.where) || undefined}>
                 {passageText(quote.where, quote.text)}

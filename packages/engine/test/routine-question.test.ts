@@ -6,7 +6,7 @@ import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/ag
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { MAX_LANES, startEngine, type StartEngineOptions } from "../src/index.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -26,13 +26,6 @@ const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 const works: ScriptStep = { type: "pause", ms: 1 };
 const scripted = (turns: ScriptStep[][], sleep = () => new Promise<void>(() => {})) =>
   new ScriptedAgent({ turns, clock: { sleep } });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 /** An engine whose bot has an hourly routine; `sessions` are each session's turns, in order. */
 async function hourly(

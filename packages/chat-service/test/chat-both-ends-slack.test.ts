@@ -203,6 +203,27 @@ it("#5896: a late new chat at Slack starts the chat before the later question ru
   expect(ends.given).toHaveLength(1);
 });
 
+it("#9164: in Slack the next message goes on with the chat, and says so when that was deleted", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  ends.answer = () => "The blue one.";
+  await person.types("Which one?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER, "The blue one."]));
+  await ends.quiet();
+  const first = ["person: Is the light on?", `bot: ${ANSWER}`];
+  const [chat] = await ends.chats();
+  expect(chat).toEqual([...first, "person: Which one?", "bot: The blue one."]);
+
+  await ends.engine.ask("command", "task.delete", { taskId: ends.engine.tasks()[0]!.id });
+  await person.types("And the red one?");
+  const line = "Your last chat was deleted in Clawtrate, so this is a new one.";
+  await soon(() => expect(person.sees()).toEqual([ANSWER, "The blue one.", line, "The blue one."]));
+  expect(await ends.chats()).toEqual([["person: And the red one?", "bot: The blue one."]]);
+});
+
 it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
   const ends = await bothEnds();
   const { engine, world } = ends;
@@ -277,6 +298,39 @@ it("#5895: mentioning only the app gives private help and a file alone starts a 
   expect(ends.given[0]).toContain("notes.txt");
 });
 
+it("#9162: 'Stopped.' comes once for what a Stop ended, and never while the answer still arrives", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { slack } = ends.world;
+  ends.answer = () => [{ type: "pause", ms: 60_000 }];
+  await ends.link(person, "own");
+  const first = await person.types("Is the light on?");
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await person.stops!(first);
+  await soon(() => expect(person.sees()).toEqual(["Stopped."]));
+  await person.stops!(first);
+  await ends.quiet();
+  expect(person.sees()).toEqual(["Stopped."]);
+
+  ends.answer = () => "A".repeat(4_000);
+  const posts = () => slack.of("chat.postMessage").filter(({ body }) => body.thread_ts === second);
+  const begins = ends.holds("A".repeat(4_000));
+  const second = await person.types("And the door?");
+  const release = slack.hold(second);
+  onTestFinished(release);
+  begins();
+  await soon(() => expect(posts()).toHaveLength(1));
+  await person.stops!(second);
+  release();
+  await soon(() => expect(posts()).toHaveLength(2));
+  await ends.quiet();
+  expect(
+    posts()
+      .map(({ body }) => String(body.text))
+      .join(""),
+  ).toBe("A".repeat(4_000));
+});
+
 it("#5895: Stop removes the working message when Slack declines its own status", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);
@@ -292,7 +346,7 @@ it("#5895: Stop removes the working message when Slack declines its own status",
   await soon(() => expect(person.sees()).toEqual(["Maple is working on it."]));
   await soon(() => expect(ends.given).toHaveLength(1));
   await person.stops!(thread);
-  await soon(() => expect(person.sees()).toEqual([]));
+  await soon(() => expect(person.sees()).toEqual(["Stopped."]));
   await ends.quiet();
   expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
 });
@@ -785,4 +839,24 @@ describe("a bot that may read its linked Slack channel", () => {
       new Set(["conversations.replies"]),
     );
   });
+});
+
+it("#6381: a question that waited doesn't begin once the app was removed, though the engine's room missed that", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  await ends.offline();
+  await person.types("Is the light on?");
+  await ends.waits(1);
+  world.host.lost.add("ended");
+  await world.post(world.event({ type: "app_uninstalled" }));
+  await world.host.settled();
+  world.host.lost.clear();
+  await ends.waits(1);
+  await ends.online();
+  await soon(() => expect(ends.engine.links()?.links).toMatchObject([{ trouble: "app-removed" }]));
+  await ends.waits(0);
+  expect(ends.given).toEqual([]);
+  expect(await ends.chats()).toEqual([]);
 });

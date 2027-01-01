@@ -6,7 +6,7 @@ import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
 import type { Nodes, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 
 /** `markdown` parsed as GitHub-flavored Markdown, without source positions. */
 export function parseMarkdownTree(markdown: string): Root {

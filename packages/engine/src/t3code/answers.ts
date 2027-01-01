@@ -260,6 +260,10 @@ const NOTHING_SENT: readonly RegExp[] = [
   /^The message is empty\.$/u,
 ];
 
+/** Whether T3 Code's error line says that it isn't running. */
+export const saysNotRunning = (line: string): boolean =>
+  /^No running T3 Code server uses /u.test(line);
+
 /** Whether T3 Code's error line says for sure that nothing was sent or started. */
 export const saysNothingSent = (line: string): boolean =>
   NOTHING_SENT.some((each) => each.test(line));

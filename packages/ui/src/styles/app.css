@@ -31,6 +31,12 @@ textarea {
   color: inherit;
 }
 
+/* Each line typed is read the way its first letter is. */
+input,
+textarea {
+  unicode-bidi: plaintext;
+}
+
 /* Body text wraps pretty, so a short paragraph doesn't end on one word alone either (rule 26).
    Before the titles' rule: a title that is a paragraph stays balanced. */
 :where(p, li) {
@@ -148,8 +154,9 @@ textarea {
   place-items: center;
 }
 
+/* Not `visibility: hidden`: where these words are the button's only name, a screen reader keeps it. */
 .copy-face > .copy-face-was {
-  visibility: hidden;
+  opacity: 0;
 }
 
 .copy-face-check {
@@ -644,6 +651,7 @@ textarea {
 .task-title {
   flex: 1;
   min-width: 0;
+  text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1214,6 +1222,16 @@ textarea {
   margin-top: var(--chat-gap, var(--space-4));
 }
 
+/* What comes after the three things to try, in the same section or the next (#9154). */
+.first-suggestions + :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .first-suggestions:last-child)
+  + :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line),
+.history-section:has(> .first-suggestions:last-child)
+  + .history-section
+  > :is(.turn, .action, .thought, .run-line, .card, .messaged, .peer-line):first-child {
+  margin-top: var(--chat-gap, var(--space-4));
+}
+
 /* And what the bot does after the person's message, as far from it: every card of the family, a
    question's and an approval's among them (#4731). */
 .turn[data-role="user"] + :is(.action, .thought, .run-line, .card, .messaged, .peer-line),
@@ -1434,25 +1452,25 @@ textarea {
 
 .md ul,
 .md ol {
-  padding-left: 1.3em;
+  padding-inline-start: 1.3em;
 }
 
 /* GFM task lists (remark-gfm): drop the bullet and hang the checkbox beside the first line. */
 .md ul.contains-task-list {
   list-style: none;
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 
 .md li.task-list-item {
   position: relative;
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
 }
 
 .md li.task-list-item > input[type="checkbox"],
 .md li.task-list-item > p:first-child > input[type="checkbox"] {
   position: absolute;
   top: calc((1lh - 0.95em) / 2);
-  left: 0;
+  inset-inline-start: 0;
   width: 0.95em;
   height: 0.95em;
   margin: 0;
@@ -1626,13 +1644,20 @@ button.thread-link:hover {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
 }
 
+.md [data-each-line] {
+  unicode-bidi: plaintext;
+}
+
 .md blockquote {
-  padding-left: 12px;
-  border-left: 2px solid var(--border-strong);
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-strong);
   color: var(--text-muted);
 }
 
 .md code {
+  /* Code reads left to right in a sentence that doesn't: "--force" keeps its dashes in front. */
+  direction: ltr;
+  unicode-bidi: isolate;
   /* A span that wraps keeps its padding and corners on every line. */
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -1677,9 +1702,10 @@ button.thread-link:hover {
 
 .md th,
 .md td {
-  padding: 8px 12px 8px 0;
+  padding-block: 8px;
+  padding-inline: 0 12px;
   border-bottom: 1px solid var(--border);
-  text-align: left;
+  text-align: start;
 }
 
 .md tr:last-child td {
@@ -3532,19 +3558,24 @@ button.thread-link:hover {
   animation: edge-fade linear both !important;
   animation-timeline: scroll(self inline) !important;
   -webkit-mask-image: linear-gradient(
-    to right,
+    var(--fade-toward, to right),
     transparent,
     #000 var(--fade-start),
     #000 calc(100% - var(--fade-end)),
     transparent
   );
   mask-image: linear-gradient(
-    to right,
+    var(--fade-toward, to right),
     transparent,
     #000 var(--fade-start),
     #000 calc(100% - var(--fade-end)),
     transparent
   );
+}
+
+/* It scrolls from its right side, so it fades from there too. */
+.table-wrap[dir="rtl"] {
+  --fade-toward: to left;
 }
 
 .md .table-wrap {

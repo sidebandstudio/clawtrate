@@ -28,6 +28,7 @@
     "./version": "./src/version.ts",
     "./mark-words": "./src/devices/mark-words.ts",
     "./paired-words": "./src/devices/paired-words.ts",
+    "./gfm": "./src/gfm.ts",
     "./question-words": "./src/question-words.ts",
     "./fold": "./src/fold.ts",
     "./reply-tags": "./src/reply-tags.ts",
@@ -43,6 +44,7 @@
     "./update-lock": "./src/update-lock.ts",
     "./last-update": "./src/last-update.ts",
     "./program-folder": "./src/program-folder.ts",
+    "./record-room": "./src/record-room.ts",
     "./mac-unit": "./src/mac-unit.ts"
   },
   "scripts": {
@@ -53,7 +55,6 @@
     "@clawtrate/agents": "workspace:*",
     "@clawtrate/core": "workspace:*",
     "@clawtrate/import": "workspace:*",
-    "@homebridge/ciao": "1.3.12",
     "@modelcontextprotocol/sdk": "1.32.2",
     "croner": "10.0.1",
     "linkedom": "0.18.15",
@@ -67,6 +68,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@homebridge/ciao": "1.3.12",
     "@types/mdast": "4.0.4",
     "@types/node": "26.6.12",
     "@types/ws": "8.18.2",

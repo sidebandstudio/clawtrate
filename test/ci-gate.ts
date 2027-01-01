@@ -13,6 +13,21 @@ export function tracked(...pathspecs: string[]): string[] {
   return out.toString("utf8").split("\0").filter(Boolean);
 }
 
+// Git must match every path, even when another pattern covers all the same files.
+export function requiredFiles(pathspecs: string[], step?: string): string[] {
+  if (!pathspecs.length) return [];
+  try {
+    const out = execFileSync("git", ["ls-files", "-z", "--error-unmatch", "--", ...pathspecs], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    return out.split("\0").filter(Boolean);
+  } catch (cause) {
+    if (!step) throw cause;
+    throw new Error(`Could not list the inputs of "${step}"`, { cause });
+  }
+}
+
 // Playwright discovers files on disk, including new specs before git add.
 // Keep this list independent of the glob the shard planner uses.
 export function workingSpecs(cwd: string, suite: "visual" | "e2e-engine"): string[] {

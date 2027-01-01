@@ -178,7 +178,7 @@ test("#8966: a memory edited, added or forgotten leaves the keyboard on what is 
   await pane.getByRole("button", { name: "Save memory" }).press("Enter");
   await expect(edit("Feeds at dusk and dawn")).toBeFocused();
 
-  const add = pane.locator('[data-group="bot"]').getByRole("button", { name: /^Add/ });
+  const add = pane.locator('[data-group="bot"]').getByRole("button", { name: /^Add something/ });
   await add.press("Enter");
   await expect(text).toBeFocused();
   await pane.getByRole("button", { name: "Cancel" }).press("Enter");

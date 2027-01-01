@@ -23,8 +23,6 @@ import {
   readSync,
   renameSync,
   rmSync,
-  statfsSync,
-  statSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -34,12 +32,12 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { ASKS_NOT_YET, TWO_CONNECTED } from "./devices/rows.ts";
 import { clearEarlierAnswers, isUnfinished, planned, removalSeam } from "./earlier-answers.ts";
+import { RECORD, sizeOf } from "./record-room.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
 import { fileBlocked } from "./update-words.ts";
 
-/** The record in a home. */
-export const RECORD = "record.sqlite";
+export { freeBytes, RECORD, roomFor, roomNeeded, type FreeBytes } from "./record-room.ts";
 /**
  * How long a copy of the record from before a migration, and a record a restore set aside, are
  * kept: the date each goes is fixed when it is made, in its name.
@@ -448,21 +446,6 @@ const TEMP_NAME = /^\.record-copy-[0-9a-f]{12}$/;
 const LINK_PREFIX = ".record-copy-id-";
 const LINK_NAME = /^\.record-copy-id-[0-9a-f]{12}$/;
 
-/** Room kept past the record for its migration: a tenth of it, 64 MB at least. */
-const MARGIN_SHARE = 0.1;
-const MARGIN_MIN = 64 * 1024 * 1024;
-
-/** The room a copy of a record of `bytes` (its write-ahead file included) and its migration need. */
-export const roomNeeded = (bytes: number): number =>
-  bytes + Math.max(Math.ceil(bytes * MARGIN_SHARE), MARGIN_MIN);
-
-/** The bytes this user may write on the volume that holds `folder`. */
-export type FreeBytes = (folder: string) => number;
-export const freeBytes: FreeBytes = (folder) => {
-  const { bavail, bsize } = statfsSync(folder);
-  return bavail * bsize;
-};
-
 /**
  * A disk or quota that is full, as the system or SQLite (`SQLITE_FULL`) says it. Node has no name
  * for a full quota, so its error has only the number.
@@ -532,14 +515,6 @@ export function blockedBy(error: unknown, home: string): string {
   );
 }
 
-const sizeOf = (path: string): number => {
-  try {
-    return statSync(path).size;
-  } catch {
-    return 0;
-  }
-};
-
 const exists = (path: string): boolean => {
   try {
     lstatSync(path);
@@ -548,18 +523,6 @@ const exists = (path: string): boolean => {
     return false;
   }
 };
-
-/**
- * The room a copy of the record in `home` needs and the room there is, looked at without opening
- * the record, which its engine may hold.
- */
-export function roomFor(
-  home: string,
-  free: FreeBytes = freeBytes,
-): { needed: number; free: number } {
-  const path = join(home, RECORD);
-  return { needed: roomNeeded(sizeOf(path) + sizeOf(`${path}-wal`)), free: free(home) };
-}
 
 /**
  * Writes a file's bytes to the disk, or throws. Opened to write: Windows flushes only a file opened

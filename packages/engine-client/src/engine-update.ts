@@ -9,6 +9,7 @@ import {
   type EngineUpdateState,
   type Store,
 } from "@clawtrate/core";
+import { roomSaid } from "@clawtrate/engine/update-words";
 import type { Payload } from "@clawtrate/engine/wire";
 import type { EngineClock } from "./clock.ts";
 import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
@@ -58,15 +59,18 @@ const FAILURES: Record<EngineUpdateFailure, true> = {
 const UNEXPECTED: Failed = { phase: "failed", reason: "failed", detail: "unexpected" };
 
 /** The engine's answer that it was not made. */
-export const updateFailure = ({ reason, missing, inApp }: Payload): Failed => {
+export const updateFailure = ({ reason, missing, room, inApp }: Payload): Failed => {
   switch (reason) {
     case "cut-off":
       return { phase: "failed", reason: "failed", cutOff: true };
-    case "no-room":
+    case "no-room": {
+      const both = roomSaid(room);
       return {
         ...{ phase: "failed", reason: "failed", detail: reason },
         ...(typeof missing === "number" && missing > 0 && { missing }),
+        ...(both && { room: both }),
       };
+    }
     case "disk-full":
       return { phase: "failed", reason: "failed", detail: reason };
     case "not-packaged":

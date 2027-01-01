@@ -408,14 +408,16 @@ export interface ProgramSeen {
 export type AgentLook =
   /**
    * `launcherRefused`: on Windows, a `.cmd` of the program's name is on the PATH, and it is none
-   * Clawtrate starts (`notingLauncher`).
+   * Clawtrate starts (`notingLauncher`); or, with `brokenCopy`, the program is there and Windows doesn't
+   * start its file.
    */
-  | { readonly found: false; readonly launcherRefused?: true }
+  | { readonly found: false; readonly launcherRefused?: true; readonly brokenCopy?: string }
   /**
    * The program is there but could not be looked at: it did not start, ended badly or answered
-   * nothing usable. It says nothing of the sign-in.
+   * nothing usable. It says nothing of the sign-in. `brokenCopy`: it doesn't start, not even to say
+   * its version. That tells its file apart from any put there since, and is never shown.
    */
-  | { readonly found: true; readonly couldNotLook: true }
+  | { readonly found: true; readonly couldNotLook: true; readonly brokenCopy?: string }
   /**
    * `plan` is the plan's short name, only when the program reports a known one; `noPlanNamed` when it
    * named no paid one for the account it is signed in with. `models` is the
@@ -447,6 +449,15 @@ export type AgentLook =
 
 /** What a look answers when the program is there but could not be looked at. */
 export const COULD_NOT_LOOK: AgentLook = { found: true, couldNotLook: true };
+
+/**
+ * What a look answers when the program is there and doesn't start; `refused`: Windows doesn't start
+ * its file. `stamp`: what tells that file from another, empty when it can't be read.
+ */
+export const doesntStart = (refused: boolean, stamp = ""): AgentLook =>
+  refused
+    ? { found: false, launcherRefused: true, brokenCopy: stamp }
+    : { found: true, couldNotLook: true, brokenCopy: stamp };
 
 /** A model the agent's program offers, in its own words: data to show, never instructions. */
 export interface AgentModel {

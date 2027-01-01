@@ -3,6 +3,7 @@
 // are the host's (`engineIdOf`), since each host opens one in its own way.
 import {
   CHAT_FILE_MAX_BYTES,
+  CHAT_PROTOCOL,
   chatEngineId,
   chatFilePath,
   chatFileText,
@@ -12,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import { discordSigned, engineSigned, fromBase64url, slackSigned } from "./crypto.ts";
 import { DiscordRoom } from "./discord-room.ts";
+import { takes } from "./engine-room.ts";
 import { fileName, postFile, putFile, readFile } from "./files.ts";
 import { outcome, type InstallationRoom } from "./installation-room.ts";
 import {
@@ -330,9 +332,13 @@ export function createHandler(parts: Parts): Handler {
     };
     const engineId = chatEngineId(key);
     const path = chatFilePath(linkId, fileId ?? undefined);
-    const signed = chatFileText({ origin: settings.origin, method, path, at, ...given });
+    const version = headers.get("x-clawtrate-protocol") ?? "";
+    const protocol = Number(version);
+    const signed = chatFileText({ origin: settings.origin, method, path, at, ...given }, protocol);
     if (
       !engineId ||
+      !/^[1-9]\d{0,8}$/.test(version) ||
+      takes(protocol, parts.protocol ?? CHAT_PROTOCOL) !== "in" ||
       !(Math.abs(parts.now() - at) <= SIGNED_MS) ||
       !(await engineSigned(key, headers.get("x-clawtrate-signature") ?? "", signed))
     )

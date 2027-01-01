@@ -942,7 +942,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         held.clawtrateFixture.invoke = (command) => {
           held.commands.push(command);
           return command.type === "signInAgent"
-            ? Promise.resolve({ result: "started", id: "side-1" })
+            ? Promise.resolve({
+                ...{ result: "started", id: "side-1" },
+                link: "https://auth.example.invalid/oauth/authorize?state=synthetic",
+              })
             : Promise.resolve(undefined);
         };
         held.clawtrateFixture.setState((state) => ({
@@ -985,7 +988,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           accounts: {
             ...state.accounts,
             accounts: state.accounts.accounts.map((each) =>
-              each.id === "codex:side" ? { ...each, ownSigningIn: true as const } : each,
+              each.id === "codex:side"
+                ? { ...each, ownSigningIn: true as const, ownSigningInId: "side-1" }
+                : each,
             ),
           },
         }));
@@ -996,6 +1001,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(card.getByRole("status")).toHaveText("Waiting for Codex");
       await picture(page, `providers-named-signing-in-dark-${size.name}.png`);
+
+      // It has waited a while: the page again, but no command, which would sign in Codex's own.
+      const slow = (waits: boolean) =>
+        page.evaluate((waits) => {
+          (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.map((each) => {
+                if (each.id !== "codex:side") return each;
+                const { ownSignInSlow: _, ...own } = each;
+                return waits ? { ...own, ownSignInSlow: true as const } : own;
+              }),
+            },
+          }));
+        }, waits);
+      await slow(true);
+      await expect(card.getByRole("button")).toHaveText([
+        ...["Open the page again", "Copy link"],
+        ...["Start again", "Sign in with a code", "Cancel"],
+      ]);
+      await expect(card.locator("details")).toHaveCount(0);
+      await picture(page, `providers-named-no-page-opened-dark-${size.name}.png`);
+      await slow(false);
 
       // Cancelled with no answer: it may still run, so no other start is offered (#6858).
       await page.evaluate(() => {
@@ -1014,7 +1043,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("button")).toHaveText(["Check again", "Cancel"]);
       expect(await commands(page)).toEqual([
         { type: "signInAgent", agent: "codex", profileId: "codex:side" },
-        { type: "stopAgentSignIn", agent: "codex", profileId: "codex:side" },
+        { type: "stopAgentSignIn", agent: "codex", profileId: "codex:side", attempt: "side-1" },
       ]);
       await pictureOnly(page).toHaveScreenshot(`providers-named-stop-dark-${size.name}.png`);
     });
@@ -1322,6 +1351,62 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           model: "default",
         }),
       ]);
+    });
+
+    test("#8812: used up: no button at the reset for a message the engine would refuse there", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      // As on the engine: the message is in the chat, the run names it, and `marked` says the rest.
+      const asked = (marked: boolean) =>
+        page.evaluate((marked) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            transcripts: Object.fromEntries(
+              Object.entries(state.transcripts).map(([key, transcript]) => {
+                const run = transcript.runs.find((each) => each.error?.kind === "usage-limit");
+                const text = transcript.outbox[0]?.text;
+                const items = transcript.items.filter(({ id }) => id !== "asked");
+                const before = transcript.items.find(({ id }) => id === "asked");
+                if (!run || (!text && !before)) return [key, transcript];
+                const message = before ?? {
+                  id: "asked",
+                  role: "user" as const,
+                  timestamp: run.startedAt,
+                  blocks: [{ kind: "text" as const, text: text! }],
+                  model: null,
+                };
+                return [
+                  key,
+                  {
+                    ...transcript,
+                    items: [...items, { ...message, ...(marked && { notAtReset: true as const }) }],
+                    runs: transcript.runs.map((each) =>
+                      each === run
+                        ? { ...run, anchorItemId: "asked", anchorKeyed: true as const }
+                        : each,
+                    ),
+                    outbox: [],
+                  },
+                ];
+              }),
+            ),
+          }));
+        }, marked);
+      await asked(false);
+      await expect(page.getByText("backup log from last night")).toHaveCount(1);
+      await expect(card.getByTestId("try-at-reset")).toBeVisible();
+      await asked(true);
+      await expect(card.getByRole("button")).toHaveText([
+        "Move to Claude Code · Work",
+        "View in Providers",
+        "Get help",
+      ]);
+      await picture(page, `used-up-not-at-reset-dark-${size.name}.png`);
     });
 
     test("#5276: used up: its message waits for the reset with Cancel, and says after that it was tried again", async ({

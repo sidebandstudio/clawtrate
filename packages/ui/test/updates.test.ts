@@ -21,6 +21,7 @@ import {
   cleanupLine,
   inspectionFailureDetails,
   inspectionFailureLine,
+  needsRoomLine,
 } from "../src/update-restart.ts";
 
 const snapshot: DesktopUpdateSnapshot = {
@@ -149,6 +150,14 @@ const failures = {
   "artifact-changed": null,
   unreachable: null,
   "timed-out": null,
+  "proxy-sign-in":
+    "Couldn't check for updates. The proxy on this computer asks for a sign-in, which Clawtrate can't do.",
+  "proxy-refused": "Couldn't check for updates. The proxy on this computer refused the connection.",
+  "proxy-unreachable": "Couldn't check for updates. The proxy set on this computer didn't answer.",
+  "proxy-unsupported":
+    "Couldn't check for updates. Clawtrate can't use the kind of proxy set on this computer.",
+  "certificate-refused":
+    "Couldn't check for updates. The connection to the update source couldn't be verified.",
   "http-status": null,
   "address-refused": null,
   "redirect-refused": null,
@@ -191,6 +200,107 @@ it.each(Object.keys(failures) as DesktopUpdateFailure[])(
     }
   },
 );
+const PROXY_LINES = [
+  [
+    "proxy-sign-in",
+    (here: string) => `The proxy on ${here} asks for a sign-in, which Clawtrate can't do.`,
+  ],
+  ["proxy-refused", (here: string) => `The proxy on ${here} refused the connection.`],
+  ["proxy-unreachable", (here: string) => `The proxy set on ${here} didn't answer.`],
+  ["proxy-unsupported", (here: string) => `Clawtrate can't use the kind of proxy set on ${here}.`],
+] as const;
+const BY_BROWSER = " You can download the new version in your browser.";
+const NO_WAY_BY_HAND =
+  /Open download page|download\/windows|Install the update yourself|download the new|in your browser/i;
+it.each(PROXY_LINES)(
+  "#8656: a check or a download that fails with %s says why, and has the installer on Windows",
+  (reason, why) => {
+    for (const stage of ["check", "download"] as const) {
+      const state = { kind: "failed", stage, reason } as const;
+      const failed =
+        stage === "check" ? "Couldn't check for updates." : "Couldn't download the update.";
+      const again = stage === "check" ? "Try again" : "Check for updates";
+      const windows = render(state, {}, null, null, "Windows");
+      expect(windows.html).toContain(
+        `${failed} ${why("this PC")}${reason === "proxy-sign-in" && stage === "download" ? BY_BROWSER : ""}<`,
+      );
+      expect(windows.html).toContain("Install the update yourself");
+      expect(windows.html).toContain('href="https://clawtrate.dev/download/windows/"');
+      expect(windows.html.match(/data-variant="primary"/g)).toHaveLength(1);
+      expect(windows.actions).toEqual([again]);
+      expect(shownUpdateAction({ ...snapshot, state }, null, true)).toBe("Open download page");
+      // Nothing to download from here, so no words about it either.
+      for (const [device, here] of [
+        ["Mac", "this Mac"],
+        ["Linux", "this computer"],
+        [undefined, "this computer"],
+      ] as const) {
+        const { html, actions } = render(state, {}, null, null, device);
+        expect(html).toContain(`${failed} ${why(here)}<`);
+        expect(html).not.toMatch(NO_WAY_BY_HAND);
+        expect(actions).toEqual([again]);
+      }
+    }
+  },
+);
+it("#8656: other failed checks on Windows have no installer beside them", () => {
+  for (const reason of ["unreachable", "timed-out", "http-status", "malformed-feed"] as const)
+    expect(
+      render({ kind: "failed", stage: "check", reason }, {}, null, null, "Windows").html,
+    ).not.toMatch(NO_WAY_BY_HAND);
+});
+it("#8656: a download that fails with unreachable on Windows has the installer beside it", () => {
+  const state = { kind: "failed", stage: "download", reason: "unreachable" } as const;
+  const { html } = render(state, {}, null, null, "Windows");
+  expect(html).toContain("Couldn't download the update.<");
+  expect(html).toContain("Install the update yourself");
+  expect(html).toContain("Open download page");
+});
+it("#8656: a connection that couldn't be verified sends nobody to fetch an installer", () => {
+  const why = " The connection to the update source couldn't be verified.";
+  const installs = [
+    snapshot.install,
+    ...(["windows-all-users", "windows-folder-quote", "windows-registration-failed"] as const).map(
+      (reason) => ({ kind: "unavailable-in-this-build", reason }) as const,
+    ),
+  ];
+  const other = {
+    version: "1.1.0",
+    track: "stable",
+    state: { kind: "failed", stage: "download", reason: "write-failed" },
+  } as const;
+  for (const stage of ["check", "download"] as const) {
+    const state = { kind: "failed", stage, reason: "certificate-refused" } as const;
+    const failed =
+      stage === "check" ? "Couldn't check for updates." : "Couldn't download the update.";
+    for (const device of ["Windows", "Mac"])
+      for (const install of installs)
+        // Nor does another failed try that still stands beside it.
+        for (const tried of [{}, { lastFailure: other }]) {
+          const { html } = render(state, { install, ...tried }, null, null, device);
+          expect(html).toContain(failed + why + "<");
+          expect(html).not.toMatch(NO_WAY_BY_HAND);
+          expect(shownUpdateAction({ ...snapshot, install, ...tried, state }, null, true)).toBe(
+            stage === "check" ? "Try again" : "Check for updates",
+          );
+        }
+  }
+  // The same beside a later offer, while the page still says why the last try failed.
+  const lastFailure = {
+    version: "1.1.0",
+    track: "stable",
+    state: { kind: "failed", stage: "download", reason: "certificate-refused" },
+  } as const;
+  const offer = {
+    kind: "offered",
+    version: "1.1.0",
+    releaseDate: "2026-10-01",
+    offerId: "opaque",
+  } as const;
+  const { html } = render(offer, { lastFailure }, null, null, "Windows");
+  expect(html).toContain(`Clawtrate 1.1.0 wasn't installed. Couldn't download the update.${why}`);
+  expect(html).not.toMatch(NO_WAY_BY_HAND);
+});
 it("F-231: names the running and selected tracks and shows choices only with two sources", () => {
   const one = render({ kind: "not-checked" }, { tracks: snapshot.tracks.slice(0, 1) });
   expect(one.html).not.toContain("radio");
@@ -1345,6 +1455,53 @@ it("one filled button on the page: Restart to Update, else Download, else Update
     filled(render({ kind: "verified", offerId: "o", version: "1.1.0", size: 100 }, available).html),
   ).toEqual(["Restart to Update"]);
   expect(filled(render({ kind: "not-checked" }).html)).toEqual([]);
+});
+
+/** An update that waits for `needed` bytes where `free` are. */
+const waitsForRoom = (needed: number, free: number): DesktopUpdateSnapshot => ({
+  ...snapshot,
+  state: { kind: "verified", version: "1.1.0", offerId: "o", size: 100 },
+  install: { ...RESTART_READY, needsRoom: { needed, free } },
+});
+
+it("#8386: needed is rounded up and free down", () => {
+  for (const [needed, free, words] of [
+    [3_000_000_000, 1_800_000_000, "3 GB free. You have 1.8 GB."],
+    [2_910_000_001, 2_899_999_999, "3 GB free. You have 2.8 GB."],
+    // A hair short never reads as enough.
+    [3_000_000_000, 2_999_999_999, "3 GB free. You have 2.9 GB."],
+    [1_000_000_000, 999_999_999, "1 GB free. You have 999 MB."],
+    [999_100_000, 67_108_864, "1 GB free. You have 67 MB."],
+    [67_108_864, 0, "68 MB free. You have 0 MB."],
+  ] as const)
+    expect(needsRoomLine(waitsForRoom(needed, free))).toBe(
+      `This update needs ${words} Clawtrate stays on 1.0.0 until then.`,
+    );
+  expect(needsRoomLine({ ...waitsForRoom(2, 1), install: RESTART_READY })).toBeNull();
+});
+
+it("#8386: Settings and the panel say why the update waits, and offer Try again alone", () => {
+  const s = waitsForRoom(3_000_000_000, 1_800_000_000);
+  const line = "This update needs 3 GB free. You have 1.8 GB. Clawtrate stays on 1.0.0 until then.";
+  const { html, actions } = render(s.state, { install: s.install });
+  expect(firstRow(html)).toContain(line);
+  expect(greyLines(firstRow(html))).toBe(1);
+  expect(actions).toEqual(["Try again"]);
+  // Not a check: nothing says where one would look.
+  expect(html).not.toContain("for a newer build");
+  const panel = renderToStaticMarkup(
+    withBridge(
+      createElement(UpdateButton, {
+        reading: { ...idleReading, pending: null, snapshot: s },
+        waitingMessages: "",
+        onOpenUpdates: () => {},
+      }),
+    ),
+  );
+  expect(panel).toContain(`role="status">${line}</p>`);
+  expect(panel).toContain(">Try again</button>");
+  expect(panel).not.toContain(">Restart</button>");
+  expect(panel).not.toContain("keep working");
 });
 
 it("#6836: the panel shows three changes and counts only the remaining changes across upcoming builds", () => {
