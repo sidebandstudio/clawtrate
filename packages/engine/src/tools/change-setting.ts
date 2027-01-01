@@ -8,6 +8,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
+  mayAskFor,
   SETTINGS,
   settingCardId,
   ownerChangeRefusal,
@@ -17,7 +18,7 @@ import {
 import { settingKey } from "../setting-written.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { personBegan } from "../turns/run-limit.ts";
-import { ownersTurn, turnAsks, wordsMayManage } from "../turns/speaker.ts";
+import { turnAsks, wordsMayManage } from "../turns/speaker.ts";
 import { TURN_LIMIT_MAX_MINUTES, TURN_LIMIT_MIN_MINUTES } from "../wire/frames.ts";
 import type { Scope } from "../wire/protocol.ts";
 import { commandScope } from "../wire/scopes.ts";
@@ -62,9 +63,9 @@ function cardFirst(
 ) {
   const access = entry.access?.(from, to);
   if (context.record.view((state) => entry.billed?.(state, of, to))) return true;
+  if (entry.final || access === "more") return true;
   // Refused already where it would ask.
   if (entry.personsOnly) return false;
-  if (entry.final || access === "more") return true;
   if (access === "less") return runAsks(context, "manage", false);
   return runAsks(context, commandScope(entry.command));
 }
@@ -117,13 +118,14 @@ export function heldToRun(context: ToolContext): void {
 
 /**
  * Refuses a call that changes the setting `setting` in a run with words that aren't the original
- * owner's (`ownersTurn`). Before anything is looked up: what is set, and what isn't, is for the
+ * owner's (`mayAskFor`). Before anything is looked up: what is set, and what isn't, is for the
  * owner's words alone to be told.
  */
 export function heldToOwner(context: ToolContext, setting: string): void {
   heldToRun(context);
   const { record, turnId } = context;
-  if (turnId === undefined || !record.view((state) => ownersTurn(state, turnId)))
+  const entry = SETTINGS[setting]!;
+  if (turnId === undefined || !record.view((state) => mayAskFor(state, entry, turnId)))
     refuse(ownerChangeRefusal(setting));
 }
 
@@ -136,7 +138,7 @@ export async function ask(
   context: ToolContext,
   key: string,
   words: Pick<SettingWords, "card" | "whole">,
-  who?: { ownerOnly: true } | { byOwner: true },
+  who?: { ownerOnly: true } | { byOwner: true } | Record<string, never>,
 ): Promise<number> {
   const { record } = context;
   const turnId = runningTurn(context);
@@ -192,7 +194,8 @@ export async function changeSetting(
   const refused = context.refusal("setting.change.bot", payload);
   if (refused !== undefined) return refuse(refused);
   if (offered || cardFirst(context, before.entry, of, before.from, to)) {
-    await ask(context, settingKey(setting, of), before.words);
+    // Whoever may make the change themselves may allow it, where anyone who manages may ask for it.
+    await ask(context, settingKey(setting, of), before.words, before.entry.managers && {});
     // Allow does what the card showed: a change made meanwhile, or other names, isn't covered.
     const after = now(context, setting, of, to);
     const same =

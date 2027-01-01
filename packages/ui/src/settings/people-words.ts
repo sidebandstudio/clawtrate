@@ -3,6 +3,9 @@
 import type { MadeBy, Person, PersonRole } from "@clawtrate/core";
 import { clockTime } from "../format.ts";
 
+/** Settings opened at this row opens Invite itself. */
+export const INVITE_ROW = "invite-someone";
+
 export const PEOPLE_NAME = "People";
 
 /** The most of a joined device's name its notice shows. */

@@ -36,13 +36,7 @@ import { ENGINE_PROTOCOL, type WaitForYes } from "../src/index.ts";
 import { LAN_NO_ADDRESS, type LanSetUp } from "../src/lan/lan.ts";
 import { LAN_FOLDER, LAN_KEY_FILE, PIN_PATTERN } from "../src/lan/key.ts";
 import { Refusal } from "../src/refusal.ts";
-import {
-  runPair,
-  SERVE_FILE,
-  servedCommand,
-  servedProgram,
-  sharingOffCommand,
-} from "../src/serve.ts";
+import { runPair, SERVE_FILE, servedCommand, servedProgram } from "../src/serve.ts";
 import { typedProgram } from "../src/service.ts";
 import { startEngine } from "../src/start.ts";
 import { connect, freePort, manualClock, SECRET } from "./socket.ts";
@@ -1047,25 +1041,5 @@ describe("#4124: pair by the administrator", () => {
     expect(servedCommand(root, home, person)).toBe(TYPED);
     // Beside that folder is outside it, as before.
     expect(servedCommand(root, `${folder}-other/h`, person)).toBeUndefined();
-  });
-
-  it("#3873: what turns sharing off is typed as Settings has it, with the folder only where it isn't the default", () => {
-    const person = tempDir("person-");
-    const home = join(person, ".clawtrate-engine");
-    const root = join(home, "program");
-    mkdirSync(join(root, "1.0.0", "bin"), { recursive: true });
-    writeFileSync(join(root, "1.0.0", "bin", "clawtrate-engine"), "");
-    symlinkSync("1.0.0", join(root, "current"));
-    const program = join(root, "current", "bin", "clawtrate-engine");
-    expect(sharingOffCommand(root, home, person)).toBe(
-      "~/.clawtrate-engine/program/current/bin/clawtrate-engine sharing off",
-    );
-    mkdirSync(join(person, ".local", "bin"), { recursive: true });
-    symlinkSync(program, launcherFile(person));
-    expect(sharingOffCommand(root, home, person)).toBe("~/.local/bin/clawtrate-engine sharing off");
-    expect(sharingOffCommand(root, join(person, "my engine"), person)).toBe(
-      "~/.local/bin/clawtrate-engine sharing off --home ~/'my engine'",
-    );
-    expect(sharingOffCommand(undefined, home, person)).toBe("clawtrate-engine sharing off");
   });
 });

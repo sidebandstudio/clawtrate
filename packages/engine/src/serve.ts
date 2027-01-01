@@ -242,17 +242,6 @@ export function servedCommand(
   return typed && `sudo ${typed.program} pair --home ${typed.home}`;
 }
 
-/** What the person types on this computer to turn sharing off, its program as `servedCommand` has it. */
-export function sharingOffCommand(
-  programRoot: string | undefined,
-  home: string,
-  personHome: string,
-): string {
-  const typed = typedAs(programRoot, home, personHome);
-  const inHome = resolve(home) === defaultServeHome(personHome);
-  return `${typed?.program ?? "clawtrate-engine"} sharing off${inHome ? "" : ` --home ${typed?.home ?? home}`}`;
-}
-
 /**
  * The program and the home as a person types them; undefined where one is outside their home. A home
  * folder that is a link is told by the folder it leads to as well, as Node tells a program's own path.
@@ -334,7 +323,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ownerSecret: makeSecret(),
     waitForYes: "never",
     // No app is given the owner's credential, so none can turn sharing off.
-    sharingOffCommand: sharingOffCommand(options.programRoot, home, options.personHome),
+    sharingOffByApp: false,
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
     ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),

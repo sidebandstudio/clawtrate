@@ -1,0 +1,27 @@
+- status
+- region "Codex · Side project":
+  - button "Back to Providers": Providers
+  - heading "Codex · Side project" [level=3]
+  - paragraph: Sign in with the account for Side project.
+  - list:
+    - listitem:
+      - paragraph: Codex is signing you in
+      - paragraph: Finish there. This page shows Signed in when you're done.
+      - status: Waiting for Codex
+      - status: No page opened?
+      - button "Open the page again"
+      - button "Copy link"
+      - paragraph: The link works only in a browser on this computer.
+      - button "Start again"
+      - button "Sign in with a code"
+      - button "Cancel"
+  - button "Name Side project"
+  - term: New bots start here
+  - definition:
+    - switch "New bots start here"
+  - term: Bots on it
+  - definition: None yet
+  - button "See usage"
+  - button "Remove…"
+  - status
+- status

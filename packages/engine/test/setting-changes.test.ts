@@ -36,7 +36,7 @@ import {
   settingNotTheOwner,
   SETTINGS,
 } from "../src/setting-changes.ts";
-import { NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { MODEL_COST, NAME_IN_USE, subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
 import {
   askAgain,
@@ -51,8 +51,9 @@ import {
   setRunTimeLimit,
 } from "../src/tools/change-setting.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
+import { setBotModel } from "../src/tools/subscriptions.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
-import { setFastMode } from "../src/tools/run-settings.ts";
+import { setEffort, setFastMode, setRunLimit, setWeekLimit } from "../src/tools/run-settings.ts";
 import { notGivenTo } from "../src/tools/server.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
@@ -176,6 +177,11 @@ function setting({
     ok("turn.begin", { turnId });
     return turnId;
   };
+  /** From here on the tool is called in a new chat of Ada's. */
+  const newChat = () => {
+    const made = ok("task.create", { botId: "ada", title: "" });
+    taskId = String(made.events.find((event) => event.kind === "task.created")!.taskId);
+  };
   /** The run a routine of Ada's began, as Run now starts it, in a task of its own; its id. */
   const routine = () => {
     const checkIn = ok("checkin.create", {
@@ -216,6 +222,8 @@ function setting({
   const meanwhile: (() => void)[] = [];
   /** The subscriptions a look found signed out. */
   const signedOut = new Set<string>();
+  /** The models Codex's own list has. */
+  const models: unknown[] = [];
   const context = (): ToolContext =>
     ({
       botId: "ada",
@@ -224,8 +232,10 @@ function setting({
       turnId: record.view((state) => state.runningTurn(taskId)?.id),
       record,
       signal: new AbortController().signal,
+      now: () => at,
       canAsk: canAskOf,
       programs: {
+        list: () => [{ agent: "codex", modelsListed: true, models }],
         // It reads the record, as the engine's own does.
         signInOf: ({ id }: { id: string }) =>
           record.view((state) => state.subscription(id)) && {
@@ -271,13 +281,14 @@ function setting({
   const undo = (changeId: string) => commit("setting.undo", { changeId });
   const requests = () => record.snapshot(taskId).requests;
   return {
-    ...{ record, write, ok, commit, work, home, asked, routine, messaged, ended },
+    ...{ record, write, ok, commit, work, home, asked, newChat, routine, messaged, ended },
     taskId: () => taskId,
     ...{
       cards,
       answers,
       meanwhile,
       signedOut,
+      models,
       call,
       run,
       startsOn,
@@ -991,9 +1002,9 @@ describe("#9107: a bot turns on its fast mode", () => {
     s.asked();
     const lowered = (from: string, to: string) =>
       `Your effort went down from ${from} to ${to}, from your next run. The task shows it with Undo. ${SHORT}`;
-    expect(await faster(s)).toBe(lowered("high", "medium"));
+    expect(await faster(s)).toBe(lowered("High", "Medium"));
     expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
-    expect(await faster(s)).toBe(lowered("medium", "low"));
+    expect(await faster(s)).toBe(lowered("Medium", "Low"));
     expect(efforts(s)[1]).toMatchObject({ setting: "effort", from: "medium", to: "low" });
     // No level is lower, and there is no fast mode to offer: one sentence, and nothing changes.
     expect(await faster(s)).toBe(
@@ -1013,13 +1024,13 @@ describe("#9107: a bot turns on its fast mode", () => {
       // The effort is down before the card is answered.
       s.meanwhile.push(() => expect(ada(s)).toMatchObject({ effort: "medium", fast: false }));
       expect(await faster(s)).toBe(
-        "Your effort went down from high to medium, from your next run. The task shows it with " +
+        "Your effort went down from High to Medium, from your next run. The task shows it with " +
           `Undo. Fast mode was offered on a card and stays off. ${SHORT}`,
       );
       expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
       expect(s.lines()).toEqual([]);
       expect(await faster(s)).toBe(
-        "Your effort went down from medium to low, and fast mode is on, from your next run. The " +
+        "Your effort went down from Medium to Low, and fast mode is on, from your next run. The " +
           `task shows it with Undo. ${SHORT}`,
       );
       expect(ada(s)).toMatchObject({ effort: "low", fast: true });
@@ -1572,21 +1583,16 @@ describe("#3873: a bot changes its own access", () => {
       }
     });
 
-    it("#5129: only the person can remove a rule or change another bot's list", async () => {
+    it("#5129: only the person can change another bot's list", async () => {
       const s = setting();
       const askFirst = [own("message_bot")];
       for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
       s.asked();
       const asks = (more: Record<string, unknown>, name = "message_bot") =>
         s.call(askBeforeEachUse, { name, ...more });
-      const off = {
-        refused: `You can only add to this list. Only the person can take one off.${NOTHING}`,
-      };
-      expect(await asks({ on: false })).toEqual(off);
-      expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
       for (const on of [true, false, undefined])
         expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
-          refused: "You can only add to your own list. Only the person can change Kit's list.",
+          refused: "You can only change your own list. Only the person can change Kit's list.",
         });
       expect(await asks({ bot: "Nobody" })).toEqual({
         refused: `No bot of the person's has that name.${NOTHING}`,
@@ -1596,17 +1602,15 @@ describe("#3873: a bot changes its own access", () => {
       expect(s.lines()).toEqual([]);
     });
 
-    it("#5129: a bot only ever adds to its list: nothing it sends takes an entry off or puts another in its place", () => {
+    it("#5129, #9112: a bot's change is of the one entry it names: nothing it sends takes another off or puts one in its place", () => {
       const s = claude();
       const askFirst = [own("message_bot"), "shell", "mcp__mail"];
       s.ok("bot.update", { botId: "ada", askFirst });
       const turnId = s.asked();
       const tries: [string, unknown][] = [
-        ["ada:message_bot", []],
         ["ada:message_bot", null],
         ["ada:message_bot", ["web"]],
         ["ada:message_bot", [own("message_bot"), "web"]],
-        ["ada:shell", []],
         ["ada:shell", ["web"]],
         ["ada:mcp__mail", ["mcp__mail__send"]],
         ["ada:web", { remove: ["shell"] }],
@@ -1622,12 +1626,14 @@ describe("#3873: a bot changes its own access", () => {
       }
       expect(ada(s).askFirst).toEqual(askFirst);
       expect(s.lines()).toEqual([]);
-      // Whatever it is given, what it writes is an addition.
-      for (const value of [[], null, ["web"], { remove: ["shell"] }]) {
-        const wrote = s.record.view((state) =>
+      // What it writes takes off only what it is of, and whatever else it is given is an addition.
+      const write = (value: unknown) =>
+        s.record.view((state) =>
           SETTINGS["asks-first"]!.write("ada:shell", value, ["shell"], state),
         );
-        expect(wrote).toEqual({ botId: "ada", edit: { askFirst: { add: value } } });
+      expect(write([])).toEqual({ botId: "ada", edit: { askFirst: { remove: ["shell"] } } });
+      for (const value of [null, ["web"], { remove: ["shell"] }]) {
+        expect(write(value)).toEqual({ botId: "ada", edit: { askFirst: { add: value } } });
       }
     });
 
@@ -1795,6 +1801,85 @@ describe("#3873: a bot changes its own access", () => {
       expect(change("shell", "shell").status).toBe("refused");
       expect(change("message_bot", own("message_bot")).status).toBe("accepted");
       expect(ada(s).askFirst).toEqual([own("message_bot")]);
+    });
+
+    describe("#9112: a bot told it needn't ask before one thing", () => {
+      const stop = (s: Setting, name: string) => s.call(askBeforeEachUse, { name, on: false });
+      const ON = [own("message_bot"), "web", "mcp__mail__send"];
+      /** Ada, who asks before three things, in a run the person began. */
+      const asking = (askFirst = ON) => {
+        const s = claude();
+        s.ok("bot.update", { botId: "ada", askFirst });
+        s.asked();
+        return s;
+      };
+
+      it("#9112: only the press on its card takes that one thing off, and Undo puts it back", async () => {
+        const s = asking();
+        s.answers.push(DECLINE, ALLOW);
+        expect(await stop(s, "message_bot")).toEqual({ refused: DECLINED });
+        expect(ada(s).askFirst).toEqual(ON);
+        const said = "Ada no longer asks each time before messaging another bot.";
+        expect(await stop(s, "message_bot")).toBe(`${said}${TOLD}`);
+        expect(s.cards.map(({ prompt }) => prompt)).toEqual(
+          Array(2).fill("Let Ada stop asking each time before messaging another bot?"),
+        );
+        expect(ada(s).askFirst).toEqual(["web", "mcp__mail__send"]);
+        expect(texts(s)).toEqual([said]);
+        expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+        expect([...ada(s).askFirst].sort()).toEqual([...ON].sort());
+        expect(s.lines()[0]!.change).toMatchObject({
+          undone: true,
+          undoneText: "Ada asks each time before messaging another bot again.",
+        });
+      });
+
+      it("#9112: what its program does holds from the next run, and the line says when Ask before changes stays on", async () => {
+        const s = asking();
+        s.answers.push(ALLOW, ALLOW);
+        const web = "From its next run, Ada no longer asks each time before using the web.";
+        expect(await stop(s, "web")).toBe(`${web}${TOLD}`);
+        s.ok("bot.update", { botId: "ada", permissions: "ask" });
+        await stop(s, "message_bot");
+        expect(texts(s)[1]).toBe(
+          "Ada no longer asks each time before messaging another bot.\nAsk before changes is still on, so it may still ask.",
+        );
+      });
+
+      it("#9112: what isn't on the list changes nothing, and the bot is told what is", async () => {
+        const s = asking();
+        expect(await stop(s, "send_file")).toEqual({
+          refused:
+            "That isn't on what you ask about each time. Nothing was changed. On it: message_bot, web, mcp__mail__send.",
+        });
+        const all = asking(["mcp__mail", "mcp__mail__send"]);
+        expect(await stop(all, "mcp__mail__send")).toMatchObject({
+          refused: expect.stringContaining("All of mail is on your list too"),
+        });
+        for (const each of [s, all]) expect([each.cards, each.lines()]).toEqual([[], []]);
+      });
+
+      it("#9112: sending Gmail always asks, whatever the bot is told", async () => {
+        const s = asking();
+        expect(await stop(s, "send_gmail")).toEqual({
+          refused:
+            "Sending from a connected Google account always asks the person. Nothing was changed.",
+        });
+        expect(s.cards).toEqual([]);
+      });
+
+      it("#9112: a routine or another bot's message gets no card for it", async () => {
+        for (const began of ["routine", "messaged"] as const) {
+          const s = claude();
+          s.ok("bot.update", { botId: "ada", askFirst: ON });
+          await s[began]();
+          expect(await stop(s, "message_bot"), began).toMatchObject({
+            refused: expect.any(String),
+          });
+          expect(s.cards, began).toEqual([]);
+          expect(ada(s).askFirst, began).toEqual(ON);
+        }
+      });
     });
 
     it("#5129: in a routine's run it is refused, never put on a card", async () => {
@@ -2190,5 +2275,246 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     for (const by of [e.kit, e.noor])
       expect(await undo(by)).toMatchObject({ ok: false, reason: "Only the owner can do this." });
     expect(await undo(e.own)).toMatchObject({ ok: true });
+  });
+});
+
+describe("#9113: a bot's limits raised or taken off", () => {
+  const WEEK = { tokens: 1_000_000, pause: false, once: true };
+  /** Ada with both limits, in a run the person began. */
+  const limited = () => {
+    const s = setting();
+    s.ok("bot.update", { botId: "ada", runsADay: 10, weekLimit: WEEK });
+    s.asked();
+    const ada = () => s.record.view((state) => state.bot("ada"))!;
+    return { ...s, ada, kept: ada().weekLimit };
+  };
+
+  it("#9113: more runs a day, or no limit, go only by the press on a card with the old and the new one, and Undo puts the old back", async () => {
+    const s = limited();
+    const runs = (count: number) => s.call(setRunLimit, { runs_a_day: count });
+    s.answers.push(DECLINE, ALLOW, ALLOW);
+    expect(await runs(50)).toEqual({ refused: DECLINED });
+    expect(s.ada().runsADay).toBe(10);
+    expect(await runs(50)).toBe(`Ada raised its daily run limit from 10 to 50.${TOLD}`);
+    expect(s.ada().runsADay).toBe(50);
+    expect(await runs(0)).toBe(`Ada took off its daily run limit of 50.${TOLD}`);
+    expect(s.ada().runsADay).toBeNull();
+    expect(s.cards.map(({ prompt }) => prompt)).toEqual([
+      "Raise Ada's daily run limit from 10 to 50?",
+      "Raise Ada's daily run limit from 10 to 50?",
+      "Take off Ada's daily run limit of 50?",
+    ]);
+    expect(s.undo(s.changeOf(1)).receipt.error).toBeNull();
+    expect(s.ada().runsADay).toBe(50);
+    expect(s.lines()[1]!.change!.undoneText).toBe("Ada's daily run limit is 50 again.");
+    // A lower one goes at once, and the person's own change takes the Undo.
+    s.ok("bot.update", { botId: "ada", runsADay: 50 });
+    expect(s.undo(s.changeOf(0)).receipt.error).toBe(SETTING_CHANGE_CHANGED_SINCE);
+    await runs(5);
+    expect(s.cards).toHaveLength(3);
+    expect(s.ada().runsADay).toBe(5);
+  });
+
+  it("#9113: a higher weekly limit keeps what it does and when it ends, and taking it off can be undone", async () => {
+    const s = limited();
+    const week = (tokens: number) => s.call(setWeekLimit, { tokens });
+    s.answers.push(ALLOW, ALLOW);
+    expect(await week(3_000_000)).toBe(
+      `Ada raised its weekly limit from 1,000,000 to 3,000,000 tokens.${TOLD}`,
+    );
+    expect(s.ada().weekLimit).toEqual({ ...s.kept, tokens: 3_000_000 });
+    expect(await week(0)).toBe(`Ada took off its weekly limit of 3,000,000 tokens.${TOLD}`);
+    expect(s.ada().weekLimit).toBeNull();
+    expect(s.cards.map(({ prompt }) => prompt)).toEqual([
+      "Raise Ada's weekly limit from 1,000,000 to 3,000,000 tokens?",
+      "Take off Ada's weekly limit of 3,000,000 tokens?",
+    ]);
+    expect(s.undo(s.changeOf(1)).receipt.error).toBeNull();
+    expect(s.ada().weekLimit).toEqual({ ...s.kept, tokens: 3_000_000 });
+    expect(await week(10 ** 15)).toMatchObject({
+      refused: expect.stringContaining("Use a whole number from"),
+    });
+    expect(s.cards).toHaveLength(2);
+  });
+
+  it("#9113: asked in another chat of the bot's, a raise and no limit ask just the same, as the limit is the bot's in every chat", async () => {
+    const s = limited();
+    s.newChat();
+    s.asked();
+    for (const [tool, input, prompt] of [
+      [setRunLimit, { runs_a_day: 11 }, "Raise Ada's daily run limit from 10 to 11?"],
+      [setRunLimit, { runs_a_day: 0 }, "Take off Ada's daily run limit of 10?"],
+      [
+        setWeekLimit,
+        { tokens: 1_000_001 },
+        "Raise Ada's weekly limit from 1,000,000 to 1,000,001 tokens?",
+      ],
+      [setWeekLimit, { tokens: 0 }, "Take off Ada's weekly limit of 1,000,000 tokens?"],
+    ] as const) {
+      s.answers.push(DECLINE);
+      expect(await s.call(tool, input), prompt).toMatchObject({ refused: DECLINED });
+      expect(s.cards.at(-1)!.prompt).toBe(prompt);
+      expect([s.ada().runsADay, s.ada().weekLimit]).toEqual([10, s.kept]);
+    }
+  });
+
+  it("#9113: a bot names no other bot whose limit it changes, and a copy of it keeps the limits", async () => {
+    expect(Object.keys(setRunLimit.input)).toEqual(["runs_a_day"]);
+    expect(Object.keys(setWeekLimit.input)).toEqual(["tokens"]);
+    const s = setting();
+    s.ok("bot.update", { botId: "ada", runsADay: 10, weekLimit: WEEK });
+    const { made } = s.ok("bot.duplicate", { botId: "ada", name: "Ada two" }).receipt;
+    const copy = s.record.view((state) => state.bot(made[0]!))!;
+    expect([copy.runsADay, copy.weekLimit?.tokens]).toEqual([10, WEEK.tokens]);
+  });
+
+  it("#9113: a routine or another bot's message raises no limit and gets no card", async () => {
+    for (const began of ["routine", "messaged"] as const) {
+      const s = setting();
+      s.ok("bot.update", { botId: "ada", runsADay: 10, weekLimit: WEEK });
+      await s[began]();
+      for (const [tool, input] of [
+        [setRunLimit, { runs_a_day: 50 }],
+        [setRunLimit, { runs_a_day: 0 }],
+        [setWeekLimit, { tokens: 0 }],
+      ] as const)
+        expect(await s.call(tool, input), began).toMatchObject({ refused: expect.any(String) });
+      expect(s.cards, began).toEqual([]);
+      const ada = s.record.view((state) => state.bot("ada"))!;
+      expect([ada.runsADay, ada.weekLimit?.tokens], began).toEqual([10, 1_000_000]);
+    }
+  });
+
+  it("#9121: a limit in money changes nothing: the bot says there is none, which is nearest, and names no sum", async () => {
+    const s = limited();
+    expect(await s.call(setWeekLimit, {})).toBe(
+      "Clawtrate has no limit in money. Say so in one sentence, and that your weekly limit in tokens is the nearest: 1,000,000 tokens this week only, and only warns. Name no sums and work none out. Nothing was changed.",
+    );
+    expect([s.cards, s.lines()]).toEqual([[], []]);
+    expect(s.ada().weekLimit).toEqual(s.kept);
+  });
+});
+
+describe("#9109: a model for one chat", () => {
+  /** Ada on Codex with two models to choose from, and the model of the chat the tool is called in. */
+  const chats = () => {
+    const s = setting();
+    const listed = ["gpt-a", "gpt-b"].map((id, index) => ({
+      ...{ id, name: id.toUpperCase().replace("-", " "), isDefault: index === 0 },
+      ...{ efforts: ["low", "medium"], defaultEffort: "medium", fast: false },
+    }));
+    s.write(
+      `INSERT OR REPLACE INTO subscription_state (subscription_id, models_json, models_at)
+       VALUES ('codex', '${JSON.stringify(listed)}', 1)`,
+    );
+    s.models.push(...listed);
+    const own = () => s.record.view((state) => state.task(s.taskId()))!.model;
+    const use = (model: string, only = true) =>
+      s.call(setBotModel, { subscription: "codex", model, ...(only && { only_this_chat: true }) });
+    return { ...s, own, use, bots: () => s.record.view((state) => state.bot("ada"))!.model };
+  };
+
+  it("#9109: only in this chat changes this chat alone, with a line and Undo", async () => {
+    const s = chats();
+    s.asked();
+    expect(await s.use("gpt-b")).toBe(`Ada now uses GPT B, in this chat only.${TOLD}`);
+    expect([s.own(), s.bots()]).toEqual(["gpt-b", null]);
+    expect(s.cards).toEqual([]);
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect([s.own(), s.bots()]).toEqual([null, null]);
+  });
+
+  it("#9109: a model the person picks in the chat's menu takes the line's Undo", async () => {
+    const s = chats();
+    s.asked();
+    await s.use("gpt-b");
+    s.ok("task.model.set", { taskId: s.taskId(), model: "gpt-a" });
+    expect(s.undo(s.changeOf(0)).receipt.error).toBe(SETTING_CHANGE_CHANGED_SINCE);
+    expect(s.own()).toBe("gpt-a");
+  });
+
+  it("#9109: the bot's own model chosen again for the chat it is asked in gives the chat that one", async () => {
+    const s = chats();
+    s.ok("bot.update", { botId: "ada", model: "gpt-b" });
+    s.ok("task.model.set", { taskId: s.taskId(), model: "gpt-a" });
+    s.asked();
+    expect(await s.use("gpt-b", false)).toBe(
+      `This chat now uses GPT B, as Ada does everywhere.${TOLD}`,
+    );
+    expect([s.own(), s.bots()]).toEqual([null, "gpt-b"]);
+  });
+
+  it("#9109: one chat takes only a model of the bot's own subscription, and only the bot's own chat", async () => {
+    const s = chats();
+    s.asked();
+    const elsewhere = { subscription: s.work, model: "gpt-b", only_this_chat: true };
+    expect(await s.call(setBotModel, elsewhere)).toMatchObject({
+      refused: expect.stringContaining("only the models of the subscription"),
+    });
+    const kits = { bot: "Kit", subscription: "codex", model: "gpt-b", only_this_chat: true };
+    expect(await s.call(setBotModel, kits)).toMatchObject({
+      refused: expect.stringContaining("Only your own chat"),
+    });
+    expect([s.own(), s.bots()]).toEqual([null, null]);
+  });
+
+  it("#9118: asked only to be faster in a chat with an effort of its own, that one goes one level down", async () => {
+    const s = chats();
+    const effort = () => s.record.view((state) => state.task(s.taskId()))!.effort;
+    s.ok("task.model.set", { taskId: s.taskId(), effort: "medium" });
+    s.asked();
+    expect(await s.call(setFastMode, {})).toContain(
+      "This chat's effort went down from Medium to Low, from your next run.",
+    );
+    expect(effort()).toBe("low");
+    expect(s.cards).toEqual([]);
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect(effort()).toBe("medium");
+  });
+
+  it("#9118: think harder in a chat with an effort of its own changes that one, with a line and Undo", async () => {
+    const s = chats();
+    const effort = () => s.record.view((state) => state.task(s.taskId()))!.effort;
+    s.ok("task.model.set", { taskId: s.taskId(), effort: "low" });
+    s.asked();
+    expect(await s.call(setEffort, { effort: "higher" })).toBe(
+      `Ada now thinks at Medium, in this chat only.${TOLD}`,
+    );
+    expect(effort()).toBe("medium");
+    expect(s.record.view((state) => state.bot("ada"))!.effort).toBeNull();
+    expect(s.undo(s.changeOf(0)).receipt.error).toBeNull();
+    expect(effort()).toBe("low");
+    // A model that has no levels any more has no highest one either.
+    s.write(
+      `UPDATE subscription_state SET models_json = replace(models_json, '"low","medium"', '')`,
+    );
+    expect(await s.call(setEffort, { effort: "higher" })).toBe(
+      "This chat's model doesn't offer a choice of effort. Nothing was changed.",
+    );
+    expect(await s.call(setFastMode, {})).toContain("no lower effort is offered");
+    expect(effort()).toBe("low");
+  });
+
+  it("#9109: where replies can be billed by use, another model for the chat asks on a card that says so first", async () => {
+    const s = chats();
+    s.write(`UPDATE subscription_state SET limits_json = '{"windows":[],"none":true}'
+      WHERE subscription_id = 'codex'`);
+    s.asked();
+    s.answers.push(DECLINE, ALLOW);
+    expect(await s.use("gpt-b")).toMatchObject({ refused: DECLINED });
+    expect(s.cards[0]!.prompt).toBe(`Use GPT B in this chat?\n${MODEL_COST}`);
+    expect(s.own()).toBeNull();
+    expect(await s.use("gpt-b")).toBe(`Ada now uses GPT B, in this chat only.${TOLD}`);
+    expect(s.own()).toBe("gpt-b");
+  });
+
+  it("#9109: a run a routine or another bot began changes no chat's model", async () => {
+    for (const began of ["routine", "messaged"] as const) {
+      const s = chats();
+      await s[began]();
+      expect(await s.use("gpt-b"), began).toMatchObject({ refused: expect.any(String) });
+      expect(s.own(), began).toBeNull();
+      expect(s.cards, began).toEqual([]);
+    }
   });
 });
