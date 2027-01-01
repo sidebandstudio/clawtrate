@@ -13,6 +13,7 @@ import {
   ENGINE_AWAY,
   HostReplyLost,
   MADE_THEN_REMOVED,
+  CONNECTION_CHANGED,
   MAX_MESSAGE_CHARS,
   STARTER_BOTS,
   withModelsOf,
@@ -129,7 +130,8 @@ export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "ref
   if (
     words.includes(ENGINE_AWAY) ||
     words.includes("Not connected to the preview host") ||
-    words.includes(CHANGED_WHILE_CHOOSING)
+    words.includes(CHANGED_WHILE_CHOOSING) ||
+    words.includes(CONNECTION_CHANGED)
   )
     return "not-sent";
   return "refused";

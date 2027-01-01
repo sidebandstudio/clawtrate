@@ -38,6 +38,7 @@ import { EngineScene } from "./EngineScene.tsx";
 import {
   downloadBlocked,
   handoffLocked,
+  needsRoomLine,
   restartCapability,
   refusalLine,
   WINDOWS_INSTALL_STEPS,
@@ -254,7 +255,9 @@ function updateRow(
         line: refusalLine(state.reason),
         action: "Check for updates",
       };
-    case "verified":
+    case "verified": {
+      const needsRoom = needsRoomLine(s);
+      if (needsRoom) return { line: needsRoom, action: "Try again" };
       if (s.install.kind === "unavailable-in-this-build") {
         if (s.install.reason === "artifact-changed")
           return { line: refusalLine(s.install.reason), action: "Check for updates" };
@@ -272,6 +275,7 @@ function updateRow(
       return {
         line: `Clawtrate ${offered(state.version)} is downloaded and checked. It can't be installed from this screen.`,
       };
+    }
     case "failed":
       if (state.stage === "preferences")
         return { line: "Couldn't read or save the update settings.", action: "Check for updates" };
@@ -908,7 +912,7 @@ export function Updates({
     shownAction &&
     shownAction !== "Restart to Update" &&
     shownAction !== "Download" &&
-    !(shownAction === "Try again" && state.kind === "offered")
+    !(shownAction === "Try again" && (state.kind === "offered" || capability))
       ? `Checks ${source} for a newer build.`
       : null;
   // A checked download, ready or not installable from here: never one that changed since.
@@ -995,7 +999,9 @@ export function Updates({
               aria-describedby={describedBy}
               onClick={() => {
                 if (working) return;
-                if (capability) setConfirmId(capability.offerId);
+                // Looks for room again first: nothing restarts unless there is enough now.
+                if (capability?.needsRoom && !waitingMessages) void restart(capability.offerId);
+                else if (capability) setConfirmId(capability.offerId);
                 else if (
                   (action === "Download" || action === "Try again") &&
                   state.kind === "offered"

@@ -5,6 +5,7 @@
 
 import {
   changedFields,
+  CLOCK_HOURS,
   filesIn,
   sameSchedule,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
@@ -685,9 +686,12 @@ export function schedulePreview(
       .format(ms)
       .replace(",", "");
   const clock = (ms: number, zone: string) =>
-    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
-      ms,
-    );
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hour: "numeric",
+      minute: "2-digit",
+      ...CLOCK_HOURS,
+    }).format(ms);
   const words = scheduleWords(schedule);
   const lead = words.written
     ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
@@ -749,6 +753,7 @@ export function nextRunLine(
     timeZone: zone,
     hour: "numeric",
     minute: "2-digit",
+    ...CLOCK_HOURS,
   }).format(next);
   const here = zone !== viewer ? ` (${yourTime(next, zone)})` : "";
   return { text: `Next run · ${day} at ${clock}${here}`, hasNext: true };

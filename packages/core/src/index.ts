@@ -15,6 +15,8 @@ export * from "./auto-label.ts";
 export * from "./plain-preview.ts";
 export * from "./file-names.ts";
 export * from "./cut-note.ts";
+export * from "./text-direction.ts";
+export * from "./clock-hours.ts";
 export { historyHoldsRow, quietEnd, tailHoldsRow, taskWithoutQuietLines } from "./quiet-lines.ts";
 export * from "./fast-mode.ts";
 export * from "./origins.ts";

@@ -1,7 +1,7 @@
 import type { Nodes, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "../gfm.ts";
 import { readReplyTags } from "../reply-tags.ts";
 
 /** What starts apart from the words before it: a block, or a table's cell. */

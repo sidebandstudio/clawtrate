@@ -547,6 +547,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
         await expect(page.locator(".kept-page iframe")).toHaveCount(0);
       });
 
+    test("#7947: Open in Apps brings what was typed in the chat, filling its place there, and the chat has it back", async ({
+      page,
+    }) => {
+      const { card, draft } = await openApp(page);
+      await draft.fill("Slow squats");
+      await mark(page);
+      await card.getByRole("button", { name: "Save to Apps" }).click();
+      await card.getByRole("button", { name: "Open in Apps" }).click();
+      const inApps = view(page).frameLocator("iframe");
+      const field = inApps.getByLabel("Draft");
+      await expect(field).toHaveValue("Slow squats");
+      await expect
+        .poll(() =>
+          inApps
+            .locator("body")
+            .evaluate((body) => body.getBoundingClientRect().bottom >= innerHeight - 1),
+        )
+        .toBe(true);
+      await field.fill("Slow squats, twice");
+      await view(page).getByRole("button", { name: "Back to apps" }).click();
+      await view(page).getByRole("button", { name: "Back to conversation" }).click();
+      await expect(draft).toHaveValue("Slow squats, twice");
+      await expect(page.locator("iframe[data-first]")).toHaveCount(1);
+      // As tall as its page again.
+      await expect
+        .poll(() => card.locator("iframe").evaluate((frame) => frame.clientHeight))
+        .toBeLessThan(400);
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      expect(await sent(page, "writeApp")).toEqual([]);
+    });
+
     test("#7990: a hidden app writes nothing and has the records as they are now on return", async ({
       page,
     }) => {

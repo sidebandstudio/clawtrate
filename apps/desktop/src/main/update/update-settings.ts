@@ -118,9 +118,12 @@ function standing(at: DesktopUpdateSnapshot): AppUpdateAnswer | undefined {
     case "downloading":
       return as(state.kind, state.version);
     case "verified":
-      // One that can't be installed here isn't ready: Settings says why.
-      if (install.kind === "restart-available") return as("ready", state.version);
-      return install.reason === "artifact-changed" ? undefined : { state: "failed" };
+      // One that can't be installed here, or waits for room, isn't ready: Settings says why.
+      if (install.kind === "restart-available" && !install.needsRoom)
+        return as("ready", state.version);
+      return install.kind !== "restart-available" && install.reason === "artifact-changed"
+        ? undefined
+        : { state: "failed" };
     case "preparing":
     case "handing-off":
     case "handed-to-system":

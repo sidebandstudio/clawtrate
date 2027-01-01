@@ -35,7 +35,7 @@ import {
   TURN_DECIDERS,
   whyTaskNotRunnable,
 } from "./commands.ts";
-import { carriedRoutine } from "./speaker.ts";
+import { carriedRoutine, isSendersOwn } from "./speaker.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { dropSentFor, keepSentFor, keepTriedAt, sendsFor, whyOf } from "./state.ts";
 
@@ -308,11 +308,7 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     if (turn === undefined || turn.taskId !== taskId)
       return { refused: "That turn does not exist." };
     const { from } = command;
-    const theirs =
-      from === undefined ||
-      !state.team() ||
-      state.speakerOf(turn.messageId).person ===
-        (from.owner ? state.ownerPerson() : (from.person ?? null));
+    const theirs = from === undefined || !state.team() || isSendersOwn(state, from, turn.messageId);
     if (!state.sentByClient(turn.messageId) || !theirs)
       return { refused: "Only your own message is tried again." };
     const known = state.retryOf(turn.id);

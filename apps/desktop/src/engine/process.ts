@@ -81,6 +81,8 @@ export interface ListeningEngine {
   copiedFrom?: string;
   /** Made for this start alone, and dropped once its process ends. */
   ownerSecret: string;
+  /** The schema it keeps its record in, when it says it. */
+  schema?: number;
 }
 
 export interface EngineProcess {
@@ -200,7 +202,10 @@ const isPortTaken = (data: unknown): data is EnginePortTaken => {
 const isReady = (data: unknown): data is EngineReady => {
   const ready = data as Partial<EngineReady> | null;
   return (
-    ready?.type === "ready" && Number.isInteger(ready.port) && typeof ready.engineId === "string"
+    ready?.type === "ready" &&
+    Number.isInteger(ready.port) &&
+    typeof ready.engineId === "string" &&
+    (ready.schema === undefined || Number.isInteger(ready.schema))
   );
 };
 
@@ -367,10 +372,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       listened = true;
       upAt = clock.now();
       port = data.port;
-      const { copiedFrom } = data;
+      const { copiedFrom, schema } = data;
       up = {
         ...{ port: data.port, engineId: data.engineId, ownerSecret: secret },
         ...(typeof copiedFrom === "string" && { copiedFrom }),
+        ...(schema !== undefined && { schema }),
       };
       first.resolve(up);
       options.listening(up);
@@ -488,6 +494,11 @@ export interface DesktopEngine {
   started: Promise<EngineHostRuntime>;
   /** As the process's (`EngineProcess.pauseRuns`). */
   pauseRuns(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): Promise<boolean | void>;
+  /**
+   * The schema the engine keeps its record in, as it last said: known while it is down too, since the
+   * one started again is the same. Undefined until one says it.
+   */
+  schema?(): number | undefined;
   /** Closes the client once there is one, then stops the engine's process, from its very start. */
   stop(): Promise<void>;
 }
@@ -510,6 +521,7 @@ export function startDesktopEngine<Port>(
   const { clock = SYSTEM_CLOCK, version, ...processOptions } = options;
   let runtime: EngineHostRuntime | undefined;
   let stopping: Promise<void> | null = null;
+  let schema: number | undefined;
   const reattach = (engine: ListeningEngine) =>
     void runtime?.reattach(engine).catch((error: unknown) => {
       console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
@@ -517,7 +529,10 @@ export function startDesktopEngine<Port>(
   const engine = startEngineProcess({
     ...processOptions,
     clock,
-    listening: reattach,
+    listening: (engine) => {
+      schema = engine.schema ?? schema;
+      reattach(engine);
+    },
     down: (diskFull) => runtime?.detach(diskFull),
   });
   // A socket lost while the process runs: back to the engine listening now, if one still is
@@ -558,6 +573,7 @@ export function startDesktopEngine<Port>(
     pauseRuns: engine.pauseRuns,
     joinWork: engine.joinWork,
     localWork: engine.localWork,
+    schema: () => schema,
     stop: () =>
       (stopping ??= (async () => {
         await runtime?.stop();

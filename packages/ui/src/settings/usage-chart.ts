@@ -3,6 +3,7 @@
 // runs reported nothing, or, for the API equivalent, where nothing has a price.
 import {
   avatarFor,
+  CLOCK_HOURS,
   DELETED_BOTS,
   UNKNOWN_ACCOUNT,
   usageView,
@@ -120,7 +121,12 @@ export function linePath(
 export function bucketName(at: number, every: "hour" | "day", zone: string, long = false): string {
   const options: Intl.DateTimeFormatOptions =
     every === "hour"
-      ? { hour: "numeric", ...(long && { weekday: "short", minute: "2-digit" }) }
+      ? {
+          hour: "numeric",
+          ...CLOCK_HOURS,
+          ...((long || CLOCK_HOURS.hourCycle) && { minute: "2-digit" }),
+          ...(long && { weekday: "short" }),
+        }
       : { month: "short", day: "numeric", ...(long && { weekday: "short" }) };
   return new Intl.DateTimeFormat("en-US", { ...options, timeZone: zone }).format(at);
 }

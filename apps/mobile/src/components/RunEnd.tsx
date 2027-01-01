@@ -489,6 +489,7 @@ export function TurnError({
     row.tryAgain !== null &&
     asked?.via === undefined &&
     asked?.sender === undefined &&
+    !asked?.notAtReset &&
     transcript?.runs.at(-1)?.id === row.runId;
   const atReset = resets !== null && (waits !== null || (mayWait && resets > now)) ? resets : null;
   // Offered on the used-up card before a move, as the Mac's: the time it would go.
