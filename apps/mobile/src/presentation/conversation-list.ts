@@ -6,10 +6,10 @@ import {
   type Bot,
   type ClawtrateState,
 } from "@clawtrate/core";
+import type { RunState } from "../../../../packages/ui/src/run-state.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { taskRows, tasksForBotList, unreadSeenOnPhone } from "../lists.ts";
 import { tasksCurrent, tasksToCome } from "./access.ts";
-import type { RunState } from "./summary.ts";
 
 export type ConversationRow = {
   key: string;

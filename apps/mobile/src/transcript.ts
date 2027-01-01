@@ -95,7 +95,7 @@ import {
   statusLineFor,
   type AvatarState,
 } from "../../../packages/ui/src/live.ts";
-import { STATE_WORDS } from "./presentation/summary.ts";
+import { STATE_WORDS } from "../../../packages/ui/src/run-state.ts";
 
 import { changesDue } from "../../../packages/ui/src/task-model.ts";
 import { modelChangeWords, type ModelChange } from "./presentation/task-model.ts";

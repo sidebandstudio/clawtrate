@@ -79,6 +79,7 @@ import { useRailFold } from "./rail-fold.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { listenForShortcuts } from "./window-keys.ts";
 import { Rail, type FoundAway } from "./Rail.tsx";
+import { marksUntilRead } from "./run-state.ts";
 import { summarize, useSelection } from "./selection.ts";
 import {
   emptyVisits,
@@ -1944,13 +1945,7 @@ export function Shell({
   // Search can cover a chat before the next selection records the local read.
   useEffect(() => {
     if (!readingChat) return;
-    if (
-      (!interactive && taskUnread) ||
-      task?.status === "stopped" ||
-      task?.status === "done-with-failures" ||
-      (task?.status === "failed" && task.cutOff)
-    )
-      markRead();
+    if ((!interactive && taskUnread) || (task && marksUntilRead(task))) markRead();
   }, [readingChat, interactive, taskUnread, task, markRead, reopened]);
   // The engine marks a reply in the chat left for Search unread. Repeating that mark here
   // would look like a person's choice and survive Back. Only older engines need this fallback.

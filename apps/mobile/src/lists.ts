@@ -33,11 +33,10 @@ import {
   botTime,
   summarize,
   taskLabel,
-  taskState,
   taskTime,
   TASK_WORDS,
-  type RunState,
 } from "./presentation/summary.ts";
+import { taskState, type RunState } from "../../../packages/ui/src/run-state.ts";
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
 import { sortTasksPinnedFirst } from "../../../packages/ui/src/task-menu.ts";
 import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
@@ -90,7 +89,10 @@ const DEFAULT_PREFS: RosterPrefs = {
 /** A bot's task list that the gateway could not send. */
 export const TASKS_FAILED = "Couldn't load tasks";
 
-function rowTask(task: Task, current: boolean, engine: boolean): Task {
+function rowTask(listed: Task, current: boolean, engine: boolean): Task {
+  // What waits from Slack or Discord may be answered by now too, as Home leaves it out (`homeWork`).
+  const { serviceWaits, ...rest } = listed;
+  const task = serviceWaits && !current ? rest : listed;
   if (
     task.status === "waiting" &&
     current &&

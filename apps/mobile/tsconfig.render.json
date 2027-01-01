@@ -9,6 +9,7 @@
     "test/interactive-page.test.ts",
     "test/composer.test.ts",
     "test/chat-header.test.ts",
+    "test/chat-marks.test.ts",
     "test/held-tasks.test.ts",
     "test/task-and-chat.test.ts",
     "test/attachments.test.ts",

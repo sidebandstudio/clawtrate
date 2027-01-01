@@ -21,7 +21,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { endingOf, failedTurnTitle, forEarlierMessage } from "../src/live.ts";
-import { taskState } from "../src/selection.ts";
+import { taskState } from "../src/run-state.ts";
 
 const KEY = "agent:otto:disk-space";
 const NOW = 1_795_000_000_000;

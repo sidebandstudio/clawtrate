@@ -4,12 +4,14 @@
 // kept under the gateway's identity (`ConnectionState.gatewayId`) on this device, so it holds past
 // leaving the chat and past a launch, and a read on one gateway never counts on another whose task
 // has the same key. Before the gateway's identity is known, nothing is read or kept. While the
-// connection writes, the gateway's marks count (`gatewayOwnsUnread`) and nothing here is kept or
-// changed, so what was read before counts again if write is lost. Forgetting a gateway lets its
+// connection writes, the gateway's marks count (`gatewayOwnsUnread`), and only a task whose mark goes
+// once it is opened (`marksUntilRead`) is kept, which the gateway has no word for. What was read
+// before counts again if write is lost. Forgetting a gateway lets its
 // reads go, and only its own (`createReadsForget`); Disconnect keeps them.
 
 import type { ClawtrateState, Task } from "@clawtrate/core";
 import { useCallback, useEffect, useState } from "react";
+import { marksUntilRead } from "../../../packages/ui/src/run-state.ts";
 import { markSeen, seenAt, type SeenMap } from "../../../packages/ui/src/unread.ts";
 import { unreadSeenOnPhone } from "./lists.ts";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
@@ -160,7 +162,8 @@ export function usePhoneReads(state: ClawtrateState, store: ReadsStore, forgets?
   const own = !gatewayOwnsUnread(state.connection);
   const onRead = useCallback(
     (task: Task) => {
-      if (own) setReads((was) => readTask(was, gatewayId, task, Date.now()));
+      if (own || marksUntilRead(task))
+        setReads((was) => readTask(was, gatewayId, task, Date.now()));
     },
     [gatewayId, own],
   );

@@ -1,18 +1,15 @@
 // Bot and task row state, timestamps, previews and accessible names.
 
-import { pastFailures, type Bot, type Task } from "@clawtrate/core";
+import type { Bot, Task } from "@clawtrate/core";
 import { rowTime } from "../../../../packages/ui/src/format.ts";
-import { isUnread, unseen, type SeenMap } from "../../../../packages/ui/src/unread.ts";
+import {
+  SPOKEN,
+  STATE_WORDS,
+  urgentState,
+  type RunState,
+} from "../../../../packages/ui/src/run-state.ts";
+import { isUnread, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { NO_BOTS_WORDS } from "../../../../packages/ui/src/whose.ts";
-
-export type RunState =
-  | "waiting"
-  | "failed"
-  | "blocked"
-  | "done-with-failures"
-  | "working"
-  | "stopped"
-  | "queued";
 
 export type BotSummary = {
   /** The task with the latest interaction, or reported activity on older rows. */
@@ -29,36 +26,6 @@ export type BotSummary = {
    */
   state: RunState | null;
 };
-
-/** A task's own state, as its row's mark says it. Opening a task clears done with failures. */
-export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
-  switch (task.status) {
-    case "running":
-      return "working";
-    case "waiting":
-    case "failed":
-    case "blocked":
-      return task.status;
-    case "done-with-failures":
-    case "stopped":
-      // Until the next run, or until the task is opened (conversation.md, section 4).
-      return task.key !== onScreenKey && unseen(task, seen) ? task.status : null;
-    case "queued":
-      return "queued";
-    default:
-      return null;
-  }
-}
-
-/** The order of section 4 for the avatar: a queued task counts as idle. */
-const URGENCY: RunState[] = [
-  "waiting",
-  "failed",
-  "blocked",
-  "done-with-failures",
-  "working",
-  "stopped",
-];
 
 /** An epoch in milliseconds that the phone can display. */
 function timestamp(value: number | null | undefined): number | null {
@@ -85,29 +52,13 @@ export function summarize(
       latestAt = at;
     }
   }
-  const past = pastFailures(tasks);
-  const states = new Set(
-    tasks.filter((task) => !past.has(task.key)).map((task) => taskState(task, seen, onScreenKey)),
-  );
   return {
     latest,
     latestAt,
     unread: tasks.some((task) => task.key !== onScreenKey && isUnread(task, unreadSeen)),
-    // Failed and blocked share a place; failed is named first.
-    state: URGENCY.find((state) => states.has(state)) ?? null,
+    state: urgentState(tasks, seen, onScreenKey),
   };
 }
-
-/** How a state is spoken in a row's name. */
-export const STATE_WORDS: Record<RunState, string> = {
-  waiting: "waiting for you",
-  failed: "a run failed",
-  blocked: "blocked",
-  "done-with-failures": "done with failures",
-  working: "working",
-  stopped: "stopped",
-  queued: "queued",
-};
 
 /**
  * A bot's accessible name: its name and state first, as assistive tools read a
@@ -179,17 +130,6 @@ export function botPreview(tasks: Task[], summary: BotSummary, loading: boolean)
 export function taskTime(task: Task, now: number): string {
   return task.status === "running" ? "now" : rowTime(task.updatedAt, now);
 }
-
-/** How a task's own state ends its row's accessible name. */
-export const SPOKEN: Record<RunState, string> = {
-  working: ", working",
-  waiting: ", needs you",
-  blocked: ", blocked",
-  failed: ", last run failed",
-  "done-with-failures": ", done with failures",
-  stopped: ", stopped",
-  queued: ", queued",
-};
 
 /** A task row's accessible name: its title, then whether it is pinned, then its state or unread. */
 export function taskLabel(task: Task, state: RunState | null, unread: boolean): string {

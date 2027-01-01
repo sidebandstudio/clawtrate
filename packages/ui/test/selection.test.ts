@@ -8,8 +8,8 @@ import {
   shownConversation,
   summarize,
   TASK_CAP,
-  taskState,
 } from "../src/selection.ts";
+import { taskState } from "../src/run-state.ts";
 
 const bot: Bot = {
   id: "otto",

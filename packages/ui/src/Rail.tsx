@@ -57,7 +57,7 @@ import {
 import { createPortal } from "react-dom";
 import { composing } from "./held-keys.ts";
 import type { OpenCopy } from "./settings-close.ts";
-import { Avatar, type FaceState } from "./Avatar.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
 import { modalOver } from "./bots/on-top.ts";
 import { waitingMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
@@ -162,13 +162,11 @@ import {
   botRowLabel,
   listKey,
   summarize,
-  taskState,
   TASK_CAP,
-  urgentState,
   type BotSummary,
-  type RunState,
   type SelectionModel,
 } from "./selection.ts";
+import { faceFor, SPOKEN, taskState, urgentState, type RunState } from "./run-state.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { TEAMS_NAME } from "./settings-meta.ts";
 import { backgroundFoot, backgroundRestarting, backgroundUpdating } from "./background-engine.ts";
@@ -330,14 +328,6 @@ function RunTime({ start }: { start: number }) {
       {duration}
     </time>
   );
-}
-
-/** The creature's pose for a row's state: done with failures is done, a queued task idle. */
-function faceFor(state: RunState | null): FaceState {
-  if (state === "done-with-failures") return "done";
-  if (state === null || state === "queued") return "idle";
-  if (state === "disconnected") return "stopped";
-  return state;
 }
 
 /** The 12 px mark for a state. Done with failures shows the failed mark, disconnected the stopped. */
@@ -552,18 +542,6 @@ function MoreButton({ label, onOpen }: { label: string; onOpen: (trigger: HTMLEl
     </button>
   );
 }
-
-/** How a task's state ends its row's accessible name (conversation.md, section 20). */
-const SPOKEN: Record<RunState, string> = {
-  working: ", working",
-  waiting: ", needs you",
-  blocked: ", blocked",
-  failed: ", last run failed",
-  "done-with-failures": ", done with failures",
-  stopped: ", stopped",
-  disconnected: ", disconnected",
-  queued: ", queued",
-};
 
 /** What a bot's rows can do: set only when the connection writes. */
 type TaskActions = {
