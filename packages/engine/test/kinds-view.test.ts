@@ -11,7 +11,7 @@ import { createAsker } from "../src/tasks/asking.ts";
 import { KINDS_READ_UNNAMED, offerUnreleased, type ShellConnection } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
-import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, serve, until, type Frame, type Peer } from "./socket.ts";
 
 beforeEach(() => offerUnreleased(true));
 afterEach(() => offerUnreleased(false));
@@ -46,13 +46,6 @@ function record() {
     expect(said.receipt.status, String(said.receipt.error)).toBe("accepted");
   }
   return { held, tasks };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 const shellOf = async (peer: Peer) => {

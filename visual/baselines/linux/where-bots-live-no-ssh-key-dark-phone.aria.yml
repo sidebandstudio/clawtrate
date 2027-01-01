@@ -1,0 +1,22 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "This Mac has no SSH key for studio yet.":
+  - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work on a computer you choose, with your own plan or free models.
+  - heading "Where your bots live" [level=3]
+  - list:
+    - listitem:
+      - heading "This Mac has no SSH key for studio yet." [level=2]
+      - paragraph: studio only takes SSH keys. You can connect with a setup code instead.
+      - button "Check name and user"
+      - button "Connect with a code"
+      - button "Check again"
+      - paragraph: Clawtrate has to be running on that computer already.
+- status

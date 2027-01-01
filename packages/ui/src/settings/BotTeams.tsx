@@ -1188,6 +1188,12 @@ export function BotTeamSheet({
   );
   const members = picked.flatMap((botId) => offered.find((each) => each.id === botId) ?? []);
   const mayLead = members.filter((each) => each.bot !== null);
+  const addingBots = kept && mayLead.some((bot) => !kept.members.some((m) => m.botId === bot.id));
+  const sharedNotes = addingBots && (
+    <p className="b-hint" role="status">
+      Bots you add get any notes shared with this team.
+    </p>
+  );
   // Who led and was removed is asked for again, and so is a suggested lead the person took out; else
   // a lead left out of the team gives way to its first.
   const [leadId, setLeadId] = useState<string | null>(
@@ -1489,6 +1495,7 @@ export function BotTeamSheet({
                     </button>
                   )}
                 </div>
+                {sharedNotes}
                 {problem("bots")}
                 <div className="sp-card">
                   {offered.map((each) => {
@@ -1499,7 +1506,7 @@ export function BotTeamSheet({
                           type="checkbox"
                           checked={on}
                           disabled={!on && members.length >= BOT_TEAM_MAX_BOTS}
-                          aria-label={each.name}
+                          aria-label={each.bot === null ? each.line : each.name}
                           onChange={() =>
                             pick(
                               on
@@ -1545,6 +1552,7 @@ export function BotTeamSheet({
               ) : (
                 <p className="b-hint">{TEAM_PAGE_WORDS.leadHint}</p>
               )}
+              {sharedNotes}
               <div className="sp-team-lead">
                 {review && <span aria-hidden="true">Lead bot</span>}
                 <Select
@@ -1579,7 +1587,7 @@ export function BotTeamSheet({
                 <label key={each.id} className="b-field sp-team-role">
                   <span>
                     {each.bot ? <Avatar bot={each.bot} /> : <span className="sp-team-gone" />}
-                    {review && each.bot === null ? each.line : each.name}
+                    {each.bot === null ? each.line : each.name}
                   </span>
                   <textarea
                     className="input b-job"

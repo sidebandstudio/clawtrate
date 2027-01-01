@@ -27,6 +27,10 @@ export interface Delivered {
   reply?: ReplyToken;
   /** Sent in the person's own direct messages with the app, not only answered privately. */
   direct: boolean;
+  /** Written there in no thread, so it goes on with the last chat there. */
+  follows?: true;
+  /** What the linked channel is called, where Slack said so. */
+  placeName?: string;
   what:
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
@@ -136,6 +140,9 @@ export function deliveredOf(delivery: ChatDelivery): Delivered | undefined {
     },
     sentAt: sentAt as number,
     direct: service === "slack" ? frame.direct === true : frame.unsigned === "direct",
+    ...(service === "slack" && frame.follows === true && { follows: true }),
+    ...(service === "slack" &&
+      typeof frame.placeName === "string" && { placeName: frame.placeName }),
     ...(reply && { reply: { token: String(reply.token), until: Number(reply.until) } }),
     what,
   };

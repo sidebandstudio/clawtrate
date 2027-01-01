@@ -21,13 +21,16 @@ import {
 import { FILE_GONE, type HandedFile, type Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { mailCopiesKept } from "../fold/cards.ts";
-import type { EarlierPage } from "../fold/record.ts";
+import { onlyNewest, type EarlierPage } from "../fold/record.ts";
 import { isHandedPicture, ownDocument } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { exchangedFile, MAX_SHOWN_FILES, type ShownFile } from "./exchange.ts";
 import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
+
+export const fileGone = (error: unknown) =>
+  error instanceof EngineRefusal && error.reason === FILE_GONE;
 
 const PICTURE_FAILED = "The picture didn't load.";
 const FILE_FAILED = "The file didn't load.";
@@ -125,7 +128,8 @@ function shownOrRead(
   id: string,
 ): ReturnType<typeof shownFile> {
   const shown = shownFile(client, taskId, id);
-  if (shown !== undefined || client.record(taskId)?.earlier !== true) return shown;
+  const record = client.record(taskId);
+  if (shown !== undefined || (record?.earlier !== true && !record?.gap)) return shown;
   return readHere.get(client)?.get(readKey(stamp, taskId, id));
 }
 
@@ -209,7 +213,9 @@ async function namedDocuments(
   const record = client.record(key);
   if (!record || record.skipped?.some((gap) => gap.tooLarge)) throw new Error(LIST_FAILED);
   const found = new Map<string, HandedFile>();
-  let page: EarlierPage = record;
+  // The oldest visible page can be above a gap. Start from the newest
+  // contiguous part so files between the two parts are checked too.
+  let page: EarlierPage = onlyNewest(record);
   for (let n = 0; ; n++) {
     for (const message of page.messages) {
       if (message.role !== "person" || !message.files.length || message.ordinal >= until) continue;
@@ -276,7 +282,7 @@ export function handedForSave(
     listed.get(client)?.get(readKey(stamp, taskId, fileId)) ??
     givenFile(client, taskId, fileId);
   if (file === undefined) throw new Error(FILE_FAILED);
-  if (shown?.gone) throw new Error(FILE_GONE);
+  if (shown?.gone) throw new EngineRefusal(FILE_GONE);
   const from = shown?.taskId ?? taskId;
   return {
     name: cleanFileName(file.name),
@@ -284,7 +290,12 @@ export function handedForSave(
     async *pieces() {
       for (let at = 0; ;) {
         heldTo(client, stamp);
-        const read = (await client.read("task.file", { taskId: from, fileId, offset: at })) as {
+        const read = (await client
+          .read("task.file", { taskId: from, fileId, offset: at })
+          .catch((error: unknown) => {
+            if (shown?.mail && error instanceof EngineRefusal) throw new EngineRefusal(FILE_GONE);
+            throw error;
+          })) as {
           offset: number;
           bytes: string;
           done: boolean;
@@ -373,8 +384,7 @@ export const HANDED_COMMANDS = {
     } catch (error) {
       // Its bytes are no longer kept: it says so, and a second try would find nothing (#3864). An
       // email's that the card ended since it was drawn is not in the task any more.
-      if (error instanceof EngineRefusal && (error.reason === FILE_GONE || shown?.mail))
-        return gone;
+      if (fileGone(error) || (shown?.mail && error instanceof EngineRefusal)) return gone;
       throw error;
     }
     if (bytes === null) return { status: "failed", message: FILE_FAILED };

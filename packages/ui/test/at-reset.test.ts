@@ -478,6 +478,15 @@ describe("a message sent again at its plan's reset", () => {
     expect((await drawn(given)).names().join()).not.toMatch(/Try again at/u);
   });
 
+  it("#8812: isn't offered where the engine says it would refuse it, and Try again stays", async () => {
+    const card = await drawn({ item: { notAtReset: true }, other: "moved" });
+    expect(card.names().join()).not.toMatch(/Try again at/u);
+    expect(card.names()).toContain("Try again");
+    expect((await drawn({ item: { notAtReset: true } })).names()).not.toContain(TRY);
+    // An engine from before says nothing, and refuses the press as it did.
+    expect((await drawn()).names()).toContain(TRY);
+  });
+
   it("#5276: past its time it still waits, with no Try again, until the engine says what became of it", async () => {
     const atReset = { at: RESET, state: "waiting" as const };
     // Also on the day after, with an engine that can't be reached.

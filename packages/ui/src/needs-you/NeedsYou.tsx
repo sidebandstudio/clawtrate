@@ -6,6 +6,8 @@
 
 import type { BotHome } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useMinuteClock } from "../cards/context.tsx";
+import { waitTitle } from "../cards/service-card-words.ts";
 import { useHeldAbove } from "../held-order.ts";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
@@ -64,6 +66,12 @@ export function NeedsYou({
     if (rows.length > 0) rows[Math.min(at, rows.length - 1)]!.focus();
     else onLeft();
   });
+  // A row can say when its channel was linked, with the day once that is another one.
+  const clock = useMinuteClock();
+  const said = (row: NeedsYouRow): NeedsYouRow =>
+    row.service
+      ? { ...row, asking: { ...row.asking, prompt: waitTitle(row.service, clock) } }
+      : row;
   const waiting = above + open.length;
   const drawn = useHeldAbove(
     { open, requests, computer: computer.ask },
@@ -106,7 +114,7 @@ export function NeedsYou({
         {shown.map((row, at) => (
           <NeedRow
             key={JSON.stringify([row.home?.id, row.taskKey, row.asking.requestId])}
-            words={needsYouWords(row, false, row.home ? homeLabel(row.home) : on, true)}
+            words={needsYouWords(said(row), false, row.home ? homeLabel(row.home) : on, true)}
             kind={row.asking.kind}
             onOpen={() => onOpen(row, row.home)}
             onGone={() => (gone.current = above + at)}

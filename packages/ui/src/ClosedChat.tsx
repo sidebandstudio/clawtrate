@@ -2,15 +2,21 @@ import type { BridgeCommand, OutgoingMessage } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import {
-  command,
+  cancelEdit,
   draftHome,
+  EDIT_WORDS,
   fieldEscape,
+  isSecondClick,
   keepEdit,
   keepTakenBack,
   reachable,
   ShelfRow,
   storeAgain,
+  waitsItsTurn,
 } from "./Composer.tsx";
+import { command } from "./shortcut-keys.ts";
+import { NO_ROOM_TO_SETTLE } from "./edit-waiting.ts";
+import { draftBelow, holdsDraft, useEditing } from "./editing.ts";
 import { EyeIcon } from "./icons.tsx";
 import { menuInSight } from "./Menu.tsx";
 import type { QuotePlace } from "./quotes.ts";
@@ -121,10 +127,19 @@ export function ChatBar({
     return () => window.removeEventListener("keydown", onKey);
   }, [stops, stopIt]);
   const { messages, scope, place, offline, takesBack } = waiting;
+  const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
+  // One that was in the message box as that went is there still, and can go back to its chat.
+  const edit = useEditing(home);
+  const cancel = () => {
+    const waits = !offline && (!!stop || messages.some(waitsItsTurn));
+    if (!cancelEdit(bridge, home, place.taskKey, waits))
+      tell({ text: NO_ROOM_TO_SETTLE, tone: "danger" });
+    toBar();
+  };
   return (
     <footer className="composer" data-readonly="true">
       <div className="composer-inner">
-        {messages.length > 0 && (
+        {(messages.length > 0 || edit !== null) && (
           <div className="composer-shelf" aria-label="Waiting to send">
             {messages.map((message, index) => (
               <ShelfRow
@@ -147,16 +162,19 @@ export function ChatBar({
                   toBar();
                 }}
                 keep={(back) => {
-                  const kept = keepEdit(scope, place.taskKey, message, back);
+                  // With no box to edit it in, it waits by itself beside a draft (#6500).
+                  const alone = edit !== null || holdsDraft(home);
+                  const kept = keepEdit(scope, place.taskKey, message, back, null, { alone });
                   if (kept === null) return null;
                   const settled = () => {
                     kept.settled();
-                    storeAgain(draftHome(`${scope ?? ""}|${place.taskKey}`), place);
+                    storeAgain(home, place);
                   };
                   return { ...kept, settled };
                 }}
                 onTakenBack={(back, copy) => {
-                  keepTakenBack(scope, place, message, back, copy);
+                  if (!(copy?.send.alone && copy.beside()))
+                    keepTakenBack(scope, place, message, back, copy);
                   tell({ text: TAKEN_BACK_WORDS, tone: "info" });
                 }}
                 onNotice={({ title, reason }) =>
@@ -164,6 +182,21 @@ export function ChatBar({
                 }
               />
             ))}
+            {edit !== null && (
+              <div className="shelf-row" data-wrap="" data-testid="editing-waiting">
+                <span className="shelf-text" role="status">
+                  {draftBelow(home) ? `${EDIT_WORDS.line} ${EDIT_WORDS.back}` : EDIT_WORDS.line}
+                </span>
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={(event) => !isSecondClick(event) && cancel()}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         )}
         {notice && <RailNoticeLine notice={notice} dismiss={dismiss} onHold={hold} />}

@@ -28,6 +28,7 @@ import {
   TrashIcon,
   UploadIcon,
 } from "../icons.tsx";
+import { seesProfile } from "../access.ts";
 import { noteFilesChanged } from "../files-read.ts";
 import { noteMemoryChanged } from "../memory/memory-changes.ts";
 import { stillMotion } from "../rail-motion.ts";
@@ -108,6 +109,7 @@ import {
   useLimit,
   uses,
   VIEW_FILE,
+  waitsForAboutYou,
   type ReferenceUse,
 } from "./knowledge-words.ts";
 import {
@@ -303,12 +305,16 @@ export function KnowledgePage({
   // A file's confirmation says it goes with the next message, so it goes when the bot's tasks
   // next change.
   useEffect(() => setDone((was) => (was?.use === "file" ? null : was)), [activity]);
-  // About you is the shared profile: written only while the bot uses it. Once the bot stops, its
-  // own memory is chosen, and stays chosen if it uses the profile again: a new choice is needed.
+  // About you is the owner's profile: written only by them, and only while the bot uses it. A form
+  // with nothing typed then goes to the bot's own memory, and stays there if the bot uses the
+  // profile again. A text typed for About you waits for the person's own choice.
+  const owner = seesProfile(connection);
+  const aboutYou = usesProfile && owner;
   useEffect(() => {
-    if (!usesProfile) changeDraft((was) => (was.scope === "bot" ? was : { ...was, scope: "bot" }));
-  }, [usesProfile, changeDraft]);
-  const keptIn = usesProfile ? scope : "bot";
+    if (!aboutYou)
+      changeDraft((was) => (was.scope === "bot" || typed(was) ? was : { ...was, scope: "bot" }));
+  }, [aboutYou, changeDraft]);
+  const waits = use === "memory" && scope === "personal" && !aboutYou;
   /** Moves focus to a row's Options button, or to the list's heading once the row is gone. */
   const focusRow = (key: string, options?: FocusOptions) =>
     (
@@ -371,12 +377,13 @@ export function KnowledgePage({
     edited();
     setError(null);
     setDone(null);
+    if (waits) return;
     const problem = giveProblem(draft);
     if (problem) return setError(problem);
     const answered = beginGive();
     try {
       await bridge.invoke(giveReference(draft, botId, usesProfile, await stamp()));
-      const said = givenLine(use, name, keptIn === "personal");
+      const said = givenLine(use, name, scope === "personal");
       setDone({ use, text: said });
       announce(said);
       // What was given leaves the page, open or not; what was typed since stays.
@@ -493,7 +500,7 @@ export function KnowledgePage({
     read,
     usesProfile,
   );
-  const scopes = scopeChoices(name).filter((each) => each.scope === "bot" || usesProfile);
+  const scopes = scopeChoices(name).filter((each) => each.scope === "bot" || aboutYou);
   const chooseUse = (chosen: ReferenceUse) => {
     change({ use: chosen });
     setError(null);
@@ -736,7 +743,7 @@ export function KnowledgePage({
                 aria-labelledby={`${ids}-scope`}
                 onKeyDown={radioKeys(
                   scopes.map((each) => each.scope),
-                  keptIn,
+                  waits ? "bot" : scope,
                   (chosen) => change({ scope: chosen }),
                 )}
               >
@@ -750,8 +757,8 @@ export function KnowledgePage({
                         type="button"
                         className="b-choice"
                         role="radio"
-                        aria-checked={keptIn === each.scope}
-                        tabIndex={keptIn === each.scope ? 0 : -1}
+                        aria-checked={scope === each.scope}
+                        tabIndex={waits || scope === each.scope ? 0 : -1}
                         onClick={() => change({ scope: each.scope })}
                       >
                         <span className="b-choice-text">
@@ -798,6 +805,11 @@ export function KnowledgePage({
                 </label>
               </>
             )}
+            {waits && (
+              <p className="b-hint" role="status">
+                {waitsForAboutYou(name, owner)}
+              </p>
+            )}
             <p className="b-hint">{limit}</p>
             <div className="b-actions kn-give">
               <button
@@ -805,7 +817,7 @@ export function KnowledgePage({
                 className="button"
                 data-variant="primary"
                 data-size="sm"
-                disabled={busy}
+                disabled={busy || waits}
                 onClick={() => void give()}
               >
                 {giveButton(use, name)}

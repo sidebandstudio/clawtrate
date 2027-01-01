@@ -15,6 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { fullDate } from "../src/format.ts";
+import { HelpProvider } from "../src/help-context.tsx";
 import { firstAnswer } from "../src/setup/first-answer.ts";
 import { FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS as W, toSetUp } from "../src/setup/first-run-words.ts";
@@ -465,6 +466,112 @@ describe("#8657: an install by npm's command, on a Windows computer", () => {
     expect(mac.row).not.toMatch(/nodejs|Install OpenCode/u);
     expect(mac.folded).toContain("Run OpenCode's command in Terminal, then press Check again.");
   });
+});
+
+describe("#8989: Claude Code that is there and doesn't start", () => {
+  const shown = (installCommand: string, computer: string, more: Partial<EngineAgent> = {}) => {
+    const broken = { ...row("claude", "unchecked"), doesntStart: true as const, installCommand };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(FirstRun, {
+            agents: [{ ...broken, ...more }],
+            ...{ accounts: [], computer, first: false },
+            ...{ onStart: () => {}, onClose: () => {} },
+          }),
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+    const own = html.slice(html.indexOf('data-agent="claude"'));
+    // The command's own parts are one command.
+    return own
+      .replace(/<\/?span[^>]*>/gu, "")
+      .replace(/<[^>]+>/gu, "|")
+      .replace(/\|+/gu, "|");
+  };
+  const LINE = "|Claude Code|Claude Code is installed, but it doesn't start.|";
+
+  it("#8989: on Windows, by any of its commands, its row has the command that installs it again, Check again and Get help, and no Get", () => {
+    for (const command of [
+      "irm https://claude.ai/install.ps1 | iex",
+      "winget install Anthropic.ClaudeCode --force",
+      "npm.cmd install -g @anthropic-ai/claude-code",
+    ])
+      for (const computer of ["this PC", "studio"])
+        expect(shown(command, computer)).toContain(
+          `${LINE}Run this in PowerShell to install it again, then press Check again.|${command}|Copy|Check again|Get help|`,
+        );
+  });
+
+  it("#8989: on a Mac the command is for Terminal, npm's too, and Get stays", () => {
+    for (const command of [
+      "curl -fsSL https://claude.ai/install.sh | bash",
+      "npm install -g @anthropic-ai/claude-code",
+    ])
+      expect(shown(command, "this Mac")).toContain(
+        `${LINE}Run this in Terminal to install it again, then press Check again.|${command}|Copy|Get Claude Code|Check again|Get help|`,
+      );
+  });
+
+  it("#8989: while it is being installed, and without the engine's word for it, its row is as before", () => {
+    const command = "curl -fsSL https://claude.ai/install.sh | bash";
+    expect(shown(command, "this Mac", { installing: true })).not.toContain("doesn't start.");
+    const before = shown(command, "this Mac", { doesntStart: undefined } as never);
+    expect(before).toContain("Couldn't check Claude Code");
+    expect(before).not.toContain("doesn't start.");
+  });
+});
+
+it("#8989: a program that couldn't be checked has Get help beside Check again, whether or not Clawtrate installs it, and one that needs a plan doesn't", () => {
+  const buttons = (
+    agent: EngineAgent["agent"],
+    state: EngineAgent["state"],
+    repair?: Parameters<typeof FirstRun>[0]["repair"],
+  ) => {
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(FirstRun, {
+            agents: [row(agent, state)],
+            ...{ accounts: [], computer: "this Mac", first: false },
+            ...{ onStart: () => {}, onClose: () => {}, ...(repair && { repair }) },
+          }),
+        }),
+      }),
+    );
+    // The run's own page is one card, ending above Back.
+    const own = html.slice(repair ? 0 : html.indexOf(`data-agent="${agent}"`));
+    return [
+      ...own
+        .slice(0, own.indexOf(repair ? "fr-foot" : "</li>"))
+        .matchAll(/<button[^>]*>([^<]+)<\/button>/gu),
+    ].map(([, words]) => words);
+  };
+  for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"] as const)
+    expect(buttons(agent, "unchecked"), agent).toEqual([W.checkAgain, "Get help"]);
+  expect(buttons("claude", "needs-plan")).toEqual([W.checkAgain]);
+  // The page Sign in opens under a failed run, too.
+  const account = { id: "codex:codex", provider: "codex", subscription: "codex" } as GatewayAccount;
+  for (const [status, more] of [
+    ["unchecked", ["Get help"]],
+    ["needs-plan", []],
+  ] as const) {
+    const press = {
+      answered: true,
+      checkAgain: () => {},
+      note: () => {},
+      current: () => true,
+      canStop: () => true,
+    };
+    expect(buttons("codex", status, { account, status, ...press })).toEqual([
+      W.checkAgain,
+      ...more,
+    ]);
+  }
 });
 
 describe("Kiro and GitHub Copilot, signed out", () => {

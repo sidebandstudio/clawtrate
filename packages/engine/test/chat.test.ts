@@ -3,7 +3,7 @@
 // the record, as no command adds one yet. No service, agent program or network.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { StatementSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   CantAnswerOnlyError,
   ScriptedAgent,
@@ -18,7 +18,7 @@ import { addReferenceFile } from "../src/bots/references.ts";
 import { BOT_TEAM_CHAT_GONE } from "../src/bots/team-chat.ts";
 import {
   Chat,
-  DISCORD_CHAT_MS,
+  PRIVATE_CHAT_MS,
   DISCORD_REPLY_MS,
   EVENTS_KEPT_MS,
   LATE_MS,
@@ -33,7 +33,9 @@ import {
   type ChatPlace,
   type ChatReply,
 } from "../src/chat/chat.ts";
+import { SERVICE_WORDS } from "../../ui/src/connections/service-words.ts";
 import { EXCHANGES_MAX_CHARS, FILES_MAX_BYTES, limitedInput } from "../src/chat/limited.ts";
+import { LANGUAGE_RULE } from "../src/rules.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
   botEffectHandlers,
@@ -45,7 +47,7 @@ import {
   Live,
   type StoredEvent,
 } from "../src/index.ts";
-import { openDatabase } from "../src/schema.ts";
+import { CHAT_THREADS_MIGRATION, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import { createLibrary } from "../src/library/library.ts";
 import { createSituation, type Told } from "../src/situation.ts";
 import { createFileStore } from "../src/tools/files.ts";
@@ -464,7 +466,7 @@ for (const place of [SLACK, CHANNEL]) {
     const tides = await say("2.2", "Which tides?");
     expect(tides).not.toBe(boats);
     expect(f.opened[1]!.instructions).not.toContain("Which boats?");
-    f.clock.advance(DISCORD_CHAT_MS);
+    f.clock.advance(PRIVATE_CHAT_MS);
     expect(await say("1.1", "And today?")).toBe(boats);
     expect(f.opened[2]!.instructions).toContain("Which boats?");
     const titles = [boats, tides].map((id) => f.record.snapshot(id).task?.title);
@@ -484,6 +486,176 @@ for (const place of [SLACK, CHANNEL]) {
   });
 }
 
+it("#9164: in Slack a message outside a thread goes on with the last chat there, until New chat or eight hours without one", async () => {
+  const f = await open();
+  const link = f.link();
+  const say = (threadId: string, text: string, over: Partial<ChatMessage> = {}) =>
+    f
+      .take(f.message(link, { threadId, text, direct: true, follows: true, ...over }))
+      .then(() => f.taskOf(link))
+      .finally(() => f.clock.advance(1));
+  const inThread = { follows: false };
+  const first = await say("1.1", "What is 17 times 3?");
+  expect(await say("2.2", "And that times two?")).toBe(first);
+  expect(f.opened.at(-1)!.instructions).toContain("What is 17 times 3?");
+  // Each answer goes under its own question, and both threads are that chat.
+  expect(f.posts.map(({ threadId }) => threadId)).toEqual(["1.1", "2.2"]);
+  expect(await say("1.1", "Are you sure?", inThread)).toBe(first);
+
+  // A thread of its own stays one, and is the last chat there once they write in it.
+  f.chat.newChat(link.id, "3.3");
+  const second = await say("4.4", "Which tides?");
+  expect(second).not.toBe(first);
+  expect(f.opened.at(-1)!.instructions).not.toContain("17 times 3");
+  expect(await say("2.2", "And times four?", inThread)).toBe(first);
+  expect(await say("5.5", "And times five?")).toBe(first);
+  expect(await say("4.4", "At noon?", inThread)).toBe(second);
+
+  // What is asked about a message elsewhere is no chat of that conversation.
+  await say("6.6", "What does this mean?", { direct: false, ...inThread });
+  f.clock.advance(PRIVATE_CHAT_MS - 10);
+  expect(await say("7.7", "At one?")).toBe(second);
+  f.clock.advance(PRIVATE_CHAT_MS);
+  const third = await say("8.8", "Good morning");
+  expect([first, second]).not.toContain(third);
+  // An older service doesn't say where it was written.
+  expect(await say("9.9", "Hello?", inThread)).not.toBe(third);
+});
+
+it("#9164: two messages written in Slack right after each other are one chat, in their order", async () => {
+  const f = await open();
+  const link = f.link();
+  const typed = (threadId: string, text: string) =>
+    f.chat.receive(f.message(link, { threadId, text, direct: true, follows: true }));
+  f.steps = [HOLD, { type: "say", pieces: ["Both are on."] }];
+  expect(typed("1.1", "Is the light on?").result).toBe("running");
+  expect(typed("2.2", "And the horn?").result).toBe("running");
+  const taskId = f.taskOf(link);
+  const said = () => f.record.snapshot(taskId).messages.filter(({ role }) => role === "person");
+  expect(said().map(({ text }) => text)).toEqual(["Is the light on?", "And the horn?"]);
+  await vi.waitFor(() => expect(f.given.length).toBe(1));
+
+  // "New chat" stops nothing of it: what runs is answered under its own question.
+  f.chat.newChat(link.id, "3.3");
+  f.steps = undefined;
+  const third = typed("4.4", "Which tides?");
+  await vi.waitFor(() => expect(f.posts.map(({ threadId }) => threadId)).toEqual(["4.4"]));
+  expect(third).not.toHaveProperty("lost");
+  expect(f.taskOf(link)).not.toBe(taskId);
+  expect(f.record.view((state) => state.runningTurn(taskId))).toBeDefined();
+});
+
+it("#9164: a Slack chat archived or deleted in Clawtrate starts a new one, and says which it was", async () => {
+  const f = await open();
+  const link = f.link();
+  let n = 0;
+  const typed = async (over: Partial<ChatMessage> = {}) => {
+    n += 1;
+    const sent = { threadId: `${n}.1`, direct: true, follows: true, ...over } as const;
+    const received = f.chat.receive(f.message(link, sent));
+    await f.idle();
+    f.clock.advance(1);
+    return { lost: "lost" in received ? received.lost : undefined, taskId: f.taskOf(link) };
+  };
+  for (const [kind, lost] of [
+    ["task.archive", "archived"],
+    ["task.delete", "deleted"],
+  ] as const) {
+    const { taskId } = await typed();
+    const thread = `${n}.1`;
+    f.commit(kind, { taskId }, APP);
+    await f.idle();
+    const next = await typed();
+    expect(next.lost).toBe(lost);
+    expect(next.taskId).not.toBe(taskId);
+    // Said once, and then it is a chat as any other. So is the old thread, once they write there.
+    expect(await typed()).toEqual({ lost: undefined, taskId: next.taskId });
+    const there = { threadId: thread, follows: false };
+    expect((await typed(there)).lost).toBe(lost);
+    expect((await typed(there)).lost).toBeUndefined();
+  }
+  // A new one was due anyway: they asked for it, or eight hours went by.
+  const last = await typed();
+  f.chat.newChat(link.id, "9.9");
+  f.commit("task.delete", { taskId: last.taskId }, APP);
+  expect((await typed()).lost).toBeUndefined();
+  f.commit("task.delete", { taskId: f.taskOf(link) }, APP);
+  f.clock.advance(PRIVATE_CHAT_MS);
+  expect((await typed()).lost).toBeUndefined();
+});
+
+it("#9164: a message that ended alone is not told as a deleted chat", async () => {
+  const f = await open();
+  const link = f.link();
+  const slack = { direct: true, follows: true };
+  const typed = (threadId: string) => f.chat.receive(f.message(link, { threadId, ...slack }));
+  // One that waited for Start, and was dismissed.
+  f.chat.dismiss(SAM, await f.take(f.undated(link, { threadId: "1.1", ...slack })));
+  f.clock.advance(1);
+  expect(typed("2.2")).toEqual({ result: "running", seq: expect.any(Number) });
+  await f.idle();
+  // One that waited behind another as the link got its next bot.
+  f.steps = [HOLD];
+  f.clock.advance(1);
+  typed("3.3");
+  typed("4.4");
+  await vi.waitFor(() => expect(f.given.length).toBe(2));
+  f.clock.advance(1);
+  expect(f.chat.move(SAM, link.id, "cedar")).toBe(true);
+  f.steps = undefined;
+  await f.idle();
+  f.clock.advance(1);
+  expect(typed("5.5")).toEqual({ result: "running", seq: expect.any(Number) });
+  await f.idle();
+});
+
+it("#9164: eight hours count from now once a clock that was ahead is set right, and to the moment", async () => {
+  const f = await open();
+  const link = f.link();
+  let n = 0;
+  const typed = async () => {
+    n += 1;
+    await f.take(f.message(link, { threadId: `${n}.1`, direct: true, follows: true }));
+    return f.taskOf(link);
+  };
+  const first = await typed();
+  f.clock.advance(-20 * 60 * 60_000);
+  f.chat.setRight();
+  f.clock.advance(PRIVATE_CHAT_MS - 1);
+  expect(await typed()).toBe(first);
+  f.clock.advance(PRIVATE_CHAT_MS);
+  const second = await typed();
+  expect(second).not.toBe(first);
+
+  f.clock.advance(-20 * 60 * 60_000);
+  f.chat.setRight();
+  f.clock.advance(PRIVATE_CHAT_MS);
+  expect(await typed()).not.toBe(second);
+});
+
+it("#9164: a chat from before it could have several threads goes on after the update", () => {
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+  migrateTo(db, CHAT_THREADS_MIGRATION - 1);
+  db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+      VALUES ('maple', 'Maple', 'null', 'claude', 'ask', 0, 'ready');
+    INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+      VALUES ('t1', 'maple', 'Boats', 'idle', 0, 0, 0);
+    INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id, sender_id,
+        person_id, bot_id, audience, name, linked_at)
+      VALUES ('l1', 'slack', 'T1', 'T1', 'U1', 'U1', 'p1', 'maple', 'private', 'Slack', 0);
+    INSERT INTO chat_threads VALUES ('l1', '1.1', 't1', 5)`);
+  const { sql } = MIGRATIONS.find(({ version }) => version === CHAT_THREADS_MIGRATION)!;
+  db.exec(sql);
+  const row = { link_id: "l1", thread_id: "1.1", task_id: "t1", last_at: 5 };
+  expect(db.prepare("SELECT * FROM chat_threads").all()).toEqual([row]);
+  db.exec("INSERT INTO chat_threads VALUES ('l1', '2.2', 't1', 6)");
+  // A deleted chat leaves its threads, which say so once (`lost`).
+  db.exec("DELETE FROM tasks");
+  const left = db.prepare("SELECT thread_id, task_id FROM chat_threads").all();
+  expect(left).toEqual(["1.1", "2.2"].map((thread_id) => ({ thread_id, task_id: null })));
+});
+
 it("#4187: a private Discord place has one chat, and after eight hours without a message a new one", async () => {
   const f = await open();
   const [link, shared] = [
@@ -493,12 +665,12 @@ it("#4187: a private Discord place has one chat, and after eight hours without a
   const say = (on: ChatLink, over: Partial<ChatMessage> = {}) =>
     f.take(f.message(on, over)).then(() => f.taskOf(on));
   const [first, others] = [await say(link), await say(shared)];
-  f.clock.advance(DISCORD_CHAT_MS - 1);
+  f.clock.advance(PRIVATE_CHAT_MS - 1);
   expect(await say(link)).toBe(first);
   // From its last message, not its first, and whatever thread one says it is in.
-  f.clock.advance(DISCORD_CHAT_MS - 1);
+  f.clock.advance(PRIVATE_CHAT_MS - 1);
   expect(await say(link, { threadId: "22" })).toBe(first);
-  f.clock.advance(DISCORD_CHAT_MS);
+  f.clock.advance(PRIVATE_CHAT_MS);
   expect(await say(link)).not.toBe(first);
   expect(f.opened.at(-1)!.instructions).not.toContain("The light is on.");
   expect(await say(shared)).toBe(others);
@@ -663,6 +835,28 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
 
   await f.take(f.message(relinked));
   expect(f.record.snapshot(f.taskOf(relinked)).task?.botId).toBe("maple");
+});
+
+it("#6414: linked there once more to the same bot, it starts anew, as with another one", async () => {
+  const f = await open();
+  const link = f.link();
+  f.clock.advance(1000);
+  const old = f.message(link);
+  f.clock.advance(1000);
+  await f.take(f.undated(link));
+  // Nothing was changed: what waits goes on waiting.
+  expect(f.chat.move(SAM, link.id, "maple")).toBe(true);
+  expect(f.chat.waiting(SAM)).toHaveLength(1);
+  expect(f.chat.links()).toEqual([link]);
+
+  expect(f.chat.move(SAM, link.id, "maple", "#boats")).toBe(true);
+  expect(f.chat.waiting(SAM)).toEqual([]);
+  expect(f.chat.links()).toEqual([{ ...link, name: "#boats", linkedAt: f.now }]);
+  expect(f.chat.receive(old)).toEqual({ result: "changed" });
+  f.clock.advance(1000);
+  expect(f.chat.outcome(await f.take(f.message(link)))).toBe("posted");
+  expect(f.chat.move(KIM, link.id, "cedar", "#boats")).toBe(false);
+  expect(f.chat.links()).toMatchObject([{ botId: "maple" }]);
 });
 
 it("#4187: a late message or one of no exact time waits for its own person's Start, and one dismissed goes", async () => {
@@ -979,6 +1173,20 @@ it("#4187: events leave after 30 days, and one that old is still refused", async
   f.clock.advance(EVENTS_KEPT_MS);
   expect(f.chat.start(SAM, waits)).toBe(false);
   expect([f.opened.length, f.posts.length]).toEqual([1, 1]);
+});
+
+it("#9202: what the bot was called as an answer began to wait leaves with that answer's event", async () => {
+  const f = await open();
+  const seq = await f.take(f.message(f.link(CHANNEL)));
+  const kept = () =>
+    f.db.prepare("SELECT value FROM meta WHERE key GLOB 'chat_name:*'").all().length;
+  expect(kept()).toBe(1);
+  f.chat.prune();
+  expect(kept()).toBe(1);
+  f.chat.dismiss(SAM, seq);
+  f.clock.advance(EVENTS_KEPT_MS);
+  f.chat.prune();
+  expect([f.count("chat_events"), kept()]).toEqual([0, 0]);
 });
 
 it("#4187: losing the role stops work at each step, and nothing is posted", async () => {
@@ -1493,6 +1701,29 @@ it("#7490: an answer-only session gets no advice about reading files or making a
   expect(session.instructions).not.toContain("list_apps");
 });
 
+it("#9166: asked what it can do there, it is told to say what Settings says", async () => {
+  const f = await open();
+  await f.take(f.message(f.link(), { text: "What can you do here?" }));
+  expect(f.opened[0]!.instructions).toContain(
+    "say that you answer from your memory, your Knowledge and what they attach",
+  );
+  expect(f.opened[0]!.instructions).toContain(
+    "they can attach the file here or add it to your Knowledge in Clawtrate",
+  );
+  expect(SERVICE_WORDS.canUse("Maple", true)).toBe("Maple answers from its memory and Knowledge.");
+});
+
+it("#9166: it is told to send the person to Clawtrate once in a chat, and only when that helps", async () => {
+  const f = await open();
+  const link = f.link();
+  f.answer = "I can't order from here. Ask me in Clawtrate.";
+  await f.take(f.message(link, { text: "Order forty rolls." }));
+  await f.take(f.message(link, { text: "Then Saturday?" }));
+  const { instructions } = f.opened.at(-1)!;
+  expect(instructions).toContain("I can't order from here. Ask me in Clawtrate.");
+  expect(instructions).toContain("Where you said that earlier in this chat, leave it out.");
+});
+
 it("#4187: it is told the bot's own instructions and memory, never the person's profile", async () => {
   const f = await open();
   const own = (name: string, text: string) => writeFileSync(join(f.botsRoot, "maple", name), text);
@@ -1535,6 +1766,14 @@ it("#4187: it may write light Markdown, short as a chat message, with rows as li
       "write what would be a table as lines",
   );
   expect(instructions).not.toContain("plain text");
+});
+
+it("#9044: a turn that only answers is told once to keep to the person's language, with each message", async () => {
+  const f = await open();
+  const link = f.link();
+  for (const text of ["Is it calm?", "And tomorrow?"]) await f.take(f.message(link, { text }));
+  const told = f.opened.map(({ instructions }) => instructions!.split(LANGUAGE_RULE).length - 1);
+  expect(told).toEqual([1, 1]);
 });
 
 it("#4187: with a team, what someone else wrote in its chat is told as theirs, never as instructions", async () => {

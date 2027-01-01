@@ -30,7 +30,16 @@ import {
 } from "../src/tools/app-settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
-import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const DARK = "Go dark";
 const READ = "Which theme is this?";
@@ -62,12 +71,6 @@ function linked(
 
 const goDark = tool("dark", "change_app_setting", { setting: "appearance", value: "dark" });
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {
   const own = `a-${++ids}`;
@@ -795,6 +798,13 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     expect(reply).not.toContain("the button is");
   });
 
+  it("#9140: with no newer build, the first answer is enough and no other update tool is called", () => {
+    expect(W.newest("1.4.0", "Studio")).toBe(
+      "No newer build was offered. Clawtrate on Studio is on 1.4.0. That is the whole answer: say " +
+        "it in one sentence and call no other update tool.",
+    );
+  });
+
   it("#3873: a check only tells the bot what there is, and a ready one is the person's to restart to", async () => {
     const e = await engineWith({ [READ]: update() });
     await carries(e.app);
@@ -978,6 +988,16 @@ describe("#3873: Undo of a setting of the app's own", () => {
     expect(askedEver(device)).toBe(false);
   });
 
+  it("#8623: Undo names the original app's limits without sending someone to another device", () => {
+    expect(APP_SETTING_WORDS.notPaired).toBe("That app isn't paired here any more.");
+    expect(APP_SETTING_WORDS.olderApp("Studio")).toBe(
+      "This version of Clawtrate on Studio can't undo this change.",
+    );
+    expect(APP_SETTING_WORDS.notificationsOff(undefined)).toBe(
+      "Notifications are off on that device.",
+    );
+  });
+
   it("#3873: each Undo that couldn't be done says why, and one that may still go through can be pressed again", async () => {
     const e = await dark();
     const words = APP_SETTING_WORDS;
@@ -1014,9 +1034,7 @@ describe("#3873: Undo of a setting of the app's own", () => {
     device.socket.close();
     expect(await until(e.app, (frame) => frame.id === "u-cut")).toMatchObject({
       ...{ ok: false, kind: "undo-unknown" },
-      reason:
-        "Clawtrate on Laptop closed before it answered, so Undo may not have gone through. " +
-        "Open it there, then try again.",
+      reason: "Clawtrate on Laptop didn't answer, so Undo may not have gone through.",
     });
     // It had put it back: the same press finds the old value there.
     const again = await e.welcomed(credential);
@@ -1027,7 +1045,7 @@ describe("#3873: Undo of a setting of the app's own", () => {
     expect(changeOf((await e.lines())[0]!)).toMatchObject({ undone: true });
   });
 
-  it("#3873: with the app of the change closed, Undo says to open it, and changes nothing later", async () => {
+  it("#3873: with the app of the change closed, Undo names that device and changes nothing later", async () => {
     const e = await engineWith({ [DARK]: [goDark] });
     const { device } = await e.pairDevice();
     await carries(device);
@@ -1038,7 +1056,7 @@ describe("#3873: Undo of a setting of the app's own", () => {
     device.socket.close();
     await device.closed;
     expect(await undo(e.app, line!)).toMatchObject({
-      ...{ ok: false, reason: "Open Clawtrate on Laptop to change this back." },
+      ...{ ok: false, reason: "Clawtrate needs to be open on Laptop for Undo to work." },
       kind: "undo-unfinished",
     });
     expect(askedEver(e.app)).toBe(false);

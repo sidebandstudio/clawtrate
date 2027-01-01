@@ -55,6 +55,15 @@ export type KeptSend = {
   edit?: string;
   /** Stop and settle separates each returned message from the next with a blank line. */
   paragraph?: true;
+  /** A waiting message edited apart from a draft (#6500): it only goes into an empty box. */
+  alone?: true;
+  /**
+   * A waiting message as it was before it was edited, which Cancel left here as nothing was before it
+   * in its chat (#6500). It never went under its id, so its row has Send.
+   */
+  canceled?: true;
+  /** What was made of a waiting message, by the id that one had for Cancel (`Edit`). */
+  corrects?: string;
   app?: string;
   /**
    * Taken out by a Stop and settle that isn't over, from an engine that doesn't say when it was
@@ -111,7 +120,7 @@ const here = new Map<string, { key: string; dropped?: true }>();
  * the storage has of it says neither that file's name nor a reason that may (#6804).
  */
 const whole = new Map<string, { send: KeptSend; stored: string }>();
-const withoutNames = (send: KeptSend): KeptSend => ({
+export const withoutNames = (send: KeptSend): KeptSend => ({
   ...send,
   ...(send.said && { said: { ...send.said, reason: keptReason(send.said.reason) } }),
   files: send.files.map((file) =>
@@ -186,6 +195,12 @@ globalThis.addEventListener?.("storage", ({ key, newValue }) => {
 });
 /** Those to ask about once more, as they were asked for while this window did already. */
 const again = new Set<string>();
+/** Those this window is looking at once more, until it has. */
+const looks = new Map<string, Promise<void>>();
+/** Waits for that look to be over: what is pressed on the row meanwhile still counts. */
+export async function lookedAt(id: string): Promise<void> {
+  while (looks.has(id)) await looks.get(id);
+}
 /** What this window finds there from before it wasn't sent by it. */
 const started = Date.now();
 /** Those it sent since and has let go of (`leaves`). */
@@ -517,7 +532,11 @@ export function keepLeft(key: string, send: KeptSend): boolean {
   return true;
 }
 
-const keyIn = (name: string, { id }: KeptSend) => name.slice(START.length, -(id.length + 1));
+/** The key of the draft that one kept under `name` is of. */
+export const keyIn = (name: string, { id }: KeptSend) => name.slice(START.length, -(id.length + 1));
+/** Keeps one that waits as it goes out; null once it is gone, or while something else has it. */
+export const keepWaiting = (name: string, send: KeptSend) =>
+  here.has(send.id) || read(name) === null ? null : keepSend(keyIn(name, send), send);
 /** The keys that start with `start` of the drafts with a message kept here. */
 export const keysWithSends = (start: string): string[] =>
   keptWhere((each) => each.startsWith(START + start)).map(({ name, send }) => keyIn(name, send));
@@ -528,6 +547,9 @@ export function endSends(start: string, gone: (send: KeptSend, key: string) => b
     if (gone(send, keyIn(name, send))) remove(name);
 }
 
+/** Whether what was made of the waiting message `id` is kept for the draft `key`, on its way. */
+export const keepsCorrection = (key: string, id: string): boolean =>
+  keptFor([key]).some(({ send }) => send.corrects === id);
 /** Whether the browser keeps the message of the id `id`, whichever draft it was. */
 export function keepsSend(id: string): boolean {
   try {
@@ -607,6 +629,7 @@ async function askFor(send: KeptSend, ask: Ask): Promise<Became> {
 }
 /** Ends one that waits, unless its box or another window has it now. False when it was gone by then. */
 export async function endWaiting(name: string, { id }: KeptSend): Promise<boolean> {
+  await lookedAt(id);
   if (here.has(id)) return false;
   let ended = false;
   await alone(id, () => {
@@ -810,10 +833,17 @@ async function recoverOnce(
     if (!locks() && !send.said && send.at >= started && !left.has(send.id)) return true;
     let known = false;
     // Not connected, or no answer in time: asked again on the next connection, or after a pause.
-    await alone(send.id, async () => {
+    const look = alone(send.id, async () => {
       const current = read(name);
       known = !current || (await over(name, current));
-    }).catch(() => {});
+    })
+      .catch(() => {})
+      .finally(() => {
+        // The next look may have begun by now: that one is over on its own.
+        if (looks.get(send.id) === look) looks.delete(send.id);
+      });
+    looks.set(send.id, look);
+    await look;
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
     return now === null ? known : recover(name, now);

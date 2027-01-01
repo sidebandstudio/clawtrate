@@ -230,10 +230,16 @@ export function themeColors(
   ] as const) {
     if (picks[key]) result[key] = picks[key];
   }
+  for (const key of Object.keys(result)) {
+    if (!key.startsWith("--chart-")) continue;
+    const color = picks[key as TokenName];
+    if (color || picks["--bg-bubble"]) {
+      const mark = color ? readableOn(flatten(key, color, canvas), canvas, 3) : result[key]!;
+      result[key] = readableOn(mark, result["--bg-bubble"]!, 3);
+    }
+  }
   for (const [key, color] of Object.entries(picks)) {
     if (color === undefined) continue;
-    if (key.startsWith("--chart-"))
-      result[key] = readableOn(flatten(key, color, canvas), canvas, 3);
     // Replace only the last shadow's color. Keep the geometry and any inset rim.
     if (key.startsWith("--shadow-")) result[key] = result[key]!.replace(/#[0-9a-f]+$/, color);
   }

@@ -23,16 +23,14 @@
       - text: 0:09
       - group:
         - img "Clawtrate"
-        - text: Couldn't create a bot Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row o…
-        - paragraph:
-          - button "Open chat with Otto"
+        - text: Couldn't create a bot You have already made a bot in this turn; one turn makes at most one.
         - tablist "Detail view":
           - tab "Readable" [selected]
           - tab "Raw"
         - tabpanel "Readable":
           - paragraph: Error
           - button "Copy error"
-          - text: Otto makes new bots only from its main chat. To get there, choose Otto in the sidebar, above its tasks, or Otto's row on Home on the iPhone, then ask there.
+          - text: You have already made a bot in this turn; one turn makes at most one.
       - paragraph:
         - button "Copy run id"
     - status

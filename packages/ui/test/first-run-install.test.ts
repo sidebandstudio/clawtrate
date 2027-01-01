@@ -74,7 +74,17 @@ afterEach(async () => {
 /** The page with one agent row; each install is answered when the test says. */
 async function mount(
   first = row(),
-  { computer = "Fixture", look = () => Promise.resolve(), fromNewBot = false } = {},
+  {
+    computer = "Fixture",
+    look = () => Promise.resolve(),
+    fromNewBot = false,
+    more = {},
+  }: {
+    computer?: string;
+    look?: () => Promise<void>;
+    fromNewBot?: boolean;
+    more?: Partial<Parameters<typeof FirstRun>[0]>;
+  } = {},
 ) {
   const answers: ((end: AgentInstallEnd) => void)[] = [];
   const calls: string[] = [];
@@ -107,6 +117,7 @@ async function mount(
       computer,
       onClose: () => {},
       onStart: () => {},
+      ...more,
     });
   }
   const view = (agent: EngineAgent) => createElement(Page, { agent });
@@ -404,5 +415,138 @@ describe("an install on the first-run page", () => {
   it("#6602: a stalled install says the step it is at only when its installer named one", () => {
     expect(W.slowLine("place")).toBe("It's still being put in place. It may finish by itself.");
     expect(W.slowLine()).toBe("Its installer is still running. It may finish by itself.");
+  });
+});
+
+describe("#8989: Check again under a program that doesn't start", () => {
+  const STILL =
+    "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+  const command = "irm https://claude.ai/install.ps1 | iex";
+  const broken: Partial<EngineAgent> = {
+    ...{ agent: "claude", state: "unchecked", doesntStart: true, canInstall: false },
+    installCommand: command,
+  };
+  const same: Partial<EngineAgent> = { ...broken, sameCopy: true };
+
+  it("#8989: that found the same copy says the old one comes first, and one that found another copy or no answer doesn't", async () => {
+    const page = await mount(row(same), { computer: "this PC" });
+    // Not before anybody pressed.
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    expect(page.words()).toContain(STILL);
+    await page.give(broken);
+    expect(page.words()).toContain("Claude Code is installed, but it doesn't start.");
+    expect(page.words()).not.toContain(STILL);
+    await act(() => tree!.unmount());
+    const away = await mount(row(same), {
+      computer: "this PC",
+      look: () => Promise.reject(new Error("away")),
+    });
+    await away.press(W.checkAgain);
+    expect(away.words()).not.toContain(STILL);
+  });
+
+  it("#8989: a copy that can't be started says so too, in place of opening Clawtrate again", async () => {
+    const { doesntStart: _, ...there } = same;
+    const refused = { ...there, state: "not-found", launcherRefused: true } as const;
+    const page = await mount(row(refused), { computer: "this PC" });
+    await page.press(W.checkAgain);
+    expect(page.words()).toContain(STILL);
+    expect(page.words()).not.toContain("quit Clawtrate");
+    // Another copy that can't be started, in its place, isn't the old one.
+    const { sameCopy: _same, ...other } = refused;
+    await page.give(other);
+    expect(page.words()).not.toContain(STILL);
+  });
+
+  it("#8989: Sign in under a failed run says it doesn't start, with its command, and Check again checks that run's plan", async () => {
+    // As the run's card has it: its own look begins with the press, before the row says one runs.
+    const checkAgain = vi.fn(() => void (repair.status = "looking"));
+    const repair = {
+      account: { id: "claude:claude", provider: "claude", subscription: "claude" } as never,
+      ...{ status: "unchecked" as "unchecked" | "looking", answered: true },
+      ...{ checkAgain, note: () => {}, current: () => true, canStop: () => true },
+    };
+    // Found for the first time, as the page opened.
+    const page = await mount(row(broken), { computer: "this PC", more: { repair } });
+    expect(page.words()).toContain("Claude Code is installed, but it doesn't start.");
+    expect(page.words()).toContain(command);
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    expect(checkAgain).toHaveBeenCalledOnce();
+    expect(page.calls).toEqual([]);
+    await page.give({ ...broken, state: "looking" });
+    repair.status = "unchecked";
+    await page.give(same);
+    expect(page.words()).toContain(STILL);
+    // The next check fails: the row is as the look before left it, and this one found nothing.
+    repair.answered = false;
+    await page.give(same);
+    expect(page.words()).not.toContain(STILL);
+    repair.answered = true;
+    await page.give(broken);
+    expect(page.words()).not.toContain(STILL);
+  });
+
+  it("#8989: a check that failed takes away the words to open Clawtrate again, which the one before it brought", async () => {
+    const { doesntStart: _, ...there } = broken;
+    let away = false;
+    const page = await mount(row({ ...there, state: "not-found" }), {
+      computer: "this PC",
+      look: () => (away ? Promise.reject(new Error("away")) : Promise.resolve()),
+    });
+    for (away of [true, false, true]) {
+      await page.press(W.checkAgain);
+      expect(page.words().includes("quit Clawtrate and open it again")).toBe(!away);
+    }
+  });
+});
+
+describe("Set up both on the first-run page", () => {
+  /** The page opened with a row for each of these, or its rows as the engine gives them next. */
+  const rows = (...agents: EngineAgent[]) =>
+    act(() =>
+      tree!.update(
+        createElement(FirstRun, {
+          key: "both",
+          agents,
+          accounts: [],
+          computer: "Fixture",
+          onClose: () => {},
+          onStart: () => {},
+        }),
+      ),
+    );
+
+  it("#7983: Set up both shows both downloads, then opens the remaining sign-in", async () => {
+    const claude = row({ agent: "claude" });
+    const page = await mount();
+    await rows(claude, row());
+    await page.press(W.setUpBoth);
+    expect(page.calls).toEqual(["installAgent", "installAgent"]);
+    expect(text(tree!.root)).toContain("Checking Codex…");
+    expect(page.offers(W.setUp)).toBe(false);
+    await rows(
+      { ...claude, installing: true },
+      row({ installStep: "download", installSize: "187 MB" }),
+    );
+    expect(text(tree!.root)).toContain("Installing Claude Code…");
+    expect(text(tree!.root)).toContain("Downloading Codex (187 MB)…");
+    expect(page.offers(W.setUp)).toBe(false);
+    await rows({ ...claude, state: "ready" }, row({ state: "not-signed-in" }));
+    expect(page.says()[0]).toBe(W.signIn);
+    expect(page.calls).toHaveLength(2);
+  });
+
+  it("#7983: reopening Welcome shows both running installers without offering Set up again", async () => {
+    const page = await mount();
+    await rows(
+      row({ agent: "claude", installStep: "fetch" }),
+      row({ installing: true, installStep: "download" }),
+    );
+    expect(text(tree!.root)).toContain("Downloading Codex…");
+    expect(page.offers(W.setUp)).toBe(false);
+    expect(page.offers(W.setUpBoth)).toBe(false);
+    expect(page.calls).toEqual([]);
   });
 });

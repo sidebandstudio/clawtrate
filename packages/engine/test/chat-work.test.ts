@@ -57,7 +57,7 @@ import type { From } from "../src/turns/speaker.ts";
 import { createTaskFiles } from "../src/turns/files.ts";
 import type { StoredEvent } from "../src/types.ts";
 import { googleServer } from "./google-server.ts";
-import { addPerson, recordPath } from "./helpers.ts";
+import { addPerson, emptyRecordPath } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
@@ -137,7 +137,7 @@ async function open({
 }: { team?: boolean; mac?: boolean; before?: Before } = {}) {
   const remote = before?.remote ?? (await googleServer());
   if (before === undefined) onTestFinished(remote.close);
-  const path = before?.path ?? recordPath();
+  const path = before?.path ?? emptyRecordPath();
   const botsRoot = before?.botsRoot ?? tempDir("bots-");
   const db = openDatabase(path);
   const record = new EngineRecord(db, { botsRoot });
@@ -600,7 +600,9 @@ it("#4187: a message whose files come first is real work once it runs", async ()
   await f.press(turnId, "allow_request");
   await f.over(turnId);
   expect(f.opened[0]).toMatchObject({ asksEveryTime: true, ownFolderOnly: true });
-  expect(f.posts.map((each) => each.text)).toEqual(["Lunch."]);
+  expect(f.posts.map((each) => each.text)).toEqual([
+    `Lunch.\n\nClawtrate couldn't get "notes.txt" from Slack.`,
+  ]);
 });
 
 it("#3617: with a team, real work is held to its own rules and the team's in one session, and a Member's message gets another", async () => {
@@ -1667,10 +1669,10 @@ it("#4187: once the card for an account closed with the accounts, the run's time
 it("#4187: an agent's program can't say on a card of its own that the accounts are closed", async () => {
   const { f, linked } = await atWork();
   const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
-  await f.card(turnId);
+  const first = (await f.card(turnId)).id;
   const other = beside(f, turnId, { ...COMMAND, accountsClosed: true });
   expect(says(f, taskId, other)).toEqual(CLOSES);
-  await f.press(turnId, "decline").catch(() => f.answer(turnId, "card-run", "decline"));
+  expect(f.answer(turnId, first, "decline")).toBeNull();
   await f.over(turnId);
 });
 
@@ -2115,7 +2117,7 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "send_to_t3_thread",
     "start_t3_thread",
   ]);
-  const accounts = ["read_calendar", "read_gmail", "send_gmail"];
+  const accounts = ["connect_app", "connect_google", "read_calendar", "read_gmail", "send_gmail"];
   expect(ENGINE_INSIDE.filter((name) => !offered.includes(name))).toEqual(accounts);
 });
 

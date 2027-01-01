@@ -227,7 +227,12 @@ export const MOVE_UNKNOWN_JOIN = "This computer can't confirm where that bot wen
 export const MOVE_UPDATE_THERE = "The engine this computer joined can't confirm the earlier move.";
 
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
-export class MoveRefused extends Error {}
+export class MoveRefused extends Error {
+  /** Only when the original is safe and the receiving engine still holds its unfinished copy. */
+  unfinishedBot?: UnfinishedBot;
+}
+/** The unfinished copy of a bot, by its own id on the engine it is on. */
+export type UnfinishedBot = { id: string; createdAt: number };
 
 export class OtherJoin extends MoveRefused {}
 
@@ -244,9 +249,9 @@ const isObject = (value: unknown): value is Members =>
 const isText = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length <= max;
 /** An id the other engine made: a bot's folder name, a task's, a routine's. */
-const isKey = (value: unknown): value is string =>
+export const isKey = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(value);
-const isTime = (value: unknown): value is number => Number.isSafeInteger(value);
+export const isTime = (value: unknown): value is number => Number.isSafeInteger(value);
 
 /** A bot's settings, as they go. */
 export interface MovingBot {
@@ -1057,7 +1062,9 @@ export async function moveOut(
     homeVersion !== undefined &&
     VERSION_PATTERN.test(homeVersion) &&
     compareVersions(homeVersion, "0.2.190") < 0;
+  let copy: UnfinishedBot | undefined;
   const move = async (from: string): Promise<Moved> => {
+    copy = undefined;
     const leaving = await leavingFor(
       own,
       parent,
@@ -1112,6 +1119,9 @@ export async function moveOut(
     // the bot here stays as it is.
     if (arrived && !dropped) throw new MoveRefused(MOVE_NOT_TAKEN);
     if (!dropped) {
+      // A home from before this doesn't say when it was made.
+      if (isObject(landed) && isTime(landed.createdAt))
+        copy = { id: botId, createdAt: landed.createdAt };
       for (const { name, bytes } of leaving.files()) {
         await ask({ part: "file", ...key, name, bytes: Buffer.from(bytes).toString("base64") });
       }
@@ -1145,6 +1155,11 @@ export async function moveOut(
     own.movingBots.add(from);
     try {
       moved.push(await move(from));
+    } catch (error) {
+      // Its words ask the person to remove that copy.
+      if (copy && error instanceof MoveRefused && error.message === MOVE_CHANGED)
+        error.unfinishedBot = copy;
+      throw error;
     } finally {
       own.movingBots.delete(from);
     }
@@ -1389,9 +1404,11 @@ export function moveLander(options: {
               ? `An unfinished copy of ${original} from the last try is on ${HOME}.`
               : `The unfinished copy of ${original} is called ${copy} on ${HOME}.`;
           const again = copy === original ? original : "the original";
-          throw new MoveRefused(
+          const stopped = new MoveRefused(
             `${where} Save anything you need from it. Remove it there, then move ${again} again. ${original} is still complete here.`,
           );
+          stopped.unfinishedBot = { id: before.id, createdAt: before.createdAt };
+          throw stopped;
         }
         onlyOnce();
         // Dropped there once all of it landed here, so a person here removed it since: never made
@@ -1441,7 +1458,7 @@ export function moveLander(options: {
         }
         const chats = (tasks as unknown as MovingTask[]).map((task) => task.from);
         arriving.set(source, new Map(chats.map((chat) => [chat, taskOf(chat)!])));
-        return { botId: row.id, arrived: false };
+        return { botId: row.id, arrived: false, createdAt: row.createdAt };
       }
 
       case "file": {

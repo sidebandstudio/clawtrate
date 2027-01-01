@@ -33,6 +33,7 @@ const METHODS = {
   "users.conversations": "form",
   "conversations.history": "form",
   "conversations.replies": "form",
+  "views.open": "json",
 } as const;
 export type SlackMethod = keyof typeof METHODS;
 
@@ -49,6 +50,8 @@ export type CallAnswer =
 
 /** Slack's word for an app that a workspace's admin hasn't allowed yet. */
 export const NOT_ALLOWED = "app_not_admin_approved";
+/** Slack's and Discord's word for a person who pressed Cancel on their page. */
+export const DECLINED = "access_denied";
 
 const FAILURES: Record<string, ChatSendFailure> = {
   account_inactive: "sign-in-ended",

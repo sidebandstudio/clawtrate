@@ -90,6 +90,17 @@ describe("F-287: Send while its engine connection comes back", () => {
     expect(awayReason(connection(), true)).toBeNull();
   });
 
+  it("#8836: while this computer's disk is full Send waits for room, and with room it waits or goes as before", () => {
+    const words = "This bot can't answer until the disk has room.";
+    const full = connection({ status: "reconnecting", diskFull: true });
+    expect(hold({ connection: full })).toBe(words);
+    expect(hold({ connection: full, restarting: true })).toBe(words);
+    expect(awayReason(full, false)).toBe(words);
+    // Try again, or another reason since: it is only away.
+    expect(hold()).toBe("Can't reach this bot's computer right now.");
+    expect(hold({ connection: connection(), interactive: true })).toBeNull();
+  });
+
   it("waits once back until this chat's catch-up has come, then lets go", () => {
     const back = { connection: connection(), interactive: true };
     expect(hold({ ...back, transcript: ready({ behind: true }) })).toBe(OTHER_WORDS.holding);

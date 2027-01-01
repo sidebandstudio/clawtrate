@@ -230,6 +230,7 @@ import type {
   ImportResult,
   ClawtrateState,
   DeletedBots,
+  RemovedBots,
   GatewayStamp,
   MacLevel,
   PhoneStamp,
@@ -600,8 +601,12 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
-  /** Read the page before what an open task shows: its reader reached the top (#1670). */
-  | { type: "loadEarlier"; key: string }
+  /**
+   * Read the page before what an open task shows: its reader reached the top (#1670). With `way`,
+   * also once no more fits, and what is farthest from there is let go (`Transcript.gapBefore`):
+   * `up`, above all that is shown; `down`, below the older part; `newest`, above the newest one.
+   */
+  | { type: "loadEarlier"; key: string; way?: "up" | "down" | "newest" }
   /**
    * Where the reader is in an open task, on another machine's engine: the message at the reading
    * line and how far its top is from it, or null at the end. The desktop app keeps it with the
@@ -940,6 +945,23 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  | {
+      type: "importMemoryNotes";
+      botId: string;
+      notes: { name: string; text: string }[];
+      stamp: GatewayStamp;
+    }
+  | { type: "undoMemoryImport"; botId: string; undo: string; stamp: GatewayStamp }
+  | {
+      type: "shareMemoryItem";
+      botId: string;
+      id: string;
+      revision: string;
+      entryId: string;
+      teamId: string;
+      stamp: GatewayStamp;
+    }
+  | { type: "unshareMemoryItem"; entryId: string; teamId: string; stamp: GatewayStamp }
   /** On the engine: what the bot gets when its next turn starts in its main task. */
   | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
@@ -1354,8 +1376,17 @@ export type BridgeCommand =
       ref?: string;
       attempt?: string;
     }
-  /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
-  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
+  /**
+   * The code a sign-in's page showed, for that sign-in alone: kept nowhere. One on the engine's own
+   * computer is named by its mark, `attempt`: without it, or once another runs, the engine refuses.
+   */
+  | {
+      type: "sendAgentSignInCode";
+      agent: EngineAgentKind;
+      code: string;
+      attempt?: string;
+      profileId?: string;
+    }
   /**
    * On the engine, one question asked of a subscription's own agent outside any bot or task, on
    * the model named, with the shape its answer must have when one is given; no task is made and
@@ -1586,6 +1617,8 @@ export type BridgeCommand =
        * it once. How this press ends says nothing of the one before.
        */
       again?: true;
+      /** It asks the bot to set itself up, and is no first request: its run is told apart by it. */
+      setup?: true;
       retryOn?: RetryTarget;
       pastWeekLimit?: true;
     }
@@ -1822,6 +1855,8 @@ export type BridgeCommand =
   | { type: "listBotChangers" }
   /** On the engine, to its owner: the bots others deleted. None to anyone else, or from before. */
   | { type: "listDeletedBots" }
+  /** On the engine, to whoever may delete a bot: the deleted ones that can be put back. */
+  | { type: "listRemovedBots" }
   /** The owner was told of these deleted bots, by their ids. */
   | { type: "deletedBotsSaid"; ids: number[] }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
@@ -2213,12 +2248,16 @@ export type BridgeCommand =
    * service can't do that yet, the service opens in the browser, as `startServiceLink` opens it.
    */
   | { type: "linkServiceChannel"; linkId: string; stamp: HelloStamp }
-  /** Ends the linking under way, wherever it is. Nothing is linked and nothing else changes. */
-  | { type: "cancelServiceLink"; stamp: HelloStamp }
+  /**
+   * Ends the linking under way that the person sees, by its `linkingId`. Nothing is linked and
+   * nothing else changes. One that is being made goes on.
+   */
+  | { type: "cancelServiceLink"; linkingId: string; stamp: HelloStamp }
   /**
    * Links the bot to the place the service verified for `request`, as the person saw it at
    * `reviewed`. `replaces`: the person's own link that still stands in that place, which this one
-   * takes over from; null where none does, also after one that ended.
+   * takes over from; null where none does, also after one that ended. `instead`: their yes that the
+   * bot on another of their computers stops answering there (`elsewhere`).
    */
   | {
       type: "confirmServiceLink";
@@ -2226,6 +2265,7 @@ export type BridgeCommand =
       placeId: string;
       botId: string;
       replaces: string | null;
+      instead?: true;
       reviewed: number;
       stamp: HelloStamp;
     }
@@ -2455,8 +2495,11 @@ export type BridgeCommand =
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
-  /** Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. */
-  | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
+  /**
+   * Undo of a delete that kept the bot's folder (`BotDeleteRead.restorable`): the bot is back. With
+   * `later`, Put back in Settings: its routines stay paused, and another bot's name is never shared.
+   */
+  | { type: "restoreBot"; botId: string; stamp: GatewayStamp; later?: true }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
   | { type: "readBotCopy"; botId: string; source?: CopyOrigin }
@@ -2688,6 +2731,10 @@ export type BridgeResultByType = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  importMemoryNotes: { undo: string; count: number };
+  undoMemoryImport: { removed: number };
+  shareMemoryItem: void;
+  unshareMemoryItem: void;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
   readMemoryItemSource: MemoryItemSource;
@@ -2863,6 +2910,7 @@ export type BridgeResultByType = {
   readBotChanges: BotChange[];
   listBotChangers: BotChanger[];
   listDeletedBots: DeletedBots;
+  listRemovedBots: RemovedBots;
   deletedBotsSaid: void;
   listBotSkills: BotSkills;
   listUnusedSkills: { names: string[] };
@@ -3079,9 +3127,14 @@ export type ClawtrateBridge = {
   invoke<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
   /**
    * Hand a file to the host for a later `sendMessage`. Checked against the
-   * gateway's per-image and per-file ceilings before it is kept.
+   * gateway's per-image and per-file ceilings before it is kept. A host that has a new connection
+   * before the window does may take it only when asked again: `wanted` is read right before that,
+   * and a file taken off its draft meanwhile isn't handed over.
    */
-  attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
+  attach(
+    file: { name: string; type: string; data: ArrayBuffer },
+    wanted?: () => boolean,
+  ): Promise<AttachmentInfo>;
   /**
    * Save bytes the viewer holds to a file the person chooses (the desktop app's
    * save dialog). Absent where the host has none: a browser downloads instead.
@@ -3161,6 +3214,8 @@ export type ClawtrateBridge = {
    * receives none: the web preview. The fixture mode's come from its `openLink`.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
+  /** The person chose Connect a device in this computer's native menu. */
+  onConnectDevice?(listener: () => void): () => void;
   /**
    * The host's system notifications (docs/design/notifications.md): each bot's switch, the
    * system's answer, and the task a chosen notification opens. Absent where the host shows none:
@@ -3171,6 +3226,12 @@ export type ClawtrateBridge = {
   openTailscaleCertificates?(): Promise<boolean>;
   /** Open the installed app on this computer. The host alone chooses its path. */
   openTailscaleApp?(): Promise<boolean>;
+  /**
+   * Opens an https page in the browser and says whether the system could. The address is in no
+   * error and no log: a sign-in's page is its person's alone. Absent where the host has no way to
+   * tell: the web preview.
+   */
+  openPage?(url: string): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -5333,13 +5394,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (account !== undefined && !account.startsWith(`${agent}:`))
         throw new Error("invalid account");
       const named = account === undefined ? {} : { profileId: account };
+      const attempt = command.attempt !== undefined && {
+        attempt: id(command.attempt, "sign-in attempt"),
+      };
       if (command.type === "sendAgentSignInCode")
-        return { type: command.type, agent, code: secretText(command.code), ...named };
-      if (command.away !== true)
-        return {
-          ...{ type: command.type, agent, ...named },
-          ...(command.attempt !== undefined && { attempt: id(command.attempt, "sign-in attempt") }),
-        };
+        return { type: command.type, agent, code: secretText(command.code), ...named, ...attempt };
+      if (command.away !== true) return { type: command.type, agent, ...named, ...attempt };
       const ref = command.ref === undefined ? {} : { ref: id(command.ref, "sign-in reference") };
       if (command.type === "signInAgent" && command.account !== undefined) {
         const kind = command.account;
@@ -5714,6 +5774,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, botId: botId(command.botId) };
     case "listBotChangers":
     case "listDeletedBots":
+    case "listRemovedBots":
       return { type: command.type };
     case "deletedBotsSaid":
       if (!Array.isArray(command.ids) || !command.ids.every(Number.isSafeInteger))
@@ -6053,6 +6114,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.id === undefined ? {} : { id: id(command.id, "message id") }),
         ...(command.kept === true && { kept: true as const }),
         ...(command.again === true && { again: true as const }),
+        ...(command.setup === true && { setup: true as const }),
         ...retryOnOf(command.retryOn),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };
@@ -6908,7 +6970,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
     case "loadEarlier":
-      return { type: "loadEarlier", key: sessionKey(command.key) };
+      if (
+        command.way !== undefined &&
+        command.way !== "up" &&
+        command.way !== "down" &&
+        command.way !== "newest"
+      )
+        throw new Error("invalid way");
+      return {
+        type: "loadEarlier",
+        key: sessionKey(command.key),
+        ...(command.way && { way: command.way }),
+      };
     case "keepPlace": {
       const { item, offset } = command;
       if (typeof offset !== "number" || !Number.isFinite(offset) || Math.abs(offset) > 1e6)
@@ -6999,6 +7072,33 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ? { type: command.type, ...change }
         : { type: command.type, botId: botId(command.botId), ...change };
     }
+    case "importMemoryNotes": {
+      const value = command.notes;
+      if (!Array.isArray(value) || !value.length || value.length > 200)
+        throw new Error("Choose up to 200 notes.");
+      const notes = value.map((entry: unknown) => {
+        const note = record(entry, "note");
+        return {
+          name: shortText(note.name, 255, "file name"),
+          text: shortText(note.text, 2000, "note"),
+        };
+      });
+      if (utf8Length(JSON.stringify(notes)) > 48 * 1024)
+        throw new Error("Choose fewer notes. The selection is over 48 KB.");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        notes,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
+    case "undoMemoryImport":
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        undo: id(command.undo, "import"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "putMemoryItemBack": {
       const { text } = command;
       if (typeof text !== "string" || utf8Length(text) > MAX_MEMORY_BYTES)
@@ -7010,6 +7110,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text,
         stamp: gatewayStampOf(command.stamp),
       };
+    }
+    case "shareMemoryItem":
+    case "unshareMemoryItem": {
+      const target = {
+        teamId: id(command.teamId, "team"),
+        entryId: id(command.entryId, "memory entry"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+      return command.type === "unshareMemoryItem"
+        ? { type: command.type, ...target }
+        : {
+            type: command.type,
+            ...target,
+            botId: botId(command.botId),
+            id: id(command.id, "memory id"),
+            revision: id(command.revision, "memory revision"),
+          };
     }
     case "removeMemoryItem":
     case "readMemoryItemSource":
@@ -7644,16 +7761,30 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "cancelServiceLink":
-      only(command, ["type", "stamp"]);
-      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+      only(command, ["type", "linkingId", "stamp"]);
+      return {
+        type: command.type,
+        linkingId: id(command.linkingId, "linking"),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "confirmServiceLink": {
-      only(command, ["type", "request", "placeId", "botId", "replaces", "reviewed", "stamp"]);
+      only(command, [
+        "type",
+        "request",
+        "placeId",
+        "botId",
+        "replaces",
+        "instead",
+        "reviewed",
+        "stamp",
+      ]);
       return {
         type: command.type,
         request: id(command.request, "request"),
         placeId: id(command.placeId, "place"),
         botId: botId(command.botId),
         replaces: command.replaces === null ? null : id(command.replaces, "link"),
+        ...(command.instead === true && { instead: true as const }),
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };
@@ -7872,6 +8003,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.later === true && { later: true as const }),
       };
     default:
       throw new Error("unknown command");

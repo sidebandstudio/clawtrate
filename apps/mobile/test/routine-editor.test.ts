@@ -17,6 +17,7 @@ import { createDrafts, MAX_DRAFTS, type Drafts } from "../src/drafts.ts";
 import { deferred, memoryStorage } from "./fixtures/waits.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
+import { RoutineTime } from "../src/components/RoutineTime.tsx";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { NATIVE_ACCENT } from "../src/components/ui.tsx";
@@ -807,6 +808,20 @@ it("#7172: Save again keeps the unanswered create's key until the entry changes"
   expect(keys[4]).not.toBe(keys[3]);
 });
 
+it("#9317: the time is locked with the other fields until an unanswered save is settled", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "createRoutine" ? { status: "unknown", error: "No answer." } : EMPTY_RUNS,
+  );
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", "Garden");
+  await typeText("routine-instruction", "Check the garden notes.");
+  const editable = () => view!.root.findByType(RoutineTime).props.editable;
+  expect(editable()).toBe(true);
+  await press("routine-editor-save");
+  expect(editable()).toBe(false);
+});
+
 it("F-189: a refused save explains why, scrubs secrets, and keeps everything typed", async () => {
   send.mockImplementation(async (command) => {
     if (command.type === "createRoutine")
@@ -1505,7 +1520,7 @@ it("#6387: the system's time picker shows a routine's time and saves the one pic
   );
 });
 
-it("#6387: at the largest text size the time scale's labels follow the phone's 12- or 24-hour clock", async () => {
+it("#6387: the time scale's labels follow the phone's 12- or 24-hour clock", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
   const real = Intl.DateTimeFormat.prototype.resolvedOptions;
   const options = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions");
@@ -1537,7 +1552,7 @@ it("#6387: at the largest text size the time scale's labels follow the phone's 1
     await open(3.1);
     expect(labels()).toEqual(["00", "06", "12", "18", "24"]);
     await open(1);
-    expect(labels()).toEqual(["12 AM", "6 AM", "Noon", "6 PM", "12 AM"]);
+    expect(labels()).toEqual(["00", "06", "12", "18", "24"]);
   } finally {
     options.mockRestore();
     screen.fontScale = 1;

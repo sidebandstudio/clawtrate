@@ -129,6 +129,8 @@ export interface HandoffParts {
   readonly quoted?: boolean;
   /** The oldest that fit are kept, none for being the first: the rest go with a later run. */
   readonly oldest?: boolean;
+  /** With `oldest`: how many more go with a later run, besides those among `entries` that don't fit. */
+  readonly waiting?: number;
 }
 
 /**
@@ -221,11 +223,12 @@ function leftOutLine(
   readOn: string | undefined,
   parts: HandoffParts,
 ): string | undefined {
-  if (left.length === 0 && !earlier) return undefined;
+  const count = left.length + (parts.waiting ?? 0);
+  if (count === 0 && !earlier) return undefined;
   if (parts.oldest) {
-    return left.length === 1
+    return count === 1
       ? "1 more came after these and is left out here. You are given it with your next run in this task."
-      : `${left.length} more came after these and are left out here. You are given them with your next runs in this task.`;
+      : `${count} more came after these and are left out here. You are given them with your next runs in this task.`;
   }
   const older = earlier ? ", and older ones before them," : "";
   const said =
@@ -750,7 +753,7 @@ export function fitLateReplies(
   input: { replies: readonly Message[]; timeZone: string; readRepliesFrom: string | undefined },
 ): { text: string; kept: number } | undefined {
   const bots = record.view((state) => state.bots());
-  const entries = input.replies.map((message) => ({
+  const entryOf = (message: Message): HandoffEntry => ({
     id: message.id,
     who:
       message.handedTo !== undefined
@@ -774,16 +777,22 @@ export function fitLateReplies(
     text: message.text,
     at: message.createdAt,
     files: message.file === null ? [] : [message.file.name],
-  }));
-  /** With what is said first by the kinds among the first `count`. */
-  const fit = (count: number) =>
-    fitHandoff({
-      ...{ oldest: true, intro: lateIntro(record, input.replies.slice(0, count)), entries },
-      ...{ earlier: false, files: [], moreFiles: false, readTask: false },
+  });
+  // What is said first is of exactly those given: fewer are tried until all of them fit under it.
+  let given = input.replies;
+  for (;;) {
+    const fit = fitHandoff({
+      intro: lateIntro(record, given),
+      entries: given.map(entryOf),
+      oldest: true,
+      waiting: input.replies.length - given.length,
+      earlier: false,
+      files: [],
+      moreFiles: false,
+      readTask: false,
       timeZone: input.timeZone,
     });
-  const all = fit(entries.length);
-  const given = all && all.kept < entries.length ? fit(all.kept) : all;
-  // A shorter intro may leave room for one more, of a kind that intro says nothing of.
-  return given && all && given.kept > all.kept ? all : given;
+    if (fit === undefined || fit.kept === given.length) return fit;
+    given = given.slice(0, fit.kept);
+  }
 }

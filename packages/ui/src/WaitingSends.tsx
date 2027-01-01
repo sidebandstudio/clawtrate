@@ -1,9 +1,10 @@
 // The messages that came back and wait for the box to be free (#5864), at the end of their chat: with
 // their words, the bot they go to and why they are back. Each goes into the box by itself once that
 // is free, and is sent from there. Until then, and in a chat with no box, it can be copied or
-// deleted here. One whose engine is slow to say whether it arrived stands here too, to be read and
-// copied meanwhile. So does a new bot's first request that nobody can say of: it never goes into the
-// box or out by itself, and is there until the engine can say, or the person sends it again.
+// deleted here, and one that Cancel left here can be sent (#6500). One whose engine is slow to say
+// whether it arrived stands here too, to be read and copied meanwhile. So does a new bot's first
+// request that nobody can say of: it never goes into the box or out by itself, and is there until the
+// engine can say, or the person sends it again.
 import {
   gatewayStamp,
   unansweredSend,
@@ -17,8 +18,10 @@ import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { retryPlace, retryTarget } from "./bots/retry-target.ts";
 import {
   composedText,
+  isSecondClick,
   MISSING_CHIP,
   missingFilesReason,
+  sendCanceled,
   unkeptNote,
   whyCameBack,
 } from "./Composer.tsx";
@@ -250,8 +253,24 @@ function WaitingRow({
             {send.repeats ? AGAIN : AGAIN_TWICE}
           </button>
         )}
+        {send.canceled && box && (
+          <button
+            type="button"
+            className="link-button"
+            disabled={!connected}
+            onClick={(event) =>
+              !isSecondClick(event) && void sendCanceled(bridge, chat.taskKey, { name, send })
+            }
+          >
+            Send
+          </button>
+        )}
         {!asked && (
-          <button type="button" className="link-button" onClick={() => void drop()}>
+          <button
+            type="button"
+            className="link-button"
+            onClick={(event) => !isSecondClick(event) && void drop()}
+          >
             Delete
           </button>
         )}

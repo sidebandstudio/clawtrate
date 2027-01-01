@@ -63,6 +63,7 @@ import {
   skillMade,
   ownSkills,
   ownSkillsSince,
+  pictureBefore,
   purgeRemovedBot,
   readBot,
   readBotFile,
@@ -82,6 +83,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { worksElsewhere } from "./bot.ts";
+import { removedBots } from "./deleted.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
 import { afterFolderRequests, onceHelperAnswers } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
@@ -114,13 +116,17 @@ import {
 import {
   addItem,
   addProfileItem,
+  importNotes,
+  undoNoteImport,
   changeItem,
   changeProfileItem,
   type ChangeRef,
   editItem,
   editProfileItem,
   itemSource,
-  listGiven,
+  memoryWithTeams,
+  teamNotes,
+  shareableItem,
   type Listed,
   listMemory,
   listProfile,
@@ -143,7 +149,14 @@ import {
   writtenByPerson,
 } from "../memory/index.ts";
 import { broughtAt } from "../import/record.ts";
-import { heldBot, pictureInput, sameCopySource, sentence, type BotWork } from "./record.ts";
+import {
+  heldBot,
+  pictureInput,
+  sameCopySource,
+  sentence,
+  type BotWork,
+  type PictureAsked,
+} from "./record.ts";
 import { checkFolder, type CheckedFolder } from "./own-folder.ts";
 import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
@@ -174,9 +187,9 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId, makeId, copyOf, deletedBy } = effect.payload;
+    const { requestId, makeId, copyOf, deletedBy, asked } = effect.payload;
     const before = settingsBefore(effect.payload);
-    const asked = {
+    const told = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
       ...(effect.payload.removalSequence !== undefined && {
         removalSequence: effect.payload.removalSequence,
@@ -187,11 +200,18 @@ function report(
       ...(typeof makeId === "string" ? { makeId } : {}),
       // A bot's own delete: its report says so in that bot's chat.
       ...(deletedBy === undefined ? {} : { deletedBy }),
+      // One put back later, and by which bot when it was asked to.
+      ...(work === "restore" && {
+        later: effect.payload.later,
+        putBackBy: effect.payload.putBackBy,
+      }),
+      // A bot's own change of its picture, or that change's Undo: its report says so in the chat.
+      ...(asked === undefined ? {} : { asked }),
       ...(before === undefined ? {} : { set: before }),
     };
     try {
       const done = await run(effect.payload);
-      return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
+      return { kind: "bot.settle", payload: { botId, work, ok: true, ...told, ...done } };
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
       const failure =
@@ -204,7 +224,7 @@ function report(
           : {};
       return {
         kind: "bot.settle",
-        payload: { botId, work, ok: false, failure, ...asked, ...copy },
+        payload: { botId, work, ok: false, failure, ...told, ...copy },
       };
     }
   };
@@ -379,14 +399,17 @@ export function botEffectHandlers(
       };
     }),
     "bot.picture": change((payload, kept, back, seen) => {
-      const written = setPicture(
-        botsRoot,
-        kept.id,
-        pictureInput(payload.picture),
-        kept,
-        back,
-        seen,
-      );
+      const { before, asked, requestId } = payload;
+      const input =
+        typeof before === "string"
+          ? pictureBefore(botsRoot, kept.id, before, seen)
+          : pictureInput(payload.picture);
+      // The picture a change replaced isn't there any more: the bot keeps the one it has.
+      if (input === undefined) return { skipped: true };
+      // The file a bot's own change replaces is kept for its Undo.
+      const own = asked as PictureAsked | undefined;
+      const keep = own && "taskId" in own ? String(requestId) : undefined;
+      const written = setPicture(botsRoot, kept.id, input, kept, back, seen, keep);
       return { ...written, pictureSet: true };
     }),
     "bot.remove": report("remove", async (payload) => {
@@ -764,7 +787,10 @@ export function createBotResolver(options: {
       if (elsewhere && ever) remoteReferences = given;
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
       const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
+      const chat =
+        taskId === undefined ? undefined : record.view((state) => state.botTeamChat(taskId));
       parts = turnParts(botsRoot, botId, {
+        ...(chat && { teamNotes: teamNotes({ record, botsRoot }, chat.teamId, botId, look) }),
         agentsMd,
         ...(!elsewhere && {
           references: { files: referenceFiles(join(botsRoot, botId), given), ever },
@@ -1206,9 +1232,15 @@ export function botReaders(options: {
         return refusalOf(error);
       }
     },
-    "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
-      listGiven(placeFor(options, caller), botId),
-    ),
+    "bot.memory": aboutReadyBot(record, (botId, payload, caller) => ({
+      ...memoryWithTeams(
+        placeFor(options, caller),
+        botId,
+        caller?.canManage ?? caller === undefined,
+      ),
+      ...(payload.importNotes === true &&
+        isOffered(record.view((state) => state.bot(botId))?.agent) && { importNotes: true }),
+    })),
     // The person's profile alone, for the page about them in Settings (#4658).
     "profile.memory": aboutProfile(options, profileHidden, listProfile),
     // One item as its file holds it, for an edit to start from (#6382).
@@ -1412,6 +1444,11 @@ export function botReaders(options: {
         ? keptAlways(join(botsRoot, botId))
         : null,
     ),
+    "bots.removed": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: record.view((state) =>
+        removedBots(state, botsRoot, Date.now(), caller?.owner === true),
+      ),
+    }),
     "bot.picture": aboutReadyBot(record, (botId) => {
       const picture = readBotPicture(botsRoot, botId);
       if (picture === undefined) return null;
@@ -1646,6 +1683,38 @@ export function botCallers(options: {
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return left;
     }),
+    "bot.memory.share": aboutReadyBot(record, (botId, payload, caller) => {
+      const teamId = payloadText(payload, "teamId");
+      const entryId = payloadText(payload, "entryId");
+      shareableItem(
+        placeFor(options, caller),
+        botId,
+        payloadText(payload, "id"),
+        listedItem(payload),
+      );
+      const { receipt } = record.commit({
+        id: randomUUID(),
+        kind: "teamNote.share",
+        payload: { botId, teamId, entryId },
+        at: Date.now(),
+      });
+      if (receipt.status !== "accepted")
+        throw new BotError("invalid", receipt.error ?? "That note could not be shared.");
+      return {};
+    }),
+    "bot.memory.unshare": ({ teamId, entryId }: Payload) => {
+      if (typeof teamId !== "string" || typeof entryId !== "string")
+        return { refused: "Choose a note and team." };
+      const { receipt } = record.commit({
+        id: randomUUID(),
+        kind: "teamNote.unshare",
+        payload: { teamId, entryId },
+        at: Date.now(),
+      });
+      return receipt.status === "accepted"
+        ? { value: {} }
+        : { refused: receipt.error ?? "Could not stop sharing." };
+    },
     "bot.memory.item": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
@@ -1716,6 +1785,20 @@ export function botCallers(options: {
         itemWritten(botId);
       }
       return {};
+    }),
+    "bot.memory.import": aboutReadyBot(record, (botId, payload, caller) => {
+      itemScope(botId, { scope: "bot" }, caller);
+      const place = placeFor(options, caller, checked.own);
+      const saved = importNotes(place, botId, payload.notes, Date.now());
+      itemWritten(botId);
+      return saved;
+    }),
+    "bot.memory.undo-import": aboutReadyBot(record, (botId, payload, caller) => {
+      itemScope(botId, { scope: "bot" }, caller);
+      const place = placeFor(options, caller, checked.own);
+      const result = undoNoteImport(place, botId, payloadText(payload, "undo"), Date.now());
+      if (result.removed) itemWritten(botId);
+      return result;
     }),
     "bot.memory.add": aboutReadyBot(record, (botId, payload, caller) => {
       const { scope, taskId } = itemScope(botId, payload, caller);

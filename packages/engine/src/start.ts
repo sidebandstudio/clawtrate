@@ -25,7 +25,7 @@ import { openingWait, prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { readProjectFolder } from "./bots/from-folder.ts";
-import { settingChange } from "./bots/own-settings.ts";
+import { putOtherBack, settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { type CantAskYet, notYetThere } from "./bots/ask-words.ts";
 import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
@@ -86,6 +86,8 @@ import { ENGINE_VERSION } from "./version.ts";
 import {
   cleanAsides,
   EXPIRED_LOOK_MS,
+  DISK_FULL_LINE,
+  endedByFullDisk,
   freeBytes,
   isFull,
   noSpaceOr,
@@ -116,6 +118,7 @@ import type { CopiedState, Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
+import { PEOPLE } from "./devices/people-on.ts";
 import {
   copiedPhones,
   copiedState,
@@ -202,8 +205,8 @@ export interface StartEngineOptions {
   waitForYes?: WaitForYes;
   /** What the administrator types to let a device in with no yes (`servedCommand`). */
   administratorCommand?: string;
-  /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
-  sharingOffCommand?: string;
+  /** False where no app holds the owner's credential, which turning sharing off needs. */
+  sharingOffByApp?: boolean;
   /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
   markTerminal?: () => Promise<TerminalWay>;
   /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
@@ -1051,12 +1054,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       log: questionLog,
       ...(accounts.use && { google: accounts.use }),
+      chat: options.chat,
       ...(options.computerHost
         ? { computerHost: options.computerHost }
         : COMPUTER_USE && options.control?.platform === "darwin"
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      people: options.people ?? PEOPLE,
       canAsk: canAskOf,
       ...(t3Code && { t3Code }),
       offered: (word) => (machines || undefined)?.offered(word),
@@ -1378,6 +1383,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }),
       sessionsChanged: settlePort,
       skills: ownSkills,
+      otherFileBack: (change) => putOtherBack(held, botsRoot, change, clock.now()),
       ...(machines && { machines, diskNames: () => diskNames(botsRoot) }),
       computers,
       appSettings,
@@ -1387,9 +1393,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
       }),
-      ...(options.sharingOffCommand !== undefined && {
-        sharingOffCommand: options.sharingOffCommand,
-      }),
+      ...(options.sharingOffByApp !== undefined && { sharingOffByApp: options.sharingOffByApp }),
       ...(options.markTerminal && { markTerminal: options.markTerminal }),
       ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
       ...(options.markProgram !== undefined && { markProgram: options.markProgram }),
@@ -1451,7 +1455,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         try {
           if (record.thin(clock.now())) delay = 25;
         } catch {
-          log?.("Could not remove old reply pieces. Will try again in a minute.");
+          log?.("Could not clear old events. Will try again in a minute.");
         }
         stopThinning = clock.after(delay, thin);
       };
@@ -1690,6 +1694,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // What is blocked is the record itself, so nothing holds it: said all the same.
     if (error instanceof HeldStart)
       throw new EngineHeldError(error.why, 0, error.message, undefined, false, error.record);
+    // Said the same way of a full disk (`record`: no update need be under way), at any start.
+    if (endedByFullDisk(error, folder))
+      throw new EngineHeldError("blocked", 0, DISK_FULL_LINE, undefined, false, true);
     throw error;
   }
 

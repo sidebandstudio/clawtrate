@@ -8,6 +8,7 @@ import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import { joinParts, turnParts } from "../bots/index.ts";
 import { readReferenceFile } from "../bots/references.ts";
 import type { EngineRecord } from "../record.ts";
+import { LANGUAGE_RULE } from "../rules.ts";
 import { when } from "../situation.ts";
 import { SERVICE_NAMES } from "../turns/speaker.ts";
 import { buildHandoff, type HandoffEntry } from "../turns/handoff.ts";
@@ -53,11 +54,18 @@ const RULES = [
   "Answer it from what is written here and in the message, and what came with it, alone. You can " +
     "open no file and have no tools, web or computer here, and can't look up, save, change or send " +
     "anything. Never say that you did or will.",
-  'When it needs any of that, say in one sentence what it needs, then "Ask me in Clawtrate."',
+  'When it needs any of that, say in one sentence what it needs, then "Ask me in Clawtrate." Where ' +
+    "you said that earlier in this chat, leave it out. Never add it to an answer that needed nothing " +
+    "more.",
+  "Asked what you can do here, say that you answer from your memory, your Knowledge and what they " +
+    "attach, and that for anything else they ask you in Clawtrate.",
+  "Asked about a file or facts that aren't here, say so, and that they can attach the file here or " +
+    "add it to your Knowledge in Clawtrate.",
   "An email address you are told that is neither here nor in the message is of the account you run " +
     "on: never mention it.",
   "Keep it as short as a chat message. Use Markdown lightly, where it helps: bold, lists, links and " +
     "code. Use no headings, and write what would be a table as lines, one for each row.",
+  LANGUAGE_RULE,
 ];
 
 export interface LimitedTurn {

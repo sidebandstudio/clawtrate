@@ -92,6 +92,15 @@ function Card({
   );
 }
 
+/** To Discord's own page, where the app is added to a server. */
+export function AddToServer({ address, size }: { address: string; size?: "sm" }) {
+  return (
+    <a className="button" data-size={size} href={address} target="_blank" rel="noreferrer noopener">
+      {SERVICE_WORDS.addServer}
+    </a>
+  );
+}
+
 /** What a switch means, a sentence to a line. */
 export function Means({ id, lines }: { id?: string; lines: readonly string[] }) {
   return (
@@ -104,11 +113,11 @@ export function Means({ id, lines }: { id?: string; lines: readonly string[] }) 
 }
 
 /** Facts in a card: a name and its value on each line. */
-function Facts({ rows }: { rows: [string, ReactNode][] }) {
+function Facts({ rows }: { rows: [name: string, value: ReactNode, id?: string][] }) {
   return (
     <dl className="cx-facts">
-      {rows.map(([name, value]) => (
-        <div key={name}>
+      {rows.map(([name, value, id]) => (
+        <div key={name} id={id}>
           <dt>{name}</dt>
           <dd>{value}</dd>
         </div>
@@ -279,14 +288,15 @@ export function LinkingDialog({
   /** What the last press on this card was refused with. */
   answer: string | null;
   onChoose: (botId: string) => void;
-  /** Closes the card here at once, whatever the engine answers. */
+  /** Closes the card here at once, whatever the engine answers. Never once Link is pressed. */
   onCancel: () => void;
-  onConfirm: (botId: string, replaces: string | null) => void;
+  onConfirm: (botId: string, replaces: string | null, instead: boolean) => void;
   /** Starts what ran out of time once more. */
   onAgain: () => void;
   /** The person is done with a card that says how linking ended. */
   onClose: () => void;
 }) {
+  const id = useId();
   const { service } = linking;
   if (linking.step === "browser") return null;
 
@@ -348,6 +358,7 @@ export function LinkingDialog({
     const address = link.direct
       ? chatDirectAddress({ ...link, appId: linking.appId })
       : chatPlaceAddress(link);
+    const server = service === "discord" && !link.direct ? state.addToServer : undefined;
     return (
       <Card
         service={service}
@@ -370,6 +381,7 @@ export function LinkingDialog({
             >
               {SERVICE_WORDS.done}
             </button>
+            {server && <AddToServer address={server} />}
             {address && (
               <a
                 className="button"
@@ -384,7 +396,9 @@ export function LinkingDialog({
             )}
           </>
         }
-      />
+      >
+        {server && <p className="cx-can-use">{SERVICE_WORDS.serverToo}</p>}
+      </Card>
     );
   }
 
@@ -463,7 +477,7 @@ export function LinkingDialog({
         : SERVICE_WORDS.letAnswerIn(name, SERVICE_NAMES[service]);
   // The title says the place. What it can't say of a channel: its workspace, and which one it is
   // where the service gave no name for it or, as Discord, for its server.
-  const facts: [string, ReactNode][] = [];
+  const facts: [string, ReactNode, string?][] = [];
   if (confirm && !confirm.direct) {
     if (confirm.workspace !== null) facts.push([SERVICE_WORDS.workspace, confirm.workspace]);
     if (opensPlace(confirm)) facts.push([SERVICE_WORDS.place, <OpenPlace at={confirm} />]);
@@ -478,7 +492,14 @@ export function LinkingDialog({
           ? SERVICE_WORDS.onlyYouSlack(confirm.workspace)
           : SERVICE_WORDS.onlyYou,
     ]);
-  const action = moving ? SERVICE_WORDS.move : SERVICE_WORDS.link;
+  // The keyboard starts on the button, so it says whose account that is.
+  const switches = service === "discord";
+  if (confirm?.person) facts.push([SERVICE_WORDS.signedIn, confirm.person, `${id}-account`]);
+  const action = confirm?.elsewhere
+    ? SERVICE_WORDS.linkHere
+    : moving
+      ? SERVICE_WORDS.move
+      : SERVICE_WORDS.link;
   return (
     <Card
       service={service}
@@ -490,7 +511,7 @@ export function LinkingDialog({
             ? (noBotsLine(state, bots) ?? undefined)
             : undefined
       }
-      answer={answer}
+      answer={[confirm?.elsewhere && SERVICE_WORDS.elsewhere, answer].filter(Boolean).join(" ")}
       onClose={committing ? () => {} : onCancel}
       testId="link-confirm"
       actions={
@@ -502,8 +523,12 @@ export function LinkingDialog({
             data-variant="primary"
             data-link=""
             data-b-focus=""
+            aria-describedby={confirm?.person && `${id}-account${switches ? ` ${id}-switch` : ""}`}
             disabled={busy || making || !chosen || !confirm}
-            onClick={() => chosen && onConfirm(chosen.id, stands ? replaces!.id : null)}
+            onClick={() =>
+              chosen &&
+              onConfirm(chosen.id, stands ? replaces!.id : null, confirm?.elsewhere === true)
+            }
           >
             {making ? SERVICE_WORDS.linking : action}
           </button>
@@ -520,8 +545,15 @@ export function LinkingDialog({
         />
       )}
       {facts.length > 0 && <Facts rows={facts} />}
+      {confirm?.person && switches && (
+        <p id={`${id}-switch`} className="cx-can-use">
+          {SERVICE_WORDS.wrongAccount}
+        </p>
+      )}
       {confirm?.laterIgnored && <p className="cx-can-use">{SERVICE_WORDS.laterIgnored}</p>}
-      {chosen && <p className="cx-can-use">{SERVICE_WORDS.canUse(name)}</p>}
+      {chosen && (
+        <p className="cx-can-use">{SERVICE_WORDS.canUse(name, confirm?.direct ?? true)}</p>
+      )}
     </Card>
   );
 }

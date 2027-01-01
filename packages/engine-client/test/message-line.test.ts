@@ -246,8 +246,26 @@ describe("what the line keeps of the engine's record", () => {
     ],
     ["timed out", { status: "failed", ...STARTED }, { ...SENT, outcome: "timed-out" }],
   ];
-  for (const [name, kept, line] of cases)
-    it(`#3844: ${name}: the same live and read again`, () => {
+  // A newer engine's word for how the run ended, which this client doesn't know.
+  const later = { status: "completed", ...STARTED, targetEnd: "paused" } as unknown as Kept;
+  const silent: typeof cases = [
+    [
+      "the bot's run finished with nothing said",
+      { status: "completed", ...STARTED, targetEnd: "no-reply" },
+      { ...SENT, outcome: "no-reply" },
+    ],
+    [
+      "the bot's run finished with nothing said after the call gave up",
+      { status: "failed", ...STARTED, targetEnd: "no-reply" },
+      { ...SENT, outcome: "no-reply" },
+    ],
+    ["an end this client doesn't know", later, SENT],
+  ];
+  for (const [issue, name, kept, line] of [
+    ...cases.map((each) => ["#3844", ...each] as const),
+    ...silent.map((each) => ["#6331", ...each] as const),
+  ])
+    it(`${issue}: ${name}: the same live and read again`, () => {
       const { refused, ...told } = kept;
       const live = applyEvents(holding([]), [
         changed({ asked: ASK, ...told, ...(refused ? { engineRefused: true } : {}) }),
@@ -310,6 +328,21 @@ describe("what the line keeps of the engine's record", () => {
       stop: "cancelled",
     });
     expect(messaged(applyEvents(sent, [cancelled]))).toEqual({ ...SENT, outcome: "stopped" });
+  });
+
+  it("#6331: that no reply came is told later, after the call was done, and is kept as the bot's task is archived", () => {
+    const told = (record: TaskRecord, targetState: string, more: Record<string, unknown> = {}) =>
+      applyEvents(record, [event("handoff.target", { taskId: "j2", targetState, ...more })]);
+    const sent = applyEvents(holding([]), [
+      changed({ status: "completed", asked: ASK, ...STARTED }),
+    ]);
+    const none = told(sent, "open", { targetEnd: "no-reply" });
+    expect(messaged(none)).toEqual({ ...SENT, outcome: "no-reply" });
+    expect(messaged(told(none, "archived"))).toMatchObject({
+      outcome: "no-reply",
+      unavailable: "archived",
+    });
+    expect(messaged(told(none, "gone"))).toEqual({ ...SENT, unavailable: "gone" });
   });
 
   it("#4322: the engine's word that the bot's run didn't finish is no reply; the answer that comes later is", () => {

@@ -2,7 +2,7 @@
 // Electron's utility process and message channel, and then on a real engine started in this
 // process behind those fakes, as the desktop app's main process runs it.
 import { ScriptedAgent } from "@clawtrate/agents";
-import type { BridgeCommand, ClawtrateState } from "@clawtrate/core";
+import type { BridgeCommand, ClawtrateState, ConnectionState } from "@clawtrate/core";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -18,6 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
 import {
   FILE_NOT_REMOVED_LINE,
+  SCHEMA_VERSION,
   startEngine,
   type ComputerActivity,
   type ComputerHost,
@@ -27,6 +28,7 @@ import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { nowOf, onNow, readStampOf } from "../../../packages/ui/src/bots/half-way-words.ts";
 import { RUNS_PAUSED_MS } from "../../../packages/engine/src/start.ts";
+import { FIRST_WRITE, noRoomAt } from "../../../packages/engine/test/helpers.ts";
 import { freePort, manualClock } from "../../../packages/engine/test/socket.ts";
 import {
   EnginePortTakenError,
@@ -41,6 +43,7 @@ import {
   tryAgainOnTakenPort,
   tryAgainWhenHeld,
   EngineHeldError,
+  FULL_LOOK_MS,
   heldDetail,
   type EngineChannelPort,
   type EngineChild,
@@ -133,6 +136,8 @@ function supervised(
   const channels: ReturnType<typeof fakeChannel>[] = [];
   const listened: ListeningEngine[] = [];
   let downs = 0;
+  /** What each end without an ask said of a full disk. */
+  const fulls: boolean[] = [];
   const engine = startEngineProcess({
     home: "/data/engine",
     agents: "scripted",
@@ -149,13 +154,19 @@ function supervised(
       return channel;
     },
     listening: (ready) => listened.push(ready),
-    down: () => (downs += 1),
+    down: (diskFull) => {
+      downs += 1;
+      fulls.push(diskFull);
+    },
     ...(portTaken === undefined ? {} : { portTaken }),
     ...(held === undefined ? {} : { held }),
     ...(computerHost && { computerHost }),
     clock,
   });
-  return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
+  return {
+    ...{ engine, children, forkArgs, channels, listened, fulls, move, pending },
+    downs: () => downs,
+  };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -674,6 +685,163 @@ describe("the engine's process, from the main process", () => {
     }
   });
 
+  const FULL_HELD = {
+    ...{ type: "failed", code: "HELD", why: "blocked", failures: 0 },
+    ...{ reason: "The disk is full.", record: true, diskFull: true },
+  };
+
+  /**
+   * An engine that listened, ended by itself, and found the disk full when it started again.
+   * `running` is how many of its processes have not ended, at most one ever; `full` has the
+   * latest find the disk full, and `end` ends it.
+   */
+  async function heldByFullDisk() {
+    const asked = vi.fn(() => true);
+    const made = supervised(undefined, asked);
+    const { children, channels, move } = made;
+    const ended = new Set<FakeChild>();
+    const running = () => children.filter((child) => !ended.has(child)).length;
+    const end = async () => {
+      const child = children.at(-1)!;
+      ended.add(child);
+      child.emit("exit", 1);
+      await settle();
+    };
+    const full = async () => {
+      channels.at(-1)!.port2.postMessage(FULL_HELD);
+      await settle();
+    };
+    children[0]!.listening(4100);
+    await made.engine.ready;
+    await end();
+    await move(RETRY_FIRST_MS);
+    await full();
+    await end();
+    expect(made.fulls).toEqual([false, true]);
+    expect(children).toHaveLength(2);
+    return { ...made, asked, running, end, full };
+  }
+
+  it("#8836: looks again by itself every five minutes while the disk is full, asks nobody, and is back at the first look with room", async () => {
+    const { engine, children, listened, fulls, pending, move, asked, running, end, full } =
+      await heldByFullDisk();
+    for (let look = 1; look <= 4; look += 1) {
+      expect(pending()).toEqual([FULL_LOOK_MS]);
+      await move(FULL_LOOK_MS - 1);
+      expect(running()).toBe(0);
+      await move(1);
+      expect(children).toHaveLength(2 + look);
+      expect(running()).toBe(1);
+      if (look === 4) break;
+      await full();
+      await end();
+      expect(fulls).toEqual([false, true, ...Array<boolean>(look).fill(true)]);
+    }
+    children.at(-1)!.listening(4100);
+    await settle();
+    expect(engine.running()).toMatchObject({ port: 4100 });
+    expect(listened).toHaveLength(2);
+    expect(asked).not.toHaveBeenCalled();
+    // It runs: nothing looks again beside it.
+    expect(pending()).toEqual([]);
+    await move(FULL_LOOK_MS * 3);
+    expect(children).toHaveLength(6);
+    expect(running()).toBe(1);
+  });
+
+  it("#8836: Try again never starts a second engine beside one: not while it waits, in a look, or once it runs", async () => {
+    const { engine, children, pending, move, running, end, full } = await heldByFullDisk();
+    const press = () => {
+      for (let time = 0; time < 3; time += 1) engine.startNow();
+      return running();
+    };
+    // While it waits: one start, in place of the look that was due.
+    expect(press()).toBe(1);
+    expect(children).toHaveLength(3);
+    expect(pending()).toEqual([]);
+    await move(FULL_LOOK_MS);
+    expect(children).toHaveLength(3);
+    // That start has found the disk full, and has not ended yet.
+    await full();
+    expect(press()).toBe(1);
+    await end();
+    expect(running()).toBe(0);
+    // A whole wait again, and then a look of its own, pressed in the middle of.
+    expect(pending()).toEqual([FULL_LOOK_MS]);
+    await move(FULL_LOOK_MS);
+    expect(press()).toBe(1);
+    expect(children).toHaveLength(4);
+    children.at(-1)!.listening(4100);
+    await settle();
+    // It runs.
+    expect(press()).toBe(1);
+    await move(FULL_LOOK_MS * 2);
+    expect(children).toHaveLength(4);
+  });
+
+  it("#8836: stops looking for good once the person quits: while it waits, and at each point of a look", async () => {
+    for (const at of ["waiting", "begun", "found full", "ended"] as const) {
+      const { engine, children, channels, pending, move, end, full } = await heldByFullDisk();
+      if (at !== "waiting") await move(FULL_LOOK_MS);
+      if (at === "found full" || at === "ended") await full();
+      if (at === "ended") {
+        // It has ended, and nobody has heard so yet.
+        children.at(-1)!.emit("exit", 1);
+      }
+      const starts = children.length;
+      const stopped = engine.stop();
+      engine.startNow();
+      if (at === "begun") {
+        // Asked to stop, it goes on for a moment: neither what it finds nor that it is up counts.
+        expect(channels.at(-1)!.port1.sent).toEqual([{ type: "stop" }]);
+        await full();
+      }
+      if (at === "begun" || at === "found full") await end();
+      await stopped;
+      engine.startNow();
+      await move(FULL_LOOK_MS * 3);
+      expect(children, at).toHaveLength(starts);
+      expect(pending(), at).toEqual([]);
+      expect(engine.running(), at).toBeNull();
+    }
+  });
+
+  it("#8836: a look that ends for another reason goes on as that reason does", async () => {
+    // Held for something else: the person is asked, and nothing looks again.
+    const other = await heldByFullDisk();
+    other.asked.mockReturnValue(false);
+    await other.move(FULL_LOOK_MS);
+    other.channels
+      .at(-1)!
+      .port2.postMessage({ ...FULL_HELD, reason: "Gone.", diskFull: undefined });
+    await settle();
+    await other.end();
+    expect(other.asked).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ why: "blocked", reason: "Gone." }),
+    );
+    expect(other.fulls.at(-1)).toBe(false);
+    expect(other.pending()).toEqual([]);
+    // Ended with no word: started again after the usual wait.
+    const silent = await heldByFullDisk();
+    await silent.move(FULL_LOOK_MS);
+    await silent.end();
+    expect(silent.fulls.at(-1)).toBe(false);
+    expect(silent.pending()).toEqual([RETRY_FIRST_MS * 2]);
+  });
+
+  it("#8836: the first start on a full disk is not looked at again: it fails, for the box to say", async () => {
+    const { engine, children, channels, pending, move } = supervised();
+    channels[0]!.port2.postMessage(FULL_HELD);
+    await expect(engine.ready).rejects.toMatchObject({
+      held: { why: "blocked", reason: "The disk is full.", record: true },
+    });
+    children[0]!.emit("exit", 1);
+    await settle();
+    expect(pending()).toEqual([]);
+    await move(FULL_LOOK_MS * 2);
+    expect(children).toHaveLength(1);
+  });
+
   it("says a stored file a sweep left in the app's log, in its own words, before and after the engine listens", async () => {
     const said = consoleLines();
     const written = stderrWrites();
@@ -697,8 +865,16 @@ describe("the engine's process, from the main process", () => {
     port2.postMessage({ type: "file-not-removed" });
     await settle();
     expect(written).toEqual([`[engine] ${FILE_NOT_REMOVED_LINE}\n`]);
-    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1" });
-    await expect(engine.ready).resolves.toMatchObject({ port: 4100, engineId: "engine-1" });
+    // #8386: a schema that is no whole number makes it no word of an engine's.
+    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1", schema: "134" });
+    await settle();
+    expect(engine.running()).toBeNull();
+    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1", schema: 134 });
+    await expect(engine.ready).resolves.toMatchObject({
+      port: 4100,
+      engineId: "engine-1",
+      schema: 134,
+    });
     port2.postMessage({ type: "file-not-removed" });
     await settle();
     expect(written).toEqual([
@@ -866,7 +1042,7 @@ describe("what the app says when its engine can't start", () => {
       .mockRejectedValueOnce(new EnginePortTakenError(4100))
       .mockRejectedValueOnce(new EnginePortTakenError(4100))
       .mockResolvedValueOnce("runtime");
-    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
     expect(start).toHaveBeenCalledTimes(3);
     expect(boxes).toEqual([takenWords(4100), takenWords(4100)]);
     expect(errors).toEqual([]);
@@ -894,7 +1070,7 @@ describe("what the app says when its engine can't start", () => {
       const open = vi.fn(async (_url: string) => {});
       const { engine, channels, children } = supervised();
       const start = vi.fn(() => engine.ready);
-      const result = startSayingWhy(start, dialog, () => false, open);
+      const result = startSayingWhy(start, dialog, () => false, vi.fn(), open);
       channels[0]!.port2.postMessage({ type: "failed", code: "HELD", why: "too-new" });
       await settle();
       children[0]!.emit("exit", 1);
@@ -971,7 +1147,7 @@ describe("what the app says when its engine can't start", () => {
         .fn<() => Promise<string>>()
         .mockRejectedValueOnce(held)
         .mockResolvedValueOnce("runtime");
-      expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+      expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
       expect(start).toHaveBeenCalledTimes(2);
       expect(boxes).toEqual([
         {
@@ -1054,7 +1230,7 @@ describe("what the app says when its engine can't start", () => {
       .fn<() => Promise<string>>()
       .mockRejectedValueOnce(full)
       .mockResolvedValueOnce("runtime");
-    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
     expect(boxes).toMatchObject([
       {
         message: "Clawtrate couldn't start",
@@ -1082,7 +1258,7 @@ describe("what the app says when its engine can't start", () => {
       .fn<() => Promise<string>>()
       .mockRejectedValueOnce(held)
       .mockResolvedValueOnce("runtime");
-    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
     const here = process.platform === "darwin" ? "this Mac" : "this computer";
     expect(boxes).toMatchObject([
       {
@@ -1098,24 +1274,61 @@ describe("what the app says when its engine can't start", () => {
     quietErrors();
     const { dialog, boxes } = fakeDialog([1]);
     const start = vi.fn(() => Promise.reject(new EnginePortTakenError(4100)));
-    expect(await startSayingWhy(start, dialog, () => false)).toBeNull();
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBeNull();
     expect(start).toHaveBeenCalledTimes(1);
     expect(boxes).toHaveLength(1);
   });
 
-  it("keeps its words for any other failure, and says nothing once the app is leaving", async () => {
+  it.each([0, 1])(
+    "#8630: only Reopen schedules one fresh launch after an unexpected startup failure (button %i)",
+    async (choice) => {
+      quietErrors();
+      const { dialog, boxes, errors } = fakeDialog([choice]);
+      const start = vi.fn(() => Promise.reject(new Error("stopped")));
+      const reopen = vi.fn();
+      expect(await startSayingWhy(start, dialog, () => false, reopen)).toBeNull();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0]).toMatchObject({
+        buttons: ["Reopen Clawtrate", quitWord(process.platform)],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      expect(errors).toEqual([]);
+      expect(reopen).toHaveBeenCalledTimes(choice === 0 ? 1 : 0);
+    },
+  );
+
+  it("#8630: a quit while the startup dialog is open cancels Reopen", async () => {
+    quietErrors();
+    const { dialog, boxes } = fakeDialog([0]);
+    const reopen = vi.fn();
+    await startSayingWhy(
+      () => Promise.reject(new Error("stopped")),
+      dialog,
+      () => boxes.length > 0,
+      reopen,
+    );
+    expect(boxes).toHaveLength(1);
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed relaunch and says nothing once the app is leaving", async () => {
     quietErrors();
     for (const failure of [new Error("The engine stopped before it listened."), { code: "X" }]) {
-      const { dialog, boxes, errors } = fakeDialog([]);
+      const { dialog, boxes, errors } = fakeDialog([0]);
       expect(
         await startSayingWhy(
           () => Promise.reject(failure),
           dialog,
           () => false,
+          () => {
+            throw new Error("relaunch failed");
+          },
         ),
       ).toBeNull();
-      expect(errors).toEqual([["Clawtrate couldn't start", "Open Clawtrate again."]]);
-      expect(boxes).toEqual([]);
+      expect(errors).toEqual([["Clawtrate couldn't start", "Clawtrate couldn't reopen."]]);
+      expect(boxes).toHaveLength(1);
     }
     for (const failure of [new Error("stopped"), new EnginePortTakenError(4100)]) {
       const { dialog, boxes, errors } = fakeDialog([]);
@@ -1124,6 +1337,7 @@ describe("what the app says when its engine can't start", () => {
           () => Promise.reject(failure),
           dialog,
           () => true,
+          vi.fn(),
         ),
       ).toBeNull();
       expect([...boxes, ...errors]).toEqual([]);
@@ -1463,6 +1677,21 @@ describe("the desktop app on its engine", () => {
     expect(runtime.client.state.bots.map((bot) => bot.id)).toContain(botId);
   });
 
+  it("#8386: the schema the engine said stays known while it is down and starts again", async () => {
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), await freePort());
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+    onTestFinished(() => desktop.stop());
+    // None has said it yet.
+    expect(desktop.schema!()).toBeUndefined();
+    const runtime = await desktop.started;
+    expect(desktop.schema!()).toBe(SCHEMA_VERSION);
+    engine.ports[0]!.emit("close");
+    await until(runtime, (state) => state.connection.status === "reconnecting");
+    expect(desktop.schema!()).toBe(SCHEMA_VERSION);
+    await until(runtime, (state) => state.connection.status === "connected");
+    expect(desktop.schema!()).toBe(SCHEMA_VERSION);
+  });
+
   it("after an unasked exit, dials nothing until the new start listens: not its old port, not its old secret", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
     const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
@@ -1493,6 +1722,74 @@ describe("the desktop app on its engine", () => {
     expect(first).not.toBe(second);
     expect(await letsIn(newPort, first!)).toBe(false);
     expect(await letsIn(newPort, second!)).toBe(true);
+  });
+
+  /** The desktop on an engine that ended by itself and finds the disk full when it starts again. */
+  async function onFullDisk() {
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    const { clock, move, pending } = handClock();
+    const held = vi.fn(() => true);
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0", held, clock });
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
+    const { window, botId } = await newBot(runtime);
+    const free = noRoomAt(FIRST_WRITE);
+    engine.ports[0]!.emit("close");
+    await until(runtime, (state) => state.connection.status === "reconnecting");
+    await vi.waitFor(() => expect(pending()).toContain(RETRY_FIRST_MS));
+    await move(RETRY_FIRST_MS);
+    await until(runtime, (state) => state.connection.diskFull === true);
+    expect(pending()).toContain(FULL_LOOK_MS);
+    return { engine, desktop, runtime, window, botId, held, move, pending, free };
+  }
+
+  it("#8836: on a full disk the window says so without an error, a look moves nothing in it, and with room the bots are back and the line is gone", async () => {
+    const { engine, runtime, window, botId, held, move, pending, free } = await onFullDisk();
+    // No error: that would take the message box away, with the words in it.
+    expect(runtime.client.state.connection).toMatchObject({ status: "reconnecting", error: null });
+    expect(runtime.client.state.bots.map((bot) => bot.id)).toContain(botId);
+
+    const said = new Set<ConnectionState>();
+    onTestFinished(runtime.client.store.subscribe((state) => said.add(state.connection)));
+    const { connection } = runtime.client.state;
+    await move(FULL_LOOK_MS);
+    expect(engine.starts).toHaveLength(3);
+    await vi.waitFor(() => expect(pending()).toContain(FULL_LOOK_MS));
+    said.add(runtime.client.state.connection);
+    expect([...said].every((each) => each === connection)).toBe(true);
+
+    // Try again shows that it tries, and then that the disk is still full.
+    await window.apply({ type: "retry" });
+    expect(runtime.client.state.connection).not.toHaveProperty("diskFull");
+    await window.apply({ type: "retry" });
+    expect(engine.starts).toHaveLength(4);
+    await until(runtime, (state) => state.connection.diskFull === true);
+
+    free();
+    await move(FULL_LOOK_MS);
+    await until(runtime, (state) => state.connection.status === "connected");
+    expect(engine.starts).toHaveLength(5);
+    expect(runtime.client.state.connection).not.toHaveProperty("diskFull");
+    expect(runtime.client.state.connection.bundledEngine).toBe(true);
+    // The chats go on.
+    const { key } = await window.apply({ type: "newTask", botId, label: null });
+    await until(runtime, (state) => !!state.tasksByBot[botId]?.some((task) => task.key === key));
+    expect(held).not.toHaveBeenCalled();
+  });
+
+  it("#8836: a quit in the middle of a look ends it, and no engine starts after", async () => {
+    const { engine, desktop, move, free } = await onFullDisk();
+    // With room again, so that this look would have come up.
+    free();
+    await move(FULL_LOOK_MS);
+    expect(engine.starts).toHaveLength(3);
+    await desktop.stop();
+    await move(FULL_LOOK_MS * 2);
+    expect(engine.starts).toHaveLength(3);
+    // Its home is let go of: another engine can have it.
+    const next = startDesktopEngine({ ...inProcessEngine(engine.home), version: "0.2.0" });
+    onTestFinished(() => next.stop());
+    expect((await next.started).client.state.connection.status).toBe("connected");
   });
 
   it("says each sweep that leaves a stored file once in the app's log, naming nothing of it, until it goes", async () => {
@@ -1624,6 +1921,7 @@ describe("the desktop app on an engine whose kept port is taken", () => {
       },
       dialog,
       () => false,
+      vi.fn(),
     );
     expect(boxes).toEqual([takenWords(port), takenWords(port)]);
     expect(runtime?.client.state.connection.gatewayUrl).toContain(`:${port}/`);

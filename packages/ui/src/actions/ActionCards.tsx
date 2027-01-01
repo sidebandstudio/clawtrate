@@ -15,9 +15,7 @@ import {
   HostReplyLost,
   isOpenOutcome,
   lineOf,
-  makeBotMainChat,
   newSendId,
-  openChatWith,
   outcomeCounts,
   insideWords,
   outcomeOf,
@@ -56,7 +54,7 @@ import {
   useRawDisclosure,
 } from "../cards/parts.tsx";
 import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
-import { CardEnvContext, OpenTaskContext, useStepHandover } from "../cards/context.tsx";
+import { CardEnvContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
@@ -481,27 +479,6 @@ function TryAppAgain({ env }: { env: ActionEnv }) {
   );
 }
 
-/** A `make_bot` call that failed outside its bot's main chat: the one way there, under the line. */
-function MainChatButton({ call, env }: { call: ActionCall; env: ActionEnv }) {
-  const openTask = useContext(OpenTaskContext);
-  const state = useBridgeIfAny()?.getState?.();
-  const mainChat = state ? makeBotMainChat(env.stepOf(call)?.step, env.taskKey, state) : null;
-  if (!mainChat || !openTask) return null;
-  return (
-    <p className="action-help">
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        data-testid="open-main-chat"
-        onClick={() => openTask(mainChat.bot.id, mainChat.key)}
-      >
-        {openChatWith(mainChat.bot.name)}
-      </button>
-    </p>
-  );
-}
-
 /** Undo on a bot's "Forgot" row: the item back from its archive, where it was (#3563). */
 function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const bridge = useBridgeIfAny();
@@ -663,7 +640,6 @@ function ActionDetail({ call }: { call: ActionCall }) {
   if (env.ctx.quiet)
     return (
       <div className="step-body" data-view="readable">
-        <MainChatButton call={call} env={env} />
         <ForgotUndo call={call} env={env} />
         <RememberedRow call={call} env={env} />
         <StepFileLinks call={call} />
@@ -686,7 +662,6 @@ function ActionDetail({ call }: { call: ActionCall }) {
   );
   return (
     <div className="step-body">
-      <MainChatButton call={call} env={env} />
       <ForgotUndo call={call} env={env} />
       <RememberedRow call={call} env={env} />
       <div className="step-tools">

@@ -333,6 +333,22 @@ describe("what became of a message to another bot (#3844)", () => {
       ]);
   });
 
+  it("#6331: when the recipient's run finished with nothing said, the card says so in the words of a person's own message", () => {
+    const finished = {
+      text: ASKED,
+      line: ["Messaged", "Finished"],
+      note: HANDED_WORDS.noReply("Marlow"),
+    };
+    expect(finished.note).toBe("Marlow's run finished without a reply.");
+    const none = { ...STARTED, targetEnd: "no-reply" };
+    expect(read([{ status: "completed", ...none }])).toEqual(finished);
+    // Also once the call gave up on the reply, or ended with its run: none is to come any more.
+    const gaveUp = { status: "failed", ...none, detail: "Timed out." };
+    expect(read([gaveUp])).toEqual(finished);
+    expect(selectMessageCards(told([gaveUp]), {}).botMessages[0]!.error).toBeNull();
+    expect(read([{ status: "running", ...STARTED }, none], "stopped")).toEqual(finished);
+  });
+
   it("#3844: a bot that isn't allowed to message another says so to the person; every other reason stays as it is", () => {
     const note = (detail: string) =>
       read([{ status: "failed", askedBot: "Marlow", engineRefused: true, detail }]).note;

@@ -3,6 +3,7 @@
 // it ("your Slack messages"), and a person never sees how the link works inside.
 import {
   CHAT_FILE_MAX_BYTES,
+  serviceChannel,
   type ChatServiceName,
   type ServiceLink,
   type ServiceLinking,
@@ -45,12 +46,17 @@ export const SERVICE_WORDS = {
   unnamedWorkspace: "A Slack workspace",
   links: "Links",
   canDo: "What a linked bot can do",
-  answerName: "Answer from its own files",
+  answerName: "Answer from its memory and Knowledge",
+  answerLine:
+    "It knows the files in its Knowledge, not files from your chats in Clawtrate. In a channel, check for anything private before you post.",
+  openKnowledge: "Open Knowledge",
   whoSees: "Who sees the answers",
   onlyYou: "Only you",
   onlyPosted: "Only you, until you post one",
   /** The message shortcut, whose one name is the same for everybody. */
   askName: "Ask my bot",
+  askLinked:
+    "On any message in Slack, open “…”, then Connect to apps. It works in the channels you linked, and only you see the answer.",
   askLine: {
     slack:
       "On a Slack message, open “…”, then Connect to apps. Link the channel or your direct messages in that workspace first. Only you see the answer.",
@@ -62,6 +68,12 @@ export const SERVICE_WORDS = {
     slack: "You alone see each answer first, with Post and Don't post.",
     discord: "Use /ask in a channel. You alone see each answer first.",
   },
+  serverName: "Mention it in a channel",
+  serverLine:
+    "Write @Clawtrate in a channel you linked. Someone who manages the server has to add it first.",
+  addServer: "Add to server",
+  /** Under how to ask in a channel that was just linked. */
+  serverToo: "To ask with @Clawtrate too, add it to the server.",
   /**
    * While a bot only answers, it reads what the person attached and sends no file back. A file
    * someone else sent is never fetched. How large each may be differs by its kind and by the bot's
@@ -80,6 +92,8 @@ export const SERVICE_WORDS = {
   faceLine: "Answers in Slack carry the bot's name.",
   /** From the person's own conversation: it waits for a mention or the command in the channel. */
   linkChannel: "Link a channel",
+  /** In its place while only channels are linked: that link starts from their own messages. */
+  linkDirect: "Link direct messages",
   linkChannelAsking: (service: ChatServiceName) => `Asking ${SERVICE_NAMES[service]}…`,
   readName: "Read channel",
   readLine: (place: string) =>
@@ -139,7 +153,7 @@ export const SERVICE_WORDS = {
   ownToolsOn: (bot: string, service: ChatServiceName) =>
     `${bot} can use its tools and accounts from ${SERVICE_NAMES[service]}`,
   ownToolsOff: (bot: string, service: ChatServiceName) =>
-    `${bot} only answers from its own files in ${SERVICE_NAMES[service]}`,
+    `${bot} only answers from its memory and Knowledge in ${SERVICE_NAMES[service]}`,
   onlyYouSlack: (workspace: string | null) =>
     `Only you, in your direct messages with Clawtrate${workspace === null ? "" : ` in ${workspace}`}`,
   changeBot: "Change bot",
@@ -202,6 +216,8 @@ export const SERVICE_WORDS = {
   /** In its place once the engine on that computer (`machineName`) is too old for the service. */
   outdatedLine: (service: ChatServiceName, computer: string) =>
     `Clawtrate on ${computer} needs an update. After that your bots answer in ${SERVICE_NAMES[service]} again.`,
+  outdatedFirst: (service: ChatServiceName, computer: string) =>
+    `Clawtrate on ${computer} needs an update before you can link ${SERVICE_NAMES[service]}.`,
   /** Beside it, where that page has the update and this one doesn't. */
   openUpdates: "Open Updates",
   tryAgain: "Try again",
@@ -223,6 +239,8 @@ export const SERVICE_WORDS = {
     expired: `${EXPIRED.title}. ${EXPIRED.line}`,
     admin: "Not linked. Your Slack admin has to approve Clawtrate first.",
     refused: "Couldn't link. Nothing changed.",
+    unsure:
+      "Couldn't link. The bot on your other computer may have stopped answering. Link this conversation again.",
   },
   /** For an end this app doesn't know, as a newer engine may send: something may be linked. */
   endedOther:
@@ -233,17 +251,27 @@ export const SERVICE_WORDS = {
   /** For a way back from the browser that nothing waits for, whether it ran out or was cancelled. */
   lateReturn:
     "That was too late, so nothing new was linked. To link a bot, start again here with Add app.",
+  /** For one that comes once the app started again: the engine still waits, and can't be answered. */
+  unfinished: {
+    slack: "Adding Slack didn't finish. Press Cancel, then add Slack again.",
+    discord: "Adding Discord didn't finish. Press Cancel, then add Discord again.",
+  },
   unlinked: "Unlinked. Linking again starts over.",
   adminTitle: ADMIN,
   adminLine: "No link was made. Once they approve it, press Add to Slack again.",
-  noBots: (agents: string) => `Your bots run on ${agents}. Not available here yet.`,
+  noBots: (agents: string) => `This works with Claude Code bots for now. Yours run on ${agents}.`,
   noBotsNow: "None of your bots can be linked right now.",
   /** Under a bot's name: the agent it runs on, unless something else keeps it from being linked. */
   cannot: (agent: string | undefined) =>
-    agent === undefined ? "Not available right now." : `Runs on ${agent}. Not available here yet.`,
+    agent === undefined
+      ? "Not available right now."
+      : `Runs on ${agent}. Only Claude Code bots can answer here for now.`,
   pickLabel: (service: ChatServiceName) => `Which bot answers in ${SERVICE_NAMES[service]}`,
   answersNow: "answers now",
-  canUse: (bot: string) => `${bot} can answer from its own files.`,
+  canUse: (bot: string, direct: boolean) =>
+    direct
+      ? `${bot} answers from its memory and Knowledge.`
+      : `${bot} answers from its memory and Knowledge, so an answer can hold something private. You see each one before you post it.`,
   letAnswerYou: (bot: string, service: ChatServiceName) =>
     `Let ${bot} answer you in ${SERVICE_NAMES[service]}?`,
   /** In a title, while no bot can be linked. */
@@ -267,9 +295,14 @@ export const SERVICE_WORDS = {
   /** Slack holds a mention in a channel the app isn't in, and passes it on once the app is added. */
   mentionAdd: "If Slack says Clawtrate isn't in the channel, press Add Them.",
   signedInAs: "Signed in to Discord as",
+  signedIn: "Signed in as",
+  wrongAccount: "Wrong account? Cancel, and switch accounts in your browser.",
   place: "Place",
   openIn: (service: ChatServiceName) => `Open in ${SERVICE_NAMES[service]}`,
   laterIgnored: "A later mention was ignored.",
+  elsewhere:
+    "This conversation is linked on another of your computers. If you link it here, the bot there stops answering.",
+  linkHere: "Link here instead",
   linkedTitle: (bot: string) => `${bot} is linked`,
   linkedDirect: (bot: string, service: ChatServiceName) =>
     `Send Clawtrate a message in ${SERVICE_NAMES[service]} to ask ${bot}.`,
@@ -350,7 +383,7 @@ type Named = Pick<ServiceLinkPlace, "place" | "direct"> &
   Partial<Pick<ServiceLink, "by" | "linkedAt">>;
 
 /** When a channel was linked: "at 10:10 PM", and with its day once that isn't today. */
-const linkedWhen = (at: number, now: number) =>
+export const linkedWhen = (at: number, now: number) =>
   daysAgo(at, now) === 0 ? `at ${clockTime(at)}` : `on ${listDay(at, now)} at ${clockTime(at)}`;
 
 /** A channel whose name the service didn't give, in a sentence: a linked one by when it was. */
@@ -371,13 +404,8 @@ export function placeTitle(link: ServiceLink, now = Date.now()): string {
 
 /** The channel's server in Discord, only where that tells it from another of the same name beside it. */
 function inServer(link: ServiceLink, beside: readonly ServiceLink[]): string {
-  const { id, place, service, workspace } = link;
-  if (service !== "discord" || place === null || workspace === null) return "";
-  const twins = beside.filter((each) => each.id !== id && each.place === place);
-  return twins.length > 0 &&
-    twins.every((each) => each.workspace !== workspace && each.workspaceId !== link.workspaceId)
-    ? ` in ${workspace}`
-    : "";
+  const { server } = serviceChannel(link, beside);
+  return server ? ` in ${server}` : "";
 }
 /** What tells a place from another of the same name beside it, after that name: when it was linked. */
 function linkedApart(link: ServiceLink, beside: readonly ServiceLink[], now: number): string {
@@ -454,6 +482,7 @@ export const onlySaysOver = (refusal: string): boolean => OVER.includes(refusal)
 /** The note a row keeps once linking ended with nothing linked. */
 export function endedNote(linking: ServiceLinking | null, service: ChatServiceName): string | null {
   if (linking?.step !== "ended" || linking.service !== service) return null;
+  if (linking.why === "outdated") return SERVICE_WORDS.needs.outdated;
   return Object.hasOwn(SERVICE_WORDS.ended, linking.why)
     ? SERVICE_WORDS.ended[linking.why]
     : SERVICE_WORDS.endedOther;

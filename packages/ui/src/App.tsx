@@ -1,6 +1,7 @@
 import {
   type ChatServiceName,
   connectionEnded,
+  offersDeviceCode,
   type ConnectionError,
   type HelpSubject,
   type HostInfo,
@@ -26,8 +27,10 @@ import {
 } from "react";
 import { DraftReturn } from "./draft-return.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { hereOf } from "./format.ts";
 import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
+import { DeviceMenuSheet, phoneSheetKey } from "./ThisMacPhone.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
 import { answerAppSetting } from "./app-settings.ts";
@@ -36,6 +39,7 @@ import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
 import { ignoreHeldKeys } from "./held-keys.ts";
+import { keepFocusOverSaves } from "./kept-focus.ts";
 import { screenFor } from "./screen.ts";
 import { keepsSend } from "./kept-sends.ts";
 import { chatStillSending, misplacedLines, restartWaitingMessages } from "./update-restart.ts";
@@ -225,6 +229,8 @@ export function App({
   useEffect(() => watchTypedWords(document), []);
   // On every screen, dialogs and menus included, a held key presses no button (#5578).
   useLayoutEffect(() => ignoreHeldKeys(window), []);
+  // And a control that was off while it saved has the keyboard again.
+  useLayoutEffect(() => keepFocusOverSaves(document), []);
   const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
   useUndoShortcut();
@@ -472,7 +478,7 @@ export function App({
       onWatch={screen === "shell" ? watch : null}
     />
   );
-  const here = state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer";
+  const here = hereOf(state.connection, info.setup?.platform);
   return (
     <OtherComputerSheetProvider here={here} onSsh={addOverSsh} settingsOpen={settingsOpen}>
       <WaitPressProvider>
@@ -491,6 +497,12 @@ export function App({
                       windowMenu={windowMenu}
                       setupPage={setupPage}
                       bare={drawn !== "shell"}
+                    />
+                  )}
+                  {bridge.onConnectDevice && offersDeviceCode(state) && (
+                    <DeviceMenuSheet
+                      key={phoneSheetKey(state.connection, state.botHomeId ?? here)}
+                      connection={state.connection}
                     />
                   )}
                   <UpdateAnnouncer reading={updated} />

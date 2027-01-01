@@ -10,6 +10,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotEnds,
+  type BotRestoreOutcome,
   type BotRoutinesNow,
   type ClawtrateBridge,
   type ConfirmTarget,
@@ -141,6 +142,10 @@ export const undoLine = (name: string, undo: boolean | "while-gone", arriving = 
 export const finalUndoLine = (name: string): string =>
   `Once Undo is gone, the app can't bring ${name} and its tasks back.`;
 
+/** The same on an engine that lists deleted bots in Settings. */
+export const putBackLaterLine = (name: string): string =>
+  `After that, you can still put ${name} back in Settings.`;
+
 /**
  * What the delete ends for good, Undo or not: the engine keeps none of it for a removed bot. Its
  * access and its link only for a bot that has one, and "any" when that isn't known.
@@ -214,14 +219,16 @@ export const UNDO_DELETE = {
 
 export async function restoreDeletedBot(
   invoke: ClawtrateBridge["invoke"],
-  { botId, name, stamp }: { botId: string; name: string; stamp: GatewayStamp },
+  { botId, name, stamp, later }: { botId: string; name: string; stamp: GatewayStamp; later?: true },
   restored: () => void,
 ) {
-  const outcome = await invoke({ type: "restoreBot", botId, stamp }).catch((failure: unknown) => ({
-    kind: "refused" as const,
-    message: failure instanceof Error ? failure.message : String(failure),
-    again: true,
-  }));
+  const outcome = await invoke({ type: "restoreBot", botId, stamp, ...(later && { later }) }).catch(
+    (failure: unknown): BotRestoreOutcome => ({
+      kind: "refused",
+      message: failure instanceof Error ? failure.message : String(failure),
+      again: true,
+    }),
+  );
   if (outcome.kind === "refused")
     return { ...outcome, text: couldnt(UNDO_DELETE.failed(name), outcome.message) };
 

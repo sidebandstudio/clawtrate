@@ -4,6 +4,9 @@ import type { Look } from "./theme-settings.ts";
 export const ART_CONTRAST = ["original", "quiet", "opaque"] as const;
 export type ArtContrast = (typeof ART_CONTRAST)[number];
 
+/** What is left of the contrast of red words on `--danger-soft`, where they also stand. */
+export const ON_RED_TINT = 4.6 / 5.2;
+
 export function artStrength(look: Look | undefined, step: ArtContrast) {
   if (step !== "original" || look?.depth === "quiet") return 0.45;
   return look?.depth === "vivid" ? 1 : 0.87;

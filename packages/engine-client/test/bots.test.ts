@@ -763,7 +763,8 @@ describe("Undo of a delete that kept the bot's folder", () => {
     const { home, me, botId, undo, sent } = await deleted();
     const place = join(home, "bots", botId);
     mkdirSync(place);
-    const taken = { kind: "refused", message: "Another folder is in its place.", again: true };
+    const message = `Another folder called ${botId} is in its place. Move or rename that folder, then try again.`;
+    const taken = { kind: "refused", message, again: true, answered: true };
     expect(await undo()).toEqual(taken);
     // The same reason again is this try's own answer.
     expect(await undo()).toEqual(taken);
@@ -771,6 +772,34 @@ describe("Undo of a delete that kept the bot's folder", () => {
     rmSync(place, { recursive: true });
     expect(await undo()).toEqual({ kind: "restored" });
     expect(sent()).toHaveLength(3);
+  });
+
+  it("#8068: a final refusal of Undo asks once for the current list of bots", async () => {
+    const { home, me, undo } = await deleted();
+    rmSync(join(home, "bots", ".removed"), { recursive: true });
+    const follows = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.t === "follow" && frame.stream === "shell");
+    const before = follows().length;
+    const list = Promise.withResolvers<void>();
+    me.hold.when = (frame) => frame.t === "shell" && follows().length > before;
+    me.hold.onHeld = list.resolve;
+    const answer = undo();
+    expect(await Promise.race([list.promise.then(() => "list"), answer.then(() => "answer")])).toBe(
+      "list",
+    );
+    me.hold.frames[0]!.deliver();
+    expect(await answer).toMatchObject({ kind: "refused", again: false });
+    expect(follows()).toHaveLength(before + 1);
+  });
+
+  it("#8068: losing the list after a final refusal ends the wait without offering Undo again", async () => {
+    const { home, me, undo } = await deleted();
+    rmSync(join(home, "bots", ".removed"), { recursive: true });
+    me.cut.after = (frame) => frame.t === "follow" && frame.stream === "shell";
+    expect(await undo()).toEqual({ kind: "refused", message: "Its folder is gone.", again: false });
+    expect(me.cut.after).toBeNull();
   });
 
   it("#4726: with its folder gone, the bot stays deleted and Undo isn't offered again", async () => {
@@ -1073,4 +1102,30 @@ describe("F-026, F-038, F-039: a name or label changed elsewhere, on the engine"
     await until(me.client, () => labelOf(me, botId) === "Daily");
     expect(nameOf(me, botId)).toBe("Bea");
   });
+});
+
+it("#8113: import needs an engine that offers it and both changes stay on the engine first read", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const botId = await bot(me, "Ada", "Plans the garden.");
+  const list = { type: "listMemoryItems", botId } as const;
+  const older = { client: { read: async () => ({ items: [] }) } } as unknown as Parameters<
+    typeof BOT_COMMANDS.listMemoryItems
+  >[1];
+  expect(await BOT_COMMANDS.listMemoryItems(list, older)).toEqual({ items: [], unread: [] });
+  expect((await me.apply(list)).importNotes).toBe(true);
+  const at = stamp(me.client);
+  const other = { ...at, gatewayId: "other" };
+  const add = {
+    type: "importMemoryNotes" as const,
+    botId,
+    notes: [{ name: "Garden.txt", text: "Plant mint." }],
+  };
+  await expect(me.apply({ ...add, stamp: other })).rejects.toThrow();
+  expect((await me.apply(list)).items).toEqual([]);
+  const { undo } = await me.apply({ ...add, stamp: at });
+  const takeBack = { type: "undoMemoryImport", botId, undo } as const;
+  await expect(me.apply({ ...takeBack, stamp: other })).rejects.toThrow();
+  expect((await me.apply(list)).items).toHaveLength(1);
+  expect(await me.apply({ ...takeBack, stamp: at })).toEqual({ removed: 1 });
 });

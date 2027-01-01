@@ -20,7 +20,9 @@ import {
   MAX_LATE,
   SIGN_IN_MS,
 } from "../src/engine-room.ts";
+import { digest } from "../src/crypto.ts";
 import {
+  createInstallationRoom,
   EngineRoom,
   type InstallationPort,
   type Kept,
@@ -48,7 +50,12 @@ function store(entries: [string, unknown][] = []) {
   return { values, listed, kept };
 }
 
-function createRoom(entries: [string, unknown][], port: Partial<InstallationPort>, id = "engine") {
+function createRoom(
+  entries: [string, unknown][],
+  port: Partial<InstallationPort>,
+  id = "engine",
+  seal?: Pick<Parts["seal"], "open">,
+) {
   const { values, kept } = store(entries);
   const sockets: RoomSocket[] = [];
   const working: Promise<unknown>[] = [];
@@ -56,7 +63,8 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
     now: Date.now,
     log: () => {},
     settings: { origin: "https://chat.example.com" },
-    installation: () => port,
+    seal,
+    installation: () => ({ gone: async () => null, ...port }),
   };
   const room = new EngineRoom(id, parts as unknown as Parts, {
     kept,
@@ -86,7 +94,7 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
     room,
     values,
     socket,
-    signed: () => socket({ id: "s", nonce: "", signed: true, at: 0 }),
+    signed: () => socket({ id: "s", nonce: "", signed: true, at: 0, protocol: CHAT_PROTOCOL }),
     settled: () => Promise.all(working),
   };
 }
@@ -385,6 +393,175 @@ describe("an engine of an older version", () => {
     answers(false);
     await linking;
     expect([...values.keys()].filter((key) => /^(link:|outdated)/.test(key))).toEqual([]);
+  });
+});
+
+describe("a link that is over while another one is made", () => {
+  const place = { placeId: "U0ANA", installationId: "slack:T0" };
+  const begins = () => {
+    const until = Date.now() + MINUTE;
+    const request = { service: "slack", until, stage: "finished", private: place };
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const old: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
+    const made = createRoom([old, ["request:secret", request]], { link: () => promise });
+    const signed = made.signed();
+    const frame = {
+      ...{ t: "call", id: "c1", kind: "link", linkId: "link-2", request: "engine.secret" },
+      ...{ placeId: "U0ANA", face: { name: "Otto", picture: null } },
+    };
+    const linking = made.room.message(signed.made, JSON.stringify(frame));
+    return { ...made, ...signed, linking, resolve };
+  };
+
+  it("#6381: is told to its engine once that has its answer", async () => {
+    const { closed, frames, linking, resolve, room, values } = begins();
+    await vi.waitFor(() => expect(values.has("link:link-2")).toBe(true));
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(closed).toEqual([]);
+    resolve(true);
+    await linking;
+    expect(frames).toEqual([{ t: "answer", id: "c1", ok: true, value: null }]);
+    expect(closed).toEqual([CLOSED.replaced]);
+    expect(values.has("link:link-2")).toBe(true);
+    expect(values.has("ended:link-1")).toBe(true);
+  });
+
+  it("#6381: is told to its engine once that knows what came of a sign-in", async () => {
+    const { promise, resolve } = Promise.withResolvers<null>();
+    const request = {
+      ...{ service: "slack", until: Date.now() + MINUTE, stage: "returned" },
+      ...{ code: digest("code"), sealed: "sealed" },
+    };
+    const { room, signed } = createRoom(
+      [
+        ["link:link-1", { installationId: "slack:T0" }],
+        ["request:secret", request],
+      ],
+      {},
+      "engine",
+      { open: () => promise },
+    );
+    const { closed, frames, made } = signed();
+    const finish = { t: "call", id: "c1", kind: "finish", request: "engine.secret", code: "code" };
+    const finishing = room.message(made, JSON.stringify(finish));
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    expect(closed).toEqual([]);
+    resolve(null);
+    await finishing;
+    expect(frames).toMatchObject([{ t: "answer", id: "c1" }]);
+    expect(closed).toEqual([CLOSED.replaced]);
+  });
+
+  it("#6381: closes no connection that came meanwhile", async () => {
+    const { linking, made, resolve, room, socket, values } = begins();
+    await vi.waitFor(() => expect(values.has("link:link-2")).toBe(true));
+    await room.ended({ linkId: "link-1", why: "app-removed" });
+    made.close(CLOSED.replaced, "replaced");
+    const next = socket({ id: "t", nonce: "", signed: true, at: 0, protocol: CHAT_PROTOCOL });
+    resolve(true);
+    await linking;
+    expect(next.closed).toEqual([]);
+  });
+});
+
+describe("a workspace's room", () => {
+  it("#6381: hands a question over again only while its link is there", async () => {
+    const at = Date.now() - MINUTE;
+    const ana = { senderId: "U0ANA", placeId: "U0ANA", workspaceId: "T0", audience: "private" };
+    const face = { name: "Otto", picture: null };
+    const { kept, values } = store([
+      ["sign-in", { sealed: "sealed", botUserId: "U0BOT", workspaceId: "T0", at }],
+      ["link:U0ANA:U0ANA", { ...ana, linkId: "link-1", engineId: "engine", face, at }],
+    ]);
+    const { promise, reject } = Promise.withResolvers<never>();
+    const deliver = vi.fn(() => promise);
+    const ended = () => Promise.reject(new Error("The room can't be reached."));
+    const parts = {
+      now: Date.now,
+      log: () => {},
+      settings: { origin: "https://chat.example.com", slack: {} },
+      seal: { open: async () => "token" },
+      fetch: async () => Response.json({ ok: true }),
+      engine: () => ({ deliver, ended }),
+    };
+    const working: Promise<unknown>[] = [];
+    const room = createInstallationRoom("slack:T0", parts as unknown as Parts, {
+      kept,
+      background: (work) => void working.push(work.catch(() => {})),
+      after: () => () => {},
+    });
+    const says = (id: string, event: object) =>
+      room.slackEvent({ event_id: id, event_time: Math.floor(Date.now() / 1000), event }, false);
+    const message = { type: "message", channel_type: "im", channel: "D0ANA", user: "U0ANA" };
+    await says("Ev1", { ...message, text: "Is the light on?", ts: "1700000000.000200" });
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledTimes(1));
+    await says("Ev2", { type: "app_uninstalled" });
+    expect([...values.keys()].filter((key) => /^(link|sign-in)/.test(key))).toEqual([]);
+    reject(new Error("The room can't be reached."));
+    await Promise.all(working);
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an open connection that another version of the service left", () => {
+  const link: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
+  const run = { linkId: "link-1", eventId: "e0", threadId: "1", at: 0 };
+  const stop: [string, unknown] = ["stop:link-1:1", { at: 0, linkId: "link-1", threadId: "1" }];
+  /** One whose engine signed in with `protocol`, was told of a Stop and is at work. */
+  const left = (protocol: number | undefined) => {
+    const made = createRoom([link, stop], {});
+    const state = { id: "s", nonce: "", signed: true, at: 0, stops: true as const, runs: [run] };
+    return { ...made, ...made.socket({ ...state, ...(protocol !== undefined && { protocol }) }) };
+  };
+  const question = {
+    ...{ t: "event", kind: "message", service: "slack", audience: "private", linkId: "link-1" },
+    ...{ eventId: "e1", threadId: "2", text: "hello", files: [] },
+  };
+  const versions = [
+    ["none", undefined, CLOSED.refused],
+    ["an older one", CHAT_PROTOCOL - 1, CLOSED.outdated],
+    ["a newer one", CHAT_PROTOCOL + 1, CLOSED.refused],
+  ] as const;
+
+  it.each(versions)(
+    "#6381: is closed at its first word where it signed in with %s, and nothing it says counts",
+    async (_, protocol, code) => {
+      const { closed, frames, made, room, values } = left(protocol);
+      await room.message(
+        made,
+        JSON.stringify({ t: "call", id: "c1", kind: "end", linkId: "link-1" }),
+      );
+      expect(closed).toEqual([code]);
+      expect(frames).toEqual([]);
+      expect(values.has("link:link-1")).toBe(true);
+      expect(values.has(stop[0])).toBe(true);
+      expect(values.get("away")).toMatchObject({ runs: [run] });
+    },
+  );
+
+  it.each(versions)(
+    "#6381: is given nothing where it signed in with %s",
+    async (_, protocol, code) => {
+      vi.useFakeTimers();
+      const { closed, frames, room, values } = left(protocol);
+      const given = { ...question, sentAt: Date.now() } as unknown as ChatDelivery;
+      const result = await room.deliver(given);
+      expect(result).toBe(code === CLOSED.outdated ? "outdated" : "held");
+      expect(closed).toEqual([code]);
+      expect(frames).toEqual([]);
+      expect(values.get("away")).toMatchObject({ runs: [run] });
+    },
+  );
+
+  it("#6381: goes on where it signed in with the version the service takes", async () => {
+    vi.useFakeTimers();
+    const { closed, frames, made, room, values } = left(CHAT_PROTOCOL);
+    void room.deliver({ ...question, sentAt: Date.now() } as unknown as ChatDelivery);
+    await vi.advanceTimersByTimeAsync(0);
+    await room.message(made, JSON.stringify({ t: "here" }));
+    expect(frames).toMatchObject([{ t: "event", eventId: "e1" }]);
+    expect(closed).toEqual([]);
+    expect(values.has(stop[0])).toBe(false);
   });
 });
 

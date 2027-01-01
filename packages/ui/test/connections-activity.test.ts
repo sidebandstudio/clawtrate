@@ -15,6 +15,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { MAIL_NOT_CONFIRMED } from "../src/cards/mail-words.ts";
 import { ActivityPage } from "../src/connections/ActivityPage.tsx";
+import { botsToldApart } from "../src/connections/bot-words.ts";
 import { noAccountWords, useConnectionsSection } from "../src/connections/Connections.tsx";
 import { ACCESS_WORDS as W } from "../src/connections/words.ts";
 import { clockTime } from "../src/format.ts";
@@ -75,8 +76,7 @@ it.each([
       info: { kind: "desktop", version: "1.0.0" },
       getState: () => state,
       subscribe: () => () => {},
-      invoke: async (command: BridgeCommand) =>
-        command.type === "listDeletedBots" ? { bots: [], wait: false } : [],
+      invoke: async () => [],
     } as unknown as ClawtrateBridge;
     function Section() {
       const { title, back, actions, body } = useConnectionsSection({
@@ -566,5 +566,24 @@ it("#7192: replacing a bot while Activity is open keeps its previous attempts ou
   expect(page.shown()).toContain(W.tryAgain);
   await page.change({ bots, filter: null });
   expect(page.shown()).toContain("Allowed");
+  expect(page.shown()).toContain(W.removedBot);
+});
+
+it("#7374: Activity names two bots with one name as the filter does", async () => {
+  const bots = botsToldApart([
+    { ...PIP, theme: "Travel" },
+    { ...PIP, id: "desk", theme: "Invoices" },
+  ]);
+  const at = new Date(2026, 11, 26, 14, 30).getTime();
+  const page = await open(() => [
+    { ...TRY, id: 1, at, outcome: "ok" },
+    { ...TRY, id: 2, at, botId: "desk", outcome: "blocked" },
+    { ...TRY, id: 3, at, botName: null, outcome: "blocked" },
+  ]);
+  await page.change({ bots });
+  await page.pass(0);
+  expect(page.shown()).toContain("Pip · Travel · Read Gmail");
+  expect(page.shown()).toContain("Pip · Invoices · Read Gmail");
+  // One that was removed has no name, whoever has its id now.
   expect(page.shown()).toContain(W.removedBot);
 });

@@ -21,7 +21,7 @@ import { ChatOrigin } from "../chat-origin.ts";
 import { engineLineWords } from "../engine-lines.ts";
 import { CloseIcon } from "../icons.tsx";
 import { canChangeBots, madeLineShows, OPEN, UNDO } from "./line-words.ts";
-import { MADE_SETUP_ASK, requestSetupAsk, type SetupAsk } from "./setup-ask.ts";
+import { QUIET_SETUP_ASK, requestSetupAsk, type SetupAsk } from "./setup-ask.ts";
 
 export { OPEN, UNDO };
 
@@ -124,7 +124,7 @@ export async function openMadeBot(
   const ask: SetupAsk | null =
     job === null || job.trim() === ""
       ? null
-      : { botId, text: MADE_SETUP_ASK, stamp: null, state: "unasked", job };
+      : { botId, text: QUIET_SETUP_ASK, stamp: null, state: "unasked", job };
   if (ask && requestSetupAsk(ask)) return;
   openTask?.(botId, mainKey);
 }

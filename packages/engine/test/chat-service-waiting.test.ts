@@ -270,6 +270,47 @@ it("#4187: a reply still waits a day later, after the engine was started again",
   expect(await inTask(again, taskId)).toMatchObject([{ reply: { digest } }]);
 });
 
+it("#5898: an unmarked file leaves the bot's words alone and a Post for different words cannot send them", async () => {
+  const service = await chatService();
+  const first = await chatEngine(service);
+  const linkId = await first.link(CHANNEL.placeId);
+  const file = {
+    id: "F1",
+    name: "notes.txt",
+    type: "text/plain",
+    size: 0,
+    unreadable: true as const,
+  };
+  service.deliver(linkId, { files: [file] });
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  const { card } = service.cards()[0]!;
+  const [waiting] = await first.waiting();
+  const { seq, turnId } = waiting!;
+  await first.close();
+  changed(first.home, (db) => {
+    const row = db.prepare("SELECT files FROM chat_files WHERE seq = ?").get(seq)!;
+    expect(JSON.parse(String(row.files))).toEqual([{ ...file, missingFor: turnId }]);
+    db.prepare("UPDATE chat_files SET files = ? WHERE seq = ?").run(JSON.stringify([file]), seq);
+  });
+  const again = await chatEngine(service, { home: first.home, clock: first.clock });
+  await soon(() => expect(again.links()?.reachable).toBe(true));
+  await expect(again.call("post", { seq, digest: card })).rejects.toThrow(
+    "The answer has changed.",
+  );
+  const pressed = service.deliver(linkId, {
+    kind: "press",
+    card,
+    press: "post",
+    threadId: "",
+  } as never);
+  expect(await service.got(pressed)).toBe("waiting");
+  await soon(() => expect(again.links()?.waiting).toMatchObject([{ seq, stands: "post" }]));
+  const [now] = await again.waiting();
+  expect(now!.reply!.text).toBe("The light is on.");
+  expect(now!.reply!.digest).not.toBe(card);
+  expect(service.texts()).toEqual([]);
+});
+
 it("#4187: a reply whose answer changed meanwhile isn't posted until its person has seen the new words", async () => {
   const { digest, engine, seq, service, taskId } = await asked();
   await engine.close();

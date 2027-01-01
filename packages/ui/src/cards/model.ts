@@ -27,6 +27,7 @@ import type {
 import {
   ALWAYS_ANY_SITE,
   approvalHeadline,
+  CLOCK_HOURS,
   connectedTool,
   callFromStep,
   cleanLine,
@@ -52,6 +53,7 @@ import { askedByRule } from "../bots/rule-words.ts";
 import { allowedOn, engineMachine, machineName } from "../format.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import { firstWords } from "./first-words.ts";
+import { HANDED_WORDS } from "./handed-words.ts";
 import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
 import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
 import { titleWords } from "./question-draft.ts";
@@ -74,7 +76,11 @@ export function agentOfKey(key: string | null): string | null {
 }
 
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    ...CLOCK_HOURS,
+  });
 }
 
 function str(value: unknown): string | null {
@@ -967,7 +973,8 @@ export function botMessageKey(card: BotMessageCard): MessagedKey {
       return "recipient-waiting";
     case "no-reply-yet":
       // A send that didn't wait has no reply in the call; Finished once the recipient run completed.
-      return card.resultStatus === "accepted" && card.recipientRunState === "completed"
+      return (card.engine || card.resultStatus === "accepted") &&
+        card.recipientRunState === "completed"
         ? "finished"
         : "no-reply";
     case "recipient-outcome-unknown":
@@ -1076,6 +1083,8 @@ export function botMessageNote(
           : "The message was sent, and no reply came in time.";
       return `${card.resultStatus === "timeout" ? "The message was sent, and no reply came in time." : `${r}'s run finished without a reply.`} A reply that names this message appears here; any other arrives as a message from ${r}.`;
     case "finished":
+      // The engine's record says that it finished with nothing said, as of a person's own message.
+      if (card.engine) return HANDED_WORDS.noReply(r);
       return card.recipientRunHasAnswer
         ? `Finished. The answer is in ${names.task ?? `${r}'s task`}.`
         : "Finished.";
@@ -1265,7 +1274,11 @@ export function botFor(bots: Bot[], id: string | null, name: string): Bot {
 export function clockOf(at: number | null): string {
   return at === null
     ? ""
-    : new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    : new Date(at).toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        ...CLOCK_HOURS,
+      });
 }
 
 function rawArgs(raw: StepRaw | null): unknown {

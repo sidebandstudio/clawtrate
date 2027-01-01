@@ -60,6 +60,21 @@ describe("a shared channel", () => {
     expect(world.slack.of("chat.postEphemeral").at(-1)!.body.thread_ts).toBe(mention.ts);
   });
 
+  it("#9165: a press in the channel tells the engine what the channel is called", async () => {
+    const engine = await world.engine();
+    await inChannel(engine);
+    const channel = { id: "C0GENERAL", name: "general" };
+    await world.post(press("link-1 card-1", "post", { channel }));
+    expect(await engine.seen("event", ({ kind }) => kind === "press")).toMatchObject({
+      ...{ press: "post", placeName: "#general" },
+    });
+    await world.post(
+      press("link-1 card-2", "dont", { channel: { ...channel, name: "privategroup" } }),
+    );
+    const second = await engine.seen("event", (one) => "card" in one && one.card === "card-2");
+    expect(second).not.toHaveProperty("placeName");
+  });
+
   it("#4187: a card shows an answer's formatting just as its post does", async () => {
     const engine = await world.engine();
     await inChannel(engine);

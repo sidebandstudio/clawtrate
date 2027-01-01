@@ -140,6 +140,7 @@ const api: DesktopHostApi = {
     openTailscaleApp: () => ipcRenderer.invoke("clawtrate:tailscale:app"),
   }),
   openTailscaleCertificates: () => ipcRenderer.invoke("clawtrate:tailscale:certificates"),
+  openPage: (url) => ipcRenderer.invoke("clawtrate:page:open", url),
   notifications: {
     openSystem: () => ipcRenderer.invoke("clawtrate:notifications:system"),
     get: (retry) => ipcRenderer.invoke("clawtrate:notifications:get", retry),
@@ -351,6 +352,18 @@ const api: DesktopHostApi = {
         },
       }
     : {}),
+  onConnectDevice(listener) {
+    const take = () => ipcRenderer.send("clawtrate:device-menu:take");
+    const show = (_event: IpcRendererEvent, origin: string) => listener(origin);
+    ipcRenderer.on("clawtrate:device-menu", take);
+    ipcRenderer.on("clawtrate:device-menu:show", show);
+    // The click may have opened this window before the page had a listener.
+    take();
+    return () => {
+      ipcRenderer.removeListener("clawtrate:device-menu", take);
+      ipcRenderer.removeListener("clawtrate:device-menu:show", show);
+    };
+  },
   ...((process.platform === "darwin" || process.platform === "win32") && {
     setUnsent: (
       unsent: boolean | number,

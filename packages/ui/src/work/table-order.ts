@@ -34,6 +34,33 @@ export function amountOf(cell: string): { digits: string; unit: string } | null 
   return { digits: (sign && sign !== "+" ? "-" : "") + digits, unit: currency! + unit!.trim() };
 }
 
+const readable = (cell: string) => amountOf(cell) !== null;
+
+/** "1.234,56" and "1 234,56" as "1,234.56". */
+const pointed = (cell: string) =>
+  cell
+    .replace(/(?<=\d)[ \u00a0\u202f](?=\d{3}(?!\d))/gu, "")
+    .replace(/[.,]/g, (mark) => (mark === "," ? "." : ","));
+
+/**
+ * How to read the numbers of `column`, for `amountOf`: as written, or from a decimal comma where some
+ * cell is a number only that way and none is one only as written. A lone "1,234" is over a thousand.
+ */
+export function numberReader(
+  rows: readonly (readonly string[])[],
+  column: number,
+): (cell: string) => string {
+  let comma = false;
+  for (const row of rows) {
+    const cell = row[column] ?? "";
+    const either = readable(pointed(cell));
+    if (readable(cell)) {
+      if (!either) return String;
+    } else if (either && cell.includes(",")) comma = true;
+  }
+  return comma ? pointed : String;
+}
+
 /** A lone dash: zero, as many formats draw it, in a column of numbers. */
 const isDash = (cell: string) => cell.trim() === "-";
 
@@ -41,9 +68,10 @@ const filled = (cell: string) => cell.trim() !== "";
 
 /** Whether every filled cell of `column` is a number in one unit; a column with none is text. */
 export function isNumberColumn(rows: string[][], column: number): boolean {
+  const read = numberReader(rows, column);
   let unit: string | undefined;
   for (const row of rows) {
-    const cell = row[column] ?? "";
+    const cell = read(row[column] ?? "");
     if (!filled(cell) || isDash(cell)) continue;
     const amount = amountOf(cell);
     if (!amount || (unit ??= amount.unit) !== amount.unit) return false;
@@ -68,6 +96,7 @@ export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): 
   if (sort === null) return rows;
   const { column, direction } = sort;
   const numbers = isNumberColumn(all, column);
+  const read = numberReader(all, column);
   const way = direction === "ascending" ? 1 : -1;
   return rows.toSorted((a, b) => {
     const left = a[column] ?? "";
@@ -76,8 +105,8 @@ export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): 
     const rightEmpty = !filled(right);
     if (leftEmpty || rightEmpty) return Number(leftEmpty) - Number(rightEmpty);
     if (!numbers) return collator.compare(left, right) * way;
-    const first = amountOf(left)?.digits ?? "0";
-    const second = amountOf(right)?.digits ?? "0";
+    const first = amountOf(read(left))?.digits ?? "0";
+    const second = amountOf(read(right))?.digits ?? "0";
     return (Number(first) - Number(second) || exactly(first, second)) * way;
   });
 }

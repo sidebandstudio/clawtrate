@@ -18,7 +18,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { openMadeBot } from "../../ui/src/bots/NewBotLine.tsx";
-import { MADE_SETUP_ASK, setSetupAskHandler, type SetupAsk } from "../../ui/src/bots/setup-ask.ts";
+import {
+  MADE_SETUP_ASK,
+  QUIET_SETUP_ASK,
+  setSetupAskHandler,
+  type SetupAsk,
+} from "../../ui/src/bots/setup-ask.ts";
 import { EngineLine } from "../../ui/src/EngineLine.tsx";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -214,8 +219,9 @@ describe("the line a bot made a bot, on the engine", () => {
       forget();
     }
     expect(asks).toEqual([
-      { botId: line.botId, text: MADE_SETUP_ASK, stamp: null, state: "unasked", job: JOB },
+      { botId: line.botId, text: QUIET_SETUP_ASK, stamp: null, state: "unasked", job: JOB },
     ]);
+    // The phone's, as it was.
     expect(MADE_SETUP_ASK).toBe("Set yourself up for the job you were made for.");
   });
 
@@ -321,7 +327,7 @@ describe("a bot a bot deleted, on the engine", () => {
     const place = join(started.home, "bots", scout);
     mkdirSync(place);
     await expect(undo()).rejects.toMatchObject({
-      message: "Another folder is in its place.",
+      message: `Another folder called ${scout} is in its place. Move or rename that folder, then try again.`,
       kind: "undo-unfinished",
     });
     expect(names()).toEqual(["Ada"]);

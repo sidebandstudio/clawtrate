@@ -10,7 +10,7 @@ import {
   removedByWords,
 } from "../src/bots/changed-words.ts";
 import { skillLineWords } from "../src/engine-lines.ts";
-import { deletedLine, deletedNotice, deletedPlace } from "../src/bots/deleted-words.ts";
+import { deletedLine, deletedNotice } from "../src/bots/deleted-words.ts";
 import { type BotSettingsPart, settlement } from "../src/bots/settings-request.ts";
 
 /** A Wednesday, at noon. */
@@ -313,7 +313,6 @@ it("#3617: the notice of deleted bots says one whole, and of several how many, b
     deletedNotice(
       bots.map((bot, id) => ({ id, name: "Otto", at: MONDAY, ...bot })),
       NOW,
-      deletedPlace(false),
     ).replaceAll("\u202f", " ");
   const kit = { by: "Kit" };
   const phone = { device: "Ana's iPhone" };
@@ -323,14 +322,12 @@ it("#3617: the notice of deleted bots says one whole, and of several how many, b
   );
   // It had no folder any more.
   expect(notice(kit)).toBe("Kit deleted Otto on Monday at 9:00 AM.");
-  const see = "See Settings › Connections.";
+  const see = "See Settings › General.";
   expect(notice({ ...kit, at: TODAY }, kit, kit)).toBe(`Kit deleted 3 bots since Monday. ${see}`);
   expect(notice({ ...kit, at: TODAY }, { ...kit, at: TODAY })).toBe(
     `Kit deleted 2 bots today. ${see}`,
   );
   expect(notice(phone, phone)).toBe(`2 bots were deleted from Ana's iPhone since Monday. ${see}`);
-  // They stand on Settings › People where that is listed.
-  expect(deletedPlace(true)).toBe("Settings › People");
   for (const mixed of [{ by: "Theo" }, phone, {}])
     expect(notice(kit, mixed)).toBe(`2 bots were deleted since Monday. ${see}`);
   expect(notice({}, {})).toBe(`2 bots were deleted since Monday. ${see}`);

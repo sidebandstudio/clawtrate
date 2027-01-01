@@ -2,7 +2,7 @@
 // Markdown files are the bot's. This is the only code that makes, reads, changes or removes one.
 // It never follows a link: not a linked bot folder, nor a link inside one (see files.ts for
 // what that guarantees while the bot's agent changes its folder).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   lstatSync,
@@ -1058,9 +1058,29 @@ function held(bot: Bot, id: string): Bot {
   return next;
 }
 
+/** The start of the hidden file a bot's own change of its picture keeps the one before in. */
+const PICTURE_BEFORE = ".picture-before-";
+const pictureBeforeName = (changeId: string) =>
+  `${PICTURE_BEFORE}${createHash("sha256").update(changeId).digest("hex").slice(0, 16)}`;
+
+/** The picture file the change `changeId` replaced; undefined once it isn't kept any more. */
+export function pictureBefore(
+  root: string,
+  id: string,
+  changeId: string,
+  whole?: FoundBot["seen"],
+): PictureInput | undefined {
+  return guard(label(id), () => {
+    const { folders } = botFolder(root, id, whole);
+    return readBytes(folders, pictureBeforeName(changeId), PICTURE_MAX_BYTES);
+  });
+}
+
 /**
  * Gives the bot a picture file or a description, or none, and removes a picture file it replaced.
  * The rest of `bot.json` is written from `kept`, the record's bot, as `writeBot` writes it.
+ * `keep`, a change's id, keeps the file it replaces for that change's Undo (`pictureBefore`): the
+ * last one only, which the next change of the picture removes.
  */
 export function setPicture(
   root: string,
@@ -1069,12 +1089,19 @@ export function setPicture(
   kept: Bot,
   ownOnly = false,
   whole?: FoundBot["seen"],
+  keep?: string,
 ): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
     const { folder, folders } = botFolder(root, id, whole);
+    const before =
+      keep !== undefined && typeof kept.picture === "string"
+        ? readBytes(folders, kept.picture, PICTURE_MAX_BYTES)?.bytes
+        : undefined;
     const picture = input === null ? undefined : checkPicture(input);
     const next = held({ ...kept, picture: picture?.picture ?? null }, id);
     const own = ownBotJson(folders, next, ownOnly);
+    const keptAs = before && pictureBeforeName(keep!);
+    if (keptAs) writeFile(folders, keptAs, before);
     if (picture?.bytes !== undefined) writeFile(folders, next.picture as string, picture.bytes);
     writeFile(folders, "bot.json", botJson(next));
     for (const file of PICTURE_FILES) {
@@ -1083,6 +1110,11 @@ export function setPicture(
         if (whole !== undefined) confirmFolders(folders);
         rmSync(join(folder, file));
       }
+    }
+    for (const file of readdirSync(folder)) {
+      if (!file.startsWith(PICTURE_BEFORE) || file === keptAs) continue;
+      if (whole !== undefined) confirmFolders(folders);
+      rmSync(join(folder, file));
     }
     return { bot: next, own };
   });
@@ -2066,6 +2098,7 @@ export function turnParts(
   id: string,
   options: {
     agentsMd?: boolean;
+    teamNotes?: readonly string[];
     taskId?: string;
     profile?: string;
     /**
@@ -2186,6 +2219,8 @@ export function turnParts(
         { kind: "frame", text: "End of your memory." },
       );
     }
+    // Team notes have their own limit and never displace this bot's memory.
+    for (const text of options.teamNotes ?? []) parts.push({ kind: "team-notes", text });
     // The files the person gave it, as they are now (#3857): one taken out or changed is no
     // longer named, and nothing else in its references/ is named at all.
     const given =
@@ -2243,6 +2278,18 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
     throw new BotError("not-found", "no such removed bot");
   }
   return { from, id };
+}
+
+/**
+ * Whether the folder of a removed bot is still there to be put back. A delete for good that stopped
+ * halfway can leave one without its `bot.json`, which no longer can.
+ */
+export function removedThere(root: string, entry: string): boolean {
+  try {
+    return readRemoved(root, entry).from !== "";
+  } catch {
+    return false;
+  }
 }
 
 function readRemoved(root: string, entry: string) {

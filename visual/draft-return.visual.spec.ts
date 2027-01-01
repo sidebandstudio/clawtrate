@@ -44,6 +44,7 @@ test("#8165: Draft and selection return after restart, crash and refusal", async
   await page.getByRole("button", { name: /^Restart to Update/ }).click();
   await page.locator(":popover-open").getByRole("button", { name: "Restart", exact: true }).click();
   await expect(page.getByTestId("settings")).toContainText("Another update action is in progress.");
+  await expect(page.getByTestId("settings").locator("#b-section-title")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect.poll(read).toEqual([text, 2, 7, "forward", true]);
   await expect.poll(saved).toBeNull();

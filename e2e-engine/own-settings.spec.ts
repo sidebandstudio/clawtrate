@@ -6,6 +6,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { botMainConversation } from "../packages/core/src/index.ts";
+import { QUIET_SETUP_ASK } from "../packages/ui/src/bots/setup-ask.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { openBotSettings, openInstructions } from "./bot-settings-page.ts";
 import { seedBot, seedCommand } from "./seed.ts";
@@ -76,9 +78,8 @@ test("#4094: a bot changes its own job and instructions from the chat, each with
   );
   const jobLine = settingsLine(page, "Pip", 0);
   await expect(jobLine.getByRole("status")).toHaveText("Pip changed its job.");
-  await expect(jobLine.locator(".made-line-job")).toHaveText(
-    "“Plans the garden and keeps its notes.”",
-  );
+  // The run's only change: its line, without the job's words.
+  await expect(jobLine.locator(".made-line-job")).toHaveCount(0);
   expect(file(botId, "SOUL.md")).toBe("Plans the garden and keeps its notes.\n");
   // Settings reads the same job.
   const read = await seedCommand<{ job: string }>(own.url, () => ({ type: "readBotJob", botId }));
@@ -203,4 +204,73 @@ test("#4094 #3888: a bot turns Ask before changes on from its chat, asks on a ca
   await on.getByRole("button", { name: "Undo: Wren turned on Ask before changes." }).click();
   await expect(on.getByRole("status")).toHaveText("Ask before changes is off again.");
   await expect.poll(() => permissions(botId)).toBe("full");
+});
+
+test("#9035: a failed setup sent again says Setup changes under its answer, and opens to each change with its Undo", async ({
+  page,
+}) => {
+  let failing = true;
+  const call = (id: string, tool: string, input: Record<string, unknown>) =>
+    ({ type: "tool", id, tool, input, tell: true }) as const;
+  const engine = await startRecordingEngine({
+    answer: () => {
+      const failed = failing;
+      failing = false;
+      return failed
+        ? [{ type: "end", outcome: "failed", failure: { kind: "other", message: "It stopped." } }]
+        : [
+            call("job", "set_job", { job: "Plans the garden." }),
+            call("instructions", "set_instructions", { text: "Water the beds on Mondays." }),
+            { type: "say", pieces: ["I plan the garden. Which beds are yours?"] },
+          ];
+    },
+  });
+  let asking: Viewer | undefined;
+  try {
+    const botId = await seedBot(engine.url, "Pip");
+    // The ask goes from a viewer with the chat open, as the button's does.
+    asking = await openViewer(engine.url);
+    const { connection, tasksByBot } = asking.state();
+    const { key } = botMainConversation(botId, tasksByBot[botId] ?? []);
+    await asking.call({ type: "openSession", key });
+    await page.goto(engine.url);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Pip(,|$)/ })
+      .click();
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript).toBeVisible();
+    await asking.call({
+      type: "sendSetupMessage",
+      key,
+      text: QUIET_SETUP_ASK,
+      setup: true,
+      stamp: { gatewayId: connection.gatewayId, target: connection.target },
+    });
+    const again = transcript.getByRole("button", { name: "Try again" });
+    await expect(again).toBeVisible();
+    await expect(transcript.getByTestId("own-changes")).toHaveCount(0);
+
+    await again.click();
+    const line = transcript.getByTestId("own-changes");
+    const summary = line.locator(":scope > summary");
+    await expect(summary).toHaveText("Setup changes");
+    await expect(transcript.getByText("I plan the garden. Which beds are yours?")).toBeVisible();
+    await expect(line.getByTestId("engine-line").filter({ visible: true })).toHaveCount(0);
+
+    await summary.click();
+    const rows = line.getByTestId("engine-line");
+    await expect(rows.getByRole("status")).toHaveText([
+      "Pip changed its job.",
+      "Pip changed its instructions.",
+    ]);
+    await rows.getByRole("button", { name: "Undo: Pip changed its job." }).click();
+    await expect(rows.first().getByRole("status")).toHaveText("Pip's earlier job is back.");
+    await expect(summary).toHaveText("Setup changes · 1 of 2 left");
+    await rows.getByRole("button", { name: "Undo: Pip changed its instructions." }).click();
+    await expect(summary).toHaveText("All changes undone");
+  } finally {
+    asking?.close();
+    await engine.stop();
+  }
 });

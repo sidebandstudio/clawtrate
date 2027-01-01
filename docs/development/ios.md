@@ -14,6 +14,8 @@ pnpm mobile:check   # the Simulator checks
 CLAWTRATE_IOS_SHOTS=/some/folder pnpm mobile:check   # and a screenshot of each screen in light and dark
 ```
 
+For changes that need the Simulator, mark the pull request ready or add the `full checks` label to a draft. Later pushes to the labeled draft also run the checks.
+
 On a pull request, editing TypeScript files under `apps/mobile/test/` or the engine packages' `test/` folders alone skips the Simulator. The same goes for the phone's `tsconfig.node.json` and `tsconfig.render.json`. CI still checks types and runs unit tests. The Simulator has its own checks and fixtures in `apps/mobile/simulator/`. Editing those still starts it.
 
 The Simulator starts the engine from source. Changes confined to its Mac driver, standalone build scripts, bundled notices or released-client tests run their own checks without building an iPhone app. A change to the engine code the Simulator uses still starts it.

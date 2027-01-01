@@ -9,7 +9,7 @@ import type {
   ClawtrateState,
   TranscriptItem,
 } from "../packages/core/src/index.ts";
-import { JOB_EXAMPLE } from "../packages/ui/src/bots/setup-ask.ts";
+import { JOB_EXAMPLE, QUIET_SETUP_ASK } from "../packages/ui/src/bots/setup-ask.ts";
 import { FIRST_REQUEST_EXAMPLE } from "../packages/ui/src/bots/first-request.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
@@ -375,9 +375,7 @@ for (const size of [WIDE, PHONE]) {
         .getByTestId("setup-line")
         .getByRole("button", { name: "Ask Marlow to set up" });
       await ask.click();
-      await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
-        `What you're for: ${JOB}`,
-      );
+      await expect(page.locator('.msg[data-role="user"]').last()).toContainText(QUIET_SETUP_ASK);
       await expect.poll(asks).toBe(1);
       await expect(ask).toHaveCount(0);
     });
@@ -411,6 +409,36 @@ for (const size of [WIDE, PHONE]) {
     });
   });
 }
+
+test("#8966: Escape before the job is read again after a reconnect leaves the keyboard on its row", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&job=${encodeURIComponent(JOB)}&panel=open`, "dark");
+  await onEngine(page);
+  await page.getByRole("button", { name: "Bot settings" }).click();
+  const row = page.getByTestId("bot-job");
+  const change = row.getByRole("button", { name: `What it's for: ${JOB} Change` });
+  await change.press("Enter");
+  await expect(row.getByRole("textbox")).toBeFocused();
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const { invoke } = fixture;
+    const read = new Promise<void>((resolve) => Object.assign(window, { readJob: resolve }));
+    fixture.invoke = (async (command: BridgeCommand) => {
+      if (command.type === "readBotJob") await read;
+      return invoke(command);
+    }) as typeof invoke;
+    fixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+    }));
+  });
+  await page.keyboard.press("Escape");
+  await expect(row.getByRole("textbox")).toHaveCount(0);
+  await expect(change).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { readJob(): void }).readJob());
+  await expect(change).toBeFocused();
+});
 
 test.describe("a job too long, in a short window", () => {
   test.use(contextFor({ name: "short", width: 900, height: 560 }, "dark"));

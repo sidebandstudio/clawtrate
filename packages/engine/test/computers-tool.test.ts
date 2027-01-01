@@ -35,7 +35,16 @@ import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
 import { TOOLS } from "../src/tools/server.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, createTask, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const LIST = "List my computers";
 const AGAIN = "Connect mini-2 again";
@@ -63,13 +72,6 @@ const tool = (id: string, name: string, input: Frame = {}): ScriptStep => ({
   input,
   tell: true,
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {

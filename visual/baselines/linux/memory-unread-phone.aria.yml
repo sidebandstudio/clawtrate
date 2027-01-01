@@ -105,7 +105,7 @@
         - button "Forget"
     - button "Add something about you": Add
     - heading "Otto remembers" [level=4]
-    - paragraph: Only Otto sees these.
+    - paragraph: Clawtrate gives these only to Otto, except the ones you share.
     - alert:
       - text: Couldn't read this. The file is too large.
       - button "Try again"

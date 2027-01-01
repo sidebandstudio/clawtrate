@@ -2,6 +2,8 @@
 // "Show all" (conversation.md, 8.6 and 9), apart from the components that draw them, so the
 // desktop's cards and the iPhone's say the same words within the same bounds.
 
+import { CLOCK_HOURS } from "@clawtrate/core";
+
 /** The words of Raw, its code blocks and its copy buttons. */
 export const RAW_WORDS = {
   /** The tabs of an opened action, and the tab list's name. */
@@ -126,6 +128,7 @@ export function timeOf(at: number | null): string {
         hour: "numeric",
         minute: "2-digit",
         second: "2-digit",
+        ...CLOCK_HOURS,
       });
 }
 

@@ -75,6 +75,7 @@ import { MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
 import { previewPage, renderPage } from "./page.ts";
 import { proposeBrief } from "./propose-brief.ts";
 import { publishBrief } from "./publish-brief.ts";
+import { readUsage } from "./read-usage.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
@@ -82,8 +83,10 @@ import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { checkBot, REPAIRS_OVER, type HelpReach } from "./check-bot.ts";
 import { createRunChecks } from "./run-checks.ts";
+import { connectApp } from "./connect-app.ts";
+import { offeredServices, type ChatServiceConfig } from "../chat/service-config.ts";
 import { installAgent } from "./install-agent.ts";
-import { DEVICE_TOOLS, listDevices } from "./devices.ts";
+import { DEVICE_TOOLS, inviteSomeone, listDevices } from "./devices.ts";
 import { checkForUpdate, UPDATE_TOOLS, updateClawtrate } from "./update-clawtrate.ts";
 import type { AskedUpdates } from "../asked-update.ts";
 import type { OwnSkills } from "../bots/own-skills.ts";
@@ -109,7 +112,7 @@ import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { listComputers } from "./computers.ts";
 import { COMPUTERS_TOOLS } from "./remove-computer.ts";
 import { removeOwnSkill } from "./remove-skill.ts";
-import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
+import { setT3Code, T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
@@ -184,12 +187,14 @@ export const TOOLS: readonly Tool[] = [
   ...RUN_SETTING_TOOLS,
   ...ACCESS_TOOLS,
   checkBot,
+  readUsage,
   ...SETTINGS_TOOLS,
   installAgent,
   signInAgent,
   ...SETTING_CHANGE_TOOLS,
   ...ASKED_BOT_TOOLS,
   ...DEVICE_TOOLS,
+  inviteSomeone,
   ...UPDATE_TOOLS,
   // Offered with or without an app open: the call says what to open or update (#3873).
   ...COMPUTERS_TOOLS,
@@ -211,8 +216,10 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== proposeBotTeam &&
       tool !== sendFile &&
       tool !== checkBot &&
+      tool !== readUsage &&
       tool !== installAgent &&
       tool !== signInAgent &&
+      tool !== inviteSomeone &&
       tool !== removeOwnSkill &&
       !SETTING_CHANGE_TOOLS.includes(tool) &&
       !ASKED_BOT_TOOLS.includes(tool) &&
@@ -235,7 +242,8 @@ const asRules = (tools: Iterable<Tool>): readonly string[] =>
 /** This server's tools such a session hasn't got, as a bot's rules name them. */
 export const NOT_ELSEWHERE: readonly string[] = asRules(
   [...TOOLS, ...T3_CODE_TOOLS].filter(
-    ({ name }) => !TOOLS_ELSEWHERE.some((tool) => tool.name === name),
+    // It is there only to say why T3 Code can't be used from there.
+    (each) => each !== setT3Code && !TOOLS_ELSEWHERE.some((tool) => tool.name === each.name),
   ),
 );
 const NOT_SENDING = NOT_ELSEWHERE.filter((name) => !asRules([sendFile]).includes(name));
@@ -307,6 +315,7 @@ export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
   ...COMPUTERS_TOOLS.filter((tool) => tool !== listComputers),
   ...DEVICE_TOOLS.filter((tool) => tool !== listDevices),
   ...T3_CODE_CHANGES,
+  setT3Code,
 ]);
 /**
  * What repairs something `check_bot` found: refused once a look after one of them still found
@@ -341,10 +350,14 @@ export interface ToolEndpointOptions {
   computerHost?: ComputerHost | null;
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
+  /** Whether other people can be invited here (`PEOPLE`). */
+  people?: boolean;
   /** What a bot can be made to ask about before each use (`bots/can-ask.ts`). */
   canAsk?: () => (bot: AskingBot) => CanAsk;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
+  /** The channel service as the build names it: whether a bot can say that Slack is linked here. */
+  chat?: ChatServiceConfig | undefined;
   record: EngineRecord;
   /** The agents' programs, for the tools of Settings › Providers; absent where none are looked at. */
   programs?: ToolPrograms;
@@ -595,6 +608,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ? [computer.tool, ...(options.computerHost ? [setMacAccess, setMacLevel] : [])]
     : [];
   const google = googleTools(options.google);
+  const connects = connectApp({
+    google: options.google?.groups ?? [],
+    chat: offeredServices(options.chat),
+  });
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
   /** By the hex of the token's hash: the token itself is never kept. */
@@ -701,17 +718,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   // What a stopped engine left: files no task holds.
   sweepFiles();
 
-  const commit: ToolContext["commit"] = (
-    kind,
-    payload,
-    id = `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
-  ) =>
-    record.commit({
-      id,
-      kind,
-      payload,
-      at: clock.now(),
-    });
+  /** Commits for a tool; for one called in the turn `turnId`, saying so. */
+  const commitIn =
+    (turnId?: string): ToolContext["commit"] =>
+    (kind, payload, id = `${REPORT_ID_PREFIX}tool:${randomUUID()}`) =>
+      record.commit({
+        id,
+        kind,
+        payload,
+        ...(turnId !== undefined && { turnId }),
+        at: clock.now(),
+      });
+  const commit = commitIn();
 
   /** Holds a call as one that waits until `work` ends. */
   const waiting = <T>(call: Call, work: Promise<T>): Promise<T> => {
@@ -833,6 +851,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ownWords: (turnId) => record.view((state) => ownWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.people && { people: true }),
     ...(options.canAsk && { canAsk: options.canAsk }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,
@@ -842,7 +861,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   });
 
   /**
-   * The tools a session is given: all this server registers for it. T3 Code's only at home, and a
+   * The tools a session is given: all this server registers for it. T3 Code's only at home, but for
+   * its switch, which says elsewhere why the bot can't use it. A
    * send or a start only to a bot whose rules let it run commands, as they are now, in a session
    * whose calls are known by their items: the chat shows each on its call. Real work from a private
    * chat has a list of its own, without them.
@@ -856,11 +876,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   }: Pick<Grant, "botId" | "elsewhere" | "sendsFiles" | "work" | "known">): readonly Tool[] => {
     if (work) return workTools(google);
     const tools = elsewhere
-      ? sendsFiles
-        ? TOOLS_SENDING
-        : TOOLS_ELSEWHERE
+      ? [
+          ...(sendsFiles ? TOOLS_SENDING : TOOLS_ELSEWHERE),
+          connects,
+          ...(options.t3Code === undefined ? [] : [setT3Code]),
+        ]
       : [
           ...TOOLS,
+          connects,
           ...macTools,
           ...google,
           ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),
@@ -1066,7 +1089,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           };
           const call = {
             ...context,
-            ...(turnId === undefined ? {} : { turnId, checkingApp: () => checkingApp(turnId) }),
+            ...(turnId === undefined
+              ? {}
+              : { turnId, commit: commitIn(turnId), checkingApp: () => checkingApp(turnId) }),
             ...(offered && {
               offered: {
                 ...offered,

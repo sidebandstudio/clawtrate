@@ -110,6 +110,13 @@ async function draw(...items: ReturnType<typeof handed>[]) {
     redact: (text: string) => text,
     readOn: () => ({ ...stamp, connectedAt: 5 }),
     shareFile,
+    handedFile: () => ({
+      name: "report.pdf",
+      size: 3,
+      async *pieces() {
+        yield Uint8Array.of(1, 2, 3);
+      },
+    }),
     engine: true,
   } as unknown as Runtime;
   const tree = (messages: typeof items, hasMore = false, key = TASK.key, besideChat = false) =>
@@ -474,4 +481,24 @@ it("#8192: the split view opens an older file beside the chat and reports when i
   expect(textOf(renderer.root)).toContain("This file is gone.");
   expect(textOf(renderer.root)).not.toContain("Try again");
   expect(renderer.open).not.toHaveBeenCalled();
+});
+
+it("#9087: a large format offers Save with a reason while the other format still opens", async () => {
+  const renderer = await draw(
+    handed(
+      "m1",
+      10,
+      file("pdf-1", "report.pdf", "application/pdf", { document, sizeBytes: 7 * 1024 * 1024 }),
+    ),
+    handed("m2", 20, file("docx-1", "report.docx", WORD, { document })),
+  );
+  expect(textOf(renderer.root)).toContain("Too large to open here.");
+  await press(renderer, "Save report.pdf");
+  expect(renderer.shareFile).toHaveBeenCalledWith(
+    "report.pdf",
+    Uint8Array.of(1, 2, 3),
+    expect.anything(),
+  );
+  await press(renderer, "Open report.docx");
+  expect(renderer.open).toHaveBeenCalledOnce();
 });

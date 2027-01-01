@@ -18,7 +18,7 @@ import { localPerson } from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL, TOOLS } from "../src/index.ts";
 import { ACCESS_ENDED, CHANGED } from "../src/tools/asking.ts";
-import { ranWithout } from "../src/tools/google-send.ts";
+import { ACCESS_CARD, ranWithout } from "../src/tools/google-send.ts";
 import { googleTools } from "../src/tools/google.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { taskHandoff } from "../src/turns/handoff.ts";
@@ -61,6 +61,13 @@ const ALL = [
   { tool: "send_gmail", capability: "send", what: "send Gmail", input: DRAFT },
 ] as const;
 
+/** Every message comes from one app, of an iPhone or a computer. */
+const writingFrom = ({ phone }: { phone: boolean }) =>
+  ({
+    computers: { cameFrom: () => "app" },
+    appSettings: { device: () => ({ name: "Studio", phone, open: true }) },
+  }) as unknown as Partial<Parameters<typeof createToolEndpoint>[0]>;
+
 /** Google's own id for the account at `address`, the same each time it signs in. */
 const subjectOf = (address: string) => {
   const part = address === DESK ? "1" : "2";
@@ -68,7 +75,7 @@ const subjectOf = (address: string) => {
 };
 
 /** A bot that asks before changes, the owner's desk and club accounts, and no access at first. */
-async function setup() {
+async function setup(apps: Partial<Parameters<typeof createToolEndpoint>[0]> = {}) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   const path = recordPath();
@@ -130,7 +137,13 @@ async function setup() {
   remote.fake.api.length = 0;
 
   const home = botFolders([BOT, "bot-2"], tempDir("google-asks-"));
-  const endpoint = createToolEndpoint({ record, botsRoot: home, home, google: accounts.use! });
+  const endpoint = createToolEndpoint({
+    record,
+    botsRoot: home,
+    home,
+    google: accounts.use!,
+    ...apps,
+  });
   onTestFinished(() => endpoint.close());
   const http = createServer((request, response) => endpoint.handle(request, response));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -853,12 +866,13 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     "remove_skill",
     ...["set_effort", "set_fast_mode", "set_run_limit", "set_week_limit"],
     ...["set_messages_from", "set_reads_about_you", "ask_again", "ask_before_each_use"],
-    ...["check_bot", "list_subscriptions", "set_bot_model"],
+    ...["check_bot", "list_subscriptions", "set_bot_model", "read_usage"],
     ...["add_subscription", "refresh_models", "install_agent", "sign_in_agent"],
     ...["set_new_bots_start", "rename_subscription", "remove_subscription", "set_run_time_limit"],
     "copy_bot",
     "delete_bot",
-    ...["list_devices", "rename_device", "remove_device", "turn_sharing_off"],
+    "put_back_bot",
+    ...["list_devices", "rename_device", "remove_device", "turn_sharing_off", "invite_someone"],
     ...["check_for_update", "update_clawtrate", "cancel_update"],
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",
@@ -1094,6 +1108,79 @@ it.each(ALL)(
     expect(s.fake.api).toEqual([]);
   },
 );
+
+it("#9106: a bot asked to connect Google shows the card to choose an account, and gives itself nothing", async () => {
+  const s = await setup(writingFrom({ phone: false }));
+  const chat = await s.chat();
+  const accessCards = (taskId: string) =>
+    s.record.snapshot(taskId).messages.filter((m) => m.line?.kind === "google-access");
+  const shown = await chat.call("connect_google");
+  expect(shown.refused).toBe(false);
+  expect(shown.text).toContain("press Choose account there");
+  expect(shown.text).toContain("You may use no Google account now.");
+  // Asked again in the run, and a read that is refused after it, leave the one card.
+  expect((await chat.call("connect_google")).refused).toBe(false);
+  const read = await chat.call("read_calendar");
+  expect(read.refused).toBe(true);
+  expect(read.text).toContain("press Choose account there");
+  expect(accessCards(chat.taskId)).toHaveLength(1);
+  expect(chat.cards()).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+
+  // With some access already, it says what the bot may do, never where.
+  s.grant("calendar-read");
+  const more = await (await s.next(chat)).call("connect_google");
+  expect(more.text).toContain("You may already read Calendar.");
+  expect(more.text).not.toContain("@");
+  expect(accessCards(chat.taskId)).toHaveLength(2);
+});
+
+it("#9106: on an iPhone, and where the engine can't tell the app, the bot says the account is chosen on the Mac", async () => {
+  for (const [apps, words] of [
+    [writingFrom({ phone: true }), ACCESS_CARD.phone],
+    [{}, ACCESS_CARD.unknown],
+  ] as const) {
+    const s = await setup(apps);
+    const { call } = await s.chat();
+    const shown = await call("connect_google");
+    expect(shown.text).toMatch(/in Clawtrate on their Mac/);
+    expect(shown.text).toContain(words);
+    expect(shown.text).not.toContain("they press");
+    expect((await call("read_gmail")).text).toContain(words);
+  }
+});
+
+it("#9106: asked by anyone but the owner, the bot says that the owner gives this, and names no button", async () => {
+  const [team, alone] = [
+    await setup(writingFrom({ phone: false })),
+    await setup(writingFrom({ phone: false })),
+  ];
+  addPerson(team.db);
+  const joined = await alone.chat();
+  alone.join(joined.taskId, UNKNOWN);
+  for (const { call } of [await team.chat(SAMS), await team.chat(UNKNOWN), joined]) {
+    const shown = await call("connect_google");
+    expect(shown).toEqual({
+      refused: false,
+      text: "Only the owner can give this, on their own device. Say so in one sentence. Nothing is connected or changed.",
+    });
+    const read = await call("read_gmail");
+    expect(read.refused).toBe(true);
+    expect(read.text).not.toContain("Choose account");
+  }
+});
+
+it("#9106: a run no person began shows no Google card, and the bot is told what to say", async () => {
+  const s = await setup();
+  const own = await s.start(await s.chat());
+  const none = await own.call("connect_google");
+  expect(none.refused).toBe(true);
+  expect(none.text).toContain("Nothing was shown.");
+  expect((await own.call("read_gmail")).text).not.toContain("Choose account");
+  expect(
+    s.record.snapshot(own.taskId).messages.filter((m) => m.line?.kind === "google-access"),
+  ).toEqual([]);
+});
 
 it.each(ALL)(
   "#4249: $tool with no access is refused with no card, and says only where the bot may use it",
@@ -1694,10 +1781,10 @@ it("#4249: a bot hears which account lost its sign-in only for a call it began w
   const { call } = await s.chat();
   s.fake.apiStatus = 401;
   s.fake.refreshStatus = 400;
-  expect((await call("read_gmail")).text).toBe(`${DESK} is not connected.`);
+  expect((await call("read_gmail")).text).toBe(`${DESK} is not connected. ${ACCESS_CARD.unknown}`);
   // Its access went with the sign-in.
   expect((await call("read_gmail")).text).toBe(
-    "No Google account lets you read Gmail. Only the owner can give this bot access.",
+    `No Google account lets you read Gmail. Only the owner can give this bot access. ${ACCESS_CARD.unknown}`,
   );
 });
 

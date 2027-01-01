@@ -461,6 +461,7 @@ const OWNERS_CALLS: Record<string, Frame> = {
   ask_before_each_use: { name: "message_bot" },
   copy_bot: { bot: BOT },
   delete_bot: { bot: "Wren" },
+  put_back_bot: { bot: "Wren" },
   add_subscription: { agent: "claude", name: "Work" },
   install_agent: { agent: "claude" },
   sign_in_agent: { agent: "codex" },
@@ -479,6 +480,7 @@ const OWNERS_CALLS: Record<string, Frame> = {
   turn_sharing_off: {},
   send_to_t3_thread: { thread: "thread-1", message: "Go on." },
   start_t3_thread: { project: "/work/site", message: "Go on." },
+  set_t3_code: { on: true },
   make_widget: { design: {}, values: {} },
   update_widget: { widget: "one", values: {} },
 };

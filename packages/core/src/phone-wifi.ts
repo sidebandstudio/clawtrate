@@ -4,6 +4,31 @@
 // Tailscale, turned off on its own. The host answers these for the app's own page only; a window
 // only says what was pressed.
 
+import type { ClawtrateState } from "./types.ts";
+
+/** Connect a device in this computer's menu is only for its own, unshared engine. */
+export function offersDeviceCode({
+  connection,
+  engineWork,
+  engineCopied,
+  hasTeam,
+}: ClawtrateState): boolean {
+  return (
+    connection.engine === true &&
+    connection.status === "connected" &&
+    connection.gatewayId !== null &&
+    connection.scopes.includes("owner") &&
+    !connection.otherComputer?.current &&
+    hasTeam === false &&
+    !connection.onlyReads &&
+    !connection.cantRunComputer &&
+    !connection.ownersAlone &&
+    !engineWork?.joined &&
+    !engineCopied?.state &&
+    (connection.lan !== undefined || connection.tunnel !== undefined)
+  );
+}
+
 /** The engine on the local network, as the owner's connection shows it. */
 export type LanState = {
   /** As the person last set it, kept across restarts. */

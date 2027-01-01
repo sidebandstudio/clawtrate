@@ -14,6 +14,7 @@ import type {
 } from "@clawtrate/core";
 import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
 import type {
+  ChatRemoved,
   Delivered,
   FileSource,
   HeldRun,
@@ -58,7 +59,7 @@ export interface Hold {
   senderId: string;
   workspaceId: string;
   until: number;
-  /** When they signed in at Discord for it. */
+  /** When they signed in for it. */
   at?: number;
   /** Their own link that proved who they are, when they didn't sign in again. */
   through?: string;
@@ -73,6 +74,14 @@ export interface Sign {
   eventId?: string;
   reply?: string;
 }
+/** A link that is over here, until its engine's room has that. */
+interface Gone {
+  why: ChatEnded;
+  at: number;
+  /** How often its engine's room was told, and when it is again. */
+  tries: number;
+  next: number;
+}
 interface Day {
   at: number;
   count: number;
@@ -82,6 +91,7 @@ interface Day {
 }
 
 const linkKey = (placeId: string, senderId: string) => `link:${placeId}:${senderId}`;
+const goneKey = (engineId: string, linkId: string) => `gone:${engineId}:${linkId}`;
 export const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export abstract class InstallationRoom implements InstallationPort {
@@ -96,6 +106,8 @@ export abstract class InstallationRoom implements InstallationPort {
   readonly #names = new Map<string, string>();
   /** The address each message is answered at, for an engine that stopped and lost its own. */
   readonly #addresses = new Map<string, { token: string; until: number }>();
+  /** Links that moved, until their engine's room has that and says what still waited there. */
+  readonly #moved = new Map<string, Link>();
 
   constructor(id: string, parts: Parts, host: RoomHost) {
     this.id = id;
@@ -130,7 +142,9 @@ export abstract class InstallationRoom implements InstallationPort {
 
   // One service's own; the other one has nothing to say to it.
   async slackEvent(..._: Parameters<InstallationPort["slackEvent"]>): Promise<void> {}
-  async slackAction(..._: Parameters<InstallationPort["slackAction"]>): Promise<void> {}
+  async slackAction(
+    ..._: Parameters<InstallationPort["slackAction"]>
+  ): ReturnType<InstallationPort["slackAction"]> {}
   async fileTarget(
     ..._: Parameters<InstallationPort["fileTarget"]>
   ): Promise<null | { url: string; id: string }> {
@@ -165,8 +179,6 @@ export abstract class InstallationRoom implements InstallationPort {
   async read(..._: Parameters<InstallationPort["read"]>): ReturnType<InstallationPort["read"]> {
     return { messages: null, why: "off" };
   }
-
-  // --- Links ---------------------------------------------------------------------------------
 
   protected place(
     workspaceId: string,
@@ -206,8 +218,8 @@ export abstract class InstallationRoom implements InstallationPort {
       if (hold.through === linkId && hold.engineId === engineId) kept.delete(name);
   }
 
-  async link(given: Parameters<InstallationPort["link"]>[0]): Promise<boolean> {
-    const { linkId, engineId, request, placeId, face } = given;
+  async link(given: Parameters<InstallationPort["link"]>[0]): ReturnType<InstallationPort["link"]> {
+    const { linkId, engineId, request, placeId, face, instead, keeps } = given;
     const { kept } = this.host;
     const hold = kept.get<Hold>(`hold:${request}`);
     if (!this.ready() || hold?.engineId !== engineId) return false;
@@ -215,6 +227,13 @@ export abstract class InstallationRoom implements InstallationPort {
     if (placeId !== senderId && placeId !== shared?.placeId) return false;
     const name = linkKey(placeId, senderId);
     const before = kept.get<Link>(name);
+    if (keeps) {
+      // Its engine alone changes the bot: until then the one before answers, under its own name.
+      if (before?.linkId !== linkId || before.engineId !== engineId) return false;
+      kept.delete(`hold:${request}`);
+      return true;
+    }
+    if (before && before.engineId !== engineId && !instead) return "elsewhere";
     kept.put(name, {
       linkId,
       engineId,
@@ -244,6 +263,12 @@ export abstract class InstallationRoom implements InstallationPort {
     return true;
   }
 
+  async gone(engineId: string, linkId: string): Promise<{ why?: ChatEnded } | null> {
+    if (this.ready() && this.find(engineId, linkId)) return null;
+    const why = this.host.kept.get<Gone>(goneKey(engineId, linkId))?.why;
+    return why === undefined ? {} : { why };
+  }
+
   async end(engineId: string, linkId: string, runs: Run[]): Promise<{ revoking: string } | null> {
     const found = this.find(engineId, linkId);
     if (found) {
@@ -253,6 +278,7 @@ export abstract class InstallationRoom implements InstallationPort {
         found,
         runs.flatMap((run) => this.#signOf(run) ?? []),
       );
+      this.#forgetLink(found);
     }
     const revoking = await this.leave(engineId, true);
     return revoking === null ? null : { revoking };
@@ -288,23 +314,35 @@ export abstract class InstallationRoom implements InstallationPort {
     if (this.host.kept.get<Link>(name)?.linkId !== link.linkId) return;
     this.host.kept.delete(name);
     this.#unhold(link);
+    this.#forgetLink(link);
   }
 
-  /** Every link here ends, at its engine too. */
-  protected endAll(why: ChatEnded): void {
+  /**
+   * Every link here ends, at its engine too. Of a removal that is told late only what there was by
+   * then: a later sign-in has nothing to do with it.
+   */
+  protected endAll(why: ChatEnded, by = Infinity): void {
     const { kept } = this.host;
+    const over = new Set<string>();
     for (const [name, link] of kept.list<Link>("link:")) {
+      if (link.at > by) continue;
       kept.delete(name);
+      over.add(`${link.engineId} ${link.linkId}`);
       this.tellEnded(link, why);
     }
-    for (const [name] of kept.list("hold:")) kept.delete(name);
+    // One without a sign-in of its own goes with the link that it goes by.
+    for (const [name, { at = Infinity, engineId, through }] of kept.list<Hold>("hold:"))
+      if (at <= by || over.has(`${engineId} ${through}`)) kept.delete(name);
   }
   protected tellEnded(link: Link, why: ChatEnded): void {
     const at = this.parts.now();
+    const name = goneKey(link.engineId, link.linkId);
+    if (why === "moved") this.#moved.set(name, link);
     this.host.background(
-      this.parts
-        .engine(link.engineId)
-        .ended({
+      this.#tellGone(
+        name,
+        { why, at, tries: 0 },
+        {
           ...this.place(link.workspaceId, link.placeId, link.senderId, link.audience),
           t: "event",
           linkId: link.linkId,
@@ -313,18 +351,49 @@ export abstract class InstallationRoom implements InstallationPort {
           threadId: "",
           kind: "removed",
           why,
-        })
-        .then((held) => {
-          // What waited for its computer has an end there too, though another bot is there now.
-          if (why !== "moved" || held.length === 0) return;
-          this.unlinked(
-            link,
-            held.flatMap((run) => this.#signOf(run) ?? []),
-            true,
-          );
-        })
-        .catch(() => {}),
+        },
+      ).finally(() => this.#forgetLink(link)),
     );
+  }
+  /**
+   * Kept until that engine's room has it, and tried again in a while, for a day at most. What is
+   * kept names no person and no place.
+   */
+  async #tellGone(
+    name: string,
+    { at, tries, why }: Omit<Gone, "next">,
+    removed?: ChatRemoved,
+  ): Promise<void> {
+    const { kept } = this.host;
+    const next = Math.min(this.parts.now() + (tries + 1) * MINUTE, at + KEEP_MS);
+    kept.put(name, { why, at, tries: tries + 1, next } satisfies Gone);
+    this.plan(next);
+    const [, engineId, linkId] = name.split(":") as [string, string, string];
+    let held: HeldRun[];
+    try {
+      held = await this.parts.engine(engineId).ended(removed ?? { linkId, why });
+    } catch {
+      return;
+    }
+    kept.delete(name);
+    const moved = this.#moved.get(name);
+    this.#moved.delete(name);
+    // What waited for its computer has an end there too, though another bot is there now.
+    if (moved && held.length > 0)
+      this.unlinked(
+        moved,
+        held.flatMap((run) => this.#signOf(run) ?? []),
+        true,
+      );
+  }
+  #tellGoneAgain(now: number): void {
+    const { kept } = this.host;
+    for (const [name, gone] of kept.list<Gone>("gone:"))
+      if (gone.at + KEEP_MS <= now) {
+        kept.delete(name);
+        this.#moved.delete(name);
+      } else if (gone.next > now) this.plan(gone.next);
+      else this.host.background(this.#tellGone(name, gone));
   }
 
   /** The request this person is in the middle of, if any: the newest, as engines don't know of each other. */
@@ -359,8 +428,6 @@ export abstract class InstallationRoom implements InstallationPort {
       .catch(() => {});
     return !later;
   }
-
-  // --- In --------------------------------------------------------------------------------------
 
   /** True the first time. Written down before anything is done with it, for a day. */
   protected first(id: string): boolean {
@@ -400,31 +467,57 @@ export abstract class InstallationRoom implements InstallationPort {
     this.plan(day.at + DAY);
     return true;
   }
-  protected hand(engineId: string, delivery: ChatDelivery): Promise<Delivered> {
-    const { eventId, linkId, reply } = delivery;
-    const now = this.parts.now();
+  #expireAddresses(now: number): void {
     for (const [event, { until }] of this.#addresses)
       if (until <= now) this.#addresses.delete(event);
-    if (reply && begins(delivery)) this.#addresses.set(`${linkId} ${eventId}`, reply);
-    return (
-      this.parts
-        .engine(engineId)
-        .deliver(delivery)
-        // It may have got there all the same. Of a press on a card nothing is said then, as it may
-        // still count, and the card stands to be pressed again.
-        .catch((): Delivered | Promise<Delivered> => {
-          if (settles(delivery)) return "running";
-          if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
-          // The engine takes a question by its id, once.
-          return this.parts
-            .engine(engineId)
-            .deliver(delivery)
-            .catch(() => "away" as const);
-        })
-    );
   }
 
-  // --- Out -------------------------------------------------------------------------------------
+  #finishAddress({ linkId, eventId }: Pick<Run, "linkId" | "eventId">, result: Delivered): void {
+    if (
+      this.service === "discord" &&
+      result !== "running" &&
+      result !== "waiting" &&
+      result !== "held"
+    )
+      this.#addresses.delete(`${linkId} ${eventId}`);
+  }
+
+  #forgetLink(link: Link): void {
+    if (this.service !== "discord") return;
+    for (const event of this.#addresses.keys())
+      if (event.startsWith(`${link.linkId} `)) this.#addresses.delete(event);
+  }
+
+  protected hand(engineId: string, delivery: ChatDelivery): Promise<Delivered> {
+    const { eventId, linkId, reply } = delivery;
+    this.#expireAddresses(this.parts.now());
+    const addressed = reply && begins(delivery);
+    if (addressed) this.#addresses.set(`${linkId} ${eventId}`, reply);
+    let twice = false;
+    const answer = this.parts
+      .engine(engineId)
+      .deliver(delivery)
+      // It may have got there all the same. Of a press on a card nothing is said then, as it may
+      // still count, and the card stands to be pressed again.
+      .catch((): Delivered | Promise<Delivered> => {
+        if (settles(delivery)) return "running";
+        if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
+        // The link may have ended meanwhile, and its engine's room not know that yet.
+        if (!this.find(engineId, linkId)) return "not-linked";
+        // The engine takes a question by its id, once.
+        twice = true;
+        return this.parts
+          .engine(engineId)
+          .deliver(delivery)
+          .catch(() => "away" as const);
+      });
+    if (!addressed || this.service !== "discord") return answer;
+    return answer.then((result) => {
+      // Handed over twice, it may be running since the first time.
+      if (!twice || result !== "duplicate") this.#finishAddress(delivery, result);
+      return result;
+    });
+  }
 
   /** Later calls of this lane wait for `work`, which waits for none of them. */
   protected join<T>(lane: string, work: Promise<T>): Promise<T> {
@@ -455,6 +548,7 @@ export abstract class InstallationRoom implements InstallationPort {
     await this.turn(`${run.linkId} ${run.threadId}`, async () => {
       const link = this.find(engineId, run.linkId);
       const sign = this.#signOf(run);
+      this.#finishAddress(run, now);
       if (link && sign) await this.showHeld(link, sign, now);
     });
   }
@@ -469,15 +563,21 @@ export abstract class InstallationRoom implements InstallationPort {
   /** The same send with its address. Null when it has none: it never goes to everyone instead. */
   #addressed(send: ChatSend): ChatSend | null {
     const { linkId, what } = send;
+    // An answer's card that goes was the last of it, also where the result of Post takes its place.
+    // One that doesn't say `posted` is an offer, whose press began something anew.
+    if (what.as === "card-gone" && what.posted !== undefined) this.#used(send.reply);
     if (what.as !== "status" || what.status === "working" || what.status === "waiting") return send;
     const event = "alone" in what ? `${linkId} ${what.alone}` : undefined;
     const address = event === undefined ? undefined : this.#addresses.get(event);
     const reply = address && address.until > this.parts.now() ? address.token : send.reply;
-    // Nothing more comes for it.
-    for (const [open, { token }] of this.#addresses)
-      if (token === reply) this.#addresses.delete(open);
+    this.#used(reply);
     if (event === undefined) return send;
     return reply === undefined ? null : { ...send, reply };
+  }
+  /** Nothing more comes for it. */
+  #used(reply: string | undefined): void {
+    for (const [open, { token }] of this.#addresses)
+      if (token === reply) this.#addresses.delete(open);
   }
   /** Begins once everything before it in this lane is done. */
   protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {
@@ -504,8 +604,6 @@ export abstract class InstallationRoom implements InstallationPort {
     return link && this.over(link) ? { ok: false, why: "not-linked" } : call();
   }
 
-  // --- What goes in time -------------------------------------------------------------------------
-
   /** How long each kind of kept id stays. */
   protected readonly keeps: Record<string, number> = { "seen:": KEEP_MS, "day:": DAY };
 
@@ -520,6 +618,7 @@ export abstract class InstallationRoom implements InstallationPort {
   async wake(): Promise<void> {
     const { kept } = this.host;
     const now = this.parts.now();
+    this.#expireAddresses(now);
     let next = sweep(kept, this.keeps, now);
     let engineId: string | undefined;
     for (const [name, hold] of kept.list<Hold>("hold:"))
@@ -529,6 +628,7 @@ export abstract class InstallationRoom implements InstallationPort {
       } else next = Math.min(next, hold.until);
     if (next < Infinity) this.plan(Math.max(next, now + 1_000), true);
     else kept.delete("wake");
+    this.#tellGoneAgain(now);
     await this.leave(engineId);
   }
 }

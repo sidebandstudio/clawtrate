@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sign } from "node:crypto";
-import { chatFileText, type ChatFinished, type ChatStarted } from "@clawtrate/core";
-import { expect } from "vitest";
+import { CHAT_PROTOCOL, chatFileText, type ChatFinished, type ChatStarted } from "@clawtrate/core";
+import { expect, vi } from "vitest";
 import { startNodeHost, type NodeHost } from "./node-host.ts";
 import {
   connectEngine,
@@ -16,6 +16,7 @@ import {
   type EngineKey,
   type StandInEngine,
 } from "./stand-ins.ts";
+import { LINES } from "../src/words.ts";
 
 export const ORIGIN = "https://chat.example.com";
 export const FACE = {
@@ -169,15 +170,25 @@ export async function createWorld({
       expect(finished.ok).toBe(true);
       return { request, finished: (finished as { value: ChatFinished }).value };
     },
+    /** Links a person's own conversation, with their yes to it where another engine has it. */
     async link(
       engine: StandInEngine,
       { user = ANA, team = TEAM, linkId = "link-1", face = FACE } = {},
     ) {
       const { request, finished } = await world.signIn(engine, user, team);
       const { placeId } = finished.places[0]!.place;
-      const answer = await engine.call({ kind: "link", linkId, request, placeId, face });
-      expect(answer).toMatchObject({ ok: true });
+      const given = { kind: "link", linkId, request, placeId, face, instead: true };
+      expect(await engine.call(given)).toMatchObject({ ok: true });
+      await world.greeted(face.name);
       return linkId;
+    },
+    /** The hello in a conversation just linked is there, and isn't counted among what follows. */
+    async greeted(bot = FACE.name) {
+      const { calls } = world.slack;
+      const at = () => calls.findIndex(({ body }) => body.text === LINES.hello(bot));
+      await vi.waitFor(() => expect(at()).not.toBe(-1));
+      await world.host.settled();
+      return calls.splice(at(), 1)[0]!;
     },
     /** A person at Discord and their bot, in their own messages or, with `channel`, in a server. */
     async linkDiscord(engine: StandInEngine, person: string, channel?: string) {
@@ -197,7 +208,7 @@ export async function createWorld({
         await world.discordCommand(person, data, { channel_id: channel, guild_id: "5000000001" });
         await engine.seen("place");
       }
-      const link = { kind: "link", linkId: "link-1", request, face: FACE };
+      const link = { kind: "link", linkId: "link-1", request, face: FACE, instead: true };
       expect(await engine.call({ ...link, placeId: channel ?? person })).toMatchObject({
         ok: true,
       });
@@ -244,9 +255,12 @@ export async function createWorld({
       given: { name?: string; size?: string; send?: string } = {},
       body?: RequestInit["body"],
       at = now(),
+      /** The version it is signed for, and the one it says, if any. */
+      [signed, said = String(signed)]: [number, (string | null)?] = [CHAT_PROTOCOL],
     ) {
-      const text = chatFileText({ origin, method, path, at, ...given });
+      const text = chatFileText({ origin, method, path, at, ...given }, signed);
       const headers: Record<string, string> = {
+        ...(said !== null && { "x-clawtrate-protocol": said }),
         "x-clawtrate-key": own.key,
         "x-clawtrate-at": String(at),
         "x-clawtrate-signature": sign(null, Buffer.from(text), own.privateKey).toString(

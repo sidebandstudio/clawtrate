@@ -149,6 +149,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bots.changers": "read",
   // The bots others deleted, to the owner alone.
   "bots.deleted": "read",
+  // Whoever may delete a bot may put one back.
+  "bots.removed": "manage",
   // What the bot's program was told to always allow before the engine kept the list.
   "bot.kept-always": "manage",
   "bot.reference": "read",
@@ -318,6 +320,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.file.write": "manage",
   // One of the entries `bot.kept-always` lists, taken out of its file.
   "bot.kept-always.remove": "manage",
+  // Sharing a bot note with its team and stopping that share.
+  "bot.memory.share": "manage",
+  "bot.memory.unshare": "manage",
   // One memory item changed or removed, saved as the person's.
   "bot.memory.item": "manage",
   // One item's source changed, only while its file is as it was listed (#6382).
@@ -329,6 +334,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.restore": "manage",
   // An item a bot replaced, put back as it was while it still reads what the bot replaced it with.
   "bot.memory.revert": "manage",
+  // A selection of the person’s notes, saved together or taken back.
+  "bot.memory.import": "manage",
+  "bot.memory.undo-import": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
   // One added as the person typed it (#6451). An engine from before refuses it, and flattens nothing.

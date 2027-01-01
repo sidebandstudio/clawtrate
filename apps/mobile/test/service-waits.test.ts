@@ -115,6 +115,7 @@ it("#4898: the phone asks its engine to tell it what waits from Slack and Discor
         service: "slack",
         place: "#rota",
         workspace: "Harbour",
+        channel: { linkedAt: expect.any(Number) },
         at: expect.any(Number),
       },
     ]),
