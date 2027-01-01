@@ -158,6 +158,16 @@ describe("#1370: a table file in the pane", () => {
     ).toBe("Name\tCost\tNote\nParis; France\t12,50\ta,b");
   });
 
+  it("#9427: the line that names a file's separator for Excel is no row of its table", () => {
+    const rows = (text: string) => content(contentPhase(csv, null, bytes(text))).table!.rows;
+    const table = [
+      ["Item", "Cost"],
+      ["Rope", "1;2"],
+    ];
+    expect(rows("sep=,\r\nItem,Cost\r\nRope,1;2\r\n")).toEqual(table);
+    expect(rows("sep=\t\r\nItem\tCost\r\nRope\t1;2\r\n")).toEqual(table);
+  });
+
   it("#8421: only consistent semicolons outside quotes or an Excel separator override commas", () => {
     const rows = (text: string) => content(contentPhase(csv, null, bytes(text))).table!.rows;
     expect(rows('a;b\n1;"two;\n""three"""')).toEqual([

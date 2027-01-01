@@ -61,18 +61,43 @@ export function numberReader(
   return comma ? pointed : String;
 }
 
+/** Cells that say a value is missing: a gap in a chart, never zero, and last in a column of numbers. */
+export const GAP_WORDS = new Set([
+  "",
+  "-",
+  "–",
+  "—",
+  "n/a",
+  "na",
+  "nan",
+  "null",
+  "none",
+  "?",
+  "inf",
+  "-inf",
+  "+inf",
+  "infinity",
+  "-infinity",
+  "+infinity",
+]);
+
 /** A lone dash: zero, as many formats draw it, in a column of numbers. */
 const isDash = (cell: string) => cell.trim() === "-";
 
 const filled = (cell: string) => cell.trim() !== "";
+/** Whether a cell of a column of numbers holds one, or the dash that stands for zero. */
+const given = (cell: string) => isDash(cell) || !GAP_WORDS.has(cell.trim().toLowerCase());
 
-/** Whether every filled cell of `column` is a number in one unit; a column with none is text. */
+/**
+ * Whether every cell of `column` that isn't empty or said to be missing is a number in one unit; a
+ * column with none is text.
+ */
 export function isNumberColumn(rows: string[][], column: number): boolean {
   const read = numberReader(rows, column);
   let unit: string | undefined;
   for (const row of rows) {
     const cell = read(row[column] ?? "");
-    if (!filled(cell) || isDash(cell)) continue;
+    if (isDash(cell) || !given(cell)) continue;
     const amount = amountOf(cell);
     if (!amount || (unit ??= amount.unit) !== amount.unit) return false;
   }
@@ -89,8 +114,8 @@ const collator = new Intl.Collator("en", { numeric: true, sensitivity: "accent" 
 
 /**
  * `rows` in `sort`'s order: as numbers when the column's every filled cell in `all` (every row
- * shown, filtered or not) is one, otherwise as text. Empty cells go last whichever way, and rows
- * that compare equal keep the order they came in.
+ * shown, filtered or not) is one or says it is missing, otherwise as text. Empty and missing ones
+ * go last whichever way, and rows that compare equal keep the order they came in.
  */
 export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): string[][] {
   if (sort === null) return rows;
@@ -101,8 +126,8 @@ export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): 
   return rows.toSorted((a, b) => {
     const left = a[column] ?? "";
     const right = b[column] ?? "";
-    const leftEmpty = !filled(left);
-    const rightEmpty = !filled(right);
+    const leftEmpty = numbers ? !given(left) : !filled(left);
+    const rightEmpty = numbers ? !given(right) : !filled(right);
     if (leftEmpty || rightEmpty) return Number(leftEmpty) - Number(rightEmpty);
     if (!numbers) return collator.compare(left, right) * way;
     const first = amountOf(read(left))?.digits ?? "0";

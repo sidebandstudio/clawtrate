@@ -9,7 +9,7 @@ import {
   MAX_CHART_ROWS,
   MAX_CHART_SERIES,
 } from "@clawtrate/core";
-import { amountOf, numberReader } from "./table-order.ts";
+import { amountOf, GAP_WORDS, numberReader } from "./table-order.ts";
 
 /** What a column holds: numbers, dates (written as the ISO form), text, or nothing at all. */
 export type ColumnKind = "number" | "date" | "text" | "empty";
@@ -22,26 +22,6 @@ export const ROW_NUMBER = -1;
 
 /** What the person chose to draw: the kind, the column of categories or x values, the columns of values. */
 export type ChartChoice = { kind: ChartKind; x: number; values: number[] };
-
-/** Cells that say a value is missing: drawn as a gap, never as zero. */
-const GAP_WORDS = new Set([
-  "",
-  "-",
-  "–",
-  "—",
-  "n/a",
-  "na",
-  "nan",
-  "null",
-  "none",
-  "?",
-  "inf",
-  "-inf",
-  "+inf",
-  "infinity",
-  "-infinity",
-  "+infinity",
-]);
 
 /** A cell's amount, when it is plain, money or a percentage: "12 km" is words to a chart. */
 const charted = (cell: string) => {

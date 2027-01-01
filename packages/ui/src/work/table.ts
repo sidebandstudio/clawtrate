@@ -6,7 +6,8 @@
 
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "@clawtrate/core";
 
-export const EXCEL_SEPARATOR = /^sep=;(?:\r\n?|\n|$)/i;
+/** The first line Excel reads a file's separator from: no row of its table. */
+export const EXCEL_SEPARATOR = /^sep=([,;\t])(?:\r\n?|\n|$)/i;
 
 export type Table = {
   /** The rows drawn, the first one the header, each with exactly `columns` cells. */
@@ -38,7 +39,7 @@ function fieldEnd(text: string, from: number, delimiter: number): number {
  * closes takes the rest of the text (as when the preview was cut inside it).
  */
 export function tableOf(text: string, delimiter: "," | ";" | "\t"): Table {
-  if (delimiter === ";") text = text.replace(EXCEL_SEPARATOR, "");
+  if (EXCEL_SEPARATOR.exec(text)?.[1] === delimiter) text = text.replace(EXCEL_SEPARATOR, "");
   const split = delimiter.charCodeAt(0);
   const rows: string[][] = [];
   let totalRows = 0;
