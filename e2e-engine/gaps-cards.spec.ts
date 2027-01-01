@@ -837,32 +837,25 @@ test("#8638: a reply with no tool call opens the bot's main chat without sending
   expect(own.turns.filter((turn) => turn.text === request)).toHaveLength(1);
 });
 
-test("F-726: a bot asked for a new bot in another of its tasks makes none, and the failed card opens its main chat", async ({
+test("#9108: a bot asked for a new bot in another of its tasks makes it there, with its line and Undo", async ({
   page,
 }) => {
   await seedBot(own.url, "Chiffchaff");
-  // The run line shows only with Show commands on (#3888).
-  await openMain(page, "Chiffchaff", `${own.url}&commands=show`);
+  await openMain(page, "Chiffchaff");
   await page.getByRole("button", { name: "New task with Chiffchaff", exact: true }).click();
   const current = page
     .getByRole("list", { name: "Chiffchaff's tasks" })
     .locator('[data-testid="task"][aria-current="true"]');
   await expect(current).toHaveCount(1);
   await send(page, "Please make a new bot from this task");
-  await expect(said(page, "I can make a new bot only from my main chat.")).toHaveCount(1);
-  await expect(botRow(page, "Bittern")).toHaveCount(0);
-
-  // The bot's own tool folds the call under its run's line.
-  const line = transcript(page).getByTestId("run-line").last();
-  await line.locator(":scope > summary").click();
-  const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-here"]');
-  await expect(card).toHaveAttribute("data-status", "failed");
-  await card.locator(":scope > summary").click();
-  await card.getByRole("button", { name: "Open chat with Chiffchaff" }).click();
-  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Chiffchaff\b/);
-  await expect(current).toHaveCount(0);
-  // Its main chat offers nothing of the kind.
-  await expect(page.getByTestId("open-main-chat")).toHaveCount(0);
+  await expect(said(page, "Whinchat is made.")).toHaveCount(1);
+  await expect(botRow(page, "Whinchat")).toHaveCount(1);
+  const line = page.getByTestId("engine-line").filter({ hasText: "Whinchat" });
+  // It stays in the task it was asked in.
+  await expect(current).toHaveCount(1);
+  await line.getByRole("button", { name: "Undo" }).click();
+  await expect(line.getByRole("status")).toContainText("removed");
+  await expect(botRow(page, "Whinchat")).toHaveCount(0);
 });
 
 test.describe("calls of another tool server's tools", () => {
