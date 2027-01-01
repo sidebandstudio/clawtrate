@@ -478,9 +478,9 @@ describe("an answer in a server whose address went with a restart", () => {
     );
     service.sending = () => ({ outcome: "posted" });
     const { again, stands } = await startsAgain();
-    const [failed] = await stands();
-    expect(failed).toMatchObject({ stands: "failed" });
-    expect(failed!.reply).not.toHaveProperty("again");
+    const [over] = await stands();
+    expect(over).toMatchObject({ stands: "expired" });
+    expect(over!.reply).not.toHaveProperty("again");
     await expect(again.call("again", { seq })).rejects.toThrow("already settled");
     expect(service.texts()).toEqual([]);
   });

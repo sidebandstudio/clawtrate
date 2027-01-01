@@ -168,6 +168,8 @@ it.each(["all of it", "its second part"])(
       discord.calls.filter(
         ({ call, body }) => call.startsWith("POST /webhooks/") && (Number(body.flags) & 64) === 0,
       );
+    // The line that says to read it in Clawtrate goes first.
+    discord.next.push(new Response(null, { status: 204 }));
     if (what !== "all of it") discord.next.push(Response.json({ id: "2" }));
     discord.next.push(Response.json({ retry_after: 30 }, { status: 429 }));
     expect(await ends.engine.call("post", { seq, digest: reply!.digest })).toEqual({
