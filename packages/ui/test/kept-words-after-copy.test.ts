@@ -287,6 +287,7 @@ it("#7926: two messages are there again after the app ended as they joined, also
     const last = await launch(dir);
     expect(both(last)).toEqual(["Water the beds", "Pick the beans"]);
     expect([...last.store.items.keys()].join()).not.toContain("joining");
+    await last.quit();
   }
 });
 
@@ -304,6 +305,7 @@ it("#7926: a join that an old storage never finished changes nothing that the se
   const next = await launch(dir, old);
   expect(next.keptDraft(to)).toBe("Pick the beans");
   expect([...old.items.keys()].join()).not.toContain("joining");
+  await next.quit();
 });
 
 const gym = (gatewayId: string | null, present = true) =>
