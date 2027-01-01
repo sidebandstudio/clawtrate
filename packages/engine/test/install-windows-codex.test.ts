@@ -10,7 +10,7 @@ import type { InstallerGet, InstallerResponse } from "../src/agents/install.ts";
 import { WITHDRAWN } from "../src/agents/install-windows-check.ts";
 import { installCodex } from "../src/agents/install-windows-codex.ts";
 import type { WindowsAttempt } from "../src/agents/install-windows.ts";
-import { ICACLS, JOB, POWERSHELL, windowsComputer } from "./windows-installs.ts";
+import { ICACLS, JOB, POWERSHELL, passes, windowsComputer } from "./windows-installs.ts";
 
 vi.mock(import("node:fs/promises"), async (original) => {
   const real = await original();
@@ -94,6 +94,10 @@ describe("Codex's install on Windows", () => {
     expect(code).not.toContain("SetEnvironmentVariable");
     expect(code).toContain("'OpenAI OpCo, LLC','Ordinal'");
     expect(code).toContain(WITHDRAWN.join("\n"));
+    // Right after the check, and before the PATH is touched, it says that the check has passed.
+    const passed = code.indexOf(`[IO.File]::WriteAllText('${join(folder!, "checked")}','')`);
+    expect(passed).toBeGreaterThan(code.indexOf("'OpenAI OpCo, LLC','Ordinal'"));
+    expect(passed).toBeLessThan(code.indexOf("OpenSubKey('Environment'"));
     // A double quote would be cut up on its way through a Windows command line, and the whole line
     // may be 32,767 characters.
     expect(code).not.toContain('"');
@@ -119,7 +123,9 @@ describe("Codex's install on Windows", () => {
     // Whether the program is there doesn't matter to an end that isn't the holder's good one.
     void runs(pc).then(() => pc.there.add("codex"));
     const result = pc.install("codex");
-    (await runs(pc)).exit(code);
+    const started = await runs(pc);
+    passes(started);
+    started.exit(code);
     expect(await result).toEqual({ result: "failed", reason });
     expect(pc.left()).toEqual([]);
   });
@@ -176,9 +182,10 @@ describe("Codex's install on Windows", () => {
     async (_, code, answer) => {
       const pc = computer();
       const result = pc.install("codex");
-      const { exit } = await runs(pc);
+      const started = await runs(pc);
+      passes(started);
       pc.there.add("codex");
-      exit(code);
+      started.exit(code);
       expect(await result).toEqual(answer);
       expect(JSON.stringify(pc.row("codex"))).not.toContain("pathLeft");
       expect(INSTALL_WORDS.pathLeft("Codex")).toBe(

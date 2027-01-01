@@ -159,7 +159,13 @@ const ENDS: Readonly<Record<number, InstallReason | undefined>> = {
  * checksum and the publisher, with single quotes only. Whether the program leaves another running on
  * purpose isn't known, so what it leaves gets a moment to end.
  */
-const installCode = (path: string, checksum: string, publisher: string, job: string): string =>
+const installCode = (
+  path: string,
+  checksum: string,
+  publisher: string,
+  job: string,
+  checked: string,
+): string =>
   [
     "$ErrorActionPreference='Stop'",
     `try {${callsOf(...JOB_CALLS, ...WITHDRAWN_CALLS).join("\n")}} catch {exit ${NOT_HELD}}`,
@@ -171,7 +177,7 @@ const installCode = (path: string, checksum: string, publisher: string, job: str
     "$sum=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($open)).Replace('-','')",
     `if ($sum -ne '${checksum}') {exit ${BROKEN}}`,
     `} catch {exit ${NOT_CHECKED}}`,
-    ...signedBy(publisher),
+    ...signedBy(publisher, checked),
     `try {& $path install latest} catch {exit ${NOT_STARTED}}`,
     "$ended=$LASTEXITCODE",
     `try {${SETTLES.join("\n")}} catch {}`,
@@ -198,7 +204,10 @@ export const claudeInstall = (publisher: string): WindowsInstall => ({
     return {
       launch: {
         command: at.windows.powershell,
-        args: [...POWERSHELL_ARGS, installCode(path, program.checksum, publisher, job.name)],
+        args: [
+          ...POWERSHELL_ARGS,
+          installCode(path, program.checksum, publisher, job.name, at.checked),
+        ],
       },
       job,
       failed: ({ code }) => (code !== null && code in ENDS ? ENDS[code] : "installer-failed"),

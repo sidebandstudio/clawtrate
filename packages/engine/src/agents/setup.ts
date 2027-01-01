@@ -2288,7 +2288,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (runsOn.has(agent)) return failed("busy");
     const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
     await cleared;
-    let ran = false;
     let pathLeft = {};
     const end = await installOnWindows({
       ...{ agent, home, notes, start, stop, stopped, startTalk: startAway, get: fetch },
@@ -2306,7 +2305,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         return seen.finished ? seen.state !== "not-found" : undefined;
       },
       began: () => {
-        ran = true;
         installersRunning.add(agent);
         began();
         changed();
@@ -2323,8 +2321,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (!closed) void lookAfterInstaller(agent, false).then(changed);
       },
     });
-    const letRun =
-      end === "ran" || (ran && ["installer-failed", "too-long", "timed-out"].includes(end));
+    // Each of them says that the check had passed.
+    const letRun = ["ran", "installer-failed", "too-long", "timed-out"].includes(end);
     // All of it before the answer, so that a row never shows the command in between.
     if (letRun) allowed(agent);
     if (isRefusal(end)) {
@@ -2336,7 +2334,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     else noCommand.delete(agent);
     if (closed) return failed("cannot-start");
     if (end === "already") return { result: "already" };
-    if (!letRun) return failed(end);
+    if (end !== "ran" && !letRun) return failed(end);
     let after = await Promise.race([lookAfterInstaller(agent, end === "ran"), shut]);
     if (end !== "ran") return { ...failed(end), ...pathLeft };
     if (after !== "closed" && after.state === "not-found")

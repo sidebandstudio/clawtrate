@@ -4,7 +4,7 @@
 // ends the installer at its time limit and as it closes, and nothing starts once it is closing.
 // One signal says that an install is over: every wait ends with it and at a limit of its own, and
 // what comes later starts nothing.
-import { lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep, win32 } from "node:path";
 import type { ProgramLaunch } from "@clawtrate/agents";
 import { HomeInUseError } from "../home.ts";
@@ -55,7 +55,10 @@ export interface WindowsReady {
    * and the holder's own end with `JOB_EMPTY` says that Windows counts no program in it any more.
    */
   readonly job: Job;
-  /** Why it failed, from how it ended; undefined when it ended well. */
+  /**
+   * Why it failed, from how it ended; undefined when it ended well. Any but `installer-failed` is its
+   * own word, and stands: with that one, `WindowsAttempt.checked` says whether the check had passed.
+   */
   failed(end: SetUpEnd): InstallReason | undefined;
   /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
   readonly notStarted?: InstallReason;
@@ -65,6 +68,8 @@ export interface WindowsReady {
 export interface WindowsAttempt {
   /** Its own new folder, that only the person can write to. */
   readonly folder: string;
+  /** The file there that `launch` leaves once the check has passed, before anything of the installer runs. */
+  readonly checked: string;
   readonly windows: WindowsPlaces;
   /** Fetches from the maker; Node's own HTTPS when not given. */
   readonly get?: InstallerGet | undefined;
@@ -195,6 +200,8 @@ export const COUNT_MS = 60_000;
  */
 export const REMOVE_TRIES = 10;
 export const REMOVE_AGAIN_MS = 200;
+/** The name of `WindowsAttempt.checked`, which goes with the install's own files. */
+const CHECKED = "checked";
 /** Why an install is over that took too long. */
 const LATE = new Error("It took too long.");
 
@@ -333,7 +340,7 @@ async function removeMade(
       });
     }
   };
-  for (const name of files) {
+  for (const name of [...files, CHECKED]) {
     const path = join(made.folder, name);
     await removed(() => {
       if (lstatSync(path).isFile()) unlinkSync(path);
@@ -415,9 +422,10 @@ export interface WindowsInstalling extends Pick<
 
 /**
  * One install, from the look that finds no program to the installer's end: `ran` when that was
- * good, and the look after it says what came of it. `timed-out`: not all that the installer started is
- * known to have ended, though the engine ended its job, so some of it may still run. Until all of it
- * has, the lock is kept and nothing is removed.
+ * good, and the look after it says what came of it. That one, `installer-failed`, `too-long` and
+ * `timed-out` say that the check had passed, and no other does. `timed-out`: not all that the installer
+ * started is known to have ended, though the engine ended its job, so some of it may still run. Until all
+ * of it has, the lock is kept and nothing is removed, whatever the answer.
  */
 export async function installOnWindows(
   engine: WindowsInstalling,
@@ -496,6 +504,7 @@ export async function installOnWindows(
     // Before anything is in it.
     notes.keep(agent, attempt);
     const { folder } = attempt;
+    const checked = join(folder, CHECKED);
     for (const launch of closeFolder(windows, folder)) {
       const closes = started(() => engine.start(launch));
       if ((await soon(() => closes.exited, CLOSE_FOLDER_MS))?.code !== 0) return "cannot-start";
@@ -505,6 +514,7 @@ export async function installOnWindows(
       install.prepare({
         ...{
           folder,
+          checked,
           windows,
           after,
           now,
@@ -519,7 +529,7 @@ export async function installOnWindows(
         talk: (launch, pick) => started(() => engine.startTalk(fixed(launch, folder), pick)),
       });
     const got = await soon(preparing, PREPARE_LIMIT_MS);
-    if (got === undefined) return signal.reason === LATE ? "too-long" : "cannot-start";
+    if (got === undefined) return "cannot-start";
     if (typeof got === "string") return got;
     const { launch } = got;
     const own = [windows.powershell, ...install.files.map((name) => join(folder, name))];
@@ -549,9 +559,14 @@ export async function installOnWindows(
     const end = await inTime(child.exited, after, engine.limitMs, over);
     const why = end?.started === false ? notStarted : end && got.failed(end);
     await endAll();
-    if (signal.reason === LATE) return left ? "timed-out" : "too-long";
-    if (end === undefined) return "cannot-start";
-    return left ? "timed-out" : (why ?? "ran");
+    const late = signal.reason === LATE;
+    if (end === undefined && !late) return "cannot-start";
+    // What the check said stands, however long the rest takes to end.
+    if (why !== undefined && why !== "installer-failed") return why;
+    if ((late || why !== undefined) && !existsSync(checked))
+      return late ? "check-too-long" : "could-not-check";
+    if (left) return "timed-out";
+    return late ? "too-long" : (why ?? "ran");
   } catch (error) {
     if (isFull(error)) return "disk-full";
     return error instanceof HomeInUseError ? "busy" : "cannot-start";

@@ -225,6 +225,7 @@ async function install(script: string, options: Options = {}) {
   const ready = await installCodex.prepare({
     now: () => 0,
     pathLeft: () => void (left = ", PATH left"),
+    checked: join(folder, "checked"),
     ...{ folder, windows: windows!, step: never, help: never, talk: () => can },
     after: () => () => {},
     over: new AbortController().signal,

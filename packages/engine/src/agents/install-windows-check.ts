@@ -316,12 +316,13 @@ export const WITHDRAWN: readonly string[] = [
 ];
 
 /**
- * Lines that go on only where the file `$path`, held open by then, has a good signature by `signer`.
+ * Lines that go on only where the file `$path`, held open by then, has a good signature by `signer`. They
+ * then leave the file `checked`, before anything of the installer's runs.
  * A withdrawn certificate first, as Windows has no clear status for a signature with one. Of the status
  * its word alone: the message beside it names the folder. Any but these is no clear answer, and after a
  * lookup without one it's that which the person reads.
  */
-export const signedBy = (signer: string): readonly string[] => [
+export const signedBy = (signer: string, checked: string): readonly string[] => [
   "try {",
   ...WITHDRAWN,
   `if ($trust -eq 'withdrawn') {exit ${NOT_GENUINE}}`,
@@ -336,4 +337,5 @@ export const signedBy = (signer: string): readonly string[] => [
   `if ($trust -eq 'unknown' -or $status -eq 'unknown') {exit ${NO_ANSWER}}`,
   `if ($trust -ne 'good' -or $status -ne 'Valid') {exit ${NOT_CHECKED}}`,
   `} catch {exit ${NOT_CHECKED}}`,
+  `try {[IO.File]::WriteAllText(${quoted(checked)},'')} catch {exit ${NOT_HELD}}`,
 ];

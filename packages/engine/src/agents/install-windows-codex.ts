@@ -81,7 +81,7 @@ const SIGNER = "OpenAI OpCo, LLC";
  * single quotes only. The script runs in PowerShell's outermost scope, as it does for a person, and
  * could set any variable there. So what the holder needs after it is in one that can't be changed.
  */
-const holder = (path: string, sum: string, job: string) =>
+const holder = (path: string, sum: string, job: string, checked: string) =>
   [
     "$ErrorActionPreference='Stop'",
     // A 32-bit PowerShell reads another place for the PC's own policy.
@@ -142,7 +142,7 @@ const holder = (path: string, sum: string, job: string) =>
     `if ($sum -ne '${sum}') {exit ${NOT_GENUINE}}`,
     "$text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xFEFF)",
     `} catch {exit ${NOT_HELD}}`,
-    ...signedBy(SIGNER),
+    ...signedBy(SIGNER, checked),
     "$file.Close()",
     // The script's own variables, for it alone.
     ...Object.entries(CODEX.env).map(([name, value]) => `$env:${name}='${value}'`),
@@ -241,7 +241,7 @@ const prepare: WindowsInstall["prepare"] = async (attempt) => {
   return {
     launch: {
       command: powershell,
-      args: [...POWERSHELL_ARGS, holder(path, sum, job.name)],
+      args: [...POWERSHELL_ARGS, holder(path, sum, job.name, attempt.checked)],
     },
     job,
     failed({ code }) {

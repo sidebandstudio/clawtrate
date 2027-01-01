@@ -16,6 +16,7 @@ import {
   START_AGAIN_MS,
   type InstallAnswer,
 } from "../src/agents/setup.ts";
+import { JOB_EMPTY } from "../src/agents/install-windows-check.ts";
 import { ICACLS, madeUpJob, windowsComputer } from "./windows-installs.ts";
 
 /** What the made-up disk does with a kept reason: it can't be read or removed, or has no room. */
@@ -45,26 +46,41 @@ vi.mock("node:fs", async (original) => {
 beforeEach(() => void Object.assign(disk, { unreadable: false, keeps: false, full: false }));
 
 const SETUP = "setup.exe";
-/** How the made-up installer ends when Windows lets it do nothing. */
-const BLOCKED = 5;
+/** How what checks the made-up installer and runs it ends when nothing of that one ran. */
+const ENDS: Readonly<Record<number, Reason>> = {
+  5: "blocked-by-policy",
+  6: "could-not-check",
+  7: "check-too-long",
+  8: "not-genuine",
+  9: "path-unreadable",
+};
 const COMMAND = "irm https://claude.ai/install.ps1 | iex";
 type Reason = Extract<InstallAnswer, { result: "failed" }>["reason"];
 const failed = (reason: string) => ({ result: "failed", reason });
 
+/** What holds the last such installer's job. */
+let job: ReturnType<typeof madeUpJob>;
 /** An install that ends before its installer starts with each of `reasons`, then starts it. */
 function madeUp(...reasons: Reason[]) {
   const ready = (folder: string): WindowsReady => ({
     launch: { command: join(folder, SETUP), args: [] },
-    job: madeUpJob(),
-    failed: ({ code }) =>
-      code === 0 ? undefined : code === BLOCKED ? "blocked-by-policy" : "installer-failed",
+    job: (job = madeUpJob()),
+    failed: ({ code }) => (code === 0 ? undefined : (ENDS[code!] ?? "installer-failed")),
   });
   const claude: WindowsInstall = {
     files: [SETUP],
-    prepare: async ({ folder }) => reasons.shift() ?? ready(folder),
+    async prepare({ folder, checked }) {
+      const reason = reasons.shift();
+      if (reason !== undefined) return reason;
+      if (passes) writeFileSync(checked, "");
+      return ready(folder);
+    },
   };
   return { claude };
 }
+/** Whether it says that the check passed. */
+let passes = true;
+beforeEach(() => void (passes = true));
 
 type Computer = ReturnType<typeof windowsComputer>;
 /** What the row says of it, and whether it has the command. */
@@ -214,15 +230,71 @@ describe("an install on Windows that wasn't allowed to run", () => {
     expect(said(await restarted(pc))).toEqual(REFUSED);
   });
 
-  it("#2109: an installer that started and then says it isn't allowed counts as one that wasn't", async () => {
-    const pc = windowsComputer({ installs: madeUp() });
-    await pc.work.lookAll();
-    const answer = pc.install("claude");
-    (await pc.begun(SETUP)).exit(BLOCKED);
-    expect(await answer).toEqual(failed("blocked-by-policy"));
-    expect(said(pc)).toEqual(REFUSED);
-    expect(said(await restarted(pc))).toEqual(REFUSED);
-  });
+  it.each(
+    Object.entries(ENDS).flatMap(
+      ([code, reason]) =>
+        [
+          [reason, "at once", Number(code)],
+          [reason, "late", Number(code)],
+        ] as const,
+    ),
+  )(
+    "#2109: what checks the installer says %s, and that stands, also where Windows counts what ran only %s",
+    async (reason, when, code) => {
+      const pc = await refusedOne();
+      const answer = pc.install("claude");
+      const setup = await pc.begun(SETUP);
+      job.counts = when === "at once";
+      pc.computer.jobIs = "there";
+      setup.exit(code);
+      if (when === "late") {
+        await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        pc.clock.advance(END_MS);
+      }
+      expect(await answer).toEqual(failed(reason));
+      const kept = { ...REFUSED, installRefused: code < 8 ? reason : "blocked-by-policy" };
+      expect(said(pc)).toEqual(kept);
+      if (when === "late") {
+        const { looks } = pc.computer;
+        expect(pc.left()).toHaveLength(1);
+        job.exit(JOB_EMPTY);
+        await vi.waitFor(() => expect(pc.left()).toEqual([]));
+        // The look after it has come too.
+        await vi.waitFor(() => expect(pc.computer.looks).toBeGreaterThan(looks));
+        await pc.work.lookAll();
+        expect(said(pc)).toEqual(kept);
+      }
+      expect(said(await restarted(pc))).toEqual(kept);
+    },
+  );
+
+  it.each([
+    ["ends with no word of it", "could-not-check", "at once"],
+    ["ends with no word of it", "could-not-check", "late"],
+    ["goes on until the time limit", "check-too-long", "at once"],
+    ["goes on until the time limit", "check-too-long", "late"],
+  ] as const)(
+    "#2109: where what checks the installer %s, nobody knows that it may run: %s, and no command, also where Windows counts only %s",
+    async (how, reason, when) => {
+      passes = false;
+      const pc = await refusedOne();
+      const answer = pc.install("claude");
+      const setup = await pc.begun(SETUP);
+      job.counts = when === "at once";
+      if (reason === "could-not-check") setup.exit(1);
+      else pc.clock.advance(INSTALL_LIMIT_MS);
+      await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      pc.clock.advance(END_MS);
+      expect(await answer).toEqual(failed(reason));
+      const kept = { ...REFUSED, installRefused: reason };
+      expect(said(pc)).toEqual(kept);
+      job.exit(JOB_EMPTY);
+      await vi.waitFor(() => expect(pc.left()).toEqual([]));
+      expect(said(await restarted(pc))).toEqual(kept);
+    },
+  );
 
   it("#2109: a reason that couldn't be written down still stands until the engine starts again", async () => {
     const pc = windowsComputer({ installs: madeUp("blocked-by-policy") });

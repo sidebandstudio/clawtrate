@@ -88,6 +88,8 @@ function madeUp(first: (at: WindowsAttempt) => Promise<void> | void = () => {}) 
     async prepare(at) {
       attempts.push(at);
       writeFileSync(join(at.folder, SETUP), "made up");
+      // As what runs it does once the check has passed.
+      writeFileSync(at.checked, "");
       await first(at);
       const job = madeUpJob();
       jobs.push(job);
@@ -352,7 +354,7 @@ describe("an install on Windows", () => {
     setup.exit(1);
     expect(await answer).toEqual(failed("installer-failed"));
     expect(pc.left()).toEqual([basename(codex.attempts[0]!.folder)]);
-    expect(readdirSync(codex.attempts[0]!.folder)).toEqual([SETUP]);
+    expect(readdirSync(codex.attempts[0]!.folder)).toEqual(["checked", SETUP]);
   });
 
   it("#2109: its folder stays the one that was made whatever happens to its times", async () => {
@@ -413,11 +415,11 @@ describe("an install on Windows", () => {
   );
 
   it.each([
-    ["it is made ready", PREPARE_LIMIT_MS, "too-long"],
-    ["the last look goes on", LOOK_LIMIT_MS, "cannot-start"],
-  ] as const)(
+    ["it is made ready", PREPARE_LIMIT_MS],
+    ["the last look goes on", LOOK_LIMIT_MS],
+  ])(
     "#2109: nothing starts once the time is up as %s, also before its timer says so",
-    async (_, ms, reason) => {
+    async (_, ms) => {
       const looks = Promise.withResolvers<void>();
       const { installs } = madeUp((at) => {
         if (ms === LOOK_LIMIT_MS) return void (pc.computer.look = looks.promise);
@@ -432,7 +434,7 @@ describe("an install on Windows", () => {
         pc.clock.jump(ms);
         looks.resolve();
       }
-      expect(await Promise.race([answer, pc.begun(SETUP)])).toEqual(failed(reason));
+      expect(await Promise.race([answer, pc.begun(SETUP)])).toEqual(failed("cannot-start"));
       expect(names(pc)).toEqual(CLOSED);
       expect(pc.left()).toEqual([]);
     },
@@ -815,7 +817,7 @@ describe("an install on Windows", () => {
 
   it.each([
     ["Windows closes its folder", CLOSE_FOLDER_MS, "cannot-start"],
-    ["it is made ready", PREPARE_LIMIT_MS, "too-long"],
+    ["it is made ready", PREPARE_LIMIT_MS, "cannot-start"],
   ] as const)(
     "#2109: when %s for too long, that ends it, and what comes late starts nothing",
     async (_, ms, reason) => {

@@ -389,6 +389,18 @@ foreach ($do in {[IO.File]::WriteAllText($path,'another program')},{[IO.File]::M
         () => ({ install: installOf(SIGNER, "other") }),
       ],
       [
+        "nobody says was checked, as what checks it dies right before",
+        "could-not-check",
+        () => ({
+          install: withText(installOf(SIGNER), (text) =>
+            text.replace(
+              "\ntry {[IO.File]::WriteAllText(",
+              (next) => `\n[Diagnostics.Process]::GetCurrentProcess().Kill()${next}`,
+            ),
+          ),
+        }),
+      ],
+      [
         "can't be checked, as a policy limits PowerShell's language",
         "blocked-by-policy",
         () => ({ install: limited() }),

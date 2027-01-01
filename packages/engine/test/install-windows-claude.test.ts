@@ -26,7 +26,14 @@ import {
 import { windowsPlaces } from "../src/agents/install-windows.ts";
 import { awayStarter, INSTALL_LIMIT_MS } from "../src/agents/setup.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { ICACLS, JOB, POWERSHELL, windowsComputer, type Started } from "./windows-installs.ts";
+import {
+  ICACLS,
+  JOB,
+  passes,
+  POWERSHELL,
+  windowsComputer,
+  type Started,
+} from "./windows-installs.ts";
 
 const PROGRAM = Buffer.from("a made-up program, in a few parts");
 const SUM = createHash("sha256").update(PROGRAM).digest("hex");
@@ -175,6 +182,7 @@ describe("Claude Code's install on Windows", () => {
       `if ($sum -ne '${SUM}') {exit ${OWN + 80}}`,
       WITHDRAWN.join("\n"),
       "'Anthropic, PBC','Ordinal')) {exit",
+      `[IO.File]::WriteAllText('${join(dirname(path), "checked")}','')`,
       "\ntry {& $path install latest}",
       "$open.Close()",
     ].map((text) => code.indexOf(text));
@@ -269,6 +277,7 @@ describe("Claude Code's install on Windows", () => {
         address: Promise.resolve(`can ${JOB}`),
       };
       const answer = await installClaude.prepare({
+        checked: "",
         ...{ folder: tempDir("arch-"), windows, get: made.get, step: () => {}, pathLeft: () => {} },
         ...{ after: () => () => {}, now: () => 0, over: new AbortController().signal },
         help: () => child,
@@ -313,7 +322,8 @@ describe("Claude Code's install on Windows", () => {
 
   it.each([
     [1, "installer-failed"],
-    // What a PowerShell that something else ended can say.
+    // What a PowerShell that something else ended can say. Without the mark of a passed check, see
+    // install-refused.test.ts.
     [0, "installer-failed"],
     [NOT_HELD, "cannot-start"],
     [OWN + 80, "download-failed"],
@@ -327,6 +337,7 @@ describe("Claude Code's install on Windows", () => {
       const pc = computer();
       const { answer } = await pc.begins();
       const program = await pc.program();
+      passes(program);
       // Also when the program is there after all.
       pc.there.add("claude");
       program.exit(code);

@@ -1,6 +1,6 @@
 // A made-up Windows computer for the tests of an install there: neither agent is on it until a test
 // says so, and its programs are stand-ins that end when a test says. No program is started.
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   ClaudeAdapter,
@@ -41,6 +41,12 @@ export interface Started {
   /** Of one the engine talks with: prints a line, and what it was written. */
   print(line: string): void;
   readonly written: string[];
+}
+
+/** What the PowerShell `started` does once its check of the installer has passed. */
+export function passes({ launch }: Started) {
+  const [, checked] = /\[IO\.File\]::WriteAllText\('([^']+)',''\)/u.exec(launch.args.at(-1)!)!;
+  writeFileSync(checked!, "");
 }
 
 /**
