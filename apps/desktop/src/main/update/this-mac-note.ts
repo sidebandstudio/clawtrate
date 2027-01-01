@@ -1,5 +1,5 @@
-import { unlinkSync } from "node:fs";
-import { open, rename, writeFile } from "node:fs/promises";
+import { renameSync, unlinkSync } from "node:fs";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { rm } from "../update-tree-fs.ts";
 import { parseVersion } from "./version.ts";
@@ -83,7 +83,8 @@ export function thisMacNotes(directory: string): ThisMacNotes {
     const next = path + ".next";
     await rm(next, { force: true });
     await writeFile(next, JSON.stringify(value), { mode: 0o600, flag: "wx", flush: true });
-    if (still()) await rename(next, path);
+    // At once: `clearNow` must not come between, or the note would be back after it.
+    if (still()) renameSync(next, path);
   }
   return {
     read: () => readFrom(file, noteOf),

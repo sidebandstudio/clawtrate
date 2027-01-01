@@ -1,3 +1,4 @@
+import type * as NodeFs from "node:fs/promises";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -15,6 +16,17 @@ import type { RestartAnswer, RestartQuestion } from "../../src/main/update/servi
 import { DOWNLOAD_PAGE, thisMacUpdate } from "../../src/main/update/this-mac.ts";
 import { thisMacNotes, type ThisMacNote } from "../../src/main/update/this-mac-note.ts";
 import { tempDir } from "./harness.ts";
+
+/** What happens just before a file is renamed in the background. */
+const atRename = vi.hoisted((): { once?: (() => void) | undefined } => ({}));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof NodeFs>();
+  const rename: typeof fs.rename = (...paths) => {
+    atRename.once?.();
+    return fs.rename(...paths);
+  };
+  return { ...fs, rename };
+});
 
 const folders: ReturnType<typeof tempDir>[] = [];
 afterEach(() => {
@@ -324,6 +336,22 @@ it("#9097: a separate engine goes first, and its failure leaves the app as it is
   await next.mac.open();
   expect(next.mac.get().last).toMatchObject({ kind: "done", version: "0.2.258", engineLeft: true });
   expect(await next.notes.read()).toBeNull();
+});
+
+it("#9097: a note still on its way to the disk as the app ends doesn't come back", async () => {
+  const dir = tempDir();
+  folders.push(dir);
+  const notes = thisMacNotes(dir.path);
+  let ends: (() => void) | undefined = notes.clearNow;
+  const end = () => {
+    ends?.();
+    ends = undefined;
+  };
+  atRename.once = end;
+  await notes.write({ from: "0.2.257", app: "0.2.258", engine: null, at: "waiting" });
+  atRename.once = undefined;
+  end();
+  expect(await thisMacNotes(dir.path).read()).toBeNull();
 });
 
 it("#9097: a separate engine without room for its update says how much it needs", async () => {
