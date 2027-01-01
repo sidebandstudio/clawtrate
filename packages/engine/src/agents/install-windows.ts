@@ -195,17 +195,21 @@ async function inTime<Value>(
 }
 
 /**
- * The start that closes an attempt's empty folder: nothing is inherited from the folder above any
- * more. Whoever owns it, which is the person, has everything, and the system, which checks files
- * for viruses, may read. Both go for what is put in it. They are named by SID, as Windows
- * translates the names.
+ * The starts that close an attempt's empty folder, one after the other. Windows can have given it
+ * entries of its own, as where the folder above passes none on, and `/inheritance:r` takes only
+ * inherited ones: so the first leaves it only those, and the second takes them too. Whoever owns it,
+ * which is the person, has everything then, and the system, which checks files for viruses, may
+ * read. Both go for what is put in it. They are named by SID, as Windows translates the names.
  */
-const closeFolder = ({ icacls, env }: WindowsPlaces, folder: string) => ({
-  command: icacls,
-  args: [folder, "/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "*S-1-5-18:(OI)(CI)RX", "/q"],
-  env: { ...env },
-  cwd: dirname(folder),
-});
+const closeFolder = ({ icacls, env }: WindowsPlaces, folder: string) =>
+  [["/reset"], ["/inheritance:r", "/grant:r", "*S-1-3-4:(OI)(CI)F", "*S-1-5-18:(OI)(CI)RX"]].map(
+    (args) => ({
+      command: icacls,
+      args: [folder, ...args, "/q"],
+      env: { ...env },
+      cwd: dirname(folder),
+    }),
+  );
 
 /**
  * Which folders lead from `home` to `path`, itself the last, by their drives and file numbers alone:
@@ -409,9 +413,11 @@ export async function installOnWindows(
     const attempt = makeAttempt(home, windows.env.TEMP);
     made = attempt;
     const { folder } = attempt;
-    const closes = started(() => engine.start(closeFolder(windows, folder)));
-    if ((await soon(() => closes.exited, CLOSE_FOLDER_MS))?.code !== 0) return "cannot-start";
-    if (!isStill(home, attempt)) return "cannot-start";
+    for (const launch of closeFolder(windows, folder)) {
+      const closes = started(() => engine.start(launch));
+      if ((await soon(() => closes.exited, CLOSE_FOLDER_MS))?.code !== 0) return "cannot-start";
+      if (!isStill(home, attempt)) return "cannot-start";
+    }
     const fixed = (launch: WindowsLaunch, cwd: string): ProgramLaunch => ({
       ...{ command: launch.command, args: launch.args, env: { ...windows.env }, cwd },
     });
