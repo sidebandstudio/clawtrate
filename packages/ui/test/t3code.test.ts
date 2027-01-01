@@ -364,6 +364,16 @@ describe("T3 Code's row in Settings › Connections", () => {
       text: () => words(root),
       on: () => toggle()?.props["aria-checked"],
       asksMark: () => sent.filter(({ type }) => type === "ownMark").length,
+      available: (yes: boolean) =>
+        act(async () => {
+          const { noDeviceMark: _, ...connection } = state.connection;
+          state = {
+            ...state,
+            connection: yes ? connection : { ...connection, noDeviceMark: true },
+          };
+          for (const told of listeners) told();
+          await settle();
+        }),
       /** Each place in Settings a press led to. */
       opens,
       marks: () => root.findAll((node) => node.type === "button" && node.props.role !== "switch"),
@@ -467,6 +477,17 @@ describe("T3 Code's row in Settings › Connections", () => {
 
   const WHY = "Only the owner can turn this on or off.";
   const OFFERED: OwnMark = { kind: "offered", by: "terminal" };
+
+  it("#9081: T3 Code follows the last app closing and reopening with the row in view", async () => {
+    const shown = await row({ found: true, why: WHY }, {}, undefined, on("this Mac"), OFFERED);
+    expect(shown.marks()).toHaveLength(1);
+    await shown.available(false);
+    expect(shown.marks()).toHaveLength(0);
+    expect(shown.text()).toContain("No device can be marked as yours on Studio yet.");
+    await shown.available(true);
+    expect(shown.asksMark()).toBe(2);
+    expect(shown.marks()).toHaveLength(1);
+  });
 
   it("#9081: T3 Code keeps the owner reminder and explains when no device can be marked", async () => {
     const shown = await row({ found: true, why: WHY }, {}, undefined, {

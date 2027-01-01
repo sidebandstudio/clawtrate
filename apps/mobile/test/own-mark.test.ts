@@ -2,7 +2,7 @@
 // for `sudo`'s answer there and for the administrator's Terminal, the owner's app as a client of its
 // own, and this iPhone on the phone's own engine client.
 import { randomUUID } from "node:crypto";
-import { AttachmentStore, createStore, type ClawtrateState } from "@clawtrate/core";
+import { AttachmentStore, createStore, initialState, type ClawtrateState } from "@clawtrate/core";
 import {
   createEngineClient,
   EngineRefusal,
@@ -297,6 +297,44 @@ describe("#4146: Mark this iPhone as yours on a computer's page", () => {
     const { view } = marking(at.phone);
     await vi.waitFor(() => expect(view().row).toEqual(row));
     expect(view().sheet).toBeNull();
+  });
+
+  it("#9081: open iPhone Settings follows the last app closing and reopening without losing a code", async () => {
+    const connection = {
+      ...initialState.connection,
+      status: "connected",
+      gatewayId: "gw",
+    } as const;
+    const store = createStore<ClawtrateState>({ ...initialState, connection });
+    const call = vi.fn(async (kind: string) =>
+      kind === "device.owner.ask" ? { code: "ABCD2345", app: true } : { mine: false, app: true },
+    );
+    const model = ownMark(
+      {
+        store,
+        call,
+        onMarkEnded: () => () => {},
+        onDeviceMarked: () => () => {},
+      },
+      () => {},
+    );
+    onTestFinished(() => model.stop());
+    const row = () =>
+      ownMarkView(model.store.get(), THERE, store.get().connection.noDeviceMark).row;
+    await vi.waitFor(() => expect(row()).toEqual(OFFERED));
+    await model.makeCode();
+    const sheet = model.store.get().sheet;
+    expect(sheet).toMatchObject({ code: { code: "ABCD2345" } });
+    store.update((state) => ({ ...state, connection: { ...connection, noDeviceMark: true } }));
+    expect(row()).toMatchObject({
+      line: "No device can be marked as yours on Studio yet.",
+      button: null,
+    });
+    expect(model.store.get().sheet).toEqual(sheet);
+    store.update((state) => ({ ...state, connection }));
+    await vi.waitFor(() => expect(row()).toEqual(OFFERED));
+    expect(call.mock.calls.filter(([kind]) => kind === "device.owner.get")).toHaveLength(2);
+    expect(model.store.get().sheet).toEqual(sheet);
   });
 
   it("#9081: the iPhone explains a missing mark only when the engine says why", () => {

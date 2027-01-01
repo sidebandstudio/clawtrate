@@ -50,7 +50,12 @@ type Instance = {
   children: (Instance | string)[];
   findAllByType(type: string): Instance[];
 };
-type Renderer = { root: Instance; toJSON(): unknown; unmount(): void };
+type Renderer = {
+  root: Instance;
+  update(element: unknown): void;
+  toJSON(): unknown;
+  unmount(): void;
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
@@ -321,6 +326,42 @@ describe("another person's chat on a shared engine", () => {
   const MARK = "Mark as yours";
   const words = (node: Instance | string): string =>
     typeof node === "string" ? node : node.children.map(words).join("");
+
+  it("#9081: the open shared chat follows the last app closing and reopening", async () => {
+    keys();
+    const mark = vi.fn(async () => ({ kind: "offered", by: "app" }) as const);
+    const bridge = marking(mark);
+    const task = taskOf({ cantWrite: true });
+    const bar = (connection: ConnectionState) =>
+      createElement(OpenSettings.Provider, {
+        value: vi.fn(),
+        children: createElement(BridgeProvider, {
+          bridge,
+          children: createElement(OthersChat, {
+            bot: "Ada",
+            task,
+            connection,
+            stop: null,
+            waiting,
+            onNewChat: async () => {},
+            onAnnounce: () => {},
+          }),
+        }),
+      });
+    let tree!: Renderer;
+    await act(async () => {
+      tree = create(bar(engine));
+    });
+    const buttons = () => tree.root.findAllByType("button").map(words);
+    expect(buttons()).toEqual([MARK]);
+    await act(async () => tree.update(bar({ ...engine, noDeviceMark: true })));
+    expect(buttons()).toEqual([]);
+    expect(words(tree.root)).toContain("No device can be marked as yours on Studio yet.");
+    await act(async () => tree.update(bar(engine)));
+    expect(mark).toHaveBeenCalledTimes(2);
+    expect(buttons()).toEqual([MARK]);
+    await act(() => tree.unmount());
+  });
 
   it("#3617: a device nobody marked that can show its code has Mark as yours beside that, which opens its own row in Settings", async () => {
     keys();

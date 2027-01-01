@@ -431,10 +431,11 @@ describe("the words of the engine's lines", () => {
 
   it("is plain enough for the phone: no React, no DOM, no declare fields", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
-    const imports = source.match(/^import .*$/gm) ?? [];
+    const imports = source
+      .match(/^import [^;]+;/gm)
+      ?.map((line) => line.replace(/\s+/g, " ").replace(", }", " }"));
     expect(imports).toEqual([
-      'import { noDeviceMarkWords } from "@clawtrate/core";',
-      'import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";',
+      'import { nameInWords, noDeviceMarkWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";',
       'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
       'import { botMovedLine } from "@clawtrate/engine/ask-words";',
       'import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";',

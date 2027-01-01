@@ -155,7 +155,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("#9081: T3 Code says when no device can be marked on the computer", async ({ page }) => {
-      await connections(page, "elsewhere");
+      await connections(page, "elsewhere", "&connections=none");
       await page.evaluate(() => {
         const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
         clawtrateFixture.setState((state: ClawtrateState) => ({

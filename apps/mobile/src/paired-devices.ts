@@ -137,7 +137,10 @@ export function usePairedDevices(
       : !read.notAllowed
         ? W.readFailed
         : onlyReads
-          ? unmarkedListWords({ ...connection, computer: machine })
+          ? unmarkedListWords({
+              computer: machine,
+              ...(connection.noDeviceMark && { noDeviceMark: true }),
+            })
           : W.notAllowed(machine);
   const retry = () => {
     if (here() && list === held.request) return load();

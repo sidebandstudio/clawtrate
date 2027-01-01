@@ -2027,6 +2027,20 @@ describe("#3617: a phone nobody marked", () => {
     expect(await e.lines(e.me, mine.taskId)).toEqual([line]);
   });
 
+  it("#9081: the accounts line goes by the device that started the chat even on a marked device", async () => {
+    const e = await onPhone();
+    const { taskId } = await e.mine();
+    await e.words.message({ taskId });
+    const marked = addDevice(e.record, e.db, null, ["read", "operate"], true);
+    const { port, close } = await serve(e.record, { platform: "linux" });
+    const line = { kind: "accounts-ended", device: "Phone" };
+    expect(await e.lines(await e.join(e.unmarked!, port), taskId)).toEqual([
+      { ...line, works: "marked" },
+    ]);
+    expect(await e.lines(await e.join(marked, port), taskId)).toEqual([{ ...line, works: "here" }]);
+    await close();
+  });
+
   it("#3617: while it can't be marked, each app is told whether a new chat there has the owner's accounts, and else whether one on a marked device does", async () => {
     const e = await onPhone();
     const { taskId } = await e.mine();

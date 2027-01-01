@@ -333,8 +333,9 @@ export function lineFor(
   state: StateView,
   id: string,
   line: unknown,
-  { owner, nobodys, person, noDeviceMark }: Viewer,
+  { owner, nobodys, person }: Viewer,
   devices: Pick<Devices, "markOf" | "hasOwners">,
+  noDeviceMark: (id: string) => boolean,
 ): { line?: AccountsEnded | Did } {
   if (isDid(line)) {
     const own = line.owner ? owner : person !== null && state.speakerOf(id).person === person;
@@ -346,7 +347,7 @@ export function lineFor(
   const { device: _, ...rest } = line;
   if (now === undefined) return { line: rest };
   const { name, mark } = now;
-  if (mark === "done" || (mark === "can" && !noDeviceMark))
+  if (mark === "done" || (mark === "can" && !noDeviceMark(from)))
     return { line: { ...rest, device: name, mark } };
   const works = owner ? "here" : devices.hasOwners() ? "marked" : undefined;
   return { line: { ...rest, device: name, ...(works && { works }) } };

@@ -163,8 +163,11 @@ async function show(
 }
 
 /** An engine with one bot, its owner's own app, and with `team` a second person on it. */
-async function shared(team: boolean) {
-  const { address } = await engine([], { people: true });
+async function shared(team: boolean, linux = false) {
+  const { address } = await engine([], {
+    people: true,
+    ...(linux && { control: { platform: "linux" } }),
+  });
   const owner = await peer(address);
   await bot(owner, "Ada");
   if (team) {
@@ -181,7 +184,7 @@ async function shared(team: boolean) {
     const devices = (await owner.client.read("devices.list", {})) as { id: string; name: string }[];
     return { laptop, id: devices.find(({ name }) => name === "Laptop")!.id };
   };
-  return { owner, join };
+  return { address, owner, join };
 }
 
 it("#3617: the owner's own new device shows its code in place of the bots, and turns into the app by itself once it is marked", async () => {
@@ -365,6 +368,41 @@ it("#3617: a code that ended gets a new one with its button alone, one at a time
   }
   expect(text()).toContain("ABCD 2345");
   stop();
+});
+
+it("#9081: a joined device gets only the empty shell when the last app closes and the first reopens", async () => {
+  const { address, owner, join } = await shared(true, true);
+  const shells: Record<string, unknown>[] = [];
+  const { laptop } = await join((frame) => {
+    if (frame.t === "shell") shells.push(frame);
+    return false;
+  });
+  const { client } = laptop;
+  const empty = {
+    t: "shell",
+    sequence: expect.any(Number),
+    bots: [],
+    tasks: [],
+    subscriptions: [],
+    cantMakeBots: true,
+    cantRunComputer: true,
+    ownersAlone: true,
+  };
+  await waitFor(() => expect(shells).toEqual([empty]));
+  const other = await peer(address);
+  await connected(other.client);
+  owner.client.stop();
+  await bot(other, "Bea");
+  await client.call("device.owner.get", {});
+  expect(shells).toEqual([empty]);
+  other.client.stop();
+  await until(client, (state) => state.connection.noDeviceMark);
+  expect(client.state.bots).toEqual([]);
+  const reopened = await peer(address);
+  await connected(reopened.client);
+  await until(client, (state) => !state.connection.noDeviceMark);
+  expect(shells).toEqual([empty, { ...empty, noDeviceMark: true }, empty]);
+  expect(client.state.bots).toEqual([]);
 });
 
 it("#9081: a joined device isn't told to open an app that isn't there", async () => {

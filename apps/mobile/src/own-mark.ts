@@ -130,6 +130,7 @@ export function ownMark(engine: MarkEngine, say: (text: string) => void): OwnMar
     return status === "connected" && gatewayId !== null ? `${gatewayId} ${target} ${hello}` : null;
   };
   let on = connection();
+  let noDeviceMark = engine.store.get().connection.noDeviceMark;
   const store = createStore<OwnMarkState>({
     mark: NONE,
     pending: null,
@@ -157,7 +158,19 @@ export function ownMark(engine: MarkEngine, say: (text: string) => void): OwnMar
   // that its code went with it.
   const unwatch = engine.store.subscribe(() => {
     const next = connection();
-    if (next === on) return;
+    const missing = engine.store.get().connection.noDeviceMark;
+    const changed = missing !== noDeviceMark;
+    noDeviceMark = missing;
+    if (next === on) {
+      // The owner's app can close and reopen without ending a code on this connection.
+      if (changed && on !== null) {
+        if (missing) {
+          asked++;
+          set({ mark: { kind: "none" } });
+        } else void read();
+      }
+      return;
+    }
     on = next;
     const { sheet } = store.get();
     store.set({

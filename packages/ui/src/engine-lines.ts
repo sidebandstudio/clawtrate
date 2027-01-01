@@ -1,7 +1,12 @@
 // The words of a line the engine wrote in a task (`engineLine`), for any screen: plain text, no
 // React and no DOM, so the phone takes them too. A path is given apart, for the code face.
-import { noDeviceMarkWords } from "@clawtrate/core";
-import { nameInWords, type EngineLine, type LimitLowered, type RunsOnSide } from "@clawtrate/core";
+import {
+  nameInWords,
+  noDeviceMarkWords,
+  type EngineLine,
+  type LimitLowered,
+  type RunsOnSide,
+} from "@clawtrate/core";
 import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";
 import { botMovedLine } from "@clawtrate/engine/ask-words";
 import { subscriptionNameOf, type NamePlace } from "@clawtrate/engine/subscription-name";

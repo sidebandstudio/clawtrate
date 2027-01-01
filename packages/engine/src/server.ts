@@ -768,6 +768,8 @@ interface Connection {
   /** It came in by the listener on the local network (its `host` is then `LAN_HOST`). */
   lan: boolean;
   shell: boolean;
+  /** The answer sent in an unclaimed device's empty shell, if it asked for one. */
+  unclaimedMark?: boolean;
   /** Its shells carry the bot teams: it asked for them (`follow`). */
   botTeams: boolean;
   /** And the apps, which it asked for too. */
@@ -1443,6 +1445,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** Sends `frame` last: the socket holds no place from now, and is cut if it does not close. */
   const cut = (connection: Connection, frame: ServerFrame): void => {
     connection.refused = true;
+    checkOwnerApp(connection);
     // Revocation ends control immediately, even when the peer takes time to close its socket.
     connection.gone.abort();
     cancelSaves(connection);
@@ -1466,6 +1469,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return { shell, teamChats };
   };
+  const emptyShell = (missing: boolean, sequence = record.sequence): ShellFrame => ({
+    t: "shell",
+    sequence,
+    tasks: [],
+    bots: [],
+    subscriptions: [],
+    // Settings can be opened there too: it offers nothing of the engine's to change.
+    cantMakeBots: true,
+    cantRunComputer: true,
+    ownersAlone: true,
+    ...(missing && { noDeviceMark: true }),
+  });
   /**
    * Only the owner sees accounts. A device on the local network also sees the network's
    * port and addresses. Each of these choices belongs in the cache key below.
@@ -1476,12 +1491,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     { shell, teamChats } = readShell(connection.apps, needsWidgets(connection)),
   ): ShellFrame => {
     if (isUnclaimed(connection))
-      return {
-        ...{ t: "shell", sequence: shell.sequence, tasks: [], bots: [], subscriptions: [] },
-        // Settings can be opened there too: it offers nothing of the engine's to change.
-        ...{ cantMakeBots: true, cantRunComputer: true, ownersAlone: true },
-        ...(markMissing(connection.deviceId) && { noDeviceMark: true as const }),
-      };
+      return emptyShell(markMissing(connection.deviceId), shell.sequence);
     const {
       connections: accounts,
       bots: all,
@@ -2332,7 +2342,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const kept = state.reactionsOn(held.messages.map(({ id }) => id));
       return held.messages.map((message) => ({
         ...message,
-        ...lineFor(state, message.id, message.line, viewer, devices),
+        ...lineFor(state, message.id, message.line, viewer, devices, noDeviceMark),
         ...(kept.has(message.id) && reactionsFor(state, kept.get(message.id)!, viewer)),
       }));
     });
@@ -2527,7 +2537,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const id = String(event.payload.messageId);
       if (event.payload.role !== "person") {
         const line = record.view((state) =>
-          lineFor(state, id, event.payload.line, viewer, devices),
+          lineFor(state, id, event.payload.line, viewer, devices, noDeviceMark),
         );
         return { ...event, payload: { ...event.payload, ...line } };
       }
@@ -4352,12 +4362,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     frame: Extract<ClientFrame, { t: "follow"; stream: "shell" }> | TaskFollow,
   ): void => {
     const { socket } = connection;
-    // Answered once and followed no more: it connects again when the owner says it is theirs. Its
-    // shell is an empty one, and as it follows none, no other is ever sent after it.
-    if (isUnclaimed(connection))
-      return frame.stream === "shell"
-        ? send(connection, shellFrame(connection))
-        : sendSnapshot(connection, frame.taskId, record.snapshot("", 1));
+    // It follows no tasks or regular shells. Only the answer about marking can change here.
+    if (isUnclaimed(connection)) {
+      if (frame.stream === "task")
+        return sendSnapshot(connection, frame.taskId, record.snapshot("", 1));
+      connection.unclaimedMark = markMissing(connection.deviceId);
+      return send(connection, emptyShell(connection.unclaimedMark));
+    }
     if (frame.stream === "shell") {
       connection.shell = true;
       connection.botTeams = frame.botTeams === true;
@@ -4910,6 +4921,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!machinesNow.includes(machineId)) machineGone(machineId);
   }
 
+  // Only the first local app and the last one to leave can change the answer.
+  let unavailable = noDeviceMark();
+  const checkOwnerApp = (connection: Connection): void => {
+    if (
+      closing !== undefined ||
+      options.platform !== "linux" ||
+      !isLocalOwner(connection, connection.scopes ?? [], connection.deviceId)
+    )
+      return;
+    const missing = noDeviceMark();
+    if (missing === unavailable) return;
+    unavailable = missing;
+    queueShell();
+    queueEnded();
+    for (const each of connections) {
+      if (each.unclaimedMark === undefined || each.refused || !isUnclaimed(each)) continue;
+      const answer = markMissing(each.deviceId);
+      if (answer === each.unclaimedMark) continue;
+      each.unclaimedMark = answer;
+      send(each, emptyShell(answer));
+    }
+  };
+
   const welcome = (
     connection: Connection,
     scopes: readonly Scope[],
@@ -4923,10 +4957,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // The session's own scopes, the most it may ever do: its role is read again at each request.
     connection.scopes = scopes;
     connection.deviceId = deviceId;
-    if (options.platform === "linux" && isLocalOwner(connection, scopes, deviceId)) {
-      queueShell();
-      queueEnded();
-    }
+    checkOwnerApp(connection);
     const role = standing(scopes, deviceId);
     const given = scopesFor(role, scopes);
     const usesMac = given.includes("manage") && roleRefusal(role, "computer.view") === undefined;
@@ -5412,6 +5443,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "unfollow":
         if (frame.stream === "shell") {
           connection.shell = false;
+          delete connection.unclaimedMark;
           connection.rows = undefined;
         } else unfollowTask(connection, frame.taskId);
         return;
@@ -5561,13 +5593,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.work?.close();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
-      if (
-        options.platform === "linux" &&
-        isLocalOwner(connection, connection.scopes ?? [], connection.deviceId)
-      ) {
-        queueShell();
-        queueEnded();
-      }
+      checkOwnerApp(connection);
       const { deviceId } = connection;
       if (connection.scopes !== undefined) {
         try {
