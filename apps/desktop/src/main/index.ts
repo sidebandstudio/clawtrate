@@ -29,6 +29,7 @@ import {
 import {
   app,
   autoUpdater,
+  BaseWindow,
   BrowserWindow,
   clipboard,
   dialog,
@@ -90,6 +91,7 @@ import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
 import { CHAT_UPDATES, observeUpdates } from "./chat-updates.ts";
+import { menuUpdates } from "./update-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -410,6 +412,8 @@ const callChecks = new AbortController();
 let endingSession = false;
 /** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
 const goes = new AbortController();
+/** Dismiss a menu sheet before Quit asks its own question, even if that quit is cancelled. */
+let menuQuit = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
 /** The Dock's number while no window counts it (macOS alone: elsewhere it is on a window). */
 let dock: DockCount | undefined;
@@ -1635,6 +1639,53 @@ async function startInterface(): Promise<void> {
     if (atOnce === true) typed.now();
     else typed.written();
   });
+  const updateQuestion = () =>
+    restartQuestion(
+      () => thisMac?.state ?? null,
+      (edits) => confirmQuit(true, edits),
+      askQuit.losses,
+      pageEdits,
+    );
+  let saver = false;
+  let locked = false;
+  const updateMenu = menuUpdates({
+    signal: () => AbortSignal.any([goes.signal, menuQuit.signal]),
+    inFront: () => isInFront() && !locked && !saver,
+    service: () => (started ? updates : null),
+    async show(options) {
+      if (quitting || endingSession || options.signal?.aborted) return options.cancelId ?? 0;
+      const over = window && !window.isDestroyed() && !putAway ? window : null;
+      if (over?.isVisible() && !over.isMinimized())
+        return (await dialog.showMessageBox(over, options)).response;
+      // On macOS an unparented message box blocks even with the promise API, and ignores
+      // cancellation. Give the sheet a temporary native parent without opening a page.
+      const parent = new BaseWindow({
+        frame: false,
+        transparent: true,
+        hasShadow: false,
+        width: 1,
+        height: 1,
+        show: false,
+      });
+      try {
+        parent.showInactive();
+        return (await dialog.showMessageBox(parent, options)).response;
+      } finally {
+        if (!parent.isDestroyed()) parent.destroy();
+      }
+    },
+    open: (url) => openExternally(url, (page) => shell.openExternal(page)),
+    question: updateQuestion,
+    send(id) {
+      if (!window || window.isDestroyed()) return "closed";
+      const page = appWindow();
+      page?.webContents.send("clawtrate:update:warning", id);
+      return !!page;
+    },
+  });
+  ipcMain.on("clawtrate:update:warning-answer", (event, id: unknown, words: unknown) => {
+    if (fromAppPage(event)) updateMenu.answered(id, words);
+  });
   const menu = applicationMenu(
     process.platform,
     app.isPackaged,
@@ -1661,6 +1712,7 @@ async function startInterface(): Promise<void> {
         window.webContents.send("clawtrate:menu-undo");
       else focused?.undo();
     },
+    () => void updateMenu.check(),
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
   if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
@@ -1747,16 +1799,7 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) => {
-      const restart = updates.askRestart(
-        id,
-        seen,
-        restartQuestion(
-          () => thisMac?.state ?? null,
-          (edits) => confirmQuit(true, edits),
-          askQuit.losses,
-          pageEdits,
-        ),
-      );
+      const restart = updates.askRestart(id, seen, updateQuestion());
       if (process.platform !== "win32") return restart;
       restarting += 1;
       return restart.finally(() => (restarting -= 1));
@@ -1985,9 +2028,7 @@ async function startInterface(): Promise<void> {
     await mac.open();
     thisMacUpdates = mac;
   });
-  let saver = false;
   if (process.platform === "darwin") {
-    let locked = false;
     powerMonitor.on("lock-screen", () => (locked = true));
     powerMonitor.on("unlock-screen", () => (locked = false));
     const saverOn = systemPreferences.subscribeNotification(
@@ -3108,10 +3149,12 @@ const SAVE_CLEANUP_MS = 500;
 /** The longest a quit waits for a machine's forward to close. */
 const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
+  menuQuit.abort();
   if (!quitting) {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
+      menuQuit = new AbortController();
       stayOpen(choice);
       return;
     }

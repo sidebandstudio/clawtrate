@@ -347,6 +347,12 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
+        onRestartWarning(warning: string) {
+          const answer = (_event: IpcRendererEvent, id: number) =>
+            ipcRenderer.send("clawtrate:update:warning-answer", id, warning);
+          ipcRenderer.on("clawtrate:update:warning", answer);
+          return () => ipcRenderer.removeListener("clawtrate:update:warning", answer);
+        },
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>

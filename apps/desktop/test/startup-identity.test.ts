@@ -361,6 +361,15 @@ vi.mock("electron", () => {
     BrowserWindow,
     View,
     ImageView: View,
+    BaseWindow: class {
+      isDestroyed() {
+        return false;
+      }
+      showInactive() {}
+      destroy() {
+        calls.push("closed sheet parent");
+      }
+    },
     Notification: { isSupported: () => false },
     screen: {
       getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1440, height: 840 } }),
@@ -2985,6 +2994,81 @@ describe("quitting with bots on this Mac", () => {
     );
     expect(recorded.runtimeUse).not.toContain("engine.stop");
   });
+
+  async function readyFromMenu() {
+    const info = await import("../src/main/update/build-info.ts");
+    const start = vi.spyOn(info, "startDesktopUpdates");
+    onTestFinished(() => start.mockRestore());
+    const window = await startWith("darwin", []);
+    const updates = (await start.mock.results[0]!.value) as Awaited<
+      ReturnType<typeof info.startDesktopUpdates>
+    >;
+    const offerId = "ready";
+    vi.spyOn(updates, "get").mockReturnValue({
+      ...updates.get(),
+      state: { kind: "verified", version: "1.2.4", offerId, size: 100 },
+      install: { kind: "restart-available", offerId },
+    });
+    const restart = vi
+      .spyOn(updates, "askRestart")
+      .mockImplementation(async (_id, _seen, question) => {
+        const choice = question();
+        return { outcome: choice === "cancel" ? "accepted" : "invalid", snapshot: updates.get() };
+      });
+    const item = recorded.menu
+      .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+      .find((entry) => entry.label === "Check for Updates…")!;
+    return {
+      window,
+      restart,
+      press: () => {
+        expect(item.enabled).not.toBe(false);
+        (item.click as () => void)();
+      },
+    };
+  }
+
+  it("#8174: with the window closed, a menu restart still asks before stopping a working bot", async () => {
+    recorded.tasks = { a: [other] };
+    const { window, press, restart } = await readyFromMenu();
+    window.destroy();
+    recorded.sheet.mockResolvedValueOnce({ response: 0 });
+    recorded.ask.mockReturnValueOnce(2);
+    press();
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledOnce());
+    expect(recorded.sheet.mock.calls[0]![1].detail).not.toContain("unsent words");
+    expect(recorded.calls).toContain("closed sheet parent");
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "Otto is still working. Quit and stop it?" }),
+    );
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
+  it.each(["before-quit", "shutdown", "before-quit-for-update"])(
+    "#8174: the main process answers while the restart sheet is open and %s dismisses it",
+    async (event) => {
+      const { window, press, restart } = await readyFromMenu();
+      window.show();
+      window.webContents.mainFrame.url = "about:blank";
+      window.webContents.emit("did-navigate", {}, "about:blank");
+      const held = Promise.withResolvers<{ response: number }>();
+      recorded.sheet.mockReturnValueOnce(held.promise);
+      press();
+      await vi.waitFor(() => expect(recorded.sheet).toHaveBeenCalledOnce());
+      expect(recorded.sheet.mock.calls[0]![0]).toBe(window);
+      expect(recorded.sheet.mock.calls[0]![1].detail).toContain("unsent words");
+      expect(recorded.ask).not.toHaveBeenCalled();
+      const at = await recorded.handlers.get("clawtrate:update:get")!({});
+      expect(at).toMatchObject({ state: { kind: "verified" } });
+      emit(event, { preventDefault() {} });
+      expect(recorded.sheet.mock.calls[0]![1].signal?.aborted).toBe(true);
+      held.resolve({ response: 0 });
+      await new Promise((resolve) => setImmediate(resolve));
+      press();
+      expect(restart).not.toHaveBeenCalled();
+      expect(recorded.sheet).toHaveBeenCalledOnce();
+    },
+  );
 
   it("#6079: the updater pauses this Mac's own engine, and a quit the person cancels lets its runs start again", async () => {
     const updating = vi.spyOn(

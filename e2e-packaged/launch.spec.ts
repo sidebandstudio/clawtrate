@@ -284,7 +284,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On both, `chatOnScreen` says which chat is on screen, by its id, or none, and `setUnsent` says
   // what the window holds that a quit would lose.
   // Only on a Mac, `haptic` asks for a tap on the trackpad, and `macPermissions` reads whether macOS
-  // lets the app see and use the screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // lets the app see and use the screen, and opens the page of each in System Settings.
+  // `onRestartWarning` answers the menu with what a restart would lose (#8174). `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
   // whether it could be written (#6853). `draftPlace` keeps which chat and which part of a draft was
   // selected, for the start after an update (#8165). `copiedTheme` reads the theme in it for the first picture
@@ -316,6 +317,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onLowPower",
     "onMenuShortcut",
     "onMenuUndo",
+    ...(process.platform === "darwin" ? ["onRestartWarning"] : []),
     "onState",
     "onStatePatch",
     "onThermalState",
