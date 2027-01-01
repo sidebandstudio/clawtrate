@@ -8,12 +8,20 @@ import { MAX_FIND_MATCHES } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { readPreference, writePreference } from "../preferences.ts";
 import { languageOf } from "./artifact.ts";
-import { hasViews, type ArtifactPhase } from "./ArtifactReader.tsx";
+import type { ArtifactPhase } from "./ArtifactReader.tsx";
 import { foldCase } from "./fold-case.ts";
 
-export { foldCase };
-
 type Content = Extract<ArtifactPhase, { status: "content" }>;
+
+/** Bodies with a preview and, beside it, Source: the text as it came. */
+const VIEWED_BODIES = new Set<Content["body"]>(["markdown", "html", "table", "json", "svg"]);
+
+/** Whether the pane offers Preview and Source for this content. */
+export const hasViews = (content: Content): boolean =>
+  content.mimeType !== "application/vnd.clawtrate.page" &&
+  VIEWED_BODIES.has(content.body) &&
+  !content.sourceOnly &&
+  content.markdown !== null;
 
 /** What Find and Wrap lines act on in what the reader draws: null when neither does. */
 export type FindScope = {

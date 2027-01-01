@@ -8,7 +8,7 @@ import { flushSync } from "react-dom";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
 import { markJump, openTeamAnswer } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
-import { foldCase } from "../work/reader-find.ts";
+import { foldCase } from "../work/fold-case.ts";
 import { itemOf } from "./rules.ts";
 
 /**
