@@ -496,7 +496,7 @@ export function BotProfile({
   tasks,
 }: Props) {
   const runtime = useRuntime();
-  const { client, send, engine } = runtime;
+  const { client, drafts, redact, send, engine } = runtime;
   const machine = useMachine();
   const { c, scheme } = useTheme();
   const navBar = useNavBar();
@@ -574,10 +574,12 @@ export function BotProfile({
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
   // The bot's own effort, null for none: read again when it changes, here or on another device, so
-  // the menu shows it and a choice is held to it (#1707).
+  // the menu shows it and a choice is held to it (#1707). On another plan the same choice, such as
+  // the agent's own, is another model.
   const own = state.accounts.bindings.find((each) => each.botId === bot.id);
   const ownEffort = own?.effort ?? null;
-  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model, ownEffort]);
+  const settingsKey =
+    scope === null ? null : JSON.stringify([scope, bot.model, own?.account, ownEffort]);
   const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
     ask(
       "settings",
@@ -934,9 +936,13 @@ export function BotProfile({
   const memoriesPage = detail?.kind === "memories";
   // Keep Memory mounted under its pages so Back finds the list and draft where they were left.
   const memoriesShown = memoriesPage || inMemories;
+  const { createdAt } = bot;
   const editor = useMemo(
-    () => (memoriesShown ? memoryEditor(client, draftKey) : undefined),
-    [client, draftKey, memoriesShown],
+    () =>
+      memoriesShown
+        ? memoryEditor({ client, drafts, redact }, draftKey, { id: bot.id, createdAt })
+        : undefined,
+    [bot.id, client, createdAt, draftKey, drafts, memoriesShown, redact],
   );
   const rootShown =
     roots.status !== "ready" || roots.value.some(({ file, error }) => error || file?.hash);

@@ -48,7 +48,10 @@ it("#7267: a live picture of the Mac is in no file, no log line and not in the a
         },
         close() {},
         async preview() {
-          if (fails) throw new Error("The capture ended.");
+          if (fails) {
+            fails = false;
+            throw new Error("The capture ended.");
+          }
           shown += 1;
           return { status: "frame", jpeg: MARKS[0]! };
         },
@@ -63,9 +66,11 @@ it("#7267: a live picture of the Mac is in no file, no log line and not in the a
   await until(me.client, () => row()?.sawMac === true);
 
   const at = { ...stamp(me.client), hello: me.client.state.connection.hello };
-  const look = async (full: boolean) => {
-    const view = await me.apply({ type: "viewMac", key, full, stamp: at });
-    expect(JSON.stringify(me.client.state)).not.toContain(MARKS[0]);
+  const look = async (full: boolean, mayFail = false) => {
+    const request = me.apply({ type: "viewMac", key, full, stamp: at });
+    const view = await (mayFail ? request.catch(() => undefined) : request);
+    const state = JSON.stringify(me.client.state);
+    expect(MARKS.some((mark) => state.includes(mark))).toBe(false);
     return view;
   };
   for (const full of [false, true])
@@ -74,17 +79,20 @@ it("#7267: a live picture of the Mac is in no file, no log line and not in the a
   expect(await look(true)).toMatchObject({ control: true, jpeg: MARKS[0] });
   await me.apply({ type: "controlMac", take: false, stamp: at });
   fails = true;
-  await look(false).catch(() => {});
-  fails = false;
+  await look(false, true);
+  expect(fails).toBe(false);
   expect(await look(false)).toMatchObject({ jpeg: MARKS[0] });
-  await me.apply({ type: "stopMac", key, stamp: stamp(me.client) });
-  await look(false).catch(() => {});
-  expect(shown).toBeGreaterThan(3);
+  expect(await me.apply({ type: "stopMac", key, stamp: stamp(me.client) })).toBe(true);
+  const before = shown;
+  await look(false, true);
+  expect(shown).toBe(before);
   await close();
 
   expect(marked(home)).toEqual([]);
-  expect(lines.filter((line) => MARKS.some((mark) => line.includes(mark)))).toEqual([]);
+  expect(lines.some((line) => line.startsWith("computer.view"))).toBe(true);
+  expect(lines.some((line) => MARKS.some((mark) => line.includes(mark)))).toBe(false);
   // The search finds a picture that was kept.
-  for (const [i, mark] of MARKS.entries()) writeFileSync(join(home, `planted-${i}`), mark);
-  expect(marked(home)).toHaveLength(2);
+  const planted = MARKS.map((_, i) => join(home, `planted-${i}`));
+  for (const [i, mark] of MARKS.entries()) writeFileSync(planted[i]!, mark, { flag: "wx" });
+  expect(marked(home).sort()).toEqual(planted);
 });

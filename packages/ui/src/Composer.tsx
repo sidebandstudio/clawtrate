@@ -54,6 +54,7 @@ import {
   type WeekLimitRefused,
   type WorkMachine,
 } from "@clawtrate/core";
+import { TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
 import {
   useCallback,
   useContext,
@@ -168,6 +169,7 @@ import {
   keepFiles,
   keepRefused,
   keepsFilesAway,
+  holdsFile,
   keptFilesOf,
   letGoFiles,
   letGoIds,
@@ -200,6 +202,7 @@ import {
   askOf,
   keepSend,
   keepWaiting,
+  lookedAt,
   keyIn,
   NO_ROOM,
   onKeptSends,
@@ -355,7 +358,7 @@ import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, sentBy, takesChats } from "./whose.ts";
-import { isMac, shortcutKeys } from "./shortcut-keys.ts";
+import { command, isMac, shortcutKeys } from "./shortcut-keys.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -923,11 +926,12 @@ export function cancelEdit(
 }
 
 /** Send on the row of a message that Cancel left beside the box: it goes as it was, once. */
-export function sendCanceled(
+export async function sendCanceled(
   bridge: ClawtrateBridge,
   taskKey: string,
   { name, send }: WaitingSend,
-): void {
+): Promise<void> {
+  await lookedAt(send.id);
   const { said: _said, canceled: _canceled, ...original } = send;
   const kept = keepWaiting(name, original);
   if (kept) sendAsItWas(bridge, keyIn(name, send), taskKey, kept, original);
@@ -1269,9 +1273,6 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList | File[]) => void;
-
-export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
-  isMac() ? event.metaKey : event.ctrlKey;
 
 /** Whether the composer holds a message: words, or a file, chip, quote or task with none. */
 export const holdsContent = (draft: {
@@ -1789,7 +1790,11 @@ export function Composer({
     },
     [gateway, draftTask],
   );
-  useEffect(() => keepFiles(gateway, draftTask, files), [gateway, draftTask, files]);
+  const keptHere = useRef(files);
+  useEffect(() => {
+    keptHere.current = files;
+    keepFiles(gateway, draftTask, files);
+  }, [gateway, draftTask, files]);
   // After a restart a private name comes only from the message, never from the draft on disk.
   useEffect(() => {
     if (
@@ -1828,7 +1833,14 @@ export function Composer({
       const next = change(current);
       keepFiles(scope, task, next);
       holdFilesOf(home, next);
-      if (here.current && home === draftNow.current) return setFiles(change);
+      if (here.current && home === draftNow.current) {
+        // One another window added joins the box in this same change. Drawn without it first, the
+        // box would take it off the draft unseen.
+        const isIn = (all: readonly Attached[], { key }: Attached) =>
+          all.some((each) => each.key === key);
+        const added = current.filter((file) => !isIn(keptHere.current, file));
+        return setFiles((all) => change([...all, ...added.filter((file) => !isIn(all, file))]));
+      }
       // A late read discarded by the old box changed nothing. Reloading that list can
       // overwrite the replacement's saved id before the new box has drawn it.
       if (next !== current) draftWritten(`files:${home}`);
@@ -2897,6 +2909,7 @@ export function Composer({
       state.tasksByBot[bot.id]?.some((task) => task.key === taskKey && task.sendsApart === true) ===
       true,
   );
+  const waitingApart = useWaitingApart(taskKey);
   const decided =
     sendsApart || !canJoin(files.length > 0 || reading !== null)
       ? "queue"
@@ -3223,7 +3236,17 @@ export function Composer({
     const attachmentIds = off.flatMap(({ info, missing }) =>
       info && !missing && !waited(info.id) ? [info.id] : [],
     );
-    if (attachmentIds.length > 0) void bridge.send({ type: "releaseAttachments", attachmentIds });
+    if (attachmentIds.length > 0) {
+      const released = bridge.send({ type: "releaseAttachments", attachmentIds });
+      if (files.some((file) => file.error === TOO_MUCH_WAITING))
+        void released.then(() =>
+          setFiles((current) =>
+            current.map((file) =>
+              file.error === TOO_MUCH_WAITING ? { ...file, error: null } : file,
+            ),
+          ),
+        );
+    }
     setFiles((current) => current.filter(({ key }) => !off.some((each) => each.key === key)));
     if (off.length === gone.length) {
       focusRef.current?.focus();
@@ -4920,12 +4943,12 @@ export function Composer({
   }, [files, drawn, setFiles]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
-  // after a reconnect brings a policy that does. Its key stays in `handing` for good: a render
-  // between the host's answer and its settle must not hand the file over again, and `info` or
-  // `error` guards it from then on. Each chosen file has a key of its own.
+  // after a reconnect brings a policy that does. Its key stays in `handing` until a refusal is drawn:
+  // a render between the host's answer and its settle must not hand the file over again.
   const handing = useRef(new Set<string>());
   useEffect(() => {
     for (const chip of files) {
+      if (chip.error === TOO_MUCH_WAITING) handing.current.delete(chip.key);
       if (!chip.file || chip.info || chip.error || handing.current.has(chip.key)) continue;
       if (refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, ceilings))
         continue;
@@ -4947,16 +4970,20 @@ export function Composer({
       };
       handing.current.add(key);
       // The host keeps a file for the computer in front. One read as another came there waits with
-      // its draft: the composer drawn once its chat is open again hands it over.
+      // its draft: the composer drawn once its chat is open again hands it over. So does one the
+      // host refused once another computer was in front.
       const { botHomeId } = bridge.getState();
+      const inFront = () => bridge.getState().botHomeId === botHomeId;
       void file.arrayBuffer().then(
         async (data) => {
-          if (bridge.getState().botHomeId !== botHomeId) return;
+          if (!inFront()) return;
+          const given = { name: file.name, type: chip.mimeType, data };
           try {
-            const info = await bridge.attach({ name: file.name, type: chip.mimeType, data });
+            const info = await bridge.attach(given, () => holdsFile(key));
             settle({ info, file: null, error: null }, info);
           } catch (error) {
-            settle({ error: error instanceof Error ? error.message : String(error) });
+            if (inFront())
+              settle({ error: error instanceof Error ? error.message : String(error) });
           }
         },
         () => settle({ file: null, unreadable: true }),
@@ -5124,7 +5151,9 @@ export function Composer({
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
-        steers={canJoin(message.attachments.length > 0)}
+        steers={
+          canJoin(message.attachments.length > 0) && waitingApart?.includes(message.id) !== true
+        }
         act={act}
         engine={engine}
         offline={!connected}
@@ -6525,6 +6554,15 @@ function isLive(run: Run): boolean {
 const queuedWords = (runsHeld: boolean) =>
   runsHeld ? "Sends after the update" : "Sends when it's done";
 
+/** The chat's waiting messages that its run can't be told, by whose words it holds (`waitingApart`). */
+export const useWaitingApart = (taskKey: string | undefined): string[] | undefined =>
+  useClawtrateSelector(
+    (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((task) => task.key === taskKey)?.waitingApart,
+  );
+
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
   const { bots, accounts, workMachines, connection } = useClawtrateState();
@@ -6623,7 +6661,7 @@ export function ShelfRow({
   taskKey: string;
   stopping: boolean;
   asking: boolean;
-  /** False when the engine says the running turn takes no message: it refuses Tell it now then. */
+  /** False when the engine says the running turn doesn't take it: it refuses Tell it now then. */
   steers: boolean;
   /**
    * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send

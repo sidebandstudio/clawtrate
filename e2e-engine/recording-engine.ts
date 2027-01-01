@@ -23,6 +23,7 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "../packages/agents/src/index.ts";
+import type { EngineClient } from "../packages/engine-client/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
 import { briefWords } from "./brief-words.ts";
 
@@ -44,6 +45,9 @@ export type RecordingEngine = {
   waiting(): number;
   /** Ends every turn that waits now. */
   release(): void;
+  /** Interrupt just the host connection. The engine and its Undo receipts stay alive. */
+  drop(): void;
+  redial(): void;
   stop(): Promise<void>;
 };
 
@@ -170,6 +174,8 @@ export async function startRecordingEngine(
         release();
         held = new Promise<void>((resolve) => (release = resolve));
       },
+      drop: () => (runtime.client as EngineClient).pause(),
+      redial: () => (runtime.client as EngineClient).retry(),
       stop,
     };
   } catch (error) {

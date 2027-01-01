@@ -1,5 +1,6 @@
 import type { ChatBegun, ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MAX_OPEN_DELIVERIES } from "../../src/engine-room.ts";
 import { EVENTS_A_DAY } from "../../src/installation-room.ts";
 import { HEARD_A_DAY } from "../../src/listener/listener.ts";
 import { ASK_MS, DAY_REQUESTS, FULL_AT } from "../../src/day.ts";
@@ -45,8 +46,8 @@ const ready = async (answer = "canary-answer", got?: Got) => {
   return { engine, listener, delivery, thread, card };
 };
 /** A mention that an engine has. */
-const mentioned = async (got?: Got) => {
-  const engine = await server.engine(got);
+const mentioned = async (got?: Got, own = engineKey()) => {
+  const engine = await server.engine(got, own);
   await server.link(engine, "channel");
   const listener = server.listen();
   await server.ready(listener);
@@ -91,6 +92,21 @@ describe("A mention in a server", () => {
     await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.askQuestion()]));
     expect(server.gateway.asked.some(({ call }) => call.endsWith("/threads"))).toBe(false);
     expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#5897: a hint takes no other line's hour, so a question that fails after it is still told", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const write = (content?: string) =>
+      server.gateway.happen("MESSAGE_CREATE", server.message(content ? { content } : {}));
+    write(`<@${ME}>`);
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.askQuestion()]));
+    // More than a link takes in a minute.
+    for (let one = 0; one < 33; one += 1) write();
+    await soon(() =>
+      expect(server.gateway.texts(CHANNEL)).toEqual([LINES.askQuestion(), LINES.serverCouldnt()]),
+    );
   });
 
   it("#5897: a mention with just a file still reaches the bot in a thread", async () => {
@@ -583,6 +599,29 @@ describe("A mention in a server", () => {
     await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
     for (let one = 0; one < 35; one += 1)
       expect(await server.press(`stop ${message.id}`, message.id)).toEqual({ type: 6 });
+  });
+
+  it("#9162: a Stop that didn't reach the engine says so to whoever pressed it", async () => {
+    const own = engineKey();
+    const got: Got = ({ eventId }) => (eventId.startsWith("open-") ? null : "running");
+    const { engine, message, delivery } = await mentioned(got, own);
+    // The engine has answered the question, so that one takes no place among the open ones. Its line
+    // alone doesn't say so: it comes after a moment also without an answer.
+    await server.world.host.settled();
+    for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+      void server.world.host
+        .engine(own.id)
+        .deliver({ ...delivery, eventId: `open-${i}`, threadId: `open-${i}` } as ChatDelivery)
+        .catch(() => {});
+    await soon(() => expect(engine.deliveries).toHaveLength(1 + MAX_OPEN_DELIVERIES));
+    const before = server.world.discord.calls.length;
+    expect(await server.press(`stop ${message.id}`, message.id)).toEqual({ type: 6 });
+    await soon(() =>
+      expect(server.world.discord.calls.slice(before).map(({ body }) => body)).toMatchObject([
+        { content: "Stop didn't get through. Press it again.", flags: 68 },
+      ]),
+    );
+    expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]);
   });
 
   it("#4187: after an unlink and a day, nothing says that its person was ever there", async () => {
@@ -1683,4 +1722,193 @@ describe("A line whose message Discord never told of", () => {
     });
     expect(server.gateway.texts(thread)).toEqual([LINES.ready(PERSON)]);
   });
+});
+
+it.each(["direct", "channel"] as const)(
+  "#5897: a bare mention gets one prompt an hour and a file alone reaches the bot (%s)",
+  async (where) => {
+    const engine = await server.engine();
+    await server.link(engine, where);
+    const listener = server.listen();
+    await server.ready(listener);
+    const { gateway } = server;
+    const channel = where === "direct" ? DIRECT : CHANNEL;
+    const content = `  <@${ME}>  <@!${ME}>  `;
+    const write = (attachments: object[] = []) =>
+      gateway.happen(
+        "MESSAGE_CREATE",
+        where === "direct"
+          ? server.direct(content, { attachments })
+          : server.message({ content, attachments }),
+      );
+    const prompt = "Write your question after @Clawtrate.";
+    const first = write();
+    await soon(() => expect(gateway.texts(channel)).toEqual([prompt]));
+    gateway.repeat(first);
+    write([{ id: "711", filename: "notes.txt", size: 9, url: "https://example.com/notes.txt" }]);
+    await soon(() => expect(listener.health()).toMatch(/heard=3 .*waiting=0/));
+    await server.world.host.settled();
+    expect(engine.deliveries).toEqual([]);
+    expect(gateway.asked.filter(({ call }) => call.startsWith("POST"))).toMatchObject([
+      { body: { content: prompt, components: [], allowed_mentions: { parse: [] } } },
+    ]);
+    server.world.pass(60 * MINUTE + 1);
+    write();
+    await soon(() => expect(gateway.texts(channel)).toEqual([prompt, prompt]));
+    write([
+      {
+        id: "712",
+        filename: "notes.txt",
+        size: 9,
+        url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+      },
+    ]);
+    expect(await engine.seen("event")).toMatchObject({
+      kind: "message",
+      text: "",
+      files: [{ id: "712" }],
+    });
+    expect(engine.deliveries).toHaveLength(1);
+  },
+);
+
+it("#5897: a prompt in a thread leaves its working line in place", async () => {
+  const { engine, message } = await mentioned();
+  const { gateway } = server;
+  await soon(() => expect(gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+  gateway.happen(
+    "MESSAGE_CREATE",
+    server.message({ channel_id: message.id, channel_type: 11, content: `<@${ME}>` }),
+  );
+  await soon(() =>
+    expect(gateway.texts(message.id)).toEqual([LINES.serverWorking(), LINES.askQuestion()]),
+  );
+  expect(engine.deliveries).toHaveLength(1);
+});
+
+const denied = () => new Response("{}", { status: 403 });
+const threadNotice =
+  "Clawtrate can't write in threads here. Someone who runs this server can allow it.";
+
+it.each(["line", "card", "parent"])(
+  "#5897: a denied thread write gets one notice attempt in its parent, even after a restart (%s)",
+  async (where) => {
+    const own = engineKey();
+    const engine = await server.world.engine({}, own);
+    await server.link(engine, "channel");
+    const listener = server.listen();
+    await server.ready(listener);
+    const { gateway, world } = server;
+    const first = server.message();
+    gateway.next.push(null, where === "card" ? new Response("{}", { status: 404 }) : denied());
+    if (where === "parent") gateway.next.push(denied());
+    gateway.happen("MESSAGE_CREATE", first);
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    const notice = where === "parent" ? [] : [threadNotice];
+    expect(gateway.texts(CHANNEL)).toEqual(where === "card" ? [] : notice);
+    gateway.next.push(denied());
+    const card = { as: "card", card: "card-1", text: "canary-answer" };
+    expect(await server.send(engine, delivery, card)).toMatchObject({
+      value: { outcome: "failed", why: "permission-missing" },
+    });
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual(notice);
+    expect(gateway.texts(first.id)).toEqual([]);
+    if (where !== "parent")
+      expect(gateway.asked.at(-1)?.body).toMatchObject({
+        content: threadNotice,
+        components: [],
+        allowed_mentions: { parse: [] },
+      });
+    const before = server.opened.length;
+    await world.restart();
+    await soon(() => expect(server.opened.length).toBeGreaterThan(before));
+    await server.ready(listener);
+    const again = await world.engine({}, own);
+    gateway.next.push(denied());
+    gateway.happen("MESSAGE_CREATE", server.message({ channel_id: first.id, channel_type: 11 }));
+    await again.seen("event");
+    await world.host.settled();
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual(notice);
+    expect(gateway.texts(first.id)).toEqual([]);
+  },
+);
+
+it.each(["refused", "new chat"])(
+  "#5897: a denied first line that would stay gets the same notice, once (%s)",
+  async (how) => {
+    const { gateway } = server;
+    const refused = how === "refused";
+    gateway.next.push(null, ...(refused ? [denied()] : []));
+    const { engine, delivery, message } = await mentioned(() => (refused ? how : "duplicate"));
+    await server.world.host.settled();
+    if (!refused)
+      for (let times = 0; times < 2; times += 1) {
+        gateway.next.push(denied());
+        const offer = { as: "offer", card: delivery.eventId, text: "canary-answer" };
+        expect(await server.send(engine, delivery, offer)).toMatchObject({
+          value: { outcome: "failed", why: "permission-missing" },
+        });
+      }
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual([threadNotice]);
+    expect(gateway.texts(message.id)).toEqual([]);
+  },
+);
+
+it.each(["unknown", "existing", "missing", "edit", "answer"])(
+  "#5897: only a denied line or card post in a thread the app opened gets a notice (%s)",
+  async (which) => {
+    const { gateway } = server;
+    const opened =
+      which === "existing"
+        ? Response.json({ code: 160004 }, { status: 400 })
+        : which === "unknown"
+          ? "drop"
+          : null;
+    const write =
+      which === "missing"
+        ? new Response("{}", { status: 404 })
+        : which === "edit" || which === "answer"
+          ? null
+          : denied();
+    gateway.next.push(opened, write);
+    const { engine, delivery } = await mentioned();
+    await server.world.host.settled();
+    if (which === "edit" || which === "answer") {
+      gateway.next.push(denied());
+      const as = which === "edit" ? "card" : "post";
+      expect(
+        await server.send(engine, delivery, { as, card: "card-1", text: "canary-answer" }),
+      ).toMatchObject({ value: { outcome: "failed", why: "permission-missing" } });
+    }
+    expect(gateway.next).toEqual([]);
+    expect(gateway.texts(CHANNEL)).toEqual([]);
+  },
+);
+
+it("#5897: a forwarded file is named without keeping its address", async () => {
+  const engine = await server.engine();
+  await server.link(engine, "direct");
+  await server.ready(server.listen());
+  const file = {
+    id: "710000000000000001",
+    filename: "notes.txt",
+    size: 7,
+    url: "https://cdn.discordapp.com/attachments/1/2/notes.txt",
+  };
+  const forwarded = server.direct("", {
+    message_reference: { type: 1, message_id: "1", channel_id: OTHER_CHANNEL },
+    message_snapshots: [{ message: { content: "", attachments: [file] } }],
+  });
+  server.gateway.happen("MESSAGE_CREATE", forwarded);
+  expect(await engine.seen("event")).toMatchObject({
+    kind: "ask",
+    own: false,
+    files: [{ id: file.id, name: file.filename }],
+  });
+  await server.world.host.settled();
+  expect(server.world.host.everything()).not.toContain(`file:${file.id}`);
 });

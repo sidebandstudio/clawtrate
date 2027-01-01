@@ -1,6 +1,7 @@
 // Real work from a person's own private chat, through the channel service (#4187): the switch as
 // the app sets it, and the offer of a new chat once one is closed to the person's accounts. A whole
 // engine before stand-ins of the service and of Google. No account, agent program or model.
+import type { ChatServiceFile } from "@clawtrate/core/chat-service";
 import type { AgentCapabilities, ScriptStep } from "@clawtrate/agents";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
@@ -90,9 +91,14 @@ async function atWork() {
   await soon(() => expect(engine.links()?.links[0]?.use).toBe("on"));
 
   /** A message in a thread there, whose turn does `steps`. */
-  const write = (threadId: string, text: string, steps: ScriptStep[]) => {
+  const write = (
+    threadId: string,
+    text: string,
+    steps: ScriptStep[],
+    files: ChatServiceFile[] = [],
+  ) => {
     turns.push(steps);
-    return service.deliver(linkId, { threadId, text } as never);
+    return service.deliver(linkId, { threadId, text, files } as never);
   };
   /** The one open card of any task, once it is up. */
   const card = () =>
@@ -578,7 +584,13 @@ it("#4187: while a request waits in Clawtrate its thread says so, once for all t
 
 it("#4187: an answer to be read first waits in Clawtrate for its person alone, and its thread says so until they post it", async () => {
   const f = await atWork();
-  f.write("100.1", "What is on today?", [calendar, say("Harbour lunch.")]);
+  const text = `Harbour lunch.\n\nClawtrate couldn't get "notes.txt" from Slack.`;
+  f.write(
+    "100.1",
+    "What is on today?",
+    [calendar, say("Harbour lunch.")],
+    [{ id: "F1", name: "notes.txt", type: "", size: 0, unreadable: true }],
+  );
   await f.answer("answer_first");
   const [one] = await soon(async () => {
     const waiting = await f.engine.waiting();
@@ -589,7 +601,7 @@ it("#4187: an answer to be read first waits in Clawtrate for its person alone, a
     linkId: f.linkId,
     stands: "post",
     place: null,
-    reply: { text: "Harbour lunch." },
+    reply: { text },
   });
   await soon(() =>
     expect(f.service.posted.at(-1)?.what).toEqual({ as: "status", status: "waiting" }),
@@ -601,7 +613,7 @@ it("#4187: an answer to be read first waits in Clawtrate for its person alone, a
 
   const { digest } = one!.reply!;
   await f.engine.call("post", { seq: one!.seq, digest });
-  await soon(() => expect(f.service.texts()).toEqual(["Harbour lunch."]));
+  await soon(() => expect(f.service.texts()).toEqual([text]));
   await soon(() =>
     expect(f.service.posted.at(-1)?.what).toMatchObject({ as: "status", status: "done" }),
   );

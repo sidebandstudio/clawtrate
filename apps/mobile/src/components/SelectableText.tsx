@@ -38,6 +38,7 @@ export type NativeTextRun = {
   headIndent: number;
   firstLineHeadIndent: number;
   blockquote: boolean;
+  rightToLeft?: true;
 };
 
 export type NativeSelectableTextProps = {
@@ -137,6 +138,7 @@ export function SelectableText({
         headIndent: run.headIndent,
         firstLineHeadIndent: run.firstLineHeadIndent,
         blockquote: run.blockquote,
+        ...(run.rightToLeft && { rightToLeft: true }),
       };
     });
   }, [runs, baseSize, noWrap, fontScale, c]);

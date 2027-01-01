@@ -234,7 +234,7 @@ type Draft = {
 /** What New bot shows before the picture is changed: an example, not what is sent. */
 const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload: null };
 const SUGGESTION_UNSAVED = "Your changes to this new bot haven't been saved.";
-const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
+const PICTURE_FAILED = "Couldn't draw that picture.";
 
 const unchosen = {
   ...{ chosenOn: null, account: null, preset: undefined, named: undefined },
@@ -425,6 +425,9 @@ export function NewBot({
   const nameRef = useRef<HTMLInputElement>(null);
   const jobRef = useRef<HTMLTextAreaElement>(null);
   const [announcer, announce] = useAnnouncer();
+  const pictureError = first
+    ? PICTURE_FAILED
+    : `${PICTURE_FAILED} Choose it again, or choose another.`;
   const [pictureFailed, setPictureFailed] = useState(false);
   const [pictureBusy, setPictureBusy] = useState(false);
   const [signedIn, setSignedIn] = useState<string | null>(
@@ -567,6 +570,10 @@ export function NewBot({
   };
   const shown = draft.picture ?? STARTER;
   const previewRef = useRef<HTMLSpanElement>(null);
+  const defaultPicture = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (first && pictureFailed) defaultPicture.current?.focus();
+  }, [first, pictureFailed]);
   const admin = connection.canManage && (!homeId || connection.canOperate);
   const [review, setReview] = useState(() => reviewFor(draft.id));
   const project = review.choice?.project ?? null;
@@ -1500,7 +1507,7 @@ export function NewBot({
       if (!stands()) return;
       if (!heldChoices && sent.picture && !avatar) {
         setPictureFailed(true);
-        announce(PICTURE_FAILED);
+        announce(pictureError);
         return;
       }
       setPictureFailed(false);
@@ -1681,8 +1688,8 @@ export function NewBot({
         keepFor(draft, openedOn);
         const said = error instanceof Error ? error.message : String(error);
         const changed = changedSince(said);
-        // What it was to run on is gone or changed: said as it is, with a way to look again.
-        if (changed !== undefined) setCreateRefused(changed);
+        // Unanswered engine requests are held above. First setup can show a known refusal here.
+        if (changed !== undefined || (first && tried !== null)) setCreateRefused(changed ?? said);
         else if (first) setFirstRequestFailed(true);
         else {
           // Its card can't be used any more: what stands here is the person's own from now on, and
@@ -2070,6 +2077,40 @@ export function NewBot({
     </button>
   );
 
+  // A saved New bot form can reopen in first setup after the last bot is removed.
+  // Create draws the chosen creature from this preview.
+  const smallPicture = (
+    <>
+      <PicturePreview
+        draft={shown}
+        label={first ? `${name}'s picture` : null}
+        previewRef={previewRef}
+        small
+      />
+      {pictureFailed && (
+        <div className="b-upload">
+          <p className="b-field-error" role="alert">
+            {pictureError}
+          </p>
+          <button
+            type="button"
+            className="button"
+            data-variant="quiet"
+            data-size="sm"
+            ref={defaultPicture}
+            onClick={() => {
+              // The bot then gets the Clawling its id gives; the name and account stay.
+              setDraft((was) => ({ ...was, picture: null }));
+              setPictureFailed(false);
+            }}
+          >
+            Use the default picture
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   if (nowhere) {
     // As a sentence names this computer; the bots' own is this one too where they run on it.
     const here = connection.otherComputer?.here ?? computer;
@@ -2197,6 +2238,7 @@ export function NewBot({
           // Every account, one that can't answer saying why: the person chooses among the others.
           <>
             <div className="b-create-options" ref={options}>
+              {draft.picture && smallPicture}
               {firstFields}
               <AccountChoices
                 label="Subscription"
@@ -2439,27 +2481,7 @@ export function NewBot({
         : null);
     const intro = (
       <>
-        <PicturePreview draft={shown} label={null} previewRef={previewRef} small />
-        {pictureFailed && (
-          <div className="b-upload">
-            <p className="b-field-error" role="alert">
-              {PICTURE_FAILED}
-            </p>
-            <button
-              type="button"
-              className="button"
-              data-variant="quiet"
-              data-size="sm"
-              onClick={() => {
-                // The bot then gets the Clawling its id gives; the name and account stay.
-                setDraft((was) => ({ ...was, picture: null }));
-                setPictureFailed(false);
-              }}
-            >
-              Use the default picture
-            </button>
-          </div>
-        )}
+        {smallPicture}
         {machines ? (
           <>
             <p className="b-lead">Choose where {name} lives and which subscription it uses.</p>

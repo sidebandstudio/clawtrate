@@ -182,14 +182,21 @@ const DESKTOP_TEST_PATHS = [
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
 export const IPHONE_SWIFT_INPUTS = [
   "apps/mobile/config/briefs/Brief.swift",
+  "apps/mobile/config/widgets/ShownWidget.swift",
+  "apps/mobile/modules/clawtrate-fetch/ios/ClawtrateSetupSockets.swift",
   "apps/mobile/modules/clawtrate-layout/ios/VerticalBarInstallation.swift",
   "apps/mobile/modules/clawtrate-preview/ios/PictureBudget.swift",
   "apps/mobile/modules/clawtrate-preview/ios/ReadOnlyPDF.swift",
+  "apps/mobile/test/fixtures/brief-names.swift",
   "apps/mobile/test/fixtures/brief-open.swift",
   "apps/mobile/test/fixtures/brief-vector.json",
+  "apps/mobile/test/fixtures/engine-pin.swift",
   "apps/mobile/test/fixtures/pdf-form.swift",
   "apps/mobile/test/fixtures/picture-budget.swift",
   "apps/mobile/test/fixtures/vertical-bar.swift",
+  "apps/mobile/test/fixtures/widget-privacy.swift",
+  "apps/mobile/test/fixtures/widget-timeline.swift",
+  "apps/mobile/test/fixtures/widget-working.swift",
 ];
 
 // The gate tests walk each job's inputs separately, including shared helpers.
@@ -392,6 +399,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/bots/skill-file.ts",
   // The chat reads tags in replies as the engine does for Search and quotes.
   "packages/engine/src/reply-tags.ts",
+  // The chat reads bold and italics as the engine does for Search and quotes.
+  "packages/engine/src/gfm.ts",
   // The chat ends a bare web address where the engine does.
   "packages/engine/src/bare-addresses.ts",
   // VoiceOver hears a finished reply in the words the engine reads in it.
@@ -434,10 +443,14 @@ export const VISUAL_ENGINE_PATHS = [
  * loads. Changes to `ci.yml` itself still run every job.
  */
 const OTHER_WORKFLOW_PATHS = [
+  ".github/dependabot.yml",
+  ".github/scripts/windows-trial-build.sh",
   ".github/workflows/background-update.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/engine-proofs.yml",
+  ".github/workflows/engine-real-update.yml",
   ".github/workflows/first-run.yml",
+  ".github/workflows/full-checks.yml",
   ".github/workflows/ios.yml",
   ".github/workflows/mark-proof.yml",
   ".github/workflows/pictures.yml",
@@ -446,7 +459,10 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/release-candidate.yml",
   ".github/workflows/site.yml",
   ".github/workflows/stale-drafts.yml",
+  ".github/workflows/testflight.yml",
   ".github/workflows/two-engines.yml",
+  ".github/workflows/windows-beta-trial.yml",
+  ".github/workflows/windows-beta.yml",
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
@@ -706,6 +722,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
   "packages/engine/test/turn-reads.test.ts",
+  "packages/engine/test/chat.test.ts",
   "packages/engine/test/chat-work.test.ts",
   "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
@@ -735,6 +752,7 @@ const REPOSITORY_TESTS = ["test/**/*.test.ts", HOME_GUARD];
 const PHONE_WORKSPACE_TESTS = [
   HOME_GUARD,
   "apps/mobile/test/**/*.test.ts",
+  "packages/engine-client/test/link.test.ts",
   "packages/ui/test/appearance-paint.test.ts",
   "packages/ui/test/turn-error-row.test.ts",
   "packages/ui/test/who-answers.test.ts",

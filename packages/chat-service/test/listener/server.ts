@@ -103,7 +103,10 @@ export async function createServer({
       expect(await engine.call({ kind: "finish", request, code: own })).toMatchObject({ ok: true });
       return request;
     },
-    /** A sign-in and, for a channel of the server, its command: what is left is to say yes. */
+    /**
+     * A sign-in and, for a channel of the server, its command: what is left is to say yes, also
+     * where another engine has the place.
+     */
     async linking(
       engine: StandInEngine,
       where: "direct" | "channel",
@@ -113,7 +116,7 @@ export async function createServer({
       const request = await server.signIn(engine, user);
       if (where === "channel") await server.uses(engine, user);
       const placeId = where === "channel" ? CHANNEL : user;
-      return { kind: "link", linkId, request, placeId, face: FACE };
+      return { kind: "link", linkId, request, placeId, face: FACE, instead: true };
     },
     /** The person types the link command in the channel. */
     async uses(engine: StandInEngine, user = BEA) {
@@ -126,8 +129,8 @@ export async function createServer({
       const given = await server.linking(engine, where, linkId, user);
       expect(await engine.call(given)).toMatchObject({ ok: true });
     },
-    engine: (got?: (delivery: ChatDelivery) => ChatGot["result"] | null) =>
-      world.engine(got ? { got } : {}, engineKey()),
+    engine: (got?: (delivery: ChatDelivery) => ChatGot["result"] | null, own = engineKey()) =>
+      world.engine(got ? { got } : {}, own),
 
     interaction: (more: object, user = BEA) =>
       world.discord.request(

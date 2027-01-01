@@ -2,7 +2,7 @@
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 
 /** A link to a file in the chat, a bot's setting or its main chat opens only in Clawtrate. */
 const OWN_LINK = /^(?:clawtrate:\/\/file\/|clawtrate-setting:|clawtrate-chat:)/;
@@ -29,6 +29,16 @@ function aroundWords(text: string): { start: number; end: number }[] {
     if (after >= words) spans.push({ start, end: words }, { start: after, end });
   }
   return spans.sort((one, other) => one.start - other.start);
+}
+
+/** Where in `text` the character at `at` of its `wordsToCopy` is. */
+export function placeOfWord(text: string, at: number): number {
+  let place = at;
+  for (const { start, end } of aroundWords(text)) {
+    if (start > place) break;
+    place += end - start;
+  }
+  return place;
 }
 
 /**

@@ -11,9 +11,20 @@ import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
-/** A record with only the latest migration undone: no change kept that its check had no answer. */
-export const BEFORE_LAST_MIGRATION = "ALTER TABLE task_changes DROP COLUMN unchecked;";
-const BEFORE_APP_WIDGETS = `${BEFORE_LAST_MIGRATION}
+/** A record with only the latest migration undone: a chat from Slack or Discord had one thread. */
+export const BEFORE_LAST_MIGRATION = `ALTER TABLE chat_threads RENAME TO chat_threads_since;
+  CREATE TABLE chat_threads (
+    link_id TEXT NOT NULL REFERENCES chat_links (id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL,
+    task_id TEXT NOT NULL UNIQUE REFERENCES tasks (id) ON DELETE CASCADE,
+    last_at INTEGER NOT NULL,
+    PRIMARY KEY (link_id, thread_id)
+  );
+  INSERT INTO chat_threads SELECT * FROM chat_threads_since;
+  DROP TABLE chat_threads_since;`;
+/** No change kept that its check had no answer. */
+export const BEFORE_UNCHECKED = `${BEFORE_LAST_MIGRATION} ALTER TABLE task_changes DROP COLUMN unchecked;`;
+const BEFORE_APP_WIDGETS = `${BEFORE_UNCHECKED}
   DROP INDEX app_records_by_collection; ALTER TABLE widgets DROP COLUMN app_json;`;
 const BEFORE_WIDGETS = `${BEFORE_APP_WIDGETS} DROP TABLE widgets; ALTER TABLE devices DROP COLUMN shows_widgets;`;
 const BEFORE_SKIP = `${BEFORE_WIDGETS} ALTER TABLE check_ins DROP COLUMN skip_at;
@@ -667,9 +678,14 @@ export function asReleaseWrote(raw: DatabaseSync, version: number): void {
   }
 }
 
+export function emptyRecordPath(path = recordPath()): string {
+  writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  return path;
+}
+
 /** Open this test's record without adding a bot. Only a new file gets the empty schema. */
 export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
-  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  if (!existsSync(path)) emptyRecordPath(path);
   const record = openRecord(path, options);
   onTestFinished(() => record.close());
   return record;
@@ -789,12 +805,18 @@ export function othersKept(home: string, until: number): string[] {
   return [copy, aside, link];
 }
 
+/** A disk with no room left for the last migration, as `noRoomAt` has it. */
+export const noRoomToMigrate = (): (() => void) => noRoomAt(MIGRATIONS.at(-1)!.sql);
+
+/** The first thing every start writes to the record, a new one or not. */
+export const FIRST_WRITE =
+  "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
+
 /**
- * A disk with no room left for the last migration, as SQLite itself finds and says it: the record
- * may grow by no page there. Gives what makes room again; the end of the test does too.
+ * A disk with no room left once a start comes to run `last`, as SQLite itself finds and says it: the
+ * record may grow by no page there. Gives what makes room again; the end of the test does too.
  */
-export function noRoomToMigrate(): () => void {
-  const last = MIGRATIONS.at(-1)!.sql;
+export function noRoomAt(last: string): () => void {
   const { exec } = DatabaseSync.prototype;
   const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
     this: DatabaseSync,

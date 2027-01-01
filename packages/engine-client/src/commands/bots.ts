@@ -612,15 +612,31 @@ export const BOT_COMMANDS = {
     const {
       items,
       unread = [],
+      importNotes,
       shareTeams,
       missingShares,
-    } = (await client.read("bot.memory", { botId: command.botId })) as MemoryItems;
+    } = (await client.read("bot.memory", {
+      botId: command.botId,
+      importNotes: true,
+    })) as MemoryItems;
     return {
       items,
       unread,
+      ...(importNotes && { importNotes }),
       ...(shareTeams && { shareTeams }),
       ...(missingShares && { missingShares }),
     };
+  },
+  async importMemoryNotes({ botId, notes, stamp }, { client }) {
+    heldTo(client, stamp);
+    return (await client.call("bot.memory.import", { botId, notes })) as {
+      undo: string;
+      count: number;
+    };
+  },
+  async undoMemoryImport({ botId, undo, stamp }, { client }) {
+    heldTo(client, stamp);
+    return (await client.call("bot.memory.undo-import", { botId, undo })) as { removed: number };
   },
   async shareMemoryItem(command, { client }) {
     heldTo(client, command.stamp);

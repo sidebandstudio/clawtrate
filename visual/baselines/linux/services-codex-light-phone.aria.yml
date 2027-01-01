@@ -2,7 +2,7 @@
 - region "Slack":
   - button "Back to Connections": Connections
   - heading "Slack" [level=3]
-  - text: Ask a bot from your Slack direct messages. Your bots run on Codex. Not available here yet.
+  - text: Ask a bot from your Slack direct messages. This works with Claude Code bots for now. Yours run on Codex.
   - button "Add to Slack" [disabled]
   - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - status

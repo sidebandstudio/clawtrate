@@ -55,6 +55,7 @@ import {
   owner,
   SECRET,
   serve,
+  until,
   type Frame,
   type Peer,
 } from "./socket.ts";
@@ -81,13 +82,6 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const settle = () => sleep(150);
 
 let ids = 0;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
   const id = `ask-${++ids}`;
@@ -2318,7 +2312,7 @@ describe("notifications to a closed device", () => {
         const card = { kind, prompt: "Which?", options, status: "open", ...more };
         commit("turn.request", { turnId, requestId: `r-${++ids}`, ...card });
       };
-      return { record, db, commit, chat, runs, told, end, ask, clock, port, tokens };
+      return { record, db, commit, chat, runs, told, end, ask, clock, port, tokens, sender };
     }
 
     it("#8894: a phone whose network went is told of a reply unread for its own person", async () => {
@@ -2332,6 +2326,66 @@ describe("notifications to a closed device", () => {
       expect(await told(0, () => end(turnId))).toEqual([]);
       const { id } = db.prepare("SELECT id FROM devices WHERE person_id = 'sam'").get()!;
       expect(await told(1, () => cutOff(me, clock, String(id)))).toEqual(["finished sam"]);
+    });
+
+    it("#7276: a retry goes only to people who can still answer this approval", async () => {
+      const { chat, runs, ask, commit, sender, clock } = await people();
+      const turn = runs(chat(FROM.sam), FROM.sam);
+      const timers = vi.spyOn(clock, "after");
+      for (let i = 0; i < 3; i++) sender.answerNext(503);
+      ask(turn, "approval");
+      await expect
+        .poll(() => timers.mock.calls.filter(([ms]) => ms === PUSH_RETRY_MS).length)
+        .toBe(3);
+      commit("person.role.set", { personId: "kit", role: "member" });
+      clock.advance(PUSH_RETRY_MS);
+      await sender.received(5);
+      await settle();
+      const addresses = parsed(sender).map((body) => body.address);
+      expect(addresses.slice(0, 3).sort()).toEqual(["kit", "marked", "noor"]);
+      expect(addresses.slice(3).sort()).toEqual(["marked", "noor"]);
+    });
+
+    it("#7276: a question is sent again while it still waits, also once its run ended, and not once it was skipped", async () => {
+      for (const skipped of [false, true]) {
+        const { chat, runs, ask, end, commit, sender, clock } = await people();
+        const turnId = runs(chat(FROM.sam), FROM.sam);
+        const timers = vi.spyOn(clock, "after");
+        sender.answerNext(503);
+        ask(turnId, "question", { requestId: "q1" });
+        await expect.poll(() => timers.mock.calls.map(([ms]) => ms)).toContain(PUSH_RETRY_MS);
+        const skip = { turnId, requestId: "q1", answer: { optionId: "decline" } };
+        if (skipped) commit("request.answer", skip, FROM.sam);
+        else end(turnId);
+        clock.advance(PUSH_RETRY_MS);
+        if (!skipped) await sender.received(3);
+        await settle();
+        const questions = parsed(sender).filter((body) => body.kind === "question");
+        expect(questions).toHaveLength(skipped ? 1 : 2);
+        for (const each of questions) {
+          expect(each).not.toHaveProperty("requestId");
+          expect(each).not.toHaveProperty("waiting");
+        }
+      }
+    });
+
+    it("#7276: an approval isn't sent again once its run was stopped or ended", async () => {
+      for (const how of ["stopped", "ended"]) {
+        const { chat, runs, ask, end, commit, sender, clock } = await people();
+        const turnId = runs(chat(FROM.sam), FROM.sam);
+        const timers = vi.spyOn(clock, "after");
+        for (let i = 0; i < 3; i++) sender.answerNext(503);
+        ask(turnId, "approval");
+        await expect
+          .poll(() => timers.mock.calls.filter(([ms]) => ms === PUSH_RETRY_MS).length)
+          .toBe(3);
+        if (how === "stopped") commit("turn.stop", { turnId }, FROM.sam);
+        else end(turnId);
+        clock.advance(PUSH_RETRY_MS);
+        await settle();
+        const approvals = parsed(sender).filter((body) => body.kind === "approval");
+        expect(approvals, how).toHaveLength(3);
+      }
     });
 
     it("#3617: how a run ended is told only to the person whose chat it is, and a removed person's chat is the original owner's", async () => {
@@ -3102,6 +3156,22 @@ describe("notifications to a closed device", () => {
     await settle();
     expect(sender.bodies).toHaveLength(4);
     expect(lines).toEqual([PUSH_FAILED_LINE]);
+  });
+
+  it("#7276: a retry drops the approval answered on the Mac while the phone was away", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock } = await engineWith([[ANSWERABLE]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me, ADDRESS, { key: phoneKey().key });
+    const timers = vi.spyOn(clock, "after");
+    sender.answerNext(503);
+    await message(me, taskId, "request.changed");
+    await expect.poll(() => timers.mock.calls.map(([ms]) => ms)).toContain(PUSH_RETRY_MS);
+    const { turnId, requestId } = parsed(sender)[0]!;
+    await command(me, "request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+    clock.advance(PUSH_RETRY_MS);
+    await settle();
+    expect(parsed(sender).filter((body) => body.kind === "approval")).toHaveLength(1);
   });
 
   for (const change of ["quiet hours start", "finished is switched off", "nothing changes"]) {

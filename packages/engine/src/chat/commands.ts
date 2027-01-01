@@ -14,7 +14,7 @@ import {
 } from "../turns/speaker.ts";
 import { pausedBy, reachedText } from "../turns/week-limit.ts";
 import type { ChatService } from "../wire/frames.ts";
-import { saidNames } from "./file-names.ts";
+import { nameOf, saidNames } from "./file-names.ts";
 import { CLOSED } from "./work.ts";
 
 /** Removes a message that has no turn. */
@@ -24,8 +24,24 @@ const goes = ({ id, taskId }: { id: string; taskId: string }) => ({
   payload: { turnId: id, messageId: id },
 });
 
-const missingLine = (names: readonly string[], via: ChatService): string =>
-  `[Clawtrate couldn't get ${saidNames(names)} from ${SERVICE_NAMES[via]}.]`;
+const missingLine = (names: string, via: ChatService): string =>
+  `Clawtrate couldn't get ${names} from ${SERVICE_NAMES[via]}.`;
+
+/** The reply names each missing file once, including those the bot left out. */
+export function withMissing(text: string, missing: readonly string[], via: ChatService): string {
+  const names = new Set<string>();
+  for (const name of missing) {
+    const said = saidNames([name]);
+    if (text.includes(said)) continue;
+    if (name.trim() && (text.includes(name) || text.includes(nameOf(name)))) continue;
+    names.add(said);
+  }
+  const rest = [...names];
+  const last = rest.pop();
+  if (last === undefined) return text;
+  const list = rest.length ? `${rest.join(", ")} and ${last}` : last;
+  return `${text}\n\n${missingLine(list, via)}`;
+}
 
 /** The words of a message without that line. */
 export const withoutMissing = (text: string): string =>
@@ -120,7 +136,10 @@ export const CHAT_DECIDERS: Record<string, Decider> = {
       };
       const carried = messageFiles(state, task.id, ids);
       if ("refused" in carried) return carried;
-      const text = [message.text.trim(), missing.length > 0 && missingLine(missing, via)];
+      const text = [
+        message.text.trim(),
+        missing.length > 0 && `[${missingLine(saidNames(missing), via)}]`,
+      ];
       const speaker = carriedRoutine(state, { person, allowed: "operate" });
       const from = {
         ...{ via, botId, files: carried.files },

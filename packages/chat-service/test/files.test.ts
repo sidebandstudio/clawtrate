@@ -1,4 +1,4 @@
-import { chatFilePath } from "@clawtrate/core";
+import { CHAT_PROTOCOL, chatFilePath, chatFileText } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LINES } from "../src/words.ts";
 import { engineKey, type EngineKey } from "./stand-ins.ts";
@@ -66,6 +66,64 @@ describe("a file for the engine", () => {
     world.pass(10 * 60_000 + 1);
     expect((await world.file(own, "GET", path)).status).toBe(404);
     expect(world.slack.carried).toHaveLength(1);
+  });
+
+  it("#6381: is read and taken only by the version its request says, which the service has to take", async () => {
+    const { linkId } = await withFile();
+    const reads = async (...version: [number, (string | null)?]) =>
+      (
+        await world.file(
+          own,
+          "GET",
+          chatFilePath(linkId, "F0IN"),
+          {},
+          undefined,
+          undefined,
+          version,
+        )
+      ).status;
+    const gives = async (...version: [number, (string | null)?]) => {
+      const given = { name: "plan.txt", size: "5" };
+      const path = chatFilePath(linkId);
+      return (await world.file(own, "POST", path, given, "hello", undefined, version)).status;
+    };
+    const NEXT = CHAT_PROTOCOL + 1;
+    const wrong: [number, (string | null)?][] = [
+      [CHAT_PROTOCOL, null],
+      [CHAT_PROTOCOL, `0${CHAT_PROTOCOL}`],
+      [CHAT_PROTOCOL, `${CHAT_PROTOCOL}.0`],
+      [CHAT_PROTOCOL, String(NEXT)],
+      [CHAT_PROTOCOL - 1, String(CHAT_PROTOCOL)],
+      [CHAT_PROTOCOL - 1],
+      [NEXT],
+    ];
+    for (const version of wrong) {
+      expect(await reads(...version), String(version)).toBe(401);
+      expect(await gives(...version), String(version)).toBe(401);
+    }
+    expect(world.slack.carried).toEqual([]);
+    expect(await reads(CHAT_PROTOCOL)).toBe(200);
+    expect(await gives(CHAT_PROTOCOL)).toBe(200);
+    // A service of the next version goes by what each request was signed for.
+    world.protocol = NEXT;
+    expect(await reads(CHAT_PROTOCOL)).toBe(401);
+    expect(await reads(NEXT)).toBe(200);
+    expect(await gives(NEXT)).toBe(200);
+  });
+
+  it("#6381: a request is signed with its version, its place, its time and what it brings", () => {
+    const given = {
+      origin: "https://chat.example.com",
+      method: "POST",
+      path: "/file/link-1",
+      at: 1_800_000_000_000,
+      name: "plan%20b.txt",
+      size: "5",
+      send: "{}",
+    } as const;
+    expect(chatFileText(given, 7)).toBe(
+      "clawtrate chat file 7\nhttps://chat.example.com\nPOST /file/link-1\n1800000000000\nplan%20b.txt\n5\n{}",
+    );
   });
 
   it("#4187: one of someone else's is never given, whether they wrote the message or it only links to it", async () => {

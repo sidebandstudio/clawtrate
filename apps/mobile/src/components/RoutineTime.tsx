@@ -205,12 +205,12 @@ export function RoutineTime({
                 paddingBottom: S["space-2"],
               }}
             >
-              {/* A narrow scale's few labels in the clock the picker above shows. */}
-              {(compact
-                ? new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12
+              {/* In the clock the picker above shows. */}
+              {(!new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12
+                ? ["00", "06", "12", "18", "24"]
+                : compact
                   ? ["12 AM", "Noon", "12 AM"]
-                  : ["00", "06", "12", "18", "24"]
-                : ["12 AM", "6 AM", "Noon", "6 PM", "12 AM"]
+                  : ["12 AM", "6 AM", "Noon", "6 PM", "12 AM"]
               ).map((label, i) => (
                 <Txt key={i} size={S["text-xs"]} color="text-muted" maxFontSizeMultiplier={1.6}>
                   {label}

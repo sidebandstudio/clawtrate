@@ -21,9 +21,13 @@ import { cardSetting, settingCommand } from "../src/setting-changes.ts";
 import { copyBot, deleteBot } from "../src/tools/asked-bots.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED } from "../src/tools/asking.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
+import { setAsking, setInstructions, setJob } from "../src/tools/own-settings.ts";
+import { renameBot } from "../src/tools/rename-bot.ts";
+import { setEffort } from "../src/tools/run-settings.ts";
+import { setBotPicture } from "../src/tools/set-bot-picture.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type { From } from "../src/turns/speaker.ts";
-import { commandScope } from "../src/wire/scopes.ts";
+import { callScope, commandScope } from "../src/wire/scopes.ts";
 import { addPerson, recordPath, testConnection, testRecord } from "./helpers.ts";
 
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -658,13 +662,9 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.bot("writer")?.status).toBe("removed");
   });
 
-  it("#3873: a bot never deletes itself, one at work, one whose folder is missing or one of another computer, and asks nothing", async () => {
+  it("#3873: a bot never deletes one at work, one whose folder is missing or one of another computer, and asks nothing", async () => {
     const e = await bots();
     e.asked();
-    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
-      refused:
-        "You can't delete yourself: this chat would go with you. Only the person can delete you.",
-    });
     e.asked("writer");
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
       refused: "That bot is working on a task. Stop it first.",
@@ -683,6 +683,54 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     });
     expect(e.cards).toEqual([]);
     expect(e.ids().map((id) => e.bot(id)?.status)).toEqual(["ready", "ready", "ready"]);
+  });
+
+  it("#9117: asked by the person, a bot deletes itself after one card that says what goes, its run stops, and it comes back", async () => {
+    const e = await bots();
+    const turnId = e.asked();
+    e.answers.push(DECLINE, ALLOW);
+    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({ refused: DECLINED });
+    expect(e.cards[0]!.prompt).toBe(
+      "Delete Ana? It leaves your sidebar with this chat, its other tasks and its routines. Its " +
+        "folder stays on this computer. You can undo this only right after, on your computer " +
+        "with this chat open.",
+    );
+    expect(e.bot("ana")?.status).toBe("ready");
+    expect(await e.call(deleteBot, { bot: "Ana" })).toBe(
+      "You are being deleted, and this run ends now. Say nothing more.",
+    );
+    expect(e.record.view((state) => state.turn(turnId))?.stopRequested).toBe(true);
+    await e.worker.drain();
+    expect(e.cards).toHaveLength(2);
+    expect(e.bot("ana")?.status).toBe("removed");
+    expect(readdirSync(join(e.root, ".removed"))).toHaveLength(1);
+    e.ok("bot.restore", { botId: "ana" });
+    await e.worker.drain();
+    expect(e.bot("ana")?.status).toBe("ready");
+    expect(existsSync(join(e.root, "ana"))).toBe(true);
+    expect(e.said().at(-1)).toMatchObject({ text: "Ana was deleted.", change: { undone: true } });
+  });
+
+  it("#9117: no routine or other bot can bring up the card that deletes a bot itself, nor can a run while it has more work", async () => {
+    const e = await bots();
+    e.routine();
+    expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
+      refused: expect.stringContaining("only when the person asks for it"),
+    });
+    const f = await bots();
+    await f.messaged();
+    expect(await f.call(deleteBot, { bot: "Ana" })).toEqual({ refused: expect.any(String) });
+    const g = await bots();
+    g.asked();
+    const other = String(g.ok("task.create", { botId: "ana" }).events[0]?.taskId);
+    g.ok("message.send", { taskId: other, text: "Count the birds." });
+    expect(await g.call(deleteBot, { bot: "Ana" })).toEqual({
+      refused: expect.stringContaining("You have more work going or waiting."),
+    });
+    for (const each of [e, f, g]) {
+      expect(each.cards).toEqual([]);
+      expect(each.bot("ana")?.status).toBe("ready");
+    }
   });
 
   it("#3873: a run another bot began deletes nothing, with no card, and a bot renamed or at work by the yes stays", async () => {
@@ -804,5 +852,190 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.said()).toMatchObject([
       { text: "Ana deleted Writer.", change: { changeId: receipt.commandId, undone: false } },
     ]);
+  });
+});
+
+describe("#9114: a bot changes another bot when the person asks", () => {
+  const EFFORTS = [{ id: "m-1", name: "M1", efforts: ["low", "medium", "high"], isDefault: true }];
+  const lastLine = (e: Awaited<ReturnType<typeof bots>>) => e.said().at(-1);
+  const undo = async (e: Awaited<ReturnType<typeof bots>>) => {
+    const { receipt } = e.commit("setting.undo", { changeId: lastLine(e)!.change!.changeId });
+    await e.worker.drain();
+    return receipt;
+  };
+
+  it("#9114: renames it at once, with the line and its Undo in the chat the person asked in", async () => {
+    const e = await bots();
+    e.asked();
+    const text = await e.call(renameBot, { name: "Hugo", bot: "kit" });
+    expect(text).toBe("Kit's name is now Hugo.");
+    expect(e.cards).toEqual([]);
+    expect(e.bot("kit")?.name).toBe("Hugo");
+    expect(e.bot("ana")?.name).toBe("Ana");
+    expect(lastLine(e)).toMatchObject({
+      text: "Ana renamed Kit to Hugo.",
+      change: { setting: "bot-name:kit", botId: "ana", from: "Kit", to: "Hugo", undone: false },
+    });
+    expect(await undo(e)).toMatchObject({ status: "accepted" });
+    expect(e.bot("kit")?.name).toBe("Kit");
+    expect(lastLine(e)?.change).toMatchObject({
+      undone: true,
+      undoneText: "Hugo is called Kit again.",
+    });
+  });
+
+  it("#9114: a name given since takes the Undo away, and a name another bot has is refused", async () => {
+    const e = await bots();
+    e.asked();
+    expect(await e.call(renameBot, { name: "Writer", bot: "Kit" })).toEqual({
+      refused: "Another bot is already called Writer.",
+    });
+    await e.call(renameBot, { name: "Hugo", bot: "Kit" });
+    e.ok("bot.rename", { botId: "kit", name: "Otto" });
+    await e.worker.drain();
+    expect(lastLine(e)?.change?.replacedBy).toBeDefined();
+    expect(await undo(e)).toMatchObject({ status: "refused" });
+    expect(e.bot("kit")?.name).toBe("Otto");
+  });
+
+  it("#9114: changes its picture at once, with Undo", async () => {
+    const e = await bots();
+    const before = e.bot("kit")?.picture;
+    e.asked();
+    const owl = { creature: "owl", colour: "teal" };
+    await e.call(setBotPicture, { ...owl, bot: "Kit" });
+    expect(e.bot("kit")?.picture).toEqual(owl);
+    expect(lastLine(e)).toMatchObject({
+      text: "Ana changed Kit's picture.",
+      change: { setting: "bot-picture:kit", botId: "ana" },
+    });
+    expect(await undo(e)).toMatchObject({ status: "accepted" });
+    expect(e.bot("kit")?.picture).toEqual(before);
+  });
+
+  it("#9114: 'make Kit think harder' is one level up at once, with Undo", async () => {
+    const e = await bots();
+    e.ok("subscription.models", { subscriptionId: "codex", models: EFFORTS, at: 1 });
+    e.ok("bot.update", { botId: "kit", model: "m-1", effort: "medium" });
+    await e.worker.drain();
+    e.asked();
+    const text = await e.call(setEffort, { effort: "higher", bot: "Kit" });
+    expect(text).toContain("Ana changed how hard Kit thinks from Medium to High.");
+    expect(text).toContain("It holds from Kit's next run.");
+    expect(e.cards).toEqual([]);
+    expect(e.bot("kit")?.effort).toBe("high");
+    expect(await e.call(setEffort, { effort: "higher", bot: "Kit" })).toBe(
+      "Kit's effort is already High, the highest its model offers. Nothing was changed.",
+    );
+    expect(await undo(e)).toMatchObject({ status: "accepted" });
+    expect(e.bot("kit")?.effort).toBe("medium");
+    expect(lastLine(e)?.change?.undoneText).toBe("Kit thinks at Medium again.");
+  });
+
+  it("#9114: a new job goes only by the person's yes on a card that shows it", async () => {
+    const e = await bots();
+    const job = () => readFileSync(join(e.root, "kit", "SOUL.md"), "utf8");
+    e.asked();
+    e.answers.push(DECLINE, ALLOW);
+    const given = { job: "Plans the garden.", bot: "Kit" };
+    expect(await e.call(setJob, given)).toEqual({ refused: DECLINED });
+    expect(job()).toBe("Kit's job.\n");
+    expect(await e.call(setJob, given)).toBe("Kit's job is now: Plans the garden.");
+    expect(e.cards[1]).toMatchObject({
+      prompt: "Change Kit's job?\nIts new job: Plans the garden.",
+      text: "New job:\nPlans the garden.\n\nJob now:\nKit's job.",
+    });
+    const key = cardSetting(e.cards[1]!.requestId)!;
+    expect(callScope(settingCommand(key)!)).toBe("manage");
+    expect(job()).toBe("Plans the garden.\n");
+    expect(readFileSync(join(e.root, "ana", "SOUL.md"), "utf8")).toBe("Ana's job.\n");
+    expect(lastLine(e)).toMatchObject({
+      text: "Ana changed Kit's job.",
+      change: { setting: "bot-job:kit", botId: "ana", undone: false },
+    });
+    // What the job was is kept in the record, never sent with the line.
+    expect(JSON.stringify(lastLine(e)?.change)).not.toMatch(/Kit's job|Plans the garden/);
+  });
+
+  it("#9114: new instructions are shown whole on the card, and a job changed meanwhile isn't overwritten", async () => {
+    const e = await bots();
+    const file = join(e.root, "kit", "AGENTS.md");
+    e.asked();
+    const text = "Water on Mondays.\nNever on Sundays.\n";
+    e.answers.push(ALLOW, ALLOW);
+    await e.call(setInstructions, { text, bot: "Kit" });
+    expect(e.cards[0]).toMatchObject({
+      prompt: "Replace Kit's instructions with this text?",
+      text,
+    });
+    expect(readFileSync(file, "utf8")).toBe(text);
+    e.meanwhile.push(() => writeFileSync(file, "Mine.\n"));
+    expect(await e.call(setInstructions, { text: "Other.\n", bot: "Kit" })).toMatchObject({
+      refused: expect.stringContaining("Nothing was changed."),
+    });
+    expect(readFileSync(file, "utf8")).toBe("Mine.\n");
+    const long = "a".repeat(20_001);
+    expect(await e.call(setInstructions, { text: long, bot: "Kit" })).toMatchObject({
+      refused: expect.stringContaining("too long to show the person on a card"),
+    });
+  });
+
+  it("#9114: turning its asking on goes at once, and turning it off asks on a card", async () => {
+    const e = await bots();
+    e.asked();
+    await e.call(setAsking, { on: true, bot: "Kit" });
+    expect(e.cards).toEqual([]);
+    expect(e.bot("kit")?.permissions).toBe("ask");
+    expect(lastLine(e)?.text).toBe("Ana turned on Ask before changes for Kit.");
+    e.answers.push(DECLINE, ALLOW);
+    expect(await e.call(setAsking, { on: false, bot: "Kit" })).toEqual({ refused: DECLINED });
+    expect(e.bot("kit")?.permissions).toBe("ask");
+    await e.call(setAsking, { on: false, bot: "Kit" });
+    expect(e.cards[1]?.prompt).toContain("Let Kit work without asking you first?");
+    expect(e.bot("kit")?.permissions).toBe("full");
+    expect(await undo(e)).toMatchObject({ status: "accepted" });
+    expect(e.bot("kit")?.permissions).toBe("ask");
+  });
+
+  it("#9114: a routine's run and another bot's message change no other bot", async () => {
+    const calls: [Tool, Payload][] = [
+      [renameBot, { name: "Hugo", bot: "Kit" }],
+      [setBotPicture, { creature: "owl", colour: "teal", bot: "Kit" }],
+      [setEffort, { effort: "higher", bot: "Kit" }],
+      [setJob, { job: "Plans.", bot: "Kit" }],
+      [setInstructions, { text: "Plans.", bot: "Kit" }],
+      [setAsking, { on: false, bot: "Kit" }],
+    ];
+    for (const begin of ["routine", "messaged"] as const) {
+      const e = await bots();
+      await e[begin]();
+      const before = e.bot("kit");
+      for (const [tool, input] of calls)
+        expect(await e.call(tool, input), tool.name).toEqual({
+          refused:
+            "You can change another bot only when the person asks you to in the chat. Nothing was changed.",
+        });
+      expect(e.cards).toEqual([]);
+      expect(e.bot("kit")).toEqual(before);
+    }
+  });
+
+  it("#9114: a bot that asks before changes shows a card before it renames another", async () => {
+    const e = await bots({ permissions: "ask" });
+    e.asked();
+    e.answers.push(ALLOW);
+    await e.call(renameBot, { name: "Hugo", bot: "Kit" });
+    expect(e.cards.map(({ prompt }) => prompt)).toEqual(["Rename Kit to Hugo?"]);
+    expect(e.bot("kit")?.name).toBe("Hugo");
+  });
+
+  it("#9114: naming itself is changing itself, and a name no bot has changes nothing", async () => {
+    const e = await bots();
+    e.asked();
+    expect(await e.call(renameBot, { name: "Anna", bot: "Ana" })).toBe("Your name is now Anna.");
+    expect(lastLine(e)?.line?.kind).toBe("bot-renamed");
+    expect(await e.call(renameBot, { name: "Hugo", bot: "Otto" })).toEqual({
+      refused: "No bot has that name. Nothing was changed.",
+    });
   });
 });

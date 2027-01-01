@@ -64,7 +64,7 @@ import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { BotTeamsSection, type OpenTask } from "./settings/BotTeams.tsx";
 import { BackTo, PageActionSlot, TitleRow } from "./settings/parts.tsx";
 import { PeoplePage } from "./settings/PeoplePage.tsx";
-import { PEOPLE_NAME } from "./settings/people-words.ts";
+import { INVITE_ROW, PEOPLE_NAME } from "./settings/people-words.ts";
 import { skillsGone, skillsShown, useSkillsSection } from "./settings/SkillsPage.tsx";
 import { UpdatesPage } from "./settings/UpdatesPage.tsx";
 import {
@@ -792,6 +792,7 @@ export function Settings({
               announce={announce}
               onComputers={() => setSection("gateway")}
               focusTitle={() => find("#b-section-title")?.focus()}
+              atInvite={initialSection === "people" && initialRow === INVITE_ROW}
             />
           ),
           foot: null,

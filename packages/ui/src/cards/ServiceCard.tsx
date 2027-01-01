@@ -5,10 +5,12 @@
 
 import type { ServiceWaitCard, ServiceWaitDecision } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { OpenPlace } from "../connections/ServiceDialogs.tsx";
 import { useCardEnv } from "./context.tsx";
 import { DecideButton } from "./DecideButton.tsx";
 import { FileIcon } from "./parts.tsx";
 import {
+  postPlace,
   pressWords,
   serviceCard,
   readFirstLine,
@@ -217,6 +219,7 @@ export function ServiceCardView({
       <p className="request-summary mail-line" role={open ? undefined : "status"}>
         {line}
       </p>
+      {open && wait.link && <OpenPlace at={wait.link} name={postPlace(wait)} />}
       {shown && (
         <ReplyPosted
           reply={shown}

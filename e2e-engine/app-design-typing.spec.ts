@@ -108,7 +108,7 @@ test("#7316: words typed in an app stay when another device chooses its new desi
   }
 });
 
-test("#7855: Open in Apps keeps the form in the chat for the way back and leaves a different unfinished entry in Apps alone", async ({
+test("#7855: Open in Apps brings the form from the chat, gives it back on the way back and leaves a different unfinished entry in Apps alone", async ({
   page,
 }) => {
   // This check needs the card make_app hands over in the chat. Allow for its design check.
@@ -139,16 +139,39 @@ test("#7855: Open in Apps keeps the form in the chat for the way back and leaves
     const apps = view.frameLocator("iframe").getByLabel("Job");
     await chat.fill("Water the beans");
     await open.click();
+    await expect(apps).toHaveValue("Water the beans");
+    await apps.fill("Water the peas");
+    const back = async () => {
+      await view.getByRole("button", { name: "Back to apps" }).click();
+      await view.getByRole("button", { name: "Back to conversation" }).click();
+    };
+    await back();
+    await expect(chat).toHaveValue("Water the peas");
+
+    // With nothing unfinished in the chat, Apps has a form of its own.
+    await chat.fill("");
+    await open.click();
     await expect(apps).toHaveValue("");
     await apps.fill("Prune roses");
-    await view.getByRole("button", { name: "Back to apps" }).click();
-    await view.getByRole("button", { name: "Back to conversation" }).click();
-    await expect(chat).toHaveValue("Water the beans");
+    await back();
+    await expect(chat).toHaveValue("");
 
+    const wide = page.viewportSize()!;
     await page.setViewportSize({ width: 390, height: 844 });
     await chat.fill("Buy seeds");
     await open.click();
+    const ask = page.getByRole("alertdialog", { name: "Open in Apps?" });
+    await expect(ask).toContainText(
+      "The form in Apps has other unsaved changes. What you typed here stays in this chat.",
+    );
+    await ask.getByRole("button", { name: "Keep editing" }).click();
+    await expect(chat).toHaveValue("Buy seeds");
+    await open.click();
+    await ask.getByRole("button", { name: "Open in Apps" }).click();
     await expect(apps).toHaveValue("Prune roses");
+    await page.setViewportSize(wide);
+    await back();
+    await expect(chat).toHaveValue("Buy seeds");
     const { records } = await seedCommand<AppRecordsPage>(url, (stamp, state) => ({
       type: "readAppRecords",
       appId: state.apps![0]!.id,

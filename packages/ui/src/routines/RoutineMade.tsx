@@ -2,7 +2,7 @@
 // words Routines has, opening to what was saved then. That is a receipt and never changes: what holds
 // now, once the routine was changed, is said apart from it. Only its id says which routine it is, so
 // the link opens that one, whatever it is called now, and goes once Routines doesn't have it.
-import { validTimeZone, type RoutineMade } from "@clawtrate/core";
+import { CLOCK_HOURS, validTimeZone, type RoutineMade } from "@clawtrate/core";
 import { useContext, useEffect, useSyncExternalStore } from "react";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { BriefShellContext } from "../brief/BriefReply.tsx";
@@ -17,7 +17,7 @@ const dated = (ms: number, timeZone: string): string => {
   const part = (more: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat("en-US", { timeZone, ...more }).format(ms);
   const day = part({ month: "short", day: "numeric", year: "numeric" });
-  return `${day} at ${part({ hour: "numeric", minute: "2-digit" })}`;
+  return `${day} at ${part({ hour: "numeric", minute: "2-digit", ...CLOCK_HOURS })}`;
 };
 
 const noSubscribe = () => () => {};

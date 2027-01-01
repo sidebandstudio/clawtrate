@@ -26,7 +26,7 @@ import {
 } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
-import { isMembers } from "../access.ts";
+import { isMembers, seesProfile } from "../access.ts";
 import { ACCESS_WORDS } from "../connections/words.ts";
 import {
   asksForMac,
@@ -68,7 +68,7 @@ import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { EngineMemory } from "../memory/EngineMemory.tsx";
-import { USES_PROFILE, usesProfileLine } from "../memory/memory-groups.ts";
+import { USES_OWNERS_PROFILE, USES_PROFILE, usesProfileLine } from "../memory/memory-groups.ts";
 import { StartTasksRow } from "./StartTasks.tsx";
 import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
@@ -652,6 +652,7 @@ export function BotSettings({
       key={`uses-profile-${bot.id}`}
       name={name}
       on={bot.usesProfile}
+      yours={seesProfile(connection)}
       admin={admin}
       save={async (on) => {
         await bridge.invoke({
@@ -871,7 +872,6 @@ export function BotSettings({
     </div>
   );
 
-  // --- The tab's first page --------------------------------------------------------------
   if (view === "main") {
     // One that doesn't count where the bot runs now isn't shown as chosen, so it can be chosen again.
     const needed = binding.modelChoice === "needed";
@@ -1205,7 +1205,6 @@ export function BotSettings({
     );
   }
 
-  // --- Change account ----------------------------------------------------------------------
   if (view === "change") {
     const list = accounts.accounts;
     const current = binding.account;
@@ -1390,7 +1389,6 @@ export function BotSettings({
     );
   }
 
-  // --- The Account page --------------------------------------------------------------------
   const changeButton = (label: string, primary: boolean) =>
     admin && (
       <div className="b-actions" style={{ marginTop: 14 }} key="change">
@@ -1458,15 +1456,20 @@ export function BotSettings({
   );
 }
 
-/** "Uses your profile": on while the bot's record says the person's profile goes into its turns. */
+/**
+ * "Uses your profile": on while the bot's record says the owner's profile goes into its turns; to
+ * anyone else (`yours` false) it is the owner's.
+ */
 function ProfileSwitch({
   name,
   on,
+  yours,
   admin,
   save,
 }: {
   name: string;
   on: boolean;
+  yours: boolean;
   admin: boolean;
   save: (on: boolean) => Promise<void>;
 }) {
@@ -1475,9 +1478,9 @@ function ProfileSwitch({
     <FastSwitch
       id="bot-uses-profile"
       testId="bot-uses-profile"
-      label={USES_PROFILE}
+      label={yours ? USES_PROFILE : USES_OWNERS_PROFILE}
       on={going ?? on}
-      line={error ?? usesProfileLine(name, going ?? on)}
+      line={error ?? usesProfileLine(name, going ?? on, yours)}
       disabled={!admin || going !== null}
       refused={error !== null}
       onSwitch={press}

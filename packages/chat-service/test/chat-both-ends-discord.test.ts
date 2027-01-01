@@ -1,6 +1,6 @@
 // A message at Discord, from what a person types to what they see: `chat-both-ends.ts`.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { soon } from "../../engine/test/chat-service-stand-in.ts";
+import { soon, underQuestion } from "../../engine/test/chat-service-stand-in.ts";
 import { EngineRoom } from "../src/engine-room.ts";
 import { LINES } from "../src/words.ts";
 import { ANSWER, COMMAND, MINUTE, POSTED, talks, WRITTEN } from "./chat-both-ends.ts";
@@ -35,9 +35,11 @@ it.each(["command", "written"] as const)(
     if (way === "written") gateway.next.push(held.promise);
     const release = way === "written" ? held.resolve : discord.hold(`POST /webhooks/${APP}/T`);
     onTestFinished(() => release());
+    // A command shows nobody else what it asked.
+    const posted = underQuestion(ANSWER, way === "written" ? "" : "Is the light on?");
     const posts = () =>
       (way === "written" ? gateway.asked : discord.calls).filter(
-        ({ call, body }) => call.startsWith("POST ") && body.content === ANSWER,
+        ({ call, body }) => call.startsWith("POST ") && body.content === posted,
       ).length;
     await person.presses("Post", "channel");
     await soon(() => expect(posts()).toBe(1));
@@ -227,4 +229,57 @@ describe("a working line at Discord that the service never heard back about", ()
       await answers();
     },
   );
+});
+
+/** All that stands in the channel and its threads, in no order: the two aren't one place. */
+const stands = (person: ReturnType<typeof WRITTEN.at>, lines: string[]) =>
+  soon(() => expect(person.sees("channel").toSorted()).toEqual(lines.toSorted()));
+
+it("#5897: a new chat by mention shows only a fixed confirmation in the thread", async () => {
+  const ends = await bothEnds();
+  const person = WRITTEN.at(ends);
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  await person.types("new chat", "channel");
+  await stands(person, [...before, LINES.serverNewChat()]);
+  await ends.quiet();
+  expect(ends.given).toEqual([]);
+});
+
+it("#5897: when Discord refuses thread writes the answer waits in Clawtrate and only the permission notice appears", async () => {
+  const ends = await bothEnds();
+  const person = WRITTEN.at(ends);
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const release = ends.holds(ANSWER);
+  const { gateway } = ends.server;
+  const denied = () => new Response("{}", { status: 403 });
+  gateway.next.push(null, denied(), null, denied(), denied());
+  await person.types("Is the light on?", "channel");
+  const only = [...before, LINES.noThreadWrite()];
+  await stands(person, only);
+  release();
+  await soon(() => expect(gateway.next).toEqual([]));
+  await ends.world.host.settled();
+  const text = underQuestion(ANSWER, "");
+  expect(await ends.engine.waiting()).toMatchObject([{ reply: { text } }]);
+  await stands(person, only);
+});
+
+it("#5897: a mention still gets a card and Post after sixteen quiet minutes", async () => {
+  const ends = await bothEnds();
+  const person = WRITTEN.at(ends);
+  await ends.link(person, "channel");
+  const before = person.sees("channel");
+  const release = ends.holds(ANSWER);
+  await person.types("Is the light on?", "channel");
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await ends.passes(16 * MINUTE);
+  await soon(() => expect(ends.engine.links()?.reachable).toBe(true));
+  release();
+  await stands(person, [...before, ...WRITTEN.ready!]);
+  await person.presses("See it", "channel");
+  await stands(person, [...before, ...WRITTEN.card(ANSWER)]);
+  await person.presses("Post", "channel");
+  await stands(person, [...before, ANSWER, POSTED]);
 });

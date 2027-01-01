@@ -221,7 +221,9 @@ export {
   SIGN_IN_CODE_MAX_CHARS,
   SIGN_IN_LIMIT_MS,
   SIGN_IN_FIND_MS,
+  SIGN_IN_LINK_WAIT_MS,
   SIGN_IN_LOOK_MS,
+  SIGN_IN_SLOW_MS,
   SIGN_IN_OUTPUT_MAX_CHARS,
   setUpStarter,
   spawnAwayProgram,
@@ -230,6 +232,7 @@ export {
   type AwayChild,
   type InstallAnswer,
   type SetUpChild,
+  type SignInReads,
   type SetUpEnd,
   type SignInAnswer,
   type StartAwayProgram,
@@ -243,7 +246,7 @@ export {
   signInWithoutPluginsLine,
   withInstallerFolders,
 } from "./agents/installers.ts";
-export { NO_SPACE_LINE } from "./record-copy.ts";
+export { DISK_FULL_LINE, NO_SPACE_LINE } from "./record-copy.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
 export {
   EngineHeldError,

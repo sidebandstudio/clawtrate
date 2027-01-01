@@ -148,6 +148,14 @@ it("#4187: a run that ends without a word is told of too", async () => {
   expect(said()).toEqual([failed("again")]);
 });
 
+it("#5898: a missing file alone gives no answer to post", async () => {
+  const { service, said } = await asked([{ type: "pause", ms: 1 }], DIRECT.placeId, {
+    files: [{ id: "F1", name: "notes.txt", type: "", size: 0, unreadable: true }],
+  });
+  expect(said()).toEqual([failed("again")]);
+  expect(service.texts()).toEqual([]);
+});
+
 it("#4187: an answer that couldn't be posted is said to be in Clawtrate", async () => {
   const service = await chatService();
   service.sending = ({ what }) =>
@@ -255,6 +263,7 @@ it("#4187: the engine after it says that again too, as the same one and of its o
   // The service takes nothing said more than half a day before.
   const clock = steppedClock();
   clock.advance(13 * HOUR);
+  service.ahead += 13 * HOUR;
   await chatEngine(service, { home: engine.home, clock });
   await soon(() => expect(said()).toEqual([failed("signed-out"), failed("signed-out")]));
   const [first, again] = service.sends;

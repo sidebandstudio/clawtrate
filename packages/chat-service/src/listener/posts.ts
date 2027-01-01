@@ -77,6 +77,7 @@ export interface GatewayAddress {
   resetAfterMs: number;
 }
 export interface Posts {
+  expire(at: number): void;
   call(call: ListenerCall, file?: ReadableStream<Uint8Array>): Promise<CallAnswer>;
   /** "refused" when Discord doesn't take the login, null when it can't say now. */
   gateway(): Promise<GatewayAddress | "refused" | null>;
@@ -98,6 +99,9 @@ export function createPosts(given: {
   const rests = new Map<string, number>();
   /** Who read a line that comes once an hour, and until when that is enough. */
   const told = new Map<string, number>();
+  const expire = (at: number) => {
+    for (const [one, until] of told) if (until <= at) told.delete(one);
+  };
   /** The app's role in each server where someone named one, and until when that is good. */
   const roles = new Map<string, { id: Promise<string | null>; until: number }>();
   // Discord blocks a machine that goes on asking with a login it refused.
@@ -154,6 +158,7 @@ export function createPosts(given: {
   };
 
   return {
+    expire,
     ownRole(server, me) {
       for (const [one, { until }] of roles) if (until <= now()) roles.delete(one);
       const known = roles.get(server);
@@ -191,7 +196,7 @@ export function createPosts(given: {
       const rest = Math.max(rests.get("all") ?? 0, rests.get(kind) ?? 0) - now();
       if (rest > 0) return { ok: false, why: "slow-down", retryAfterMs: rest };
       if (hourly !== undefined) {
-        for (const [one, until] of told) if (until <= now()) told.delete(one);
+        expire(now());
         if (told.has(hourly) || told.size >= MAX_TOLD) return { ok: false, why: "refused" };
         told.set(hourly, now() + HOUR);
       }
@@ -233,7 +238,8 @@ export function createPosts(given: {
         return { ok: true, value: call.call === "server" ? { name } : { id } };
       }
       if (status === 400 && call.call === "thread" && (await read(response))?.code === HAS_THREAD)
-        return { ok: true, value: { id: call.message } };
+        // It exists, but Discord hasn't said we opened it.
+        return { ok: true, value: {} };
       await response.body?.cancel().catch(() => {});
       const why = FAILURES[status];
       return why ? { ok: false, why } : { ok: null };

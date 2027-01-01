@@ -18,6 +18,9 @@ export function plainPreview(text: string | null): string | null {
     .join(" ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // links and images
     .replace(/!?\[([^\][]*)(?:\]\([^)\s]*)?…$/, "$1…") // one the engine cut in the middle
+    // The tags a chat draws, a raised one left as it is: 10<sup>3</sup> is not 103.
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/?(?:mark|kbd|sub|strong|em|b|i|u|s|del)>/gi, "")
     .replace(/[*_~`]+/g, "") // emphasis and code marks
     .replace(/(^|\s)(#{1,6}|>|[-+]|\d+\.)\s+/g, "$1") // headings, quotes, list markers
     .replace(/\s*\|\s*/g, " · ") // table cells

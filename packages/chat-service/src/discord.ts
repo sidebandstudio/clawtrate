@@ -189,6 +189,25 @@ export async function discordAnswer(response: Response): Promise<CallAnswer> {
   return why ? { ok: false, why } : { ok: null };
 }
 
+/** What the app may do in a server, by Discord's own bits: what its answer to a mention needs. */
+const SERVER_RIGHTS = [
+  1n << 10n, // View Channels
+  1n << 11n, // Send Messages
+  1n << 15n, // Attach Files
+  1n << 35n, // Create Public Threads
+  1n << 38n, // Send Messages in Threads
+].reduce((all, one) => all | one);
+
+/** Discord's own page that adds the app to a server, which whoever manages that one may. */
+export const addToServer = (applicationId: string): string =>
+  `https://discord.com/oauth2/authorize?${new URLSearchParams({
+    client_id: applicationId,
+    // It brings the commands too.
+    scope: "bot",
+    permissions: String(SERVER_RIGHTS),
+    integration_type: "0",
+  })}`;
+
 /** What the app registers at Discord, once, by hand. */
 export const DISCORD_COMMANDS = [
   {

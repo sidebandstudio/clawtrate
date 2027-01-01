@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
 import { botCallers, botReaders } from "../src/bots/work.ts";
-import { remember } from "../src/memory/index.ts";
+import { remember, replace } from "../src/memory/index.ts";
 import type { MemoryEntry } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 
@@ -294,4 +294,83 @@ describe("#6451: what can't be one note is refused, and nothing is written", () 
     const note = { botId: e.other, scope: "task", taskId: TASK, text: "Oak shelf." };
     expect(e.ask("bot.memory.write", note)).toEqual({ refused: "That conversation is gone." });
   });
+});
+
+const notes = [
+  { name: "Travel plans.md", text: "See [map](https://example.com/west)." },
+  { name: "packing.txt", text: "Pack boots." },
+];
+
+it("#8113: one Undo restores the original bytes and leaves other bots and earlier notes alone", () => {
+  const e = setUp();
+  const before = "# Trips\r\n\r\n- Leave early.";
+  e.put("bot", before);
+  const saved = e.ask("bot.memory.import", { notes });
+  if ("refused" in saved) throw new Error(saved.refused);
+  expect(
+    e
+      .notes("bot")
+      .slice(1)
+      .map((item) => item.source),
+  ).toEqual(notes.map(({ name }) => ({ by: "person", importedFile: name })));
+  const { undo } = saved.value as { undo: string };
+  expect(e.ask("bot.memory.undo-import", { botId: e.other, undo })).toHaveProperty("refused");
+  expect(e.ask("bot.memory.undo-import", { undo })).toEqual({ value: { removed: 2 } });
+  expect(e.file("bot")).toBe(before);
+  expect(e.ask("bot.memory.undo-import", { undo })).toHaveProperty("refused");
+});
+
+it("#8113: Undo keeps a bot correction, a new copy and a changed link with the same words", () => {
+  const e = setUp();
+  const more = [
+    ...notes,
+    { name: "days.txt", text: "Sunday." },
+    { name: "days.txt", text: "Monday." },
+  ];
+  const saved = e.ask("bot.memory.import", { notes: more });
+  if ("refused" in saved) throw new Error(saved.refused);
+  const { undo } = saved.value as { undo: string };
+  const bot = { by: "bot", botId: e.botId, taskId: TASK, turnId: "turn-1" } as const;
+  replace(e.place(), e.botId, TASK, "bot", "Pack boots.", "Pack shoes.", bot, Date.now());
+  const sunday = e.notes("bot").find((item) => item.text === "Sunday.")!;
+  expect(e.ask("bot.memory.remove", { id: sunday.id, revision: sunday.revision })).toHaveProperty(
+    "value",
+  );
+  e.write("bot", "Sunday.");
+  e.put("bot", e.file("bot").replace("/west", "/east"));
+  expect(e.ask("bot.memory.undo-import", { undo })).toEqual({ value: { removed: 1 } });
+  expect(e.file("bot")).toContain("/east");
+  expect(e.notes("bot").map((item) => item.text)).toEqual(["See map.", "Pack shoes.", "Sunday."]);
+  expect(e.notes("bot")[1]?.source).toEqual(bot);
+});
+
+it("#8113: an invalid or duplicate selection cannot partially import or relabel an existing note", () => {
+  const e = setUp();
+  e.put("bot", "- Pack **boots**.\n");
+  const before = e.notes("bot");
+  for (const batch of [
+    notes,
+    [notes[0], notes[0]],
+    [notes[0], { name: "../notes.txt", text: "Late." }],
+    [],
+  ]) {
+    expect(e.ask("bot.memory.import", { notes: batch })).toHaveProperty("refused");
+    expect(e.notes("bot")).toEqual(before);
+  }
+  e.put("bot", new Uint8Array([255, 10]));
+  expect(e.ask("bot.memory.import", { notes })).toHaveProperty("refused");
+  expect([...e.bytes("bot")]).toEqual([255, 10]);
+});
+
+it("#8113: Knowledge counts only notes from its own file, even when an import shares its name", () => {
+  const e = setUp();
+  expect(e.ask("bot.memory.import", { notes })).toHaveProperty("value");
+  e.again();
+  expect(e.ask("bot.references")).toMatchObject({ value: { files: [], memory: [] } });
+  const name = "packing.txt";
+  const text = "Take the tram.";
+  expect(e.ask("bot.reference.add", { name, text })).toEqual({ value: {} });
+  const from = { kind: "file", name };
+  expect(e.ask("bot.memory.add", { scope: "bot", text, from })).toHaveProperty("value");
+  expect(e.ask("bot.references")).toMatchObject({ value: { memory: [{ text, from }] } });
 });

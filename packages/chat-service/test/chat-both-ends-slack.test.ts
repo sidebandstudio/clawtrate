@@ -203,6 +203,229 @@ it("#5896: a late new chat at Slack starts the chat before the later question ru
   expect(ends.given).toHaveLength(1);
 });
 
+it("#9164: in Slack the next message goes on with the chat, and says so when that was deleted", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  await ends.link(person, "own");
+  await person.types("Is the light on?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER]));
+  ends.answer = () => "The blue one.";
+  await person.types("Which one?");
+  await soon(() => expect(person.sees()).toEqual([ANSWER, "The blue one."]));
+  await ends.quiet();
+  const first = ["person: Is the light on?", `bot: ${ANSWER}`];
+  const [chat] = await ends.chats();
+  expect(chat).toEqual([...first, "person: Which one?", "bot: The blue one."]);
+
+  await ends.engine.ask("command", "task.delete", { taskId: ends.engine.tasks()[0]!.id });
+  await person.types("And the red one?");
+  const line = "Your last chat was deleted in Clawtrate, so this is a new one.";
+  await soon(() => expect(person.sees()).toEqual([ANSWER, "The blue one.", line, "The blue one."]));
+  expect(await ends.chats()).toEqual([["person: And the red one?", "bot: The blue one."]]);
+});
+
+describe("another bot is chosen for a linked channel", () => {
+  /** Maple answers in a channel, and its person is about to give that to Cedar. */
+  const moving = async () => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const direct = await ends.link(person, "own");
+    const linkId = await ends.link(person, "channel");
+    const { request } = await ends.engine.call<{ request: string }>("channel", { linkId: direct });
+    await person.chooses("channel");
+    const place = await chosen(ends, request, "C0GENERAL");
+    const confirm = { ...place, botId: "cedar", replaces: linkId, was: "maple" };
+    /** The next question there runs once, and this bot is the one that has it. */
+    const answers = async (botId: string) => {
+      const before = new Set(ends.engine.tasks().map(({ id }) => id));
+      const given = ends.given.length;
+      await person.types("Is the light on?", "channel");
+      await soon(() => expect(person.sees("channel").at(-1)).toContain(ANSWER));
+      await ends.quiet();
+      expect(ends.given).toHaveLength(given + 1);
+      const added = ends.engine.tasks().filter(({ id }) => !before.has(id));
+      expect(added).toMatchObject([{ botId }]);
+      expect(ends.engine.links()?.links).toMatchObject([
+        { direct: true, botId: "maple", trouble: null },
+        { id: linkId, botId, trouble: null },
+      ]);
+    };
+    return { answers, confirm, ends, linkId, person };
+  };
+
+  it("#6414: the first bot goes on when the service has said yes and the engine never hears it", async () => {
+    const { answers, confirm, ends } = await moving();
+    ends.world.host.unanswered.add("link");
+    await expect(ends.engine.call("confirm", confirm)).rejects.toThrow("Nothing was");
+    ends.world.host.unanswered.delete("link");
+    // Whatever would be ended there after a while is ended by then.
+    await ends.passes(2 * MINUTE);
+    await ends.quiet();
+    await answers("maple");
+  });
+
+  it.each(["before", "after"])(
+    "#6414: exactly one bot answers when the engine starts again just %s it had the move",
+    async (when) => {
+      const { answers, confirm, ends, linkId } = await moving();
+      const link = InstallationRoom.prototype.link;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const held = vi.spyOn(InstallationRoom.prototype, "link").mockImplementation(async function (
+        this: InstallationRoom,
+        given,
+      ) {
+        const linked = await link.call(this, given);
+        if (when === "before") await promise;
+        return linked;
+      });
+      onTestFinished(() => {
+        resolve();
+        held.mockRestore();
+      });
+      const made = ends.engine.call("confirm", confirm);
+      void made.catch(() => {});
+      await soon(() => expect(held).toHaveBeenCalledOnce());
+      if (when === "after") await made;
+      const home = await ends.cutOff();
+      resolve();
+      await ends.start(home);
+      await ends.quiet();
+      expect(ends.engine.links()?.linking).toBeNull();
+      expect((await ends.world.host.everything()).includes(linkId)).toBe(true);
+      await answers(when === "before" ? "maple" : "cedar");
+    },
+  );
+
+  it("#6414: a bot answers on where another computer has the conversation, until the person says yes there", async () => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const linkId = await ends.link(person, "own");
+    const other = await ends.world.engine();
+    const { finished, request } = await ends.world.signIn(other);
+    const { placeId } = finished.places[0]!.place;
+    const face = { name: "Pip", picture: null };
+    const link = { kind: "link", linkId: "link-other", request, placeId, face };
+    expect(await other.call(link)).toMatchObject({ ok: false, why: "elsewhere" });
+    await ends.quiet();
+    await person.types("Is the light on?");
+    await soon(() => expect(person.sees()).toEqual([ANSWER]));
+    expect(ends.engine.links()?.links).toMatchObject([{ id: linkId, trouble: null }]);
+
+    expect(await other.call({ ...link, instead: true })).toMatchObject({ ok: true });
+    await soon(() =>
+      expect(ends.engine.links()?.links).toMatchObject([{ id: linkId, trouble: "moved" }]),
+    );
+    await person.types("And now?");
+    expect(await other.seen("event")).toMatchObject({ text: "And now?" });
+    expect(ends.given).toHaveLength(1);
+  });
+
+  it.each(["between the service's rooms", "on its way to the engine"])(
+    "#6414: a yes to that whose answer is lost %s leaves no link on either side, until the person links it again",
+    async (where) => {
+      const ends = await bothEnds();
+      const person = atSlack(ends);
+      const other = await ends.world.engine();
+      await ends.world.link(other);
+      const place = await person.allows("own");
+      const confirm = { ...place, botId: "maple", replaces: null, was: null };
+      expect(await ends.engine.call("confirm", confirm)).toBeNull();
+      await soon(() => expect(ends.engine.links()?.linking).toMatchObject({ elsewhere: true }));
+
+      const inside = where.startsWith("between");
+      if (inside) ends.world.host.unanswered.add("link");
+      else ends.sticks("in");
+      const made = ends.engine.call("confirm", { ...confirm, instead: true });
+      void made.catch(() => {});
+      // The service has it: the bot on the other computer has stopped.
+      const removed = await other.seen("event", (one) => one.kind === "removed");
+      expect(removed).toMatchObject({ linkId: "link-1", why: "moved" });
+      if (!inside) {
+        await soon(() => expect(ends.stuck()).toContain('"ok":true'));
+        // The line is cut. The engine comes back only to end this, so nobody waits to see it there.
+        await ends.online();
+      }
+      await expect(made).rejects.toThrow("Nothing was");
+      // Never that nothing changed.
+      await soon(() =>
+        expect(ends.engine.links()?.linking).toMatchObject({ step: "ended", why: "unsure" }),
+      );
+      ends.world.host.unanswered.delete("link");
+      await ends.passes(2 * MINUTE);
+      await soon(() => expect(ends.engine.links()?.links).toEqual([]));
+      await ends.world.host.settled();
+      expect(ends.world.host.everything()).not.toMatch(/"(link|ending):/);
+      // Its hello had gone out. Slack says that it is over too, once.
+      await ends.world.greeted("Maple");
+      const over = "No bot is linked here anymore. [Open Clawtrate]";
+      expect(person.sees()).toEqual([over]);
+      await person.types("Is the light on?");
+      expect(ends.given).toEqual([]);
+      expect(other.deliveries.filter((one) => "text" in one)).toEqual([]);
+
+      await ends.link(person, "own");
+      await person.types("And now?");
+      await soon(() => expect(person.sees()).toEqual([over, ANSWER]));
+      expect(ends.given).toHaveLength(1);
+    },
+  );
+});
+
+describe("another channel is being linked", () => {
+  /** Their own messages and a channel are linked, and Link a channel was pressed since. */
+  const asking = async () => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const linkId = await ends.link(person, "own");
+    await ends.link(person, "channel");
+    const { request } = await ends.engine.call<{ request: string }>("channel", { linkId });
+    return { ends, person, request };
+  };
+  const answered = async (ends: Ends, person: ReturnType<typeof atSlack>) => {
+    const told = () => person.sees("channel").filter((line) => line.includes("finish linking"));
+    // As that channel was linked.
+    const before = told();
+    await person.types("Is the light on?", "channel");
+    await soon(() => expect(ends.given).toHaveLength(1));
+    await soon(() => expect(person.sees("channel").join("\n")).toContain(ANSWER));
+    expect(told()).toEqual(before);
+  };
+
+  it("#6401: a question in a linked channel goes to its bot once the engine started again", async () => {
+    const { ends, person } = await asking();
+    await ends.start(await ends.cutOff());
+    await ends.quiet();
+    expect(ends.engine.links()?.linking).toBeNull();
+    await answered(ends, person);
+  });
+
+  it("#6401: so it does when only a later sign-in could let go of that linking", async () => {
+    const { ends, person } = await asking();
+    const home = await ends.cutOff();
+    ends.world.host.lost.add("release");
+    await ends.start(home);
+    await ends.quiet();
+    expect(ends.world.host.everything()).toContain("hold:");
+    ends.world.host.lost.delete("release");
+    await ends.blinks();
+    await ends.quiet();
+    await answered(ends, person);
+  });
+
+  it("#6401: that goes on over a line that was only cut, before and after the channel was chosen", async () => {
+    const { ends, person, request } = await asking();
+    await ends.blinks();
+    await ends.quiet();
+    await person.chooses("other");
+    const { placeId } = await chosen(ends, request, "C0OTHER");
+    await ends.blinks();
+    await ends.quiet();
+    await ends.engine.call("confirm", { request, placeId, botId: "maple", replaces: null });
+    await soon(() => expect(ends.engine.links()?.links).toHaveLength(3));
+    expect(ends.given).toEqual([]);
+  });
+});
+
 it("#4187: unlinked at Slack, the row stays until Slack confirms that the app's sign-in there ended", async () => {
   const ends = await bothEnds();
   const { engine, world } = ends;
@@ -277,6 +500,39 @@ it("#5895: mentioning only the app gives private help and a file alone starts a 
   expect(ends.given[0]).toContain("notes.txt");
 });
 
+it("#9162: 'Stopped.' comes once for what a Stop ended, and never while the answer still arrives", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { slack } = ends.world;
+  ends.answer = () => [{ type: "pause", ms: 60_000 }];
+  await ends.link(person, "own");
+  const first = await person.types("Is the light on?");
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await person.stops!(first);
+  await soon(() => expect(person.sees()).toEqual(["Stopped."]));
+  await person.stops!(first);
+  await ends.quiet();
+  expect(person.sees()).toEqual(["Stopped."]);
+
+  ends.answer = () => "A".repeat(4_000);
+  const posts = () => slack.of("chat.postMessage").filter(({ body }) => body.thread_ts === second);
+  const begins = ends.holds("A".repeat(4_000));
+  const second = await person.types("And the door?");
+  const release = slack.hold(second);
+  onTestFinished(release);
+  begins();
+  await soon(() => expect(posts()).toHaveLength(1));
+  await person.stops!(second);
+  release();
+  await soon(() => expect(posts()).toHaveLength(2));
+  await ends.quiet();
+  expect(
+    posts()
+      .map(({ body }) => String(body.text))
+      .join(""),
+  ).toBe("A".repeat(4_000));
+});
+
 it("#5895: Stop removes the working message when Slack declines its own status", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);
@@ -292,7 +548,7 @@ it("#5895: Stop removes the working message when Slack declines its own status",
   await soon(() => expect(person.sees()).toEqual(["Maple is working on it."]));
   await soon(() => expect(ends.given).toHaveLength(1));
   await person.stops!(thread);
-  await soon(() => expect(person.sees()).toEqual([]));
+  await soon(() => expect(person.sees()).toEqual(["Stopped."]));
   await ends.quiet();
   expect(ends.world.slack.of("chat.delete")).toHaveLength(1);
 });
@@ -606,7 +862,9 @@ describe("a channel at Slack, for someone whose direct messages are linked", () 
         ]),
       );
       const before = person.sees("channel");
-      expect(before).toEqual(["(only you) Go back to Clawtrate to finish linking this channel."]);
+      expect(before).toEqual([
+        "(only you) Go back to Clawtrate to finish linking this channel. [Open Clawtrate]",
+      ]);
       await person.types("Is the light on?", "channel");
       const card = `(only you) ${ANSWER} [Only you can see this.] [Post] [Don't post]`;
       await soon(() => expect(person.sees("channel")).toEqual([...before, card]));
@@ -643,7 +901,9 @@ describe("a channel at Slack, for someone whose direct messages are linked", () 
       // With another link there Slack's sign-in stays, so the app still hears the mention.
       await ends.link(person, "other");
       const { request } = await asks();
-      const said = ["(only you) Go back to Clawtrate to finish linking this channel."];
+      const said = [
+        "(only you) Go back to Clawtrate to finish linking this channel. [Open Clawtrate]",
+      ];
       if (when === "after it") {
         await person.chooses("channel");
         await chosen(ends, request, CHANNEL);
@@ -785,4 +1045,59 @@ describe("a bot that may read its linked Slack channel", () => {
       new Set(["conversations.replies"]),
     );
   });
+});
+
+it("#6381: a question that waited doesn't begin once the app was removed, though the engine's room missed that", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  await ends.offline();
+  await person.types("Is the light on?");
+  await ends.waits(1);
+  world.host.lost.add("ended");
+  await world.post(world.event({ type: "app_uninstalled" }));
+  await world.host.settled();
+  world.host.lost.clear();
+  await ends.waits(1);
+  await ends.online();
+  await soon(() => expect(ends.engine.links()?.links).toMatchObject([{ trouble: "app-removed" }]));
+  await ends.waits(0);
+  expect(ends.given).toEqual([]);
+  expect(await ends.chats()).toEqual([]);
+});
+
+it("#5897: an Ask that fails while the line is cut says so once at its own address", async () => {
+  const ends = await bothEnds();
+  const person = atSlack(ends);
+  const { world } = ends;
+  await ends.link(person, "own");
+  const release = ends.holds([
+    { type: "end", outcome: "failed", failure: { kind: "not_signed_in", message: "signed out" } },
+  ]);
+  await world.post(
+    world.slackAction({
+      type: "message_action",
+      callback_id: "ask",
+      trigger_id: "trigger-1",
+      response_url: "https://hooks.slack.com/actions/T0/1/abc",
+      channel: { id: "C0GENERAL" },
+      message: { user: "U0OTHER", text: "Is the light on?", ts: world.stamp() },
+    }),
+  );
+  await soon(() => expect(ends.given).toHaveLength(1));
+  await world.host.settled();
+  await ends.offline();
+  release();
+  await soon(async () => {
+    const [task] = ends.engine.tasks();
+    expect((await ends.engine.snapshot(task!.id)).turns).toMatchObject([{ status: "failed" }]);
+  });
+  await world.restart();
+  await ends.online();
+  const said = () =>
+    world.slack.of("respond").filter(({ body }) => body.text === SLACK.failed.own[0]);
+  await soon(() => expect(said()).toHaveLength(1));
+  await ends.quiet();
+  expect(said()).toHaveLength(1);
 });

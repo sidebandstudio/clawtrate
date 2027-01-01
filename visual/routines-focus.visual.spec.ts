@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { holdFrames, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, openFixture, SIZES } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 
 test.use(contextFor(SIZES[0]!));
 
@@ -80,4 +81,52 @@ test("#531: closing Routines returns focus to its opener unless focus moved else
     page.getByRole("button", { name: "Collapse sidebar" }),
   );
   await expect(page.getByTestId("routines-view")).toHaveCount(0);
+});
+
+test("#8965: a routine's row that moves keeps the keyboard on the same control, never on Run now", async ({
+  page,
+}) => {
+  const change = (to: "ahead" | "missed") =>
+    page.evaluate((to) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(next: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      const at = new Date(Date.now() + (to === "ahead" ? 3_600_000 : -60_000)).toISOString();
+      const schedule = { kind: "at", at, expr: null, tz: null, everyMs: null, name: null } as const;
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        routines: {
+          ...state.routines,
+          routines: state.routines.routines.map((each) => {
+            if (each.name !== "Plan the week") return each;
+            const { notRun: _was, ...rest } = each;
+            return {
+              ...rest,
+              schedule,
+              enabled: to === "ahead",
+              nextRunAt: to === "ahead" ? Date.parse(at) : null,
+              ...(to === "missed" && { lastSkip: "run-limit", notRun: "run-limit" }),
+            };
+          }),
+        },
+      }));
+    }, to);
+  const row = page.getByTestId("routine-row").filter({ hasText: "Plan the week" });
+  const more = row.getByRole("button", { name: /^More for/ });
+  const run = row.getByRole("button", { name: /^Run Plan the week now/ });
+  await change("ahead");
+  await more.focus();
+  await page.keyboard.press("Shift");
+  await change("missed");
+  await expect(run).toBeVisible();
+  await expect(more).toBeFocused();
+
+  await change("ahead");
+  await expect(run).toHaveCount(0);
+  await row.getByRole("switch").focus();
+  await page.keyboard.press("Shift");
+  await change("missed");
+  await expect(run).toBeVisible();
+  await expect(row.getByRole("switch")).toHaveCount(0);
+  await expect(row.locator(".r-row-main")).toBeFocused();
 });

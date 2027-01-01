@@ -99,6 +99,21 @@ describe("writing and checking the Windows feed", () => {
     ).toEqual(expect.objectContaining({ ok: true }));
   });
 
+  it("#8386: a Windows feed never carries the record schema, which its readers would refuse", () => {
+    const text = makeWindowsFeed({
+      installer: installer(),
+      version: VERSION,
+      releaseDate: RELEASE_DATE,
+    });
+    expect(JSON.parse(text)).not.toHaveProperty("record");
+    const carrying = Buffer.from(JSON.stringify({ ...JSON.parse(text), record: 134 }));
+    const signature = Buffer.from(signWindowsFeed(carrying, release.privatePem));
+    expect(readWindowsFeed(carrying, signature, [release.publicPem])).toEqual({
+      ok: false,
+      cause: "malformed-feed",
+    });
+  });
+
   it("#4005: writes only for a non-empty installer of a three-number beta, named as the build names it", () => {
     const write =
       (version: string, path: string, releaseDate = RELEASE_DATE) =>

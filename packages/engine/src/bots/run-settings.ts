@@ -1,11 +1,11 @@
 // A bot's own effort and fast mode, changed from its chat (#3873): each with the write the effort
 // menu and the fast mode switch in its settings make (`bot.update`), in one commit with the line
 // that says it (`run-setting-changed`). The line keeps what was there and what the change set, so
-// its Undo puts back what was there, while the setting is still as the change left it. A bot turns
-// its fast mode off only: turning it on uses the person's plan faster, which only the person does.
+// its Undo puts back what was there, while the setting is still as the change left it. Fast mode
+// is only turned off here. On is a line of its own (`fast-mode.ts`), as it costs the person more.
 // Its daily run limit it may lower, or set when it has none, in a run the person's own message began
-// (#4319): never raise or turn off, which only the person does. So it is with its weekly limit in
-// tokens (#4659), of which it sets the number alone.
+// (#4319). So it is with its weekly limit in tokens (#4659), of which it sets the number alone. To
+// raise one or take it off it asks on a card first (`limit-settings.ts`, #9113): never here.
 // A newer change of the setting marks the line (`replacedBy`, in the record's `bot.set`), so an
 // older Undo never replaces it, whatever it set.
 import { settingRefusal } from "../setting-refusal.ts";
@@ -52,7 +52,7 @@ export const effortGoneRefusal = (level: string) =>
   `That bot's model doesn't offer ${levelName(level)} now, so it was left as it is.`;
 
 /** Why a bot's own change of its daily run limit is refused, in words it can pass on. */
-export const ONLY_LOWER = (now: number) =>
+const ONLY_LOWER = (now: number) =>
   settingRefusal(
     "Only the person can raise your daily run limit or turn it off. It is " +
       `${now} now. Nothing was changed.`,
@@ -82,7 +82,7 @@ const WEEK_NOT_ASKED = {
     "changed.",
 };
 /** As the dialog in Usage says it (`TOKENS_REFUSED` in `@clawtrate/ui`). */
-const WEEK_TOKENS_REFUSED = {
+export const WEEK_TOKENS_REFUSED = {
   refused:
     `Use a whole number from ${tokensText(WEEK_TOKENS_MIN)} to ${tokensText(WEEK_TOKENS_MAX)}. ` +
     "Nothing was changed.",

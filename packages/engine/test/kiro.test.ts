@@ -33,7 +33,7 @@ import {
   isOffered,
   type ShellSubscription,
 } from "../src/wire/frames.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 /** Its models, as its look lists them from a session: auto is its own current one. */
 const MODELS = [
@@ -122,13 +122,6 @@ async function engineWith(
   const peer = await owner(engine.port);
   peer.send({ t: "follow", stream: "shell" });
   return { engine, peer, setUp, fetched };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

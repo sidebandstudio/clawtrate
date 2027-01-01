@@ -4,13 +4,13 @@ import { gatewayWords } from "@clawtrate/core";
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Creature } from "./Avatar.tsx";
-import { useCommand } from "./bridge.tsx";
+import { useBridge, useCommand } from "./bridge.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { GetHelpButton } from "./help-context.tsx";
-import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
+import { diskFullTitle, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { shortcutKeys } from "./shortcut-keys.ts";
 import { MACHINE_WORDS } from "./setup/machine-words.ts";
 
@@ -165,6 +165,7 @@ export function EngineConnect({
   mismatch: ConnectionError | null;
 }) {
   const send = useCommand();
+  const bridge = useBridge();
   const here = hereOf(connection);
   const other = connection.otherComputer?.current === true ? connection.otherComputer : null;
   const failed =
@@ -246,6 +247,26 @@ export function EngineConnect({
           </details>
         )}
         {tryAgain}
+      </section>
+    );
+  else if (stopped && connection.diskFull)
+    body = (
+      <section className="panel" aria-labelledby="engine-title" data-testid="engine-disk-full">
+        <div role="status">
+          <h2 id="engine-title">{diskFullTitle(bridge.getState?.()?.botHomes)}</h2>
+          <p className="panel-lede">{OTHER_WORDS.diskFullLine}</p>
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-size="lg"
+            onClick={wait.tryNow}
+          >
+            {OTHER_WORDS.tryAgain}
+          </button>
+        </div>
       </section>
     );
   else if (stopped)

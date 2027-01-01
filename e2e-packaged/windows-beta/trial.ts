@@ -220,8 +220,6 @@ const feed = (feedName: StagingFeed) => ({
   signature: file(`${feedName}.json.sig`),
 });
 
-// --- The app, through its window. ---
-
 interface Opened {
   running: Running;
   browser: Browser;
@@ -523,8 +521,6 @@ function sameHoldings(
     )
   );
 }
-
-// --- The cases. ---
 
 /** A start of the installed app as a person's own: no switch, and no automation marker. */
 function startAsPerson(location: string): ChildProcess {

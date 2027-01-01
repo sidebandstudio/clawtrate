@@ -1400,7 +1400,7 @@ export function Settings({
   };
   const follow = (next: string[]) => {
     if (next.includes("aboutYou") && !aboutYou)
-      setOpenedProfile({ key: profileKey, editor: memoryEditor(runtime.client, profileKey) });
+      setOpenedProfile({ key: profileKey, editor: memoryEditor(runtime, profileKey) });
     setRoute(next.filter((value) => value !== "usage" && value !== "usage-bot"));
     if (!next.includes("usage")) setUsage(null);
     else if (!next.includes("usage-bot"))

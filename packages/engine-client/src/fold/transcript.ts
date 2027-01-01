@@ -445,17 +445,22 @@ export const viaOf = ({ via }: Pick<Message, "via">): Pick<TranscriptItem, "via"
 
 /**
  * Who sent a person's message, the service it came through, whether it was brought over and its
- * writer isn't known, and whether it isn't this person's to change, as the engine says.
+ * writer isn't known, and whether it isn't this person's to change or to have sent again at a
+ * plan's reset, as the engine says.
  */
 function whoseOf(
   message: Message,
-): Pick<TranscriptItem, "from" | "via" | "writerUnknown" | "broughtOver" | "cantChange"> {
-  const { from, writerUnknown, broughtOver, cantChange } = message;
+): Pick<
+  TranscriptItem,
+  "from" | "via" | "writerUnknown" | "broughtOver" | "notAtReset" | "cantChange"
+> {
+  const { from, writerUnknown, broughtOver, notAtReset, cantChange } = message;
   return {
     ...(from && { from: personOf(from) }),
     ...viaOf(message),
     ...(writerUnknown === true && { writerUnknown }),
     ...(broughtOver === true && { broughtOver }),
+    ...(notAtReset === true && { notAtReset }),
     ...(cantChange === true && { cantChange }),
   };
 }

@@ -42,6 +42,7 @@ import {
 } from "../packages/engine-client/src/index.ts";
 import { startEngine, type AwayChild, type SetUpEnd } from "../packages/engine/src/index.ts";
 import type { ComputerHost } from "../packages/engine/src/computer.ts";
+import type { T3CodeReach } from "../packages/engine/src/tools/t3code.ts";
 import type { StartUpdate } from "../packages/engine/src/update-calls.ts";
 import type { ChatServiceConfig } from "../packages/engine/src/chat/service-config.ts";
 import type { GoogleOptions } from "../packages/engine/src/connections/accounts.ts";
@@ -95,7 +96,8 @@ export type Play = (text: string, context?: string) => ScriptStep[] | undefined;
  * `namedSignedIn`: whether a named subscription's folder is found signed in before the check signs
  * it in; it is unless false. `notHere`: agents whose program isn't on the computer until an install
  * ends (`SignInHere.installed`); the installer is made up, and nothing runs it. `update` stands in
- * for the program that updates the engine, and `mac` for the Mac its bots may use.
+ * for the program that updates the engine, `mac` for the Mac its bots may use, and
+ * `t3Code` for T3 Code there.
  */
 export async function startAccountsEngine(
   signedIn: Record<Agent, boolean>,
@@ -108,6 +110,7 @@ export async function startAccountsEngine(
     notHere = [],
     update,
     mac,
+    t3Code,
   }: {
     models?: Partial<Record<Agent, readonly AgentModel[]>>;
     google?: GoogleOptions;
@@ -117,6 +120,7 @@ export async function startAccountsEngine(
     notHere?: readonly Agent[];
     update?: StartUpdate;
     mac?: ComputerHost;
+    t3Code?: T3CodeReach;
   } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
@@ -292,6 +296,7 @@ export async function startAccountsEngine(
       ...(chat && { chat }),
       ...(update && { update }),
       ...(mac && { computerHost: mac }),
+      ...(t3Code && { t3Code }),
       // As a background engine on a Mac: a paired app may allow its use too.
       ...(mac?.installation && { control: { platform: "darwin" as const } }),
       computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },

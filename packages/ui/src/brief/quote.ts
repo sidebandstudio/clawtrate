@@ -7,7 +7,7 @@
 import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "@clawtrate/engine/gfm";
 import { MAX_QUOTE_CHARS, type ReplyQuote, type RoutineBrief } from "@clawtrate/core";
 import { readLine } from "./words.ts";
 

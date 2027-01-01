@@ -3,14 +3,21 @@
 // bot by bot, waiting for the other engine to allow it, and Move again once it stopped. On the
 // engine the bots go to: a person letting a computer that joined it, linked while its move waits,
 // bring at most some of its bots.
-import { MOVE_BOTS_MAX, type EngineMove, type WorkMachine } from "@clawtrate/core";
-import { useId, useState, type ReactNode } from "react";
+import {
+  listedBots,
+  MOVE_BOTS_MAX,
+  type ClawtrateState,
+  type EngineMove,
+  type WorkMachine,
+} from "@clawtrate/core";
+import { useContext, useId, useState, type ReactNode } from "react";
 import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { WarningIcon } from "../cards/parts.tsx";
 import { movesHere } from "../gone-chat.ts";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
+import { OpenUnfinished } from "../settings-close.ts";
 import { MACHINES_WORDS } from "./machine-words.ts";
 import { joinedTo, MOVE_WORDS as W } from "./move-words.ts";
 import "./first-run.css";
@@ -154,9 +161,29 @@ export const tickedAtFirst = (
   bots: readonly { id: string }[],
 ): Set<string> => new Set((move && move.state !== "moved" ? move.bots : bots).map((bot) => bot.id));
 
+/**
+ * Offline, keep the engine's explanation. Return null only when the connected computer
+ * shows that the advice to remove this copy no longer applies.
+ */
+function unfinishedHome(state: ClawtrateState, move: EngineMove) {
+  const copy = move.unfinished;
+  if (!copy || move.state !== "stopped" || !state.connection.canManage || !state.engineWork?.joined)
+    return;
+  const home = state.botHomes?.find(
+    (each) => !each.current && each.connected && each.gatewayId === copy.engineId,
+  );
+  if (!home) return;
+  const bot = listedBots(home).find((each) => each.id === copy.botId);
+  return bot?.arriving && Number.isSafeInteger(copy.createdAt) && bot.createdAt === copy.createdAt
+    ? home
+    : null;
+}
+
 export function MoveSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
-  const { bots, engineWork, connection, routines } = useClawtrateState();
+  const openCopy = useContext(OpenUnfinished);
+  const state = useClawtrateState();
+  const { bots, engineWork, connection, routines } = state;
   const move = engineWork?.move;
   const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
@@ -213,6 +240,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   }
   if (shown !== undefined && !chooseAgain) {
     const left = shown.bots.slice(shown.moved).map((bot) => bot.id);
+    const home = unfinishedHome(state, shown);
     return (
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>
         {shown.waitsForAllow && (
@@ -223,13 +251,37 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
         <MoveList move={shown} to={to} />
         {shown.state === "stopped" && (
           <p className="form-error move-reason" role="alert">
-            {shown.reason}
+            {home === null ? W.rowStopped : shown.reason}
           </p>
         )}
         {errorLine}
         <div className="bring-foot">
           {shown.state === "moving" && <p className="fr-line">{W.canClose}</p>}
           <span className="fr-sp" />
+          {home && openCopy && (
+            <button
+              type="button"
+              className="button"
+              data-testid="open-unfinished"
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (busy) return;
+                const now = bridge.getState();
+                const current = now.engineWork?.move;
+                if (!current || current.id !== shown.id || !current.unfinished) return;
+                if (
+                  current.unfinished.botId !== shown.unfinished?.botId ||
+                  current.unfinished.createdAt !== shown.unfinished?.createdAt ||
+                  current.unfinished.engineId !== home.gatewayId ||
+                  unfinishedHome(now, current)?.id !== home.id
+                )
+                  return;
+                openCopy.current?.(home, current.unfinished);
+              }}
+            >
+              {W.openUnfinished}
+            </button>
+          )}
           {shown.state === "stopped" && (
             <button
               type="button"
