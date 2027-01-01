@@ -94,13 +94,10 @@ const test = base.extend<{
   installer: "unsigned" | "mac" | "mac-unconfirmed" | "manual";
   /** Whether the app's own checks, at launch and every hour, run. */
   quietChecks: boolean;
-  /** A build with chat updates on, which no release has yet (`CHAT_UPDATES`). */
-  chatUpdates: boolean;
 }>({
   installer: ["manual", { option: true }],
   quietChecks: [false, { option: true }],
-  chatUpdates: [false, { option: true }],
-  desktopApp: async ({ playwright, installer, quietChecks, chatUpdates }, use, testInfo) => {
+  desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
     const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
     if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
     const start = starts(join(builtOut, ".."));
@@ -169,7 +166,6 @@ const test = base.extend<{
               ...env,
               UPDATE_SCREEN_TEST_PORT: String(server.port),
               UPDATE_SCREEN_TEST_INSTALLER: installer,
-              ...(chatUpdates && { UPDATE_SCREEN_TEST_CHAT: "on" }),
               CLAWTRATE_DEV_INSTANCE: `update-ui-test-${testInfo.parallelIndex}`,
             },
             stdio: ["ignore", "pipe", "pipe"],
@@ -882,33 +878,47 @@ async function openNewBot(page: Page, name = "Juniper") {
     .click();
 }
 
-test.describe("the app's own checks", () => {
-  test.use({ installer: "mac", quietChecks: true });
-  test("F-231: an update found at launch shows itself at the top left, and downloads on a press", async ({
+/** The button and panel of an update at the top left. On a Mac one press updates it (#9097). */
+const OFFER =
+  process.platform === "darwin"
+    ? { button: "Update available", panel: "An update is ready", press: "Update" }
+    : {
+        button: "Update available: Clawtrate 1.1.0",
+        panel: "Clawtrate 1.1.0",
+        press: "Download",
+      };
+
+const namesWhoItWaitsFor = () =>
+  test("#9097: the panel names the bot the restart waits for, and only while it works", async ({
     desktopApp,
   }) => {
-    const { page, server, filePath, rendererRequests } = desktopApp;
-    desktopApp.resume();
-    // Nobody pressed anything: the check at launch read the feed and nothing else.
-    await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
-    await openShell(page);
-    const button = page.getByTestId("titlebar").getByRole("button", {
-      name: "Update available: Clawtrate 1.1.0",
-    });
-    await expect(button).toBeVisible();
-    expect(feedRequests(server)).toEqual(["/stable"]);
-    await button.click();
-    const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
-    await panel.getByRole("button", { name: "Download", exact: true }).click();
-    await expect(
-      page
-        .getByTestId("titlebar")
-        .getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
-    ).toBeVisible(longWait(checkWait));
-    expect(feedRequests(server)).toEqual(["/stable", filePath]);
-    expect(rendererRequests).toEqual([]);
+    const { page, profile } = desktopApp;
+    await openNewBot(page);
+    const titlebar = page.getByTestId("titlebar");
+    const offer = titlebar.getByRole("button", { name: OFFER.button, exact: true });
+    const panel = titlebar.getByRole("dialog", { name: OFFER.panel });
+    const free = "Clawtrate restarts, then opens this chat again with your draft.";
+    const waits = "Clawtrate restarts once Juniper finishes.";
+    await offer.click();
+    await expect(panel).toContainText(free);
+    await page.keyboard.press("Escape");
+    await page.getByTestId("composer-input").fill("Please wait");
+    await page.keyboard.press("Enter");
+    const stop = page.getByRole("button", { name: "Stop Juniper" });
+    await expect(stop).toBeVisible();
+    await offer.click();
+    await expect(panel).toContainText(waits);
+    await expect(panel).not.toContainText(free);
+    await page.keyboard.press("Escape");
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await offer.click();
+    await expect(panel).toContainText(free);
+    await expect(panel).not.toContainText(waits);
+    expect(existsSync(join(profile, "restart-calls"))).toBe(false);
   });
 
+const namesRunsItStops = () =>
   test("#4044: Restart says the bots go on only while none runs on this computer's engine, and names the runs it stops", async ({
     desktopApp,
   }) => {
@@ -917,12 +927,7 @@ test.describe("the app's own checks", () => {
     await openShell(page);
     const keep = "Your bots keep working while Clawtrate updates.";
     // This computer as the engine names it to its owner.
-    const here =
-      process.platform === "darwin"
-        ? "this Mac"
-        : process.platform === "win32"
-          ? "this PC"
-          : "this computer";
+    const here = process.platform === "win32" ? "this PC" : "this computer";
     const titlebar = page.getByTestId("titlebar");
     const panel = titlebar.getByRole("dialog", { name: "Clawtrate 1.1.0" });
     await titlebar.getByRole("button", { name: "Update available: Clawtrate 1.1.0" }).click();
@@ -951,6 +956,39 @@ test.describe("the app's own checks", () => {
     await expect(panel).not.toContainText("stops when Clawtrate restarts");
     await expect(panel).not.toContainText(keep);
   });
+
+test.describe("the app's own checks", () => {
+  test.use({ installer: "mac", quietChecks: true });
+  test("F-231: an update found at launch shows itself at the top left, and downloads on a press", async ({
+    desktopApp,
+  }) => {
+    const { page, server, filePath, rendererRequests } = desktopApp;
+    desktopApp.resume();
+    // Nobody pressed anything: the check at launch read the feed and nothing else.
+    await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
+    await openShell(page);
+    const titlebar = page.getByTestId("titlebar");
+    const button = titlebar.getByRole("button", { name: OFFER.button, exact: true });
+    await expect(button).toBeVisible();
+    expect(feedRequests(server)).toEqual(["/stable"]);
+    await button.click();
+    const panel = titlebar.getByRole("dialog", { name: OFFER.panel });
+    await panel.getByRole("button", { name: OFFER.press, exact: true }).click();
+    if (process.platform === "darwin")
+      await expect
+        .poll(async () => (await thisMac(page))?.step.kind, longWait(checkWait))
+        .toBe("restarting");
+    else
+      await expect(
+        titlebar.getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
+      ).toBeVisible(longWait(checkWait));
+    expect(feedRequests(server)).toEqual(["/stable", filePath]);
+    expect(rendererRequests).toEqual([]);
+  });
+
+  // On a Mac the update waits for a bot at work. Elsewhere its restart stops the run.
+  if (process.platform === "darwin") namesWhoItWaitsFor();
+  else namesRunsItStops();
 });
 
 // These post real mouse input to the whole desktop: only ever on a throwaway GitHub-hosted Mac,
@@ -975,19 +1013,18 @@ if (hostedMac)
           page.getByRole("button", { name: "Restart to Update", exact: true }),
         ).toBeVisible(longWait(checkWait));
         await page.keyboard.press("Escape");
-        const button = page.getByTestId("titlebar").getByRole("button", {
-          name: "Restart to Update: Clawtrate 1.1.0",
-        });
-        const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+        const titlebar = page.getByTestId("titlebar");
+        const button = titlebar.getByRole("button", { name: OFFER.button, exact: true });
+        const panel = titlebar.getByRole("dialog", { name: OFFER.panel });
         // The button sits in its own no-drag area: the mouse reaches it.
         await pressOnScreen(pid(), page, button);
         await expect(panel).toBeVisible();
-        // Held while preparing, so the window stays to show what Restart started.
+        // Held while preparing, so the window stays to show what the press started.
         writeFileSync(join(profile, "hold-inspect"), "");
         await pressOnScreen(
           pid(),
           page,
-          panel.getByRole("button", { name: "Restart", exact: true }),
+          panel.getByRole("button", { name: OFFER.press, exact: true }),
         );
         await expect(page.getByTestId("restarting")).toContainText(
           "Your bots keep working while Clawtrate updates.",
@@ -1162,7 +1199,11 @@ for (const mode of ["mac", "mac-unconfirmed", "manual"] as const) {
         await locked("Clawtrate handed the update to the macOS updater.");
         for (const [version, line] of [
           ["1.1.0", "Clawtrate 1.1.0 is running."],
-          ["0.1.0", "Clawtrate 0.1.0 is running, not 1.1.0. Check for updates to try again."],
+          // On Windows the test ends the app, which then records no quit.
+          [
+            "0.1.0",
+            /Clawtrate 0\.1\.0 is running, not 1\.1\.0\. (The app quit for the update after \d+ s|No finished quit was recorded for this update)\. Check for updates to try again\./,
+          ],
           ["unreadable", "Clawtrate couldn't confirm that it restarted into 1.1.0."],
           [
             "1.2.0",
@@ -1341,12 +1382,8 @@ const pressUpdate = (page: Page, how: { now?: boolean } = {}) =>
     return [first!.outcome, second!.outcome];
   }, how);
 
-test("#9097: a build as released has no update from the chat", async ({ desktopApp }) => {
-  expect(await thisMac(desktopApp.page)).toBeNull();
-});
-
 const thisMacFlow = () => {
-  test.use({ installer: "mac", quietChecks: true, chatUpdates: true });
+  test.use({ installer: "mac", quietChecks: true });
 
   test("#9097: two presses fetch the file and restart once, and the next start says it is done", async ({
     desktopApp,

@@ -10,7 +10,7 @@ import {
 import { EngineRefusal, NotAvailable } from "@clawtrate/engine-client";
 import { afterEach, expect, it, vi } from "vitest";
 import { computerListHandler, startUpdateList } from "../../src/main/update/computers.ts";
-import { CHAT_UPDATES, observeUpdates } from "../../src/main/chat-updates.ts";
+import { observeUpdates } from "../../src/main/chat-updates.ts";
 import { tempDir } from "./harness.ts";
 
 const folders: ReturnType<typeof tempDir>[] = [];
@@ -96,12 +96,11 @@ function stand() {
   return { now, changed, publish, dir, local, add, homes, clients, store, desktop, open, tick };
 }
 
-it("#8164: release builds leave chat updates off without loading code, checking engines or writing files", async () => {
+it("#8164: with chat updates off nothing is loaded, no engine is checked and no file is written", async () => {
   const s = stand();
   const remote = s.add("Remote");
   const load = vi.fn(s.open);
-  expect(CHAT_UPDATES).toBe(false);
-  await observeUpdates(CHAT_UPDATES, load);
+  await observeUpdates(false, load);
   expect(load).not.toHaveBeenCalled();
   expect(remote.call).not.toHaveBeenCalled();
   expect(s.local.call).not.toHaveBeenCalled();

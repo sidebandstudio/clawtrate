@@ -3,14 +3,8 @@
 import { fileURLToPath } from "node:url";
 import config from "../../electron.vite.config.ts";
 
-const chatUpdates = fileURLToPath(new URL("./screen-test-chat-updates.ts", import.meta.url));
-
 export default {
   ...config,
-  preload: {
-    ...config.preload,
-    resolve: { alias: { "../main/chat-updates.ts": chatUpdates } },
-  },
   main: {
     ...config.main,
     // The folder helper calls its own PowerShell function, so an import
@@ -43,7 +37,6 @@ export default {
         "../update-file-watch.ts": fileURLToPath(
           new URL("./screen-test-watch.ts", import.meta.url),
         ),
-        "./chat-updates.ts": chatUpdates,
         "./update/build-info.ts": fileURLToPath(new URL("./screen-test-host.ts", import.meta.url)),
       },
     },

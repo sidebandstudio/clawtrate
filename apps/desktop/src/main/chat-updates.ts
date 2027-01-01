@@ -1,5 +1,5 @@
 // One build choice for the desktop host. No environment or launch override.
-export const CHAT_UPDATES = false;
+export const CHAT_UPDATES = true;
 
 /** Optional work must never interrupt the ordinary updater, even if its module can't load. */
 export async function observeUpdates<T>(
