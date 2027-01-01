@@ -60,7 +60,14 @@ it("#9398: a table opened from Files keeps its filter through Source and back", 
     tree = create(
       createElement(Reader, {
         bridge,
-        source: { kind: "workspace", botId: "pip", path: "c.csv", name: "c.csv", size: null, key: null },
+        source: {
+          kind: "workspace",
+          botId: "pip",
+          path: "c.csv",
+          name: "c.csv",
+          size: null,
+          key: null,
+        },
         bot: "Pip",
         transcript: undefined,
         list: null,
