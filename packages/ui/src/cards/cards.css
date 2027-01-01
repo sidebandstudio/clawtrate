@@ -1820,17 +1820,16 @@
   min-height: 28px;
 }
 
-/* The hit area is at least 44 px, extended invisibly where the drawing is smaller. */
+/* The hit area is at least 44 px, extended invisibly where the drawing is smaller. A link button has
+   its own from conversation.css. */
 [data-input="touch"] .run-record .copy-words,
-[data-input="touch"] .card .copy,
-[data-input="touch"] .card .link-button {
+[data-input="touch"] .card .copy {
   position: relative;
   z-index: 1;
 }
 
 [data-input="touch"] .run-record .copy-words::after,
-[data-input="touch"] .card .copy::after,
-[data-input="touch"] .card .link-button::after {
+[data-input="touch"] .card .copy::after {
   content: "";
   position: absolute;
   top: 50%;

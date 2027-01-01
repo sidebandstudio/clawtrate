@@ -115,7 +115,6 @@ describe("a retained type", () => {
     type Grown = { a: string; added: string };
     // @ts-expect-error `added` has no bound.
     object<Grown>()({ a: text(10) });
-    expect(true).toBe(true);
   });
 });
 

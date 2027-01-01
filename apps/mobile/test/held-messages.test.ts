@@ -57,6 +57,7 @@ const native = vi.hoisted(() => ({
   reading: null as Promise<void> | null,
   /** The person's text size, 1 for the default. */
   fontScale: 1,
+  keyboard: 0,
 }));
 
 vi.mock("react-native", async () => {
@@ -75,10 +76,15 @@ vi.mock("react-native", async () => {
     Keyboard: {
       dismiss: () => {},
       addListener: () => ({ remove: () => {} }),
-      metrics: () => undefined,
+      metrics: () => (native.keyboard ? { height: native.keyboard } : undefined),
     },
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: native.fontScale, scale: 3 }),
+    useWindowDimensions: () => ({
+      width: native.keyboard ? 375 : 390,
+      height: native.keyboard ? 667 : 844,
+      fontScale: native.fontScale,
+      scale: 3,
+    }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -155,6 +161,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.reading = null;
   native.fontScale = 1;
+  native.keyboard = 0;
   stubAnimationFrames();
 });
 
@@ -1353,6 +1360,22 @@ describe("words in the quote bar (#5921)", () => {
     });
     await act(async () => one(drawn, "quote-comment").props.onChangeText(comment));
   }
+
+  it("#9130: above the keyboard at large text the compact quote field and Send scroll together", async () => {
+    native.fontScale = 3.571;
+    native.keyboard = 301;
+    const { drawn } = await quoteChat();
+    await quoteInBar(drawn, "Check this");
+    expect(all(drawn, "quote-excerpt")).toHaveLength(0);
+    expect(one(drawn, "quote-comment").props.accessibilityHint).toContain(PASSAGE);
+    const scroll = drawn.renderer.root.find(
+      (node) =>
+        String(node.type) === "ScrollView" &&
+        node.findAllByProps({ testID: "quote-send" }).length > 0,
+    );
+    expect(scroll.props.keyboardShouldPersistTaps).toBe("handled");
+    expect(scroll.findAllByProps({ testID: "quote-comment" })).not.toHaveLength(0);
+  });
 
   it("#5921: the bar's comment can't be typed in while its quote sends, and is kept when it is refused", async () => {
     const { answer, drawn } = await quoteChat();

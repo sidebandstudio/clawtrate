@@ -1455,7 +1455,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         try {
           if (record.thin(clock.now())) delay = 25;
         } catch {
-          log?.("Could not remove old reply pieces. Will try again in a minute.");
+          log?.("Could not clear old events. Will try again in a minute.");
         }
         stopThinning = clock.after(delay, thin);
       };

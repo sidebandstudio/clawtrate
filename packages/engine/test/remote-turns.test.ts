@@ -4102,6 +4102,46 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#7147: a routine's failed run says it was on another computer, and which only to who manages it", async () => {
+    let token = "";
+    const pairs = async (me: Peer, _taskId: string, _botId: string, port: number) => {
+      const { value } = await ask(me, "call", "device.code.create");
+      const pair = { code: (value as { code: string }).code, name: "Reader" };
+      const phone = await connect(port);
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      const { device } = await until(phone, (frame) => frame.t === "welcome");
+      token = String((device as Frame).token);
+    };
+    const reads = `UPDATE devices SET scopes_json = '["read"]' WHERE name = 'Reader'`;
+    const failure = { kind: "not_signed_in" } as const;
+    const at = await machineAndHome(
+      scripted([{ type: "end", outcome: "failed", failure }]),
+      undefined,
+      pairs,
+      { record: (db: DatabaseSync) => db.exec(reads) },
+    );
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    expect(await command(at.me, "checkin.run", { checkInId })).toMatchObject({ ok: true });
+    const turn = async (peer: Peer) =>
+      ((await ask(peer, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs[0]!
+        .turn as Frame;
+    await settle(async () => expect(await turn(at.me)).toMatchObject({ state: "failed" }));
+    expect(await turn(at.me)).toMatchObject({
+      ...{ failureKind: "not-signed-in", elsewhere: true, ranOn: at.machineId },
+    });
+    const reader = await connect(at.running.port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    await until(reader, (frame) => frame.t === "welcome");
+    expect(await turn(reader)).toMatchObject({ failureKind: "not-signed-in", elsewhere: true });
+    expect(await turn(reader)).not.toHaveProperty("ranOn");
+  });
+
   it("#1649: Get help names the machine a run was on, also once its bot works here again", async () => {
     const failure = { kind: "not_found" } as const;
     const first = Object.assign(homeAgent([], { text: "At home" }), {
