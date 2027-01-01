@@ -68,7 +68,7 @@ export const INSTALL_WORDS = {
       `install ${program}.`,
     "disk-full": () => `${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`,
     "too-long": (program) =>
-      `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
+      `${program} didn't finish installing. It took too long, so Clawtrate stopped its installer.`,
     "timed-out": (program) =>
       `Installing ${program} is taking longer than usual. It may still finish by itself.`,
   } satisfies Record<Failure, (program: string) => string>,

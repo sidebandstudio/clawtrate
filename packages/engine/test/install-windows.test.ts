@@ -487,6 +487,9 @@ describe("an install on Windows", () => {
     expect(await answer).toEqual(failed("too-long"));
     expect(setup.ended).toBe(1);
     expect(pc.left()).toEqual([]);
+    expect(INSTALL_WORDS.failed["too-long"]("Codex")).toBe(
+      "Codex didn't finish installing. It took too long, so Clawtrate stopped its installer.",
+    );
   });
 
   it("#2109: one that doesn't end when told to may still run: the answer says so, and the lock and its folder stay until it has", async () => {
