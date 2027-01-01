@@ -1048,7 +1048,9 @@ describe("#9152: a bot puts a deleted bot back when the person asks", () => {
       const taskId = e.mainOf("ana");
       const message = { botId: "ana", taskId, person, text: "Put Writer back.", via, waits: false };
       const { receipt } = e.record.commit({
-        ...{ id: `effect:chat:${via}`, kind: "chat.message", payload: message, at: 2000 },
+        ...{ id: `effect:chat:${via}`, kind: "chat.message", payload: message },
+        // Due at once: the worker's clock here only moves as it looks.
+        at: e.clock.now(),
       });
       expect(receipt.error).toBeNull();
       e.ok("turn.begin", { turnId: e.record.snapshot(taskId).turns.at(-1)!.id });
