@@ -1627,6 +1627,39 @@ describe("a bot team's sheet", () => {
       expect(back.asks()).toBe(false);
     });
 
+  it("#8019: a removed bot and a new one with its name have distinct choices and roles", async () => {
+    const team = {
+      ...TEAM,
+      members: [TEAM.members[0]!, { botId: "old", role: "Dig", removed: "June" }],
+    };
+    const page = await settings(stateOf({}, { botTeams: [team] }));
+    await page.press("Edit team");
+    const boxes = page.all(({ props }) => props.type === "checkbox");
+    expect(boxes.map(({ props }) => props["aria-label"])).toEqual([
+      "Pip",
+      "June",
+      "June was removed.",
+    ]);
+    await page.call(boxes[1], "onChange");
+    await page.submit();
+    const roles = page.all(
+      ({ type, props }) => type === "label" && props.className === "b-field sp-team-role",
+    );
+    expect(roles.map(textOf)).toEqual(["Pip", "June was removed.", "June"]);
+    const live = roles[2]!.findAll(({ type }) => type === "textarea")[0];
+    await page.call(live, "onChange", { target: { value: "Plant" } });
+    await page.submit();
+    expect(page.sent.find(({ type }) => type === "updateBotTeam")).toMatchObject({
+      team: {
+        members: [
+          { botId: "pip" },
+          { botId: "old", role: "Dig" },
+          { botId: "june", role: "Plant" },
+        ],
+      },
+    });
+  });
+
   it.each(["draws Settings afresh, as ⌘, does", "closes Settings, as a notification does"])(
     "#5912: a new team at Set roles is there whole after something %s, and is made as it was entered",
     async (what) => {
@@ -1744,6 +1777,28 @@ const teamsPage = async (
 };
 
 describe("Describe a team", () => {
+  it("#7982: examples can replace each other but never a description you edited", async () => {
+    const page = await teamsPage();
+    await page.open();
+    await page.press("Real estate");
+    expect(page.button("Release check")!.props.disabled).toBe(false);
+    await page.press("Release check");
+    expect(page.value(GOAL)).toMatch(/^Check what still needs testing/);
+    const mine = "Check the release and include the fixes from Tuesday.";
+    await page.type(GOAL, mine);
+    for (const example of ["Sales outreach", "Release check", "Real estate"])
+      expect(page.button(example)!.props.disabled).toBe(true);
+    await leaveAll();
+    const back = await teamsPage();
+    await back.open();
+    expect(back.value(GOAL)).toBe(mine);
+    expect(back.button("Real estate")!.props.disabled).toBe(true);
+    await back.type(GOAL, "");
+    expect(back.button("Real estate")!.props.disabled).toBe(false);
+    await back.press("Real estate");
+    expect(back.value(GOAL)).toMatch(/^Find listings/);
+  });
+
   for (const [way, take] of [ESCAPE, CLOSE, CANCEL]) {
     it(`#5912: ${way} on Describe a team asks before a description goes`, async () => {
       const page = await teamsPage();

@@ -6,7 +6,7 @@ import type { Transcript } from "@clawtrate/core";
 import { createContext, useContext } from "react";
 import { flushSync } from "react-dom";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
-import { markJump } from "../folds.ts";
+import { markJump, openTeamAnswer } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
 import { foldCase } from "../work/reader-find.ts";
 import { itemOf } from "./rules.ts";
@@ -160,6 +160,11 @@ function pressed({ currentTarget }: Event): void {
  * since.
  */
 export function openForWords(item: HTMLElement, term: string): void {
+  if (item.matches(".team-said") && item.querySelector(".bubble[data-folded]")) {
+    const match = foundWords(item, term)[0];
+    if (match && openTeamAnswer(match.startContainer)) markJump(item);
+    return;
+  }
   if (!(item instanceof HTMLDetailsElement) || item.open || !item.matches("[data-received]"))
     return;
   const line = item.querySelector(".peer-line-first");

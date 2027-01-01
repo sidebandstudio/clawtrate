@@ -325,6 +325,40 @@ describe("a held team routine's page, where the engine can check its chat", () =
     expect(view.steps()).toEqual(["* Run once now", "Open original chat"]);
   });
 
+  it("#8015: a read-only device never suggests resuming a one-time team routine after its time", async () => {
+    const schedule = {
+      ...daily,
+      kind: "at" as const,
+      expr: null,
+      tz: null,
+      at: new Date(DUE).toISOString(),
+    };
+    const view = await shown(
+      { ...usable, resume: { refused: "not allowed" }, mayRun: false },
+      { state: stateOf({ ...held, schedule }, [garden], { admin: false, operate: false }) },
+    );
+    expect(view.words()![1]).toBe(
+      "The original team chat can be used again. Its one time has passed, so it can't be resumed.",
+    );
+    expect(view.steps()).toEqual(["Open original chat"]);
+    expect(view.writes()).toEqual([]);
+  });
+
+  it("#8020: a page whose team check failed offers no Resume for a one-time routine after its time", async () => {
+    const at = (ms: number) => ({
+      ...daily,
+      ...{ kind: "at" as const, expr: null, tz: null, at: new Date(ms).toISOString() },
+    });
+    for (const [due, header] of [
+      [DUE, ["Run once now", "Edit", ""]],
+      [NEXT, ["Run once now", "Resume", "Edit", ""]],
+    ] as const) {
+      const state = stateOf({ ...held, schedule: at(due) });
+      const view = await shown(new Error("Not connected."), { state });
+      expect(view.header()).toEqual(header);
+    }
+  });
+
   it("#6496: a team that is gone for good gives the engine's words and nothing to press that would fail", async () => {
     const view = await shown(
       { ...team, hold: { kind: "team-lost", reason: GONE }, chat: null, resume: { refused: GONE } },
