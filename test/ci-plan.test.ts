@@ -381,11 +381,19 @@ describe("the plan", () => {
       typecheck: false,
       engine: true,
     });
-    expect(pr([".github/workflows/site.yml"])).toEqual({
-      ...UNIT_ONLY,
-      code: true,
-      typecheck: false,
-    });
+    for (const path of [
+      ".github/dependabot.yml",
+      ".github/scripts/windows-trial-build.sh",
+      ".github/workflows/engine-real-update.yml",
+      ".github/workflows/full-checks.yml",
+      ".github/workflows/site.yml",
+      ".github/workflows/testflight.yml",
+      ".github/workflows/windows-beta-trial.yml",
+      ".github/workflows/windows-beta.yml",
+    ]) {
+      expect(pr([path]), path).toEqual({ ...UNIT_ONLY, code: true, typecheck: false });
+      expect(pr([path, ".github/workflows/ci.yml"]), path).toEqual(ALL);
+    }
     expect(pr(["visual/credits.visual.spec.ts"])).toEqual({
       ...UNIT_ONLY,
       code: true,

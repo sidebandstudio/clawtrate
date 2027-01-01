@@ -434,10 +434,14 @@ export const VISUAL_ENGINE_PATHS = [
  * loads. Changes to `ci.yml` itself still run every job.
  */
 const OTHER_WORKFLOW_PATHS = [
+  ".github/dependabot.yml",
+  ".github/scripts/windows-trial-build.sh",
   ".github/workflows/background-update.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/engine-proofs.yml",
+  ".github/workflows/engine-real-update.yml",
   ".github/workflows/first-run.yml",
+  ".github/workflows/full-checks.yml",
   ".github/workflows/ios.yml",
   ".github/workflows/mark-proof.yml",
   ".github/workflows/pictures.yml",
@@ -446,7 +450,10 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/release-candidate.yml",
   ".github/workflows/site.yml",
   ".github/workflows/stale-drafts.yml",
+  ".github/workflows/testflight.yml",
   ".github/workflows/two-engines.yml",
+  ".github/workflows/windows-beta-trial.yml",
+  ".github/workflows/windows-beta.yml",
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
