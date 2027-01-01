@@ -42,7 +42,7 @@ import {
 } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { asReleaseWrote, recordAt } from "./helpers.ts";
-import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, until, type Frame } from "./socket.ts";
 
 keepFolderHelper();
 
@@ -97,13 +97,6 @@ const hasRunUse = (path: string) =>
 /** The copies of the record from before a migration, in its home. */
 const copies = (home: string) =>
   readdirSync(home).filter((name) => name.startsWith("record.before-schema-"));
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 /**
  * Starts the app's engine on `home` as an update does, with no control socket, and answers what

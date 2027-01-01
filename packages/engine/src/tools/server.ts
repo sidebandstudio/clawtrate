@@ -109,7 +109,7 @@ import { createTurnSignIns, signInAgent } from "./sign-in.ts";
 import { listComputers } from "./computers.ts";
 import { COMPUTERS_TOOLS } from "./remove-computer.ts";
 import { removeOwnSkill } from "./remove-skill.ts";
-import { T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
+import { setT3Code, T3_CODE_CHANGES, T3_CODE_TOOLS, type T3CodeReach } from "./t3code.ts";
 import type { AppRequests } from "../app-settings.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
@@ -235,7 +235,8 @@ const asRules = (tools: Iterable<Tool>): readonly string[] =>
 /** This server's tools such a session hasn't got, as a bot's rules name them. */
 export const NOT_ELSEWHERE: readonly string[] = asRules(
   [...TOOLS, ...T3_CODE_TOOLS].filter(
-    ({ name }) => !TOOLS_ELSEWHERE.some((tool) => tool.name === name),
+    // It is there only to say why T3 Code can't be used from there.
+    (each) => each !== setT3Code && !TOOLS_ELSEWHERE.some((tool) => tool.name === each.name),
   ),
 );
 const NOT_SENDING = NOT_ELSEWHERE.filter((name) => !asRules([sendFile]).includes(name));
@@ -307,6 +308,7 @@ export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
   ...COMPUTERS_TOOLS.filter((tool) => tool !== listComputers),
   ...DEVICE_TOOLS.filter((tool) => tool !== listDevices),
   ...T3_CODE_CHANGES,
+  setT3Code,
 ]);
 /**
  * What repairs something `check_bot` found: refused once a look after one of them still found
@@ -843,7 +845,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   });
 
   /**
-   * The tools a session is given: all this server registers for it. T3 Code's only at home, and a
+   * The tools a session is given: all this server registers for it. T3 Code's only at home, but for
+   * its switch, which says elsewhere why the bot can't use it. A
    * send or a start only to a bot whose rules let it run commands, as they are now, in a session
    * whose calls are known by their items: the chat shows each on its call. Real work from a private
    * chat has a list of its own, without them.
@@ -857,9 +860,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   }: Pick<Grant, "botId" | "elsewhere" | "sendsFiles" | "work" | "known">): readonly Tool[] => {
     if (work) return workTools(google);
     const tools = elsewhere
-      ? sendsFiles
-        ? TOOLS_SENDING
-        : TOOLS_ELSEWHERE
+      ? [
+          ...(sendsFiles ? TOOLS_SENDING : TOOLS_ELSEWHERE),
+          ...(options.t3Code === undefined ? [] : [setT3Code]),
+        ]
       : [
           ...TOOLS,
           ...macTools,

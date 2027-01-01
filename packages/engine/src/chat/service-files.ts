@@ -4,6 +4,7 @@
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_FILES_MAX,
+  CHAT_PROTOCOL,
   chatFilePath,
   chatFileText,
   type ChatFileSend,
@@ -77,6 +78,7 @@ export class ChatFiles {
     const headers: Record<string, string> = {
       "x-clawtrate-key": id,
       "x-clawtrate-at": String(at),
+      "x-clawtrate-protocol": String(CHAT_PROTOCOL),
       "x-clawtrate-signature": sign(chatFileText({ origin, method, path, at, ...given })),
     };
     for (const [name, value] of Object.entries(given)) headers[`x-clawtrate-${name}`] = value;

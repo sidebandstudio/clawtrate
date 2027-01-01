@@ -30,7 +30,16 @@ import {
 } from "../src/tools/app-settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
-import { connect, manualClock, markOwn, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  manualClock,
+  markOwn,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 const DARK = "Go dark";
 const READ = "Which theme is this?";
@@ -62,12 +71,6 @@ function linked(
 
 const goDark = tool("dark", "change_app_setting", { setting: "appearance", value: "dark" });
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {
   const own = `a-${++ids}`;

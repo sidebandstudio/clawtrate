@@ -19,7 +19,7 @@ import {
 } from "../src/update-calls.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, serve, until, type Frame, type Peer } from "./socket.ts";
 import type * as UpdateCalls from "../src/update-calls.ts";
 
 // The calls as they are with the switch on; `update-switch.test.ts` has the engine with it off.
@@ -323,26 +323,20 @@ describe("on the wire", () => {
     const updates = updateCallers({ record, home: "/engine/home", start });
     const server = await serve(record, { callers: updates.callers, updates });
     const me = await owner(server.port);
-    const until = async (found: (frame: Frame) => boolean) => {
-      for (;;) {
-        const frame = await me.next();
-        if (found(frame)) return frame;
-      }
-    };
     me.send({ t: "follow", stream: "shell" });
-    expect(await until((frame) => frame.t === "shell")).not.toHaveProperty("updateWaits");
+    expect(await until(me, (frame) => frame.t === "shell")).not.toHaveProperty("updateWaits");
     me.send({ t: "call", id: "update", kind: "engine.update", payload: {} });
     await expect.poll(() => starts.length).toBe(1);
     sendMessage(record, taskIdOf(createTask(record)), "send-1");
     expect(updates.turnsWait()).toBe(true);
-    await until((frame) => frame.t === "shell" && frame.updateWaits === true);
+    await until(me, (frame) => frame.t === "shell" && frame.updateWaits === true);
     me.send({ t: "call", id: "now", kind: "engine.update", payload: { now: true } });
-    await until((frame) => frame.t === "shell" && !("updateWaits" in frame));
+    await until(me, (frame) => frame.t === "shell" && !("updateWaits" in frame));
     expect(updates.turnsWait()).toBe(false);
     starts[0]!.answer('{"refused":"no-feed"}\n');
     const failed = { ok: true, value: { result: "failed", reason: "no-feed" } };
-    expect(await until((frame) => frame.id === "update")).toMatchObject(failed);
-    expect(await until((frame) => frame.id === "now")).toMatchObject(failed);
+    expect(await until(me, (frame) => frame.id === "update")).toMatchObject(failed);
+    expect(await until(me, (frame) => frame.id === "now")).toMatchObject(failed);
   });
 
   /** A record with one turn begun, and on it each of `asks` open, a question or an approval. */
