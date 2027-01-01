@@ -238,8 +238,9 @@ export function thisMacUpdate(options: ThisMacOptions) {
         return { kind: "checking" };
       case "engine": {
         const now = engineState(run!.engine!.home);
-        if (now?.phase === "waiting" || (now?.phase === "updating" && now.waitsForBots))
-          return { kind: "waiting", for: "engine-bots" };
+        if (now?.phase === "waiting") return { kind: "waiting", for: "engine-bots" };
+        if (now?.phase === "updating" && now.waitsForBots)
+          return { kind: "waiting", for: "engine-bots", out: true };
         return {
           kind: "engine",
           version: run!.engine!.version,

@@ -201,17 +201,19 @@ export function ThisMacButton({
     foot = filled("Try again", go);
   else if (face === "done" && last?.kind === "done" && last.engineLeft)
     foot = filled("Open Updates", () => toUpdates({ currentTarget: sheet.current! }));
-  else if (step.kind === "waiting" && step.for === "bots" && ready)
+  else if (step.kind === "waiting" && step.for !== "other" && ready)
     foot = (
       <>
-        <button
-          type="button"
-          className="button"
-          aria-disabled={mac.pressed || undefined}
-          onClick={() => mac.stop()}
-        >
-          Not now
-        </button>
+        {!step.out && (
+          <button
+            type="button"
+            className="button"
+            aria-disabled={mac.pressed || undefined}
+            onClick={() => mac.stop()}
+          >
+            Not now
+          </button>
+        )}
         {filled("Update now", () => mac.press(ready.id, true))}
       </>
     );

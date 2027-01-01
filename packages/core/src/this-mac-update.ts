@@ -23,9 +23,10 @@ export type ThisMacStep =
   | { kind: "downloading"; version: string; received: number; expected: number }
   /**
    * It goes on by itself. `other`: a message on its way, a call, a sign-in, an import or a computer
-   * being added. `engine-bots`: the separate engine waits for its own bots.
+   * being added. `engine-bots`: the separate engine waits for its own bots, and with `out` it has
+   * the update already, which nothing calls back.
    */
-  | { kind: "waiting"; for: "bots" | "other" | "engine-bots" }
+  | { kind: "waiting"; for: "bots" | "other" | "engine-bots"; out?: true }
   | { kind: "engine"; version: string; restarting: boolean; long: boolean }
   /** The restart's question is open in front of the window. */
   | { kind: "asking" }

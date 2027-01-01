@@ -292,6 +292,10 @@ it("#9097: a separate engine goes first, and its failure leaves the app as it is
   await vi.waitFor(() => expect(s.engineUpdate.update).toHaveBeenCalledWith(false));
   s.engineAt({ phase: "waiting" });
   expect(s.mac.get().step).toEqual({ kind: "waiting", for: "engine-bots" });
+  // Once it is out, it can only be hurried.
+  s.engineAt({ phase: "updating", waitsForBots: true });
+  expect(s.mac.get().step).toEqual({ kind: "waiting", for: "engine-bots", out: true });
+  expect(s.mac.stop().outcome).toBe("refused");
   s.engineAt({ phase: "restarting", long: true });
   expect(s.mac.get().step).toMatchObject({ kind: "engine", restarting: true, long: true });
   expect(s.download).not.toHaveBeenCalled();
