@@ -11,6 +11,7 @@ import {
 } from "@clawtrate/core";
 import { SKILLS_WORDS as W } from "./skills-words.ts";
 import { joinNames } from "../format.ts";
+import { folded } from "../menu-rows.ts";
 
 export type SkillRow =
   | { key: string; kind: "shared"; skill: SharedSkill }
@@ -145,8 +146,7 @@ export function foundBy(row: SkillRow, bots: readonly Bot[], query: string): boo
   const { skill } = row;
   const ids = row.kind === "shared" ? onIds(row.skill) : [row.skill.botId];
   const names = bots.filter((bot) => ids.includes(bot.id)).map((bot) => bot.name);
-  return [skill.name, skill.description ?? "", ...names]
-    .join("\n")
-    .toLowerCase()
-    .includes(query.trim().toLowerCase());
+  return folded([skill.name, skill.description ?? "", ...names].join("\n")).includes(
+    folded(query.trim()),
+  );
 }

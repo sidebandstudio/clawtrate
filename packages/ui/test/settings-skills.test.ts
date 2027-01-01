@@ -381,6 +381,8 @@ describe("Settings › Skills", () => {
     expect(["bet", "OTTO", "does beta", "pip"].map((each) => foundBy(beta!, BOTS, each))).toEqual([
       ...[true, true, true, false],
     ]);
+    const zoe = BOTS.map((each) => ({ ...each, name: "Zoë".normalize("NFD") }));
+    expect(foundBy(beta!, zoe, "zoë".normalize("NFC")), "#9390").toBe(true);
     expect(botsNamed(BOTS, ["otto", "wren"])).toBe("Wren and Otto");
     expect(botsNamed(BOTS, ["june", "otto", "wren", "pip"])).toBe("all 4 bots");
   });
