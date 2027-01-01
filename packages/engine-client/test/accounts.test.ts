@@ -298,6 +298,21 @@ describe("accounts' words on the engine", () => {
     }
   });
 
+  it("#2109: an agent's row keeps why its install wasn't allowed to run, and drops it once the engine does", () => {
+    const seen = (row: Partial<ShellAgent>, from = welcomedOn(MAC)) =>
+      enforceState(
+        foldShell(from, shellOf([subscription("codex")], [agentRow("codex", row)]), READ),
+      );
+    for (const installRefused of ["blocked-by-policy", "could-not-check"] as const) {
+      const refused = seen({ state: "not-found", canInstall: true, installRefused });
+      expect(refused.engineAgents).toMatchObject([
+        { state: "not-found", canInstall: true, installCommand: null, installRefused },
+      ]);
+      const after = seen({ state: "not-found", canInstall: true }, refused);
+      expect(after.engineAgents?.[0]).not.toHaveProperty("installRefused");
+    }
+  });
+
   it("#5684: a Codex launcher Clawtrate can't start says so wherever it said not there, for its own and a named subscription, and an engine that doesn't send it reads as before", () => {
     const PC = { host: "studio", os: "Windows 11", arch: "x64" };
     const named = { id: "work", name: "Work", isDefault: false, state: "not-found" } as const;

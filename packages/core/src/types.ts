@@ -1781,6 +1781,12 @@ export type EngineAgent = {
   installSlow?: true;
   /** An install started earlier that never finished: the person runs `installCommand`. */
   installUnfinished: boolean;
+  /**
+   * Why the last install didn't run, on Windows: a setting of the PC doesn't allow the installer, or
+   * the engine couldn't tell whether it does. While it stands `installCommand` is null, and a press
+   * tries again. Absent from an engine from before it.
+   */
+  installRefused?: "blocked-by-policy" | "could-not-check";
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
@@ -2047,7 +2053,16 @@ export type AgentInstallEnd =
         | "unfinished"
         | "not-supported"
         | "download-failed"
-        | "cannot-start";
+        | "cannot-start"
+        // On Windows only: the first two as `EngineAgent.installRefused`; what was fetched isn't known
+        // to be its maker's; the person's PATH can't be read; the engine is an administrator's; and
+        // the engine ended the installer at its time limit.
+        | "blocked-by-policy"
+        | "could-not-check"
+        | "not-genuine"
+        | "path-unreadable"
+        | "as-administrator"
+        | "too-long";
       /** With `timed-out` and `installer-failed`: the last step the installer named, if any. */
       during?: InstallStep;
     };

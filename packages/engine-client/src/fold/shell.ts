@@ -446,6 +446,7 @@ const agentOf = (agent: ShellAgent, windows: boolean): EngineAgent => ({
   ...(agent.installSize === undefined ? {} : { installSize: agent.installSize }),
   ...(agent.installSlow === true && { installSlow: true }),
   installUnfinished: agent.installUnfinished,
+  ...(agent.installRefused === undefined ? {} : { installRefused: agent.installRefused }),
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.launcherRefused === true && { launcherRefused: true }),
   ...(agent.doesntStart === true && { doesntStart: true }),

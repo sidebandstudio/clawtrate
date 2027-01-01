@@ -2839,6 +2839,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installSize: text(20),
       installSlow: FLAG,
       installUnfinished: FLAG,
+      installRefused: ENUM,
       signedOutBecause: ENUM,
       launcherRefused: FLAG,
       doesntStart: FLAG,
