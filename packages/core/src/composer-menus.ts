@@ -34,6 +34,7 @@
 
 import { asRecord } from "./mapping.ts";
 import { threadLinkMarkdown, UNTITLED_THREAD } from "./thread-link.ts";
+import { typedMarks } from "./typed-marks.ts";
 import type { Task } from "./types.ts";
 
 /** One row of a composer menu. */
@@ -81,11 +82,12 @@ export const MAX_MENU_QUERY_CHARS = MAX_INSERT_CHARS;
 
 /** Whether a row matches what the person typed after "/" or "@". */
 export function matchesMenuQuery(row: MenuRow, query: string): boolean {
-  const needle = query.toLowerCase();
+  const folded = (text: string) => typedMarks(text).normalize("NFC").toLowerCase();
+  const needle = folded(query);
   return (
     !needle ||
-    row.name.toLowerCase().includes(needle) ||
-    (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(needle))
+    folded(row.name).includes(needle) ||
+    (row.kind !== "thread" && row.kind !== "file" && folded(row.insert).includes(needle))
   );
 }
 

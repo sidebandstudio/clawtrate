@@ -107,6 +107,13 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     expect(matches({ ...file, name: "r\u00e9sum\u00e9.md" }, "re\u0301s")).toBe(true);
   });
 
+  it("#9396: matches a name with either kind of apostrophe and dash", () => {
+    const chat: MenuRow = { ...otto, kind: "thread", name: "Mom’s trip 2024–2025" };
+    expect(matches(chat, "mom's")).toBe(true);
+    expect(matches(chat, "2024-2025")).toBe(true);
+    expect(matches({ ...chat, name: "Mom's trip" }, "mom’s")).toBe(true);
+  });
+
   it("leaves a mention where it was typed with the caret after it, and takes a chip's trigger out", () => {
     expect(chosenText("ask @ot  later", menuAt("ask @ot", false)!, 7, otto)).toEqual({
       text: "ask @Otto later",
