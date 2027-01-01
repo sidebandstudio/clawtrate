@@ -343,7 +343,7 @@ const readable = (tool: string) => {
  * input, cleaned and bounded: never the tool's bare title. What the engine says comes first and the
  * bot's own text last, so a long text hides none of it and no text reads on into the engine's words.
  * `known.botName`: the current name of the bot a message goes to, as the engine resolves it, or of
- * the bot whose effort `set_effort` changes; without it the bot is named as typed, or as "it".
+ * the bot another tool changes, such as `set_effort`; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
  * by id. `known.subscriptionName`: what Settings calls the subscription a bot moves to, which the
  * input gives only by id. `known.moves`: the bot isn't on that one yet; without it only the bot's
