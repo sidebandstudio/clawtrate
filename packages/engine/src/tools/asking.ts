@@ -115,7 +115,9 @@ function cardWords(
     tool === WRITE_TOOL && typeof input.task_id === "string"
       ? state.task(input.task_id)
       : undefined;
-  const named = tool === "message_bot" || (tool === "set_bot_model" && input.bot !== undefined);
+  const named =
+    tool === "message_bot" ||
+    ((tool === "set_bot_model" || tool === "set_effort") && input.bot !== undefined);
   const bot = named
     ? botNamed(state.bots(), String(input.bot))
     : tool === "set_effort" || tool === "set_bot_model"

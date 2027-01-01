@@ -40,11 +40,16 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
 vi.mock("../src/setup/Welcome.tsx", () => ({ Welcome: () => null }));
 vi.mock("../src/AgentLogo.tsx", () => ({ AgentLogo: () => null }));
 vi.mock("../src/Avatar.tsx", () => ({ Creature: () => null }));
-vi.mock("../src/copied.tsx", () => ({ useCopied: () => ({}), CopyFace: () => null }));
+vi.mock("../src/copied.tsx", () => ({
+  useCopied: () => ({ copied: false, copy: async (text: string) => void copied.push(text) }),
+  CopyFace: ({ children }: { children: unknown }) => children,
+}));
 vi.mock("../src/CommandText.tsx", async () => {
   const react = await import("react");
   return { CommandText: () => react.createElement("span") };
 });
+/** What a Copy took. */
+let copied: string[] = [];
 /** Pages the sign-in opened. */
 let opened: string[] = [];
 vi.stubGlobal("window", { open: (url: string) => void opened.push(url) });
@@ -95,6 +100,9 @@ function mount(
   const answers: ((answer: AgentSignInStart) => void)[] = [];
   const refusals: ((refused: Error) => void)[] = [];
   const calls: string[] = [];
+  const codes: Record<string, unknown>[] = [];
+  const stopped: Record<string, unknown>[] = [];
+  let codeTaken = true;
   /** Stops held until the test lets each go, while `holding`. */
   let holding = false;
   const stops: (() => void)[] = [];
@@ -112,6 +120,11 @@ function mount(
           answers.push(resolve);
           refusals.push(reject);
         });
+      if (command.type === "sendAgentSignInCode") {
+        codes.push(command);
+        return codeTaken ? Promise.resolve(undefined) : Promise.reject(new Error("No code waited"));
+      }
+      if (command.type === "stopAgentSignIn") stopped.push(command);
       if (command.type === "stopAgentSignIn" && holding)
         return new Promise<undefined>((resolve, reject) => {
           stops.push(() => resolve(undefined));
@@ -146,6 +159,45 @@ function mount(
   let tree: Renderer | undefined;
   const page = {
     calls,
+    codes,
+    stopped,
+    /** From now, a code finds nothing that waits for it. */
+    refuseCodes() {
+      codeTaken = false;
+    },
+    /** The host says itself whether the system opened a page. */
+    opensBy(openPage: (url: string) => Promise<boolean>) {
+      bridge.openPage = openPage;
+    },
+    /** Types `code` where it is asked for, and submits `times` times at once. */
+    async paste(code: string, times = 1) {
+      await act(() => {
+        const [field] = tree!.root.findAllByType("input");
+        (field!.props.onChange as (event: unknown) => void)({ target: { value: code } });
+      });
+      const [form] = tree!.root.findAllByType("form");
+      const submit = form!.props.onSubmit as (event: unknown) => void;
+      await act(async () => {
+        for (let n = 0; n < times; n += 1) submit({ preventDefault() {} });
+      });
+    },
+    /** Whether a code is asked for. */
+    asksCode: () => tree!.root.findAllByType("form").length > 0,
+    /** The person opens or closes Other ways. */
+    async otherWays(open: boolean) {
+      const [ways] = tree!.root.findAllByType("details");
+      await act(() =>
+        (ways!.props.onToggle as (event: unknown) => void)({ currentTarget: { open } }),
+      );
+    },
+    /** What is said as an alert. */
+    alerts: () => tree!.root.findAllByProps({ role: "alert" }).map(spoken),
+    /** Every button of the open step, by its words. */
+    every: () =>
+      tree!.root
+        .findAllByType("button")
+        .map(spoken)
+        .filter((each) => each !== W.start && each !== W.skip),
     async open() {
       await act(() => {
         tree = create(view());
@@ -223,9 +275,7 @@ function mount(
       await act(async () => refusals[index]!(new Error(words)));
     },
     async press(words: string) {
-      const button = tree!.root
-        .findAllByType("button")
-        .find((each) => each.children.includes(words));
+      const button = tree!.root.findAllByType("button").find((each) => spoken(each) === words);
       expect(button, words).toBeDefined();
       const click = button!.props.onClick as () => void;
       // A Cancel here also waits for its stop's answer, where that is there at once.
@@ -251,6 +301,27 @@ function mount(
         retry: buttons.includes(away ? W.tryAgain : W.signIn),
       };
     },
+    /** Every line of the page. */
+    texts() {
+      return tree!.root
+        .findAllByType("p")
+        .map((each) => each.children.filter((part) => typeof part === "string").join(""));
+    },
+    /** The page's buttons, in order, but the row's own and those of the page's foot. */
+    buttons() {
+      const words = [W.cancel, W.copy, W.signIn, W.tryAgain, W.checkAgain] as string[];
+      return tree!.root
+        .findAllByType("button")
+        .map((each) => words.find((word) => spoken(each).includes(word)))
+        .filter((each) => each !== undefined);
+    },
+    /** Those that lead. */
+    leads() {
+      return tree!.root
+        .findAllByType("button")
+        .filter((each) => each.props["data-variant"] === "primary" && !each.props.disabled)
+        .map(spoken);
+    },
     /** The failed step's line, under its title. */
     failedLine() {
       const [step] = (
@@ -265,10 +336,16 @@ function mount(
   };
   return page;
 }
+/** All the words in it. */
+const spoken = (node: Instance | string): string =>
+  typeof node === "string"
+    ? node
+    : node.children.map((child) => spoken(child as Instance | string)).join("");
 const pages: { leave(): Promise<void> }[] = [];
 afterEach(async () => {
   for (const page of pages.splice(0)) await page.leave().catch(() => {});
   opened = [];
+  copied = [];
 });
 
 /** A start's answer: on another computer, a device code; here, started. */
@@ -1073,6 +1150,452 @@ describe("a sign-in here, cancelled and started again (a constructed order)", ()
     expect(page.seen()).toEqual({ code: false, waiting: true, failed: false, retry: false });
     await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-2" }));
     expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+  });
+});
+
+describe("a sign-in here whose page may not have opened", () => {
+  const waits = (change: Partial<EngineAgent> = {}) =>
+    row({ signingIn: true, signingInId: "attempt-1", ...change });
+  const slow = (change: Partial<EngineAgent> = {}) =>
+    waits({ signInSlow: true, signInCommand: "codex login", ...change });
+  const over = (change: Partial<EngineAgent> = {}) =>
+    row({
+      ...{ signingInId: null, lastSignIn: "not-finished", lastSignInId: "attempt-1" },
+      ...change,
+    });
+  const CLAUDE = { agent: "claude", signInCommand: "claude auth login" } as const;
+  const LINK = "https://auth.example.invalid/oauth/authorize?state=synthetic";
+  const LINE = "Run this in Terminal instead.";
+  const BY_HAND = "Signing in with the command? Finish there, then press Check again.";
+  const open = async (first: EngineAgent, away = false) => {
+    const page = mount(away, first);
+    pages.push(page);
+    await page.open();
+    return page;
+  };
+  /** One pressed here, whose start is answered with `answer`, and which has waited since. */
+  const pressed = async (
+    answer: { link?: string; takesCode?: true } = {},
+    change: Partial<EngineAgent> = {},
+  ) => {
+    const page = await open(row({ signingInId: null, ...change }));
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", ...answer });
+    await page.give(waits(change));
+    return page;
+  };
+  /** The other card: a named subscription's, in Settings. */
+  const subscription = async (change: Partial<GatewayAccount> = {}) => {
+    const named = { ...ACCOUNTS[1]!, ownSigningInId: null, ...change } as GatewayAccount;
+    const page = mount(false, row({ signingInId: null }), false, named);
+    pages.push(page);
+    await page.open();
+    return page;
+  };
+
+  it("#8994: Codex's page can be opened again or its link copied, once it has waited a while, and all of it goes as its program ends", async () => {
+    const page = await pressed({ link: LINK });
+    expect(page.every()).toEqual([W.cancel]);
+    expect(page.texts()).not.toContain(W.noPageOpened);
+    await page.give(slow());
+    expect(page.texts()).toEqual(expect.arrayContaining([W.noPageOpened, W.linkHereOnly, LINE]));
+    expect(page.every()).toEqual([
+      ...[W.openPageAgain, W.copyLink, W.startAgain, W.signInWithCode, W.cancel, W.copy],
+    ]);
+    await page.press(W.openPageAgain);
+    await page.press(W.copyLink);
+    expect([opened, copied]).toEqual([[LINK], [LINK]]);
+    // Its page leads back to the program: there is no code to paste.
+    expect(page.asksCode()).toBe(false);
+    // The program ended: the engine takes its last look, and the page is no way in any more.
+    await page.give(waits());
+    expect(page.every()).toEqual([W.cancel]);
+    await page.give(row({ state: "ready", signingInId: null }));
+    expect(page.texts()).not.toContain(W.noPageOpened);
+  });
+
+  it("#8994: Claude Code's page asks for its code once it was opened or its link copied, and sends it once", async () => {
+    const page = await pressed({ link: LINK, takesCode: true }, CLAUDE);
+    await page.give(slow(CLAUDE));
+    expect(page.texts()).not.toContain(W.linkHereOnly);
+    expect(page.every()).not.toContain(W.signInWithCode);
+    expect(page.asksCode()).toBe(false);
+    await page.press(W.copyLink);
+    expect(page.texts()).toContain(W.codeFromPage);
+    await page.paste(" made-up-code ", 2);
+    expect(page.codes).toEqual([
+      { type: "sendAgentSignInCode", agent: "claude", code: "made-up-code", attempt: "attempt-1" },
+    ]);
+    expect(page.asksCode()).toBe(false);
+    expect(page.status()).toBe(W.waitingFor("Claude Code"));
+    // The program refused it.
+    await page.give(over({ agent: "claude", lastSignIn: "code-refused" }));
+    expect(page.failedLine()).toBe(W.codeRefused);
+    await page.press(W.openSignInPage);
+    expect(count(page.calls, "signInAgent")).toBe(2);
+  });
+
+  it("#8994: a code nothing waited for says so and can be sent again", async () => {
+    const page = await pressed({ link: LINK, takesCode: true }, CLAUDE);
+    await page.give(slow(CLAUDE));
+    await page.press(W.openPageAgain);
+    page.refuseCodes();
+    await page.paste("made-up-code");
+    expect(page.alerts()).toEqual([W.codeRefusedHere]);
+    expect(W.codeRefusedHere).toContain(W.openPageAgain);
+    await page.paste("made-up-code");
+    expect(page.codes).toHaveLength(2);
+  });
+
+  it("#8994: a page the system couldn't open is said at once, without its link, and no code is asked for", async () => {
+    const page = await pressed({ link: LINK, takesCode: true }, CLAUDE);
+    await page.give(slow(CLAUDE));
+    for (const fails of [async () => false, async () => Promise.reject(new Error(LINK))]) {
+      page.opensBy(fails);
+      await page.press(W.openPageAgain);
+      expect(page.alerts()).toEqual([W.browserDidntOpen]);
+      expect(page.asksCode()).toBe(false);
+    }
+    page.opensBy(async (url) => opened.push(url) > 0);
+    await page.press(W.openPageAgain);
+    expect(page.alerts()).toEqual([]);
+    expect(opened).toEqual([LINK]);
+    expect(page.asksCode()).toBe(true);
+    expect(page.texts().join("\n")).not.toContain("https://");
+  });
+
+  it("#8994: without a link, or with one that is no https page, the rest stays: start again, a code and the command", async () => {
+    for (const link of [undefined, "http://auth.example.invalid/", "javascript:alert(1)", "x"]) {
+      const page = await pressed(link === undefined ? {} : { link });
+      await page.give(slow());
+      expect(page.texts()).not.toContain(W.noPageOpened);
+      expect(page.texts()).not.toContain(W.linkHereOnly);
+      expect(page.every()).toEqual([W.startAgain, W.signInWithCode, W.cancel, W.copy]);
+    }
+    // One that another window started: this page never had its link.
+    const other = await open(slow());
+    expect(other.every()).toEqual([W.startAgain, W.signInWithCode, W.cancel, W.copy]);
+  });
+
+  it("#8994: a sign-in that began since never shows the link of the one before", async () => {
+    const page = await pressed({ link: LINK });
+    await page.give(slow({ signingInId: "attempt-2" }));
+    expect(page.every()).not.toContain(W.openPageAgain);
+    await page.give(slow());
+    expect(page.every()).not.toContain(W.openPageAgain);
+  });
+
+  it("#8994: nor where this page never saw its own run: another that runs since shows neither its link nor its code field", async () => {
+    // The row of the sign-in here never came: the next one to come is another window's.
+    const page = await open(row({ ...CLAUDE, signingInId: null }));
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK, takesCode: true });
+    const since = { signingInId: "attempt-3", lastSignInId: "attempt-2" };
+    for (const change of [{ ...since, lastSignIn: "not-finished" } as const, { ...since }]) {
+      await page.give(slow({ ...CLAUDE, ...change }));
+      expect(page.every()).toEqual([W.startAgain, W.cancel, W.copy]);
+      expect(page.asksCode()).toBe(false);
+    }
+    // A row that names none shows it no more than another's does.
+    const unnamed = await pressed({ link: LINK }, CLAUDE);
+    await unnamed.give(slow({ ...CLAUDE, signingInId: null }));
+    expect(unnamed.every()).not.toContain(W.openPageAgain);
+    // Gone for good, whatever a later row says.
+    await page.give(slow(CLAUDE));
+    expect(page.every()).not.toContain(W.openPageAgain);
+  });
+
+  it("#8994: nor on a named subscription's card", async () => {
+    const page = await subscription();
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK, takesCode: true });
+    const slowly = { ownSigningIn: true, ownSignInSlow: true } as const;
+    await page.giveOwn({ ...slowly, ownSigningInId: "attempt-3", ownLastSignInId: "attempt-2" });
+    expect(page.every()).toEqual([W.startAgain, W.signInWithCode, W.cancel]);
+    await page.giveOwn({ ...slowly, ownSigningInId: "attempt-1" });
+    expect(page.every()).toEqual([W.startAgain, W.signInWithCode, W.cancel]);
+  });
+
+  it("#8994: nor when the first row after the connection came back is another's", async () => {
+    const page = await open(row({ ...CLAUDE, signingInId: null }));
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK, takesCode: true });
+    await page.reconnect();
+    await page.give(slow({ ...CLAUDE, signingInId: "attempt-3", lastSignInId: null }));
+    expect(page.every()).toEqual([W.startAgain, W.cancel, W.copy]);
+    expect(page.asksCode()).toBe(false);
+  });
+
+  for (const [agent, command] of [
+    ["claude", "claude auth login"],
+    ["codex", "codex login"],
+  ] as const)
+    it(`#8994: ${command} stands under Other ways once the engine says it goes on, and goes with it`, async () => {
+      const page = await open(waits({ agent, signInCommand: command }));
+      expect(page.texts()).not.toContain(LINE);
+      expect(page.codeShown()).toBeNull();
+      await page.give(slow({ agent, signInCommand: command }));
+      expect(page.texts()).toContain(LINE);
+      expect(page.codeShown()).toBe(command);
+      // Another one that began since has its own wait.
+      await page.give(waits({ agent, signingInId: "attempt-2" }));
+      expect(page.texts()).not.toContain(LINE);
+      await page.give(row({ agent, state: "ready", signingInId: null }));
+      expect(page.texts()).not.toContain(LINE);
+      expect(page.codeShown()).toBeNull();
+    });
+
+  it("#8994: on a Windows PC it names PowerShell and offers no code yet", async () => {
+    const page = await open(slow({ installCommand: "irm https://example.invalid/i.ps1 | iex" }));
+    expect(page.texts()).toContain("Run this in PowerShell instead.");
+    expect(page.every()).toEqual([W.startAgain, W.cancel, W.copy]);
+  });
+
+  it("#8994: a sign-in by code never shows it", async () => {
+    const page = await open(slow(), true);
+    expect(page.texts()).not.toContain(LINE);
+    expect(page.codeShown()).toBeNull();
+  });
+
+  it("#8994: Start again ends the one that waits, and starts another only once the engine says it ended", async () => {
+    const page = await pressed({ link: LINK });
+    await page.give(slow());
+    page.holdStops();
+    await page.press(W.startAgain);
+    expect(page.status()).toBe(W.stoppingSignIn);
+    await page.releaseStop(0);
+    // The engine's answer can come before its row does.
+    expect(page.status()).toBe(W.stoppingSignIn);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+    await page.give(over());
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "signInAgent"]);
+    expect(page.status()).toBe(W.waitingFor("Codex"));
+    await page.answer(1, { result: "started", id: "attempt-2", link: `${LINK}2` });
+    await page.give(slow({ signingInId: "attempt-2", lastSignInId: "attempt-1" }));
+    await page.press(W.openPageAgain);
+    expect(opened).toEqual([`${LINK}2`]);
+  });
+
+  it("#8994: Start again and Sign in with a code start nothing where the stop isn't confirmed, the account is signed in or another sign-in runs", async () => {
+    for (const next of [W.startAgain, W.signInWithCode]) {
+      const lost = await pressed();
+      await lost.give(slow());
+      lost.holdStops();
+      await lost.press(next);
+      await lost.loseStop(0);
+      expect(lost.status()).toBe(W.stopUnconfirmed);
+      await lost.give(over());
+      expect(count(lost.calls, "signInAgent")).toBe(1);
+    }
+    for (const then of [
+      row({ state: "ready", signingInId: null, lastSignIn: "finished", lastSignInId: "attempt-1" }),
+      waits({ signingInId: "attempt-2", lastSignIn: "not-finished", lastSignInId: "attempt-1" }),
+    ]) {
+      const page = await pressed();
+      await page.give(slow());
+      page.holdStops();
+      await page.press(W.startAgain);
+      await page.give(then);
+      await page.releaseStop(0);
+      await page.give(over({ lastSignInId: "attempt-2" }));
+      expect(count(page.calls, "signInAgent")).toBe(1);
+    }
+  });
+
+  it("#8994: Sign in with a code ends Codex's page sign-in, shows the code, and Cancel goes back", async () => {
+    const page = await pressed({ link: LINK });
+    await page.give(slow());
+    await page.press(W.signInWithCode);
+    await page.give(over());
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "signInAgent"]);
+    await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+    expect(page.texts()).toContain(W.deviceLine);
+    expect(page.codeShown()).toBe("SYNTHETIC-CODE");
+    await page.give(waits({ signingInId: "attempt-2", lastSignInId: "attempt-1" }));
+    await page.press(W.cancel);
+    await page.give(over({ lastSignInId: "attempt-2" }));
+    expect(page.failedLine()).toBe(W.youCancelledIt);
+    // Its page is the way again.
+    await page.press(W.signIn);
+    await page.answer(2, { result: "started", id: "attempt-3", link: LINK });
+    await page.give(slow({ signingInId: "attempt-3" }));
+    expect(page.every()).toContain(W.openPageAgain);
+  });
+
+  for (const seen of [false, true])
+    it(`#8994: Cancel on the code step whose stop isn't confirmed says so and offers no start until it is over (${seen ? "shown running" : "not shown running yet"})`, async () => {
+      const page = await pressed();
+      await page.give(slow());
+      await page.press(W.signInWithCode);
+      await page.give(over());
+      await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+      const runs = () => waits({ signingInId: "attempt-2", lastSignInId: "attempt-1" });
+      if (seen) await page.give(runs());
+      const calls = page.calls.length;
+      page.holdStops();
+      await page.press(W.cancel);
+      await page.loseStop(0);
+      expect(page.status()).toBe(W.stopUnconfirmed);
+      expect(page.codeShown()).toBe(null);
+      expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
+      // Shown running only now, it is still that one.
+      await page.give(runs());
+      expect(page.status()).toBe(W.stopUnconfirmed);
+      // Cancel asks once more; with no answer again, nothing has changed.
+      await page.press(W.cancel);
+      expect(page.status()).toBe(W.stoppingSignIn);
+      await page.loseStop(1);
+      expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
+      expect(page.calls.slice(calls)).toEqual(["stopAgentSignIn", "stopAgentSignIn"]);
+      // A look on the way changes nothing of it.
+      await page.press(W.checkAgain);
+      await page.give({ ...runs(), state: "looking" });
+      await page.give(runs());
+      expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
+      expect(page.every()).not.toContain(W.openPageAgain);
+      // Its own end confirms it, and only a press starts another.
+      await page.give(over({ lastSignInId: "attempt-2" }));
+      expect(page.failedLine()).toBe(W.youCancelledIt);
+      expect(count(page.calls, "signInAgent")).toBe(2);
+      await page.press(W.signIn);
+      expect(count(page.calls, "signInAgent")).toBe(3);
+    });
+
+  it("#8994: Cancel again on the code step goes back once the engine answers it", async () => {
+    const page = await pressed();
+    await page.give(slow());
+    await page.press(W.signInWithCode);
+    await page.give(over());
+    await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+    page.holdStops();
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    await page.press(W.cancel);
+    await page.releaseStop(1);
+    expect(page.failedLine()).toBe(W.youCancelledIt);
+    expect(page.has(W.signIn)).toBe(true);
+  });
+
+  it("#8994: a code that couldn't be got goes back to the page's sign-in, with why", async () => {
+    const page = await pressed();
+    await page.give(slow());
+    await page.press(W.signInWithCode);
+    await page.give(over());
+    await page.answer(1, { result: "failed", reason: "could-not-start", line: "Not now." });
+    expect(page.failedLine()).toBe("Not now.");
+    expect(page.has(W.signIn)).toBe(true);
+  });
+
+  it("#8994: once Codex's command was asked for, a sign-in that ended says to finish there, and Check again leads before Try again", async () => {
+    const page = await open(slow());
+    await page.otherWays(true);
+    await page.otherWays(false);
+    await page.give(over());
+    expect(page.failedLine()).toBe(BY_HAND);
+    expect(page.buttons().slice(0, 2)).toEqual([W.checkAgain, W.tryAgain]);
+    expect(page.leads()).toEqual([W.checkAgain]);
+    await page.press(W.checkAgain);
+    expect(page.calls).toEqual(["refreshAccounts"]);
+    expect(page.failedLine()).toBe(BY_HAND);
+    // Another try is a sign-in like any other, whose own end says what it always said.
+    await page.press(W.tryAgain);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+    await page.answer(0, started(false, "attempt-2"));
+    await page.give(waits({ signingInId: "attempt-2" }));
+    await page.give(over({ lastSignInId: "attempt-2" }));
+    expect(page.failedLine()).toBe(W.signInDidntOpens("ChatGPT account"));
+  });
+
+  it("#8994: the same end says what it always said where the command was not asked for, for Claude Code, and after a start that failed", async () => {
+    const early = await open(slow());
+    await early.give(over());
+    expect(early.failedLine()).toBe(W.signInDidntOpens("ChatGPT account"));
+    const claude = await open(slow(CLAUDE));
+    await claude.otherWays(true);
+    await claude.give(over({ agent: "claude" }));
+    expect(claude.failedLine()).not.toBe(BY_HAND);
+    const failed = await open(slow());
+    await failed.otherWays(true);
+    await failed.give(over());
+    await failed.press(W.tryAgain);
+    await failed.answer(0, { result: "failed", reason: "could-not-start", line: "Not now." });
+    expect(failed.failedLine()).toBe("Not now.");
+  });
+
+  it("#8994: after the person's own Cancel the link and the command go at once", async () => {
+    const page = await pressed({ link: LINK });
+    await page.give(slow());
+    await page.otherWays(true);
+    page.holdStops();
+    await page.press(W.cancel);
+    expect(page.texts()).not.toContain(LINE);
+    expect(page.every()).not.toContain(W.openPageAgain);
+    await page.give(over());
+    await page.releaseStop(0);
+    expect(page.failedLine()).toBe(W.youCancelledIt);
+    expect(page.texts()).not.toContain(BY_HAND);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#8994: a named subscription's page has the same buttons for its own sign-in, and no command, which would sign in the agent's own account", async () => {
+    const page = await subscription();
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK });
+    await page.giveOwn({ ownSigningIn: true, ownSigningInId: "attempt-1" });
+    // The agent's own sign-in that waits says nothing of it.
+    await page.give(slow());
+    expect(page.every()).toEqual([W.cancel]);
+    await page.giveOwn({ ownSignInSlow: true });
+    expect(page.every()).toEqual([
+      ...[W.openPageAgain, W.copyLink, W.startAgain, W.signInWithCode, W.cancel],
+    ]);
+    expect(page.codeShown()).toBeNull();
+    const ended = { ownLastSignIn: "not-finished", ownLastSignInId: "attempt-1" } as const;
+    await page.press(W.startAgain);
+    await page.giveOwn({ ownSigningInId: null, ...ended }, ["ownSigningIn"]);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "signInAgent"]);
+  });
+
+  it("#8994: a named subscription takes a code from Claude Code's page, and Codex's code in place of its page", async () => {
+    const page = await subscription();
+    await page.press(W.signIn);
+    await page.answer(0, { result: "started", id: "attempt-1", link: LINK, takesCode: true });
+    await page.giveOwn({ ownSigningIn: true, ownSigningInId: "attempt-1", ownSignInSlow: true });
+    await page.press(W.openPageAgain);
+    await page.paste("made-up-code");
+    expect(page.codes).toEqual([
+      {
+        ...{ type: "sendAgentSignInCode", agent: "codex", profileId: "codex:w" },
+        ...{ code: "made-up-code", attempt: "attempt-1" },
+      },
+    ]);
+    await page.press(W.signInWithCode);
+    const ended = { ownLastSignIn: "not-finished", ownLastSignInId: "attempt-1" } as const;
+    await page.giveOwn({ ownSigningInId: null, ...ended }, ["ownSigningIn"]);
+    await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+    expect(page.codeShown()).toBe("SYNTHETIC-CODE");
+    page.holdStops();
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.tryAgain)).toBe(false);
+    await page.press(W.cancel);
+    await page.releaseStop(1);
+    expect(page.has(W.tryAgain)).toBe(true);
+  });
+
+  it("#8994: Cancel on the code step names that sign-in to the engine, as Cancel of the page's own does", async () => {
+    const page = await pressed();
+    await page.give(slow());
+    await page.press(W.signInWithCode);
+    await page.give(over());
+    await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+    await page.press(W.cancel);
+    expect(page.stopped.at(-1)).toEqual({
+      type: "stopAgentSignIn",
+      agent: "codex",
+      attempt: "attempt-2",
+    });
   });
 });
 

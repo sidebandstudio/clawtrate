@@ -14,7 +14,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { EngineRecord, startEngine } from "../src/index.ts";
-import { OUTCOME_WAIT_MS } from "../src/tools/google-send.ts";
+import { ACCESS_CARD, OUTCOME_WAIT_MS } from "../src/tools/google-send.ts";
 import type { MailSend } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
@@ -622,7 +622,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: "No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.",
+      text: `No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval. ${ACCESS_CARD.button}`,
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);
@@ -640,7 +640,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: "No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.",
+      text: `No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval. ${ACCESS_CARD.button}`,
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);

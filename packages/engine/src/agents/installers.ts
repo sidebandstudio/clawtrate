@@ -120,20 +120,24 @@ export function installLine(agent: KnownAgent, platform: NodeJS.Platform): strin
  * The command a person runs to sign in to `agent`'s program on its own computer, as text. On
  * Windows, npm puts a `.ps1` and a `.cmd` beside each other for a program it installs. PowerShell
  * takes the first, which Windows' default policy for scripts blocks, so the line names the other
- * where the look found `program` in `node_modules`. One found elsewhere didn't come from npm, and
- * Kiro has no npm package: the plain line. Where the copy isn't known, `cmd` takes the `.cmd` or an
- * `.exe`, whichever is there. It would look in the current folder first, which PowerShell never
- * does and which can be a downloaded project's, so it is told not to (`NeedCurrentDirectoryForExePath`
- * in Microsoft's documentation).
+ * where the look found `program` in `node_modules`. One where Claude Code's installer puts it is
+ * named by its place (`claudeByPlace`), as `env`, the agents' environment, says it. Any other didn't
+ * come from npm, and Kiro has no npm package: the plain line. Where the copy isn't known, `cmd` takes
+ * the `.cmd` or an `.exe`, whichever is there. It would look in the current folder first, which
+ * PowerShell never does and which can be a downloaded project's, so it is told not to
+ * (`NeedCurrentDirectoryForExePath` in Microsoft's documentation).
  */
 export const signInCommand = (
   agent: KnownAgent,
   platform: NodeJS.Platform,
   program?: string,
+  env: Readonly<Record<string, string>> = {},
 ): string => {
   const command = SIGN_IN_COMMANDS[agent];
   if (platform !== "win32" || agent === "kiro") return command;
   if (program === undefined) return `cmd /c "set NoDefaultCurrentDirectoryInExePath=1& ${command}"`;
+  const placed = claudeByPlace(program, env);
+  if (placed !== undefined) return command.replace(/^claude/u, () => placed);
   return /[\\/]node_modules[\\/]/iu.test(program) ? command.replace(" ", ".cmd ") : command;
 };
 
@@ -147,6 +151,27 @@ export function variable(
     ? Object.entries(env).findLast(([key]) => key.toUpperCase() === name)?.[1]
     : env[name];
   return value?.trim() || undefined;
+}
+
+/** How PowerShell starts the Claude Code its maker's installer put there: that is on no PATH. */
+export const CLAUDE_BY_PLACE = String.raw`& "$env:USERPROFILE\.local\bin\claude.exe"`;
+
+/**
+ * How PowerShell starts the Claude Code at `program`, on Windows, where that is the `claude.exe` its
+ * maker's installer puts in the person's own folder; none for any other copy. That installer leaves
+ * its folder off the PATH and only says so (code.claude.com/docs/en/troubleshoot-install, "Verify
+ * your PATH"), so there PowerShell may not know `claude`. It holds no name of the person's.
+ */
+export function claudeByPlace(
+  program: string,
+  env: Readonly<Record<string, string>>,
+): string | undefined {
+  const profile = variable(env, "USERPROFILE", true);
+  if (profile === undefined) return undefined;
+  const placed = win32.join(profile, ".local", "bin", "claude.exe");
+  return win32.normalize(program).toLowerCase() === placed.toLowerCase()
+    ? CLAUDE_BY_PLACE
+    : undefined;
 }
 
 /**

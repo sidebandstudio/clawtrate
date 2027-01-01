@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -34,6 +35,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ZodType } from "zod";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { NotInFront } from "../src/mac/driver.ts";
@@ -92,6 +94,7 @@ import {
 import { EXAMPLE } from "../src/tools/app-guide.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
 import { setMessagesFrom } from "../src/tools/access-settings.ts";
+import { scheduleCheckIn } from "../src/tools/schedule-check-in.ts";
 import {
   CALL_TURN_HEADER,
   MAX_CALLS_HELD,
@@ -3150,9 +3153,10 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    // Two of them are offered only where a bot can use the Mac (#4657, #3873).
+    // Two of them are offered only where a bot can use the Mac (#4657, #3873), and one only where
+    // Google sign-in is set up (#9106).
     for (const kept of OWN_TOOLS)
-      expect([...names, "set_mac_access", "set_mac_level"]).toContain(kept);
+      expect([...names, "set_mac_access", "set_mac_level", "connect_google"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -3286,16 +3290,19 @@ if (process.argv[2] === "serve") {
     const e = await engine({ asks: true });
     const { token, taskId } = await e.working();
     const { mcp } = await e.client(token);
-    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Ada" } });
+    const db = new DatabaseSync(e.path);
+    db.exec("UPDATE bots SET status = 'failed' WHERE id = 'bo'");
+    db.close();
+    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Bo" } });
     expect(end.isError).toBe(true);
     expect(end.content).toEqual([
       { type: "text", text: expect.any(String) },
       {
         type: "text",
-        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/ada)`,
+        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/bo)`,
       },
     ]);
-    expect(e.record.view((state) => state.bot("ada")?.status)).toBe("ready");
+    expect(e.record.view((state) => state.bot("bo")?.status)).toBe("failed");
     expect(e.record.snapshot(taskId).requests).toEqual([]);
   });
 
@@ -4282,6 +4289,24 @@ if (process.argv[2] === "serve") {
     });
   });
 
+  it("#9140: a bot that scheduled something is told not to try it out first, and to answer shortly", async () => {
+    const e = await engine();
+    const { token } = await e.working("ada");
+    const { call } = await e.client(token);
+    const { text } = await call("schedule_check_in", {
+      text: "Say the weather.",
+      every_minutes: 60,
+    });
+    expect(text.split("\n").slice(1)).toEqual([
+      "Don't try it out or look anything up for it now. Say what comes and when, and that Clawtrate " +
+        "has to be running then, in one or two short sentences.",
+    ]);
+    // An address it only remembers would have to be tried first.
+    expect((scheduleCheckIn.input.text as ZodType).description).toContain(
+      "give no web address or command you haven't used already",
+    );
+  });
+
   it("schedules check-ins of its own bot, on, each kind with its line in the task", async () => {
     const e = await engine();
     const { taskId, token } = await e.working("ada");
@@ -4289,7 +4314,7 @@ if (process.argv[2] === "serve") {
     const scheduled = async (args: Frame) => {
       const answer = await call("schedule_check_in", args);
       expect(answer.error, answer.text).toBe(false);
-      const [, id, first] = /^Scheduled the check-in (\S+)\. Its first run is at (.+)\.$/.exec(
+      const [, id, first] = /^Scheduled the check-in (\S+)\. Its first run is at (.+)\.\n/.exec(
         answer.text,
       ) ?? ["", "", ""];
       return { checkIn: e.record.view((state) => state.checkIn(id)), first };
@@ -4838,7 +4863,7 @@ if (process.argv[2] === "serve") {
     const picture = () => e.record.shell().bots.find((each) => each.id === "ada")?.picture;
     expect(await call("set_bot_picture", { creature: "fox", colour: "teal", botId: "bo" })).toEqual(
       {
-        text: "Your picture is changed.",
+        text: "Your picture is changed. The task shows a line saying so, and the person can undo it.",
         error: false,
       },
     );
@@ -4847,6 +4872,93 @@ if (process.argv[2] === "serve") {
     expect((await call("set_bot_picture", { file: "me.png" })).error).toBe(false);
     expect(picture()).toBe("picture.png");
     expect(e.record.shell().bots.find((each) => each.id === "bo")?.picture).toBeNull();
+  });
+
+  it("#9111: a bot that changes its picture says so in its chat, and Undo puts back the one before, a photo too", async () => {
+    const e = await engine();
+    const folder = join(e.root, "ada");
+    const photo = PNG;
+    e.commit("bot.picture", {
+      botId: "ada",
+      picture: { bytes: Buffer.from(photo).toString("base64") },
+    });
+    await e.worker.drain();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const picture = () => e.record.shell().bots.find((each) => each.id === "ada")?.picture;
+    const lines = () =>
+      e.record.snapshot(taskId).messages.filter((each) => each.change !== undefined);
+    const undo = async (index: number) => {
+      const { changeId } = lines()[index]!.change!;
+      const settled = until(e.record, (event) => event.kind === "bot.settled");
+      const { receipt } = e.commit("setting.undo", { changeId });
+      if (receipt.status === "accepted") await settled;
+      return receipt;
+    };
+    const kept = () => readdirSync(folder).filter((name) => name.startsWith(".picture-before-"));
+    const fox = { creature: "fox", colour: "yellow" };
+    const owl = { creature: "owl", colour: "teal" };
+
+    expect((await call("set_bot_picture", fox)).error).toBe(false);
+    expect((await call("set_bot_picture", owl)).error).toBe(false);
+    expect(lines()).toMatchObject([
+      {
+        text: "Ada changed its picture.",
+        change: { setting: "bot-picture:ada", from: "picture.png", to: fox, undone: false },
+      },
+      { text: "Ada changed its picture.", change: { from: fox, to: owl, undone: false } },
+    ]);
+    expect(existsSync(join(folder, "picture.png"))).toBe(false);
+    // The newer change takes the older line's Undo away, until it is taken back itself.
+    expect(await undo(0)).toMatchObject({ status: "refused" });
+    expect(await undo(1)).toMatchObject({ status: "accepted" });
+    expect(picture()).toEqual(fox);
+    expect(lines()[1]!.change).toMatchObject({
+      undone: true,
+      undoneText: "Ada has the picture it had before.",
+    });
+
+    // A photo comes back as it was, byte for byte, and nothing kept of it stays.
+    writeFileSync(join(folder, "me.png"), photo);
+    expect((await call("set_bot_picture", { file: "me.png" })).error).toBe(false);
+    expect((await call("set_bot_picture", owl)).error).toBe(false);
+    expect(kept()).toHaveLength(1);
+    expect(await undo(3)).toMatchObject({ status: "accepted" });
+    expect(picture()).toBe("picture.png");
+    expect(readFileSync(join(folder, "picture.png")).equals(photo)).toBe(true);
+    expect(kept()).toEqual([]);
+
+    // A picture the person chooses takes the Undo away.
+    expect((await call("set_bot_picture", fox)).error).toBe(false);
+    const chosen = until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("bot.picture", { botId: "ada", picture: owl });
+    await chosen;
+    expect(await undo(4)).toMatchObject({ status: "refused" });
+    expect(picture()).toEqual(owl);
+    expect(kept()).toEqual([]);
+    expect(lines()).toHaveLength(5);
+  });
+
+  it("#9111: a photo that isn't kept any more leaves the bot's picture as it is, and its chat says so", async () => {
+    const e = await engine();
+    const folder = join(e.root, "ada");
+    writeFileSync(join(folder, "me.png"), PNG);
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    await call("set_bot_picture", { file: "me.png" });
+    await call("set_bot_picture", { creature: "owl", colour: "teal" });
+    for (const name of readdirSync(folder))
+      if (name.startsWith(".picture-before-")) rmSync(join(folder, name));
+    const line = e.record.snapshot(taskId).messages.findLast((each) => each.change !== undefined)!;
+    const settled = until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("setting.undo", { changeId: line.change!.changeId });
+    await settled;
+    const bot = e.record.shell().bots.find((each) => each.id === "ada");
+    expect(bot).toMatchObject({ picture: { creature: "owl" }, status: "ready", failure: null });
+    expect(e.record.snapshot(taskId).messages.at(-1)).toMatchObject({
+      role: "system",
+      text: "Ada's picture couldn't be put back.",
+    });
   });
 
   it("#435: tells a bot, in its rules and on the tool, that a picture file is only one the person gave or asked for", async () => {

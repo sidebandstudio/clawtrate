@@ -44,7 +44,7 @@ import { type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
-import { settingKey, settingWritten } from "../setting-written.ts";
+import { SETTING_CHANGE_CHANGED_SINCE, settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
@@ -915,6 +915,56 @@ export function deletionUndone(state: StateView, botId: string): Decision {
   return "refused" in put ? put : { ...put, made: [botId] };
 }
 
+/** What a bot's own change of its picture, and that change's Undo, carry to the work's report. */
+export type PictureAsked = { taskId: string } | { undoes: string };
+
+/** A bot's own picture, as an entry of `setting-changes.ts`: only its line and Undo go through there. */
+export const BOT_PICTURE = "bot-picture";
+
+/**
+ * Puts back the picture `was` that the bot had before it changed it: what was drawn, or the file the
+ * change kept (`setPicture`). `pictureLines` marks the line once the work is done.
+ */
+export function pictureUndone(
+  state: StateView,
+  botId: string,
+  was: unknown,
+  commandId: string,
+): Decision {
+  const undoes = state.settingLinesOpen(settingKey(BOT_PICTURE, botId))[0]?.changeId;
+  // One being written now comes after the line's change.
+  if (undoes === undefined || state.botWorkWaiting(botId, "bot.picture"))
+    return { refused: SETTING_CHANGE_CHANGED_SINCE };
+  const picture = typeof was === "string" ? { before: undoes } : { picture: was };
+  return requestWrite(state.bot(botId), ["ready"], ({ id }) => ({
+    kind: "bot.picture",
+    payload: { botId: id, ...picture, asked: { undoes }, requestId: commandId },
+  }));
+}
+
+/** A bot's name that another bot changed, the same way: `settle` says what became of it. */
+export const BOT_NAME = "bot-name";
+
+/** Puts back the name `was` that the bot had before another bot changed it. */
+export function nameUndone(
+  state: StateView,
+  botId: string,
+  was: unknown,
+  commandId: string,
+): Decision {
+  const undoes = state.settingLinesOpen(settingKey(BOT_NAME, botId))[0]?.changeId;
+  const row = state.bot(botId);
+  if (undoes === undefined || row === undefined || row.pending > 0)
+    return { refused: SETTING_CHANGE_CHANGED_SINCE };
+  const name = String(was);
+  const other = namedOther(state, name, botId);
+  if (other !== undefined) return { refused: nameTaken(other) };
+  return requestWrite(row, ["ready"], ({ id }) => ({
+    kind: "bot.change",
+    payload: { botId: id, name, rename: { id: commandId, by: "undo", undoes } },
+  }));
+}
+
 /** Its settings file can't be opened now, or can be again (`folder-held.ts`). */
 const heldChanged = (botId: string, held: boolean) => ({
   events: [{ kind: "bot.held", payload: { botId, held } }],
@@ -1248,9 +1298,34 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     const marked = { kind: "bot.rename.undone", taskId: undid.taskId, payload };
     return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
   }
+  const setting = settingKey(BOT_NAME, botId);
+  const put =
+    undone && rename.undoes !== undefined ? state.settingChange(rename.undoes) : undefined;
+  if (put !== undefined) {
+    const undoneText = `${row.name} is called ${bot.name} again.`;
+    const payload = { changeId: rename.undoes, messageId: put.messageId, undoneText };
+    const marked = { kind: "setting.undone", taskId: put.taskId, payload };
+    return { events: [{ kind: "bot.settled", payload: patch }, marked], effects: [] };
+  }
+  const events = [
+    { kind: "bot.settled", payload: patch },
+    ...settingWritten(state, setting, rename.id),
+  ];
   const { taskId } = rename;
-  const said = rename.by === "bot" && taskId !== undefined && state.task(taskId) !== undefined;
-  if (!said) return settled(patch);
+  const task = rename.by === "bot" && taskId !== undefined ? state.task(taskId) : undefined;
+  if (task === undefined) return { events, effects: [] };
+  const by = state.bot(task.botId);
+  if (by !== undefined && by.id !== botId) {
+    const change: SettingChange = {
+      ...{ changeId: rename.id, setting, botId: by.id },
+      ...{ from: row.name, to: bot.name, undone: false },
+    };
+    const said = line(state, task.id, `${by.name} renamed ${row.name} to ${bot.name}.`, newId);
+    return {
+      events: [...events, { ...said, payload: { ...said.payload, change } }],
+      effects: [],
+    };
+  }
   const text = `${row.name} renamed itself ${bot.name}.`;
   const renamed = {
     kind: "bot-renamed",
@@ -1261,7 +1336,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     undone: false,
   };
   return {
-    events: [{ kind: "bot.settled", payload: patch }, line(state, taskId, text, newId, renamed)],
+    events: [...events, line(state, task.id, text, newId, renamed)],
     effects: [],
   };
 }
@@ -1294,8 +1369,11 @@ function deletionLines(
     const by = state.bot(deletedBy.botId);
     // Its chat went meanwhile; or the bot was removed another way first, which this didn't do.
     if (by === undefined || state.task(taskId) === undefined || row.status === "removed") return [];
-    if (!ok) return [line(state, taskId, `${by.name} couldn't delete ${name}.`, newId)];
-    const said = line(state, taskId, `${by.name} deleted ${name}.`, newId);
+    const itself = by.id === botId;
+    const failed = itself ? `${name} couldn't be deleted.` : `${by.name} couldn't delete ${name}.`;
+    if (!ok) return [line(state, taskId, failed, newId)];
+    const gone = itself ? `${name} was deleted.` : `${by.name} deleted ${name}.`;
+    const said = line(state, taskId, gone, newId);
     const change: SettingChange = {
       ...{ changeId: String(requestId), setting, botId: by.id },
       ...{ from: "here", to: "removed", undone: false },
@@ -1310,6 +1388,48 @@ function deletionLines(
     taskId,
     payload: { changeId, messageId, undoneText: `${name} is back.` },
   }));
+}
+
+/**
+ * What a picture's file work changes in the chats: the line of a bot's own change, with the picture
+ * it had, for its Undo; that it has that one again; and no Undo on a line once a newer picture came.
+ */
+function pictureLines(
+  state: StateView,
+  { payload }: Command,
+  newId: () => string,
+  decided: readonly NewEvent[],
+): NewEvent[] {
+  const { botId, requestId, asked } = payload as {
+    botId: string;
+    requestId?: string;
+    asked?: PictureAsked;
+  };
+  const row = state.bot(botId);
+  if (row === undefined || requestId === undefined) return [];
+  const settled = decided.find(({ kind }) => kind === "bot.settled")?.payload;
+  const set = settled !== undefined && "pictureRev" in settled;
+  if (asked !== undefined && "undoes" in asked) {
+    const found = state.settingChange(asked.undoes);
+    if (found === undefined) return [];
+    const { messageId, taskId } = found;
+    if (!set) return [line(state, taskId, `${row.name}'s picture couldn't be put back.`, newId)];
+    const undoneText = `${row.name} has the picture it had before.`;
+    const undone = { changeId: asked.undoes, messageId, undoneText };
+    return [{ kind: "setting.undone", taskId, payload: undone }];
+  }
+  if (!set) return [];
+  const setting = settingKey(BOT_PICTURE, botId);
+  const replaced = settingWritten(state, setting, requestId);
+  const by = asked && state.bot(state.task(asked.taskId)?.botId ?? "");
+  if (asked === undefined || by === undefined) return replaced;
+  const change: SettingChange = {
+    ...{ changeId: requestId, setting, botId: by.id },
+    ...{ from: row.picture, to: settled.picture, undone: false },
+  };
+  const whose = by.id === botId ? "its" : `${row.name}'s`;
+  const said = line(state, asked.taskId, `${by.name} changed ${whose} picture.`, newId);
+  return [...replaced, { ...said, payload: { ...said.payload, change } }];
 }
 
 /**
@@ -2160,6 +2280,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("uses_profile" in change && change.uses_profile !== row.usesProfile)
         events.push(...written("reads-about-you"));
       if ("fast" in change && change.fast !== row.fast) events.push(...written("fast-mode"));
+      if ("effort" in change && change.effort !== row.effort) events.push(...written("bot-effort"));
+      if ("permissions" in change && change.permissions !== row.permissions)
+        events.push(...written("bot-asks"));
       events.push(...recordOnly);
       const effort = "effort" in change ? (change.effort as string | null) : row.effort;
       const to = { agent, subscription: on.subscription, model, effort };
@@ -2277,7 +2400,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const { stored } = storedPicture(command.payload.picture);
       const row = state.bot(botIdOf(command));
-      const { was } = command.payload;
+      const { was, by, taskId } = command.payload;
+      const own = command.id.startsWith(REPORT_ID_PREFIX) && by === "bot";
       // The revision goes up only once the file is written. A queued picture has claimed it too.
       if (
         row &&
@@ -2288,7 +2412,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       return requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.picture",
-        payload: { botId: id, picture: stored, requestId: command.id },
+        payload: {
+          ...{ botId: id, picture: stored, requestId: command.id },
+          ...(own && typeof taskId === "string" && { asked: { taskId } }),
+        },
       }));
     }),
 
@@ -2393,7 +2520,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     const decided = backWithNumber(state, command, done);
     if ("refused" in decided) return decided;
     const back = decided.events.find(({ kind }) => kind === "bot.settled")?.payload.name;
-    const lines = deletionLines(state, command, newId, back);
+    const lines = [
+      ...deletionLines(state, command, newId, back),
+      ...pictureLines(state, command, newId, decided.events),
+    ];
     return { ...decided, events: [...decided.events, ...lines] };
   },
 

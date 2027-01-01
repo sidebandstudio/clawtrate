@@ -31,7 +31,7 @@ import type { Command, CommitResult } from "../src/types.ts";
 import { SETTING_UNDO_UNFINISHED } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A second credential that may read and operate but not manage.
 const OPERATOR = "operator-secret-4094-4c1d-9f70-3e5a";
@@ -45,13 +45,6 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
         : real.credentialScopes(credential, ownerSecret),
   };
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
@@ -179,6 +172,59 @@ const said = (shown: Frame) =>
 /** What the call `id` failed with, in the tool's words. */
 const refusal = (shown: Frame, id: string) =>
   (shown.items as Frame[]).find((item) => item.id === id && item.status === "failed")?.detail;
+
+describe("#9114: a bot changes another bot's files when the person asks", () => {
+  it("#9114: Undo puts another bot's job back, and a file the person saved since stays", async () => {
+    const e = await engineWith({
+      "Kit plans the garden": [tool("job", "set_job", { job: "Plans the garden.", bot: "Kit" })],
+      "Kit plans hikes": [tool("hikes", "set_job", { job: "Plans hikes.", bot: "Kit" })],
+    });
+    const create = { name: "Kit", job: "Keeps lists.", agent: "claude", permissions: "ask" };
+    const kit = ((await send(e.peer, "command", "bot.create", create)).made as string[])[0]!;
+    e.peer.send({ t: "follow", stream: "shell" });
+    await until(
+      e.peer,
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.bots as Frame[]).some((each) => each.id === kit && each.status === "ready"),
+    );
+    e.peer.send({ t: "unfollow", stream: "shell" });
+    const file = async () =>
+      (await send(e.peer, "read", "bot.file", { botId: kit, name: "SOUL.md" })).value as Frame;
+    const change = (shown: Frame) =>
+      (shown.messages as Frame[]).findLast((each) => each.change !== undefined)?.change as Frame;
+    /** Asks in Ada's chat, allows the card, and gives the line's change once the run ended. */
+    let runs = 0;
+    const asked = async (text: string) => {
+      await send(e.peer, "command", "message.send", { taskId: e.taskId, text });
+      const isOpen = (request: Frame) => request.status === "open";
+      const shown = await snapshotWhen(e.peer, e.taskId, (each) =>
+        (each.requests as Frame[]).some(isOpen),
+      );
+      const { turnId, id: requestId } = (shown.requests as Frame[]).find(isOpen)!;
+      const answer = { optionId: "allow_once" };
+      await send(e.peer, "command", "request.answer", { turnId, requestId, answer });
+      return change(await snapshotWhen(e.peer, e.taskId, turnsEnded(++runs)));
+    };
+    const undo = ({ changeId }: Frame) => send(e.peer, "command", "setting.undo", { changeId });
+
+    const before = (await file()).text;
+    const first = await asked("Kit plans the garden");
+    expect((await file()).text).toBe("Plans the garden.\n");
+    expect(await undo(first)).toMatchObject({ ok: true });
+    expect((await file()).text).toBe(before);
+    const shown = await snapshotWhen(e.peer, e.taskId, (each) => change(each).undone === true);
+    expect(change(shown).undoneText).toBe("Kit has the job it had before.");
+    expect(await undo(first)).toMatchObject({ ok: false });
+
+    const second = await asked("Kit plans hikes");
+    const { hash } = await file();
+    const mine = { botId: kit, name: "SOUL.md", text: "Mine.\n", hash };
+    expect(await send(e.peer, "call", "bot.file.write", mine)).toMatchObject({ ok: true });
+    expect(await undo(second)).toMatchObject({ ok: false });
+    expect((await file()).text).toBe("Mine.\n");
+  });
+});
 
 describe("#9035: what a bot changed of itself names the run it did that in", () => {
   const PLAYS = {

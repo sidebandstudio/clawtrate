@@ -49,6 +49,7 @@ import { sameSaveBot, type SaveCheck, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
 import { nameInLine } from "./bots/make.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
+import { isOtherFileKey } from "./bots/another-bot.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
 import {
   markFromTerminal,
@@ -562,6 +563,8 @@ export interface EngineServerOptions {
   };
   /** The bots' own skills, for the Undo of a bot's change to one. */
   skills?: OwnSkills;
+  /** Puts back the file of another bot that a bot changed (`putOtherBack`), or says why not. */
+  otherFileBack?: (change: SettingChange) => NotPutBack | undefined;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
   /**
@@ -1629,14 +1632,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(needsWidgets(connection) && { widgets }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
-        subscriptions: shell.subscriptions.map(({ home, ...each }) => ({
-          ...each,
-          ...(member && { limits: null }),
-          ...(home !== undefined && seesFolders(connection) && { home }),
-          ...(connection.needsPlan
-            ? programs?.signInOf(each)
-            : earlierSignIn(programs?.signInOf(each))),
-        })),
+        subscriptions: shell.subscriptions.map(({ home, ...each }) => {
+          const signIn = programs?.signInOf(each);
+          // As on an agent's row: only the app that starts one on this computer has its help.
+          if (signIn && !seesAccounts(connection)) delete signIn.signInSlow;
+          return {
+            ...each,
+            ...(member && { limits: null }),
+            ...(home !== undefined && seesFolders(connection) && { home }),
+            ...(connection.needsPlan ? signIn : earlierSignIn(signIn)),
+          };
+        }),
         // An app without the owner's scope signs in by code (`seesAccounts` is that scope).
         ...(programs === undefined
           ? {}
@@ -4814,6 +4820,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...{ id: each.id, name: each.name, connected: each.connected },
         ...{ createdAt: each.createdAt, lastSeenAt: each.lastSeenAt },
         settingsOnly: devices.person(each.id) !== null,
+        ...(isOwners([], each.id) && { mine: true as const }),
         ...(devices.showsWidgets(each.id) && {
           widgets: isOwners([], each.id) ? ("shown" as const) : ("unmarked" as const),
         }),
@@ -4857,6 +4864,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (change.undone || change.replacedBy !== undefined) return undefined;
     if (record.view((state) => state.bot(change.botId))?.status !== "ready") return undefined;
     return putSkillBack(options.skills, change, { from }) ?? true;
+  };
+  /** The same for another bot's job or instructions that it names a bot's change of. */
+  const fileBack = ({ changeId }: Payload): NotPutBack | true | undefined => {
+    if (typeof changeId !== "string") return undefined;
+    const change = record.view((state) => state.settingChange(changeId))?.change;
+    if (change === undefined || !isOtherFileKey(change.setting) || !options.otherFileBack)
+      return undefined;
+    if (change.undone || change.replacedBy !== undefined) return undefined;
+    return options.otherFileBack(change) ?? true;
   };
   /** The other computer a bot works on, for Get help: as a move would find it now. */
   const helpThere: HelpThere = (worksOn, agent) => {
@@ -5173,11 +5189,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           scopes.includes("manage") &&
           copyRefuses() === undefined &&
           roleRefusal(role, kind) === undefined;
-        // The Undo of a paired device's new name, or of what a bot did to its own skill: the server has
-        // the name, or the folder, and puts it back.
+        // The Undo of a paired device's new name, of what a bot did to its own skill, or of another
+        // bot's job or instructions: the server has the name, or the file, and puts it back.
         const back =
           may && frame.kind === "setting.undo"
-            ? (deviceNameBack(frame.payload) ?? skillBack(frame.payload, fromOf(scopes, deviceId)))
+            ? (deviceNameBack(frame.payload) ??
+              skillBack(frame.payload, fromOf(scopes, deviceId)) ??
+              fileBack(frame.payload))
             : undefined;
         if (back === true || back === "keptOther") return answer(role, back);
         if (back !== undefined)

@@ -667,9 +667,14 @@ export function asReleaseWrote(raw: DatabaseSync, version: number): void {
   }
 }
 
+export function emptyRecordPath(path = recordPath()): string {
+  writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  return path;
+}
+
 /** Open this test's record without adding a bot. Only a new file gets the empty schema. */
 export function openTestRecord(path: string, options: RecordOptions = {}): EngineRecord {
-  if (!existsSync(path)) writeFileSync(path, migratedSchema(), { flag: "wx", mode: 0o600 });
+  if (!existsSync(path)) emptyRecordPath(path);
   const record = openRecord(path, options);
   onTestFinished(() => record.close());
   return record;

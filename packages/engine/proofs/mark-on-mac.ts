@@ -121,7 +121,6 @@ const THEIRS = ["-n", "-u", ACCOUNT, "-H"];
 const asPerson = (args: readonly string[], input?: string | Uint8Array) =>
   run("/usr/bin/sudo", [...THEIRS, ...args], input);
 
-// ---------------------------------------------------------------------------------------------
 // The computer the engine lives on.
 
 async function makeAdministrator(password: string): Promise<void> {
@@ -258,7 +257,6 @@ async function pairDevice(port: number): Promise<EngineClient> {
   return client;
 }
 
-// ---------------------------------------------------------------------------------------------
 // The person's terminal.
 
 /** Runs its arguments in a terminal of their own: what they print comes out, what goes in is typed. */
@@ -331,7 +329,6 @@ class Terminal {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
 // The mark.
 
 async function marking(device: EngineClient, password: string): Promise<void> {
@@ -403,8 +400,6 @@ async function marking(device: EngineClient, password: string): Promise<void> {
   hold(await isMine(), "the engine doesn't say the device is marked after y");
   proved("y marks the device");
 }
-
-// ---------------------------------------------------------------------------------------------
 
 /** Why this computer is not one the proof may run on; undefined on a GitHub-hosted Mac. */
 function notARunner(): string | undefined {

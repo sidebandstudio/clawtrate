@@ -35,7 +35,7 @@ import {
   TOOLS_RULES,
   type StartEngineOptions,
 } from "../src/index.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 import { EARLY_GOOGLE_FILE } from "../src/connections/mac.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "./google-module.ts";
@@ -112,14 +112,6 @@ async function start(home: string, agents: ReadonlyMap<string, AgentAdapter>, po
   });
   onTestFinished(() => engine.close());
   return { engine, clock };
-}
-
-/** The next frame `match` takes; the others are skipped. */
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

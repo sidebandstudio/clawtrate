@@ -11,7 +11,7 @@ import { startEngine } from "../src/index.ts";
 import { scheduleCheckIn } from "../src/tools/schedule-check-in.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // No app may schedule a retry yet; this test's owner may.
 vi.mock("../src/wire/scopes.ts", async (actual) => {
@@ -26,13 +26,6 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const MESSAGE = "Set up my morning";
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 /** The agent calls `tool` and says what it was told. */
 const call = (tool: string, input: Record<string, unknown> = {}): ScriptStep[] => [
@@ -411,7 +404,7 @@ describe("a routine a retried turn made before (#4233)", () => {
     const first = await e.send(steps, { limit: MINUTE });
     await e.retry(first, steps);
     const [one, two] = await e.told(first.taskId);
-    expect(one).toMatch(/^Scheduled the check-in \S+\. Its first run is at .+\.$/);
+    expect(one).toMatch(/^Scheduled the check-in \S+\. Its first run is at .+\.\n/);
     expect(two).toBe(one);
     expect(await e.lines(first.taskId)).toHaveLength(1);
   });

@@ -8,12 +8,16 @@
 import { randomUUID } from "node:crypto";
 import { BotError, asMessage, isUnavailable } from "./files.ts";
 import { isBotFileWrite, readBotFile, writeBotFile, type OwnFolder } from "./index.ts";
+import { checkFolder } from "./own-folder.ts";
 import { BOT_DECIDERS } from "./record.ts";
 import { LINE_JOB_CHARS } from "./make.ts";
 import type { EngineRecord } from "../record.ts";
 import type { From } from "../turns/speaker.ts";
 import type { Command, Decider, NewEvent, Payload, Projector, Reader } from "../types.ts";
-import { SETTING_UNDO_UNFINISHED } from "../wire/frames.ts";
+import type { NotPutBack } from "../computer-renames.ts";
+import { settingWritten } from "../setting-written.ts";
+import { SETTING_UNDO_UNFINISHED, type SettingChange as SettingLine } from "../wire/frames.ts";
+import { otherFileBot, otherFileKey, otherFileSaid } from "./another-bot.ts";
 
 export type OwnSetting = "job" | "instructions" | "asking";
 
@@ -70,7 +74,10 @@ const text = (payload: Payload, key: string): string | undefined => {
   return typeof value === "string" && value !== "" ? value : undefined;
 };
 
-/** The events of one change: kept with what was there before, and said in a line in its task. */
+/**
+ * The events of one change: kept with what was there before, and said in a line in its task. `by` is
+ * the bot that made it, when that is another one (`another-bot.ts`): the line is in that bot's task.
+ */
 function changed(
   state: Parameters<Decider>[0],
   change: {
@@ -80,15 +87,40 @@ function changed(
     before: string | null;
     after: string;
     job?: string;
+    by?: string;
   },
   newId: () => string,
 ): NewEvent[] | undefined {
-  const { botId, taskId, setting, before, after, job } = change;
+  const { botId, taskId, setting, before, after, job, by = botId } = change;
   const task = state.task(taskId);
   const bot = state.bot(botId);
-  if (task === undefined || task.botId !== botId || bot === undefined) return undefined;
+  const maker = state.bot(by);
+  if (task?.botId !== by || bot === undefined || maker === undefined) return undefined;
   const changeId = newId();
   const messageId = newId();
+  const ordinal = (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1;
+  if (by !== botId && setting !== "asking") {
+    const key = otherFileKey(setting, botId);
+    const said: SettingLine = {
+      ...{ changeId, setting: key, botId: by },
+      ...{ from: "before", to: "after", undone: false },
+    };
+    return [
+      ...settingWritten(state, key, changeId),
+      {
+        kind: "bot.setting.changed",
+        payload: { changeId, botId, taskId, messageId, setting, before, after },
+      },
+      {
+        kind: "message.sent",
+        taskId,
+        payload: {
+          ...{ messageId, role: "system", status: "whole", ordinal, change: said },
+          text: otherFileSaid(maker.name, bot.name, setting),
+        },
+      },
+    ];
+  }
   const shown: Payload = { kind: "bot-setting-changed", botId, changeId, setting };
   if (setting === "job" && job !== undefined) {
     const chars = Array.from(job);
@@ -110,7 +142,7 @@ function changed(
         role: "system",
         text: settingText(setting, bot.name),
         status: "whole",
-        ordinal: (state.messages(taskId).at(-1)?.ordinal ?? 0) + 1,
+        ordinal,
         line: shown,
       },
     },
@@ -177,6 +209,7 @@ export const settingChange =
       before,
       after,
       ...(typeof job === "string" && { job }),
+      ...(typeof payload.by === "string" && { by: payload.by }),
     };
     const events = changed(state, change, newId);
     return events === undefined ? NOT_THE_BOTS : { events, effects: [] };
@@ -408,4 +441,37 @@ export function undoSetting(
   if (undone.receipt.status === "refused") {
     throw new BotError("invalid", asMessage(undone.receipt.error ?? SETTING_NOTHING_TO_UNDO));
   }
+}
+
+/**
+ * Puts the file back that the line `change` says another bot changed, while it is as that change
+ * left it; or why it was left as it is. The line is marked after it, by `setting.undo`.
+ */
+export function putOtherBack(
+  record: EngineRecord,
+  botsRoot: string,
+  { changeId, setting }: SettingLine,
+  at: number,
+): NotPutBack | undefined {
+  const kept = record.readers()["bot.setting.change"]?.({ changeId });
+  if (kept === undefined || !("value" in kept)) return { reason: SETTING_NOTHING_TO_UNDO };
+  const change = kept.value as SettingChange;
+  const { refused, own } = checkFolder(record, botsRoot, otherFileBot(setting));
+  if (refused !== undefined) return { reason: refused };
+  const writing = (write: string) =>
+    void record.commit({
+      id: `bot.setting.undoing:${changeId}:${randomUUID()}`,
+      kind: "bot.setting.undoing",
+      payload: { changeId, write },
+      at,
+    });
+  try {
+    finishing(() => putBack(botsRoot, change, writing, own));
+  } catch (error) {
+    if (error instanceof UndoUnfinished)
+      return { reason: SETTING_UNDO_UNFINISHED, kind: "undo-unfinished" };
+    if (error instanceof BotError) return { reason: error.message };
+    throw error;
+  }
+  return undefined;
 }

@@ -137,6 +137,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "propose_brief",
   // Lists the person's bots and bot teams; it changes nothing.
   "list_bot_teams",
+  // Shows the person the card whose button opens the bot's Google access; only they connect and choose.
+  "connect_google",
   // Shows the person a card proposing a bot team; only their own save makes or changes one.
   "propose_bot_team",
   // Save to, remove from and correct in place the bot's own memory, its task's notes or the
@@ -168,6 +170,9 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
   "list_t3_threads",
   "read_t3_thread",
+  // Turns T3 Code off for the bots, with a line the person can undo. To turn it on it puts a card of
+  // its own to the owner, and only their press does.
+  "set_t3_code",
   // Change the bot's own job and instructions, with a line in the task the person can undo.
   "set_job",
   "set_instructions",
@@ -334,7 +339,7 @@ const readable = (tool: string) => {
  * input, cleaned and bounded: never the tool's bare title. What the engine says comes first and the
  * bot's own text last, so a long text hides none of it and no text reads on into the engine's words.
  * `known.botName`: the current name of the bot a message goes to, as the engine resolves it, or of
- * the bot whose effort `set_effort` changes; without it the bot is named as typed, or as "it".
+ * the bot another tool changes, such as `set_effort`; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
  * by id. `known.subscriptionName`: what Settings calls the subscription a bot moves to, which the
  * input gives only by id. `known.moves`: the bot isn't on that one yet; without it only the bot's
@@ -438,6 +443,8 @@ export function engineToolPrompt(
     case "remove_computer":
       // As connect_computer_again: the engine says which.
       return "Remove one of your computers";
+    case "set_t3_code":
+      return `Turn T3 Code ${input.on === false ? "off" : "on"} for your bots`;
     case "list_t3_threads":
       if (input.project === undefined) return "Check whether T3 Code is on";
       return `List the T3 Code threads in ${quoted(input.project) ?? "a project"}`;

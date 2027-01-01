@@ -427,7 +427,7 @@ function keep<T extends object>(held: readonly T[] | undefined, next: T[], id: (
 
 /**
  * What the first-run page reads of an agent's program: not its models, and its sign-in's line only
- * where the engine starts no sign-in for it, for the person to run.
+ * where the engine starts no sign-in for it, or the one it started waits long, for the person to run.
  */
 const agentOf = (agent: ShellAgent): EngineAgent => ({
   agent: agent.agent,
@@ -440,7 +440,8 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.freeModels === undefined ? {} : { freeModels: agent.freeModels }),
   ...(agent.signInAccounts === undefined ? {} : { signInAccounts: agent.signInAccounts }),
   installCommand: agent.installCommand,
-  ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
+  ...((!agent.canSignIn || agent.signInSlow === true) &&
+    agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,
   ...(agent.installStep === undefined ? {} : { installStep: agent.installStep }),
   ...(agent.installSize === undefined ? {} : { installSize: agent.installSize }),
@@ -463,6 +464,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.updateFrom === undefined ? {} : { updateFrom: agent.updateFrom }),
   ...(agent.sameCopy === true && { sameCopy: true }),
   signingIn: agent.signingIn,
+  ...(agent.signInSlow === true && { signInSlow: true }),
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),

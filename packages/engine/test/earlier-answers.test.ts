@@ -60,7 +60,7 @@ import {
 import { EngineHeldError, startEngine } from "../src/start.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { addDevice, addPerson, recordAt, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame } from "./socket.ts";
 
 const LIVE = "stand-in-alpha-lantern-901";
 const LATE = "stand-in-beta-harbor-744";
@@ -2285,12 +2285,6 @@ describe("an update of a home that has them", { timeout: 60_000 }, () => {
       },
     );
     await updated(home, async (port) => {
-      const until = async (peer: Peer, match: (frame: Frame) => boolean) => {
-        for (;;) {
-          const frame = await peer.next();
-          if (match(frame)) return frame;
-        }
-      };
       const kit = await connect(port);
       kit.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: kits });
       expect(await until(kit, ({ t }) => t === "welcome")).toMatchObject({ wordsRemoved: through });

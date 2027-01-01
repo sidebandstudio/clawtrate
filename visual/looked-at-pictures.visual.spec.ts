@@ -243,10 +243,23 @@ test.describe("looked-at thumbnails at phone width", () => {
     await failed.getByRole("button", { name: "About this picture" }).click();
     await expect(reason).toBeVisible();
     const again = failed.getByRole("button", { name: "Try again" });
-    const [box, button] = [(await failed.boundingBox())!, (await again.boundingBox())!];
-    expect(button.y).toBeGreaterThanOrEqual(box.y);
-    expect(button.y + button.height).toBeLessThanOrEqual(box.y + box.height);
-    expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width);
+    const edges = await again.evaluate((retry) => {
+      const picture = retry.closest('[data-testid="picture"][data-state="failed"]')!;
+      const box = picture.getBoundingClientRect();
+      const button = retry.getBoundingClientRect();
+      return {
+        size: Math.min(button.width, button.height),
+        top: button.top - box.top,
+        bottom: box.bottom - button.bottom,
+        left: button.left - box.left,
+        right: box.right - button.right,
+      };
+    });
+    expect(edges.size).toBeGreaterThan(0);
+    expect(edges.top).toBeGreaterThanOrEqual(0);
+    expect(edges.bottom).toBeGreaterThanOrEqual(0);
+    expect(edges.left).toBeGreaterThanOrEqual(0);
+    expect(edges.right).toBeGreaterThanOrEqual(0);
     await again.click();
     await expect(failed).toHaveAttribute("data-state", "shown");
   });

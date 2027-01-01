@@ -174,6 +174,7 @@ describe("a post whose answer was lost", () => {
     const out = new ChatOut({
       db,
       clock: { now: () => now.ms, after: () => () => {} },
+      at: () => now.ms,
       socket: { within: async () => true, ask } as Pick<ChatSocket, "within" | "ask"> as ChatSocket,
       files: { give: async () => "unsent" },
       token: () => now.token,

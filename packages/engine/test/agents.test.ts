@@ -85,6 +85,7 @@ import {
   ownEnvironment,
   SIGN_IN_FIND_MS,
   SIGN_IN_LOOK_MS,
+  SIGN_IN_SLOW_MS,
   startEngine,
   homeChangedLine,
   ENGINE_PROTOCOL,
@@ -291,7 +292,7 @@ function setUpStand() {
     stalled: [] as Child[],
     waits: [] as (Child & { launch: ProgramLaunch })[],
   };
-  const start = (launch: ProgramLaunch, output?: number) => {
+  const start = (launch: ProgramLaunch, output?: unknown) => {
     const { command, args } = launch;
     const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
     const waits = args[0] === "-w";
@@ -301,7 +302,7 @@ function setUpStand() {
     const child = {
       exited,
       exit: (code: number | null) => ended({ code, signal: null, started: true }),
-      print: (line: string) => void writeSync(output!, `${line}\n`),
+      print: (line: string) => void writeSync(output as number, `${line}\n`),
       ends: 0,
       end: async () => {
         child.ends += 1;
@@ -2224,6 +2225,113 @@ describe("a sign-in", () => {
     clock.advance(10 * SIGN_IN_LOOK_MS);
     await settle();
     expect(looks()).toBe(after);
+  });
+
+  it("#8994: a sign-in's row says that it has waited 20 seconds from its own start, to an app that starts it here, and no longer once it is over", async () => {
+    const { folder, clock, call, entry, work } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    expect(SIGN_IN_SLOW_MS).toBe(20_000);
+    for (const [agent, command] of [
+      ["claude", "claude auth login"],
+      ["codex", "codex login"],
+    ] as const) {
+      const slow = () => entry(agent).signInSlow;
+      const start = () => call("agent.sign-in", { agent });
+      const told: unknown[] = [];
+      onTestFinished(work.subscribe(() => void told.push(slow())));
+      await start();
+      clock.advance(SIGN_IN_SLOW_MS - 1);
+      expect(slow()).toBeUndefined();
+      expect(told).not.toContain(true);
+      clock.advance(1);
+      expect(told.at(-1)).toBe(true);
+      expect(entry(agent)).toMatchObject({
+        signingIn: true,
+        signInSlow: true,
+        signInCommand: command,
+      });
+      // An app on another computer signs in by code.
+      expect(work.list(true).find((each) => each.agent === agent)).not.toHaveProperty("signInSlow");
+      await call("agent.sign-in.stop", { agent });
+      expect(slow()).toBeUndefined();
+      // The next one counts from its own start.
+      await start();
+      clock.advance(SIGN_IN_SLOW_MS - 1);
+      expect(entry(agent)).toMatchObject({ signingIn: true });
+      expect(slow()).toBeUndefined();
+      clock.advance(1);
+      expect(slow()).toBe(true);
+      await call("agent.sign-in.stop", { agent });
+      clock.advance(SIGN_IN_LIMIT_MS);
+      expect(slow()).toBeUndefined();
+    }
+  });
+
+  it("#8994: a named subscription's wait is never said on its agent's own row, whose command would sign in another account", async () => {
+    const { folder, clock, call, entry, work, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    const { id } = addSubscription("claude");
+    expect(await call("agent.sign-in", { subscription: id })).toMatchObject({
+      value: { result: "started" },
+    });
+    clock.advance(SIGN_IN_SLOW_MS);
+    expect(work.signInOf({ id, agent: "claude", isDefault: false } as never)).toMatchObject({
+      signingIn: true,
+    });
+    expect(entry("claude")).not.toHaveProperty("signInSlow");
+  });
+
+  it("#8994: signed in by hand beside a sign-in that waits, the next look turns the row to Ready and ends that one, which changes nothing after", async () => {
+    const { folder, claude, stand, clock, call, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    const start = await call("agent.sign-in", { agent: "claude" });
+    const { id } = (start as { value: { id: string } }).value;
+    clock.advance(SIGN_IN_SLOW_MS);
+    await until(() => expect(entry("claude").lookedAt).toBe(SIGN_IN_SLOW_MS));
+    expect(entry("claude")).toMatchObject({ state: "not-signed-in", signInSlow: true });
+    // The person's own `claude auth login`, in a terminal: only a look tells.
+    claude.state.signed = "yes";
+    clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(entry("claude").signingIn).toBe(false));
+    const ready = { state: "ready", signingIn: false, lastSignIn: "finished", lastSignInId: id };
+    expect(entry("claude")).toMatchObject(ready);
+    expect(entry("claude")).not.toHaveProperty("signInSlow");
+    // The one that waited is ended then, not left to its limit.
+    const forgotten = stand.children[0]!;
+    expect(forgotten.ends).toBe(1);
+    await settle();
+    const calls = claude.state.calls.length;
+    clock.advance(SIGN_IN_LIMIT_MS);
+    await settle();
+    expect(claude.state.calls).toHaveLength(calls);
+    expect(forgotten.ends).toBe(1);
+    expect(entry("claude")).toMatchObject(ready);
+    // Signed out later, the next press starts at once.
+    claude.state.signed = "no";
+    expect(await call("agent.sign-in", { agent: "claude" })).toMatchObject({
+      value: { result: "started" },
+    });
+    expect(entry("claude")).toMatchObject({ signingIn: true });
+    expect(stand.children).toHaveLength(2);
+    expect(stand.children[1]!.ends).toBe(0);
+  });
+
+  it("#8994: Codex's own sign-in, run by hand, ends the one that waited, and Check again finds the person signed in", async () => {
+    const { folder, codex, stand, clock, call, entry } = setUpWork();
+    placeProgram(folder, "codex");
+    const start = await call("agent.sign-in", { agent: "codex" });
+    const { id } = (start as { value: { id: string } }).value;
+    clock.advance(SIGN_IN_SLOW_MS);
+    expect(entry("codex").signInSlow).toBe(true);
+    // The second one asks the first to cancel, which then ends with an error.
+    stand.children[0]!.exit(1);
+    await until(() => expect(entry("codex").signingIn).toBe(false));
+    expect(entry("codex")).toMatchObject({ lastSignIn: "not-finished", lastSignInId: id });
+    expect(entry("codex")).not.toHaveProperty("signInSlow");
+    codex.state.signed = "yes";
+    await call("agents.look", { fresh: true });
+    await until(() => expect(entry("codex").state).toBe("ready"));
   });
 
   it("#8848: signs in a program that calls itself signed in, once runs on it are refused all the same", async () => {
@@ -4429,6 +4537,33 @@ describe("a sign-in on Windows", () => {
     expect(asked).toBe(2);
     expect(entry("codex")).toMatchObject({ state: "not-found" });
     expect(entry("codex")).not.toHaveProperty("checkFailed");
+  });
+
+  it("#8994: the command to copy names Claude Code by its place in the person's own folder, and only there", async () => {
+    const commandOf = async (claude: string, env?: Record<string, string>) => {
+      const windows = windowsComputer({ claude, codex: CODEX_EXE });
+      const agents = new Map<string, AgentAdapter>([
+        ["claude", windowsAgent("claude", windows)],
+        ["codex", windowsAgent("codex", windows)],
+      ]);
+      const set = setUpWork({ platform: "win32", windows, agents, ...(env && { env }) });
+      await set.work.lookAll();
+      expect(set.entry("codex").signInCommand).toBe("codex login");
+      return set.entry("claude").signInCommand;
+    };
+    const own = { Path: "C:\\Windows", UserProfile: PROFILE };
+    const placed = String.raw`& "$env:USERPROFILE\.local\bin\claude.exe" auth login`;
+    expect(await commandOf(CLAUDE_EXE, own)).toBe(placed);
+    expect(await commandOf(CLAUDE_EXE.toUpperCase(), own)).toBe(placed);
+    for (const other of [
+      `${PROFILE}.local\\bin\\tools\\claude.exe`,
+      `${PROFILE}AppData\\Local\\Microsoft\\WinGet\\Links\\claude.exe`,
+      "C:\\Users\\Someone\\.local\\bin\\claude.exe",
+      "C:\\Tools\\claude.exe",
+    ])
+      expect(await commandOf(other, own)).toBe("claude auth login");
+    // With no folder of the person's named, nothing tells that it is theirs.
+    expect(await commandOf(CLAUDE_EXE)).toBe("claude auth login");
   });
 
   it("#2108: starts the .exe a session would start, directly, for each agent and a named subscription", async () => {

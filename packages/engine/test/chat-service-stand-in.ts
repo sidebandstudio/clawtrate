@@ -328,17 +328,21 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       key: { kty: "OKP", crv: "Ed25519", x: of("key") },
       format: "jwk",
     });
-    const said = chatFileText({
-      origin,
-      method: method as "GET" | "POST",
-      path: url,
-      at: Number(of("at")),
-      name: of("name"),
-      size: of("size"),
-      send: of("send"),
-    });
+    const said = chatFileText(
+      {
+        origin,
+        method: method as "GET" | "POST",
+        path: url,
+        at: Number(of("at")),
+        name: of("name"),
+        size: of("size"),
+        send: of("send"),
+      },
+      Number(of("protocol")),
+    );
     const known = verify(null, Buffer.from(said), key, Buffer.from(of("signature"), "base64url"));
-    if (!known || !s.links.has(linkId)) return void response.writeHead(401).end();
+    const late = Math.abs(Date.now() + s.ahead - Number(of("at"))) > 5 * 60_000;
+    if (!known || late || !s.links.has(linkId)) return void response.writeHead(401).end();
     const refused = await s.filing(method);
     if (refused !== undefined) return void response.writeHead(refused).end();
     if (method === "GET") {
@@ -351,6 +355,8 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       return void response.writeHead(413).end();
     const id = `F-out-${s.handed.length + 1}`;
     const send = of("send") === "" ? undefined : (JSON.parse(of("send")) as ChatFileSend);
+    if (send && Math.abs(Date.now() + s.ahead - send.at) > CHAT_SEND_MAX_AGE_MS)
+      return void response.end(JSON.stringify({ outcome: "failed", why: "too-late" }));
     s.handed.push({
       linkId,
       id,
@@ -680,6 +686,7 @@ export async function chatEngine(
     can = () => ({}),
     program,
     opening,
+    serial,
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
@@ -698,6 +705,8 @@ export async function chatEngine(
     program?: Pick<AgentAdapter, "openSession">;
     /** What a session waits for before it opens. */
     opening?: (input: OpenSessionInput) => Promise<void> | undefined;
+    /** The serial number of the Mac it is on, by which a copied home is found. */
+    serial?: string;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -740,6 +749,7 @@ export async function chatEngine(
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
+    ...(serial !== undefined && { serial: async () => serial }),
     ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),
   });
   let closed = false;
