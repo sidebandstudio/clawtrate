@@ -409,7 +409,8 @@ export const checkAppUpdate = defineTool({
   name: "check_app_update",
   description:
     "Looks for a newer version of the Clawtrate app on the device the person is writing from, as " +
-    "Check for updates in its Settings › Updates does, or downloads it with download true. Call it " +
+    "Check for updates in its Settings › Updates does, or downloads it with download true. It is " +
+    'the one to call for "update Clawtrate" (download true) and "is there an update?". Call it ' +
     "only when the person asks for that in this chat. It never installs the update or restarts the " +
     "app. Returns what there is and how it gets installed, or why it couldn't look.",
   input: {

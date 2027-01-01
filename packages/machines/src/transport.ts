@@ -412,7 +412,6 @@ export interface Transport {
   readonly localHome?: string;
 }
 
-// ---------------------------------------------------------------------------------------------
 // The results. Every state is a fixed word; the app writes the sentences. Nothing a box printed
 // is in a result beyond the values named here, each checked against its pattern.
 
@@ -568,7 +567,6 @@ export type LookResult = Looked | LookFailure;
 /** The steps the app shows. */
 export type StepId = "connected" | "installing" | "keep-running" | "connect";
 
-// ---------------------------------------------------------------------------------------------
 // The release package the app hands `install` and `update`: made by the app's own release, and
 // still checked by the package before anything is run (`checkPackage`).
 

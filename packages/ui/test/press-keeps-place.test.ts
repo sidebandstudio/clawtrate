@@ -66,9 +66,10 @@ class Part extends EventTarget {
     if (this.fixed !== null) return at(this.fixed);
     if (!around) return at(0);
     const before = around.parts.slice(0, around.parts.indexOf(this));
+    const room = Number.parseFloat(this.style.marginTop ?? "") || 0;
     const from: number =
       around instanceof Chat ? -around.scrollTop : around.getBoundingClientRect().top;
-    return at(before.reduce((sum, part) => sum + part.height, from));
+    return at(before.reduce((sum, part) => sum + part.height, from + room));
   }
   contains(part: Part | null): boolean {
     for (let each = part; each; each = each.parentElement) if (each === this) return true;
@@ -114,7 +115,8 @@ class Chat extends Part {
     return Number.parseFloat(this.floor.style.top ?? "") || 0;
   }
   get scrollHeight() {
-    return Math.max(this.column.height, this.floorTop + VIEW);
+    const room = Number.parseFloat(this.column.style.marginTop ?? "") || 0;
+    return Math.max(room + this.column.height, this.floorTop + VIEW);
   }
   get scrollTop() {
     // Read, the chat is laid out, and its scroll is within what there is to scroll.
@@ -352,6 +354,79 @@ describe("a press in a chat that follows its end", () => {
   });
 });
 
+describe("a press in a chat that isn't scrolled", () => {
+  /** A chat that fits in its view: a row, the working line, and the card under it. */
+  const short = () => {
+    above.own = 20;
+    frame.own = 0;
+    working.remove();
+    chat.column.add(working, 1);
+    laidOut();
+    expect(chat.scrollTop).toBe(0);
+  };
+
+  it("#9220: what is pressed stays under the pointer as the working line above it goes, and moves up once the pointer is up", () => {
+    short();
+    const at = topOf(allow);
+    pointer("pointerdown", allow);
+    working.own = 0;
+    laidOut();
+    expect(topOf(allow)).toBe(at);
+    pointer("pointerup", allow);
+    expect(topOf(allow)).toBe(at);
+    nextFrame();
+    expect(topOf(allow)).toBe(at - 34);
+    expect(chat.scrollHeight).toBe(VIEW);
+  });
+
+  it("#9220: it stays there through more that goes and comes while the pointer is down", () => {
+    short();
+    const at = topOf(allow);
+    pointer("pointerdown", allow);
+    for (const change of [-34, 20, 300, -290, 4]) {
+      working.own += change;
+      laidOut();
+      expect(topOf(allow)).toBe(at);
+    }
+    pointer("pointerup", allow);
+    nextFrame();
+    expect(chat.column.style.marginTop).toBe("");
+  });
+
+  it.each([
+    ["is let go beside the chat", () => pointer("pointerup")],
+    [
+      "is let go outside the window and comes back with no button down",
+      () => pointer("pointermove"),
+    ],
+    ["is cancelled", () => pointer("pointercancel", allow)],
+    ["leaves with the window", () => ((focused = false), pointer("blur"))],
+  ])("#9220: nothing is left of the room once the pointer %s", (_, ends) => {
+    short();
+    const at = topOf(allow);
+    pointer("pointerdown", allow);
+    working.own = 0;
+    laidOut();
+    expect(topOf(allow)).toBe(at);
+    ends();
+    nextFrame();
+    expect(topOf(allow)).toBe(at - 34);
+    expect(chat.column.style.marginTop).toBe("");
+  });
+
+  it("#9220: in a chat scrolled by less than what goes, it stays too", () => {
+    above.own = 80;
+    frame.own = 0;
+    laidOut();
+    expect(chat.scrollTop).toBe(4);
+    const at = topOf(allow);
+    pointer("pointerdown", allow);
+    above.own -= 50;
+    laidOut();
+    expect(topOf(allow)).toBe(at);
+  });
+});
+
 /** Whether the chat still keeps what is pressed in place, seen by a row that comes above it. */
 const holds = () => {
   const at = topOf(allow);
@@ -457,6 +532,73 @@ it("#5668: words that slide in a working line while it is pressed move nothing",
   expect(chat.scrollTop).toBe(scrollTop);
 });
 
+describe("a finger in a chat", () => {
+  const FINGER = { pointerType: "touch" };
+
+  it("#9220: what it pressed stays until its click, which comes some frames after the finger is up", () => {
+    pointer("pointerdown", allow, FINGER);
+    expect(holds()).toBe(true);
+    pointer("pointerup", allow, FINGER);
+    for (let frame = 0; frame < 3; frame++) {
+      vi.advanceTimersByTime(16);
+      nextFrame();
+      expect(holds()).toBe(true);
+    }
+    pointer("click", allow, FINGER);
+    expect(holds()).toBe(false);
+    expect(chat.scrollTop).toBe(end());
+  });
+
+  it("#9220: with no click it is let go a moment later, by one timer that asks for no frame", async () => {
+    const { TAP_MS } = (await load()).hold;
+    pointer("pointerdown", allow, FINGER);
+    pointer("pointerup", allow, FINGER);
+    vi.advanceTimersByTime(TAP_MS - 1);
+    // Another word that it is up starts no second wait.
+    pointer("pointerup", allow, FINGER);
+    expect(holds()).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(holds()).toBe(false);
+    expect([frames.length, vi.getTimerCount()]).toEqual([0, 0]);
+  });
+
+  it("#9220: a press right after it has a hold of its own, which the first one's wait doesn't end", async () => {
+    const { TAP_MS } = (await load()).hold;
+    pointer("pointerdown", allow, FINGER);
+    pointer("pointerup", allow, FINGER);
+    vi.advanceTimersByTime(TAP_MS - 1);
+    pointer("pointerdown", card, FINGER);
+    vi.advanceTimersByTime(TAP_MS);
+    expect(holds()).toBe(true);
+  });
+
+  it("#9220: a chat that is closed meanwhile leaves no timer", async () => {
+    pointer("pointerdown", allow, FINGER);
+    pointer("pointerup", allow, FINGER);
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => tree.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("#9220: one that starts to scroll is let go at once, and the scroll before the next frame stays", () => {
+    pointer("pointerdown", allow, FINGER);
+    // The bot writes on while the finger is down.
+    working.own += 60;
+    laidOut();
+    pointer("pointercancel", allow, FINGER);
+    expect(chat.scrollTop).toBe(end());
+    chat.scrollTop = end() - 50;
+    following.current = false;
+    chat.dispatchEvent(new Event("scroll"));
+    expect(chat.scrollTop).toBe(end() - 50);
+    nextFrame();
+    expect(chat.scrollTop).toBe(end() - 50);
+    working.own += 60;
+    laidOut();
+    expect(chat.scrollTop).toBe(end() - 110);
+  });
+});
+
 describe("the end of a press in a chat", () => {
   it.each<[string, () => void]>([
     ["the pointer came up beside what it pressed", () => pointer("pointerup")],
@@ -508,7 +650,6 @@ describe("the end of a press in a chat", () => {
   });
 
   it.each<[string, () => void]>([
-    ["a finger", () => pointer("pointerdown", allow, { pointerType: "touch" })],
     ["another button", () => pointer("pointerdown", allow, { button: 2 })],
     ["the scroll bar", () => pointer("pointerdown", chat)],
   ])("#5668: %s holds nothing", (_, press) => {

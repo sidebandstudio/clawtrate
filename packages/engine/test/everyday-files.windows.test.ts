@@ -25,7 +25,15 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { FILE_UNREADABLE, startEngine } from "../src/index.ts";
 import { heldOpen } from "./held-open.ts";
-import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  keepFolderHelper,
+  manualClock,
+  owner,
+  SECRET,
+  until,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 keepFolderHelper();
 
@@ -133,13 +141,6 @@ async function bot() {
 }
 
 const made = (result: Frame): string => (result.made as string[])[0] as string;
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {

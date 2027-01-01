@@ -10,7 +10,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { LATE_REPLIES_INTRO } from "../src/turns/handoff.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // No app may schedule a retry yet; this test's owner may.
 vi.mock("../src/wire/scopes.ts", async (actual) => {
@@ -57,13 +57,6 @@ function arrivals<T>() {
       }
     },
   };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 /** An engine with two ready bots, Ada and Bo, and Ada's task followed as an app follows it. */

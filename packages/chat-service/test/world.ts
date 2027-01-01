@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sign } from "node:crypto";
-import { chatFileText, type ChatFinished, type ChatStarted } from "@clawtrate/core";
+import { CHAT_PROTOCOL, chatFileText, type ChatFinished, type ChatStarted } from "@clawtrate/core";
 import { expect } from "vitest";
 import { startNodeHost, type NodeHost } from "./node-host.ts";
 import {
@@ -244,9 +244,12 @@ export async function createWorld({
       given: { name?: string; size?: string; send?: string } = {},
       body?: RequestInit["body"],
       at = now(),
+      /** The version it is signed for, and the one it says, if any. */
+      [signed, said = String(signed)]: [number, (string | null)?] = [CHAT_PROTOCOL],
     ) {
-      const text = chatFileText({ origin, method, path, at, ...given });
+      const text = chatFileText({ origin, method, path, at, ...given }, signed);
       const headers: Record<string, string> = {
+        ...(said !== null && { "x-clawtrate-protocol": said }),
         "x-clawtrate-key": own.key,
         "x-clawtrate-at": String(at),
         "x-clawtrate-signature": sign(null, Buffer.from(text), own.privateKey).toString(
