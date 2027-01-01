@@ -247,6 +247,7 @@ export const WINDOWS_PATHS = [
   ...DESKTOP_TEST_PATHS,
   "e2e-packaged/global-setup.ts",
   "e2e-packaged/overlay-diagnostics.ts",
+  "e2e-packaged/quit-report.ts",
   // The machine and the app that stream-forward.windows.test.ts connects.
   "apps/desktop/test/machines/engine-box.ts",
   "apps/desktop/test/machines/stream-pc.ts",
