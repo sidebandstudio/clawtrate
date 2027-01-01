@@ -335,7 +335,11 @@ export function FilesTab({
       // A step chooses the view only for that press. A restored reader uses its saved place.
       stack: stack
         .filter((each) => each.kind !== "artifact")
-        .map((each) => (each.kind === "file" && each.open ? { ...each, open: null } : each)),
+        .map((each) => {
+          if (each.kind === "file" && each.open) return { ...each, open: null };
+          // What was typed over a folder is for Back alone, as the Library's search is.
+          return each.kind === "folder" && each.filter ? { ...each, filter: "" } : each;
+        }),
       scroll: scrolls.current,
     });
     onPathChange(

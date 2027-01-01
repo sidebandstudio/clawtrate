@@ -82,6 +82,7 @@ async function files(taskKey: string) {
   const field = () =>
     view.root.findAll(({ type, props }) => type === "input" && props.type === "search")[0];
   return {
+    close: () => act(() => view.unmount()),
     press: (label: RegExp) => {
       const [button] = view.root.findAll(
         ({ type, props }) => type === "button" && label.test(String(props["aria-label"])),
@@ -126,4 +127,17 @@ it("#9446: a workspace folder keeps what was typed after a file is opened and cl
   await pane.press(/^Otto's workspace/);
   expect(pane.typed()).toBe("");
   expect(pane.listed()).toHaveLength(NAMES.length);
+});
+
+it("#9446: a filter cleared after Back stays cleared when you come back to the chat", async () => {
+  const first = await files("return");
+  await first.press(/^Otto's workspace/);
+  await first.type("invoice");
+  await first.press(/^invoice-june\.md/);
+  await first.press(/^Back to/);
+  await first.type("");
+  await first.close();
+  const again = await files("return");
+  expect(again.typed()).toBe("");
+  expect(again.listed()).toHaveLength(NAMES.length);
 });
