@@ -2372,9 +2372,10 @@ describe("#9109: a model for one chat", () => {
     s.write(
       `UPDATE subscription_state SET models_json = replace(models_json, '"low","medium"', '')`,
     );
-    expect(await s.call(setEffort, { effort: "higher" })).toMatchObject({
-      refused: "This chat's model doesn't offer a choice of effort. Nothing was changed.",
-    });
+    expect(await s.call(setEffort, { effort: "higher" })).toBe(
+      "This chat's model doesn't offer a choice of effort. Nothing was changed.",
+    );
+    expect(await s.call(setFastMode, {})).toContain("no lower effort is offered");
     expect(effort()).toBe("low");
   });
 
