@@ -352,7 +352,7 @@ export class SlackRoom extends InstallationRoom {
   }
 
   /** Slack says that the app, or its sign-in, went at that time. It counts in seconds. */
-  #ended(why: ChatEnded, at: number, signIn: SignIn): void {
+  #wentAt(why: ChatEnded, at: number, signIn: SignIn): void {
     const by = at + 999;
     if (signIn.at <= by) return this.#over(why);
     // The app was added again since. What was linked before that is over all the same.
@@ -395,11 +395,11 @@ export class SlackRoom extends InstallationRoom {
     const signIn = this.host.kept.get<SignIn>("sign-in");
     if (!event || !eventId || !signIn) return;
     const at = typeof event_time === "number" ? event_time * 1000 : 0;
-    if (event.type === "app_uninstalled") return this.#ended("app-removed", at, signIn);
+    if (event.type === "app_uninstalled") return this.#wentAt("app-removed", at, signIn);
     if (event.type === "tokens_revoked") {
       const bots = record(event.tokens)?.bot;
       if (Array.isArray(bots) && bots.includes(signIn.botUserId))
-        this.#ended("sign-in-ended", at, signIn);
+        this.#wentAt("sign-in-ended", at, signIn);
       return;
     }
     const channel = stableId(event.channel);
