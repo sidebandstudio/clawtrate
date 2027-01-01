@@ -1052,10 +1052,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
               type,
               touchPoints: y === undefined ? [] : [{ x: box.x + box.width / 2, y: box.y + y }],
             });
+          // How far a swipe goes depends on the time between its moves, so that is the same each time.
           for (let i = 0; i < 3; i++) {
             await touch("touchStart", box.height - 20);
+            await page.waitForTimeout(60);
             await touch("touchMove", box.height / 2);
+            await page.waitForTimeout(60);
             await touch("touchMove", 20);
+            await page.waitForTimeout(60);
             await touch("touchEnd");
           }
           await expect(last).toBeInViewport({ ratio: 1 });
