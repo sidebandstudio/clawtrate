@@ -390,6 +390,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
   "packages/engine/src/bots/skill-file.ts",
+  // Knowledge uses the engine's filename rules when a person picks a file.
+  "packages/engine/src/safe-file-name.ts",
   // The chat reads tags in replies as the engine does for Search and quotes.
   "packages/engine/src/reply-tags.ts",
   // The chat ends a bare web address where the engine does.

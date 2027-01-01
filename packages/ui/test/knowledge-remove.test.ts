@@ -42,9 +42,12 @@ function words(node: Instance | string): string {
 }
 
 /** The page of a bot that remembers the plan from a passage given here, and has a note of its own. */
-async function page(steps: "knowledge" | "skill" | null = null) {
+async function page(
+  steps: "knowledge" | "skill" | null = null,
+  options: Parameters<typeof peer>[1] = {},
+) {
   const { address, home } = await engine([]);
-  const me = await peer(address);
+  const me = await peer(address, options);
   const botId = await bot(me, "Ada", "Helps with the garden.");
   const at = join(home, "bots", botId, "MEMORY.md");
   const skill = join(home, "bots", botId, "skills", "weekly", "SKILL.md");
@@ -333,4 +336,24 @@ it("#8030: losing the connection before Add sends no file and gives the draft ba
   const sent = e.me.sockets.flatMap(({ sent }) => sent.map(({ kind }) => kind));
   expect(sent).toContain("bot.created");
   expect(sent).not.toContain("bot.reference.add");
+});
+
+it("#9021: a file picked in Knowledge keeps its name in any language, and gets a plain one on an engine from before", async () => {
+  const given = async (e: Awaited<ReturnType<typeof page>>, name: string) => {
+    await e.pick(name, "Ten years at sea.");
+    const shown = e.root.findAll((node) => node.type === "input" && node.props.type === "text")[0]!;
+    const { value } = shown.props;
+    await e.press("Add to Ada");
+    await e.until(() => e.button(OPTIONS(String(value))));
+    return value;
+  };
+  const now = await page();
+  expect(await given(now, "履歴書.txt")).toBe("履歴書.txt");
+  expect(await given(now, "Отчёт.txt")).toBe("Отчёт.txt");
+  const before = await page(null, {
+    reshape(frame) {
+      if (frame.t === "welcome") delete frame.givenNames;
+    },
+  });
+  expect(await given(before, "履歴書.txt")).toBe("notes.txt");
 });

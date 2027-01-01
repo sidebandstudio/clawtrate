@@ -48,6 +48,6 @@ it("#6118: a bot's folder keeps spaces and accents in names as they are written,
 
   const give = (name: string) => () => addReferenceFile(join(root, id), name, "Kept.", []);
   expect(give("plan.md")).not.toThrow();
-  if (onWindows) expect(give("plan.")).toThrow();
-  else expect(give("plan.")).not.toThrow();
+  expect(give("履歴書.txt")).not.toThrow();
+  expect(give("plan.")).toThrow();
 });

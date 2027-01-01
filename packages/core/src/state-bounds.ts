@@ -824,9 +824,8 @@ export const RUN: Bound = flagged<Run>()({
     MAX_STOPPED_NAMED,
     object<NonNullable<Run["handoffs"]>[number]>()({ taskId: ID, botId: ID, stop: ENUM }),
   ),
-  // The engine's names are at most 200 letters, digits, dots, dashes and underscores
-  // (`PLAIN_NAME_MAX_BYTES`), 202 JSON characters with their quotes, and never cut: a cut one would
-  // name another file.
+  // The engine's names are at most 200 bytes (`PLAIN_NAME_MAX_BYTES`) with nothing JSON escapes, 202
+  // characters with their quotes, and never cut: a cut one would name another file.
   filesRead: list(
     MAX_FILES_READ_PER_RUN,
     object<NonNullable<Run["filesRead"]>[number]>()({ name: id(202), addedAt: NUMBER }),
@@ -1799,6 +1798,7 @@ const connection = object<ConnectionState>()({
   pageRevisions: FLAG,
   botEdits: FLAG,
   importFileTarget: FLAG,
+  givenNames: FLAG,
   askFirst: json(2_048),
   queueSends: FLAG,
   sendsAsRun: FLAG,

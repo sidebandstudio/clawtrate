@@ -12,6 +12,7 @@
 // Clawtrate keeps of a picture (`MAX_PICTURE_CHARS`, avatar.ts), held here as numbers so this
 // module loads before those (a test holds them equal).
 import { fromBase64, utf8Bytes } from "./bytes.ts";
+import { utf8Length } from "./encoding.ts";
 import { GIVEN_FILE_REFUSED, NEEDS_NEWER } from "./given-file-words.ts";
 
 export const BOT_FILE_FORMAT = "clawtrate.bot";
@@ -21,6 +22,8 @@ export const BOT_FILE_VERSION = 1;
  * any keeps version 1, which every Clawtrate opens.
  */
 export const BOT_FILE_GIVEN_VERSION = 2;
+/** The version of one that holds such a file under a name that isn't plain, and only of one. */
+export const BOT_FILE_NAMES_VERSION = 3;
 /** The whole file: what the desktop host saves at most. */
 export const MAX_BOT_FILE_BYTES = 5_242_880;
 /** `writtenBy`, `name`, `label`, `effort` and `model`: the engine's cap on a name. */
@@ -35,14 +38,14 @@ export const MAX_BOT_FILE_JOB_CHARS = 400;
 export const MAX_BOT_FILE_GIVEN = 50;
 /** One such file, in UTF-8 bytes (the engine's `BOT_FILE_MAX_BYTES`). */
 export const MAX_BOT_FILE_GIVEN_BYTES = 1_048_576;
-/** The longest name of one (the engine's `PLAIN_NAME_MAX_BYTES`; a plain name is ASCII). */
+/** The longest name of one in UTF-8 bytes (the engine's `PLAIN_NAME_MAX_BYTES`). */
 export const MAX_BOT_FILE_GIVEN_NAME = 200;
 /** The file's name ending, offered by the save dialog and named in the import's drop area. */
 export const BOT_FILE_SUFFIX = ".clawtrate-bot.json";
 
 export type BotFileInstructions = { "AGENTS.md"?: string; "SOUL.md"?: string };
 
-/** A file the owner gave the bot: a plain name in its `references/`, and its text. */
+/** A file the owner gave the bot: its name in its `references/`, and its text. */
 export type BotFileGiven = { name: string; text: string };
 
 /** What a Clawtrate file holds, once read. */
@@ -139,22 +142,34 @@ const shownName = (name: string) => {
   return `“${plain.length > 40 ? `${plain.slice(0, 39)}…` : plain}”`;
 };
 
-// The engine's rules for a file it is given (`addReferenceFile`; test/given-files-parity.test.ts
-// holds them alike): a plain name, which no path, link or hidden file is, never one Windows takes
-// for a device or the engine for its own half-written file; and text with no control character but
-// a tab or a line break.
-const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
-const isGivenName = (name: string) =>
-  name.length <= MAX_BOT_FILE_GIVEN_NAME &&
-  PLAIN_NAME.test(name) &&
+// Before `BOT_FILE_NAMES_VERSION`, only a plain name.
+export const PLAIN_GIVEN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const REFUSED_IN_NAME =
+  /^[.\s]|[.\s]$|~\d|\s\s|[^\S ]|[<>:"|?*/\\\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cs}\p{Zl}\p{Zp}\u2800\uFFFD]/u;
+const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\..*)?$/i;
+// A sharp s folds to ss, but an i without its dot stays apart from i.
+export const foldFileCase = (name: string): string =>
+  name
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase())
+    .join("\u0131");
+
+export const foldedGivenName = (name: string): string =>
+  foldFileCase(name.normalize("NFKC")).normalize("NFKC");
+
+// Leave room for the engine’s temporary file and refuse names Windows treats as aliases or devices.
+export const isGivenName = (name: string): boolean =>
+  name !== "" &&
+  utf8Length(name) <= MAX_BOT_FILE_GIVEN_NAME &&
+  !REFUSED_IN_NAME.test(name) &&
+  name.normalize("NFC") === name &&
   !DEVICE_NAME.test(name) &&
   !name.endsWith(".tmp");
 // eslint-disable-next-line no-control-regex
 const NOT_IN_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
 
 /** A file's `references`, each held to the rules above; the reason of the first that isn't. */
-function givenFiles(value: unknown): BotFileGiven[] | string {
+function givenFiles(value: unknown, plain: boolean): BotFileGiven[] | string {
   if (!Array.isArray(value)) return GIVEN_FILE_REFUSED.list(kind(value));
   if (value.length > MAX_BOT_FILE_GIVEN)
     return GIVEN_FILE_REFUSED.tooMany(value.length, MAX_BOT_FILE_GIVEN);
@@ -166,14 +181,16 @@ function givenFiles(value: unknown): BotFileGiven[] | string {
     const { name, text } = entry;
     if (typeof name !== "string" || name === "") return GIVEN_FILE_REFUSED.noName;
     const shown = shownName(name);
-    if (!isGivenName(name)) return GIVEN_FILE_REFUSED.name(shown);
+    if (!isGivenName(name) || (plain && !PLAIN_GIVEN_NAME.test(name)))
+      return GIVEN_FILE_REFUSED.name(shown);
     // A folder may take two names that differ only in capitals as one.
-    const other = named.get(name.toLowerCase());
+    const folded = foldedGivenName(name);
+    const other = named.get(folded);
     if (other !== undefined)
       return other === name
         ? GIVEN_FILE_REFUSED.twice(shown)
         : GIVEN_FILE_REFUSED.capitals(shownName(other), shown);
-    named.set(name.toLowerCase(), name);
+    named.set(folded, name);
     if (text === undefined || text === null) return GIVEN_FILE_REFUSED.noText(shown);
     if (typeof text !== "string") return GIVEN_FILE_REFUSED.text(shown, kind(text));
     // Half of a pair is text JSON can carry and no file can hold.
@@ -322,11 +339,12 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
   // 3. The format and its version.
   const top = record(root);
   if (!top || top.format !== BOT_FILE_FORMAT) return refuse("It isn't a Clawtrate bot file.");
-  const withGiven = top.formatVersion === BOT_FILE_GIVEN_VERSION;
-  if (typeof top.formatVersion === "number" && top.formatVersion > BOT_FILE_GIVEN_VERSION)
+  const plain = top.formatVersion !== BOT_FILE_NAMES_VERSION;
+  const withGiven = top.formatVersion === BOT_FILE_GIVEN_VERSION || !plain;
+  if (typeof top.formatVersion === "number" && top.formatVersion > BOT_FILE_NAMES_VERSION)
     return refuse(NEEDS_NEWER);
   if (top.formatVersion !== BOT_FILE_VERSION && !withGiven) {
-    const read = `version of Clawtrate reads versions ${BOT_FILE_VERSION} and ${BOT_FILE_GIVEN_VERSION}.`;
+    const read = `version of Clawtrate reads versions ${BOT_FILE_VERSION}, ${BOT_FILE_GIVEN_VERSION} and ${BOT_FILE_NAMES_VERSION}.`;
     return refuse(
       typeof top.formatVersion === "number" && Number.isFinite(top.formatVersion)
         ? `Its format version is ${top.formatVersion}, and this ${read}`
@@ -421,7 +439,7 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
       return refuse(`Its ${name} is larger than ${megabytes(MAX_BOT_FILE_INSTRUCTION_BYTES)}.`);
     files[name] = value;
   }
-  const references = bot.references === undefined ? [] : givenFiles(bot.references);
+  const references = bot.references === undefined ? [] : givenFiles(bot.references, plain);
   if (typeof references === "string") return refuse(references);
   if (bot.picture !== undefined && bot.picture !== null && typeof bot.picture !== "string")
     return refuse(`Its picture is ${kind(bot.picture)}, not text.`);
@@ -459,9 +477,14 @@ export function withPicture(bytes: Uint8Array, picture: string | null): Uint8Arr
 /** The bytes of a Clawtrate file for these values, unchecked: their count is the file's size. */
 export function botFileBytes(file: BotFile): Uint8Array {
   const given = file.references !== undefined && file.references.length > 0;
+  const plain = file.references?.every(({ name }) => PLAIN_GIVEN_NAME.test(name));
   const body = {
     format: BOT_FILE_FORMAT,
-    formatVersion: given ? BOT_FILE_GIVEN_VERSION : BOT_FILE_VERSION,
+    formatVersion: !given
+      ? BOT_FILE_VERSION
+      : plain
+        ? BOT_FILE_GIVEN_VERSION
+        : BOT_FILE_NAMES_VERSION,
     writtenBy: file.writtenBy,
     bot: {
       name: file.name,

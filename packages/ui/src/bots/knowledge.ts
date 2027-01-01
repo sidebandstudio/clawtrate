@@ -1,10 +1,12 @@
-import type {
-  BotReferences,
-  BridgeCommand,
-  GatewayStamp,
-  MemoryScope,
-  ReferenceOrigin,
+import {
+  MAX_BOT_FILE_GIVEN_NAME,
+  type BotReferences,
+  type BridgeCommand,
+  type GatewayStamp,
+  type MemoryScope,
+  type ReferenceOrigin,
 } from "@clawtrate/core";
+import { safeFileName } from "@clawtrate/engine/safe-file-name";
 import { splitSkill } from "@clawtrate/engine/skill-file";
 import {
   CLEAR_CHANGES,
@@ -18,7 +20,7 @@ import {
   type ReferenceUse,
 } from "./knowledge-words.ts";
 
-/** The longest name the page gives a file or steps. */
+/** The longest plain name the page gives a file or steps. */
 export const NAME_MAX = 120;
 
 /** Only letters, digits, dots, dashes and underscores, without accents, from a letter or digit. */
@@ -31,8 +33,8 @@ const plainPart = (part: string) =>
     .replace(/-+/g, "-");
 
 /**
- * A plain file name from a person's own: what the engine takes as a name in `references/`. A name
- * with nothing plain before its extension takes the fallback's, and keeps its own extension.
+ * A plain name from a person's own: what an engine takes as a skill's, and an older one as a file's
+ * in `references/`. An empty stem takes the fallback's and keeps its own extension.
  */
 export function plainName(name: string, fallback: string): string {
   const extension = /\.[A-Za-z0-9]{1,16}$/.exec(name)?.[0] ?? "";
@@ -40,6 +42,20 @@ export function plainName(name: string, fallback: string): string {
   if (own === "" && extension === "") return fallback;
   const base = own === "" ? fallback.replace(/\.[^.]*$/, "") : own;
   return `${base.slice(0, NAME_MAX - extension.length)}${extension}`;
+}
+
+/**
+ * The name a given file gets from a person's own: that name made safe to save, where the engine takes
+ * one in any language (`ConnectionState.givenNames`), else a plain one.
+ */
+export function givenName(name: string, fallback: string, anyLanguage: boolean): string {
+  const own = name.trim();
+  if (!anyLanguage || /^(\.[A-Za-z0-9]{1,16})?$/.test(own)) return plainName(own, fallback);
+  // An engine on Windows refuses "~" before a digit.
+  return safeFileName(own.normalize("NFC"), MAX_BOT_FILE_GIVEN_NAME)
+    .replace(/[. ]+$/, "")
+    .replace(/~(?=\d)/g, "-")
+    .normalize("NFC");
 }
 
 /** A skill's name from a file's: its name without its extension, lower case. */
@@ -62,7 +78,7 @@ export const PASTED_NAME = "notes.txt";
 export type Draft = {
   use: ReferenceUse;
   text: string;
-  /** The file picked, by its plain name; null for text pasted. */
+  /** The file picked, by the name it is given (`givenName`); null for text pasted. */
   file: string | null;
   /** The person changed the picked file's text: only here is it as they have it. */
   corrected: boolean;
@@ -92,8 +108,8 @@ export const typed = (draft: Draft) =>
 
 export type PickedText = { name: string; text: string };
 
-export function fileReplacement(from: Draft, picked: PickedText | null) {
-  const file = picked && plainName(picked.name, PASTED_NAME);
+export function fileReplacement(from: Draft, picked: PickedText | null, anyLanguage: boolean) {
+  const file = picked && givenName(picked.name, PASTED_NAME, anyLanguage);
   const to = {
     ...from,
     file,
@@ -132,14 +148,17 @@ export function giveReference(
   botId: string,
   usesProfile: boolean,
   stamp: GatewayStamp,
+  anyLanguage: boolean,
 ) {
-  const { use, text, file, fileName, scope, stepsName, stepsWhen } = draft;
+  const { use, text, fileName, scope, stepsName, stepsWhen } = draft;
+  // Picked before an update or on another engine, perhaps: named as this one takes it.
+  const file = draft.file && givenName(draft.file, PASTED_NAME, anyLanguage);
   const from: ReferenceOrigin = file === null ? { kind: "passage" } : { kind: "file", name: file };
   if (use === "file")
     return {
       type: "addBotReference",
       botId,
-      name: plainName(fileName, file ?? PASTED_NAME),
+      name: givenName(fileName, file ?? PASTED_NAME, anyLanguage),
       text,
       stamp,
     } satisfies BridgeCommand;

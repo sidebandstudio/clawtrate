@@ -130,6 +130,7 @@ export function welcomed(
     ...(frame.wordsRemoved !== undefined && { wordsRemoved: frame.wordsRemoved }),
     botEdits: frame.botEdits === true,
     importFileTarget: frame.importFileTarget === true,
+    givenNames: frame.givenNames === true,
     ...(frame.askFirst && {
       askFirst: {
         tools: [...frame.askFirst.tools],

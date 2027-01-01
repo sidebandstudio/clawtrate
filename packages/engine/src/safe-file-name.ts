@@ -1,6 +1,6 @@
 // The name a file another program or person named is saved under: by the app, and by the engine for
-// a file a bot gets from another bot.
-import { basename } from "node:path";
+// a file a bot gets from another bot. No file system here: the engine and its clients share it.
+import { utf8Length } from "@clawtrate/core";
 import { MAX_FILE_NAME_BYTES } from "./wire/frames.ts";
 
 /** The most characters of a name that are read: a longer one is cut to this many first. */
@@ -19,23 +19,23 @@ const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cs}\p{Zl}\p{Zp}\u2800]
  * a long one.
  */
 export function nameParts(name: string): { stem: string; ending: string } {
-  const packed = /(?<=.)\.tar\.[a-z0-9]{1,5}$/iu.exec(name);
-  const dot = packed?.index ?? name.lastIndexOf(".");
+  const packed = /\.tar\.[a-z0-9]{1,5}$/iu.exec(name);
+  const dot = packed?.index || name.lastIndexOf(".");
   const at = dot > 0 && name.length - dot <= ENDING_CHARS ? dot : name.length;
   return { stem: name.slice(0, at), ending: name.slice(at) };
 }
 
 /**
- * `stem` and `ending` as one name of at most `MAX_FILE_NAME_BYTES` UTF-8 bytes: a longer stem is
- * cut between characters and ends in "…".
+ * `stem` and `ending` as one name of at most `max` UTF-8 bytes: a longer stem is cut between
+ * characters and ends in "…".
  */
-export function fitName(stem: string, ending: string): string {
-  const room = MAX_FILE_NAME_BYTES - Buffer.byteLength(ending);
-  if (Buffer.byteLength(stem) <= room) return stem + ending;
+export function fitName(stem: string, ending: string, max = MAX_FILE_NAME_BYTES): string {
+  const room = max - utf8Length(ending);
+  if (utf8Length(stem) <= room) return stem + ending;
   let kept = "";
-  let left = room - Buffer.byteLength("…");
+  let left = room - utf8Length("…");
   for (const char of stem) {
-    left -= Buffer.byteLength(char);
+    left -= utf8Length(char);
     if (left < 0) break;
     kept += char;
   }
@@ -45,13 +45,15 @@ export function fitName(stem: string, ending: string): string {
 /**
  * A name safe to save under: its last part alone, never a folder; no character that doesn't show
  * or that turns the text's order; control characters and those a file system refuses as "_"; no
- * dot or space at its start, and one space for several, so its ending stays in view; at most
- * `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its ending kept (`fitName`).
+ * dot or space at its start, and one space for several, so its ending stays in view; at most `max`
+ * UTF-8 bytes, cut between characters with its ending kept (`fitName`).
  * "file" when nothing is left.
  */
-export function safeFileName(raw: unknown): string {
+export function safeFileName(raw: unknown, max = MAX_FILE_NAME_BYTES): string {
   const name = typeof raw === "string" ? raw.slice(0, MAX_RAW_NAME_CHARS) : "";
-  const cleaned = basename(name.replace(UNSEEN, "").replaceAll("\\", "/"))
+  const path = name.replace(UNSEEN, "").replaceAll("\\", "/").replace(/\/+$/, "");
+  const cleaned = path
+    .slice(path.lastIndexOf("/") + 1)
     .replace(/[<>:"|?*]/g, "_")
     .replace(/\p{Cc}/gu, "_")
     .replace(/^[\s.]+/u, "")
@@ -59,5 +61,5 @@ export function safeFileName(raw: unknown): string {
     .trim();
   if (cleaned === "") return "file";
   const { stem, ending } = nameParts(cleaned);
-  return fitName(stem, ending);
+  return fitName(stem, ending, max);
 }

@@ -158,6 +158,21 @@ function headOf(width: number, height: number): string {
   return `data:image/png;base64,${bytes.toString("base64")}`;
 }
 
+it("#9021: a file in any language goes to the bot, into its Clawtrate file and to the bot imported from it", async () => {
+  const { me, store, session } = await setUp();
+  const botId = await bot(me);
+  const resume = { name: "履歴書.txt", text: "Ten years at sea.\n" };
+  await me.apply({ type: "addBotReference", botId, ...resume, stamp: stamp(me.client) });
+  expect(await me.apply({ type: "readBotExport", botId })).toMatchObject({
+    references: [{ name: resume.name }],
+  });
+  const id = attach(store, { ...FILE, references: [resume] });
+  const outcome = await importShown(session, me, id, "Wren");
+  if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+  expect(outcome).not.toHaveProperty("notAdded");
+  expect(await has(me, outcome.plan.botId)).toEqual([resume.name]);
+});
+
 it("#8030: adding a file in Knowledge keeps a changed copy until its name is free", async () => {
   const { me, home } = await setUp();
   const botId = await bot(me);
@@ -912,6 +927,19 @@ describe("a bot copied, exported and imported on the engine", () => {
     });
     expect(sent).toEqual([TRIP.name, NOTES.name]);
     if (outcome.kind === "made") expect(await has(me, outcome.plan.botId)).toEqual([]);
+  });
+
+  it("#9021: an older engine gets no partial import when it cannot keep a file name", async () => {
+    const { me, store, session } = await setUp({
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.givenNames;
+      },
+    });
+    const id = attach(store, { ...FILE, references: [{ ...TRIP, name: "履歴書.txt" }] });
+    expect(await importShown(session, me, id, "Wren")).toMatchObject({ kind: "not-sent" });
+    expect(me.sockets.flatMap((each) => each.sent).map((frame) => frame.kind)).not.toContain(
+      "bot.create",
+    );
   });
 
   it("#7247: an engine without the file check gets neither the import nor its files", async () => {

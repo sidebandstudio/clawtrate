@@ -523,6 +523,8 @@ export interface DiskNames {
    * some signs. Its own field, as an engine that doesn't know it sends plain names alone.
    */
   takesWindowsNames?: true;
+  /** Its engine takes a file a person gave a bot under a name in any language, whatever its disk. */
+  givenNames?: true;
   /** Two names that differ only in capitals, as two. */
   tellsCaseApart: boolean;
   /** Two names that differ only in how an accent is written, as two. */

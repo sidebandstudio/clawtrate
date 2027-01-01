@@ -18,6 +18,7 @@ import { existsSync, lstatSync, readdirSync, renameSync, rmSync, statSync } from
 import { basename, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { checkAskFirst, checkRules } from "@clawtrate/agents";
+import { foldFileCase } from "@clawtrate/core";
 import { APPS_OFF } from "./apps/on.ts";
 import { ANOTHER_COMPUTER, botMovedLine, type CantAskYet } from "./bots/ask-words.ts";
 import { BOT_FOLDER } from "./bots/bot.ts";
@@ -228,6 +229,8 @@ export const MOVE_UNKNOWN_JOIN =
 /** A home from before 0.2.190 can't finish the move of a bot dropped before joins were kept. */
 export const MOVE_UPDATE_THERE =
   "Update Clawtrate on the computer that bot moved to, then move it again.";
+/** The home is from before a file a person gave a bot kept a name that isn't plain. */
+export const MOVE_NO_GIVEN_NAMES = `A file you gave this bot has a name an older Clawtrate can't keep. Update Clawtrate on ${HOME} before moving this bot.`;
 
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
 export class MoveRefused extends Error {}
@@ -641,11 +644,7 @@ const isHeld = (name: string, { takesNames, takesWindowsNames }: DiskNames): boo
 function keyOn({ tellsCaseApart, tellsAccentsApart }: DiskNames, path: string): string {
   const spelled = (text: string) => (tellsAccentsApart ? text : text.normalize("NFD"));
   if (tellsCaseApart) return spelled(path);
-  // As a disk folds letters: a sharp s is ss there, and an i without its dot stays apart from i.
-  const folded = spelled(path)
-    .split("\u0131")
-    .map((part) => part.toLowerCase().toUpperCase());
-  return spelled(folded.join("\u0131"));
+  return spelled(foldFileCase(spelled(path)));
 }
 
 /** Those of `names` the home's disk takes as another of them, or as a folder of one, side by side. */
@@ -791,6 +790,12 @@ export function ownBots(options: {
       try {
         // Its own files, never one its agent's program keeps in a folder of its own.
         files = listBotFiles(botsRoot, botId).filter((file) => !file.name.startsWith("."));
+        if (
+          home !== null &&
+          !home.givenNames &&
+          references.some(({ name }) => !PLAIN_NAME.test(name))
+        )
+          return MOVE_NO_GIVEN_NAMES;
         const named = ownNames(folder);
         const goes = [...named, ...references.map(({ name }) => `${REFERENCES_FOLDER}/${name}`)];
         const stuck = home === null ? [] : goes.filter((name) => !isHeld(name, home));

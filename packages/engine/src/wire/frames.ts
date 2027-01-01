@@ -5570,6 +5570,11 @@ export type ServerFrame =
       /** bot.reference.add and bot.references check an import's creation receipt. */
       importFileTarget?: true;
       /**
+       * bot.reference.add takes a name in any language, with spaces and signs. An engine without it
+       * refuses all but a plain one, so an app gives it that.
+       */
+      givenNames?: true;
+      /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
        * `on` says for a bot on each agent program whether it can ask about those (`own`), the
        * connected ones its `tools` list (`connected`), running commands (`shell`) and going online
