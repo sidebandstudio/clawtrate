@@ -1362,7 +1362,6 @@ describe("a visible sign", () => {
     ["waiting", LINES.waiting("Otto")],
     ["refused", "Otto can't answer right now. You can see why in Clawtrate."],
     ["full", LINES.busy("Otto")],
-    ["gone", LINES.gone("Otto")],
   ] as const)("#4187: what the engine says is said there: %s", async (result, line) => {
     const engine = await world.engine({ got: () => result });
     await world.link(engine);
@@ -1371,6 +1370,16 @@ describe("a visible sign", () => {
     expect(texts("chat.postMessage")).toEqual([line]);
     const { attachments } = world.slack.of("chat.postMessage")[0]!.body;
     expect(attachments).toEqual(result === "waiting" ? OPENS : undefined);
+  });
+
+  it("#9256: where only the link is gone, the line says so and nothing of the bot", async () => {
+    const engine = await world.engine({ got: () => "gone" });
+    await world.link(engine);
+    await world.post(world.event(world.direct("go")));
+    await world.host.settled();
+    expect(texts("chat.postMessage")).toEqual([
+      "No bot is linked here anymore. Link one in Clawtrate.",
+    ]);
   });
 
   it("#4187: an answer too long for its card says that, and where to read it", async () => {

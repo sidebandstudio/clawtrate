@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import {
@@ -32,6 +33,7 @@ import {
   CODEX_DECLINED_TEXT,
   COPY_TEXT,
   FIGURES_TEXT,
+  GIVEN_FILES_TEXT,
   LEARN_TEXT,
   MOVED_ON_TEXT,
   NAMED_FILE_TEXT,
@@ -41,6 +43,7 @@ import {
   TOOL_SERVER_TEXT,
   TRASH_TEXT,
 } from "../src/situation.ts";
+import { createBot, turnText } from "../src/bots/index.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
@@ -142,6 +145,34 @@ describe("the text a bot's session starts with", () => {
     const held = buildSituation({ ...FACTS, writesSkills: false });
     expect(held).toContain(LEARN_TEXT);
     expect(held).not.toContain("skills/<name>");
+  });
+
+  it("#9140: tells a bot once that its own files are in front of it, and what it is given bears that out", () => {
+    const text = buildSituation(FACTS);
+    expect(text).toContain(
+      "Yours to change: AGENTS.md, SOUL.md, MEMORY.md, USER.md, IDENTITY.md, memory/ and skills/. " +
+        "The first four are shown here: one you don't see is empty. " +
+        "Leave bot.json and CLAUDE.md to Clawtrate.",
+    );
+    expect(count(text, GIVEN_FILES_TEXT)).toBe(1);
+    const root = tempDir("given-files-");
+    const { id } = createBot(root, { name: "Sunny", agent: "claude", instructions: "Be kind." });
+    writeFileSync(join(root, id, "SOUL.md"), "Waters the garden.");
+    writeFileSync(join(root, id, "USER.md"), "Lives in Boston.");
+    writeFileSync(join(root, id, "MEMORY.md"), "- The boiler is from 2019.");
+    const given = turnText(root, id, { agentsMd: true });
+    for (const said of ["Be kind.", "Waters the garden.", "Lives in Boston.", "from 2019."])
+      expect(given).toContain(said);
+    // Claude Code reads the instructions itself, through this file.
+    expect(readFileSync(join(root, id, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+  });
+
+  it("#9140: tells a bot to answer a change in a sentence or two, with nothing added", () => {
+    expect(TOOLS_RULES).toContain(
+      "After a change with any of these tools, read what it returns and say how it is now in one " +
+        "or two short sentences, with no list, tip, offer or question. Asked only what you can " +
+        "change, say it in two sentences with three examples and no list.",
+    );
   });
 
   it("#7435: tells a bot that may run commands when a tool server it adds works, by when its session really ends", () => {
