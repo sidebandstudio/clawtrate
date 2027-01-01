@@ -323,6 +323,9 @@ onWindows.concurrent("Codex's install in Windows PowerShell", () => {
       expect(child).toContain("CODEX_NON_INTERACTIVE=1");
       for (const name of ["PSEXECUTIONPOLICYPREFERENCE", "CLAWTRATE_"])
         expect(child).not.toContain(name);
+      // Variables of Windows' own that a PATH can hold, and that aren't filled in there.
+      for (const name of ["PROGRAMFILES", "PROGRAMDATA", "PUBLIC", "ONEDRIVE", "USERNAME"])
+        expect(child).not.toMatch(new RegExp(`^${name}=`, "mu"));
     },
     SLOW,
   );
