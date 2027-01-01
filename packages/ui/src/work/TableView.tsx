@@ -700,6 +700,7 @@ export function TableView({
         <TableChart
           head={head}
           rows={shownRows}
+          all={body}
           kinds={kinds}
           choice={choice}
           onChoice={setChoice}

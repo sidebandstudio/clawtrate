@@ -1360,7 +1360,7 @@ describe("ci.yml", () => {
     });
   });
 
-  it("#2761: every run checks the types of every project from nothing", () => {
+  it("#2761: the type job checks every project from nothing", () => {
     const steps = workflow.jobs.typecheck!.steps;
     expect(steps.at(-1)).toEqual({ run: "pnpm typecheck" });
     expect(JSON.stringify(steps)).not.toContain("actions/cache/");

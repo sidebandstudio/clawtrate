@@ -221,6 +221,7 @@ export function SentReplyQuotes({
  * the conversation above (#5845). Keeps any existing draft intact; Cancel leaves the reader in place.
  */
 export function InlineQuoteBar({
+  short = false,
   bot,
   passage,
   sends,
@@ -230,6 +231,7 @@ export function InlineQuoteBar({
   onSend,
   onCancel,
 }: {
+  short?: boolean;
   bot: string;
   passage: Passage;
   sends: boolean;
@@ -245,10 +247,8 @@ export function InlineQuoteBar({
   const { c } = useTheme();
   const shape = useContext(VerticalBarHost)?.shape;
   const { fontScale } = useWindowDimensions();
-  // At the largest text sizes on the folded Duo, with the keyboard up, the passage and three stacked
-  // pills pushed the comment field up under the header. There the passage, still marked in the chat
-  // and read out with the field, gives way, and smaller pills put Send beside Cancel.
-  const tight = !!shape?.hasHinge && shape.sizeClass === "compact" && stacked(fontScale);
+  // The passage stays marked in chat and read out with the field when the keyboard leaves little room.
+  const tight = short || (!!shape?.hasHinge && shape.sizeClass === "compact" && stacked(fontScale));
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<string | null>(null);
   useSpoken(note);

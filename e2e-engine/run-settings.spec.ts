@@ -78,7 +78,7 @@ for (const width of [1440, 390]) {
       const effort = lines.nth(0);
       const changed = "Pip changed how hard it thinks from Medium to High.";
       await expect(effort.getByRole("status")).toHaveText(changed);
-      await expect(said(`Your effort is now high. ${NEXT_RUN}`)).toBeVisible();
+      await expect(said(`Your effort is now High. ${NEXT_RUN}`)).toBeVisible();
       await expect.poll(() => engine.owner.bot(botId)?.effort).toBe("high");
       await effort.getByRole("button", { name: `Undo: ${changed}` }).click();
       await expect(effort.getByRole("status")).toHaveText("Pip thinks at Medium again.");

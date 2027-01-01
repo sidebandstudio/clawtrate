@@ -105,6 +105,86 @@ export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): bo
   return true;
 }
 
+const CHECKED = "purges-checked";
+const LAST = "purges-last";
+const THROUGH = "purges-through";
+const AFTER = "purges-after";
+
+/**
+ * Removes a batch of the events of chats and routines whose bots are purged; whether more are left.
+ * It finds every purge first, then goes through the record once for all of them. Inside the same
+ * write as its progress, so even a creation already erased still names its owner.
+ */
+export function clearPurged(db: DatabaseSync): boolean {
+  const through = Number(readMeta(db, THROUGH) ?? 0);
+  if (!through) {
+    // The task index puts all the bot events together, even in a record with years of chats.
+    const rows = stmt(
+      db,
+      `SELECT sequence, CASE WHEN kind = 'bot.purged' THEN payload_json ->> '$.botId' END AS bot
+       FROM events WHERE task_id IS NULL AND sequence > ? ORDER BY sequence LIMIT 128`,
+    ).all(Number(readMeta(db, CHECKED) ?? 0));
+    for (const row of rows) {
+      if (typeof row.bot !== "string") continue;
+      writeMeta(db, "purge:bot:" + row.bot, Number(row.sequence));
+      writeMeta(db, LAST, Number(row.sequence));
+    }
+    if (rows.length) writeMeta(db, CHECKED, Number(rows.at(-1)!.sequence));
+    if (rows.length === 128) return true;
+    const last = readMeta(db, LAST);
+    if (last !== undefined) writeMeta(db, THROUGH, last);
+    return last !== undefined;
+  }
+
+  const after = Number(readMeta(db, AFTER) ?? 0);
+  if (after === through) {
+    const cleared = stmt(
+      db,
+      "DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key GLOB 'purge:*' LIMIT 128)",
+    ).run();
+    if (cleared.changes < 128)
+      db.prepare("DELETE FROM meta WHERE key IN (?, ?, ?)").run(LAST, THROUGH, AFTER);
+    return true;
+  }
+
+  const rows = stmt(
+    db,
+    `SELECT sequence, task_id, kind, octet_length(payload_json) AS bytes,
+       CASE kind WHEN 'task.created' THEN payload_json ->> '$.botId'
+         WHEN 'checkin.created' THEN payload_json ->> '$.checkIn.botId' END AS bot,
+       CASE WHEN kind = 'checkin.created' THEN payload_json ->> '$.checkIn.id'
+         WHEN task_id IS NULL AND kind GLOB 'checkin.*' THEN payload_json ->> '$.checkInId' END AS routine
+     FROM events WHERE sequence > ? AND sequence <= ? ORDER BY sequence LIMIT 32`,
+  ).all(after, through);
+  const drop = stmt(db, "DELETE FROM events WHERE sequence = ?");
+  let bytes = 0;
+  let cursor = after;
+  for (const row of rows) {
+    bytes += Number(row.bytes);
+    if (cursor > after && bytes > 128 * 1024) break;
+    cursor = Number(row.sequence);
+    if (row.kind === "task.deleted") continue;
+    const task = row.task_id;
+    if (task === null && typeof row.routine !== "string") continue;
+    const key = task === null ? "purge:routine:" + row.routine : "purge:task:" + task;
+    // A later bot can have the same id. Only creations before its predecessor's purge belong to it.
+    if (typeof row.bot === "string") {
+      const end = Number(readMeta(db, "purge:bot:" + row.bot) ?? 0);
+      if (cursor >= end) continue;
+      if (
+        task === null
+          ? stmt(db, "SELECT 1 FROM check_ins WHERE id = ?").get(row.routine!)
+          : stmt(db, "SELECT 1 FROM tasks WHERE id = ?").get(task!)
+      )
+        continue;
+      writeMeta(db, key, end);
+    }
+    if (cursor < Number(readMeta(db, key) ?? 0)) drop.run(cursor);
+  }
+  writeMeta(db, AFTER, rows.length ? cursor : through);
+  return true;
+}
+
 /** The last sequence ever given out, including events since pruned. */
 export function headSequence(db: DatabaseSync): number {
   const row = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get();

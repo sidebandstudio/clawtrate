@@ -518,7 +518,11 @@ export { cutRow, echoesError, heldByEngine, historyEnding };
 function TaskHeading({ task, bot, shown }: { task: Task; bot: Bot; shown: boolean }) {
   const main = task.isMain === true;
   return (
-    <h1 className={shown && !main ? "task-line" : "task-line visually-hidden"} tabIndex={-1}>
+    <h1
+      className={shown && !main ? "task-line" : "task-line visually-hidden"}
+      dir="auto"
+      tabIndex={-1}
+    >
       {main ? bot.name : task.title}
     </h1>
   );
@@ -4253,7 +4257,9 @@ export function Conversation({
               </bdi>
             )}
             {task && !firstRun && task.isMain !== true && (
-              <span className="title-pill-task">{task.title}</span>
+              <span className="title-pill-task">
+                <bdi>{task.title}</bdi>
+              </span>
             )}
             {/* Where the rail isn't, the pill says it syncs. */}
             {saved && (

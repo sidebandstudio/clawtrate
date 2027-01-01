@@ -19,6 +19,7 @@ export type UpdateEntry = {
     | "downloading"
     | "verifying"
     | "ready"
+    | "needs-room"
     | "downloaded"
     | "restarting"
     | "on-quit"
@@ -144,6 +145,8 @@ export function updateEntry(
       };
     }
     case "verified":
+      if (restartCapability(s)?.needsRoom)
+        return entry("needs-room", "Update needs space", "warn", "warn", state.version, "panel");
       return restartCapability(s)
         ? entry("ready", "Restart to Update", "restart", "ready", state.version, "panel")
         : entry("downloaded", "Update downloaded", "download", "plain", state.version);

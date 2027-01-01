@@ -1,0 +1,4 @@
+- dialog "Clawtrate 0.2.0":
+  - heading "Clawtrate 0.2.0" [level=2]
+  - status: This update needs 3 GB free. You have 1.8 GB. Clawtrate stays on 0.1.0 until then.
+  - button "Try again"

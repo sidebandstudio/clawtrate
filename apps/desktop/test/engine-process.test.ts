@@ -18,6 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
 import {
   FILE_NOT_REMOVED_LINE,
+  SCHEMA_VERSION,
   startEngine,
   type ComputerActivity,
   type ComputerHost,
@@ -864,8 +865,16 @@ describe("the engine's process, from the main process", () => {
     port2.postMessage({ type: "file-not-removed" });
     await settle();
     expect(written).toEqual([`[engine] ${FILE_NOT_REMOVED_LINE}\n`]);
-    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1" });
-    await expect(engine.ready).resolves.toMatchObject({ port: 4100, engineId: "engine-1" });
+    // #8386: a schema that is no whole number makes it no word of an engine's.
+    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1", schema: "134" });
+    await settle();
+    expect(engine.running()).toBeNull();
+    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1", schema: 134 });
+    await expect(engine.ready).resolves.toMatchObject({
+      port: 4100,
+      engineId: "engine-1",
+      schema: 134,
+    });
     port2.postMessage({ type: "file-not-removed" });
     await settle();
     expect(written).toEqual([
@@ -1666,6 +1675,21 @@ describe("the desktop app on its engine", () => {
     expect(engine.ports).toHaveLength(2);
     expect(runtime.client.state.connection.gatewayUrl).toBe(url);
     expect(runtime.client.state.bots.map((bot) => bot.id)).toContain(botId);
+  });
+
+  it("#8386: the schema the engine said stays known while it is down and starts again", async () => {
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), await freePort());
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+    onTestFinished(() => desktop.stop());
+    // None has said it yet.
+    expect(desktop.schema!()).toBeUndefined();
+    const runtime = await desktop.started;
+    expect(desktop.schema!()).toBe(SCHEMA_VERSION);
+    engine.ports[0]!.emit("close");
+    await until(runtime, (state) => state.connection.status === "reconnecting");
+    expect(desktop.schema!()).toBe(SCHEMA_VERSION);
+    await until(runtime, (state) => state.connection.status === "connected");
+    expect(desktop.schema!()).toBe(SCHEMA_VERSION);
   });
 
   it("after an unasked exit, dials nothing until the new start listens: not its old port, not its old secret", async () => {

@@ -653,12 +653,24 @@ describe("#5258: the used-up card, on iPhone", () => {
         const runs = [...transcript.runs, { ...transcript.runs[0]!, id: "u2" }];
         return { ...dressed, transcripts: { [KEY]: { ...transcript, runs } } };
       };
-      // An engine that can't hold it, a person who may not send, a run the chat has gone past, and
-      // a run that names no subscription, which has no used-up card.
+      const refused = (state: ClawtrateState): ClawtrateState => {
+        const dressed = holds()(state);
+        const transcript = dressed.transcripts[KEY]!;
+        const asked = transcript.runs[0]!.anchorItemId;
+        const items = transcript.items.map((item) =>
+          item.id === asked ? { ...item, notAtReset: true as const } : item,
+        );
+        expect(items).not.toEqual(transcript.items);
+        return { ...dressed, transcripts: { [KEY]: { ...transcript, items } } };
+      };
+      // An engine that can't hold it, a person who may not send, a run the chat has gone past, a
+      // message the engine says it would refuse (#8812), and a run that names no subscription, which
+      // has no used-up card.
       for (const [fields, dress] of [
         [limited("work"), subscriptions({ until: UNTIL })],
         [limited("work"), holds({ canOperate: false })],
         [limited("work"), later],
+        [limited("work"), refused],
         [limited(undefined), holds()],
       ] as const) {
         await act(async () => view?.unmount());

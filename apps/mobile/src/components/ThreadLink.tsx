@@ -194,6 +194,7 @@ export function ThreadLine({
   nodes,
   mine = false,
   plain = false,
+  rightToLeft = false,
   tail,
   spoken,
   renderText,
@@ -201,6 +202,7 @@ export function ThreadLine({
   nodes: Inline[];
   mine?: boolean;
   plain?: boolean;
+  rightToLeft?: boolean;
   tail?: ReactNode;
   spoken?: Spoken | null;
   renderText: (nodes: Inline[], tail?: ReactNode) => ReactNode;
@@ -211,7 +213,13 @@ export function ThreadLine({
   return lines.map((line, index) => (
     <View
       key={index}
-      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", rowGap: 2 }}
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        rowGap: 2,
+        ...(rightToLeft && { direction: "rtl" }),
+      }}
     >
       {line.length === 0 && renderText([{ t: "text", text: " " }])}
       {line.map((part, i) =>

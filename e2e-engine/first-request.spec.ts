@@ -1275,6 +1275,43 @@ test("#3734: after a Create whose answer was lost, a request edited and pressed 
   }
 });
 
+test("#8005: first setup shows why Create failed and sends the kept request once on retry", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const reasons = [
+      "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      "That name is already in use.",
+    ];
+    await routeCreates(page, (turn) => {
+      const words = reasons[turn - 1];
+      return words ? { as: "never", words } : { as: "go" };
+    });
+    await engine.openAsOwner(page);
+    const dialog = await toFirstSetup(page, "Wrenna");
+    await request(page).fill(ASKED);
+    for (const words of reasons) {
+      await dialog.getByTestId("create").click();
+      await expect(dialog.getByTestId("create-not-sent")).toHaveText(
+        `Couldn't create Wrenna. ${words}`,
+      );
+      await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+      await expect(request(page)).toHaveValue(ASKED);
+      await expect(subscription(page, "Subscription")).toHaveAttribute("aria-checked", "true");
+      expect(engine.turns).toHaveLength(0);
+    }
+    await dialog.getByTestId("create").click();
+    const botId = await madeOnClaude(engine, "Wrenna");
+    await inItsChat(page, "Wrenna");
+    await chatHolds(page, engine, botId, ASKED, "Send a message to start");
+    await engine.close();
+    recordHolds(engine, "Wrenna", botId, ASKED);
+  } finally {
+    await engine.remove();
+  }
+});
+
 for (const starters of [false, true])
   test(`#3734: first setup${starters ? " with starters ticked" : ""} whose answer was lost finishes by itself once the bot is listed: one bot, one create id, and the request sent once to it${starters ? ", the starters made once and none asked" : ""}`, async ({
     page,

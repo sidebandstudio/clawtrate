@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { globMatcher, MACOS_PACKAGE_PATHS, MACOS_PATHS } from "../.github/scripts/ci-plan.ts";
-import { reached, ROOT, tracked } from "./ci-gate.ts";
+import { reached, requiredFiles, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
   load(text: string): unknown;
@@ -173,11 +173,7 @@ describe("the macos job's gate", () => {
       );
       if (!matching.length) continue;
       const tests = matching.flatMap((step) => (step.run ?? "").match(/\S+\.test\.ts/g) ?? []);
-      const files = entry.uses.flatMap((path) => {
-        const found = tracked(path);
-        expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
-        return found;
-      });
+      const files = requiredFiles(entry.uses, entry.step);
       for (const file of reached([...tests, ...files]))
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
@@ -185,8 +181,8 @@ describe("the macos job's gate", () => {
   });
 
   it("lists no path that matches nothing", () => {
-    for (const path of new Set(jobs.flatMap(([, paths]) => paths)))
-      expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+    const paths = [...new Set(jobs.flatMap(([, paths]) => paths))];
+    requiredFiles(paths.map((path) => `:(glob)${path}`));
   });
 });
 

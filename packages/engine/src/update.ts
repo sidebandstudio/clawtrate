@@ -99,7 +99,7 @@ import {
 } from "./version.ts";
 import { UPDATE_BEGUN } from "./update-calls.ts";
 import { lookAtLock, processStartedAt, UPDATE_LOCK } from "./update-lock.ts";
-import { UPDATE_BOT_WAIT_MINUTES } from "./update-words.ts";
+import { roomSizes, UPDATE_BOT_WAIT_MINUTES } from "./update-words.ts";
 
 export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./update-lock.ts";
 
@@ -1986,11 +1986,11 @@ async function update(
       // Before anything stops: the engine still runs, and answers the app that asked.
       const room = roomFor(service.home, free);
       if (room.free < room.needed) {
-        const mb = (bytes: number) => `${Math.ceil(bytes / (1024 * 1024))} MB`;
+        const said = roomSizes(room);
         throw new Refusal(
-          `${to} changes the engine's record, and there is not room to keep a copy of it first: ${mb(room.needed)} needed, ${mb(room.free)} free. Nothing is changed.`,
+          `${to} changes the engine's record, and there is not room to keep a copy of it first: ${said.needed} needed, ${said.free} free. Nothing is changed.`,
           "no-room",
-          { missing: room.needed - room.free },
+          { missing: room.needed - room.free, room },
         );
       }
     }

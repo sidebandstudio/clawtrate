@@ -19,9 +19,7 @@ export function fold(written: string): string {
   const plain = MAY_CHANGE.test(text)
     ? text.normalize("NFD").replace(ACCENTS, "").normalize("NFC")
     : text;
-  // Whole-string lowercasing can turn Σ into ς at the end of a word. Keep σ in every position.
-  if (!plain.includes("Σ")) return plain.toLowerCase();
-  let folded = "";
-  for (const char of plain) folded += char.toLowerCase();
-  return folded;
+  // Greek's small sigma has a form of its own at a word's end, ς, which Σ lowers to there. All are σ
+  // here, so the fold of a piece of text is the same wherever the piece is.
+  return plain.toLowerCase().replaceAll("ς", "σ");
 }

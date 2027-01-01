@@ -145,7 +145,7 @@ export function DescribeTeam({
             {W.examples.map(([name, words]) => (
               <button
                 key={name}
-                disabled={opening}
+                disabled={opening || described}
                 type="button"
                 className="button"
                 data-size="sm"

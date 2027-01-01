@@ -530,7 +530,6 @@ describe("the mark", () => {
     db.exec(`INSERT INTO meta VALUES ('opened_for_schema', '${SCHEMA_VERSION + 9}');`);
     expect(openedFor(db)).toBe(SCHEMA_VERSION + 9);
     db.close();
-    expect(JSON.parse(readFileSync(path).length > 0 ? "{}" : "{}")).toEqual({});
     expect(WRITTEN_FILE).toBe("record-copies.json");
   });
 });
