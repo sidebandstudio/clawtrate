@@ -1258,8 +1258,9 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
   it.each(Object.keys(CHAT_SERVICE) as (keyof typeof CHAT_SERVICE)[])(
     "#9306: stages nothing from an app whose own engine is built without %s",
     async (name) => {
-      const { [name]: missing, ...rest } = CHAT_SERVICE;
-      for (const chat of [Object.values(rest), [...Object.values(rest), `${missing}0`]]) {
+      const missing = CHAT_SERVICE[name];
+      const rest = Object.values(CHAT_SERVICE).filter((value) => value !== missing);
+      for (const chat of [rest, [...rest, `${missing}0`]]) {
         const feeds = [BETA_FEED_URL, enginePackageText("0.2.0")];
         const asar = await compiledAsar(feeds, PUSH_SENDER_URL, chat);
         const text = await stopped(() =>

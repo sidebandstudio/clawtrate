@@ -528,7 +528,7 @@ describe("whether the Windows build has apps", () => {
 });
 
 describe("whether the Windows build offers Slack and Discord", () => {
-  const [chat, discord] = Object.values(CHAT_SERVICE);
+  const { CLAWTRATE_ENGINE_CHAT_URL: chat, CLAWTRATE_ENGINE_DISCORD_KEY: discord } = CHAT_SERVICE;
   const given = (engine: string) => {
     const path = `clawtrate-engine-${VERSION}-linux-x64/lib/engine.mjs`;
     const archive = gzipFixed(writeTar([{ path, mode: 0o644, data: Buffer.from(engine) }], 0));
