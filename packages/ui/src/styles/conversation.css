@@ -2043,6 +2043,9 @@ button.status-line[data-tool]:hover > .status-meter {
 [data-input="touch"] .link-button,
 [data-input="touch"] .chip-remove {
   position: relative;
+}
+
+[data-input="touch"] .chip-remove {
   z-index: 1;
 }
 
@@ -2055,6 +2058,19 @@ button.status-line[data-tool]:hover > .status-meter {
   width: max(100%, 44px);
   height: 44px;
   transform: translate(-50%, -50%);
+}
+
+/* A tap on what is drawn of a button is that button's: its face lies over the touch areas of the
+   buttons near it, which reach past their own line where a row wraps. */
+[data-input="touch"] .link-button::after {
+  z-index: 0;
+}
+
+[data-input="touch"] .link-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
 }
 
 /* On a tile, a tap on the picture opens it and never removes it (#1369): Remove's touch area
