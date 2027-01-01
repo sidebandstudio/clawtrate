@@ -186,6 +186,11 @@ export const PREPARE_LIMIT_MS = 75 * 60_000;
 /** How long a program has to end once it is told to: longer than `SetUpChild.end` tries. */
 export const END_MS = 5_000;
 /**
+ * How long what holds the job has to end it and count, until the engine ends that too. Windows then
+ * ends all that is in the job, and nobody has counted. And how often Windows is then asked for the job.
+ */
+export const COUNT_MS = 60_000;
+/**
  * How often what Windows holds for a moment after its program's end is tried again, for all of an
  * attempt together. With `END_MS` that is the longest the engine's close waits: about 7 seconds.
  */
@@ -398,13 +403,13 @@ export interface WindowsInstalling extends Pick<
    */
   began(): void;
   ended(runs: boolean): void;
-  /** Called when an installer that didn't end when it was told to has ended after all. */
-  endedLate(): void;
   /**
-   * Called when what held the job died, so nobody knows when the last of the installer ended. `clears`
-   * asks Windows whether the job is gone, and only then clears up and brings true.
+   * Called once when an installer that hadn't ended has after all: all of it is counted, or Windows
+   * has its job no more.
    */
-  uncounted(clears: () => Promise<boolean>): void;
+  endedLate(): void;
+  /** Takes what goes on after the answer, which the engine's close waits for. */
+  owns(work: Promise<void>): void;
   /** How long the installer may run. */
   readonly limitMs: number;
 }
@@ -471,7 +476,7 @@ export async function installOnWindows(
   const endAll = (): Promise<unknown> => {
     over.abort();
     return (ending ??= (async () => {
-      // The job's holder is asked and not ended: without it nobody can count what still runs.
+      // The job's holder is asked, and not ended yet: without it nobody can count what still runs.
       job?.holder.write("\n");
       for (const child of running) if (child !== job?.holder) void child.end().catch(() => {});
       if (running.size > 0 || left) await inTime(allEnded(), after, END_MS, new AbortController());
@@ -554,26 +559,58 @@ export async function installOnWindows(
   } finally {
     await endAll();
     if (installer !== undefined) engine.ended(left);
-    // The program can be there from then on, whatever else still runs.
-    if (left) void empty.then((all) => void (all && engine.endedLate()));
-    const tidy = async (): Promise<void> => {
-      try {
-        if (made !== undefined) await removeMade(home, made, install.files, after, notes);
-      } finally {
-        lock?.release();
-      }
+    let runsOn = left;
+    /** Says once that what was left has ended: the program can be there from then on. */
+    const freed = (): void => {
+      if (runsOn) engine.endedLate();
+      runsOn = false;
     };
+    let tidied: Promise<void> | undefined;
+    const tidy = (): Promise<void> =>
+      (tidied ??= (async () => {
+        try {
+          if (made !== undefined) await removeMade(home, made, install.files, after, notes);
+        } finally {
+          lock?.release();
+        }
+      })());
     if (running.size === 0 && !left) await tidy();
-    else
-      void allEnded().then((all) => {
-        if (all) return tidy();
-        const talk: WindowsAttempt["talk"] = (launch, pick) =>
-          engine.startTalk(fixed(launch, home), pick);
-        engine.uncounted(async () => {
-          const gone = await isJobGone({ windows, now, after, over: closing, talk }, job!.name);
-          if (gone) await tidy();
-          return gone;
+    else {
+      /** What asks for the job, until it has ended: one at a time. */
+      let asks: AwayChild | undefined;
+      const talk: WindowsAttempt["talk"] = (launch, pick) => {
+        const child = (asks = engine.startTalk(fixed(launch, home), pick));
+        void child.exited.then(() => (asks = undefined));
+        return child;
+      };
+      let cancel = (): void => {};
+      closing.addEventListener("abort", () => cancel(), { once: true });
+      /** Asks for the job by its name, now and every `COUNT_MS`, until Windows has it no more. */
+      const askOn = async (): Promise<void> => {
+        cancel();
+        if (closing.aborted || tidied !== undefined) return;
+        cancel = after(COUNT_MS, () => engine.owns(askOn()));
+        if (asks !== undefined) return;
+        const at = { windows, now, after, over: closing, talk };
+        if (!(await isJobGone(at, job!.name, END_MS).catch(() => false))) return;
+        cancel();
+        await tidy();
+        freed();
+      };
+      // One that hangs is ended after a while, and then the job's name says whether it is: also where
+      // what holds it, or the installer, won't end. As the engine closes they end with it.
+      if (left && !closing.aborted)
+        cancel = after(COUNT_MS, () => {
+          void job!.holder.end().catch(() => {});
+          engine.owns(askOn());
         });
+      // The program can be there from then on, whatever else still runs.
+      void empty.then((all) => void (all && freed()));
+      void allEnded().then((all) => {
+        if (!all) return engine.owns(askOn());
+        cancel();
+        return tidy();
       });
+    }
   }
 }

@@ -20,6 +20,7 @@ import { INSTALL_WORDS } from "../src/agents/install-line.ts";
 import type { InstallerGet } from "../src/agents/install.ts";
 import {
   CLOSE_FOLDER_MS,
+  COUNT_MS,
   END_MS,
   isPlainPath,
   LOOK_LIMIT_MS,
@@ -598,10 +599,21 @@ describe("an install on Windows", () => {
     await vi.waitFor(() => expect(pc.left()).toEqual([]));
   });
 
+  /** What asked Windows for the job by its name so far. */
+  const asked = (pc: ReturnType<typeof windowsComputer>) =>
+    pc.started.filter(({ launch }) => launch.args.at(-1)!.includes("'gone'"));
+  /** The next of them, after `before` others. */
+  const asks = (pc: ReturnType<typeof windowsComputer>, before: number) =>
+    vi.waitFor(() => {
+      expect(asked(pc)).toHaveLength(before + 1);
+      return asked(pc)[before]!;
+    });
+
   it.each(["while the installer runs", "while it counts"])(
-    "#2109: when what holds the job dies %s, nobody has counted, so the folder and the lock stay until a press finds that Windows has the job no more",
+    "#2109: when what holds the job dies %s, nobody has counted, so the folder and the lock stay until Windows has the job no more",
     async (when) => {
       const { pc, answer, setup, job, busy } = await inJob();
+      pc.computer.jobIs = "there";
       if (when === "while it counts") {
         setup.exit(0);
         await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
@@ -612,37 +624,152 @@ describe("an install on Windows", () => {
       await aWhile();
       pc.clock.advance(END_MS);
       expect(await answer).toEqual(failed("timed-out"));
-      await aWhile();
-      expect(pc.left()).toHaveLength(1);
-      expect(await busy()).toEqual(failed("busy"));
-      // The job is there, or PowerShell doesn't say.
-      for (const says of ["there", "something else"]) {
-        pc.computer.jobIs = says;
+      expect((await asks(pc, 0)).launch.args.at(-1)).toContain(`'${JOB}'`);
+      const waits = async () => {
+        await aWhile();
+        expect(pc.left()).toHaveLength(1);
+        expect(await busy()).toEqual(failed("busy"));
         expect(await unlessStarted(pc.install("claude"), pc, 2)).toEqual(failed("busy"));
-        expect(pc.started.at(-1)!.launch.args.at(-1)).toContain(`'${JOB}'`);
-      }
+      };
+      await waits();
+      // PowerShell says something else, then nothing in its time.
+      pc.computer.jobIs = "something else";
+      pc.clock.advance(COUNT_MS);
+      await asks(pc, 1);
+      await waits();
       pc.computer.jobIs = undefined;
-      const silent = pc.install("claude");
-      await vi.waitFor(() => expect(pc.started.at(-1)!.ended).toBe(0));
-      await aWhile();
-      pc.clock.advance(MAY_INSTALL_MS);
-      expect(await silent).toEqual(failed("busy"));
-      expect(pc.left()).toHaveLength(1);
-      // Gone: what was left is cleared, and the press installs.
+      pc.clock.advance(COUNT_MS);
+      const silent = await asks(pc, 2);
+      // No second one beside it.
+      pc.clock.advance(COUNT_MS);
+      await waits();
+      expect(asked(pc)).toHaveLength(3);
+      expect(silent.ended).toBe(0);
+      pc.clock.advance(MAY_INSTALL_MS - COUNT_MS);
+      await vi.waitFor(() => expect(silent.ended).toBeGreaterThan(0));
+      await waits();
+      // Gone: what was left is cleared, the row says what is there, and the next press installs.
       pc.computer.jobIs = "gone";
+      pc.there.add("claude");
+      pc.clock.advance(COUNT_MS);
+      await vi.waitFor(() => expect(pc.left()).toEqual([]));
+      await vi.waitFor(() => expect(pc.row("claude").state).toBe("not-signed-in"));
+      pc.there.clear();
       const again = pc.install("claude");
       const second = await vi.waitFor(() => {
         const [, found] = pc.started.filter(({ launch }) => nameOf(launch) === SETUP);
         expect(found).toBeDefined();
         return found!;
       });
-      expect(pc.left()).toHaveLength(1);
       pc.there.add("claude");
       second.exit(0);
       expect(await again).toEqual({ result: "installed" });
       expect(pc.left()).toEqual([]);
     },
   );
+
+  it.each(["ends", "doesn't end even then"])(
+    "#2109: when what holds the job hangs, it is ended after a minute, %s, and once Windows has the job no more the lock is free",
+    async (how) => {
+      const { pc, answer, setup, job, busy } = await inJob();
+      pc.computer.jobIs = "there";
+      if (how === "ends") job.end.mockImplementation(async () => job.exit(1));
+      setup.exit(0);
+      await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+      await aWhile();
+      pc.clock.advance(END_MS);
+      expect(await answer).toEqual(failed("timed-out"));
+      await aWhile();
+      pc.clock.advance(COUNT_MS - 1);
+      await aWhile();
+      expect(job.end).not.toHaveBeenCalled();
+      expect(asked(pc)).toEqual([]);
+      pc.clock.advance(1);
+      await vi.waitFor(() => expect(job.end).toHaveBeenCalledOnce());
+      await asks(pc, 0);
+      await aWhile();
+      expect(pc.left()).toHaveLength(1);
+      expect(await busy()).toEqual(failed("busy"));
+      pc.computer.jobIs = "gone";
+      pc.clock.advance(COUNT_MS);
+      await vi.waitFor(() => expect(pc.left()).toEqual([]));
+      const again = pc.install("claude");
+      expect(await unlessStarted(again, pc, 2)).toBe("started");
+    },
+  );
+
+  it("#2109: what holds the job and says only later that all ended, after Windows had it no more, ends nothing of a newer install", async () => {
+    const { installs, jobs } = madeUp();
+    const pc = windowsComputer({ installs });
+    /** One that the engine waits for no more. */
+    const left = async (count: number) => {
+      const answer = pc.install("claude");
+      expect(await unlessStarted(answer, pc, count)).toBe("started");
+      const job = jobs[count - 1]!;
+      job.counts = false;
+      pc.started.findLast(({ launch }) => nameOf(launch) === SETUP)!.exit(0);
+      await vi.waitFor(() => expect(job.written).toEqual(["\n"]));
+      await aWhile();
+      pc.clock.advance(END_MS);
+      expect(await answer).toEqual(failed("timed-out"));
+      await aWhile();
+      return job;
+    };
+    const first = await left(1);
+    pc.clock.advance(COUNT_MS);
+    await vi.waitFor(() => expect(pc.left()).toEqual([]));
+    pc.computer.jobIs = "there";
+    await left(2);
+    first.exit(JOB_EMPTY);
+    await aWhile();
+    expect(await unlessStarted(pc.install("claude"), pc, 3)).toEqual(failed("busy"));
+    expect(pc.left()).toHaveLength(1);
+  });
+
+  it("#2109: what asks for the job is ended once it has answered, and until it has the answer doesn't count", async () => {
+    const { pc, answer, setup, job } = await inJob();
+    pc.computer.jobIs = undefined;
+    job.exit(1);
+    setup.exit(0);
+    expect(await answer).toEqual(failed("timed-out"));
+    const first = await asks(pc, 0);
+    pc.computer.stubborn = ["powershell.exe"];
+    first.print("gone");
+    await vi.waitFor(() => expect(first.ended).toBe(1));
+    await aWhile();
+    expect(pc.left()).toHaveLength(1);
+    pc.clock.advance(END_MS);
+    await aWhile();
+    expect(pc.left()).toHaveLength(1);
+    // It still runs, so nothing asks beside it.
+    pc.clock.advance(COUNT_MS);
+    await aWhile();
+    expect(asked(pc)).toHaveLength(1);
+    first.exit(1);
+    await aWhile();
+    pc.computer.jobIs = "gone";
+    pc.clock.advance(COUNT_MS);
+    await vi.waitFor(() => expect(pc.left()).toEqual([]));
+  });
+
+  it("#2109: the engine's close ends what asks for the job, waits for it a few seconds at most, and nothing asks any more", async () => {
+    const { pc, answer, setup, job } = await inJob();
+    pc.computer.jobIs = undefined;
+    pc.computer.stubborn = ["powershell.exe"];
+    job.exit(1);
+    setup.exit(0);
+    expect(await answer).toEqual(failed("timed-out"));
+    const first = await asks(pc, 0);
+    const closed = pc.work.close().then(() => "closed");
+    await vi.waitFor(() => expect(first.ended).toBe(1));
+    await aWhile();
+    expect(await Promise.race([closed, "waits"])).toBe("waits");
+    pc.clock.advance(END_MS);
+    expect(await closed).toBe("closed");
+    pc.clock.advance(3 * COUNT_MS);
+    await aWhile();
+    expect(asked(pc)).toHaveLength(1);
+  });
 
   it("#2109: when what holds the job is gone before the start, nothing starts, and the folder goes", async () => {
     const { install, jobs } = madeUp();

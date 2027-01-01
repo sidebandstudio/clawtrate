@@ -178,18 +178,27 @@ export async function makeJob(at: Asker): Promise<Job | InstallReason> {
 /**
  * Whether Windows has no job `name` any more. Its name goes with the last hold on it, and then Windows
  * ends all that is in it, which no program can leave. Nobody counts them, so one may still be there for
- * a moment, such as until a write to the disk is done, but none runs on.
+ * a moment, such as until a write to the disk is done, but none runs on. What asks lets go of the job
+ * before it answers, and is ended and waited for, `ms` at most: while it runs the answer is no.
  */
-export async function isJobGone(at: Asker, name: string): Promise<boolean> {
+export async function isJobGone(at: Asker, name: string, ms: number): Promise<boolean> {
   const code = [
     "$ErrorActionPreference='Stop'",
-    ...callsOf("OpenJobObjectW"),
+    ...callsOf("OpenJobObjectW", "CloseHandle"),
     // JOB_OBJECT_QUERY, and ERROR_FILE_NOT_FOUND.
     `$job=$k::OpenJobObjectW(4,$false,'${name}')`,
     "$none=[Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 2",
+    "if ($job -ne [IntPtr]::Zero) {[void]$k::CloseHandle($job)}",
     "if ($job -eq [IntPtr]::Zero -and $none) {'gone'} else {'there'}",
   ].join("\n");
-  return (await ask(at, code, MAY_INSTALL_MS)).said === "gone";
+  const { said, program } = await ask(at, code, MAY_INSTALL_MS);
+  if (program === undefined) return false;
+  void program.end().catch(() => {});
+  let cancel = (): void => {};
+  const late = new Promise<boolean>((resolve) => (cancel = at.after(ms, () => resolve(false))));
+  const ended = await Promise.race([program.exited.then(() => true), late]);
+  cancel();
+  return ended && said === "gone";
 }
 
 /** The calls that `inJob` and `SETTLES` make. */

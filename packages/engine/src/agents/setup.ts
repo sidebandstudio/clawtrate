@@ -1056,6 +1056,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     places === undefined || isArm(env, setUp?.canRun ?? canRun, setUp?.arch) ? {} : mine;
   /** The installs under way there, which the engine's close ends and waits for. */
   const installing = new Set<Promise<unknown>>();
+  const untilOver = (work: Promise<unknown>): void => {
+    const over = work.then(
+      () => {},
+      () => {},
+    );
+    installing.add(over);
+    void over.then(() => installing.delete(over));
+  };
   /** Whether this engine installs `agent` here. */
   const installsHere = (agent: BotAgent): boolean =>
     windows === undefined
@@ -1282,8 +1290,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const noCommand = new Set<BotAgent>();
   /** Those whose installer didn't end when it was told to, until it has: none starts beside it. */
   const runsOn = new Set<BotAgent>();
-  /** For those of them whose end nobody saw: clears up once Windows says that it's over. */
-  const clears = new Map<BotAgent, () => Promise<boolean>>();
   /** An installer of `agent` was let run, or its program starts. */
   const allowed = (agent: BotAgent): void => {
     noCommand.delete(agent);
@@ -2279,11 +2285,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     stopped: () => boolean,
     began: () => void,
   ): Promise<InstallAnswer> => {
-    if (runsOn.has(agent)) {
-      if (!(await clears.get(agent)?.())) return failed("busy");
-      clears.delete(agent);
-      runsOn.delete(agent);
-    }
+    if (runsOn.has(agent)) return failed("busy");
     const { home, start, startAway = spawnAwayProgram, fetch } = setUp!;
     await cleared;
     let ran = false;
@@ -2315,7 +2317,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         atStep(agent, "check");
         changed();
       },
-      uncounted: (clear) => void clears.set(agent, clear),
+      owns: untilOver,
       endedLate: () => {
         runsOn.delete(agent);
         if (!closed) void lookAfterInstaller(agent, false).then(changed);
@@ -2541,14 +2543,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
               ? install(agent, wanted, stopped, began)
               : installThere(agent, bots?.signal, stopped, began),
           );
-      if (windows !== undefined) {
-        const over = answering.then(
-          () => {},
-          () => {},
-        );
-        installing.add(over);
-        void over.then(() => installing.delete(over));
-      }
+      if (windows !== undefined) untilOver(answering);
       installs.set(agent, { answer: answering, wanted });
       void answering.finally(() => installs.delete(agent));
     }

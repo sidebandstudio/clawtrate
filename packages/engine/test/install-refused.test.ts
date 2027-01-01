@@ -293,6 +293,7 @@ describe("the command on a row on Windows", () => {
   it("#2109: stays away while an installer that didn't end when told to may still run, and comes once it has", async () => {
     const pc = windowsComputer({ installs: madeUp() });
     pc.computer.stubborn = [SETUP];
+    pc.computer.jobIs = "there";
     const answer = pc.install("claude");
     const setup = await pc.begun(SETUP);
     pc.clock.advance(INSTALL_LIMIT_MS);

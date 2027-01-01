@@ -143,7 +143,7 @@ async function installed({
     return () => clearInterval(timer);
   };
   let holder: AwayChild | undefined;
-  let clears: (() => Promise<boolean>) | undefined;
+  const over = Promise.withResolvers<void>();
   const closing = new AbortController();
   if (outlasts === "the engine's close") onceBoth(() => closing.abort());
   // The installer runs in the home folder, where `install` is this file to Node.
@@ -192,8 +192,8 @@ async function installed({
     stopped: () => false,
     began: () => {},
     ended: () => {},
-    endedLate: () => {},
-    uncounted: (clear) => void (clears = clear),
+    endedLate: over.resolve,
+    owns: () => {},
     limitMs: LIMIT,
   });
   // At once: none of them may still be there as the answer comes.
@@ -207,10 +207,10 @@ async function installed({
     ...(alive && {
       alive,
       later: () => alive.filter(isAlive),
-      /** Asks Windows whether the job is gone, and what is left then. */
-      async clears() {
-        const gone = await clears!();
-        return { gone, left: readdirSync(join(local, "Temp")) };
+      /** What is left once Windows has said that the job is gone. */
+      async cleared() {
+        await over.promise;
+        return readdirSync(join(local, "Temp"));
       },
     }),
     left: readdirSync(join(local, "Temp")),
@@ -289,13 +289,12 @@ describe.runIf(process.platform === "win32")(
     );
 
     it(
-      "#2109: when what holds the job dies, Windows ends all that is in it, and as nobody counted, the folder stays",
+      "#2109: when what holds the job dies, Windows ends all that is in it, and as nobody counted, the folder stays until Windows has the job no more",
       async () => {
         const got = await installed({ install: installOf(SIGNER), outlasts: "its job's holder" });
         expect(got).toMatchObject({ result: "timed-out", left: [expect.any(String)] });
         await vi.waitFor(() => expect(got.later!()).toEqual([]), { timeout: 30_000 });
-        // The next press finds no such job any more, and clears up.
-        expect(await got.clears!()).toEqual({ gone: true, left: [] });
+        expect(await got.cleared!()).toEqual([]);
       },
       SLOW,
     );
@@ -341,17 +340,18 @@ describe.runIf(process.platform === "win32")(
         if (typeof job === "string") throw new Error(job);
         expect(job.name).toBe(`Local\\Clawtrate-${name}`);
         expect(await make()).toBe("cannot-start");
-        expect(await isJobGone(asker, job.name)).toBe(false);
+        const gone = () => isJobGone(asker, job.name, 5_000);
+        expect(await gone()).toBe(false);
         await vi.waitFor(() => expect(existsSync(memory)).toBe(true), { timeout: 30_000 });
         job.holder.write("\n");
         expect((await job.holder.exited).code).toBe(JOB_EMPTY);
-        expect(await isJobGone(asker, job.name)).toBe(true);
+        expect(await gone()).toBe(true);
         await annotate(readFileSync(memory, "utf8"));
         // One that is gone by then, as when what held it died.
-        const gone = withText(installOf(SIGNER), (text) =>
+        const died = withText(installOf(SIGNER), (text) =>
           text.replace("'can '+$name", `'can Local\\Clawtrate-${name}'`),
         );
-        expect(await installed({ install: gone })).toMatchObject({
+        expect(await installed({ install: died })).toMatchObject({
           ...{ result: "cannot-start", ran: undefined, left: [] },
         });
       },

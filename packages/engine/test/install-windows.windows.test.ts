@@ -57,7 +57,7 @@ function computer() {
       began: () => {},
       ended: () => {},
       endedLate: () => {},
-      uncounted: () => {},
+      owns: () => {},
       limitMs: 60_000,
     });
   return { home, temp, windows, run };
