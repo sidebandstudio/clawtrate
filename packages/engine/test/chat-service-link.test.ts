@@ -446,6 +446,7 @@ it("#4187: a service this build no longer offers stays while a link to it does, 
   await first.close();
   const second = await chatEngine(service, { home: first.home });
   await soon(() => expect(second.links()?.offered).toEqual(["slack", "discord"]));
+  expect(second.links()?.addToServer).toBe(`${service.origin}/discord/server`);
   await expect(second.call("start", { service: "discord" })).rejects.toThrow("doesn't offer");
   await expect(second.call("channel", { linkId })).rejects.toThrow("doesn't offer");
   await second.call("unlink", { linkId });

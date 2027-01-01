@@ -253,6 +253,7 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
     reviewed: 1,
     offered: ["slack", "discord"],
     reachable: true,
+    addToServer: "https://chat.example.com/discord/server",
     links: [],
     cannotLink: [{ botId: "marlow", why: "codex" }],
     linking: null,

@@ -155,6 +155,9 @@ export function chatDirectAddress(at: {
     : null;
 }
 
+/** The service's page that leads to Discord's own, where the app is added to a server. */
+export const CHAT_SERVER_PATH = "/discord/server";
+
 /** How a bot looks on its replies: a name, and one of the pictures on Clawtrate's website. */
 export interface ChatFace {
   name: string;

@@ -95,6 +95,8 @@ A Vault grant names one bot, one site, one account and one use. The engine must 
 | Discord | `identify`              | Read the [authorizing person's ID and display name](https://docs.discord.com/developers/resources/user) once to match the command to the person who linked it.                                                                                                         |
 | Discord | `bot`                   | Hear a mention of the app in a server and answer in a thread, with View Channels, Send Messages, Send Messages in Threads, Create Public Threads and Attach Files. Without the message content permission Discord shows it the text of messages that mention it alone. |
 
+Only **Add to server** asks Discord for `bot`, with these five rights and no other. It opens the service's fixed page `/discord/server`, which says nothing of who pressed it and leads on to Discord's own. Only someone who manages the server can add the app. Linking direct messages asks for `identify` and `applications.commands` alone, and for nothing in a server. Until the app is in the server Discord tells it of no mention there, and `/ask` works all the same.
+
 Before opening Slack, say “Slack will ask to let Clawtrate view your direct messages with it. Clawtrate gets each new one as you send it, and never looks back at older ones.”
 
 Receive Slack's events and Discord's commands over HTTPS. The only Slack Web API methods allowed are:

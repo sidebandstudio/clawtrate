@@ -509,6 +509,8 @@ export interface ShellServiceLinks {
   reachable: boolean;
   /** The channel service doesn't take this engine before it is updated. Not said: nothing of that. */
   outdated?: true;
+  /** Where the app is added to a Discord server. Left out where Discord isn't offered. */
+  addToServer?: string;
   links: ServiceLink[];
   /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
   cannotLink: { botId: string; why: BotAgent | "other" }[];

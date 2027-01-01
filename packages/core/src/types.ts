@@ -3381,6 +3381,8 @@ export interface ServiceLinksState {
   reachable: boolean;
   /** Not reachable because the engine is too old for the channel service: it has to be updated. */
   outdated?: true;
+  /** Where Clawtrate is added to a Discord server, so a mention there is heard. */
+  addToServer?: string;
   links: ServiceLink[];
   /**
    * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that

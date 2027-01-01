@@ -292,6 +292,39 @@ it("#4187: once a channel in Discord is linked, the card says to use its command
   );
 });
 
+it("#9201: Add to server stands beside a Discord channel alone, and only where the engine knows its page", async () => {
+  const addToServer = "https://chat.example.com/discord/server";
+  const ROTA: ServiceLinkPlace = { ...DESK, service: "discord", placeId: "2", place: "#rota" };
+  const offers = async (place: ServiceLinkPlace, known: Partial<ServiceLinksState>) => {
+    const { service } = place;
+    await shows({ links: [linkIn(place)], ...known }, { asked: { service }, first: null });
+    const found = tree!.root.findAllByType("a").filter((each) => words(each) === "Add to server");
+    await act(() => tree!.unmount());
+    tree = null;
+    return found.map((each) => each.props.href);
+  };
+  expect(await offers(ROTA, { addToServer })).toEqual([addToServer]);
+  expect(await offers(ROTA, {})).toEqual([]);
+  expect(await offers(DESK, { addToServer })).toEqual([]);
+  expect(await offers({ ...DIRECT, service: "discord" }, { addToServer })).toEqual([]);
+  // And once one was just linked.
+  const linked = async (place: ServiceLinkPlace) => {
+    const { service } = place;
+    const at = await shows({ linking: { step: "command", service, person: null } });
+    await at.says({
+      addToServer,
+      links: [linkIn(place)],
+      linking: { step: "linked", service, linkId: "link-1" },
+    });
+    const said = words(tree!.root.findAllByType("dialog")[0]!);
+    await act(() => tree!.unmount());
+    tree = null;
+    return said;
+  };
+  expect(await linked(ROTA)).toContain("To ask with @Clawtrate too, add it to the server.");
+  expect(await linked(DESK)).not.toContain("server");
+});
+
 /** The page of Slack or Discord, with the engine too old for the channel service. */
 async function outdated(
   {
