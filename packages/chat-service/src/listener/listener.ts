@@ -102,7 +102,14 @@ export function startListener(parts: ListenerParts): Listener {
     random,
     now,
     log,
-    call: (call, file) => posts.call(call, file),
+    call: (call, file) =>
+      posts.call(
+        // An hour of its own, as above: a hint is no answer, and a failure after it is still said.
+        call.call === "post" && call.hourly && call.content === LINES.askQuestion()
+          ? { ...call, hourly: `hint ${call.hourly}` }
+          : call,
+        file,
+      ),
     done: (id) => void untaken.delete(id),
     late(id) {
       const message = recent.get(id);

@@ -94,6 +94,21 @@ describe("A mention in a server", () => {
     expect(engine.deliveries).toEqual([]);
   });
 
+  it("#5897: a hint takes no other line's hour, so a question that fails after it is still told", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const write = (content?: string) =>
+      server.gateway.happen("MESSAGE_CREATE", server.message(content ? { content } : {}));
+    write(`<@${ME}>`);
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.askQuestion()]));
+    // More than a link takes in a minute.
+    for (let one = 0; one < 33; one += 1) write();
+    await soon(() =>
+      expect(server.gateway.texts(CHANNEL)).toEqual([LINES.askQuestion(), LINES.serverCouldnt()]),
+    );
+  });
+
   it("#5897: a mention with just a file still reaches the bot in a thread", async () => {
     const engine = await server.engine();
     await server.link(engine, "channel");
