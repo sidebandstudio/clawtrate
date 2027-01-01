@@ -73,32 +73,35 @@ const KEPT: RemovedBot[] = [
  * owner, read again as on a reconnect. Another bot has the name of each by now.
  */
 const deleted = (page: Page, bots: DeletedBot[] | null, kept: RemovedBot[] = []) =>
-  page.evaluate(([given, kept]) => {
-    const { clawtrateFixture: fixture } = window as unknown as {
-      clawtrateFixture: Fixture & {
-        invoke(command: { type: string; ids?: number[]; botId?: string }): Promise<unknown>;
+  page.evaluate(
+    ([given, kept]) => {
+      const { clawtrateFixture: fixture } = window as unknown as {
+        clawtrateFixture: Fixture & {
+          invoke(command: { type: string; ids?: number[]; botId?: string }): Promise<unknown>;
+        };
+        said?: number[];
       };
-      said?: number[];
-    };
-    const invoke = fixture.invoke.bind(fixture);
-    fixture.invoke = async (command) => {
-      if (command.type === "deletedBotsSaid")
-        return void ((window as unknown as { said?: number[] }).said = command.ids!);
-      if (command.type === "listRemovedBots") return { bots: kept };
-      if (command.type === "restoreBot") {
-        const { name } = kept.find(({ botId }) => botId === command.botId)!;
-        const why = `Another bot is called ${name} now. Rename it first, then put this one back.`;
-        return { kind: "refused", message: why, again: true };
-      }
-      if (command.type !== "listDeletedBots") return invoke(command);
-      if (given === null) throw new Error("The connection closed.");
-      return { bots: given };
-    };
-    fixture.setState((state) => ({
-      ...state,
-      connection: { ...state.connection, putsBack: true, hello: state.connection.hello + 1 },
-    }));
-  }, [bots, kept] as const);
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type === "deletedBotsSaid")
+          return void ((window as unknown as { said?: number[] }).said = command.ids!);
+        if (command.type === "listRemovedBots") return { bots: kept };
+        if (command.type === "restoreBot") {
+          const { name } = kept.find(({ botId }) => botId === command.botId)!;
+          const why = `Another bot is called ${name} now. Rename it first, then put this one back.`;
+          return { kind: "refused", message: why, again: true };
+        }
+        if (command.type !== "listDeletedBots") return invoke(command);
+        if (given === null) throw new Error("The connection closed.");
+        return { bots: given };
+      };
+      fixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, putsBack: true, hello: state.connection.hello + 1 },
+      }));
+    },
+    [bots, kept] as const,
+  );
 
 /** What the engine answers its owner of who changed the bot and who else can. */
 const answered = (page: Page) =>
