@@ -287,6 +287,29 @@ describe("#3877: a new bot's draft with storage full", () => {
       expect(shown(window)).toBe("Pick the beans\n\nWater the beds");
   });
 
+  it("#7926: however little room there is, words that join a linked chat still go to the bot chosen for them", async () => {
+    const bot = { botId: "yan", name: "Yan", insert: "@Yan" };
+    for (const more of [0, 20, 50, 100, 200, 400, 800, 1600, 3200]) {
+      kept.clear();
+      room = Infinity;
+      const window = await openWindow();
+      window.writeDraft(FROM, "Water the beds");
+      kept.set(`clawtrate.draft-hand-to.${FROM}`, JSON.stringify(bot));
+      kept.set(`clawtrate.draft-tasks.${TO}`, JSON.stringify(["beans"]));
+      const here = await openWindow();
+      room = used() + more;
+      arrive(here);
+      room = Infinity;
+      const later = await openWindow();
+      arrive(later);
+      expect(shown(later), `${more} more`).toBe("Water the beds");
+      const to = kept.get(`clawtrate.draft-hand-to.${TO}`);
+      expect(JSON.parse(to ?? "null"), `${more} more`).toEqual(bot);
+      expect(kept.get(`clawtrate.draft-tasks.${TO}`), `${more} more`).toBe('["beans"]');
+      expect([...kept.keys()].join()).not.toContain("draft-joining");
+    }
+  });
+
   it("#3877: a draft left where it was and then cleared stays cleared", async () => {
     const window = await openWindow();
     window.writeDraft(FROM, "Water the beds");

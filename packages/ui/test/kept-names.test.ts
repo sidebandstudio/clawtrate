@@ -204,6 +204,8 @@ const NAMES = {
     "clawtrate.copied-words",
     "clawtrate.draft-copy-id",
     "clawtrate.draft-decided.ws://sample.invalid/ws|t1",
+    // Two drafts as they were while they join: a start puts them back before it reads the copy.
+    "clawtrate.draft-joining.engine:e1|t1",
     "clawtrate.draft.ws://sample.invalid/ws|t1",
     "clawtrate.draft.kept/theme-question",
     "clawtrate.drafts-per-engine-since",
