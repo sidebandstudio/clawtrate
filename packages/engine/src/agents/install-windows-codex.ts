@@ -248,6 +248,8 @@ const prepare: WindowsInstall["prepare"] = async (attempt) => {
       if (code === FINISHED_PATH_LEFT || code === FAILED_PATH_LEFT) attempt.pathLeft();
       return code !== null && code in ENDS ? ENDS[code] : "installer-failed";
     },
+    // The checks are the holder's, and Node doesn't say whether a policy keeps it from starting.
+    notStarted: "could-not-check",
   };
 };
 

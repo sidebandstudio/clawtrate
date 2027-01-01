@@ -164,6 +164,17 @@ describe("Codex's install on Windows", () => {
     },
   );
 
+  it.each([
+    ["UNKNOWN", "could-not-check"],
+    ["ENOSPC", "disk-full"],
+  ])("#2109: when PowerShell's start throws %s at once, the answer is %s", async (code, reason) => {
+    const pc = computer();
+    pc.computer.refuses = ({ command }) =>
+      command === POWERSHELL ? Object.assign(new Error("made up"), { code }) : undefined;
+    expect(await pc.install("codex")).toEqual({ result: "failed", reason });
+    expect(pc.left()).toEqual([]);
+  });
+
   it("#2109: the engine's close ends the fetch, and nothing starts", async () => {
     const get = vi.fn<InstallerGet>(() => new Promise(() => {}));
     const pc = computer(get);
