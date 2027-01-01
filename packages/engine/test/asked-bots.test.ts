@@ -688,8 +688,8 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({ refused: DECLINED });
     expect(e.cards[0]!.prompt).toBe(
       "Delete Ana? It leaves your sidebar with this chat, its other tasks and its routines. Its " +
-        "folder stays on this computer, and with this chat open on your computer you can undo " +
-        "this right after.",
+        "folder stays on this computer. You can undo this only right after, on your computer " +
+        "with this chat open.",
     );
     expect(e.bot("ana")?.status).toBe("ready");
     expect(await e.call(deleteBot, { bot: "Ana" })).toBe(

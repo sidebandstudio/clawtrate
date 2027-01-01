@@ -1511,31 +1511,37 @@ export function Shell({
               : "covered",
   );
   // The open chat's bot, once the person allowed it there to delete itself: gone, it has Undo here,
-  // as a delete of the person's own has.
-  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp } | null>(null);
+  // as a delete of the person's own has. `asked` is the card seen waiting there: only its own yes
+  // counts, once, and never one from before. The yes stands for no other delete: it ends with a run
+  // that goes on and ends, as one whose delete was refused does, and after a minute.
+  const asked = useRef<string | null>(null);
+  const leaving = useRef<{ gone: DeletedBot; stamp: GatewayStamp; until: number } | null>(null);
   useEffect(() => {
     const { bots, connection, transcripts } = state;
     const left = leaving.current;
     if (left !== null && !bots.some((each) => each.id === left.gone.id)) {
       leaving.current = null;
-      if (connection.gatewayId === left.stamp.gatewayId && deleting === null)
-        offerRestore(left.gone, left.gone.name, left.stamp);
+      const { stamp, until } = left;
+      if (connection.gatewayId === stamp.gatewayId && Date.now() < until && deleting === null)
+        offerRestore(left.gone, left.gone.name, stamp);
       return;
     }
     const { bot, task } = selection;
     if (!bot || !task) return;
-    const allowed = transcripts[task.key]?.approvals.some(
-      ({ id, setting, decision }) =>
-        setting === "bot-deleted" &&
-        decision === "allow-once" &&
-        id.includes(`:bot-deleted:${bot.id}:`),
+    const card = transcripts[task.key]?.approvals.findLast(
+      ({ id, setting }) => setting === "bot-deleted" && id.includes(`:bot-deleted:${bot.id}:`),
     );
-    if (!allowed || left?.gone.id === bot.id) return;
-    const { id, name, isDefault } = bot;
-    leaving.current = {
-      gone: { id, name, isDefault, open: task.key },
-      stamp: gatewayStamp(connection),
-    };
+    if (card?.status === "pending") asked.current = card.id;
+    else if (card?.decision === "allow-once" && card.id === asked.current) {
+      asked.current = null;
+      const { id, name, isDefault } = bot;
+      leaving.current = {
+        gone: { id, name, isDefault, open: task.key },
+        stamp: gatewayStamp(connection),
+        until: Date.now() + 60_000,
+      };
+    } else if (left?.gone.open === task.key && ["done", "failed", "idle"].includes(task.status))
+      leaving.current = null;
   });
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity

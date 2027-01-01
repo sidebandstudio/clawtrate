@@ -138,7 +138,7 @@ export function deleteCard(
     card:
       `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
       (itself
-        ? "It leaves your sidebar with this chat, its other tasks and its routines. Its folder stays on this computer, and with this chat open on your computer you can undo this right after."
+        ? "It leaves your sidebar with this chat, its other tasks and its routines. Its folder stays on this computer. You can undo this only right after, on your computer with this chat open."
         : "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.") +
       (appsStay ? ` ${appsStay}` : ""),
     whole: [
@@ -155,8 +155,8 @@ export const deleteBot = defineTool({
     "Deletes one of the person's bots, you included. Its folder stays on the computer. Call it at " +
     'once when the person asks, for "delete yourself" too, with the bot named as they named it. It ' +
     "always asks them first with a card that says what goes, and waits for their answer, so don't " +
-    "ask or warn them yourself. Deleting yourself ends this run, and the person can undo it right " +
-    "after. " +
+    "ask or warn them yourself. Deleting yourself ends this run, and the person can undo it only " +
+    "right after, on their computer with this chat open. " +
     "A bot that is working isn't deleted until that is done or stopped. The task shows a line " +
     "the person can undo from this chat on their computer. Returns what was deleted, or why nothing was.",
   input: {

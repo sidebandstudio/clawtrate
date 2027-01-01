@@ -43,12 +43,12 @@ test("#3873: a bot copies one of the person's bots and deletes one after a card,
   }
 });
 
-test("#9117: asked to delete itself, a bot goes after one press on its card, and Undo brings it back with its chat", async ({
+test("#9117: asked to delete itself, a bot goes after one press on its card, and Undo right after is for that delete alone", async ({
   page,
 }) => {
   const engine = await startAccountsEngine({ claude: true, codex: true });
   try {
-    const { ask, card, row, transcript } = await askingPip(page, engine);
+    const { ask, card, row, transcript, botId } = await askingPip(page, engine);
     await ask(["delete_bot", { bot: "Pip" }]);
     await expect(card).toContainText("Delete Pip?");
     await expect(row("Pip")).toHaveCount(1);
@@ -58,6 +58,13 @@ test("#9117: asked to delete itself, a bot goes after one press on its card, and
     await notice.getByRole("button", { name: "Undo", exact: true }).click();
     await expect(row("Pip")).toHaveCount(1);
     await expect(transcript).toContainText("#call delete_bot");
+
+    // Deleted from elsewhere with the same chat open, the old yes on its card offers nothing.
+    await expect(notice).toHaveCount(0);
+    expect((await engine.owner.command("bot.remove", { botId, stopWork: true })).ok).toBe(true);
+    await expect(row("Pip")).toHaveCount(0);
+    await expect(row("Kit")).toHaveCount(1);
+    await expect(notice).toHaveCount(0);
   } finally {
     await engine.remove();
   }
