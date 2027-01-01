@@ -1,6 +1,7 @@
 // The model one chat runs on for itself, changed by its bot when the person asks there, as an entry of
 // `setting-changes.ts`. The value is the chat's own model and effort, each null where it goes by its
 // bot's. A bot's own model is `bot.update` (`set_bot_model` in `tools/subscriptions.ts`).
+import { levelName } from "@clawtrate/agents";
 import { modelOf } from "../bots/effort.ts";
 import type { SettingEntry } from "../setting-changes.ts";
 import { billedByUse, MODEL_COST } from "../subscriptions/record.ts";
@@ -27,8 +28,11 @@ export const CHAT_MODEL: SettingEntry = {
   place: "the chat's model menu",
   personsOnly: true,
   managers: true,
-  billed(state, of) {
-    const bot = state.bot(state.task(of)?.botId ?? "");
+  billed(state, of, to) {
+    const task = state.task(of);
+    const bot = state.bot(task?.botId ?? "");
+    // More effort alone only uses the plan.
+    if (task?.model === (to as ChatModel).model) return false;
     return bot?.worksOn === null && billedByUse(state, bot.subscription);
   },
   read(state, of) {
@@ -42,6 +46,12 @@ export const CHAT_MODEL: SettingEntry = {
     const [was, now] = [from as ChatModel, to as ChatModel];
     const [before, after] = [called(state, botId, was), called(state, botId, now)];
     if (before === undefined || after === undefined) return undefined;
+    if (was.model === now.model && was.effort !== null && now.effort !== null)
+      return {
+        said: (bot) => `${bot} now thinks at ${levelName(now.effort!)}, in this chat only.`,
+        undone: `This chat thinks at ${levelName(was.effort)} again.`,
+        card: "",
+      };
     return {
       said: (bot) =>
         now.model === null

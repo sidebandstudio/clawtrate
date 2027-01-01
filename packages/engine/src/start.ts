@@ -205,8 +205,8 @@ export interface StartEngineOptions {
   waitForYes?: WaitForYes;
   /** What the administrator types to let a device in with no yes (`servedCommand`). */
   administratorCommand?: string;
-  /** Where no app holds the owner's credential: what the person types there to turn sharing off. */
-  sharingOffCommand?: string;
+  /** False where no app holds the owner's credential, which turning sharing off needs. */
+  sharingOffByApp?: boolean;
   /** Whether the administrator's Terminal can confirm a device as the owner's (`sudoTerminal`). */
   markTerminal?: () => Promise<TerminalWay>;
   /** Whether the bots' account is an administrator, as far as that is known (`administratorsGroup`). */
@@ -1054,6 +1054,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       log: questionLog,
       ...(accounts.use && { google: accounts.use }),
+      chat: options.chat,
       ...(options.computerHost
         ? { computerHost: options.computerHost }
         : COMPUTER_USE && options.control?.platform === "darwin"
@@ -1391,9 +1392,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
       }),
-      ...(options.sharingOffCommand !== undefined && {
-        sharingOffCommand: options.sharingOffCommand,
-      }),
+      ...(options.sharingOffByApp !== undefined && { sharingOffByApp: options.sharingOffByApp }),
       ...(options.markTerminal && { markTerminal: options.markTerminal }),
       ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
       ...(options.markProgram !== undefined && { markProgram: options.markProgram }),

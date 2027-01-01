@@ -18,7 +18,7 @@ import type { GoogleUse } from "../src/connections/accounts.ts";
 import type { Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { standInSender } from "./push-sender.ts";
-import { connect, markOwn, serve, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, markOwn, serve, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
 const DIGEST = "a".repeat(64);
@@ -210,12 +210,6 @@ async function setup({
 type Setup = Awaited<ReturnType<typeof setup>>;
 
 let ids = 0;
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 /** What `peer` is answered: a read's or a call's value or refusal, or a command's result. */
 async function ask(peer: Peer, t: "read" | "call" | "command", kind: string, payload: Frame) {
   const id = `ask-${++ids}`;
@@ -1202,7 +1196,10 @@ it("#3617: with a team, a run's end sends the chat anew only for a card it close
 
 it("#3617: every Google tool a bot has is one whose steps and cards are kept to the account's person", () => {
   const use = { groups: ["calendar", "mail"] } as unknown as GoogleUse;
-  const tools = googleTools(use).map(({ name }) => name);
+  const tools = googleTools(use)
+    .map(({ name }) => name)
+    // It reads no account and names none: the card it brings up is where access is chosen.
+    .filter((name) => name !== "connect_google");
   expect(tools.sort()).toEqual(Object.keys(ACCOUNT_TOOLS).sort());
   for (const [prompt, tool] of [
     [`Read gmail: ${DESK}`, "read_gmail"],

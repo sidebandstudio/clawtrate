@@ -21,7 +21,7 @@ import {
   type ChatServiceFile,
 } from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import type { EngineRecord } from "../record.ts";
 import { ENGINE_ID, readMeta, transaction, writeMeta } from "../schema.ts";
@@ -53,8 +53,11 @@ export const EVENTS_KEPT_MS = 30 * 24 * 60 * 60_000;
 export const LATE_MS = 10 * 60_000;
 /** Discord takes no reply later than this after its message. */
 export const DISCORD_REPLY_MS = 15 * 60_000;
-/** Without threads, a private Discord chat this long with no message is over: the next is a new one. */
-export const DISCORD_CHAT_MS = 8 * 60 * 60_000;
+/**
+ * A private chat this long with no message is over where its next one is in no thread of its own, as
+ * all are at Discord and some at Slack: that one begins a new chat.
+ */
+export const PRIVATE_CHAT_MS = 8 * 60 * 60_000;
 /** A post with no answer by now may have gone, so what became of it is uncertain. */
 export const POST_MS = 60_000;
 
@@ -75,6 +78,13 @@ export const LINK_DAY_BYTES = 1024 ** 3;
 const UNSETTLED = "state <> 'settled'";
 /** A message whose reply has not been handed over. Only these can still end. */
 const OPEN = `${UNSETTLED} AND state <> 'claimed'`;
+
+/**
+ * What would go on by itself: a message whose turn runs or whose files are on their way, an answer on
+ * its way, and one whose card its person hasn't seen.
+ */
+const GOES_ON = `(state IN ('running', 'claimed') OR (state = 'waiting' AND begun = 1)
+  OR (state = 'asking' AND seq NOT IN (SELECT seq FROM chat_cards)))`;
 
 /** The id of the command that writes a request's line, by its turn: written once. */
 const LINE = "chat:line:";
@@ -182,6 +192,8 @@ export interface ChatMessage extends ChatPlace {
    * Not said: it was sent elsewhere, and its answer goes to them alone.
    */
   direct?: boolean;
+  /** Written there in no thread, as Slack says: it goes on with the last chat there. */
+  follows?: boolean;
 }
 
 export interface ChatReply extends ChatPlace {
@@ -218,8 +230,11 @@ export type ChatReceived =
    * `waiting`, with no `seq`: it came before, and still waits for Start.
    */
   | { result: "refused" | "changed" | "duplicate" | "waiting" | "full" | "gone" }
-  /** `waiting`: it came late, and waits for Start. */
-  | { result: "running" | "waiting"; seq: number };
+  /**
+   * `waiting`: it came late, and waits for Start. `lost`: what became in Clawtrate of the private
+   * Slack chat it would have gone on with, so it began a new one.
+   */
+  | { result: "running" | "waiting"; seq: number; lost?: "deleted" | "archived" };
 
 /**
  * Where something its person decides on stands: a late message waits for Start, a shared reply waits
@@ -383,6 +398,9 @@ const linked = (link: ChatLink, place: ChatPlace): boolean =>
 const chatIn = ({ service, audience }: ChatPlace, threadId: string | null): string =>
   service === "discord" && audience === "private" ? "" : (threadId ?? "");
 
+/** Where the record keeps which thread the last chat in a private Slack conversation is in. */
+const lastIn = (linkId: string): string => `chat_last:${linkId}`;
+
 /** Where the record keeps when a link's switch for real work last changed. */
 const usedAt = (linkId: string): string => `chat_use_at:${linkId}`;
 
@@ -449,6 +467,8 @@ export class Chat {
   readonly #waits = new Set<() => void>();
   /** The last message of each thread that is getting its files. */
   readonly #coming = new Map<string, Promise<void>>();
+  /** When its person last said here that a message is to start or its answer to go, while it is open. */
+  readonly #byHand = new Map<number, number>();
   readonly #stop = new AbortController();
 
   /**
@@ -816,8 +836,9 @@ export class Chat {
   }
 
   /**
-   * No link was made or changed later than now. Such a time is from a clock that was ahead and has
-   * been set right, and would turn questions away until then.
+   * No link was made or changed later than now, and no chat was written in. Such a time is from a
+   * clock that was ahead and has been set right, and would turn questions away until then, or keep a
+   * chat going for longer.
    */
   setRight(): void {
     const now = this.#options.clock.now();
@@ -826,6 +847,7 @@ export class Chat {
         this.#db.prepare("UPDATE chat_links SET linked_at = ? WHERE id = ?").run(now, id);
       if (Number(readMeta(this.#db, usedAt(id)) ?? 0) > now) writeMeta(this.#db, usedAt(id), now);
     }
+    this.#db.prepare("UPDATE chat_threads SET last_at = ?1 WHERE last_at > ?1").run(now);
   }
 
   /** The service says the link is over there. */
@@ -922,17 +944,23 @@ export class Chat {
     const files = message.files ?? [];
     const { botId, personId: person, service: via } = link;
     const thread = chatIn(link, message.threadId);
-    // Its files come before its turn, and so does what it follows in its chat.
-    const later = !waits && (files.length > 0 || this.#bringing(link.id, thread));
-    const held = waits || later;
-    const chat = db
-      .prepare("SELECT task_id, last_at FROM chat_threads WHERE link_id = ? AND thread_id = ?")
-      .get(link.id, thread);
+    const inSlack = via === "slack" && audience === "private" && message.direct === true;
+    const chatOf = (id: string | undefined) =>
+      db
+        .prepare("SELECT task_id, last_at FROM chat_threads WHERE link_id = ? AND thread_id = ?")
+        .get(link.id, id ?? null);
+    const own = chatOf(thread);
+    const follows = own === undefined && inSlack && message.follows === true;
+    const from = follows ? readMeta(db, lastIn(link.id)) : thread;
+    const chat = follows ? chatOf(from) : own;
     const over =
-      via === "discord" &&
-      link.audience === "private" &&
-      now - Number(chat?.last_at) >= DISCORD_CHAT_MS;
-    const taskId = over ? undefined : chat?.task_id;
+      (follows || (via === "discord" && link.audience === "private")) &&
+      now - Number(chat?.last_at) >= PRIVATE_CHAT_MS;
+    const taskId = over ? undefined : (chat?.task_id ?? undefined);
+    const lost = inSlack && !over && chat ? this.#lost(taskId) : undefined;
+    // Its files come before its turn, and so does what it follows in its chat.
+    const later = !waits && (files.length > 0 || this.#bringing(link.id, thread, taskId));
+    const held = waits || later;
     const others = message.others === true;
     const payload = {
       botId,
@@ -958,6 +986,7 @@ export class Chat {
            ON CONFLICT (link_id, thread_id)
              DO UPDATE SET task_id = excluded.task_id, last_at = excluded.last_at`,
         ).run(link.id, thread, sent.taskId, now);
+        if (inSlack) writeMeta(db, lastIn(link.id), thread);
         const { seq } = db
           .prepare(
             `INSERT INTO chat_events (link_id, workspace_id, event_id, received_at, provider_at,
@@ -992,7 +1021,14 @@ export class Chat {
     if (kept === undefined) return { result: "refused" };
     if (waits) this.#tell("start", kept.messageId);
     if (later) this.#bring(kept.seq);
-    return { result: waits ? "waiting" : "running", seq: kept.seq };
+    return { result: waits ? "waiting" : "running", seq: kept.seq, ...(lost && { lost }) };
+  }
+
+  /** What became in Clawtrate of a thread's chat, where it can't go on: with no task, it was deleted. */
+  #lost(taskId: SQLOutputValue | undefined): "archived" | "deleted" | undefined {
+    if (taskId === undefined) return "deleted";
+    const task = this.#db.prepare("SELECT archived_at FROM tasks WHERE id = ?").get(String(taskId));
+    return task?.archived_at === null ? undefined : "archived";
   }
 
   /** Whether a link has had all it may in an hour: its messages, and each "new chat" typed there. */
@@ -1022,9 +1058,9 @@ export class Chat {
   }
 
   /**
-   * Ends the chat of a thread, or of a place without threads: its next message starts a new one. It
-   * stops nothing. The task stays, and what runs or waits there goes on. The caller has checked who
-   * asks.
+   * Ends the chat of a thread, or of a place without threads: its next message starts a new one, and
+   * so does the next one in no thread of a private Slack conversation. It stops nothing. The task
+   * stays, and what runs or waits there goes on. The caller has checked who asks.
    */
   newChat(linkId: string, threadId: string | null): void {
     const row = this.#db.prepare("SELECT * FROM chat_links WHERE id = ?").get(linkId);
@@ -1032,6 +1068,7 @@ export class Chat {
     this.#db
       .prepare("DELETE FROM chat_threads WHERE link_id = ? AND thread_id = ?")
       .run(linkId, chatIn(toLink(row), threadId));
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(lastIn(linkId));
   }
 
   /**
@@ -1143,8 +1180,9 @@ export class Chat {
     const live = this.#theirs(from, seq);
     if (live?.state !== "waiting") return false;
     const files = this.#filesOf(seq);
+    if (files?.begun) return false;
+    this.#byHand.set(seq, this.#options.clock.now());
     if (files === undefined) return this.#start(live, seq);
-    if (files.begun) return false;
     this.#db.prepare("UPDATE chat_files SET begun = 1 WHERE seq = ?").run(seq);
     this.#bring(seq);
     return true;
@@ -1185,35 +1223,30 @@ export class Chat {
     return row && { files: JSON.parse(String(row.files)), begun: row.begun !== 0 };
   }
 
-  /** Whether a message of the thread is still getting its files. */
-  #bringing(linkId: string, chat: string): boolean {
+  /** Whether a message of the thread, or of another one in the same chat, is still getting its files. */
+  #bringing(linkId: string, chat: string, taskId: SQLOutputValue | undefined): boolean {
     return (
       this.#db
         .prepare(
           `SELECT 1 FROM chat_files f JOIN chat_events e ON e.seq = f.seq
-           WHERE f.begun = 1 AND e.state = 'waiting' AND e.link_id = ?
-             AND ? IN ('', IFNULL(e.thread_id, ''))`,
+           WHERE f.begun = 1 AND e.state = 'waiting' AND e.link_id = ?1
+             AND (?2 IN ('', IFNULL(e.thread_id, '')) OR e.thread_id IN
+               (SELECT thread_id FROM chat_threads WHERE link_id = ?1 AND task_id = ?3))`,
         )
-        .get(linkId, chat) !== undefined
+        .get(linkId, chat, taskId ?? null) !== undefined
     );
   }
 
   /** Gets a message's files and then begins its turn, after what came before it in its chat. */
   #bring(seq: number): void {
-    const row = this.#db
-      .prepare("SELECT link_id, thread_id FROM chat_events WHERE seq = ?")
-      .get(seq);
-    const link = this.#linkOf(String(row?.link_id));
-    const thread = JSON.stringify([
-      link?.id,
-      link && chatIn(link, row!.thread_id as string | null),
-    ]);
-    const next = (this.#coming.get(thread) ?? Promise.resolve())
+    const row = this.#db.prepare("SELECT message_id FROM chat_events WHERE seq = ?").get(seq);
+    const chat = this.#state.message(String(row?.message_id))?.taskId ?? "";
+    const next = (this.#coming.get(chat) ?? Promise.resolve())
       .then(() => this.#brought(seq))
       .catch(() => {});
-    this.#coming.set(thread, next);
+    this.#coming.set(chat, next);
     void next.then(() => {
-      if (this.#coming.get(thread) === next) this.#coming.delete(thread);
+      if (this.#coming.get(chat) === next) this.#coming.delete(chat);
     });
   }
 
@@ -1380,19 +1413,21 @@ export class Chat {
 
   /**
    * The linked person's Stop in the thread: what runs there ends, as a turn stopped here does, and
-   * so does what only waits for its files. Whoever else reads there changes nothing about it.
+   * so does what only waits for its files. Whoever else reads there changes nothing about it. False
+   * when there was nothing to end, as with an answer that is on its way already.
    */
-  stop(place: ChatPlace, linkId: string): void {
+  stop(place: ChatPlace, linkId: string): boolean {
     const link = this.#linkOf(linkId);
-    if (link === undefined || !linked(link, { ...place, audience: link.audience })) return;
-    for (const row of this.#db
+    if (link === undefined || !linked(link, { ...place, audience: link.audience })) return false;
+    const rows = this.#db
       .prepare(
         `SELECT seq FROM chat_events LEFT JOIN chat_files USING (seq)
          WHERE link_id = ? AND thread_id IS ?
            AND (state = 'running' OR (state = 'waiting' AND begun = 1))`,
       )
-      .all(linkId, place.threadId))
-      this.#end(Number(row.seq), { pressed: true });
+      .all(linkId, place.threadId);
+    for (const row of rows) this.#end(Number(row.seq), { pressed: true });
+    return rows.length > 0;
   }
 
   /**
@@ -1400,16 +1435,35 @@ export class Chat {
    * whose card they have already seen still waits for them.
    */
   stopped(linkId: string, threadId: string): void {
-    for (const row of this.#db
+    for (const { seq } of this.#db
       .prepare(
-        `SELECT seq, state FROM chat_events LEFT JOIN chat_files USING (seq)
-         WHERE link_id = ? AND thread_id IS ?
-           AND (state IN ('running', 'claimed') OR (state = 'waiting' AND begun = 1)
-             OR (state = 'asking' AND seq NOT IN (SELECT seq FROM chat_cards)))`,
+        `SELECT seq FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE link_id = ? AND thread_id IS ? AND ${GOES_ON}`,
       )
       .all(linkId, threadId))
-      if (row.state === "claimed") this.#posting(Number(row.seq), "ended");
-      else this.#end(Number(row.seq), { pressed: true });
+      this.#stopAway(Number(seq));
+  }
+
+  /**
+   * This engine was away for so long that the service may have forgotten a Stop. So nothing asked by
+   * then goes on by itself, but for what its person began or approved here since. `before` is by the
+   * service's clock, which is `ahead` of this one.
+   */
+  outlived(before: number, ahead: number): void {
+    for (const row of this.#db
+      .prepare(
+        `SELECT seq FROM chat_events LEFT JOIN chat_files USING (seq)
+         WHERE provider_at <= ? AND ${GOES_ON}`,
+      )
+      .all(before)) {
+      const seq = Number(row.seq);
+      if ((this.#byHand.get(seq) ?? -Infinity) + ahead <= before) this.#stopAway(seq);
+    }
+  }
+
+  #stopAway(seq: number): void {
+    this.#posting(seq, "ended");
+    this.#end(seq, { pressed: true });
   }
 
   /** The link, when it is there, this is its place and its person's, and they may still have it. */
@@ -1813,7 +1867,8 @@ export class Chat {
       senderId: link.senderId,
       audience: row.heard_as as ChatPlace["audience"],
     };
-    const tooOld = Number(row.provider_at) <= this.#options.clock.now() - EVENTS_KEPT_MS;
+    // By when it came, as the service's own time can't be told by a clock here that is wrong.
+    const tooOld = Number(row.received_at) <= this.#options.clock.now() - EVENTS_KEPT_MS;
     if (tooOld || !this.#mayLink(link.personId)) return undefined;
     const held = this.#state.folderHeld(link.botId) !== undefined;
     // While it is held no work holds, and that alone ends nothing.
@@ -1857,6 +1912,7 @@ export class Chat {
   }
 
   #settle(seq: number, outcome: ChatOutcome): void {
+    this.#byHand.delete(seq);
     this.#db
       .prepare(`UPDATE chat_events SET state = 'settled', outcome = ? WHERE seq = ? AND ${OPEN}`)
       .run(outcome, seq);
@@ -1902,8 +1958,19 @@ export class Chat {
     if (row === undefined) return;
     const settle = () => this.#settle(seq, "ended");
     const id = why && `${why}${seq}`;
+    const dismissed = () => {
+      settle();
+      // Its task goes with it, and nobody deleted a chat.
+      if (!alone) return;
+      this.#db
+        .prepare(
+          `DELETE FROM chat_threads WHERE task_id IS NULL AND (link_id, thread_id) IN
+             (SELECT link_id, IFNULL(thread_id, '') FROM chat_events WHERE seq = ?)`,
+        )
+        .run(seq);
+    };
     if (row.state === "waiting")
-      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle, id);
+      this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, dismissed, id);
     else if (row.state === "running") {
       const turnId = String(row.turn_id);
       const as = this.#state.turn(turnId)?.stopRequested === true ? undefined : id;
@@ -1922,6 +1989,7 @@ export class Chat {
 
   /** What became of a reply that was claimed. */
   #posting(seq: number, outcome: ChatOutcome): void {
+    this.#byHand.delete(seq);
     this.#db
       .prepare(
         "UPDATE chat_events SET state = 'settled', outcome = ? WHERE seq = ? AND state = 'claimed'",
@@ -1969,6 +2037,7 @@ export class Chat {
       const asks = place.audience === "shared" || digest !== null;
       if (asks && (named !== current || (first && current !== digest))) return undefined;
       db.prepare("UPDATE chat_events SET state = 'claimed', outcome = NULL WHERE seq = ?").run(seq);
+      if (approval !== undefined) this.#byHand.set(seq, this.#options.clock.now());
       this.#press(seq, press);
       const { eventId, messageId } = live;
       const { taskId } = this.#state.message(messageId)!;

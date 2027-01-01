@@ -94,7 +94,7 @@ import {
   type Zoom,
 } from "./pdf-view.ts";
 import { CodeView } from "./Reader.tsx";
-import { findScope } from "./reader-find.ts";
+import { findScope, hasViews } from "./reader-find.ts";
 import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { COMPARE_WORDS, ReaderCompare } from "./ReaderCompare.tsx";
 import type { Handed } from "./reader-steps.ts";
@@ -183,16 +183,6 @@ const openingPhase = (bridge: ClawtrateBridge, file: ChatFile): ArtifactPhase =>
 };
 
 const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code", "table", "json", "svg"]);
-
-/** Bodies with a preview and, beside it, Source: the text as it came. */
-const VIEWED_BODIES = new Set<ArtifactBody>(["markdown", "html", "table", "json", "svg"]);
-
-/** Whether the pane offers Preview and Source for this content. */
-export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>): boolean =>
-  content.mimeType !== "application/vnd.clawtrate.page" &&
-  VIEWED_BODIES.has(content.body) &&
-  !content.sourceOnly &&
-  content.markdown !== null;
 
 // The reader may show an empty table as code, or recognise text only after reading its bytes.
 export function comparisonOf(content: Extract<ArtifactPhase, { status: "content" }>) {

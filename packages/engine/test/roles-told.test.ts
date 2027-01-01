@@ -9,16 +9,10 @@ import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { commandScope, readScope } from "../src/wire/scopes.ts";
 import type { Scope } from "../src/wire/frames.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
-import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, serve, until, type Frame, type Peer } from "./socket.ts";
 
 const DEVICES: Scope[] = ["read", "operate", "manage"];
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 let ids = 0;
 async function request(peer: Peer, t: "call" | "command" | "read", kind: string, payload: Frame) {
   const id = `ask-${++ids}`;

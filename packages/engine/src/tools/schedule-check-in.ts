@@ -159,7 +159,12 @@ function runsAhead(schedule: Schedule, first: number): string {
 /** The first run as the routine tools give it. */
 const scheduled = (id: string, first: number | null, schedule: Schedule): string =>
   `Scheduled the check-in ${id}. Its first run is at ${scheduledTime(Number(first), schedule)}.` +
-  runsAhead(schedule, Number(first));
+  `${runsAhead(schedule, Number(first))}\n${SCHEDULED_TEXT}`;
+
+/** What a bot does once it has scheduled one: without it, it tries the work out first. */
+export const SCHEDULED_TEXT =
+  "Don't try it out or look anything up for it now. Say what comes and when, and that Clawtrate has " +
+  "to be running then, in one or two short sentences.";
 
 /** The check-ins the turn `earlier` made with this tool for exactly `ask`, oldest first. */
 const madeFor =
@@ -188,7 +193,14 @@ export const scheduleCheckIn = defineTool({
     "as routines, on the Routines page; list_routines lists them, and the routine tools change " +
     "or remove one.",
   input: {
-    text: z.string().min(1).max(20_000).describe("What you are sent at each run."),
+    text: z
+      .string()
+      .min(1)
+      .max(20_000)
+      .describe(
+        "What you are sent at each run. Say what to do and leave how to that run: give no web address or " +
+          "command you haven't used already.",
+      ),
     at: z
       .string()
       .optional()

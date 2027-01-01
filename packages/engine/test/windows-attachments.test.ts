@@ -31,7 +31,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const POWERSHELL = join(
   process.env.SystemRoot ?? "C:\\Windows",
@@ -318,13 +318,6 @@ async function engine(home: string, logged: boolean | "throws" = true) {
   });
   onTestFinished(() => started.close());
   return { engine: started, clock, given, told, peer: await owner(started.port) };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

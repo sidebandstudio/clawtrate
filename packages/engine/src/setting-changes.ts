@@ -14,7 +14,14 @@ import { appSettingUndone, isAppSettingKey } from "./app-settings.ts";
 import { ACCESS_SETTINGS, NAMES_SHOWN } from "./bots/access-settings.ts";
 import { FAST_MODE } from "./bots/fast-mode.ts";
 import { MAC_ACCESS, macPermission } from "./bots/mac-access.ts";
-import { BOT_DECIDERS, BOT_DELETED, deletionUndone, type BotRow } from "./bots/record.ts";
+import {
+  BOT_DECIDERS,
+  BOT_DELETED,
+  BOT_PICTURE,
+  deletionUndone,
+  pictureUndone,
+  type BotRow,
+} from "./bots/record.ts";
 import {
   isOwnSkillKey,
   OWN_SKILL,
@@ -110,8 +117,11 @@ export interface SettingEntry {
   write(of: string, value: unknown, from: unknown, state: StateView): Payload;
   /** It can't be undone: it always asks on a card, and its line has no Undo from the start. */
   final?: true;
-  /** How Undo puts `was` back, for a setting whose own command only ever takes away. */
-  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision;
+  /**
+   * How Undo puts `was` back, for a setting whose own command only ever takes away; undefined when
+   * the command itself does it.
+   */
+  putBack?(state: StateView, of: string, was: unknown, commandId: string): Decision | undefined;
   /** Whether `putBack` only starts work, whose own report marks the line undone once it is done. */
   readonly putBackLater?: true;
   /**
@@ -122,7 +132,7 @@ export interface SettingEntry {
   access?(from: unknown, to: unknown): "more" | "less";
   /**
    * Only a person's own message asks for it, each of whose words may change settings: refused with
-   * no card in any other run, a routine's too.
+   * no card in any other run, a routine's too. In theirs only more access asks on a card.
    */
   readonly personsOnly?: true;
   /**
@@ -282,6 +292,25 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
       };
     },
   },
+  /**
+   * Whether the bots on this computer may use T3 Code. A bot only ever turns it off this way: on is
+   * the owner's press, on the card of `set_t3_code` or this line's Undo (`tools/t3code.ts`).
+   */
+  "t3-code": {
+    command: "settings.set",
+    place: "Settings › Connections",
+    read: (state, of) => (of === "every-bot" ? state.settings().t3Code === true : undefined),
+    write: (_of, value) => ({ t3Code: value }),
+    access: (_from, to) => (to === true ? "more" : "less"),
+    words(_state, _of, from, to) {
+      if (from !== true || to !== false) return undefined;
+      return {
+        said: (bot) => `${bot} turned T3 Code off for your bots.`,
+        undone: "T3 Code is on again for your bots.",
+        card: "Turn T3 Code off for your bots?",
+      };
+    },
+  },
   ...ACCESS_SETTINGS,
   /** Its fast mode, which a bot turns on here: `of` is the bot. */
   "fast-mode": FAST_MODE,
@@ -302,6 +331,16 @@ export const SETTINGS: Readonly<Record<string, SettingEntry>> = {
     },
     write: (of) => ({ botId: of }),
     putBack: deletionUndone,
+    putBackLater: true,
+    words: () => undefined,
+  },
+  /** A bot's own picture (`set_bot_picture`), the same way: `pictureLines` says what became of it. */
+  [BOT_PICTURE]: {
+    command: "bot.picture",
+    place: "the bot's settings",
+    read: (state, of) => state.bot(of)?.picture,
+    write: (of) => ({ botId: of }),
+    putBack: pictureUndone,
     putBackLater: true,
     words: () => undefined,
   },

@@ -13,6 +13,7 @@ import {
   type Bot,
   type ClawtrateState,
   type ConnectionState,
+  type HandoffStop,
   type OutgoingMessage,
   type QuestionCard,
   type Run,
@@ -22,12 +23,9 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { canOperate } from "../src/access.ts";
-import { messageRefusal, refusalFor, size } from "../src/Composer.tsx";
-import { stoppedWithLines } from "../src/LiveTurn.tsx";
-import { handoffLines, handoffWords } from "../src/live.ts";
-import type { HandoffStop } from "@clawtrate/core";
+import { messageRefusal, refusalFor, size } from "../src/file-limits.ts";
 import { availableScreen, sessionMac } from "../src/format.ts";
-import { liveFlags, type SyncPhase } from "../src/StatusStrip.tsx";
+import { liveFlags, type SyncPhase } from "../src/live-flags.ts";
 import {
   composerFor,
   currentRun,
@@ -37,11 +35,14 @@ import {
   folderExplains,
   folderNotice,
   folderWords,
+  handoffLines,
+  handoffWords,
   outgoingBubbles,
   pausedOn,
   sendName,
   shelfMessages,
   statusLineFor,
+  stoppedWithLines,
   turnErrorOf,
 } from "../src/live.ts";
 

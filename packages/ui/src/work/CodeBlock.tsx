@@ -5,9 +5,18 @@
 // nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
 // as HTML.
 
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
-import { useConversationAnnounce } from "../Messages.tsx";
+import { ControlsContext } from "../announcer.ts";
 import { CommandText } from "../CommandText.tsx";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -71,7 +80,7 @@ function Pieces({ line }: { line: Line }) {
  * status of the block's own (`status` is then drawn, and null otherwise).
  */
 function useSay(): [(text: string) => void, string | null] {
-  const announce = useConversationAnnounce();
+  const announce = useContext(ControlsContext)?.announce;
   const [said, setSaid] = useState("");
   return announce ? [announce, null] : [setSaid, said];
 }

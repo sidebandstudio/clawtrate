@@ -29,6 +29,7 @@ function here(): ClawtrateState {
       scopes: ["owner"],
       canManage: true,
     },
+    serviceLinks: { offered: ["slack"] },
     people: 1,
     botHomeId: "here",
     botHomes: [
@@ -94,6 +95,7 @@ it("#8570: every app link opens its page or control without starting the action"
     [{ place: "add-subscription" }, "accounts/add-subscription-button"],
     [{ place: "speech-key", app, id: "openai" }, "voice/speech-service-openai"],
     [{ place: "usage" }, "usage"],
+    [{ place: "connections" }, "access"],
     [{ place: "appearance", app }, "appearance"],
     [{ place: "updates", app }, "updates"],
   ];

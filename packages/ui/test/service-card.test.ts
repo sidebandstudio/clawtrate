@@ -383,9 +383,13 @@ describe("a reply others would see", () => {
     expect(buttons(root).map(textOf)).toEqual(["Don’t post"]);
   });
 
-  it("#4187: one the service stopped waiting for says the answer is only here", () => {
+  it("#6396: one that can't get to its place any more says the answer is here", () => {
     expect(outcomeWords(card({ stands: "expired", service: "discord" }))).toEqual({
-      title: "Not posted. Discord stopped waiting, so the answer is only here.",
+      title: "The answer is here, but it can no longer be posted to Discord.",
+      line: null,
+    });
+    expect(outcomeWords(card({ stands: "expired" }))).toEqual({
+      title: "Not posted. Slack stopped waiting, so the answer is only here.",
       line: null,
     });
   });

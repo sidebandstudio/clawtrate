@@ -37,7 +37,6 @@ import {
   outcome,
   pressOf,
   SAID,
-  type Hold,
   type Link,
   type Sign,
 } from "./installation-room.ts";
@@ -130,14 +129,9 @@ export class DiscordRoom extends InstallationRoom {
   }
 
   override async removed(at: number): Promise<void> {
-    const { kept } = this.host;
-    // An older removal says nothing about a link made since, or once they signed in again.
-    const since = [...kept.list<Link>("link:"), ...kept.list<Hold>("hold:")];
-    if (since.every(([, one]) => (one.at ?? 0) <= at)) this.endAll("app-removed");
+    this.endAll("app-removed", at);
     await this.leave();
   }
-
-  // --- In --------------------------------------------------------------------------------------
 
   override async discordInteraction(
     given: unknown,
@@ -298,8 +292,10 @@ export class DiscordRoom extends InstallationRoom {
       return this.turn(`${link.linkId} ${delivery.threadId}`, () =>
         this.showHeld(link, { threadId: delivery.threadId, reply: token }, result),
       );
-    // Whatever the engine says to a stop, what ran there has stopped.
     if (delivery.kind === "stop") {
+      if (result === "full")
+        return void (await this.#toThem(link, token, "line", LINES.stopLost()));
+      // What the engine ended says so itself.
       if (result !== "away" && result !== "silent") return;
       const { threadId } = delivery;
       // Nobody is there to end the working line.
@@ -394,8 +390,6 @@ export class DiscordRoom extends InstallationRoom {
     return this.#discord(call, { answers: { applicationId, token }, ...(json && { json }) });
   }
 
-  // --- Out -------------------------------------------------------------------------------------
-
   protected async post(link: Link, send: ChatSend): Promise<ChatSendOutcome> {
     const { what } = send;
     if (send.reply === undefined) return this.#mentions.post(link, send);
@@ -481,8 +475,6 @@ export class DiscordRoom extends InstallationRoom {
         return { outcome: "failed", why: "refused" };
     }
   }
-
-  // --- Files -----------------------------------------------------------------------------------
 
   async fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null> {
     if (!this.find(engineId, linkId)) return null;

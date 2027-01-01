@@ -234,6 +234,7 @@ export type ToolPrograms = Pick<
   AgentWork,
   | "list"
   | "signInOf"
+  | "asksToInstall"
   | "isInstalling"
   | "installUnlessStopped"
   | "subscribe"

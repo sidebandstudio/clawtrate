@@ -160,8 +160,6 @@ export class Mentions {
     );
   }
 
-  // --- In --------------------------------------------------------------------------------------
-
   #knownAt({ channel, server }: Deleted): Thread | undefined {
     return server === null ? undefined : this.#kept.get<Thread>(threadKey(channel));
   }
@@ -391,8 +389,6 @@ export class Mentions {
     return { link, threadId: card.thread, what: { kind: "press", card: id, press }, heeded };
   }
 
-  // --- Lines -------------------------------------------------------------------------------------
-
   #text(link: Link, shows: Shows): string {
     if (link.audience === "private") return LINES[shows](link.face.name);
     if (shows === "waiting") return LINES.serverWaiting(named(link.senderId));
@@ -535,8 +531,6 @@ export class Mentions {
     this.#kept.delete(key);
     if (message !== null) await this.#lastly({ linkId, thread, message }, last);
   }
-
-  // --- Out -------------------------------------------------------------------------------------
 
   /** An engine posts nowhere but where its person was heard. */
   goesTo(link: Link, thread: string): boolean {
@@ -710,8 +704,6 @@ export class Mentions {
     }
     return { outcome: "posted" };
   }
-
-  // --- What goes in time -------------------------------------------------------------------------
 
   /** Says that there is no answer, unless one comes at once. */
   #later(linkId: string, thread: string, rest = REST_MS): void {

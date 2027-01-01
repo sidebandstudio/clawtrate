@@ -318,6 +318,7 @@ export async function createDesktopBridge(
     ...(api.openTailscaleCertificates && {
       openTailscaleCertificates: api.openTailscaleCertificates,
     }),
+    ...(api.openPage && { openPage: api.openPage }),
     ...(api.speech ? { speech: api.speech } : {}),
     ...(api.call ? { callSpeech: api.call.speech, voice: api.call.voice } : {}),
     ...(api.haptic ? { haptic: api.haptic } : {}),

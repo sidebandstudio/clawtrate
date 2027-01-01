@@ -230,6 +230,14 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["install_agent", ["install an agent", "Waiting for an agent to install", "Installed an agent"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  [
+    "connect_app",
+    [
+      "look up what Clawtrate connects",
+      "Looking up what Clawtrate connects",
+      "Looked up what Clawtrate connects",
+    ],
+  ],
   ["check_for_update", ["look for an update", "Looking for an update", "Looked for an update"]],
   // It is set going: the task's own lines say whether it was made.
   [
@@ -272,6 +280,10 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["remove_device", ["remove a device", "Removing a device", "Removed a device"]],
   ["turn_sharing_off", ["turn off sharing", "Turning off sharing", "Turned off sharing"]],
   ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
+  [
+    "set_t3_code",
+    ["turn T3 Code on or off", "Turning T3 Code on or off", "Turned T3 Code on or off"],
+  ],
   // A send and a start are their Messaged card once the engine has the record of it.
   [
     "list_t3_threads",
@@ -394,6 +406,15 @@ export function clawtrateToolRow(
     };
   // A list of no project's threads only looks whether T3 Code is on; the engine names it then.
   const t3 = code === "list_t3_threads" ? titleText(call.engineTitle) : null;
+  // Which way it was asked to turn it, as the engine says it.
+  const way = code === "set_t3_code" ? titleText(call.engineTitle) : null;
+  if (way !== null)
+    return {
+      action: `turn T3 Code ${way}`,
+      running: `Turning T3 Code ${way}`,
+      done: call.existed === true ? `T3 Code was already ${way}` : `Turned T3 Code ${way}`,
+      title: "T3 Code",
+    };
   if (t3 !== null)
     return {
       action: `check whether ${t3} is on`,
@@ -531,10 +552,12 @@ const TOOL_NOUNS: Record<string, string> = {
   check_bot: "A bot",
   install_agent: "An agent",
   check_for_update: "Clawtrate",
+  connect_app: "An app",
   update_clawtrate: "Clawtrate",
   cancel_update: "Clawtrate",
   sign_in_agent: "An agent's sign-in",
   save_gmail_draft: "A draft",
+  set_t3_code: "T3 Code",
   list_t3_threads: "T3 Code threads",
   read_t3_thread: "A T3 Code thread",
   send_to_t3_thread: "T3 Code",

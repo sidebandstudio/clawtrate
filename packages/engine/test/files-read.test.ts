@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { addReferenceFile, givenFilesRead } from "../src/bots/references.ts";
 import { startEngine } from "../src/index.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const TRIP = "Harbour Line departs at 9:15 AM from platform 4.\n";
 
@@ -97,12 +97,6 @@ describe("the path a program says it read", () => {
   });
 });
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
   const id = `r-${++ids}`;
