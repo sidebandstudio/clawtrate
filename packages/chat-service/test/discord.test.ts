@@ -154,6 +154,38 @@ describe("Discord", () => {
     expect(world.lines.join() + JSON.stringify(engine.frames)).not.toMatch(/bearer|renews/);
   });
 
+  it("#9201: adding the app to a server asks for the bot and five rights there, and for nothing else", async () => {
+    const answer = await world.get("/discord/server?permissions=8&scope=email");
+    expect(answer.status).toBe(302);
+    expect(answer.headers.get("set-cookie")).toBeNull();
+    const { origin, pathname, searchParams } = new URL(answer.headers.get("location")!);
+    expect(origin + pathname).toBe("https://discord.com/oauth2/authorize");
+    expect([...searchParams]).toEqual([
+      ["client_id", APP],
+      ["scope", "bot"],
+      // View Channels, Send Messages, Attach Files, Create Public Threads, Send Messages in Threads.
+      ["permissions", String(1_024 + 2_048 + 32_768 + 34_359_738_368 + 274_877_906_944)],
+      ["integration_type", "0"],
+    ]);
+    expect((await world.post({ path: "/discord/server", init: { method: "POST" } })).status).toBe(
+      405,
+    );
+    expect(world.discord.calls).toEqual([]);
+  });
+
+  it("#9201: linking direct messages asks who the person is and for the commands, and for no right in a server", async () => {
+    const { there } = await signIn(await world.engine({}, own));
+    const { state, ...asked } = Object.fromEntries(there.searchParams);
+    expect(state).toBeTruthy();
+    expect(asked).toEqual({
+      client_id: APP,
+      response_type: "code",
+      scope: "identify applications.commands",
+      integration_type: "1",
+      redirect_uri: `${ORIGIN}/discord/return`,
+    });
+  });
+
   it("#5450: the sign-in names the app, whose profile leads to the person's conversation with it", async () => {
     const { finished } = await signIn(await world.engine({}, own));
     expect(finished).toMatchObject({ ok: true, value: { appId: APP } });

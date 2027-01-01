@@ -1,0 +1,31 @@
+- status
+- region "Connections":
+  - button "Back to settings": Settings
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access"
+    - button "Google, club@example.com No access": Google, club@example.com Waiting to confirm No access
+    - 'button "Discord, #rota Pip has access"':
+      - text: "Discord, #rota"
+      - img "Pip has access"
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - dialog "Pip is linked":
+    - heading "Pip is linked" [level=2]
+    - paragraph: "Use /ask in #rota to ask Pip."
+    - paragraph: To ask with @Clawtrate too, add it to the server.
+    - button "Done"
+    - link "Add to server":
+      - /url: https://chat.example.com/discord/server
+    - link "Open Discord":
+      - /url: https://discord.com/channels/880000000000000001/880000000000000002
+  - status
+- status

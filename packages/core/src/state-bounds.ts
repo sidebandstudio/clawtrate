@@ -2953,6 +2953,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     offered: list(2, ENUM),
     reachable: FLAG,
     outdated: FLAG,
+    addToServer: text(2_000),
     links: list(
       MAX_SERVICE_LINKS,
       object<ServiceLink>()({

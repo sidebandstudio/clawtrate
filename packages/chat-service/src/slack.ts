@@ -33,6 +33,7 @@ const METHODS = {
   "users.conversations": "form",
   "conversations.history": "form",
   "conversations.replies": "form",
+  "views.open": "json",
 } as const;
 export type SlackMethod = keyof typeof METHODS;
 

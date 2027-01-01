@@ -443,9 +443,11 @@ it("#4187: a service this build no longer offers stays while a link to it does, 
   const config = { origin: service.origin, discordKey: discord().key };
   const first = await chatEngine(service, { config });
   const linkId = await first.link(DISCORD_DIRECT.placeId);
+  expect(first.links()?.addToServer).toBe(`${service.origin}/discord/server`);
   await first.close();
   const second = await chatEngine(service, { home: first.home });
   await soon(() => expect(second.links()?.offered).toEqual(["slack", "discord"]));
+  expect(second.links()).not.toHaveProperty("addToServer");
   await expect(second.call("start", { service: "discord" })).rejects.toThrow("doesn't offer");
   await expect(second.call("channel", { linkId })).rejects.toThrow("doesn't offer");
   await second.call("unlink", { linkId });

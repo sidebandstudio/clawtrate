@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BACK } from "../../engine-client/src/client.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CAME_BACK } from "../src/Composer.tsx";
-import type { KeptSend } from "../src/kept-sends.ts";
+import { recoverSends, type KeptSend } from "../src/kept-sends.ts";
 import { OpenSettings } from "../src/settings-close.ts";
 import { useWaitingSends, WaitingSends } from "../src/WaitingSends.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
@@ -334,6 +334,38 @@ it("#6500: Send on the row of a canceled message sends it as it was, with its fi
   expect(sendings()).toEqual([]);
   await at.close();
 });
+
+it.each(["Send", "Delete"])(
+  "#9273: %s counts once when pressed while the chat looks at the message again",
+  async (press) => {
+    const engine = engineId();
+    waits(engine, CANCELED);
+    // The look holds the message until the browser has lent it the lock.
+    const lent = Promise.withResolvers<void>();
+    const request = async (_name: string, ...rest: unknown[]) => {
+      await lent.promise;
+      return (rest.at(-1) as (lock: object) => unknown)({});
+    };
+    vi.stubGlobal("navigator", { locks: { request } });
+    const at = await rows(engine);
+    const ask = async () => ({ found: "not-sent" as const, reason: "" });
+    const stop = recoverSends(
+      [`engine:${engine}|t1`],
+      ...[true as const, ask, ({ said }: KeptSend) => said ?? null, () => {}],
+    );
+    await act(async () => {});
+    await at.press(press, 2);
+    expect([at.count(), at.sent]).toEqual([1, []]);
+    await act(async () => lent.resolve());
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+    expect(at.count()).toBe(0);
+    expect(at.sent.filter(({ type }) => type === "sendMessage")).toHaveLength(
+      press === "Send" ? 1 : 0,
+    );
+    stop();
+    await at.close();
+  },
+);
 
 it("#6500: a canceled message its engine refuses is there with why, and one with no way to go has no Send to press", async () => {
   const engine = engineId();
