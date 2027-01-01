@@ -79,6 +79,7 @@ export const PLACE_LABELS = {
   appearance: "Open Appearance",
   updates: "Open Updates",
   connections: "Open Connections",
+  "deleted-bots": "Open Deleted bots",
 } as const;
 
 export type PlaceTarget =
@@ -94,7 +95,8 @@ export type PlaceTarget =
         | "subscriptions"
         | "add-subscription"
         | "connections"
-        | "usage";
+        | "usage"
+        | "deleted-bots";
     };
 export type PlaceLink = PlaceTarget & { engine: string };
 
@@ -133,6 +135,7 @@ export function isPlaceTarget(value: unknown): value is PlaceTarget {
     case "add-subscription":
     case "connections":
     case "usage":
+    case "deleted-bots":
       return fields === 1;
     default:
       return false;

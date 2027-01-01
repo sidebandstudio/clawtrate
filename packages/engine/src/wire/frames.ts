@@ -497,6 +497,7 @@ export type ServiceLinking =
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       chosenAt: number | null;
       laterIgnored: boolean;
       elsewhere?: true;
@@ -508,7 +509,7 @@ export type ServiceLinking =
   | {
       step: "ended";
       service: ChatService;
-      why: "cancelled" | "expired" | "admin" | "refused" | "unsure";
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure";
     };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */
@@ -592,6 +593,8 @@ export interface ServiceWaiting {
     why?: ServicePostFailure | null;
     /** What isn't there can go again. */
     again?: true;
+    /** For how long from now, where the service then takes nothing more for it. */
+    againMs?: number;
   };
   /**
    * It waits because the person asked, for an earlier request in this chat, to read the answers with
@@ -1376,6 +1379,7 @@ export interface BotChanger {
 export interface DeletedBot {
   /** For `bots.deleted.said`. One whose folder goes later gets another, and is told anew. */
   id: number;
+  botId: string;
   /** The bot's name then. */
   name: string;
   at: number;
@@ -1389,6 +1393,28 @@ export interface DeletedBot {
   device?: string;
   /** The owner was told of it. */
   told?: true;
+}
+
+/** A deleted bot whose folder is still there, so `bot.restore` with `later` puts it back. */
+export interface RemovedBot {
+  botId: string;
+  name: string;
+  /** When it was deleted. */
+  at: number;
+  /** How many routines its delete paused. They stay paused. */
+  routines: number;
+  /** The other bots' team routines its delete paused, each with its bot's name. They stay paused. */
+  teamRoutines?: { bot: string; name: string }[];
+  /** To the original owner: it had access to an account, or a Slack or Discord link, and lost it. */
+  accounts?: true;
+  links?: true;
+}
+
+/** `bots.removed`, newest first. */
+export interface RemovedBots {
+  bots: RemovedBot[];
+  /** One was deleted just now, and its folder may still go too: ask again. */
+  wait?: true;
 }
 
 /** `bots.deleted`, newest first, to the original owner; no bots to anyone else. */
@@ -5725,6 +5751,8 @@ export type ServerFrame =
        * helper can wait without changing who is on the team.
        */
       botTeams?: { proposals?: true; open?: true; pause?: true };
+      /** It lists the deleted bots that can come back (`bots.removed`), for Put back in Settings. */
+      putsBack?: true;
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
       /** Deleting a bot keeps its saved apps. */

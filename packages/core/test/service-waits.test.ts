@@ -12,7 +12,12 @@ import {
   type TaskNotice,
 } from "../src/notifications.ts";
 import { waitsForPerson } from "../src/service-waits.ts";
-import { enforceState, initialState, MAX_SERVICE_WAITS } from "../src/index.ts";
+import {
+  enforceState,
+  initialState,
+  MAX_SERVICE_WAITS,
+  MAX_LISTED_SERVICE_WAITS,
+} from "../src/index.ts";
 import type { Bot, Task, TaskServiceWait } from "../src/types.ts";
 
 const VIEW: NoticeView = { onScreenBot: null, focused: false, off: [] };
@@ -141,7 +146,11 @@ describe("#4187: what waits from Slack and Discord", () => {
     const kept = (serviceWaits: TaskServiceWait[]) =>
       enforceState({ ...initialState, tasksByBot: { otto: [task({ serviceWaits })] } }).tasksByBot
         .otto?.[0]?.serviceWaits;
-    expect(kept([post])).toEqual([post]);
+    const named = {
+      ...post,
+      channel: { linkedAt: 12, sameName: true as const, server: "Harbour" },
+    };
+    expect(kept([post, named])).toEqual([post, named]);
     expect(kept(many)).toHaveLength(MAX_SERVICE_WAITS);
   });
 
@@ -152,6 +161,30 @@ describe("#4187: what waits from Slack and Discord", () => {
       tasksByBot: { otto: [task({ serviceWaits: [named, post] })] },
     };
     expect(enforceState(state).tasksByBot.otto?.[0]?.serviceWaits).toEqual([named, post]);
+  });
+
+  it("#5898: listed tasks share the space for channel approvals across bots", () => {
+    const full = Array.from({ length: MAX_LISTED_SERVICE_WAITS / MAX_SERVICE_WAITS }, (_, i) =>
+      task({
+        key: `task-${i}`,
+        serviceWaits: Array.from({ length: MAX_SERVICE_WAITS }, (_, j) => ({
+          ...post,
+          seq: i * MAX_SERVICE_WAITS + j,
+          channel: { linkedAt: i, server: "Harbour", sameName: true as const },
+        })),
+      }),
+    );
+    const first = enforceState({ ...initialState, tasksByBot: { otto: full } });
+    expect(first.tasksByBot.otto).toEqual(full);
+    const more = enforceState({
+      ...first,
+      tasksByBot: { ...first.tasksByBot, pip: [task({ botId: "pip", serviceWaits: [late] })] },
+    });
+    const kept = Object.values(more.tasksByBot)
+      .flat()
+      .flatMap((each) => each.serviceWaits ?? []);
+    expect(kept).toHaveLength(MAX_LISTED_SERVICE_WAITS);
+    expect(kept[0]).toEqual(full[0]!.serviceWaits![0]);
   });
 
   it("#4187: a choice names one thing that waits, and only Post names what it was pressed under", () => {

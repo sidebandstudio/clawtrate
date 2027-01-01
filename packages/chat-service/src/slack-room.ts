@@ -69,6 +69,10 @@ const QUICK_MS = 250;
 /** Slack takes answers to an "Ask" or a press this long. */
 const RESPONSE_MS = 30 * MINUTE;
 export const ASK_CALLBACK = "ask";
+/** The button that opens Clawtrate. */
+const OPENS = "open";
+/** In the place of a name, for a conversation that Slack doesn't name. */
+const UNNAMED = /^(?:privategroup|directmessage|mpdm-.*|)$/;
 /** How long Slack lets a press open a window. */
 const TRIGGER_MS = 3_000;
 /** The most characters Slack holds for a window. */
@@ -532,8 +536,18 @@ export class SlackRoom extends InstallationRoom {
   #opens(path: string) {
     const url = `${this.parts.settings.origin}${path}`;
     const text = { type: "plain_text", text: LINES.openClawtrate() };
-    const button = { type: "button", action_id: "open", url, text };
+    const button = { type: "button", action_id: OPENS, url, text };
     return { attachments: [{ blocks: [{ type: "actions", elements: [button] }] }] };
+  }
+
+  /** They go back to Clawtrate from the channel they are linking, so its question can name it. */
+  #namedThere(user: string, channel: string, name: string): void {
+    const [request, hold] = this.holding(user) ?? [];
+    const { shared } = hold ?? {};
+    if (!name || !request || !hold || shared?.placeId !== channel || !this.#unkept(user)) return;
+    const place = this.place(shared.workspaceId, channel, user, "shared");
+    const engine = this.parts.engine(hold.engineId);
+    this.host.background(engine.placeSeen(request, place, shared.at, false, name).catch(() => {}));
   }
 
   /** Someone with no link here: the first mention of a link being made, or one fixed line an hour. */
@@ -545,8 +559,9 @@ export class SlackRoom extends InstallationRoom {
       const { workspaceId } = hold[1];
       const chosen = await this.choose(hold, spot.channel, workspaceId, Number(ts) * 1000 || now);
       const replaces = this.at(spot.channel, spot.user) !== undefined;
-      const line = replaces ? LINES.chosenLinked() : LINES.chosen();
-      return this.#say(spot, chosen ? line : LINES.chosenElsewhere());
+      if (!chosen) return this.#say(spot, LINES.chosenElsewhere());
+      // The way back, and a press on it brings the channel's name.
+      return this.#sayNotLinked(spot, replaces ? LINES.chosenLinked() : LINES.chosen());
     }
     if (hold) return this.#say(spot, LINES.linking());
     const told = `told:${digest(`${this.id} ${spot.user}`)}`;
@@ -664,6 +679,8 @@ export class SlackRoom extends InstallationRoom {
     }
     if (action.type !== "block_actions" || !Array.isArray(action.actions)) return;
     const pressed = record(action.actions[0]);
+    const placeName = channelNamed(action.channel);
+    if (pressed?.action_id === OPENS) return this.#namedThere(user, channel, placeName);
     const [linkId, card, of] = typeof pressed?.value === "string" ? pressed.value.split(" ") : [];
     const press = pressOf(pressed?.action_id);
     if (!press || !cardId(linkId) || !cardId(card)) return;
@@ -702,6 +719,7 @@ export class SlackRoom extends InstallationRoom {
         eventId: pressId,
         sentAt: now,
         threadId: thread ?? stableId(of) ?? "",
+        ...(placeName && link.audience === "shared" && { placeName }),
         kind: "press",
         card,
         press,
@@ -1586,6 +1604,12 @@ function wroteIn(view: Record<string, unknown> | null): string {
   const field = record(record(record(view?.state)?.values)?.[ASK_CALLBACK])?.[ASK_CALLBACK];
   const value = record(field)?.value;
   return typeof value === "string" ? value.trim() : "";
+}
+
+/** What Slack calls a channel in a press, with its "#". It doesn't name a private one. */
+function channelNamed(channel: unknown): string {
+  const name = record(channel)?.name;
+  return typeof name === "string" && !UNNAMED.test(name) ? `#${name.slice(0, 80)}` : "";
 }
 
 const onlyYou = (note: string) => ({

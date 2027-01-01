@@ -2280,6 +2280,18 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
   return { from, id };
 }
 
+/**
+ * Whether the folder of a removed bot is still there to be put back. A delete for good that stopped
+ * halfway can leave one without its `bot.json`, which no longer can.
+ */
+export function removedThere(root: string, entry: string): boolean {
+  try {
+    return readRemoved(root, entry).from !== "";
+  } catch {
+    return false;
+  }
+}
+
 function readRemoved(root: string, entry: string) {
   const { from, id } = removedEntry(root, entry);
   const folders = walk(from, [], false) as Folder[];

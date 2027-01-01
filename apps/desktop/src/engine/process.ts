@@ -13,6 +13,7 @@ import type { EngineAgents } from "./mode.ts";
 import type {
   EngineFileNotRemoved,
   EngineHeld,
+  EngineNotStarted,
   EnginePortTaken,
   EngineReady,
   EngineStart,
@@ -28,7 +29,7 @@ import type {
 /** What is used of Electron's utility process, `Port` being the port it is handed. */
 export interface EngineChild<Port> {
   postMessage(message: EngineStart, transfer: Port[]): void;
-  once(event: "exit", listener: () => void): unknown;
+  once(event: "exit", listener: (code: number) => void): unknown;
   kill(): boolean;
 }
 
@@ -199,6 +200,11 @@ const isPortTaken = (data: unknown): data is EnginePortTaken => {
   return failed?.type === "failed" && failed.code === "PORT_TAKEN" && Number.isInteger(failed.port);
 };
 
+const isNotStarted = (data: unknown): data is EngineNotStarted => {
+  const failed = data as Partial<EngineNotStarted> | null;
+  return failed?.type === "failed" && failed.code === "ERROR" && typeof failed.message === "string";
+};
+
 const isReady = (data: unknown): data is EngineReady => {
   const ready = data as Partial<EngineReady> | null;
   return (
@@ -262,7 +268,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   let child: {
     process: EngineChild<Port>;
     port: EngineChannelPort;
-    exited: Promise<void>;
+    exited: Promise<number>;
     endComputer: (() => void) | undefined;
   } | null = null;
   /** The pauses the engine hasn't confirmed yet, each by its message's id. */
@@ -292,13 +298,13 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     const { port1, port2 } = options.channel();
     const forked = options.fork();
     const endComputer = options.computerHost && serveComputer(port1, options.computerHost);
-    const exited = new Promise<void>((resolve) => forked.once("exit", resolve));
+    const exited = new Promise<number>((resolve) => forked.once("exit", resolve));
     child = { process: forked, port: port1, exited, endComputer };
     /** The port the engine kept, when this start found it taken. */
     let taken: number | undefined;
     /** Why the engine holds its record closed, when this start found it so. */
     let heldWhy: EngineHeld | undefined;
-    void exited.then(async () => {
+    void exited.then(async (code) => {
       if (child?.process === forked) child = null;
       up = null;
       clearWork();
@@ -307,7 +313,10 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       endComputer?.();
       port1.close();
       if (stopping !== null) return;
-      if (!listened) return first.reject(new Error("The engine stopped before it listened."));
+      if (!listened)
+        return first.reject(
+          new Error(`The engine stopped before it listened. Its exit code was ${code}.`),
+        );
       const full = heldWhy?.diskFull === true;
       options.down(full);
       // A restart that found its port taken waits for no timer: the person is asked.
@@ -366,6 +375,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         taken = data.port;
         if (!listened) first.reject(new EnginePortTakenError(data.port));
         // Its process waits for this to end; on a restart, its exit asks the person (`portTaken`).
+        return port1.postMessage({ type: "stop" });
+      }
+      if (isNotStarted(data) && child?.process === forked) {
+        console.error(`[engine] ${data.message}`);
+        // Its process waits for this to end, as for a taken port.
         return port1.postMessage({ type: "stop" });
       }
       if (!isReady(data) || stopping !== null || child?.process !== forked) return;

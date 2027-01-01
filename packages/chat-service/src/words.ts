@@ -98,6 +98,8 @@ export const LINES = {
     `Clawtrate couldn't answer this. ${person} can see why in Clawtrate.`,
   serverNotLinked: (person: string) => `No bot of yours is linked here, ${person}.`,
   serverNewChat: () => "New chat. Ask again here.",
+  noThreadWrite: () =>
+    "Clawtrate can't write in threads here. Someone who runs this server can allow it.",
   noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
   /** To whoever named the role that Discord made for the app. */
   pickApp: () => "To ask Clawtrate, pick the one marked APP in the list.",

@@ -224,6 +224,7 @@ async function serveIn(
     setUp,
     stdout: out.stream,
     stop: stop.signal,
+    homeWaitMs: 0,
     makeSecret: () => RUN_SECRET,
     ...(tunnel === undefined ? {} : { tunnel }),
     ...(lan === undefined ? {} : { lan }),

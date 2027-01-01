@@ -395,6 +395,8 @@ export const MAX_ASKING_CALL_CHARS = 256;
 export const MAX_OPEN_REQUEST_IDS = 16;
 /** What waits in a task from Slack or Discord: the engine takes no more than 5 at once for a link. */
 export const MAX_SERVICE_WAITS = 8;
+/** Across tasks, room for the five late messages and five answers per listed link, plus posts in flight. */
+export const MAX_LISTED_SERVICE_WAITS = 2_048;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 
@@ -1787,6 +1789,7 @@ const connection = object<ConnectionState>()({
   pushActivities: FLAG,
   apps: FLAG,
   appsStay: FLAG,
+  putsBack: FLAG,
   widgets: FLAG,
   pageEdits: FLAG,
   engineStartId: ID,
@@ -2227,8 +2230,14 @@ const task = flagged<Task>()({
       service: ENUM,
       place: NAME,
       workspace: NAME,
+      channel: object<NonNullable<TaskServiceWait["channel"]>>()({
+        linkedAt: NUMBER,
+        sameName: FLAG,
+        server: NAME,
+      }),
       at: NUMBER,
     }),
+    { pool: "serviceWaits" },
   ),
   unreadMarker: NUMBER,
   readThrough: NUMBER,
@@ -2989,6 +2998,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         step: ENUM,
         request: ID,
         ...SERVICE_LINK_PLACE,
+        person: NAME,
         chosenAt: NUMBER,
         laterIgnored: FLAG,
         elsewhere: FLAG,
@@ -3207,8 +3217,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   ),
   deviceRequests: DEVICE_REQUESTS,
 });
-/** The listed-tasks pool, applied over the whole state. */
-const STATE_POOLS = { tasks: MAX_LISTED_TASKS };
+/** The listed tasks and their waits, shared across bots. */
+const STATE_POOLS = { tasks: MAX_LISTED_TASKS, serviceWaits: MAX_LISTED_SERVICE_WAITS };
 const STATE_ROOT: Bound = { kind: "list", max: 1, item: STATE, pools: STATE_POOLS };
 
 // Enforcing and the totals ------------------------------------------------------------

@@ -70,10 +70,10 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
   - status:
-    - text: 2 bots were deleted since Saturday. See Settings › Connections.
+    - text: 2 bots were deleted since Saturday. See Settings › General.
     - button "Dismiss notice"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- status: 2 bots were deleted since Saturday. See Settings › Connections.
+- status: 2 bots were deleted since Saturday. See Settings › General.

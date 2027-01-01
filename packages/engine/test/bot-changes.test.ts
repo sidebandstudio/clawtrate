@@ -5,8 +5,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { keepChanges, lookAt } from "../src/bots/changes.ts";
+import { removedBots } from "../src/bots/deleted.ts";
 import { createBot } from "../src/bots/index.ts";
 import type { From } from "../src/turns/speaker.ts";
+import { commandScope, READ_SCOPES } from "../src/wire/scopes.ts";
 import { DEVICE, engine, instructs, KITS, ME, OWNERS, skill, THEOS } from "./changed-bots.ts";
 import { addDevice, addPerson } from "./helpers.ts";
 import type { Frame, Peer } from "./socket.ts";
@@ -91,7 +93,10 @@ it("#3617: a bot someone else deleted is told the owner once, with whether its f
   // Whether its folder goes too comes right after.
   expect(await e.deleted(e.me)).toEqual({ bots: [], wait: true });
   e.clock.advance(10_000);
-  const line = { id: expect.any(Number), name: "Otto", at: expect.any(Number), by: "kit" };
+  const line = {
+    ...{ id: expect.any(Number), botId: e.otto, name: "Otto" },
+    ...{ at: expect.any(Number), by: "kit" },
+  };
   const kept = { ...line, folderKept: true };
   const first = await e.deleted(e.me);
   expect(first).toEqual({ bots: [kept] });
@@ -239,7 +244,10 @@ it("#3617: a deleted bot that had no folder any more is told as deleted, with ne
   rmSync(e.file(""), { recursive: true });
   e.db.prepare("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = ?").run(e.otto);
   await e.deletes(e.otto, KITS);
-  const line = { id: expect.any(Number), name: "Otto", at: expect.any(Number), by: "kit" };
+  const line = {
+    ...{ id: expect.any(Number), botId: e.otto, name: "Otto" },
+    ...{ at: expect.any(Number), by: "kit" },
+  };
   const told = await e.deleted(e.me);
   expect(told).toEqual({ bots: [line] });
   // An app that asks for the folder to go too says nothing new.
@@ -277,6 +285,61 @@ it("#3617: a deleted bot that is put back is told no more, and the newest 50 sta
   expect(bots).toHaveLength(52);
   expect(bots[0]).toMatchObject({ name: "Ada" });
   expect(bots.filter(({ told }) => !told)).toHaveLength(3);
+});
+
+it("#9152: whoever may delete a bot reads which can be put back, and only the owner what each lost", async () => {
+  const e = await engine();
+  e.commit("checkin.create", {
+    ...{ botId: e.otto, name: "Hourly", text: "Plan the day." },
+    schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+  });
+  const ada = e.bot("Ada");
+  expect(await e.removed(e.me)).toEqual({ bots: [] });
+  await e.deletes(ada, KITS);
+  await e.deletes(e.otto, OWNERS);
+  const line = (botId: string, name: string, routines: number) => ({
+    ...{ botId, name, routines, at: expect.any(Number) },
+  });
+  const otto = line(e.otto, "Otto", 1);
+  // Newest first.
+  const both = (first: object) => ({ bots: [first, line(ada, "Ada", 0)] });
+  for (const peer of [e.me, e.marked])
+    expect(await e.removed(peer)).toEqual(both({ ...otto, accounts: true }));
+  for (const peer of [e.kit, e.nobody]) expect(await e.removed(peer)).toEqual(both(otto));
+  expect(READ_SCOPES["bots.removed"]).toBe("manage");
+  expect(commandScope("bot.restore")).toBe("manage");
+  // Right after a delete its folder may still go, so an app asks once more.
+  const at = (await e.removed(e.me)).bots[0]!.at;
+  const waits = (now: number) =>
+    e.record.view((state) => removedBots(state, e.botsRoot, now, false)).wait;
+  expect([waits(at + 9_999), waits(at + 10_000)]).toEqual([true, undefined]);
+  // Put back, it is on the list no more, and comes back to it with nothing it lost.
+  await e.deletes(e.otto, KITS, "bot.restore", { later: true });
+  expect((await e.removed(e.me)).bots).toEqual([line(ada, "Ada", 0)]);
+  await e.deletes(e.otto, KITS);
+  expect((await e.removed(e.me)).bots).toContainEqual(line(e.otto, "Otto", 0));
+});
+
+it("#9152: a bot deleted for good, one whose folder is gone or half gone and one that never had one are not among those that can be put back", async () => {
+  const e = await engine();
+  const [ada, bea, cy, dee] = ["Ada", "Bea", "Cy", "Dee"].map(e.bot) as [
+    string,
+    string,
+    string,
+    string,
+  ];
+  for (const botId of [ada, bea, dee, e.otto]) await e.deletes(botId, OWNERS);
+  rmSync(join(e.botsRoot, cy), { recursive: true });
+  e.db.prepare("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = ?").run(cy);
+  await e.deletes(cy, OWNERS);
+  await e.deletes(ada, OWNERS, "bot.purge");
+  const removed = (botId: string) => {
+    const row = e.db.prepare("SELECT removed_entry AS entry FROM bots WHERE id = ?").get(botId)!;
+    return join(e.botsRoot, ".removed", String(row.entry));
+  };
+  rmSync(removed(bea), { recursive: true });
+  rmSync(join(removed(dee), "bot.json"));
+  expect((await e.removed(e.me)).bots).toMatchObject([{ botId: e.otto }]);
 });
 
 it("#3617: with no team nothing is kept of who changed a bot, and what was changed before names nobody", async () => {

@@ -41,7 +41,7 @@ const COPIED = [
   "bots/starter-recovery.ts keepWords(prefix(plan.reviewed.engine)",
   "apps/app-request.ts keepWords(keyOf(on)",
   'cards/LateQuestionCard.tsx keptAnswers<Answers>("late-question"',
-  'cards/QuestionCard.tsx keptAnswers<Drafts>("question"',
+  'cards/unsent-answers.ts keptAnswers<Drafts>("question"',
   "cards/kept-answers.ts keepWords(at(key)",
   "draft-chips.ts localStorage.setItem(keptAt(key)",
   "routines/kept.ts writeDraft(at",

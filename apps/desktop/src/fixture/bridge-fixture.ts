@@ -1293,7 +1293,8 @@ export function createFixtureBridge(
     }
     // Nobody but the person has changed the fixture's bots, or may: a test says otherwise itself.
     if (command.type === "readBotChanges" || command.type === "listBotChangers") return [];
-    if (command.type === "listDeletedBots") return { bots: [] };
+    if (command.type === "listDeletedBots" || command.type === "listRemovedBots")
+      return { bots: [] };
     if (command.type === "deletedBotsSaid") return;
     // Nor can it tell what a bot's program kept: a test that can says so itself.
     if (command.type === "listKeptRules") return null;

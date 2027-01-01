@@ -5,6 +5,8 @@ import type { ClawtrateBridge } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
+import { AnswerCopy } from "./cards/QuestionCard.tsx";
+import { deletedAnswers, presses, type LeftAnswer } from "./cards/unsent-answers.ts";
 import { joinEdit, onDraftWritten } from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { GONE_WORDS as W, goneLine, type GoneChat } from "./gone-chat.ts";
@@ -34,20 +36,31 @@ export function useUnsent(
   const task = gone?.task;
   const key = gone && boxOf(gone);
   const openChat = gone !== null && "bot" in gone;
-  const [held, setHeld] = useState<{ key: string; unsent: Unsent } | null>(null);
+  const own = !openChat || (gone.how === "deleted" && !gone.task.cantWrite);
+  const [held, setHeld] = useState<{ key: string; unsent: WithAnswers } | null>(null);
   const read = useCallback(() => {
     if (gatewayId === undefined || !task) return;
     const chat = { gatewayId, task };
     const tasks = Object.values(bridge.getState().tasksByBot).flat();
     const titleOf = (at: string) => tasks.find((each) => each.key === at)?.title;
-    setHeld({ key: boxOf(chat), unsent: unsentOf(chat, titleOf) });
-  }, [gatewayId, task, bridge]);
+    const home = `engine:${gatewayId}|${task.key}`;
+    const answers = own ? deletedAnswers(home) : [];
+    const waiting = own && [...presses.keys()].some((key) => key.startsWith(home + "|"));
+    setHeld({ key: boxOf(chat), unsent: { ...unsentOf(chat, titleOf), answers, waiting } });
+  }, [gatewayId, task, bridge, own]);
   useLayoutEffect(() => {
     if (key === null) return;
     // Nothing waits in it any more: what was edited there and the draft set aside are one to read.
     while (editing(key) !== null && joinEdit(key));
     if (openChat) letGoSecret(key);
     read();
+    let live = true;
+    for (const [id, press] of presses) {
+      if (id.startsWith(`engine:${gatewayId}|${task?.key}|`))
+        void press.then(() => {
+          if (live) read();
+        });
+    }
     window.addEventListener("storage", read);
     const stops = [
       onDraftWritten(key, read),
@@ -56,16 +69,22 @@ export function useUnsent(
       onFilesChanged(read),
     ];
     return () => {
+      live = false;
       window.removeEventListener("storage", read);
       for (const stop of stops) stop();
     };
-  }, [key, read, openChat]);
+  }, [key, read, openChat, gatewayId, task]);
   return { unsent: held !== null && held.key === key ? held.unsent : null, read };
 }
+type WithAnswers = Unsent & { answers: LeftAnswer[]; waiting: boolean };
 type Held = ReturnType<typeof useUnsent>;
 /** Whether `unsent` is read, and is nothing. */
-export const nothingUnsent = (unsent: Unsent | null): boolean =>
-  unsent !== null && unsent.text === "" && unsent.files.length === 0;
+export const nothingUnsent = (unsent: WithAnswers | null): boolean =>
+  unsent !== null &&
+  unsent.text === "" &&
+  unsent.files.length === 0 &&
+  !unsent.waiting &&
+  !unsent.answers.length;
 
 export function DeletedChat({
   gone,
@@ -90,11 +109,15 @@ export function DeletedChat({
   const [announcer, sayHere] = useAnnouncer();
   const announce = line === null ? sayHere : onAnnounce;
   // The keyboard was in what this took the place of: it is on the line that says so, in no box.
-  const onLine = () => section.current?.querySelector("h1")?.focus({ preventScroll: true });
+  const onLine = () =>
+    (section.current?.querySelector("h1") ?? document.getElementById("unsent-title"))?.focus({
+      preventScroll: true,
+    });
   useEffect(() => {
     if (!document.activeElement || document.activeElement === document.body) onLine();
   }, []);
   const { text, files } = shown ?? { text: "", files: [] };
+  const answers = shown?.answers ?? [];
   const unsent = text !== "" || files.length > 0;
   const message = (
     <div className="empty">
@@ -104,10 +127,12 @@ export function DeletedChat({
             <h1 tabIndex={-1}>{line}</h1>
           ) : (
             <h1 id="unsent-title" tabIndex={-1}>
-              {W.label}
+              {!unsent && answers.length ? W.wasDeleted : W.label}
             </h1>
           )}
-          {line === null ? <p>{W.wasDeleted}</p> : unsent && <p>{W.unsent}</p>}
+          {line === null
+            ? (unsent || !answers.length) && <p>{W.wasDeleted}</p>
+            : unsent && <p>{W.unsent}</p>}
         </div>
         {text !== "" && (
           <section className="empty-job" aria-label={W.label}>
@@ -153,7 +178,7 @@ export function DeletedChat({
                   discard(gone, shown);
                   read();
                   // Its button can go with the press.
-                  if (line === null) onBack();
+                  if (line === null && !answers.length) onBack();
                   else onLine();
                 }}
               >
@@ -162,6 +187,18 @@ export function DeletedChat({
             )}
           </div>
         )}
+        {answers.map((answer) => (
+          <AnswerCopy
+            key={answer.key}
+            answer={answer}
+            announce={announce}
+            onDiscard={() => {
+              read();
+              if (line === null && !unsent && answers.length === 1) onBack();
+              else onLine();
+            }}
+          />
+        ))}
       </div>
     </div>
   );

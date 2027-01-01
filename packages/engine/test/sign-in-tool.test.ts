@@ -1872,6 +1872,51 @@ describe("#3873: a bot installs an agent's program", () => {
     expect(prepare).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["it installed it", INSTALLED, SIGNED_OUT],
+    ["it failed", INSTALL_WORDS.failed["installer-failed"]("Codex"), { found: false }],
+  ] as const)(
+    "#2109: where %s and the PATH couldn't be put back, that is said after it: to the bot, and in the task's line where it has one",
+    async (_, words, found) => {
+      const e = await without(
+        { [INSTALL]: [install()] },
+        {
+          platform: "win32",
+          windowsInstalls: {
+            codex: {
+              files: [],
+              prepare: async ({ windows, pathLeft }) => ({
+                launch: { command: windows.powershell, args: [] },
+                failed({ code }) {
+                  pathLeft();
+                  return code === 0 ? undefined : "installer-failed";
+                },
+              }),
+            },
+          },
+        },
+      );
+      await e.say(INSTALL);
+      const { turnId, id: requestId } = openCard(
+        await e.when((each) => openCard(each) !== undefined),
+      )!;
+      const allow = { turnId, requestId, answer: { optionId: "allow_once" } };
+      await send(e.peer, "command", "request.answer", allow);
+      await e.launched(1);
+      e.stand.children[0]!.exit(0);
+      await e.launched(2);
+      e.stand.children[1]!.exit(0);
+      await e.launched(3);
+      e.stand.looks.codex = found;
+      e.stand.children[2]!.exit(found === SIGNED_OUT ? 0 : 1);
+      const over = await e.ended(1);
+      const both = `${words} ${INSTALL_WORDS.pathLeft("Codex")}`;
+      expect(said(over).map(({ text }) => text)).toEqual(found === SIGNED_OUT ? [both] : []);
+      if (found === SIGNED_OUT) expect(replies(over)[0]).toContain(both);
+      else expect(refusal(over, "install")).toBe(both);
+    },
+  );
+
   it("#3873: where the engine can't install it, and while someone else's install is under way, the bot is told so and nobody is asked", async () => {
     const windows = await without({ [INSTALL]: [install()] }, { platform: "win32" });
     await windows.say(INSTALL);

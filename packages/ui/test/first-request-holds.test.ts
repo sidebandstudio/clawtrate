@@ -46,7 +46,10 @@ setUpRailWorld();
 // The composer is drawn into an element of its own.
 beforeAll(() => {
   const element = () => ({ style: {}, dataset: {}, append: () => {}, remove: () => {} });
-  Object.assign(globalThis.document, { createElement: element });
+  Object.assign(globalThis.document, {
+    createElement: element,
+    getElementById: () => ({ focus: () => {} }),
+  });
 });
 
 const ON = "e1";

@@ -129,6 +129,8 @@ export function placeDestination(
     case "connections":
       // Listed there for whoever can link a bot; the engine tells nobody else of the services.
       return state.serviceLinks?.offered.length ? { section: "access" } : owner;
+    case "deleted-bots":
+      return connection.canManage ? { section: "general", row: "deleted-bots" } : owner;
   }
 
   if (!connection.canManage || !runsComputer(connection)) return owner;

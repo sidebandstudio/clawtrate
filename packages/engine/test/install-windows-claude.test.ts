@@ -252,6 +252,7 @@ describe("Claude Code's install on Windows", () => {
       const answer = await installClaude.prepare({
         ...{ folder: tempDir("arch-"), windows, get: made.get, step: () => {} },
         ...{ after: () => () => {}, now: () => 0, over: new AbortController().signal },
+        pathLeft: () => {},
         help: () => child,
         talk: () => child,
       });

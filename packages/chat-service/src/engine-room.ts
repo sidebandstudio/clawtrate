@@ -1225,8 +1225,11 @@ export class EngineRoom implements EnginePort {
     // It has it from before a cut, and the word of that was lost. What came of it follows, as the
     // engine says the last of each message until it knows that this arrived.
     const before = open?.before ?? true;
-    const again = said === "duplicate" && before && "text" in delivery && !asksNew(delivery);
-    const result = again ? "running" : said;
+    const typed = "text" in delivery;
+    const again = said === "duplicate" && before && typed && !asksNew(delivery);
+    // Nothing runs for a typed "new chat", also when the line that says it began comes first.
+    const began = said === "running" && typed && asksNew(delivery);
+    const result = again ? "running" : began ? "duplicate" : said;
     if (open) open.settle(result);
     else this.#has(delivery, result);
   }
@@ -1843,6 +1846,8 @@ export class EngineRoom implements EnginePort {
     const secret = name.split(".")[1] ?? "";
     const request = this.#host.kept.get<Request>(`request:${secret}`);
     if (request?.stage !== "finished") return;
+    if (request.shared && called && !later && request.shared.place.placeId === place.placeId)
+      return this.#sendPlace(secret, request.shared, called);
     if (request.shared && (request.shared.later || !later)) return;
     const shared: NonNullable<Request["shared"]> = { place, at, ...(later && { later }) };
     this.#host.kept.put(`request:${secret}`, { ...request, shared } satisfies Request);

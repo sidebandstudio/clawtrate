@@ -45,6 +45,8 @@ async function page(checked = true) {
           refuse: () => reject(new Error("No room.")),
         }),
       ),
+    // The page's list of deleted bots, which has none here.
+    invoke: async () => ({ bots: [] }),
     info: { kind: "desktop", version: "0.0.0-test" },
   } as unknown as ClawtrateBridge;
   const told: { text: string; on?: string }[] = [];

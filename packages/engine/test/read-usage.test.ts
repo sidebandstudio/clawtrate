@@ -73,3 +73,11 @@ it("#9110: with nothing known yet it says so, and a Member is told who can see i
     refused: "Only a Manager or the owner can see this.",
   });
 });
+
+it('#9348: "how much is left?" with nothing more means the plan, and a question about something else stays out', () => {
+  expect(readUsage.description).toContain(
+    '"How much is left?" with nothing more means their plan too: call it, look nowhere else, and ' +
+      "don't add what else they may mean. It isn't for a question about something else, such as " +
+      "disk space or a budget in a file.",
+  );
+});

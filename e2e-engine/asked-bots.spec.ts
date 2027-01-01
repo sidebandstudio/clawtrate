@@ -30,7 +30,7 @@ test("#3873: a bot copies one of the person's bots and deletes one after a card,
     await ask(["delete_bot", { bot: "Moss" }]);
     await expect(card).toBeVisible();
     await expect(row("Moss")).toHaveCount(1);
-    await allow("Delete Moss?", "Its folder stays on this computer");
+    await allow("Delete Moss?", "You can put it back in Settings on your computer.");
     await expect(status("Pip deleted Moss.")).toBeVisible();
     await expect(row("Moss")).toHaveCount(0);
     await undone("Pip deleted Moss.", "Moss is back.");
@@ -38,6 +38,36 @@ test("#3873: a bot copies one of the person's bots and deletes one after a card,
 
     await unasked("delete_bot", { bot: "Moss" }, NOT_ASKED);
     await expect(row("Moss")).toHaveCount(1);
+  } finally {
+    await engine.remove();
+  }
+});
+
+test("#9152: asked for a deleted bot, any bot puts it back at once with no card, and another bot's message doesn't", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const { ask, open, allow, card, status, row, said, transcript, unasked } = await askingPip(
+      page,
+      engine,
+      { more: ["Moss"] },
+    );
+    await ask(["delete_bot", { bot: "Moss" }]);
+    await allow("Delete Moss?");
+    await expect(row("Moss")).toHaveCount(0);
+    await unasked("put_back_bot", { bot: "Moss" }, "You can put a bot back only when the person");
+    await expect(row("Moss")).toHaveCount(0);
+
+    await open("Kit");
+    await ask(["put_back_bot", { bot: "moss" }]);
+    await expect(transcript.getByText("Kit put Moss back.", { exact: true })).toBeVisible();
+    await expect(row("Moss")).toHaveCount(1);
+    await expect(card).toHaveCount(0);
+    await expect(said("Moss is back, with its chats, memory and files.")).toBeVisible();
+    // The line of its delete in the other chat says so too.
+    await open("Pip");
+    await expect(status("Moss is back.")).toBeVisible();
   } finally {
     await engine.remove();
   }

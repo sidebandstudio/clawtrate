@@ -231,6 +231,8 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  /** A deleted bot whose folder was kept can be put back in Settings on this engine. */
+  putsBack?: boolean;
   widgets?: boolean;
   /** Saved pages compare edits with the values they started from. */
   pageEdits?: boolean;
@@ -2234,6 +2236,8 @@ export type BotChanger = { name: string; role: "owner" | "manager" };
 /** A bot someone else deleted: by whom, or for nobody known from which device, when that is known. */
 export type DeletedBot = {
   id: number;
+  /** Absent from an engine that can't put a bot back later. */
+  botId?: string;
   name: string;
   at: number;
   /** Its folder went too. */
@@ -2247,6 +2251,21 @@ export type DeletedBot = {
 };
 /** Newest first. With `wait`, whether one's folder goes too isn't known yet: read again. */
 export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
+/**
+ * A deleted bot that can be put back, deleted at `at`: how many routines stay paused then, which
+ * team routines of other bots do too, and, to the owner, whether it lost access to their accounts or a Slack or Discord link.
+ */
+export type RemovedBot = {
+  botId: string;
+  name: string;
+  at: number;
+  routines: number;
+  teamRoutines?: { bot: string; name: string }[];
+  accounts?: boolean;
+  links?: boolean;
+};
+/** Newest first. With `wait`, one may still be going for good: read again. */
+export type RemovedBots = { bots: RemovedBot[]; wait?: boolean };
 
 /**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
@@ -3506,6 +3525,8 @@ export interface TaskServiceWait {
   place: string | null;
   /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
   workspace?: string;
+  /** What distinguishes the linked channel in Settings, without its address. */
+  channel?: { linkedAt: number; sameName?: true; server?: string };
   /** When the message got here. */
   at: number;
 }
@@ -3513,6 +3534,8 @@ export interface TaskServiceWait {
 /** What waits, or what became of it, with its words: read for the open task and kept nowhere. */
 export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
   stands: ServiceWaitStands;
+  /** The open channel, for the link to it on the card. */
+  link?: ServiceLink;
   /** It came in its person's own direct messages there. */
   direct?: true;
   /** The message it is about, as the task's transcript has it. */
@@ -3536,6 +3559,8 @@ export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
     why: ServicePostFailure | null;
     /** What isn't there can go again. */
     again: boolean;
+    /** For how long after this was read, where that ends by itself. */
+    againMs?: number;
   };
   /**
    * It waits because the person asked, for an earlier request in the chat, to read the answers with
@@ -3575,6 +3600,7 @@ export type ServiceLinking =
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       /** When the command or mention that chose the place was used; null where none chose it. */
       chosenAt: number | null;
       /** The person mentioned the app somewhere else since: the place stays the first. */
@@ -3594,5 +3620,5 @@ export type ServiceLinking =
   | {
       step: "ended";
       service: ChatServiceName;
-      why: "cancelled" | "expired" | "admin" | "refused" | "unsure";
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure";
     };

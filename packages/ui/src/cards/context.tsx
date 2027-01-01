@@ -66,6 +66,8 @@ export type CardEnv = {
   awayMachine?: string | undefined;
   /** When each routine's run that hasn't begun was due, by its run's id, as Routines says it. */
   dues?: ReadonlyMap<string, number>;
+  /** The chat's requests still open, by id, where the list of chats says all of them. */
+  openRequests?: readonly string[] | null;
   /** Connected, so a command can reach the gateway now. */
   connected: boolean;
   invoke: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;

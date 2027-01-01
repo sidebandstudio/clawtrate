@@ -35,7 +35,6 @@ import { Avatar } from "../Avatar.tsx";
 import { HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
-import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { addLinkWords } from "../link-words.ts";
 import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import { chatBotId } from "../selection.ts";
@@ -224,7 +223,6 @@ export function useConnectionsSection({
   const bridge = useBridge();
   const land = useLanding();
   const state = useClawtrateState();
-  const { people } = state;
   const accounts = state.connections?.accounts ?? NO_ACCOUNTS;
   const reviewed = state.connections?.reviewed ?? 0;
   const { gatewayId, target, hello } = state.connection;
@@ -253,6 +251,7 @@ export function useConnectionsSection({
     onServiceShown,
     engine,
     openUpdates,
+    openBot,
   });
   const t3 = useT3CodeRow(t3Code, announce);
   // The account a page was opened on stays its account while it is listed; while it isn't, the
@@ -1217,8 +1216,6 @@ export function useConnectionsSection({
             )}
           </div>
         )}
-        {/* With Settings › People they stand at its foot (`deletedPlace`). */}
-        {people === undefined && <DeletedBots />}
         {over === "task" && (
           <SetUpTaskDialog
             accounts={accounts}

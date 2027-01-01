@@ -33,7 +33,7 @@ import { accountsClosedIn, type From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
 import type { BotAgent, ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
 import type { ChatFiles } from "./service-files.ts";
-import { withoutMissing } from "./commands.ts";
+import { withMissing, withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
 import { broughtIn, forgetRemovedPeople } from "./tables.ts";
 import {
@@ -46,6 +46,9 @@ import {
   notOpenedLine,
   workLine,
 } from "./work.ts";
+
+/** Only in chat_files. A fresh request gets the original descriptors. */
+type RecordedFile = ChatServiceFile & { missingFor?: string };
 
 /** An event leaves the record this long after it came, and a message this old is never taken. */
 export const EVENTS_KEPT_MS = 30 * 24 * 60 * 60_000;
@@ -258,9 +261,9 @@ export interface ChatWaiting extends ChatPlace {
   question: string;
   /**
    * The exact reply as it is now, and what an approval of it must name. `again`: what surely didn't
-   * go would be taken once more.
+   * go would be taken once more, for `againMs` from now where that ends by itself.
    */
-  reply?: { text: string; files: TaskFile[]; digest: string; again?: true };
+  reply?: { text: string; files: TaskFile[]; digest: string; again?: true; againMs?: number };
   /**
    * Why an answer nobody asked to read waits all the same: the accounts whose answers its person
    * asked to read first in this chat, by address. `canAllow`: each can still be allowed there for a
@@ -1093,7 +1096,8 @@ export class Chat {
       const message = this.#state.message(messageId)!;
       const answer = stands === "start" ? undefined : this.#answerOf(turnId);
       const digest = answer && digestOf(live, answer);
-      const again = stands === "failed" && digest === live.digest && !this.#expired(live);
+      const again = stands === "failed" && digest === live.digest;
+      const { replyUntil } = live;
       const readFirst = stands === "post" ? this.#whyItWaits(live, message.taskId) : undefined;
       return [
         {
@@ -1110,7 +1114,13 @@ export class Chat {
           question: message.text,
           ...(answer &&
             digest !== undefined && {
-              reply: { ...answer, digest, ...(again && { again: true as const }) },
+              reply: {
+                ...answer,
+                digest,
+                ...(again && { again: true as const }),
+                ...(again &&
+                  replyUntil !== null && { againMs: replyUntil - this.#options.clock.now() }),
+              },
             }),
           ...(readFirst && { readFirst }),
         },
@@ -1161,7 +1171,8 @@ export class Chat {
   }
 
   /** Where it stands for its person; undefined for what they decide nothing about. */
-  #stands({ digest, outcome, state }: Live, seq: number): ChatStands | undefined {
+  #stands(live: Live, seq: number): ChatStands | undefined {
+    const { digest, outcome, state } = live;
     // One that only waits for its files starts by itself.
     if (state === "waiting") return this.#filesOf(seq)?.begun === true ? undefined : "start";
     // A digest is only on what they were asked about: what others can see, or an answer to one that
@@ -1169,7 +1180,15 @@ export class Chat {
     if (state === "running" || digest === null) return undefined;
     if (state === "asking") return "post";
     if (state === "claimed") return "posting";
-    return outcome === null ? undefined : this.#became(digest, seq, outcome);
+    const became = outcome === null ? undefined : this.#became(digest, seq, outcome);
+    // What isn't there by now never will be.
+    return became === "failed" && this.#expired(live) ? "expired" : became;
+  }
+
+  /** Whether its person can send what failed of its reply once more. */
+  goesAgain(seq: number): boolean {
+    const live = this.#live(seq, "e.state = 'settled' AND e.outcome = 'failed'");
+    return live !== undefined && this.#stands(live, seq) === "failed";
   }
 
   /**
@@ -1218,7 +1237,19 @@ export class Chat {
       db.prepare(
         "UPDATE chat_events SET state = 'running', turn_id = ?, message_id = ? WHERE seq = ?",
       ).run(String(turn), String(sent?.payload.messageId ?? messageId), seq);
-      db.prepare("UPDATE chat_files SET begun = 2 WHERE seq = ?").run(seq);
+      if (missing.length) {
+        // The download reports names in attachment order, including repeated names.
+        let next = 0;
+        const marked = this.#filesOf(seq)!.files.map((file) => {
+          if (file.name !== missing[next]) return file;
+          next++;
+          return { ...file, missingFor: String(turn) };
+        });
+        db.prepare("UPDATE chat_files SET files = ?, begun = 2 WHERE seq = ?").run(
+          JSON.stringify(marked),
+          seq,
+        );
+      } else db.prepare("UPDATE chat_files SET begun = 2 WHERE seq = ?").run(seq);
       started = true;
     });
     return started;
@@ -1227,7 +1258,9 @@ export class Chat {
   /** The files a message came with, and whether they were asked for. */
   #filesOf(seq: number): { files: ChatServiceFile[]; begun: boolean } | undefined {
     const row = this.#db.prepare("SELECT files, begun FROM chat_files WHERE seq = ?").get(seq);
-    return row && { files: JSON.parse(String(row.files)), begun: row.begun !== 0 };
+    if (!row) return undefined;
+    const recorded = JSON.parse(String(row.files)) as RecordedFile[];
+    return { files: recorded.map(({ missingFor: _, ...file }) => file), begun: row.begun !== 0 };
   }
 
   /** Whether a message of the thread, or of another one in the same chat, is still getting its files. */
@@ -1797,7 +1830,18 @@ export class Chat {
     const words = said.map((each) => each.text.trim()).filter((text) => text !== "");
     if (fileHeldBack(this.#state, turn.id)) words.push(FILE_NOT_SENT);
     const text = words.join("\n\n") || files.map(({ name }) => name).join(", ");
-    return text === "" ? undefined : { text, files };
+    if (text === "") return undefined;
+    // Build the same reply for review and delivery, leaving the task's words as the bot wrote them.
+    const row = this.#db
+      .prepare(
+        "SELECT files FROM chat_events JOIN chat_files USING (seq) WHERE message_id = ? AND turn_id = ?",
+      )
+      .get(turn.messageId, turn.id);
+    if (!row) return { text, files };
+    const recorded = JSON.parse(String(row.files)) as RecordedFile[];
+    const missing = recorded.flatMap((file) => (file.missingFor === turn.id ? [file.name] : []));
+    const via = this.#state.message(turn.messageId)?.via;
+    return { text: via && missing.length ? withMissing(text, missing, via) : text, files };
   }
 
   /** A turn ended: the answer to a message that came through a service goes on from here. */

@@ -21,6 +21,7 @@ import {
 import { BOT } from "./stand-ins.ts";
 import { ANA } from "./world.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ChatOut } from "../../engine/src/chat/service-out.ts";
 import { EngineRecord } from "../../engine/src/index.ts";
 import {
   chatEngine,
@@ -306,6 +307,25 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
   return journal.follow(ends);
 }
 export type Ends = Awaited<ReturnType<typeof bothEnds>>;
+
+/**
+ * The next thing the engine wants said is lost, with the line cut right after all it sent before.
+ * The function given waits for that. The line stays cut.
+ */
+export function losesNext(ends: Ends): () => Promise<void> {
+  const cut = Promise.withResolvers<void>();
+  const send = vi.spyOn(ChatOut.prototype, "send").mockImplementationOnce(async () => {
+    await cut.promise;
+    return { outcome: "uncertain" };
+  });
+  onTestFinished(() => (cut.resolve(), send.mockRestore()));
+  return async () => {
+    await soon(() => expect(send).toHaveBeenCalled());
+    await ends.waits(0);
+    await ends.offline();
+    cut.resolve();
+  };
+}
 
 /** The steps both services share, from Clawtrate's own button to the one-use code it gets back. */
 async function signsIn(

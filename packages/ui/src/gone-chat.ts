@@ -69,6 +69,7 @@ export const GONE_WORDS = {
   unsent: "Your unsent message is still here.",
   /** Once it is no longer open: where its words are. */
   left: "You have an unsent message in a deleted chat.",
+  leftAnswer: "You have an unsent answer in a deleted chat.",
   show: "Show",
   wasDeleted: "This chat was deleted.",
   label: "Your unsent message",
