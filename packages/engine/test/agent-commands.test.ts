@@ -40,7 +40,7 @@ import {
   testRecord,
 } from "./helpers.ts";
 import { briefTurnText } from "../src/turns/handoff.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // A caller given only some scopes, for the test that needs one.
 const scopes = vi.hoisted(() => ({ only: null as string[] | null }));
@@ -96,13 +96,6 @@ async function engine(home = join(tempDir("engine-agent-commands-"), "home")) {
   onTestFinished(() => running.close());
   const peer = await owner(running.port);
   return { home, running, peer, scripts, started, clock };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 let ids = 0;

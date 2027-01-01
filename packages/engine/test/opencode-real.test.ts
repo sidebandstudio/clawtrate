@@ -22,7 +22,7 @@ import { spawnCodex } from "../../agents/src/codex/transport.ts";
 import { programStarter } from "../../agents/src/name.ts";
 import { startEngine, type Engine, type ShellAgent } from "../src/index.ts";
 import { offerUnreleased } from "../src/wire/frames.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const PROGRAM = await findAcpProgram(OPENCODE, { PATH: process.env.PATH ?? "" });
 const ENABLED =
@@ -89,13 +89,6 @@ const listen = (server: ReturnType<typeof createServer>) =>
   new Promise<number>((resolve) =>
     server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)),
   );
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 /** Waits until `done` holds, looking every 50 ms. */
 async function poll(done: () => boolean): Promise<void> {

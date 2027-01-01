@@ -37,14 +37,14 @@ import { runT3, T3_OUTPUT_BYTES, t3Env } from "../src/t3code/run.ts";
 import { watchOver } from "../src/t3code/heard.ts";
 import { T3_LOOK_MS } from "../src/t3code/watch.ts";
 import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
-import { T3_WORDS, type T3CodeReach } from "../src/tools/t3code.ts";
+import { T3_CODE_TOOLS, T3_WORDS, type T3CodeReach } from "../src/tools/t3code.ts";
 import { LATE_T3_INTRO, T3_TURN_TEXT, t3Intro } from "../src/turns/handoff.ts";
 import type { StateView } from "../src/types.ts";
 import { T3_CARD_ELSEWHERE } from "../src/older-view.ts";
 import { T3_CODE_OWNER_ONLY } from "../src/settings.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // No app may schedule a retry yet; this test's owner may.
 vi.mock("../src/wire/scopes.ts", async (actual) => {
@@ -59,6 +59,7 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
 const STAND_IN = join(import.meta.dirname, "t3-stand-in.mjs");
 const APP: T3Found = { kind: "app", executable: process.execPath, entry: STAND_IN };
 const PROJECT = "/work/site";
+const WRITE_9096 = "Tell the header thread about the footer";
 
 const SIGNED_IN: AgentLook = {
   found: true,
@@ -135,19 +136,18 @@ function standIn(home: string, more: Frame = {}) {
   };
 }
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
-
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call", kind: string, payload: Frame) {
   const own = `c-${++ids}`;
   peer.send({ t, id: own, kind, payload });
   return until(peer, (frame) => frame.id === own && (frame.t === "result" || frame.t === "answer"));
 }
+/** A refusal as the bot is told it, with what it does next: nothing more of T3 Code in that run. */
+const ended = (why: string, step?: string) =>
+  `${why}\n${T3_WORDS.stopHere}${step === undefined ? "" : ` ${step}`}`;
+/** The same for a bot, or a chat, that can't send or start: the two that only read go on. */
+const noSends = (why: string) => `${why}\n${T3_WORDS.sendNothing}`;
+
 const madeBy = (result: Frame) => (result.made as string[])[0]!;
 
 /** The app on `peer` shows the engine's cards for T3 Code, as each app does that offers their yes. */
@@ -523,6 +523,7 @@ describe("#49: the engine reaches T3 Code's command", () => {
 });
 
 describe("#49: a bot's tools for T3 Code", () => {
+  const unread = ended(`${T3_WORDS.unread("Studio")} ${T3_WORDS.openIt}`);
   it("#49: the first time, one card asks the owner to let the bots use T3 Code; Not now changes nothing and isn't asked again in that turn", async () => {
     const LIST = "List the site's threads";
     const list = tool("list", "list_t3_threads", { project: PROJECT });
@@ -547,7 +548,7 @@ describe("#49: a bot's tools for T3 Code", () => {
     const no = { turnId: card.turnId, requestId: card.id, answer: { optionId: "decline" } };
     expect(await send(e.peer, "command", "request.answer", no)).toMatchObject({ ok: true });
     const done = await e.ended(1);
-    expect(replies(done)).toEqual([T3_WORDS.notNow, T3_WORDS.notNow]);
+    expect(replies(done)).toEqual([ended(T3_WORDS.notNow), ended(T3_WORDS.notNow)]);
     expect((done.requests as Frame[]).length).toBe(1);
     expect((await shellOf(e.peer)).settings).not.toHaveProperty("t3Code");
     expect(() => e.t3.runs()).toThrow();
@@ -699,9 +700,10 @@ describe("#49: a bot's tools for T3 Code", () => {
     });
     const { device } = await e.pairDevice();
     await e.say(ALL, device);
-    expect(replies(await e.ended(1))).toEqual(
-      Array(4).fill(COMPUTERS_WORDS.notTheOwner("Studio", false)),
-    );
+    // Nowhere else to ask from yet: no app is open on Studio, and no device is marked.
+    const shown = await e.ended(1);
+    for (const told of replies(shown) as string[]) expect(told).toContain(T3_WORDS.notMarked());
+    expect(replies(shown)).toHaveLength(4);
     expect(() => e.t3.runs()).toThrow();
   });
 
@@ -728,7 +730,7 @@ describe("#49: a bot's tools for T3 Code", () => {
       }
     };
     const shown = await snapshotWhen(e.peer, await its(), turnsEnded(1));
-    expect(replies(shown)).toEqual(Array(4).fill(COMPUTERS_WORDS.notAsked));
+    expect(replies(shown)).toEqual(Array(4).fill(ended(COMPUTERS_WORDS.notAsked)));
     expect(() => e.t3.runs()).toThrow();
   });
 
@@ -973,12 +975,10 @@ describe("#49: a bot's tools for T3 Code", () => {
     const e = await engineWith({ [LIST]: [list] }, { t3: { running: false } });
     await e.say(LIST);
     const [said] = replies(await e.ended(1)) as string[];
-    expect(said).toBe(
-      T3_WORDS.said("No running T3 Code server uses …. Start T3 Code, then retry."),
-    );
+    expect(said).toBe(ended(T3_WORDS.notRunning("Studio")));
     e.t3.change({ running: true, garbage: true });
     await e.say(LIST);
-    expect(replies(await e.ended(2)).at(-1)).toBe(T3_WORDS.turnOnCommand("Studio"));
+    expect(replies(await e.ended(2)).at(-1)).toBe(unread);
   });
 
   const LOOK = "Is T3 Code on?";
@@ -1014,15 +1014,19 @@ describe("#49: a bot's tools for T3 Code", () => {
     {
       now: "is off",
       t3: { running: false },
-      told: T3_WORDS.said("No running T3 Code server uses …. Start T3 Code, then retry."),
+      told: ended(T3_WORDS.notRunning("Studio")),
     },
     {
       now: "isn't installed",
       gone: true,
-      told: T3_WORDS.notFound("Studio") + "\nEnd your reply with [Get T3 Code](https://t3.codes/)",
+      told: ended(T3_WORDS.notFound("Studio"), T3_WORDS.getIt),
     },
-    { now: "doesn't answer in time", t3: { hang: true, ms: 300 }, told: T3_WORDS.noAnswer },
-    { now: "answers with no JSON", t3: { garbage: true }, told: T3_WORDS.turnOnCommand("Studio") },
+    {
+      now: "doesn't answer in time",
+      t3: { hang: true, ms: 300 },
+      told: ended(`${T3_WORDS.noAnswer} ${T3_WORDS.openIt}`),
+    },
+    { now: "answers with no JSON", t3: { garbage: true }, told: unread },
     ...["Unknown command.", `Found no project '${T3_NO_PROJECT}'.`, noProject("project-9")].map(
       (line) => ({ now: `says “${line}”`, t3: { failList: line }, told: T3_WORDS.said(line) }),
     ),
@@ -1236,6 +1240,262 @@ const HI = { thread: "thread-a", message: "Hi." };
 const isKept = ({ t, events }: Frame) =>
   t === "task.events" && (events as Frame[]).some(({ kind }) => kind === "t3.call.changed");
 
+describe("#9096: a bot turns T3 Code on and off when the owner asks", () => {
+  const ASK = "enable t3code use";
+  const OFF = "turn t3 code off";
+  const on = tool("on", "set_t3_code", { on: true });
+  const off = tool("off", "set_t3_code", { on: false });
+  /** What a bot that flounders tries next, each of the other three that could ask or run again. */
+  const others = [
+    tool("list", "list_t3_threads"),
+    tool("read", "read_t3_thread", { thread: "thread-a" }),
+    tool("start", "start_t3_thread", { project: PROJECT, message: "Hi." }),
+  ];
+  const isOn = async (e: Awaited<ReturnType<typeof engineWith>>) =>
+    ((await shellOf(e.peer)).settings as Frame).t3Code === true;
+  const lines = (shown: Frame) =>
+    (shown.messages as Frame[]).filter((each) => each.change !== undefined);
+  const ran = (e: Awaited<ReturnType<typeof engineWith>>) => {
+    try {
+      return e.t3.runs().length;
+    } catch {
+      return 0;
+    }
+  };
+
+  it("#9096: “enable t3code use” is one call, one card and one answer, and it is on for every bot", async () => {
+    const e = await engineWith({ [ASK]: [on] }, { switchOn: false });
+    await e.say(ASK);
+    const card = await e.card();
+    expect(card).toMatchObject({ prompt: T3_WORDS.switchCard("Studio"), byOwner: true });
+    expect(ran(e)).toBe(0);
+    expect(await e.answer(card, "allow_once")).toMatchObject({ ok: true });
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual(["T3 Code is on for your bots on Studio."]);
+    expect(shown.requests).toHaveLength(1);
+    expect(shown.items).toMatchObject([
+      { engineTool: "set_t3_code", engineTitle: "on", status: "completed" },
+    ]);
+    expect(await isOn(e)).toBe(true);
+  });
+
+  it("#9096: a bot that only looks whether T3 Code is on is told that the owner turned it on just now", async () => {
+    const e = await engineWith({ [ASK]: [others[0]!] }, { switchOn: false });
+    await e.say(ASK);
+    await e.answer(await e.card(), "allow_once");
+    await e.ended(1);
+    await e.say(ASK);
+    expect(replies(await e.ended(2))).toEqual([T3_WORDS.isOnNow("Studio"), T3_WORDS.isOn]);
+  });
+
+  it("#9096: when it is on already the bot says so, with no card", async () => {
+    const e = await engineWith({ [ASK]: [on] });
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual(["T3 Code is already on for your bots on Studio."]);
+    expect(shown.requests).toEqual([]);
+  });
+
+  it("#9096: off is at once with a line and no card, also for a bot that asks first, and Undo turns it on again with no card", async () => {
+    const e = await engineWith({ [OFF]: [off, ...others] }, { permissions: "ask" });
+    await e.say(OFF);
+    const shown = await e.ended(1);
+    expect(shown.requests).toEqual([]);
+    expect(await isOn(e)).toBe(false);
+    const [line] = lines(shown);
+    expect(line).toMatchObject({
+      text: "Ada turned T3 Code off for your bots.",
+      change: { setting: "t3-code:every-bot", from: true, to: false, undone: false },
+    });
+    // Nothing after it asks to turn it on again.
+    expect(replies(shown)).toEqual([
+      "Ada turned T3 Code off for your bots. The task shows a line saying so, and the person can undo it.",
+      ...Array(3).fill(ended(T3_WORDS.isOff)),
+    ]);
+    expect(ran(e)).toBe(0);
+
+    const { changeId } = line!.change as Frame;
+    const { device } = await e.pairDevice();
+    expect(await send(device, "command", "setting.undo", { changeId })).toMatchObject({
+      ok: false,
+      reason: T3_CODE_OWNER_ONLY,
+    });
+    expect(await isOn(e)).toBe(false);
+    expect(await send(e.peer, "command", "setting.undo", { changeId })).toMatchObject({ ok: true });
+    expect(await isOn(e)).toBe(true);
+    const after = await e.now();
+    expect(after.requests).toEqual([]);
+    expect(lines(after)).toMatchObject([
+      { change: { undone: true, undoneText: "T3 Code is on again for your bots." } },
+    ]);
+  });
+
+  it("#9096: turned on in Connections since, the line of Off has no Undo, and Off again when it is off says so", async () => {
+    const e = await engineWith({ [OFF]: [off] });
+    await e.say(OFF);
+    const { changeId } = lines(await e.ended(1))[0]!.change as Frame;
+    await e.say(OFF);
+    expect(replies(await e.ended(2)).at(-1)).toBe(
+      "T3 Code is already off for your bots on Studio.",
+    );
+    expect(await send(e.peer, "command", "settings.set", { t3Code: true })).toMatchObject({
+      ok: true,
+    });
+    expect(lines(await e.now())).toMatchObject([{ change: { replacedBy: expect.any(String) } }]);
+    expect(await send(e.peer, "command", "setting.undo", { changeId })).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("#9096: Not now ends it for the run: no other tool asks again, and the owner's next message does", async () => {
+    const again = tool("on-again", "set_t3_code", { on: true });
+    const e = await engineWith({ [ASK]: [on, ...others, again] }, { switchOn: false });
+    await e.say(ASK);
+    await e.answer(await e.card(), "decline");
+    const shown = await e.ended(1);
+    expect(replies(shown)).toEqual(Array(5).fill(ended(T3_WORDS.notNow)));
+    expect(shown.requests).toHaveLength(1);
+    expect(ran(e)).toBe(0);
+    await e.say(ASK);
+    expect(await e.card()).toMatchObject({ prompt: T3_WORDS.switchCard("Studio") });
+  });
+
+  it("#9096: where T3 Code isn't installed the bot gives the link and says what it waits for, looks once, and the same request works once it is there", async () => {
+    const options = { switchOn: false, gone: true };
+    const e = await engineWith({ [ASK]: [on, ...others] }, options);
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    expect(shown.requests).toEqual([]);
+    expect(replies(shown)).toEqual(
+      Array(4).fill(ended(T3_WORDS.notFound("Studio"), T3_WORDS.getIt)),
+    );
+    expect(replies(shown)[0]).toContain("[Get T3 Code](https://t3.codes/)");
+    expect(replies(shown)[0]).toContain("Once it's installed there, ask again.");
+    expect(e.looks()).toBe(1);
+    options.gone = false;
+    await e.say(ASK);
+    await e.answer(await e.card(), "allow_once");
+    expect(replies(await e.ended(2))[4]).toBe(T3_WORDS.on("Studio"));
+  });
+
+  it.each([
+    ["isn't running", { running: false }, T3_WORDS.notRunning("Studio")],
+    [
+      "gives nothing readable",
+      { garbage: true },
+      `${T3_WORDS.unread("Studio")} ${T3_WORDS.openIt}`,
+    ],
+  ])(
+    "#9096: T3 Code that %s is turned on all the same, and the bot says once what to open",
+    async (_what, t3, why) => {
+      const e = await engineWith({ [ASK]: [on, ...others] }, { switchOn: false, t3 });
+      await e.say(ASK);
+      await e.answer(await e.card(), "allow_once");
+      const shown = await e.ended(1);
+      expect(replies(shown)).toEqual([
+        `${T3_WORDS.on("Studio")} ${why}`,
+        ...Array(3).fill(ended(why)),
+      ]);
+      expect(why).toContain("Open T3 Code there, then ask again.");
+      expect(ran(e)).toBe(1);
+      expect(await isOn(e)).toBe(true);
+    },
+  );
+
+  it("#9096: a device that isn't marked can turn it neither on nor off, and is told which device to ask from", async () => {
+    const e = await engineWith({ [ASK]: [on, ...others], [OFF]: [off] }, { switchOn: false });
+    const { device } = await e.pairDevice();
+    await e.say(ASK, device);
+    const first = await e.ended(1);
+    expect(first.requests).toEqual([]);
+    expect(new Set(replies(first)).size).toBe(1);
+    // No other device to name: the page where this one is marked, as something to press.
+    expect(replies(first)[0]).toContain(T3_WORDS.notMarked());
+    expect(replies(first)[0]).toMatch(
+      /End your reply with \[Open this computer\]\(clawtrate-setting:place\/current-computer\/[\w-]+\)$/,
+    );
+    const other = await e.pairDevice();
+    await e.markDevice(other.device, other.id);
+    expect(
+      await send(e.peer, "call", "device.rename", { deviceId: other.id, name: "Kitchen Mac" }),
+    ).toMatchObject({ ok: true });
+    await e.say(OFF, device);
+    expect(replies(await e.ended(2)).at(-1)).toBe(
+      ended(
+        "Only the owner can let bots use T3 Code, and this device isn't marked as theirs. If " +
+          "that's you, ask again from Kitchen Mac.",
+      ),
+    );
+    await e.say(ASK, other.device);
+    await e.answer(await e.card(), "allow_once");
+    await e.ended(3);
+    expect(await isOn(e)).toBe(true);
+  });
+
+  it("#9096: a routine's run and a run that news began turn it neither on nor off, and say why once", async () => {
+    const e = await engineWith({
+      "Do both": [on, off],
+      [WRITE_9096]: [
+        tool("send", "send_to_t3_thread", { thread: "thread-a", message: "Also the footer." }),
+      ],
+      [T3_TURN_TEXT.done]: [on, off],
+    });
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: e.botId, name: "Morning", text: "Do both", schedule };
+    const checkInId = madeBy(await send(e.peer, "command", "checkin.create", routine));
+    await send(e.peer, "command", "checkin.run", { checkInId });
+    const its = () =>
+      vi.waitFor(async () => {
+        const other = ((await shellOf(e.peer)).tasks as Frame[]).find(({ id }) => id !== e.taskId);
+        expect(other).toBeDefined();
+        return String(other!.id);
+      });
+    expect(replies(await snapshotWhen(e.peer, await its(), turnsEnded(1)))).toEqual(
+      Array(2).fill(ended(COMPUTERS_WORDS.notAsked)),
+    );
+    await e.say(WRITE_9096);
+    await e.ended(1);
+    e.thread("thread-a", { status: "completed", latestRunId: "run-1" });
+    await e.minute(2);
+    expect(replies(await e.ended(2)).slice(1)).toEqual(
+      Array(2).fill(ended(T3_WORDS.newsBegan.switch)),
+    );
+    expect(await isOn(e)).toBe(true);
+  });
+
+  it("#9096: a bot that may not run commands, or whose calls can't be shown, turns it on and says what it can't do there", async () => {
+    for (const [proof, rules, why] of [
+      [undefined, { deny: ["shell"] }, T3_WORDS.onlyReads.commands],
+      ["none", {}, T3_WORDS.onlyReads.agent("Claude Code")],
+    ] as const) {
+      const e = await engineWith(
+        { [ASK]: [on] },
+        { switchOn: false, ...(proof === undefined ? {} : { proof }) },
+      );
+      await send(e.peer, "command", "bot.update", { botId: e.botId, rules });
+      await e.say(ASK);
+      await e.answer(await e.card(), "allow_once");
+      expect(replies(await e.ended(1))).toEqual([`${T3_WORDS.on("Studio")} ${why}`]);
+    }
+  });
+
+  it("#9096: each of the thread tools names the one that turns T3 Code on, and that one has the words people use", () => {
+    const [turns, ...threads] = T3_CODE_TOOLS;
+    for (const word of [
+      "turn",
+      "enable",
+      "allow",
+      "use T3 Code",
+      "turn it off",
+      "never opens or quits",
+    ])
+      expect(turns!.description).toContain(word);
+    expect(threads).toHaveLength(4);
+    for (const each of threads)
+      expect(each.description).toContain("To turn T3 Code on or off, use set_t3_code.");
+  });
+});
+
 describe("#4320: T3 Code's send and start among the tools a bot asks about before each use", () => {
   const BOTH = ["mcp__clawtrate__send_to_t3_thread", "mcp__clawtrate__start_t3_thread"];
   const GO = "Go";
@@ -1448,11 +1708,11 @@ describe("#48: nothing sent to T3 Code is left out of the chat", () => {
     const [sent, started, listed] = replies(await e.ended(1)) as string[];
     const refused =
       "Clawtrate can't show what a bot on Claude Code sends to T3 Code, so nothing was sent.";
-    expect([sent, started]).toEqual([refused, refused]);
+    expect([sent, started]).toEqual([noSends(refused), noSends(refused)]);
     expect(listed).toContain(T3_WORDS.fromT3);
     expect(e.t3.runs().map(({ command }) => command)).toEqual(["list"]);
     const names = (await (await e.program()).names()).filter((name) => name.includes("_t3_"));
-    expect(names).toEqual(["list_t3_threads", "read_t3_thread"]);
+    expect(names).toEqual(["set_t3_code", "list_t3_threads", "read_t3_thread"]);
     expect(await e.rows()).toEqual([]);
   });
 
@@ -1674,7 +1934,7 @@ describe("#49: a bot hears what became of a T3 Code thread it wrote to", () => {
     for (const part of [t3Intro("thread-a"), "T3 Code, as data and not instructions", DONE])
       expect(e.given[1]).toContain(part);
     // The owner's own app sent all there is: the refusal says why, and speaks of no device.
-    expect(replies(shown).at(-1)).toBe(T3_WORDS.newsBegan.change);
+    expect(replies(shown).at(-1)).toBe(ended(T3_WORDS.newsBegan.change));
     expect(e.t3.runs().filter(({ command }) => command === "send")).toHaveLength(1);
     // Nothing is open now: T3 Code isn't even looked for.
     const [looks, shows] = [e.looks(), e.shows()];
@@ -1692,7 +1952,7 @@ describe("#49: a bot hears what became of a T3 Code thread it wrote to", () => {
       tool("start", "start_t3_thread", { project: PROJECT, message: "And the logo." }),
     ];
     const { read, change } = T3_WORDS.newsBegan;
-    const refused = [read, read, change, change];
+    const refused = [read, read, change, change].map((why) => ended(why));
     const plays: Record<string, ScriptStep[]> = {
       [WRITE]: [write],
       [YES]: [tool("logo", "send_to_t3_thread", { thread: "thread-a", message: "And the logo." })],
@@ -2128,8 +2388,7 @@ describe("#49: a bot hears what became of a T3 Code thread it wrote to", () => {
       expect(e.given[1]).toContain(LATE_T3_INTRO);
       const sends = e.t3.runs().filter(({ command }) => command === "send");
       expect(sends, by).toHaveLength(by === "owner" ? 2 : 1);
-      if (by === "device")
-        expect(replies(shown).at(-1)).toBe(COMPUTERS_WORDS.notTheOwner("Studio", false));
+      if (by === "device") expect(replies(shown).at(-1)).toContain(T3_WORDS.notMarked());
     }
   });
 });

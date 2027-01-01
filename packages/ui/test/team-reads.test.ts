@@ -1,6 +1,7 @@
 // What a bot team's open chat reads of the engine (#4322): when there is something to read, which
 // tasks it is about, and how much of it is held.
-import type { ClawtrateState, Task, TeamAsked, TeamEntry } from "@clawtrate/core";
+import type { ClawtrateBridge, ClawtrateState, Task, TeamAsked, TeamEntry } from "@clawtrate/core";
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import {
   changedTasks,
@@ -8,9 +9,13 @@ import {
   MAX_TEAM_ENTRIES,
   MAX_TEAM_ENTRY_CHARS,
   teamSignal,
+  useTeamRead,
   waitsElsewhere,
   withEntries,
 } from "../src/team-chat/reads.ts";
+import { act, create, setUpRailWorld } from "./rail-harness.ts";
+
+setUpRailWorld();
 
 const answer = (n: number, text = "Said."): TeamEntry =>
   ({ id: `e${n}`, kind: "answer", at: n, n, botId: "otto", taskKey: `t${n}`, text }) as TeamEntry;
@@ -108,4 +113,50 @@ describe("the reads of a bot team's open chat", () => {
       ...{ entries: [answer(1, "Allowed"), answer(2)], dropped: null },
     });
   });
+});
+
+it("#8001: deleting helper tasks in another window leaves only the answers the team chat kept", async () => {
+  const listeners = new Set<() => void>();
+  let current = state([task("t1", "done"), task("t2", "done"), task("t3", "done")]);
+  const question = { id: "q", kind: "question", at: 0, n: 0, taskKey: "t1" } as TeamEntry;
+  const first = [question, answer(1, "Whole answer"), answer(2), answer(3)];
+  const copy = answer(1, "Short copy");
+  let shown: readonly TeamEntry[] = [];
+  const bridge = {
+    getState: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async invoke({ type, startedKey }: { type: string; startedKey?: string }) {
+      const listed = new Set(current.tasksByBot.otto!.map(({ key }) => key));
+      const asked = ["t1", "t2", "t3"].map((taskKey) => ({
+        taskKey,
+        state: listed.has(taskKey) ? "answered" : "gone",
+      }));
+      if (type === "readTeamAsked") return { status: "read", asked };
+      const kept = first.filter((entry) => listed.has(entry.taskKey));
+      if (!listed.has("t1")) kept.unshift(copy);
+      const entries = kept.filter((entry) => !startedKey || entry.taskKey === startedKey);
+      return { status: "page", entries, earlier: null };
+    },
+  } as unknown as ClawtrateBridge;
+  function Chat() {
+    shown = useTeamRead(bridge, "chat", true, 0).entries;
+    return null;
+  }
+  await act(async () => {
+    create(createElement(Chat));
+  });
+  expect(shown).toEqual(first);
+  const remove = async (...keys: string[]) => {
+    await act(async () => {
+      current = state(current.tasksByBot.otto!.filter(({ key }) => !keys.includes(key)));
+      for (const listener of listeners) listener();
+    });
+  };
+  await remove("t1");
+  expect(shown).toEqual([copy, answer(2), answer(3)]);
+  await remove("t2");
+  expect(shown).toEqual([copy, answer(3)]);
 });

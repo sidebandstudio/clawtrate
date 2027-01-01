@@ -2,7 +2,8 @@
 // page of a chat from one place above every chat, into a host in the chat's row. As the row goes,
 // the host moves to a lot out of sight, and it moves back once the same page is met again: its
 // frame never starts over. A page put away writes nothing and hears nothing of its app's records
-// (page-records.ts). Only the same page, on the same computer and pairing, gets it back.
+// (page-records.ts). Only the same page, on the same computer and pairing, gets it back. Apps draws
+// it too, once the person opened its app from the chat with something unfinished in it (`hand`).
 //
 // A frame costs memory, so few are put away. One that has to go, or that can't be shown again as
 // the bot made a new version since, leaves what was typed in it, to copy (`KeptWords`).
@@ -46,8 +47,12 @@ interface Page {
   version: string;
   /** What its place needs to show this version again. */
   about: unknown;
-  /** `drawn`: in a chat now. */
+  /** `drawn`: in a chat or in Apps now. */
   view: { props: PageProps; drawn: boolean };
+  /** Its app was opened in Apps from its chat: Apps draws this page while the chat doesn't. */
+  handed: boolean;
+  /** Drawn in Apps. */
+  inApps: boolean;
   edited: boolean;
   /** Null: more than can be told. */
   typed: readonly TypedField[] | null;
@@ -194,6 +199,9 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   const entries = new Map<string, Refusal[]>();
   const limited = new Set<string>();
   const listeners = new Set<() => void>();
+  // The unfinished forms Apps opened itself, each by its app.
+  const ownForms = new Map<symbol, string>();
+  const ownForm = (app: string) => [...ownForms.values()].includes(app);
   const tell = () => {
     for (const listener of [...listeners]) listener();
   };
@@ -320,8 +328,43 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       return () => void listeners.delete(listener);
     },
     pages: () => pages,
-    /** A page put away for `place`, by what its place needs to show it. */
+    /** A page put away for `place`. */
     waiting,
+    /** What `place` needs to show the page put away for it, or drawn in Apps, again. */
+    about: (place: string | null) =>
+      place === null
+        ? undefined
+        : pages.find((page) => page.place === place && (!page.view.drawn || page.inApps))?.about,
+    /**
+     * The app of `place` opens in Apps: what is unfinished in its page goes along. False when Apps
+     * has other unfinished words for that app, and then nothing goes.
+     */
+    hand(place: string): boolean {
+      const page = pages.find((each) => each.place === place && each.view.drawn && each.edited);
+      if (!page) return true;
+      const app = appOf(place)!;
+      const others = pages.filter(
+        (each) => each !== page && each.handed && each.place && appOf(each.place) === app,
+      );
+      if (ownForm(app) || others.some((each) => each.edited)) return false;
+      for (const each of others) each.handed = false;
+      page.handed = true;
+      return true;
+    },
+    /** The place of the page Apps draws for `app`, once its chat has let go of it. */
+    handed: (app: string | null) =>
+      app === null || ownForm(app)
+        ? undefined
+        : (pages.find(
+            ({ handed, place, view, inApps }) =>
+              handed && place && (!view.drawn || inApps) && appOf(place) === app,
+          )?.place ?? undefined),
+    /** Apps has unfinished words of its own for `app`, until the answer is called. */
+    holdOwn(app: string) {
+      const key = Symbol();
+      ownForms.set(key, app);
+      return () => void ownForms.delete(key);
+    },
     left: (place: string | null) => (place === null ? undefined : left.get(place)?.fields),
     entry,
     full: (app: string) => limited.has(app),
@@ -334,6 +377,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       version: string,
       about: unknown,
       props: PageProps,
+      inApps = false,
     ) {
       // Saved as an app, a page starts over in its card. What was typed in it is listed there.
       const was = asPage(place);
@@ -351,6 +395,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       if (back) {
         if (back.version === version && move(back.host, slot)) {
           back.host.removeAttribute("style");
+          back.inApps = inApps;
           show(back, { props, drawn: true });
           props.onTyped?.(back.typed, back.unstored);
           return back;
@@ -361,7 +406,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       host.className = "kept-page";
       slot.append(host);
       const page: Page = {
-        ...{ id: ++made, host, place, version, about },
+        ...{ id: ++made, host, place, version, about, handed: inApps, inApps },
         ...{
           view: { props, drawn: true },
           edited: false,
@@ -379,6 +424,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     detach(page: Page) {
       const { place, host } = page;
       if (!pages.includes(page)) return;
+      page.inApps = false;
       if (place === null || (now && isGone(place, now))) return remove(page);
       if (!page.edited) return leave(page);
       const older = waiting(place);
@@ -495,8 +541,14 @@ export function KeptPage({
   place,
   version,
   about,
+  inApps = false,
   ...props
-}: PageProps & { place: string | null; version: string; about?: unknown }) {
+}: PageProps & {
+  place: string | null;
+  version: string;
+  about?: unknown;
+  inApps?: boolean | undefined;
+}) {
   const store = useContext(Pages);
   const slot = useRef<HTMLDivElement>(null);
   const page = useRef<Page | null>(null);
@@ -516,7 +568,7 @@ export function KeptPage({
   useLayoutEffect(() => {
     if (!store || !slot.current) return;
     const { props, about } = latest.current;
-    const here = store.attach(slot.current, at, version, about, props);
+    const here = store.attach(slot.current, at, version, about, props, inApps);
     page.current = here;
     props.onEdited?.(here.edited);
     return () => {
@@ -524,7 +576,7 @@ export function KeptPage({
       latest.current.props.onEdited?.(false);
       store.detach(here);
     };
-  }, [store, at, version]);
+  }, [store, at, version, inApps]);
   if (!store) return <PageSurface {...props} />;
   return <div ref={slot} className="kept-page" />;
 }

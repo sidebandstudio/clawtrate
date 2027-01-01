@@ -28,7 +28,7 @@ import { DECLINED } from "../src/tools/asking.ts";
 import { REMOVE_SKILL_WORDS as W } from "../src/tools/remove-skill.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const REMOVE = "Remove that skill";
 const BACK = "Put it back";
@@ -50,12 +50,6 @@ const remove = (skill = "tide-table") => tool("remove_skill", { skill }, `remove
 const back = (skill = "tide-table") =>
   tool("remove_skill", { skill, restore: true }, `back-${skill}`);
 
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
   const own = `s-${++ids}`;

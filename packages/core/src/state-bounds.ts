@@ -48,6 +48,7 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
 } from "./device-approval.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
 import { MAX_FOUND, type FoundAccount, type FoundAccounts } from "./found-accounts.ts";
 import {
@@ -394,6 +395,8 @@ export const MAX_ASKING_CALL_CHARS = 256;
 export const MAX_OPEN_REQUEST_IDS = 16;
 /** What waits in a task from Slack or Discord: the engine takes no more than 5 at once for a link. */
 export const MAX_SERVICE_WAITS = 8;
+/** Across tasks, room for the five late messages and five answers per listed link, plus posts in flight. */
+export const MAX_LISTED_SERVICE_WAITS = 2_048;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 
@@ -1595,6 +1598,7 @@ const item = flagged<TranscriptItem>()({
   from: person,
   writerUnknown: FLAG,
   broughtOver: FLAG,
+  notAtReset: FLAG,
   cantChange: FLAG,
   directInstruction: FLAG,
   engineLine,
@@ -1844,6 +1848,7 @@ const connection = object<ConnectionState>()({
   paired: FLAG,
   engine: FLAG,
   bundledEngine: FLAG,
+  diskFull: FLAG,
   computer: NAME,
   otherComputer: object<OtherComputer>()({
     name: NAME,
@@ -2224,8 +2229,14 @@ const task = flagged<Task>()({
       service: ENUM,
       place: NAME,
       workspace: NAME,
+      channel: object<NonNullable<TaskServiceWait["channel"]>>()({
+        linkedAt: NUMBER,
+        sameName: FLAG,
+        server: NAME,
+      }),
       at: NUMBER,
     }),
+    { pool: "serviceWaits" },
   ),
   unreadMarker: NUMBER,
   readThrough: NUMBER,
@@ -2254,6 +2265,8 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   sendsApart: FLAG,
+  // As many as a task's outbox holds. The engine's ids are UUIDs, 38 characters with their quotes.
+  waitingApart: list(MAX_OUTBOX, id(38)),
   runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,
@@ -2451,10 +2464,12 @@ const account = object<GatewayAccount>()({
   asksNotYet: FLAG,
   programUntried: NUMBER,
   launcherRefused: FLAG,
+  doesntStart: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
   ownSigningInId: ID,
+  ownSignInSlow: FLAG,
   ownLookedAt: NUMBER,
   subscription: ID,
   models: list(MAX_ACCOUNT_MODELS, catalogModel),
@@ -2847,6 +2862,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
       launcherRefused: FLAG,
+      doesntStart: FLAG,
       version: text(100),
       programNeeds: ENUM,
       programUntried: NUMBER,
@@ -2861,6 +2877,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updateFrom: text(100),
       sameCopy: FLAG,
       signingIn: FLAG,
+      signInSlow: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
       signingInId: ID,
@@ -2944,6 +2961,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     offered: list(2, ENUM),
     reachable: FLAG,
     outdated: FLAG,
+    addToServer: text(2_000),
     links: list(
       MAX_SERVICE_LINKS,
       object<ServiceLink>()({
@@ -2979,8 +2997,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         step: ENUM,
         request: ID,
         ...SERVICE_LINK_PLACE,
+        person: NAME,
         chosenAt: NUMBER,
         laterIgnored: FLAG,
+        elsewhere: FLAG,
       }),
       linking: object<Extract<ServiceLinking, { step: "linking" }>>()({
         step: ENUM,
@@ -2999,6 +3019,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         why: ENUM,
       }),
     }),
+    linkingId: ID,
   }),
   botTeams: list(
     MAX_BOT_TEAMS,
@@ -3118,6 +3139,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
       cantGo: ID,
+      unfinished: object<NonNullable<EngineMove["unfinished"]>>()({
+        engineId: ID,
+        botId: ID,
+        createdAt: NUMBER,
+      }),
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({
@@ -3160,6 +3186,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       cutOff: FLAG,
       detail: ENUM,
       missing: NUMBER,
+      room: object<UpdateRoom>()({ needed: NUMBER, free: NUMBER }),
       ssh: ENUM,
     }),
   }),
@@ -3189,8 +3216,8 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   ),
   deviceRequests: DEVICE_REQUESTS,
 });
-/** The listed-tasks pool, applied over the whole state. */
-const STATE_POOLS = { tasks: MAX_LISTED_TASKS };
+/** The listed tasks and their waits, shared across bots. */
+const STATE_POOLS = { tasks: MAX_LISTED_TASKS, serviceWaits: MAX_LISTED_SERVICE_WAITS };
 const STATE_ROOT: Bound = { kind: "list", max: 1, item: STATE, pools: STATE_POOLS };
 
 // Enforcing and the totals ------------------------------------------------------------

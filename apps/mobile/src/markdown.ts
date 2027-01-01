@@ -14,17 +14,18 @@ import {
   loopbackHost,
   parseThreadLink,
   parseThreadLinkMarkdown,
+  readsRightToLeft,
   THREAD_LINK_PREFIX,
   type ThreadLink,
 } from "@clawtrate/core";
 import type { Nodes, PhrasingContent, Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { gfm } from "../../../packages/engine/src/gfm.ts";
 import { endBareAddresses } from "../../../packages/engine/src/bare-addresses.ts";
 import { questionTree } from "../../../packages/engine/src/question-words.ts";
 import { readReplyTags } from "../../../packages/engine/src/reply-tags.ts";
-import { addressBeside } from "../../../packages/ui/src/link-paths.ts";
+import { addressBeside, isFileLink } from "../../../packages/ui/src/link-paths.ts";
 import { inLines } from "../../../packages/ui/src/message-lines.ts";
 import { FILE_LINK } from "./file-links.ts";
 import { REDACTED } from "./host/secrets.ts";
@@ -245,6 +246,34 @@ export function inlineText(nodes: Inline[], redact?: (text: string) => string): 
       }
     })
     .join("");
+}
+
+/** Whether a block's words are read from right to left: not its code, chats' titles or the app's own. */
+export function blockReadsRightToLeft(block: Block): boolean {
+  const inlines = (block: Block): Inline[] => {
+    switch (block.t) {
+      case "p":
+      case "h":
+        return block.children;
+      case "list":
+        return block.items.flat().flatMap(inlines);
+      case "quote":
+        return block.children.flatMap(inlines);
+      case "table":
+        return [block.header, ...block.rows].flat(2);
+      default:
+        return [];
+    }
+  };
+  const words = (nodes: Inline[]): Inline[] =>
+    nodes.flatMap((node) =>
+      ["code", "thread", "beside"].includes(node.t)
+        ? []
+        : "children" in node
+          ? words(node.children)
+          : [node],
+    );
+  return readsRightToLeft(inlineText(words(inlines(block))));
 }
 
 function textOf(node: Nodes): string {
@@ -657,7 +686,10 @@ function markdownTree(text: string) {
   return fromMarkdown(text, { extensions: GFM_EXTENSIONS, mdastExtensions: GFM_MDAST_EXTENSIONS });
 }
 
-/** Keep complete lines of fenced code out of the next parse of this reply. */
+/**
+ * Keep complete lines of fenced code out of the next parse of this reply. A file's path waits for
+ * the reply's end: only then does the engine say which files it handed over, and those show none.
+ */
 export function createStreamingMarkdown() {
   let last: { text: string; source: string; code: string[] } | undefined;
   return (text: string): Block[] => {
@@ -665,7 +697,13 @@ export function createStreamingMarkdown() {
     // can invalidate even the first line of a block.
     const previous = last && text.slice(0, last.text.length) === last.text ? last : undefined;
     last = undefined;
-    if (!previous && !text.includes("```") && !text.includes("~~~") && !UNDERLINE.test(text))
+    if (
+      !previous &&
+      !text.includes("```") &&
+      !text.includes("~~~") &&
+      !text.includes("]") &&
+      !UNDERLINE.test(text)
+    )
       return parseMarkdown(text);
     const source = previous ? previous.source + text.slice(previous.text.length) : text;
     const tree = markdownTree(source);
@@ -673,6 +711,7 @@ export function createStreamingMarkdown() {
     let short = "";
     let from = 0;
     const visit = (node: Nodes) => {
+      if ("url" in node && !node.url.startsWith(FILE_LINK) && isFileLink(node.url)) node.url = "";
       if ("children" in node) {
         for (const child of node.children) visit(child);
         return;

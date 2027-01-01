@@ -183,9 +183,8 @@ function readability(role: Role, dark: boolean, memo: Memo) {
   return {
     legible,
     message,
-    /** A chart's marks as they are when they have 3:1 on the background; each keeps its hue. */
-    chart: (color: string) =>
-      checked(color, contrastOf(color, at.canvas()) >= 3, () => readableOn(color, at.canvas(), 3)),
+    /** A chart's marks with 3:1 on the background and on the chart's own; each keeps its hue. */
+    chart: (color: string) => readableOn(readableOn(color, at.canvas(), 3), at.bubble(), 3),
     /** The stated role, made legible, as a fill. */
     fill: (name: PaintRole, min: number) => new Fill(legible(role(name), min)),
     /** Your messages' fill, as a fill. */
@@ -224,7 +223,8 @@ const legibleFrom = (
 const text = (base: Base, read: Read) => read.legible(base.role("text"), 6.3);
 const accent = (base: Base, read: Read) => read.legible(base.role("accent"), 4.66);
 const warn = (base: Base, read: Read) => read.legible(base.role("warning"), 4.6);
-const danger = (base: Base, read: Read) => read.legible(base.role("error"), 4.6);
+/** More than it needs on a bare surface, so that it still has 4.5:1 on `--danger-soft` over one. */
+const danger = (base: Base, read: Read) => read.legible(base.role("error"), 5.2);
 const soft = (dark: boolean) => (dark ? "1f" : "1a");
 
 /** Every colour, in the order `themeTokens` gives them, as stated on `side`. */

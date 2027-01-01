@@ -4,7 +4,7 @@ import type { ChatSend } from "@clawtrate/core/chat-service";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EngineRecord } from "../src/index.ts";
 import type { ServiceWaiting } from "../src/wire/frames.ts";
 import {
@@ -16,20 +16,36 @@ import {
   DISCORD_CHANNEL,
   DISCORD_DIRECT,
   soon,
+  underQuestion,
+  steppedClock,
 } from "./chat-service-stand-in.ts";
 
-/** An engine whose bot hands over `files` in each answer, as its tools do. */
-async function handing(files: Record<string, string | number>, placeId = DIRECT.placeId) {
+/**
+ * An engine whose bot hands over `files` in each answer, as its tools do. `wrong`: how far its
+ * computer's clock is off.
+ */
+async function handing(
+  files: Record<string, string | number>,
+  placeId = DIRECT.placeId,
+  wrong = 0,
+) {
   const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
   const service = await chatService();
   const at = discord();
+  const clock = steppedClock();
+  clock.advance(wrong);
+  const given: string[] = [];
   const engine = await chatEngine(service, {
+    clock,
     config: { origin: service.origin, discordKey: at.key },
     // Long enough for the files, which its tools send while it works.
-    answer: () => [
-      { type: "pause", ms: 200 },
-      { type: "say", pieces: ["Here it is."] },
-    ],
+    answer: (question) => {
+      given.push(question);
+      return [
+        { type: "pause", ms: 200 },
+        { type: "say", pieces: ["Here it is."] },
+      ];
+    },
   });
   const record = subscribed.mock.contexts.at(-1) as EngineRecord;
   subscribed.mockRestore();
@@ -41,7 +57,7 @@ async function handing(files: Record<string, string | number>, placeId = DIRECT.
     const { receipt } = record.commit({
       id: `test:${taskId}:${name}`,
       kind: "file.send",
-      at: Date.now(),
+      at: clock.now(),
       payload: { taskId, name, type: "text/plain", size, hash },
     });
     expect(receipt.error).toBeNull();
@@ -53,7 +69,7 @@ async function handing(files: Record<string, string | number>, placeId = DIRECT.
     });
   });
   const linkId = await engine.link(placeId);
-  return { at, engine, linkId, service };
+  return { at, engine, given, linkId, service };
 }
 
 it("#4187: at Slack an answer's files are handed over first and go in one post after its words", async () => {
@@ -213,6 +229,9 @@ async function shared(place: typeof CHANNEL) {
   return { engine, linkId, service, post };
 }
 
+const saidIn = ({ service }: { service: string }) =>
+  service === "discord" ? underQuestion("Here it is.") : "Here it is.";
+
 it.each([CHANNEL, DISCORD_CHANNEL])(
   "#6459: when the bot changes after the words went, the private result says only part was posted ($service)",
   async (place) => {
@@ -231,7 +250,7 @@ it.each([CHANNEL, DISCORD_CHANNEL])(
       posted: true,
       text: "Only part of this was posted in this channel. Look there before you post the rest.",
     });
-    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.texts()).toEqual([saidIn(place)]);
     expect(service.handed).toHaveLength(0);
   },
 );
@@ -257,7 +276,7 @@ it.each([CHANNEL, DISCORD_CHANNEL])(
     );
     expect(ids).toEqual([ids[0], ids[0]]);
     expect(service.signedIn).toHaveLength(1);
-    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.texts()).toEqual([saidIn(place)]);
     expect(service.handed).toHaveLength(1);
   },
 );
@@ -278,6 +297,65 @@ it("#4187: a file that can't go is told as one that stays, and Post sends the ot
   await engine.call("post", { seq, digest: reply!.digest });
   expect(service.texts()).toEqual(["Here it is."]);
   expect(service.handed.map(({ name }) => name)).toEqual(["plan.txt"]);
+});
+
+describe.each([
+  ["ahead", 13],
+  ["behind", -13],
+])("on a computer whose clock is thirteen hours %s", (_, hours) => {
+  const wrong = hours * 60 * 60_000;
+  const files = [{ id: "F1", name: "notes.txt", type: "text/plain", size: 5 }];
+
+  it("#6396: a file comes in from Slack, and the answer goes out with one", async () => {
+    const { given, linkId, service } = await handing(
+      { "plan.txt": "Nine boats." },
+      CHANNEL.placeId,
+      wrong,
+    );
+    service.files.set("F1", "hello");
+    service.deliver(linkId, { files, threadId: "100.1" });
+    await soon(() => expect(service.cards()).toMatchObject([{ note: "With plan.txt." }]));
+    expect(given[0]).toContain("notes.txt");
+    expect(given[0]).not.toContain("couldn't get");
+    const { card } = service.cards()[0]!;
+    service.deliver(linkId, { kind: "press", press: "post", card, threadId: "100.1" } as never);
+    await soon(() => expect(service.posted.map(({ what }) => what.as)).toContain("files"));
+    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.handed).toMatchObject([{ name: "plan.txt", text: "Nine boats." }]);
+    // What only its person reads after Post goes by the service's time too.
+    await soon(() =>
+      expect(service.posted.at(-1)?.what).toMatchObject({ text: "Posted in this channel." }),
+    );
+  });
+
+  it("#6396: a file comes in from Discord, and the answer goes out with one", async () => {
+    const { at, given, linkId, service } = await handing(
+      { "plan.txt": "Nine boats." },
+      DISCORD_CHANNEL.placeId,
+      wrong,
+    );
+    service.files.set("71", "hello");
+    const attachment = { id: "71", filename: "notes.txt", content_type: "text/plain", size: 5 };
+    const asked = at.interaction({
+      data: {
+        name: "ask",
+        options: [
+          { name: "question", value: "Read it" },
+          { name: "file", value: "71" },
+        ],
+        resolved: { attachments: { "71": attachment } },
+      },
+    });
+    service.deliver(linkId, { ...asked, files: [{ ...files[0]!, id: "71" }] });
+    await soon(() => expect(service.cards()).toMatchObject([{ note: "With plan.txt." }]));
+    expect(given[0]).toContain("notes.txt");
+    expect(given[0]).not.toContain("couldn't get");
+    const { card } = service.cards()[0]!;
+    const pressed = at.interaction({ type: 3, data: { custom_id: `post ${card}` } });
+    service.deliver(linkId, { ...pressed, kind: "press", card, press: "post" });
+    await soon(() => expect(service.handed).toMatchObject([{ text: "Nine boats." }]));
+    expect(service.texts()).toEqual([underQuestion("Here it is.", "Read it")]);
+  });
 });
 
 /** What its thread hears of an answer that no card there can hold. */

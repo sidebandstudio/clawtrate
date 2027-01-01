@@ -22,7 +22,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { FILES_NOT_READY } from "../src/turns/files.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 const SAY: ScriptStep[] = [{ type: "say", pieces: ["Got it"] }];
 const HEED: ScriptStep[] = [{ type: "heed", saying: "Heard" }];
@@ -145,13 +145,6 @@ async function start(home: string, turns: ScriptStep[][] = []) {
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
   return { engine, given, ...client(peer) };
-}
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
 }
 
 function client(peer: Peer) {

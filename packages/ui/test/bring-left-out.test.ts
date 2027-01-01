@@ -192,7 +192,6 @@ it("#6689: ticked by hand and brought over, a bot is no longer left out", async 
   await first.bring();
   const again = await open([here("Pebble", 1), here("Scout", 0), bot("Wren")]);
   expect(again.press()).toBe("Bring over what's new");
-  // Added by hand, it is said to be a bot more, beside finishing the others.
   await again.toggle("Wren");
   expect(again.press()).toBe("Bring over what's new and add 1 bot");
   expect(await again.bring()).toEqual(["Pebble", "Wren"]);

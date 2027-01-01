@@ -20,10 +20,12 @@ import { runServe } from "../src/serve.ts";
 import { SETTING_CHANGE_CHANGED_SINCE, settingCommand } from "../src/setting-changes.ts";
 import { CHANGED, DECLINED } from "../src/tools/asking.ts";
 import { COMPUTERS_WORDS } from "../src/tools/computers.ts";
-import { DEVICE_WORDS, joinedTimes } from "../src/tools/devices.ts";
+import { DEVICE_WORDS, inviteSomeone, joinedTimes, listDevices } from "../src/tools/devices.ts";
+import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
-import { addDevice, addPerson, testRecord } from "./helpers.ts";
+import type { From } from "../src/turns/speaker.ts";
+import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import {
   connect,
   freePort,
@@ -31,6 +33,7 @@ import {
   markOwn,
   owner,
   SECRET,
+  until,
   type Frame,
   type Peer,
 } from "./socket.ts";
@@ -39,6 +42,7 @@ const LIST = "Which devices are paired?";
 const RENAME = "Call it Work phone";
 const REMOVE = "Remove it";
 const OFF = "Turn sharing off";
+const OPENS_DEVICES = "[Open Paired devices](clawtrate-setting:place/paired-devices/";
 const DEVICE_SCOPES = ["read", "operate", "manage"];
 const LINE_AFTER = "The task shows a line saying so";
 const UNDOABLE = `${LINE_AFTER}, and the person can undo it.`;
@@ -52,13 +56,6 @@ const SIGNED_IN: AgentLook = {
 const tool = (name: string, input: Frame = {}): ScriptStep => ({
   ...{ type: "tool", id: name, tool: name, input, tell: true },
 });
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 let ids = 0;
 async function send(peer: Peer, t: "command" | "call" | "read", kind: string, payload: Frame) {
@@ -263,7 +260,8 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
   it("#3873: the list says what Paired devices shows of each, and no id or address", async () => {
     const e = await engineWith();
     expect(await e.told(LIST)).toBe(
-      "No phones or computers are paired with Studio.\nSharing is off.",
+      "No phones or computers are paired with Studio.\nSharing is off.\n" +
+        "In Clawtrate, this chat can be read only on Studio.",
     );
     const phone = await e.pair("Phone");
     const laptop = await e.pair("Laptop", true);
@@ -278,11 +276,21 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
         /^- Laptop: connected, joined \w+ \d+, [\d:]+ [AP]M, the person is writing from it$/u,
       ),
       "Sharing is on.",
+      "In Clawtrate, this chat can be read only on Studio and the devices paired with it.",
     ]);
     for (const { id } of [phone, laptop]) expect(said).not.toContain(id.slice(-4));
     // Which one is marked isn't said to everyone who reads the chat.
     expect(said).not.toContain("mark");
     expect(cards(await e.now())).toEqual([]);
+  });
+
+  it("#9140: asked who can see a chat, a bot gets one sentence for it, and with a team its people", () => {
+    expect(DEVICE_WORDS.seenBy("Studio", true, ["Sam", "Noor"])).toBe(
+      "In Clawtrate, everyone in the team can read this chat: the owner, Sam, Noor.",
+    );
+    expect(listDevices.description).toContain(
+      "or who can see this chat: then its last line is the whole answer",
+    );
   });
 
   it("#3873: devices of one name are told apart as Paired devices tells them, with the time's zone", () => {
@@ -576,13 +584,16 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
     expect(cards(await e.now())).toEqual([]);
   });
 
-  it("#3873: an engine no app holds the owner's credential of puts up no card for sharing, and says what to run there", async () => {
+  it("#9252: an engine no app holds the owner's credential of puts up no card for sharing, sends nobody to Terminal and offers the paired devices", async () => {
     const e = await engineWith("full", undefined, true);
     const { device } = await e.pair("Laptop", true);
-    expect(await e.told(OFF, device)).toBe(
-      "A bot can't turn off sharing on Studio. Nothing was changed. To turn it off and remove every phone " +
-        "and app at once, run this in Terminal on Studio:\nclawtrate-engine sharing off",
+    const said = String(await e.told(OFF, device));
+    expect(said).toContain(
+      "A bot can't turn off sharing on Studio. Nothing was changed. It can remove each paired phone " +
+        "and app, one at a time.",
     );
+    expect(said).toContain(OPENS_DEVICES);
+    expect(said).not.toMatch(/Terminal|clawtrate-engine/);
     const shown = await e.now();
     expect(cards(shown)).toEqual([]);
     expect(lines(shown)).toEqual([]);
@@ -673,9 +684,15 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
     const said = String(await e.told(LIST));
     expect(said).not.toContain("Phone");
     expect(said).toContain(DEVICE_WORDS.moreInSettings);
-    expect(await e.told(RENAME)).toBe(DEVICE_WORDS.settingsOnly("Phone"));
-    expect(await e.told(REMOVE)).toBe(DEVICE_WORDS.settingsOnly("Phone"));
-    expect(await e.told(OFF)).toBe(DEVICE_WORDS.sharingSettingsOnly("Studio"));
+    // Each refusal has the button that opens where the person changes it.
+    for (const text of [RENAME, REMOVE]) {
+      const refused = String(await e.told(text));
+      expect(refused).toContain(DEVICE_WORDS.settingsOnly("Phone"));
+      expect(refused).toContain(OPENS_DEVICES);
+    }
+    const off = String(await e.told(OFF));
+    expect(off).toContain(DEVICE_WORDS.sharingSettingsOnly("Studio"));
+    expect(off).toContain("[Open this computer](clawtrate-setting:place/current-computer/");
     expect(cards(await e.now())).toEqual([]);
     expect(await e.paired()).toEqual(["Phone"]);
   });
@@ -693,5 +710,39 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
       expect(await send(e.peer, "command", kind, { ...forged, deviceId: id }), kind).toMatchObject({
         ...{ ok: false, reason: "unknown command" },
       });
+  });
+});
+
+it("#9115: asked to let someone use the bots, a bot shows the button for Invite, a Member is told who can, and a build without it says so", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const from = { allowed: "owner", owner: true } as const;
+  let n = 0;
+  const commit = (kind: string, payload: Frame, by: From = from) =>
+    record.commit({ id: `i-${++n}`, kind, payload, at: 1000 + n, from: by });
+  const taskId = String(commit("task.create", { botId: "bot-1" }).events[0]?.taskId);
+  const asked = (people: boolean, by?: From) => {
+    commit("message.send", { taskId, text: "Let my wife use you" }, by);
+    const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+    commit("turn.begin", { turnId });
+    const signal = new AbortController().signal;
+    const bot = { record, taskId, botId: "bot-1", turnId };
+    const context = { ...bot, people, signal } as unknown as ToolContext;
+    try {
+      return inviteSomeone.run({}, context);
+    } catch (error) {
+      if (!(error instanceof ToolRefusal)) throw error;
+      return { refused: error.message };
+    } finally {
+      commit("turn.end", { turnId, status: "finished" });
+    }
+  };
+  expect(asked(true)).toEqual({ text: DEVICE_WORDS.invite, setting: { place: "invite" } });
+  expect(asked(false)).toBe(DEVICE_WORDS.noPeople);
+  const db = new DatabaseSync(path);
+  addPerson(db);
+  db.close();
+  expect(asked(true, { allowed: "operate", owner: false, person: "sam" })).toEqual({
+    refused: DEVICE_WORDS.noInvite,
   });
 });

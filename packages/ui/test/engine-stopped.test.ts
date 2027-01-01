@@ -132,6 +132,26 @@ describe("this Mac's engine starting with nothing loaded", () => {
     await act(() => renderer.unmount());
   });
 
+  it("#8836: a full disk is said at once with Try again, which tries at once, and is gone once it is back", async () => {
+    const full: ConnectionState = { ...starting, status: "reconnecting", diskFull: true };
+    let renderer!: Renderer;
+    await act(() => void (renderer = create(screen(full))));
+    const panel = () => renderer.root.findAllByProps({ "data-testid": "engine-disk-full" });
+    const text = (type: string) => panel()[0]!.findAllByType(type)[0]!.props.children;
+    expect(text("h2")).toBe("The disk is full");
+    expect(text("p")).toBe("Make some room and your bots come back by themselves.");
+    expect(text("button")).toBe("Try again");
+    await act(() => (panel()[0]!.findAllByType("button")[0]!.props.onClick as () => void)());
+    expect(sent).toEqual([{ type: "retry" }]);
+    // The host says it tries, and then that the disk is still full.
+    await act(() => renderer.update(screen({ ...starting, status: "reconnecting" })));
+    expect(panel()).toHaveLength(0);
+    expect(shown(renderer)).toBe("starting");
+    await act(() => renderer.update(screen(full)));
+    expect(panel()).toHaveLength(1);
+    await act(() => renderer.unmount());
+  });
+
   it("#5984: is not said while the engine restarts on its update, however long, and is once that wait is over", async () => {
     state = { ...initialState, engineUpdate: { phase: "restarting" } };
     const away: ConnectionState = { ...starting, status: "reconnecting" };

@@ -10,7 +10,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`The engine's first run, an install that wasn't checked, at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("#7222: an unfinished check after installation offers Check again before sign-in", async ({
+    test("#7222: an unfinished check after installation offers Check again and Get help before sign-in", async ({
       page,
     }) => {
       const claude = row("claude", "not-found");
@@ -28,7 +28,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
       await release(page, "installAgent", { result: "installed" });
       await expect(codex).toContainText("Couldn't check Codex.");
-      await expect(codex.getByRole("button")).toHaveText(["Check again"]);
+      await expect(codex.getByRole("button")).toHaveText(["Check again", "Get help"]);
       await picture(page, "install-unchecked", size.name);
       await codex.getByRole("button", { name: "Check again" }).click();
       await agents(page, [claude, row("codex", "not-signed-in")]);

@@ -1,0 +1,171 @@
+// A made-up Windows computer for the tests of an install there: neither agent is on it until a test
+// says so, and its programs are stand-ins that end when a test says. No program is started.
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { basename, join } from "node:path";
+import {
+  ClaudeAdapter,
+  CodexAdapter,
+  type AgentAdapter,
+  type ProgramLaunch,
+} from "@clawtrate/agents";
+import { expect, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import type { InstallerGet } from "../src/agents/install.ts";
+import type { WindowsInstalls } from "../src/agents/install-windows.ts";
+import { createAgentWork, type SetUpEnd } from "../src/agents/setup.ts";
+import { subscriptionDeciders } from "../src/subscriptions/record.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { manualClock } from "./socket.ts";
+
+export const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+export const ICACLS = "C:\\Windows\\System32\\icacls.exe";
+const ENV = {
+  Path: "C:\\Windows\\System32",
+  SystemRoot: "C:\\Windows",
+  USERPROFILE: "C:\\Users\\Ada",
+  ENGINE_MARKER: "from-the-engine",
+};
+
+/** A program that was started: what with, and its end, by a test or by the engine (`ended`). */
+export interface Started {
+  readonly launch: ProgramLaunch;
+  exit(code: number): void;
+  /** Its process ends, and its output stays open: `exit` comes later. */
+  leave(): void;
+  /** The system wouldn't start it. */
+  refuse(): void;
+  ended: number;
+  /** Of one the engine talks with: prints a line, and what it was written. */
+  print(line: string): void;
+  readonly written: string[];
+}
+
+/** The name of the file a start runs, whichever system's path it has. */
+export const nameOf = ({ command }: ProgramLaunch): string =>
+  basename(command.replaceAll("\\", "/"));
+
+export function windowsComputer({
+  installs,
+  get,
+  without = [],
+  home = realpathSync(tempDir("person-")),
+  local = join(home, "AppData", "Local"),
+  isPlain = () => true,
+}: {
+  installs?: WindowsInstalls;
+  get?: InstallerGet;
+  /** The programs that can't be run. */
+  without?: readonly string[];
+  /** The person's folder, as an engine before or beside this one uses it. */
+  home?: string;
+  /** Where Windows says that programs keep their local data. */
+  local?: string;
+  isPlain?: (path: string) => boolean;
+}) {
+  const cwd = tempDir("engine-");
+  const there = new Set<string>();
+  const started: Started[] = [];
+  /** How Windows closes a folder: 0 is well; undefined, and it takes until a test ends it. */
+  const computer = {
+    closes: 0 as number | undefined,
+    /** What a start throws at once, if anything, as Node does for some that Windows refuses. */
+    refuses: undefined as ((launch: ProgramLaunch) => unknown) | undefined,
+    /** The programs, by their files' names, that don't end when they are told to. */
+    stubborn: [] as string[],
+    /** What a look waits for; what it finds is what is there as it begins. And how many began. */
+    look: undefined as Promise<void> | undefined,
+    looks: 0,
+    /** Each program asked for: whether it is there and can be run. */
+    asked: [] as string[],
+  };
+  const start = (
+    launch: ProgramLaunch,
+    pick: (line: string) => string | undefined = () => undefined,
+  ) => {
+    const refused = computer.refuses?.(launch);
+    if (refused !== undefined) throw refused;
+    const end = Promise.withResolvers<SetUpEnd>();
+    const said = Promise.withResolvers<string | undefined>();
+    let runs = true;
+    void end.promise.then(() => (runs = false));
+    const child: Started = {
+      ...{ launch, ended: 0, written: [] },
+      exit: (code) => end.resolve({ code, signal: null, started: true }),
+      leave: () => void (runs = false),
+      refuse: () => end.resolve({ code: null, signal: null, started: false }),
+      print(line) {
+        const picked = pick(line);
+        if (picked !== undefined) said.resolve(picked);
+      },
+    };
+    started.push(child);
+    void end.promise.then(() => said.resolve(undefined));
+    if (launch.command === ICACLS && computer.closes !== undefined) child.exit(computer.closes);
+    return {
+      exited: end.promise,
+      async end() {
+        child.ended += 1;
+        if (!computer.stubborn.includes(nameOf(launch)))
+          end.resolve({ code: null, signal: "SIGTERM", started: true });
+      },
+      address: said.promise,
+      isRunning: () => runs,
+      write: (text: string) => child.written.push(text) === 1,
+    };
+  };
+  const agent = (kind: "claude" | "codex"): AgentAdapter => {
+    const real = kind === "claude" ? new ClaudeAdapter() : new CodexAdapter({ version: "0.0.0" });
+    return {
+      kind,
+      capabilities: () => real.capabilities(),
+      openSession: () => Promise.reject(new Error("No test here runs a turn.")),
+      async look() {
+        if (kind === "claude") computer.looks += 1;
+        const found = there.has(kind);
+        await computer.look;
+        return found ? { found, signedIn: false } : { found };
+      },
+    };
+  };
+  const clock = manualClock();
+  const record = testRecord(recordPath(), { deciders: subscriptionDeciders({ engineHome: cwd }) });
+  const work = createAgentWork({
+    ...{ record, env: { ...ENV, LOCALAPPDATA: local }, cwd, clock },
+    agents: new Map([
+      ["claude", agent("claude")],
+      ["codex", agent("codex")],
+    ]),
+    setUp: {
+      ...{ start: (launch) => start(launch), startAway: start, platform: "win32", home },
+      isPlain,
+      canRun(program) {
+        computer.asked.push(program);
+        return !without.includes(program);
+      },
+      windows: { find: async () => undefined, realpath: async (path) => path },
+      ...(installs && { windowsInstalls: installs }),
+      ...(get && { fetch: get }),
+    },
+  });
+  onTestFinished(() => work.close());
+  const temp = join(local, "Temp");
+  return {
+    ...{ work, clock, computer, started, there, home, temp },
+    install: async (agent: string) => {
+      const answer = await work.callers["agent.install"]!({ agent }, new AbortController().signal);
+      return "value" in answer ? answer.value : answer;
+    },
+    row: (agent: string) => work.list().find((each) => each.agent === agent)!,
+    /** What installs left on the disk. */
+    left: () => (existsSync(temp) ? readdirSync(temp) : []),
+    /** The program `command`, by its path or its file's name, once the engine has started it. */
+    begun: (command: string) =>
+      vi.waitFor(() => {
+        const found = started.findLast(({ launch }) =>
+          [launch.command, nameOf(launch)].includes(command),
+        );
+        expect(found, command).toBeDefined();
+        return found!;
+      }),
+  };
+}

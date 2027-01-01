@@ -22,7 +22,7 @@ import {
   startWork,
   WORK_HELD,
 } from "../src/work.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, until, type Frame, type Peer } from "./socket.ts";
 
 // Two engines and their links on one computer: more than `waitFor`'s second, on a busy one.
 const settle = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
@@ -44,13 +44,6 @@ const signedIn = (...turns: ScriptStep[][]) => {
   return Object.assign(agent, { look });
 };
 const says = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
-
-async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
-  for (;;) {
-    const frame = await peer.next();
-    if (match(frame)) return frame;
-  }
-}
 
 async function command(me: Peer, kind: string, payload: Frame): Promise<Frame> {
   const id = `c-${++ids}`;

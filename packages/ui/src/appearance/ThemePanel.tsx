@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { haptic } from "../haptics.ts";
 import { CheckIcon, CloseIcon, MinusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { mouseWasLast } from "../kept-focus.ts";
 import { ONE_PANE_BELOW } from "../layout.ts";
 import { useWindowInFront } from "../window-front.ts";
 import { RailNoticeLine } from "../RailActions.tsx";
@@ -217,6 +218,19 @@ function Editor({
   // The lines name it by its name; a new theme not named yet is "your new theme".
   const named = name.trim() || (editing ? editing.name : "");
   useEffect(() => themePanel.report(changed, named), [changed, named]);
+
+  // Closed, the panel gives the keyboard back to what opened it. Taken once: StrictMode runs this again
+  // with the keyboard already in the panel.
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    opener.current ??= document.activeElement as HTMLElement | null;
+    return () => {
+      requestAnimationFrame(() => {
+        if (!mouseWasLast() && document.activeElement === document.body)
+          opener.current?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
 
   // Opened, or brought forward: the panel takes the keyboard, at its first field. Minimized, the
   // pill does.

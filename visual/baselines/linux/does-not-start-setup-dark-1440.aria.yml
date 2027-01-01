@@ -1,0 +1,41 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your first bot runs on Codex. Clawtrate keeps its chats on this PC.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Claude Code is installed, but it doesn't start.
+      - paragraph: Run this in PowerShell to install it again, then press Check again.
+      - code: irm https://claude.ai/install.ps1 | iex
+      - button "Copy"
+      - button "Check again"
+      - button "Get help"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Your ChatGPT plan
+      - status: Ready
+  - paragraph: You're set.
+  - button "Set up your first bot"
+- status

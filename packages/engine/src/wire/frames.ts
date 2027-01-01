@@ -395,6 +395,12 @@ export interface Message {
    */
   from?: PersonShown;
   /**
+   * With a team, on a message a person sent: it doesn't name this app's person as its sender, so the
+   * engine refuses them to have it sent again at a plan's reset (`message.at-reset`), and no other
+   * message goes with it (`saidInto`). Absent from an engine before it.
+   */
+  notAtReset?: true;
+  /**
    * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
    * the person's own. Also on one with no `from`, where the label over the message before it stands
    * for it too. An app from before this leaves it alone.
@@ -484,17 +490,27 @@ export type ServiceLinking =
   | { step: "browser"; service: ChatService }
   /** Allowed there, and waiting for the person to use the app in the place they choose. */
   | { step: "command"; service: ChatService; person: string | null }
-  /** `laterIgnored`: the person used the app somewhere else since, and the place stays the first. */
+  /**
+   * `laterIgnored`: the person used the app somewhere else since, and the place stays the first.
+   * `elsewhere`: another engine has that place of theirs. A confirm with `instead` ends it there.
+   */
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       chosenAt: number | null;
       laterIgnored: boolean;
+      elsewhere?: true;
     } & ServiceLinkPlace)
   | { step: "linking"; service: ChatService; botId: string }
   /** `appId`: the app's own id at the service, when the person signed in there for this link. */
   | { step: "linked"; service: ChatService; linkId: string; appId?: string }
-  | { step: "ended"; service: ChatService; why: "cancelled" | "expired" | "admin" | "refused" };
+  /** `unsure`: after a confirm with `instead`, whether the link on the other engine ended. */
+  | {
+      step: "ended";
+      service: ChatService;
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure";
+    };
 
 /** Slack and Discord, to the original owner and an Owner, on an engine whose build offers them. */
 export interface ShellServiceLinks {
@@ -503,10 +519,14 @@ export interface ShellServiceLinks {
   reachable: boolean;
   /** The channel service doesn't take this engine before it is updated. Not said: nothing of that. */
   outdated?: true;
+  /** Where the app is added to a Discord server. Left out where Discord isn't offered. */
+  addToServer?: string;
   links: ServiceLink[];
   /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
   cannotLink: { botId: string; why: BotAgent | "other" }[];
   linking: ServiceLinking | null;
+  /** Which linking that is, while it is under way: what `serviceLinks.cancel` ends. */
+  linkingId?: string;
   /**
    * What waits for the person this shell is for, or is going out for them, with no word of it:
    * `serviceLinks.waiting` gives those. It changes with each step of one. An engine before this
@@ -753,7 +773,7 @@ export const REPLY_PREVIEW_CHARS = 512;
  * What a person said into the run of their message `first`, that one first and the rest in order:
  * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
  * run and those it retries. A message that got a run of its own is in none of them, and one that
- * `went` again by itself has gone already.
+ * `went` again by itself has gone already. One marked `notAtReset` goes with no other.
  */
 export function saidInto(
   first: Message,
@@ -764,6 +784,8 @@ export function saidInto(
   const more = messages.filter(
     (each) =>
       each.id !== first.id &&
+      !first.notAtReset &&
+      !each.notAtReset &&
       each.role === "person" &&
       // A client sent it: no routine's, no other bot's and none of the engine's own words.
       each.commandId !== null &&
@@ -3162,10 +3184,11 @@ export type ReferenceOrigin = { kind: "file"; name: string } | { kind: "passage"
 
 /**
  * Who saved a memory item: the person, a bot in one of its turns, or nobody recorded ("earlier").
- * `from`: the reference the person saved it from, when they gave one.
+ * `from` names a Knowledge reference. `importedFile` names a local file the person picked
+ * for its notes without giving the bot the file.
  */
 export type MemorySource =
-  | { by: "person"; from?: ReferenceOrigin }
+  | { by: "person"; from?: ReferenceOrigin; importedFile?: string }
   | { by: "bot"; botId: string; taskId: string; turnId: string | null }
   | { by: "earlier" };
 
@@ -3691,6 +3714,8 @@ export interface SubscriptionSignIn {
   lastSignInId?: string | null;
   /** As on an agent's row (#6713). */
   signingInId?: string | null;
+  /** As on an agent's row (#8994). */
+  signInSlow?: true;
   /**
    * On a named one only: when the look that found `state` ended, by the engine's clock. Absent until
    * one of its own has finished; a default one's is on its agent's row. It moving alone sends no
@@ -3936,6 +3961,11 @@ export interface ShellAgent {
    */
   launcherRefused?: true;
   /**
+   * With `unchecked` only: the program is there and doesn't start, not even to say its version.
+   * One that Windows doesn't start at all is `launcherRefused`.
+   */
+  doesntStart?: true;
+  /**
    * With `unknown` only: the program isn't signed in, and all it can run are its own models.
    * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
    */
@@ -3971,7 +4001,8 @@ export interface ShellAgent {
   updateFrom?: string;
   /**
    * With `programNeeds`, on Windows: the last look found the very copy the one before it found, the
-   * same file saying the same version. Never where it is: that is a path of the person's.
+   * same file saying the same version. Never where it is: that is a path of the person's. With one
+   * that doesn't start, on any system: the same file, not changed since.
    */
   sameCopy?: true;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
@@ -4032,7 +4063,7 @@ export interface ShellAgent {
    * not there while its installer hasn't named a step. Absent from an engine from before it.
    */
   installStep?: InstallStep;
-  /** The size of the download, in the installer's own words, when it gives one. */
+  /** The size of the download, in the installer's own words, or how much of it is there (`45%`). */
   installSize?: string;
   /** That install has gone on for `INSTALL_SLOW_MS`. */
   installSlow?: true;
@@ -4043,6 +4074,12 @@ export interface ShellAgent {
   installUnfinished: boolean;
   /** While the sign-in program the engine started runs. */
   signingIn: boolean;
+  /**
+   * That sign-in, whose page opens on the engine's computer, has waited for `SIGN_IN_SLOW_MS`, and
+   * its program still runs: the page may not have opened. Only Claude Code's and Codex's own, and
+   * only told to an app that starts them.
+   */
+  signInSlow?: true;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
   /**
@@ -4191,6 +4228,12 @@ export interface ShellTask extends Task {
    * only to who may write in the task. Absent while one can join, and from an engine before it.
    */
   sendsApart?: true;
+  /**
+   * While a turn of it runs: the messages waiting in it that `queued.send-now` would not tell to that
+   * turn, by their ids, as the turn holds words that aren't their person's alone. Said only to who
+   * may write in the task. Absent while there are none, and from an engine before it.
+   */
+  waitingApart?: string[];
   /**
    * While a run of it is in progress, one a request holds included: the machine bots work on it runs
    * on, by its session's id, whatever its bot moved to since; null for this engine's own computer.
@@ -4656,6 +4699,8 @@ export interface HelpProgram {
   state: AgentState;
   /** With `not-found` (`ShellAgent.launcherRefused`); absent from an engine before it. */
   launcherRefused?: true;
+  /** The program is there and doesn't start (`ShellAgent.doesntStart`), whatever `state` a bot's own is in. */
+  doesntStart?: true;
   version?: string;
   /** The command a person runs to sign in, where it is the program's own; null otherwise. */
   signInCommand: string | null;
@@ -5124,6 +5169,8 @@ export interface ShellMove {
    * go once it is taken out.
    */
   cantGo?: string;
+  /** Where the unfinished copy is, for someone who can manage this move. */
+  unfinished?: { engineId: string; botId: string; createdAt: number };
 }
 
 /**

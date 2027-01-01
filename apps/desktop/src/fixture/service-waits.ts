@@ -34,7 +34,7 @@ import {
 } from "@clawtrate/core";
 import { OPEN_BOT, OPEN_TASK } from "./data.ts";
 import { folded, message, turn, type TaskRows } from "./engine-task.ts";
-import { DESK, servicesScene } from "./service-links.ts";
+import { ANSWERS, DESK, servicesScene } from "./service-links.ts";
 
 const SCENES = [
   "reply",
@@ -130,9 +130,15 @@ let cards: ServiceWaitCard[] = [];
 let presses: "taken" | "refused" | "held" = "taken";
 
 const told = (): TaskServiceWait[] =>
-  cards.flatMap(({ at, place, seq, service, stands, workspace }) =>
+  cards.flatMap(({ at, channel, place, seq, service, stands, workspace }) =>
     stands === "start" || stands === "post" || stands === "posting"
-      ? [{ seq, stands, service, place, ...(workspace && { workspace }), at }]
+      ? [
+          {
+            ...{ seq, stands, service, place, at },
+            ...(workspace && { workspace }),
+            ...(channel && { channel }),
+          },
+        ]
       : [],
   );
 
@@ -155,6 +161,13 @@ const withWaits = (state: ClawtrateState): ClawtrateState => {
 export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number): ClawtrateState {
   const messages: NonNullable<TaskRows["messages"]> = [];
   const turns: NonNullable<TaskRows["turns"]> = [];
+  const source =
+    scene === "unnamed" || scene === "expired"
+      ? ANSWERS.rota
+      : scene === "first" || scene === "closed"
+        ? ANSWERS.slack
+        : DESK;
+  const link = { ...source, botId: OPEN_BOT };
   cards = ROWS[scene].flatMap((row, index): ServiceWaitCard[] => {
     const { ago = 5, ask = ASK, place = "#desk", reply, service = "slack", stands = "post" } = row;
     const { from, here, read, readFirst, workspace } = row;
@@ -201,6 +214,7 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
       sentAt,
       messageId,
       turnId: stands === "start" ? null : turnId,
+      ...(stands === "post" && !link.direct && { link, channel: { linkedAt: link.linkedAt } }),
       ...(readFirst && { direct: true as const, readFirst }),
       ...(read && { read }),
       ...(stands !== "start" && {
@@ -220,7 +234,7 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
   const linked = servicesScene("answers", state);
   return withWaits({
     ...linked,
-    serviceLinks: { ...linked.serviceLinks!, links: [{ ...DESK, botId: OPEN_BOT }] },
+    serviceLinks: { ...linked.serviceLinks!, links: [link] },
     transcripts: {
       ...state.transcripts,
       [OPEN_TASK]: {

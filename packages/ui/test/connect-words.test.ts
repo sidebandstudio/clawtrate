@@ -9,6 +9,7 @@ import {
   canDisconnect,
   canSignIn,
   connectedLine,
+  emptyLine,
   goesTo,
   goesWithout,
   groupLine,
@@ -72,6 +73,14 @@ describe("connecting a Google account", () => {
     expect(throughServer(["slack"])).toMatch(/^If you ask in Slack, the bot's answer/);
   });
 
+  it("#9282: with no connection yet, Slack and Discord are named only where this build can link them", () => {
+    expect(emptyLine([])).toBe("Connect an account to choose what bots can do.");
+    expect(emptyLine(["slack", "discord"])).toBe(
+      "Connect an account to choose what bots can do. Add Slack or Discord to write to them there.",
+    );
+    expect(emptyLine(["slack"])).toMatch(/ do\. Add Slack to write to them there\.$/);
+  });
+
   it("#4249: each way a sign-in ends without an account has its own sentence, and one never known is not tried again", () => {
     const kinds = [
       "cancelled",
@@ -92,10 +101,18 @@ describe("connecting a Google account", () => {
       "group-unavailable",
       "account-mismatch",
     ]);
-    // Another row has the new account's address: pressing again can't change that, the list can.
+    // Google can be the one that said no.
+    expect(signInEnded("cancelled", ask).text).not.toMatch(/you/i);
+    expect(
+      signInEnded("unknown", { kind: "add", connectionId: "desk", group: "mail" }).text,
+    ).toContain("this account");
+  });
+
+  it("#8061: an address collision leaves the new account unconnected and a wrong reconnect can be retried", () => {
+    const ask: GoogleSignInAsk = { kind: "connect", groups: ["mail"] };
     const elsewhere = signInEnded("account-mismatch", ask);
     expect(elsewhere).toEqual({
-      text: "This account is already in your list.",
+      text: "This address is already in your list. The new account wasn't connected.",
       again: false,
       listed: true,
     });
@@ -106,11 +123,6 @@ describe("connecting a Google account", () => {
         groups: ["mail"],
       }),
     ).toEqual({ text: "That isn't the account you chose. Try again.", again: true });
-    // Google can be the one that said no.
-    expect(signInEnded("cancelled", ask).text).not.toMatch(/you/i);
-    expect(
-      signInEnded("unknown", { kind: "add", connectionId: "desk", group: "mail" }).text,
-    ).toContain("this account");
   });
 
   it("#4249: a new account says what it was connected without, and that bots have no access", () => {

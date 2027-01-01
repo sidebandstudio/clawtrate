@@ -7,6 +7,7 @@ import {
   type OutgoingMessage,
   type UpdateInspectionFailure,
 } from "@clawtrate/core";
+import { updateNeedsRoom } from "@clawtrate/engine/update-words";
 import { hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
@@ -144,6 +145,14 @@ export function restartCapability(s: DesktopUpdateSnapshot) {
     s.state.offerId === s.install.offerId
     ? s.install
     : null;
+}
+
+/** Why a downloaded update waits, while it needs room this computer doesn't have; else null. */
+export function needsRoomLine(s: DesktopUpdateSnapshot): string | null {
+  const room = restartCapability(s)?.needsRoom;
+  if (!room) return null;
+  const stays = s.runningVersion ? versionLabel(s.runningVersion, s.runningTrack) : "this version";
+  return updateNeedsRoom(room, stays);
 }
 
 export function handoffLocked(state: DesktopUpdateState) {

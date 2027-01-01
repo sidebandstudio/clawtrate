@@ -94,6 +94,7 @@ export function BotFile({
   const [phase, setPhase] = useState<BotFilePhase>({ status: "ready" });
   const {
     viewer,
+    inFront,
     active: activePreview,
     reading: previewReading,
     opener,
@@ -101,6 +102,12 @@ export function BotFile({
     setError: setPreviewError,
     open: openFile,
   } = usePreview(taskKey, drawnOn, onOpen);
+  useLayoutEffect(() => {
+    if (!inFront)
+      setPhase((phase) =>
+        phase.status === "reading" || phase.status === "sharing" ? { status: "ready" } : phase,
+      );
+  }, [inFront]);
   const view = botFileView(file, phase, canLoad, engine, handedFile !== undefined);
   const size = file.sizeBytes === null ? "" : attachedSize(file.sizeBytes);
   const detail = [place, size].filter(Boolean).join(" · ");
@@ -132,7 +139,7 @@ export function BotFile({
 
   // A page saves the version drawn in its place, which may be a later one.
   const save = (saved: ChatFile = file) => {
-    if (view.busy || activePreview.current) return;
+    if (!inFront || view.busy || activePreview.current) return;
     setPreviewError(null);
     const shown = viewer.current;
     const source = { getState: client.store.get, subscribe: watchMachine(client.store) };
@@ -317,24 +324,36 @@ export function BotDocument({
   const { engine } = useRuntime();
   const { c } = useTheme();
   const { reading, opener, error, open } = usePreview(taskKey, drawnOn, onOpen);
-  const first = files[0]!;
-  const views = files.map((file) => botFileView(file, { status: "ready" }, canLoad, engine));
+  const large = files.filter((file) => isTooLargeToSave(file.sizeBytes));
+  const small = files.filter((file) => !isTooLargeToSave(file.sizeBytes));
+  const first = small[0] ?? files[0]!;
+  const views = small.map((file) => botFileView(file, { status: "ready" }, canLoad, engine));
   const canRead = views.map((view) => view.action !== null);
-  const thumbnail = useThumbnail(first, taskKey, drawnOn, onScreen && canRead[0]!);
+  const thumbnail = useThumbnail(first, taskKey, drawnOn, onScreen && !!canRead[0]);
   const tried = useRef<Parameters<typeof open>>([first]);
   const formats = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   const openFormat = (chip?: number) => {
     const index = chip ?? 0;
-    const file = files[index]!;
+    const file = small[index]!;
     const id = file.artifactId;
     if (!canRead[index] || id === null) return;
     tried.current =
       chip === undefined ? [file] : [file, { focusOnClose: () => formats.current.get(id) }];
     open(...tried.current);
   };
+  const saves = large.length > 0 && (
+    <BotFiles
+      files={large}
+      taskKey={taskKey}
+      drawnOn={drawnOn}
+      canLoad={canLoad}
+      onScreen={onScreen}
+      fill
+    />
+  );
   // Why none of its formats opens, when none does; else what the last press came to.
   const note =
-    (reading ? W.reading : error?.note) ?? (canRead.some(Boolean) ? null : views[0]!.note);
+    (reading ? W.reading : error?.note) ?? (canRead.some(Boolean) ? null : views[0]?.note);
   return (
     <View
       testID="bot-document"
@@ -384,7 +403,7 @@ export function BotDocument({
         </Txt>
       </Pressable>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 6 }}>
-        {files.map((file, index) => (
+        {small.map((file, index) => (
           <Pressable
             key={`${file.artifactId ?? "none"}:${index}`}
             ref={(button) => {
@@ -420,6 +439,7 @@ export function BotDocument({
           </Pressable>
         ))}
       </View>
+      {saves}
       {note && (
         <Txt testID="bot-file-note" size={S["text-sm"]} color="text-muted">
           {note}

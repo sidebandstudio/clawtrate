@@ -165,10 +165,11 @@ export function HelpSheet({
     field.set("");
     setTyped("");
   };
-  // A moved folder is confirmed only on the computer, in Settings.
+  // A moved folder is confirmed only on the computer, in Settings, and a program that doesn't start
+  // is installed again only there.
   const offeredFix = ({ fix }: HelpCheck) =>
     fix === "reconnect" ||
-    fix === "install" ||
+    (fix === "install" && !program?.doesntStart) ||
     fix === "sign-in" ||
     (fix === "subscription" && bot !== undefined) ||
     (fix === "model" && onModel !== undefined)

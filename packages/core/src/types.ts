@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import type { ShownWidget } from "./widgets.ts";
 import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
@@ -339,6 +340,11 @@ export type ConnectionState = {
   engine?: true;
   /** The host started this engine from its own build. A separately installed service has no mark. */
   bundledEngine?: true;
+  /**
+   * That engine ended and a full disk keeps it closed. Its host looks again every few minutes, and
+   * at once for a Try again.
+   */
+  diskFull?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
    * the engine's owner there, the computer's name to a paired app or to an owner's on another
@@ -992,6 +998,11 @@ export type Task = {
    */
   sendsApart?: true;
   /**
+   * On the engine, while a run of it goes on: the waiting messages that run can't be told, by their
+   * ids, as it holds someone else's words.
+   */
+  waitingApart?: string[];
+  /**
    * On the engine, the machine its run in progress is on (`WorkMachine.id`), whatever its bot moved
    * to since; null for the engine's own computer. Absent with no run in progress, and from an engine
    * that doesn't say.
@@ -1492,6 +1503,11 @@ export type TranscriptItem = {
   /** On the engine, a message in the person's place of a chat brought over from another app. */
   broughtOver?: true;
   /**
+   * On the engine, with a team: it refuses this person to have the message sent again at a plan's
+   * reset. An engine from before says nothing, and refuses the press.
+   */
+  notAtReset?: true;
+  /**
    * On the engine, with a team, to a Member: the message isn't theirs to cancel, take back, send
    * now, delete or unlink.
    */
@@ -1777,7 +1793,7 @@ export type EngineAgent = {
   installing: boolean;
   /** What an install does now, while the engine knows it. */
   installStep?: InstallStep;
-  /** The size of its download, in the installer's own words, when it gives one. */
+  /** The size of its download, in the installer's own words, or how much of it is there (`45%`). */
   installSize?: string;
   /** It has gone on for half a minute. */
   installSlow?: true;
@@ -1790,6 +1806,11 @@ export type EngineAgent = {
    * it. Absent from an engine from before it.
    */
   launcherRefused?: true;
+  /**
+   * With `unchecked`: it is there and doesn't start, and `installCommand` installs that copy again.
+   * Absent from an engine from before it.
+   */
+  doesntStart?: true;
   /**
    * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
@@ -1818,11 +1839,13 @@ export type EngineAgent = {
   updateTo?: string;
   /** The same, where any later one will do too. */
   updateFrom?: string;
-  /** On Windows, too old: the last look found the same copy as the one before, not updated since. */
+  /** Too old, or not starting: the last look found the same copy as the one before, not changed since. */
   sameCopy?: true;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
+  /** That sign-in has waited a while on its own page here, which may not have opened. */
+  signInSlow?: true;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
   /**
@@ -1933,6 +1956,8 @@ export type EngineUpdateState =
       detail?: EngineUpdateDetail;
       /** With `no-room`: how many bytes more have to be free, where the engine said it. */
       missing?: number;
+      /** With `no-room`: how many have to be free and how many are, where the engine said both. */
+      room?: UpdateRoom;
       ssh?: EngineUpdateSsh;
     };
 
@@ -2140,15 +2165,17 @@ export type AgentAskEnd =
   | { refused: string; kind?: AskEndKind | "connection-lost" };
 
 /**
- * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
- * code, are for the screen that asked alone: never kept in the state, a log or an error.
+ * How `signInAgent` started: the engine's own answer. An address, and the device way's code, are for
+ * the screen that asked alone: never kept in the state, a log or an error.
  */
 /**
  * `id`, on a start: that sign-in's own mark, which its end carries as the agent's `lastSignInId`;
- * absent from an engine that doesn't give one.
+ * absent from an engine that doesn't give one. `link`, on one whose page opens on this computer: that
+ * page's address, where its program printed one, and with `takesCode` the page can end on a code for
+ * `sendAgentSignInCode`.
  */
 export type AgentSignInStart =
-  | { result: "started" | "already"; id?: string }
+  | { result: "started" | "already"; id?: string; link?: string; takesCode?: true }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
   /**
@@ -3358,6 +3385,8 @@ export interface ServiceLinksState {
   reachable: boolean;
   /** Not reachable because the engine is too old for the channel service: it has to be updated. */
   outdated?: true;
+  /** Where Clawtrate is added to a Discord server, so a mention there is heard. */
+  addToServer?: string;
   links: ServiceLink[];
   /**
    * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that
@@ -3370,6 +3399,8 @@ export interface ServiceLinksState {
    * sends it to that device alone: no other device of the person can finish it.
    */
   linking: ServiceLinking | null;
+  /** Which linking that is, while it is under way: a Cancel names the one it stands beside. */
+  linkingId?: string;
 }
 
 /** Where a link answers, by the service's own stable ids and as it names the place. */
@@ -3475,6 +3506,8 @@ export interface TaskServiceWait {
   place: string | null;
   /** The Slack workspace a channel is in, where the engine gave its name. Never of direct messages. */
   workspace?: string;
+  /** What distinguishes the linked channel in Settings, without its address. */
+  channel?: { linkedAt: number; sameName?: true; server?: string };
   /** When the message got here. */
   at: number;
 }
@@ -3482,6 +3515,8 @@ export interface TaskServiceWait {
 /** What waits, or what became of it, with its words: read for the open task and kept nowhere. */
 export interface ServiceWaitCard extends Omit<TaskServiceWait, "stands"> {
   stands: ServiceWaitStands;
+  /** The open channel, for the link to it on the card. */
+  link?: ServiceLink;
   /** It came in its person's own direct messages there. */
   direct?: true;
   /** The message it is about, as the task's transcript has it. */
@@ -3544,10 +3579,13 @@ export type ServiceLinking =
   | ({
       step: "confirm";
       request: string;
+      person?: string;
       /** When the command or mention that chose the place was used; null where none chose it. */
       chosenAt: number | null;
       /** The person mentioned the app somewhere else since: the place stays the first. */
       laterIgnored: boolean;
+      /** A bot on another of their computers answers there, and stops once it is linked here. */
+      elsewhere?: true;
     } & ServiceLinkPlace)
   /** Confirmed: the engine is making the link. */
   | { step: "linking"; service: ChatServiceName; botId: string }
@@ -3555,10 +3593,11 @@ export type ServiceLinking =
   | { step: "linked"; service: ChatServiceName; linkId: string; appId?: string }
   /**
    * Ended with no link and nothing changed. `admin`: the workspace's admin has to approve the app
-   * first. `expired`: it took too long. `refused`: the service or the engine refused it.
+   * first. `expired`: it took too long. `refused`: the service or the engine refused it. `unsure`:
+   * no link either, but the bot on another of their computers may have stopped there (`elsewhere`).
    */
   | {
       step: "ended";
       service: ChatServiceName;
-      why: "cancelled" | "expired" | "admin" | "refused";
+      why: "cancelled" | "expired" | "admin" | "refused" | "outdated" | "unsure";
     };

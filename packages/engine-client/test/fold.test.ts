@@ -1289,20 +1289,34 @@ it("#6664: a draft's card closes with its reason as the bot's access ends, live 
   };
   const action = { kind: "access", draft };
   const opened = event("request.changed", { ...asked, status: "open", action });
+  const answered = event("request.answered", { ...ids, answer: { optionId: "allow_once" } });
   const ended = event("request.changed", {
     ...asked,
     status: "dismissed",
     action: { ...action, accessEnded: true },
   });
-  const cards = (...events: StoredEvent[]) =>
-    transcriptOf("t1", applyEvents(empty, events), 5).approvals;
-  expect(cards(opened)).toMatchObject([{ status: "pending", draft }]);
-  expect(cards(opened)[0]).not.toHaveProperty("accessEnded");
-  for (const events of [[opened, ended], [ended]])
-    expect(cards(...events)).toMatchObject([{ status: "closed", draft, accessEnded: true }]);
-  const answered = event("request.answered", { ...ids, answer: { optionId: "allow_once" } });
-  const allowed = cards(opened, answered, ended);
-  expect(allowed).toMatchObject([{ status: "allowed", decision: "allow-once" }]);
+  const cards = (record: TaskRecord) => transcriptOf("t1", record, 5).approvals;
+  const pending = cards(applyEvents(empty, [opened]));
+  expect(pending).toMatchObject([{ status: "pending", draft }]);
+  expect(pending[0]).not.toHaveProperty("accessEnded");
+  const closed = applyEvents(empty, [opened, ended]);
+  const reloaded = fromSnapshot({
+    t: "task.snapshot",
+    taskId: "t1",
+    sequence: closed.sequence,
+    task,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [...closed.requests],
+    earlier: false,
+  });
+  for (const record of [closed, applyEvents(empty, [ended]), reloaded])
+    expect(cards(record)).toMatchObject([{ status: "closed", draft, accessEnded: true }]);
+  const afterAnswer = applyEvents(empty, [opened, answered, ended]);
+  expect(afterAnswer.sequence).toBe(ended.sequence);
+  const allowed = cards(afterAnswer);
+  expect(allowed).toMatchObject([{ status: "allowed", decision: "allow-once", draft }]);
   expect(allowed[0]).not.toHaveProperty("accessEnded");
 });
 
@@ -4193,12 +4207,13 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
   /** Each of the bot's messages, with the message whose thread it is in. */
   const threads = (events: StoredEvent[], from = empty) => {
     const record = applyEvents(from, events);
-    const said = transcriptOf("t1", record, 5).items.flatMap(({ blocks: [block], role }) =>
+    const { items } = transcriptOf("t1", record, 5);
+    const said = items.flatMap(({ blocks: [block], role }) =>
       role === "assistant" && block?.kind === "text"
         ? [[block.text, block.replyToId ?? null] as const]
         : [],
     );
-    return { record, said: Object.fromEntries(said) };
+    return { record, items, said: Object.fromEntries(said) };
   };
 
   it("#7782: is in that thread, its progress and the answers in the chat are not", () => {
@@ -4285,15 +4300,23 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
   });
 
   it("#7782: stays in the thread past an answered question, in its run and after it", () => {
-    const question = event("request.changed", {
-      ...{ turnId: "u2", requestId: "q1", kind: "question", prompt: "Which bed?" },
-      ...{ options: [{ id: "north", label: "North" }], status: "pending" },
-    });
     const answers = { turnId: "u2", requestId: "q1" };
-    const asking = [...first, person("m2", 3, { startsTurn: "u2", ...inThread }), began("u2")];
+    const asking = [
+      ...first,
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      began("u2"),
+      event("request.changed", {
+        ...answers,
+        kind: "question",
+        prompt: "Which bed?",
+        options: [{ id: "north", label: "North" }],
+        status: "open",
+      }),
+    ];
+    const answer = { optionId: "north" };
     const inRun = threads([
       ...asking,
-      question,
+      event("request.answered", { ...answers, answer }),
       person("a1", 4, { turnId: "u2", answers }),
       bot("b2", "u2", 5),
       ended("u2"),
@@ -4301,14 +4324,18 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
     expect(inRun.said).toEqual({ b1: null, b2: "b1" });
     const later = threads([
       ...asking,
-      question,
       ended("u2"),
+      event("request.answered", { ...answers, answer }),
       person("a1", 4, { startsTurn: "u3", answers }),
       began("u3"),
       bot("b3", "u3", 5),
       ended("u3"),
     ]);
     expect(later.said).toEqual({ b1: null, b3: "b1" });
+    for (const { record, items } of [inRun, later]) {
+      expect(record.requests).toMatchObject([{ id: "q1", status: "answered", answer }]);
+      expect(items.find(({ id }) => id === "a1")?.answers?.id).toBe("u2:q1");
+    }
   });
 
   it("#7782: joins the thread once an earlier page brings the question", () => {

@@ -13,12 +13,14 @@ import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   defaultWorkHome,
+  DISK_FULL_LINE,
   FILE_NOT_REMOVED_LINE,
   NO_SPACE_LINE,
   ownEnvironment,
   realAgents,
   realEngineOptions,
   RecordTooNewError,
+  SCHEMA_VERSION,
   setUpStarter,
   startEngine,
   tailscaleStarter,
@@ -55,6 +57,8 @@ export interface EngineReady {
   engineId: string;
   /** For an engine that was copied from another Mac: the id of the first one. */
   copiedFrom?: string;
+  /** The schema it keeps its record in. */
+  schema?: number;
 }
 
 /**
@@ -90,6 +94,8 @@ export interface EngineHeld {
   copyGone?: true;
   /** What blocks it is that another program has the record itself: no update need be under way. */
   record?: true;
+  /** What blocks it is a full disk or quota, which more room ends by itself. */
+  diskFull?: true;
 }
 
 /**
@@ -279,6 +285,7 @@ function heldOf(error: unknown): EngineHeld | undefined {
     ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
     ...(copyGone === true && { copyGone }),
     ...(record === true && { record }),
+    ...(why === "blocked" && detail === DISK_FULL_LINE && { diskFull: true }),
   };
 }
 
@@ -435,7 +442,7 @@ export function serveEngine(
         ({ port, engineId, copiedFrom }) => {
           if (!stopped)
             main.postMessage({
-              ...{ type: "ready", port, engineId },
+              ...{ type: "ready", port, engineId, schema: SCHEMA_VERSION },
               ...(copiedFrom !== undefined && { copiedFrom }),
             });
         },

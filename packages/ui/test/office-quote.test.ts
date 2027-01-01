@@ -46,7 +46,7 @@ describe("a passage from a presentation or a Word document", () => {
       }),
     );
     expect(sent).toContain(
-      '<p class="sent-quote-from">trail-report.docx · in a table under &lt;b&gt;Costs&lt;/b&gt; ⟨U+202E⟩B2⟨U+202C⟩</p>',
+      '<p class="sent-quote-from"><bdi>trail-report.docx · in a table under &lt;b&gt;Costs&lt;/b&gt; ⟨U+202E⟩B2⟨U+202C⟩</bdi></p>',
     );
     expect(sent).not.toContain("<b>Costs");
     expect(sent).not.toContain("‮");

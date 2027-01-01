@@ -6,9 +6,8 @@ import UniformTypeIdentifiers
 /// React Native's multiline field (`RCTUITextView`) pastes text only: with an image alone on the
 /// pasteboard its edit menu has no Paste and Command+V does nothing. While JavaScript listens for
 /// `onPaste`, which the composer does only while its field is focused, Paste is offered for
-/// images too, and a paste of images copies each into the app's cache and hands the copies over
-/// instead of pasting anything into the text. With no listener, and with no image on the
-/// pasteboard, the field's own paste runs unchanged.
+/// images too. Paste copies each image into the app's cache, hands the copies over and inserts
+/// only the accompanying words. Without a listener or an image, the field's own paste runs unchanged.
 ///
 /// The pasteboard is read only inside `paste:`, the person's own Paste or Command+V, so iOS asks
 /// nothing. `hasImages`, asked as the edit menu is built, reads no content. Universal Clipboard's
@@ -42,7 +41,8 @@ public final class ClawtratePasteModule: Module {
     if let method = class_getInstanceMethod(field, paste) {
       let previous = unsafeBitCast(method_getImplementation(method), to: Paste.self)
       let block: @convention(block) (AnyObject, AnyObject?) -> Void = { view, sender in
-        if !ClawtratePasteModule.takeImages() { previous(view, paste, sender) }
+        if let field = view as? UITextView, ClawtratePasteModule.takeImages(field) { return }
+        previous(view, paste, sender)
       }
       ClawtratePasteModule.replace(field, method, imp_implementationWithBlock(block))
     }
@@ -72,7 +72,7 @@ public final class ClawtratePasteModule: Module {
   private static let kept: [UTType] = [.png, .jpeg, .gif, .webP]
 
   /// Copies the pasteboard's images and hands them over; false when this paste isn't for images.
-  private static func takeImages() -> Bool {
+  private static func takeImages(_ field: UITextView) -> Bool {
     let board = UIPasteboard.general
     guard listening, let module = current, board.hasImages else { return false }
     let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -114,6 +114,11 @@ public final class ClawtratePasteModule: Module {
         "mimeType": form.preferredMIMEType ?? "image/png",
       ])
     }
+    let names = board.itemProviders
+      .filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+      .compactMap(\.suggestedName)
+    let words = pastedWords(board.strings ?? [], names: names)
+    if !words.isEmpty { field.insertText(words) }
     module.sendEvent("onPaste", ["files": files, "unread": unread])
     return true
   }

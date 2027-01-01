@@ -398,7 +398,6 @@ export function useSkillsSection({
   }, [place, engineId]);
   const error = refused?.of === place ? refused : null;
 
-  // ---------- Reading ----------
   const latest = useRef<Promise<SkillLibrary | null>>(undefined);
   /** The skills as they are now; asked for again meanwhile, the newer answer is everyone's. */
   const load = useCallback((): Promise<SkillLibrary | null> => {
@@ -671,7 +670,6 @@ export function useSkillsSection({
     announce(W.saved("", 0));
   }, [saving, undoing, settled, changeEdit, place, announce]);
 
-  // ---------- Moving between pages ----------
   /** What this page says of the last press goes with the next one, or with the page. */
   const hush = () => {
     setRefused((was) => (was?.of === place ? null : was));
@@ -715,7 +713,6 @@ export function useSkillsSection({
     });
   };
 
-  // ---------- What a press does ----------
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   const line = useRef(Promise.resolve());
   const waiting = useRef(new Set<string>());
@@ -1153,7 +1150,6 @@ export function useSkillsSection({
       });
     });
 
-  // ---------- The pages ----------
   const toldAt = (where: Told["at"]) =>
     told?.at === where && <ToldLine told={told} busy={busy.length > 0} onUndo={undo} />;
   const update = skillRemovalUpdate(

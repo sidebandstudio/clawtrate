@@ -140,7 +140,7 @@ describe("turning it on", () => {
     const refusal = await world.get(`/slack/return?${query}`, { cookie: no.cookie });
     const denied = { kind: "finish", ...(await declined(refusal)) };
     expect(denied.request).toBe(no.request);
-    expect(await engine.call(denied)).toMatchObject(refused("refused"));
+    expect(await engine.call(denied)).toMatchObject(refused("declined"));
     expect(await reads(engine)).toMatchObject(OFF);
     expect(await engine.call(denied)).toMatchObject(refused("expired"));
 

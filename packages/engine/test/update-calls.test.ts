@@ -19,7 +19,7 @@ import {
 } from "../src/update-calls.ts";
 import { callScope } from "../src/wire/scopes.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, serve, until, type Frame, type Peer } from "./socket.ts";
 import type * as UpdateCalls from "../src/update-calls.ts";
 
 // The calls as they are with the switch on; `update-switch.test.ts` has the engine with it off.
@@ -187,6 +187,24 @@ describe("engine.update", () => {
       expect(outcomeOf(`{"refused":"no-room","missing":${missing}}\n`), missing).toEqual(failed);
   });
 
+  it("#8386: passes on what is needed and what is free, and no pair that isn't too little room", () => {
+    const failed = { result: "failed", reason: "no-room", missing: 1_200_000_000 };
+    const outcome = (room: unknown) =>
+      outcomeOf(`${JSON.stringify({ refused: "no-room", missing: 1_200_000_000, room })}\n`);
+    const room = { needed: 3_000_000_000, free: 1_800_000_000 };
+    expect(outcome(room)).toEqual({ ...failed, room });
+    expect(outcome({ ...room, more: "words" })).toEqual({ ...failed, room });
+    for (const other of [
+      ...[undefined, null, 3, "3 GB", {}, { needed: 3 }, { needed: 3, free: "1" }],
+      ...[
+        { needed: 3, free: -1 },
+        { needed: 3, free: 3 },
+        { needed: 1.5, free: 1 },
+      ],
+    ])
+      expect(outcome(other), JSON.stringify(other)).toEqual(failed);
+  });
+
   it("passes on what the program printed last, and nothing it did not say as an answer", () => {
     expect(outcomeOf('{"updated":true,"from":"1.0.0","to":"2.0.0","teamChecked":true}\n')).toEqual({
       result: "updated",
@@ -305,26 +323,20 @@ describe("on the wire", () => {
     const updates = updateCallers({ record, home: "/engine/home", start });
     const server = await serve(record, { callers: updates.callers, updates });
     const me = await owner(server.port);
-    const until = async (found: (frame: Frame) => boolean) => {
-      for (;;) {
-        const frame = await me.next();
-        if (found(frame)) return frame;
-      }
-    };
     me.send({ t: "follow", stream: "shell" });
-    expect(await until((frame) => frame.t === "shell")).not.toHaveProperty("updateWaits");
+    expect(await until(me, (frame) => frame.t === "shell")).not.toHaveProperty("updateWaits");
     me.send({ t: "call", id: "update", kind: "engine.update", payload: {} });
     await expect.poll(() => starts.length).toBe(1);
     sendMessage(record, taskIdOf(createTask(record)), "send-1");
     expect(updates.turnsWait()).toBe(true);
-    await until((frame) => frame.t === "shell" && frame.updateWaits === true);
+    await until(me, (frame) => frame.t === "shell" && frame.updateWaits === true);
     me.send({ t: "call", id: "now", kind: "engine.update", payload: { now: true } });
-    await until((frame) => frame.t === "shell" && !("updateWaits" in frame));
+    await until(me, (frame) => frame.t === "shell" && !("updateWaits" in frame));
     expect(updates.turnsWait()).toBe(false);
     starts[0]!.answer('{"refused":"no-feed"}\n');
     const failed = { ok: true, value: { result: "failed", reason: "no-feed" } };
-    expect(await until((frame) => frame.id === "update")).toMatchObject(failed);
-    expect(await until((frame) => frame.id === "now")).toMatchObject(failed);
+    expect(await until(me, (frame) => frame.id === "update")).toMatchObject(failed);
+    expect(await until(me, (frame) => frame.id === "now")).toMatchObject(failed);
   });
 
   /** A record with one turn begun, and on it each of `asks` open, a question or an approval. */

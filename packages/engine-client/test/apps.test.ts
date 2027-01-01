@@ -561,16 +561,31 @@ describe("apps, against an engine", () => {
     await until(other.client, () => app(other, appId));
     const { botId } = app(other, appId)!;
     const read = await other.apply({ type: "readBotDelete", botId });
-    expect(
-      await other.apply({
-        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
-        ...{ stamp: read.stamp, typed: read.confirm.text },
-      }),
-    ).toEqual({
-      ...{ kind: "unconfirmed", deleteFiles: true, listed: false },
-      message: "Its unsaved apps have changed, and it isn't back on the list.",
+    const kept = Promise.withResolvers<void>();
+    other.hold.when = (frame) => frame.kind === "bot-kept";
+    other.hold.onHeld = kept.resolve;
+    const answer = vi.fn();
+    const pending = other.apply({
+      ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+      ...{ stamp: read.stamp, typed: read.confirm.text },
     });
-  }, 15_000);
+    await kept.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const result = pending.then(answer);
+      other.hold.frames[0]!.deliver();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(answer).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answer).toHaveBeenCalledExactlyOnceWith({
+        ...{ kind: "unconfirmed", deleteFiles: true, listed: false },
+        message: "Its unsaved apps have changed, and it isn't back on the list.",
+      });
+      await result;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("#7342: a bot whose folder is gone comes back on the list with its unsaved app after a refused purge", async () => {
     const { me, address, home, appId } = await setUp();

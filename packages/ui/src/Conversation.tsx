@@ -5,7 +5,6 @@ import { BesideAppContext, ChatApps } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
-import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import type {
   ApprovalCard,
   ReadingContext,
@@ -40,6 +39,7 @@ import {
   isActive,
   isTerminal,
   lastSaidItem,
+  listedBots,
   LIVE_UPDATES_NOT_STARTED,
   mainTaskKey,
   noReplyWords,
@@ -156,7 +156,6 @@ import type { ShownWait } from "./cards/service-waits.ts";
 import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
-  command,
   Composer,
   draftHome,
   followDraft,
@@ -217,6 +216,7 @@ import {
   showAction,
   TurnPictures,
 } from "./actions/index.ts";
+import { ConversationWallpaper } from "./appearance/ConversationWallpaper.tsx";
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
@@ -326,7 +326,7 @@ import {
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
-import { shortcutKeys } from "./shortcut-keys.ts";
+import { command, shortcutKeys } from "./shortcut-keys.ts";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();
@@ -518,7 +518,11 @@ export { cutRow, echoesError, heldByEngine, historyEnding };
 function TaskHeading({ task, bot, shown }: { task: Task; bot: Bot; shown: boolean }) {
   const main = task.isMain === true;
   return (
-    <h1 className={shown && !main ? "task-line" : "task-line visually-hidden"} tabIndex={-1}>
+    <h1
+      className={shown && !main ? "task-line" : "task-line visually-hidden"}
+      dir="auto"
+      tabIndex={-1}
+    >
       {main ? bot.name : task.title}
     </h1>
   );
@@ -3794,6 +3798,8 @@ export function Conversation({
           body={connection.engine ? null : "Loading this gateway's bots."}
           busy
         />
+      ) : listedBots({ bots, tasksByBot }).length > 0 ? (
+        <EmptyState title="Choose a bot" body={null} />
       ) : (
         <EmptyState
           title={cantMakeBots ? NO_BOTS_WORDS.title : "No bots to show"}
@@ -4160,7 +4166,9 @@ export function Conversation({
       {away !== null && (reconnecting !== null || needs?.line?.kind === "approval") && (
         <div className="saved-wait" role="status">
           {/* With no box here there is nothing to keep writing in. */}
-          <span className="other-wrap">{hasComposer ? away : OTHER_WORDS.away}</span>
+          <span className="other-wrap">
+            {hasComposer || connection.diskFull ? away : OTHER_WORDS.away}
+          </span>
         </div>
       )}
       {hasComposer &&
@@ -4251,7 +4259,9 @@ export function Conversation({
               </bdi>
             )}
             {task && !firstRun && task.isMain !== true && (
-              <span className="title-pill-task">{task.title}</span>
+              <span className="title-pill-task">
+                <bdi>{task.title}</bdi>
+              </span>
             )}
             {/* Where the rail isn't, the pill says it syncs. */}
             {saved && (

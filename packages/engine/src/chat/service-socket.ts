@@ -14,6 +14,7 @@ import {
   type ChatHere,
   type ChatLate,
   type ChatPlaceSeen,
+  type ChatDeclined,
   type ChatReadOver,
   type ChatReady,
   type ChatRevoked,
@@ -52,6 +53,7 @@ const HEARD: ReadonlySet<unknown> = new Set([
   "revoked",
   "unrevoked",
   "read-over",
+  "declined",
 ]);
 
 type Body<T> = T extends { t: "call"; id: string } ? Omit<T, "t" | "id"> : never;
@@ -63,11 +65,12 @@ export type ChatHeard =
   | ChatLate
   | ChatRevoked
   | ChatUnrevoked
-  | ChatReadOver;
+  | ChatReadOver
+  | ChatDeclined;
 /** What the service says at a sign-in that the engine goes by. */
 export type ChatReadyHeard = Pick<
   ChatReady,
-  "at" | "links" | "ended" | "stopped" | "late" | "reads" | "reading"
+  "at" | "links" | "ended" | "stopped" | "late" | "requests" | "reads" | "reading"
 >;
 /** `unsent`: nothing left this engine. `lost`: it may have arrived, and no answer to it came. */
 export type ChatCallResult = ChatAnswer | "unsent" | "lost";
@@ -125,6 +128,7 @@ export class ChatSocket {
   #look: (() => void) | undefined;
   #heard = 0;
   #pinged = 0;
+  #proved: number | undefined;
   #since = 0;
   #calling = 0;
 
@@ -141,6 +145,14 @@ export class ChatSocket {
   /** Whether this engine has to be updated before the service takes it. */
   get outdated(): boolean {
     return this.#outdated;
+  }
+
+  /**
+   * When the service surely had this engine last, by this computer's clock: as it signed in, or as
+   * the last ping that was answered went out. The answer itself may be read only after a sleep.
+   */
+  get proved(): number | undefined {
+    return this.#proved;
   }
 
   /** Connects when there is something to connect for, and leaves when there no longer is. */
@@ -237,13 +249,11 @@ export class ChatSocket {
       this.#watch(now, networkThen);
       const socket = this.#socket;
       if (socket !== undefined && this.#on) {
-        if (now - this.#heard >= CHAT_SILENT_MS || now < last) {
-          this.#wait = CHAT_RETRY_FIRST_MS;
-          return this.#cut(socket);
-        }
+        if (this.#slept(socket, now)) return;
+        if (now < last) return this.#again(socket);
         if (now - this.#pinged >= CHAT_PING_MS || networkThen !== network) {
           this.#pinged = now;
-          socket.ping();
+          socket.ping(String(now));
         }
       } else if (
         // Neither makes an engine that is too old a newer one.
@@ -252,6 +262,21 @@ export class ChatSocket {
       )
         this.retry();
     });
+  }
+
+  /**
+   * Whether nothing was heard for so long that the line is dead, or that this clock was put forward.
+   * Then it is cut. Asked before each frame is heard too, or that one would hide it from the look.
+   */
+  #slept(socket: WebSocket, now: number): boolean {
+    if (!this.#on || now - this.#heard < CHAT_SILENT_MS) return false;
+    this.#again(socket);
+    return true;
+  }
+  /** Cuts it, and dials soon. */
+  #again(socket: WebSocket): void {
+    this.#wait = CHAT_RETRY_FIRST_MS;
+    this.#cut(socket);
   }
 
   #dial(): void {
@@ -285,10 +310,17 @@ export class ChatSocket {
       this.#gone(socket);
       if (told) this.#options.changed();
     });
-    socket.on("pong", () => (this.#heard = clock.now()));
+    socket.on("pong", (sent) => {
+      if (this.#socket !== socket) return;
+      const now = clock.now();
+      if (this.#on) this.#proved = Math.max(this.#proved!, Number(String(sent)) || 0);
+      if (!this.#slept(socket, now)) this.#heard = now;
+    });
     socket.on("message", (data, binary) => {
       if (this.#socket !== socket) return;
-      this.#heard = clock.now();
+      const now = clock.now();
+      if (this.#slept(socket, now)) return;
+      this.#heard = now;
       const frame = frameOf(data, binary);
       if (frame === undefined) return this.#cut(socket);
       if (this.#on) {
@@ -316,7 +348,7 @@ export class ChatSocket {
         const answer = { t: "engine", protocol: CHAT_PROTOCOL, key: key.key, signature };
         return socket.send(JSON.stringify(answer));
       }
-      const { at, ended, late: givenUp, links, reading, reads, stopped } = frame;
+      const { at, ended, late: givenUp, links, reading, reads, requests, stopped } = frame;
       if (
         frame.t !== "ready" ||
         frame.engineId !== key.engineId ||
@@ -337,8 +369,10 @@ export class ChatSocket {
       this.#since = this.#pinged = clock.now();
       this.#options.ready({
         ...{ at, links, ended, stopped, late: Array.isArray(givenUp) ? givenUp : [] },
+        requests: Array.isArray(requests) ? requests : [],
         ...(reads === true && { reads, reading: Array.isArray(reading) ? reading : [] }),
       } as ChatReadyHeard);
+      this.#proved = clock.now();
       for (const wait of this.#waiting) wait(true);
       this.#options.changed();
     });

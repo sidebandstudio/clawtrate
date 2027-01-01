@@ -17,6 +17,10 @@ import { z } from "zod";
 export const UPDATE_TOOL_WORDS = {
   notHere: "Clawtrate can't update itself here. Nothing was changed.",
   notChecked: (why: string) => `Clawtrate couldn't look for an update. ${why}`,
+  byApp: (computer: string | undefined) =>
+    `The Clawtrate app${computer === undefined ? "" : ` on ${computer}`} brings its own updates, this part ` +
+    "included. Call check_app_update now, with download true when the person asked for the update " +
+    "itself, and tell them only what it answers.",
   begun: "Clawtrate is being updated already. The task where that was asked says how it ends.",
   waiting:
     "An update is waiting for the bots to finish already. The task where it was asked says how it " +
@@ -40,6 +44,9 @@ function held(context: ToolContext): { updates: AskedUpdates; turnId: string } {
 async function newer(context: ToolContext, updates: AskedUpdates) {
   const found = await context.waitsFor(updates.check());
   const computer = context.computerName?.();
+  // The app there updates it, and the tool for that app is another: nothing failed.
+  if (found.result === "failed" && found.reason === "not-packaged" && found.inApp)
+    return UPDATE_TOOL_WORDS.byApp(computer);
   if (found.result === "failed") return refuse(UPDATE_TOOL_WORDS.notChecked(updates.why(found)));
   if (found.result === "current") return UPDATE_WORDS.newest(computer, found.current);
   if (found.result === "updated") return UPDATE_WORDS.atNextStart(computer, found.to);
@@ -50,9 +57,9 @@ export const checkForUpdate = defineTool({
   name: "check_for_update",
   description:
     "Looks for a newer version of Clawtrate for the computer you run on, as Settings › Updates " +
-    "does. It changes nothing. Use it when the person asks whether Clawtrate there is up to date. " +
-    "It doesn't look for an update of the Clawtrate app they are writing from: check_app_update " +
-    "does. Returns the version it is on and the one that is out.",
+    "does. It changes nothing. Use it when the person asks about that computer by name. For " +
+    '"update Clawtrate" or "is there an update?" call check_app_update first: it looks for the ' +
+    "Clawtrate app they are writing from, which this doesn't. Returns the version it is on and the one that is out.",
   input: {},
   async run(_input, context) {
     const found = await newer(context, held(context).updates);
@@ -66,7 +73,8 @@ export const updateClawtrate = defineTool({
   name: "update_clawtrate",
   description:
     "Updates Clawtrate on the computer you run on to the newest version, as Update engine in " +
-    "Settings › Updates does. Use it only when the person asks for it. It restarts Clawtrate there. " +
+    'Settings › Updates does. Use it only when the person asks for it there; for "update ' +
+    'Clawtrate" alone, check_app_update comes first. It restarts Clawtrate there. ' +
     "This usually takes about a minute. With a long chat history it can take longer. when idle, the " +
     "usual one, waits until no bot is at work, you included, so finish your reply after it. when " +
     "now stops every run at once, yours too, so it always asks the person on a card; use it only " +

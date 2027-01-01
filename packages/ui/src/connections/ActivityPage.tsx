@@ -275,7 +275,10 @@ export function ActivityPage({
               {rows.map((row) => {
                 const who = bots.find((each) => each.id === row.botId);
                 const named = row.botName !== null && who ? who : null;
-                const { title, outcome, advice } = attemptWords(row);
+                const { title, outcome, advice } = attemptWords(
+                  // As the filter names it, so two bots of one name read apart.
+                  named ? { ...row, botName: named.name } : row,
+                );
                 const pressed = row.ability === "send" && row.pressedBy !== undefined;
                 const place = `${row.address} · ${clockTime(row.at)}`;
                 return (

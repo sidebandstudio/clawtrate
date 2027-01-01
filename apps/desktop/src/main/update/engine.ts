@@ -33,6 +33,7 @@ import {
   readAll,
   Transfer,
   type FetchCause,
+  type FindProxy,
   type Trust,
   MAX_FEED_BYTES,
   FEED_TIMEOUT_MS,
@@ -161,6 +162,8 @@ export interface UpdateEngineOptions {
    * as well (`trust`).
    */
   readonly signedFeedKeys?: readonly string[];
+  /** The way the system names for an address. Without it every request is direct. */
+  readonly findProxy?: FindProxy;
   readonly onState?: (state: UpdateState) => void;
   /** Tests only: allow `http://127.0.0.1:<port>`. */
   readonly loopbackHttpForTests?: LoopbackHttpForTests;
@@ -174,6 +177,7 @@ interface Found {
   readonly version: Version;
   readonly releaseDate: string;
   readonly file: FeedFile;
+  readonly record: number | null;
 }
 
 /** Thrown inside a download to end it with a typed cause. */
@@ -223,6 +227,11 @@ export class UpdateEngine {
 
   get offeredBytes(): number | null {
     return this.found?.file.size ?? null;
+  }
+
+  /** The schema the found version keeps its record in; null when its feed doesn't say. */
+  get offeredRecord(): number | null {
+    return this.found?.record ?? null;
   }
 
   /** F-010 now: the last check found a newer version and this build is more than 14 days old. */
@@ -358,7 +367,7 @@ export class UpdateEngine {
       this.releases,
     );
     if (!read.ok) return this.report({ kind: "failed", stage: "check", cause: read.cause });
-    const { version, releaseDate, file } = read.feed;
+    const { version, releaseDate, file, record } = read.feed;
     if (!isNewer(version, this.running)) {
       return this.report({ kind: "up-to-date", latest: formatVersion(version) });
     }
@@ -368,7 +377,7 @@ export class UpdateEngine {
     if (file.size > this.limits.maxDownloadBytes) {
       return this.report({ kind: "failed", stage: "check", cause: "too-large" });
     }
-    this.found = { version, releaseDate, file };
+    this.found = { version, releaseDate, file, record };
     return this.report({ kind: "available", version: formatVersion(version), releaseDate });
   }
 
@@ -380,7 +389,15 @@ export class UpdateEngine {
       Math.min(idleTimeoutMs, feedTimeoutMs),
     ));
     try {
-      const response = await open(url, transfer, limit, this.userAgent, undefined, this.trust);
+      const response = await open(
+        url,
+        transfer,
+        limit,
+        this.userAgent,
+        undefined,
+        this.trust,
+        this.options.findProxy,
+      );
       return await readAll(response, transfer, limit);
     } finally {
       transfer.done();
@@ -449,6 +466,7 @@ export class UpdateEngine {
             this.options.loopbackHttpForTests,
           ),
         this.trust,
+        this.options.findProxy,
       );
       response.once("close", () => {
         if (!response.complete) transfer.recordCause("unreachable");

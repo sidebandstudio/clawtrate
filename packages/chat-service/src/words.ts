@@ -24,7 +24,8 @@ export const LINES = {
     `${bot}'s computer can't be reached right now. If it's back within a day, the answer comes here or in Clawtrate.`,
   /** In the place of that one after a day. */
   wasAway: (bot: string) => `${bot}'s computer wasn't back in time. Ask again.`,
-  gone: (bot: string) => `${bot} isn't in Clawtrate any more. Link another bot there.`,
+  /** Only the link is known to be gone. Its bot may still be in Clawtrate. */
+  gone: () => "No bot is linked here anymore. Link one in Clawtrate.",
   busy: (bot: string) => `${bot} has too much to do right now, so this won't run. Try again soon.`,
   refused: (bot: string) => `${bot} can't answer right now. You can see why in Clawtrate.`,
   /** The engine never gets such a message, so there is nothing to see in Clawtrate. */
@@ -47,12 +48,29 @@ export const LINES = {
   openClawtrate: () => "Open Clawtrate",
   /** To "Ask" by someone with no bot in that workspace. */
   askNotLinked: () => "No bot of yours is linked in Slack.",
+  /** Over the one field in which someone says what their bot should do with a message. */
+  askTitle: () => "Ask my bot",
+  askWhat: (bot: string) => `What should ${bot} do with this message?`,
+  askHint: (bot: string) => `Leave it empty and ${bot} just answers the message.`,
+  ask: () => "Ask",
+  /** In the window, so what they wrote stays there: it was open for longer than Slack takes an answer. */
+  askLate: () =>
+    "This was open for too long. Copy your words, then choose “Ask my bot” on the message again.",
+  /** The same once the link is gone or has another bot. */
+  askChanged: () =>
+    "The bot here was changed or unlinked. Copy your words, then choose “Ask my bot” on the message again.",
+  /** Slack didn't say whether it opened the window. */
+  askUnsure: () => "If no window opened, choose “Ask my bot” on the message again.",
+  cancel: () => "Cancel",
   askElsewhere: () => "No bot of yours is linked in this channel. Ask in one you linked.",
   chosen: () => "Go back to Clawtrate to finish linking this channel.",
   /** The same where a bot of theirs is already: what they wrote there went to none. */
   chosenLinked: () =>
     "Go back to Clawtrate to finish linking this channel. Your message wasn't sent to a bot. If you finish, this bot replaces the one linked here.",
   chosenElsewhere: () => "You're already linking another channel. Finish or cancel that first.",
+  /** In their own conversation once it is linked, which has nothing in it otherwise. */
+  hello: (bot: string) =>
+    `Hi, this is ${bot}. Write to me here. My answer comes in a thread under your message.`,
   /** To a direct message while its writer is linking and has no bot there yet. */
   linking: () => "Go back to Clawtrate to finish linking your bot.",
   onlyYou: () => "Only you can see this.",
@@ -61,6 +79,10 @@ export const LINES = {
   "new-chat": () => "Start a new chat",
   see: () => "See it",
   stop: () => "Stop",
+  /** To whoever pressed it, as the working line alone goes without a word. */
+  stopped: () => "Stopped.",
+  /** To a Stop that never reached the engine, which has too much on its hands. */
+  stopLost: () => "Stop didn't get through. Press it again.",
   notYours: () => "This is for the person who asked.",
   threadName: () => "Clawtrate",
   // In a Discord server everyone reads these, so they say nothing of the bot, its work or the
@@ -76,6 +98,8 @@ export const LINES = {
     `Clawtrate couldn't answer this. ${person} can see why in Clawtrate.`,
   serverNotLinked: (person: string) => `No bot of yours is linked here, ${person}.`,
   serverNewChat: () => "New chat. Ask again here.",
+  noThreadWrite: () =>
+    "Clawtrate can't write in threads here. Someone who runs this server can allow it.",
   noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
   /** To whoever named the role that Discord made for the app. */
   pickApp: () => "To ask Clawtrate, pick the one marked APP in the list.",

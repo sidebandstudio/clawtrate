@@ -135,6 +135,7 @@
   let writes = 0;
   // The host gives the page a place of one size, which it fills and scrolls in.
   let fills = false;
+  let fillStyle;
   let resting = false;
   let errors = 0;
   let painted;
@@ -1146,23 +1147,26 @@
     const animation = playing.get(n);
     if (animation && /^(cancel|finish|pause|play|reverse)$/.test(how)) animation[how]();
   }
+  // The page, and what a component draws it in, reach every edge of the place, however little
+  // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
+  // over the foot of the place (`--inset-bottom`, from the host).
+  function fill(on) {
+    fills = on;
+    fillStyle?.remove();
+    if (!on) return;
+    fillStyle = document.createElement("style");
+    fillStyle.textContent =
+      "html{padding-bottom:var(--inset-bottom,0)}:where(body,#root>:only-child,#root>style:first-child+:last-child){min-height:calc(100vh - var(--inset-bottom,0px))}";
+    document.head.prepend(fillStyle);
+  }
   function start(data) {
     asApp = typeof data.app === "object" && data.app !== null;
     // A page that writes on startup must not bounce between two devices on every refresh.
     synced = data.app?.synced === true;
     keepsValues = data.app?.keepsValues === true;
     copyLimit = data.app?.copyLimit ?? 0;
-    fills = data.fills === true;
+    fill(data.fills === true);
     resting = asApp && data.resting === true;
-    // The page, and what a component draws it in, reach every edge of the place, however little
-    // they have to show. A rule of the page's own wins. Its end scrolls clear of what a phone draws
-    // over the foot of the place (`--inset-bottom`, from the host).
-    if (fills) {
-      const fill = document.createElement("style");
-      fill.textContent =
-        "html{padding-bottom:var(--inset-bottom,0)}:where(body,#root>:only-child,#root>style:first-child+:last-child){min-height:calc(100vh - var(--inset-bottom,0px))}";
-      document.head.prepend(fill);
-    }
     // A previously sent HTML file can be a fragment with no document shell.
     const source = /<html[\s>]/i.test(data.source)
       ? data.source
@@ -1362,6 +1366,12 @@
       resting = data.resting;
       worker?.postMessage({ resting });
       if (!resting) requestAnimationFrame(measure);
+    }
+    // Moved between its chat and Apps. The height it told in the chat is told anew.
+    if (asApp && typeof data.fills === "boolean" && fills !== data.fills) {
+      fill(data.fills);
+      lastHeight = 0;
+      requestAnimationFrame(measure);
     }
     if (typeof data.mark === "boolean") mark(data.mark);
     if (Array.isArray(data.pins)) {

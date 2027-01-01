@@ -1,4 +1,4 @@
-import { chooseArtContrast, sceneCover, type ArtContrast } from "./art-contrast.ts";
+import { chooseArtContrast, ON_RED_TINT, sceneCover, type ArtContrast } from "./art-contrast.ts";
 import type { Look } from "./theme-settings.ts";
 import { contrastOf, hexOf, mix, rgbOf, type Mode } from "./colour.ts";
 import { drawArt } from "./draw-art.ts";
@@ -127,7 +127,10 @@ function checkBound(
                 ]
               : [pane, mix(art, bubble, fills.bubble), mix(art, composer, fills.composer)];
       ratio = Math.min(
-        ...surfaces.flatMap((surface) => inks.map((ink) => contrastOf(ink, surface))),
+        ...surfaces.flatMap((surface) =>
+          // The sixth is `--danger` (`wallpaperColours`).
+          inks.map((ink, i) => contrastOf(ink, surface) * (i === 5 ? ON_RED_TINT : 1)),
+        ),
       );
       return ratio >= 4.5 ? undefined : mode;
     });

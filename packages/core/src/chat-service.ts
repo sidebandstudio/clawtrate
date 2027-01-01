@@ -11,7 +11,7 @@ import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
  * Raised with every change that one side alone would misread. An engine signs in with its own, also
  * at a newer service, which decides. At an older one it doesn't.
  */
-export const CHAT_PROTOCOL = 6;
+export const CHAT_PROTOCOL = 7;
 /** The close code for an engine whose version is too old. It stays the same in every version. */
 export const CHAT_OUTDATED = 4426;
 /** A frame is refused above this, and `text` above its own bound. */
@@ -42,6 +42,11 @@ export const CHAT_FILES_MAX = 10;
  * after a day, so an older one could no longer be told from a new one.
  */
 export const CHAT_SEND_MAX_AGE_MS = 12 * 60 * 60_000;
+/**
+ * How long the service keeps the id of a send, and what an engine that is away has to hear: a Stop
+ * too. A day at most, with time for its alarm to come late.
+ */
+export const CHAT_KEPT_MS = 23 * 60 * 60_000;
 
 export type ChatServiceName = "slack" | "discord";
 /** Every service this build knows. A newer engine may name others. */
@@ -150,13 +155,14 @@ export function chatDirectAddress(at: {
     : null;
 }
 
+/** The service's page that leads to Discord's own, where the app is added to a server. */
+export const CHAT_SERVER_PATH = "/discord/server";
+
 /** How a bot looks on its replies: a name, and one of the pictures on Clawtrate's website. */
 export interface ChatFace {
   name: string;
   picture: string | null;
 }
-
-// --- Signing in ------------------------------------------------------------------------------
 
 /**
  * First, from the service. These four fields, `ChatSignIn` and `chatSignInText` stay as they are in
@@ -222,6 +228,11 @@ export interface ChatReady {
    * before it sends anything, as with `stopped`. Not said: there is none.
    */
   late?: { linkId: string; eventId: string }[];
+  /**
+   * The requests that keep what their person writes next in a place for linking it. The engine
+   * cancels each that it isn't at any more, as after it started again. Not said: there is none.
+   */
+  requests?: string[];
   /** This service lets a bot read the last messages of its linked Slack channel, where it may. */
   reads?: true;
   /** With `reads`: the links it holds that for. What only one end has as on is off at both. */
@@ -235,6 +246,17 @@ export interface ChatReady {
 export interface ChatReadOver {
   t: "read-over";
   linkId: string;
+}
+/**
+ * The browser came back from Slack or Discord with nothing allowed: the person cancelled there, or
+ * their admin has to approve the app first. Sent once, so that Clawtrate says so also when nobody
+ * presses the button on that page. An engine that misses it, or is older, hears the same from
+ * `finish`, or the request runs out.
+ */
+export interface ChatDeclined {
+  t: "declined";
+  request: string;
+  why: "declined" | "refused" | "admin";
 }
 /**
  * After the last link of a workspace went: Slack never confirmed the end of the app's sign-in there.
@@ -257,8 +279,6 @@ export interface ChatRevoked {
 }
 /** `moved`: the same person linked that place from another engine. */
 export type ChatEnded = "app-removed" | "sign-in-ended" | "place-gone" | "moved";
-
-// --- Linking ---------------------------------------------------------------------------------
 
 /** `reply` answers the call with this `id`; every call gets one. */
 export type ChatCall =
@@ -284,7 +304,11 @@ export type ChatCall =
   | { t: "call"; id: string; kind: "finish"; request: string; code: string }
   /**
    * The person confirmed one bot for one place. From now on it is delivered. Answered with
-   * `ChatLinked` where a server's name is known, else with null.
+   * `ChatLinked` where a server's name is known, else with null. `keeps`: this engine has that
+   * place of theirs already, as `linkId`. It stays that link's, and only `request` is over: which
+   * bot answers there is for the engine to change. A place they have on another engine is answered
+   * `elsewhere`, and nothing has changed. With `instead`, once they said yes to that, the link
+   * there ends.
    */
   | {
       t: "call";
@@ -294,6 +318,8 @@ export type ChatCall =
       request: string;
       placeId: string;
       face: ChatFace;
+      keeps?: true;
+      instead?: true;
     }
   | { t: "call"; id: string; kind: "face"; linkId: string; face: ChatFace }
   /**
@@ -405,7 +431,8 @@ export interface ChatLinked {
  * stays the first one until `link` or `cancel`. Sent again after each `ready` until then, with no
  * name: the service keeps none. Once the person mentioned the app in another place since, it is
  * sent once more with `later`: still the first place, and nothing of the other. The engine then says
- * that a later mention was ignored.
+ * that a later mention was ignored. It is also sent again with the channel's `name`, once a press
+ * there gave it: Slack names none with a mention.
  */
 export interface ChatPlaceSeen {
   t: "place";
@@ -415,8 +442,6 @@ export interface ChatPlaceSeen {
   at: number;
   later?: true;
 }
-
-// --- What happens at Slack or Discord ---------------------------------------------------------
 
 /**
  * Something the linked person did. Sent once for each `eventId`, the provider's own, however often
@@ -451,6 +476,16 @@ export type ChatDelivery = ChatServicePlace & {
    * privately. Not said: it was sent anywhere else. Discord says it itself, in what it signed.
    */
   direct?: true;
+  /**
+   * From Slack: a direct message written in the conversation itself, in no thread. Its answer starts
+   * a thread under it, and it goes on with what was said there last. Not said by an older service.
+   */
+  follows?: true;
+  /**
+   * From Slack: what the linked channel is called, with its `#`, where Slack said so with a press.
+   * It says it with no message. The service keeps it nowhere.
+   */
+  placeName?: string;
 } & (
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
@@ -478,6 +513,7 @@ export interface ChatGot {
    * `running` keeps the working line. Each other one is said in the service's fixed words.
    * `changed`: it was asked before its person linked or changed the bot there, or what that may do.
    * `let-go`: pressed on a card whose answer waits no more, though nobody pressed there before.
+   * Of a Stop, `refused` says that it ended something, and `duplicate` that there was nothing to end.
    */
   result: "running" | "waiting" | "refused" | "changed" | "duplicate" | "let-go" | "full" | "gone";
 }
@@ -512,31 +548,34 @@ export interface ChatHere {
   t: "here";
 }
 
-// --- Files ----------------------------------------------------------------------------------------
-
 // A file travels over HTTPS beside the socket, streamed through and never kept. Each request is
 // signed with the engine's key: `x-clawtrate-key`, `x-clawtrate-at` and `x-clawtrate-signature`
-// over `chatFileText`. A GET of `chatFilePath(linkId, id)` reads one a delivery named. A POST to
-// `chatFilePath(linkId)` hands one over, with its name in `x-clawtrate-name`, percent-encoded, and
-// its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
-// send then posts. Discord takes a file only with its post, so there the request is the send:
-// `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its
-// `eventId` counts as that of any other send, also for what was given up.
+// over `chatFileText`, with the engine's own version in `x-clawtrate-protocol`. A GET of
+// `chatFilePath(linkId, id)` reads one a delivery named. A POST to `chatFilePath(linkId)` hands one
+// over, with its name in `x-clawtrate-name`, percent-encoded, and its size in `x-clawtrate-size`.
+// For Slack it answers `ChatFileHandedOver`, whose id a `files` send then posts. Discord takes a
+// file only with its post, so there the request is the send: `x-clawtrate-send` holds a
+// `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`. Its `eventId` counts as that of
+// any other send, also for what was given up.
 
 export const chatFilePath = (linkId: string, fileId?: string): string =>
   fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
-export const chatFileText = (given: {
-  origin: string;
-  method: "GET" | "POST";
-  path: string;
-  at: number;
-  /** The three headers of a POST as they are sent, empty where there is none. */
-  name?: string;
-  size?: string;
-  send?: string;
-}): string =>
+/** `protocol` is the engine's own version. */
+export const chatFileText = (
+  given: {
+    origin: string;
+    method: "GET" | "POST";
+    path: string;
+    at: number;
+    /** The three headers of a POST as they are sent, empty where there is none. */
+    name?: string;
+    size?: string;
+    send?: string;
+  },
+  protocol = CHAT_PROTOCOL,
+): string =>
   [
-    `clawtrate chat file ${CHAT_PROTOCOL}`,
+    `clawtrate chat file ${protocol}`,
     given.origin,
     `${given.method} ${given.path}`,
     given.at,
@@ -548,8 +587,6 @@ export interface ChatFileHandedOver {
   id: string;
 }
 export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "eventId" | "reply">;
-
-// --- What the engine wants posted --------------------------------------------------------------
 
 /**
  * One post at most, for ever: the service consumes `sendId` before it calls the provider, and gives
@@ -594,7 +631,8 @@ export interface ChatSend {
     | { as: "card"; card: string; text: string; note?: string }
     /**
      * One line with one button, "Start a new chat", for the linked person alone. In a private
-     * conversation it is an ordinary post that stays.
+     * conversation it is an ordinary post that stays. One whose card is its own `eventId` says that
+     * the new chat has begun: a shared Discord place shows it with no button.
      */
     | { as: "offer"; card: string; text: string }
     /**
@@ -706,8 +744,22 @@ export type ChatAnswer =
       t: "answer";
       id: string;
       ok: false;
-      /** `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app first. */
-      why: "expired" | "used" | "not-yours" | "full" | "refused" | "admin";
+      /**
+       * `admin`, for `finish` alone: someone who runs that Slack workspace has to allow the app
+       * first. `declined`, for it too: the person pressed Cancel there. `elsewhere`, for `link`
+       * alone: another engine has that place of theirs. `unsure`, for one with `instead`: whether the
+       * link there ended isn't known. This one isn't made.
+       */
+      why:
+        | "expired"
+        | "used"
+        | "not-yours"
+        | "full"
+        | "refused"
+        | "admin"
+        | "declined"
+        | "elsewhere"
+        | "unsure";
     };
 
 export type ChatFromService =
@@ -720,5 +772,6 @@ export type ChatFromService =
   | ChatRevoked
   | ChatUnrevoked
   | ChatReadOver
+  | ChatDeclined
   | ChatAnswer;
 export type ChatFromEngine = ChatSignIn | ChatGot | ChatHere | ChatCall;

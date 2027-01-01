@@ -114,10 +114,11 @@ async function open(start: ClawtrateState, canSetUp = true, first = false) {
     useEffect(
       () =>
         setAgentsPageHandler((kind, from) => {
-          asked.push(pageOf(kind, from));
-          setPage(pageOf(kind, from));
+          const next = pageOf(kind, from, state.connection.gatewayId);
+          asked.push(next);
+          setPage(next);
         }),
-      [],
+      [state.connection.gatewayId],
     );
     if (page !== null)
       return createElement(FirstRun, {
@@ -205,7 +206,7 @@ it("#6980: on this Mac, an agent that isn't there has Set up, which opens its ow
   expect(at.radio(OPENCODE).props["aria-disabled"]).toBe(true);
   expect(at.rowText()).toContain("Not on this Mac");
   await at.press(at.setUp());
-  expect(at.asked).toEqual([{ open: "opencode", from: "new-bot" }]);
+  expect(at.asked).toEqual([{ open: "opencode", from: "new-bot", on: "gw" }]);
   expect(at.rows()).toEqual(["opencode"]);
   expect(at.button("Set up")).toBeUndefined();
   expect(at.sent).toEqual([]);
@@ -386,7 +387,7 @@ it("#8095: the full setup list returns the program made ready in another row", a
     },
   });
   await at.press(at.button("Set up an agent"));
-  expect(at.asked).toEqual([{ open: null, from: "new-bot" }]);
+  expect(at.asked).toEqual([{ open: null, from: "new-bot", on: "gw" }]);
   expect(at.rows()).toEqual(expect.arrayContaining(["codex", "claude"]));
   await at.press(at.button("Sign in"));
   await at.now({
@@ -508,7 +509,7 @@ for (const [first, ready] of [
     expect(at.radio(CODEX).props["aria-label"]).toBe("Codex, Not signed in");
     expect(words(at.radio(CODEX))).toContain("Not signed in");
     await at.press(at.all((props) => props["aria-label"] === ROWS[0])[0]);
-    expect(at.asked).toEqual([{ open: "codex", from: "new-bot" }]);
+    expect(at.asked).toEqual([{ open: "codex", from: "new-bot", on: "gw" }]);
     expect(at.sent).toEqual([]);
     await at.now(stateOf(ready ? "ready" : "not-found"));
     await at.press(at.button("Done"));

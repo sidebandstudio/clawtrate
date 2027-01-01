@@ -169,6 +169,8 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
   const held = new Map<string, Promise<void>>();
   const carried: Carried[] = [];
   const served = new Map<string, () => Response>();
+  /** Whether a window opens. Where it doesn't, a message is asked about as it is. */
+  const windows = { open: false };
   /** Called with all it has read of an upload so far. Slack reads on once this is done. */
   const reading: { each?: (size: number) => unknown } = {};
   let uploads = 0;
@@ -201,6 +203,8 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
     "chat.delete": () => ({ ok: true }),
     "agents.sessions.setStatus": ({ body }) => ({ ok: true, status: body.status }),
     "chat.update": () => ({ ok: true }),
+    "views.open": () =>
+      windows.open ? { ok: true, view: {} } : { ok: false, error: "expired_trigger_id" },
     "files.info": ({ body }) => {
       const id = String(body.file);
       return {
@@ -296,6 +300,7 @@ export function createSlackStandIn(discord?: (url: URL, init: RequestInit) => Pr
 
   return {
     channels,
+    windows,
     written,
     calls,
     unknown,

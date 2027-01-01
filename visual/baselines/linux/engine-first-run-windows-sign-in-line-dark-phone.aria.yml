@@ -18,7 +18,7 @@
         - text: Other ways
         - paragraph: After signing in to another provider, press Check again.
         - code: cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"
-        - button
+        - button "Copy"
     - listitem:
       - paragraph: GitHub Copilot
       - paragraph: Clawtrate can't start GitHub Copilot's sign-in here.
@@ -28,7 +28,7 @@
         - text: Other ways
         - paragraph: Run GitHub's command in PowerShell, then press Check again.
         - code: cmd /c "set NoDefaultCurrentDirectoryInExePath=1& copilot login"
-        - button
+        - button "Copy"
   - button "Skip for now"
   - button "Set up your first bot" [disabled]
 - status
