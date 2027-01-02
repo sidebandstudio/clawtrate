@@ -63,6 +63,7 @@ import { compareVersions } from "@clawtrate/engine/version";
 import { NO_SUCH_DEVICE } from "@clawtrate/engine/wire";
 import {
   CHECK_WAIT_MS,
+  checkPackage,
   connect,
   FORWARD_TIMEOUT_MS,
   foundMachines,
@@ -83,6 +84,7 @@ import {
   type ConnectFailed,
   type ConnectResult,
   type ConnectRoute,
+  type EngineFound,
   type NewKey,
   type PhoneAddress,
   type StepId,
@@ -189,6 +191,18 @@ const NO_NEW_KEY: MachineResult = { state: "no-new-key" };
 const KEY_UNCONFIRMED: MachineResult = { state: "key-unconfirmed" };
 /** Why a Connect again failed that its next press answers by starting Clawtrate there first. */
 const STARTS_NEXT = new Set(["not-running", "no-session", "port-in-use", "keep-running-failed"]);
+/**
+ * The version there that an Add leaves as it is: one newer than this app's, whose record an older
+ * one may not open, and one that runs or may run, as its bots may be at work. The app works with an
+ * older one, and Settings offers its update. Null where this app's version is installed.
+ */
+function staysThere(engine: EngineFound | null, pkg: unknown): string | null {
+  const version = engine?.version ?? null;
+  if (version === null) return null;
+  const own = checkPackage(pkg)?.version;
+  const newer = own !== undefined && compareVersions(version, own) > 0;
+  return newer || engine?.running !== false ? version : null;
+}
 /** The package's own words for a connection that didn't let this device in. */
 const CONNECT_FAILED: ConnectResult = { state: "connect-failed", at: "pair" };
 /** How a wait for a yes there ended without one, as the windows are told it. */
@@ -2755,7 +2769,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             // Clawtrate may be there again from here: a removal takes it off there first.
             added.uninstalled = null;
             added.failed = null;
-            const installed = await install(transport, name, seen, pkg, { signal, onCheck });
+            const stays = staysThere(seen.engine, pkg);
+            const installed =
+              stays === null
+                ? await install(transport, name, seen, pkg, { signal, onCheck })
+                : { state: "installed" as const, version: stays };
             note("install", installed);
             if (installed.state !== "installed") return false;
             // There again: Connect again is offered for it once more.

@@ -476,6 +476,8 @@ export type Say = {
   unwritable?: boolean;
   /** It is reached through another computer. */
   jump?: boolean;
+  /** The engine whose program is there before an Add, as `look` finds it; none without it. */
+  there?: { version: string; running?: boolean };
   /** The install script's `result`. */
   install?: string;
   /** `service install`'s answer. */
@@ -651,7 +653,13 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
               user: "sam",
               home: "/srv/sam",
               glibc: "glibc 2.39",
-              engine: "no",
+              ...(say.there === undefined
+                ? { engine: "no" }
+                : {
+                    engine: "yes",
+                    "engine-version": JSON.stringify({ version: say.there.version }),
+                    "engine-status": JSON.stringify({ running: say.there.running }),
+                  }),
             }),
           });
         case "install":
