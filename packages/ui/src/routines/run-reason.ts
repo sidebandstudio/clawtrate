@@ -10,11 +10,8 @@ import {
   type EngineConnection,
 } from "../live.ts";
 
-/** The two reasons that name a computer, from an engine that doesn't say on which one it failed. */
-const SOMEWHERE = {
-  "not-found": "The agent program isn't on the computer this bot worked on.",
-  "not-signed-in": "The agent program isn't signed in on the computer this bot worked on.",
-};
+/** Named in a reason from an engine that doesn't say on which computer the run failed. */
+const SOMEWHERE = "the computer this bot worked on";
 
 /** `reason` is null where only `details`, the program's own words, say it. */
 export function runFailure(
@@ -51,14 +48,11 @@ export function runFailure(
     message ?? "",
     run.elsewhere
       ? { engine: true, computer: ranOnComputer(machines, run.ranOn ?? "") }
-      : connection,
+      : run.elsewhere === undefined
+        ? { ...connection, computer: SOMEWHERE }
+        : connection,
   );
-  const reason =
-    run.elsewhere === undefined && (kind === "not-found" || kind === "not-signed-in")
-      ? SOMEWHERE[kind]
-      : said === REASON_UNDER_DETAILS
-        ? shortReason(message)
-        : said;
+  const reason = said === REASON_UNDER_DETAILS ? shortReason(message) : said;
   const details = detail ?? message;
   return { reason, details: reason === details ? null : details };
 }
