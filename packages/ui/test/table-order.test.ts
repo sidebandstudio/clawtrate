@@ -20,8 +20,8 @@ import {
 } from "../src/work/table-order.ts";
 import { TableView } from "../src/work/TableView.tsx";
 
-const [, ...rows] = tableOf(TRAIL_LOG, ",").rows;
-const column = (name: string) => tableOf(TRAIL_LOG, ",").rows[0]!.indexOf(name);
+const [head, ...rows] = tableOf(TRAIL_LOG, ",").rows;
+const column = (name: string) => head!.indexOf(name);
 const values = (sorted: string[][], name: string) => sorted.map((row) => row[column(name)]);
 const legs = (sorted: string[][]) => values(sorted, "leg");
 
