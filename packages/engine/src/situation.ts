@@ -701,10 +701,12 @@ export function createSituation(options: {
   botsRoot: string;
   clock: TurnClock;
   computer?: Computer;
+  /** What a sentence calls that computer now (`computerNames`); its own name without it. */
+  computerName?: () => string | undefined;
   /** The engine's tools a bot's session here, or on another computer, hasn't got (`tools/server.ts`). */
   notGiven?: (bot: BotSetup, machine: string | undefined) => readonly string[];
 }): Situation {
-  const { record, botsRoot, clock, computer, notGiven } = options;
+  const { record, botsRoot, clock, computer, computerName, notGiven } = options;
   // Its first line is all another bot is told, and what was told is kept as long as the task.
   const jobOf = (botId: string): string => {
     try {
@@ -808,7 +810,9 @@ export function createSituation(options: {
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
-        ...(computer === undefined || elsewhere || work ? {} : { computer }),
+        ...(computer === undefined || elsewhere || work
+          ? {}
+          : { computer: { ...computer, host: computerName?.() ?? computer.host } }),
         timeZone: ownZone(clock.timeZone),
         startedBy: startedBy(task),
         ...sayingFor(task),

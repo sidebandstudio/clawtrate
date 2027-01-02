@@ -25,6 +25,7 @@ import {
   SITUATION_MAX_BYTES,
   startEngine,
   VALUE_MAX_BYTES,
+  type Computer,
   type SituationFacts,
   TOOLS_RULES,
 } from "../src/index.ts";
@@ -745,6 +746,7 @@ async function engineWith(
   turns: number,
   setup: Pick<ReturnType<typeof refusing>, "agent" | "adapter" | "given"> = scripted(turns),
   timeZone: string | null = TOKYO,
+  computer: Computer = COMPUTER,
 ) {
   const { agent, adapter, given } = setup;
   const clock = { ...manualClock(), ...(timeZone !== null && { timeZone }) };
@@ -757,7 +759,7 @@ async function engineWith(
     agents: new Map([["codex", adapter]]),
     env: {},
     clock,
-    computer: COMPUTER,
+    computer,
   });
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
@@ -855,6 +857,19 @@ describe("a bot through the engine", () => {
     const shown = e.peer.texts.join("\n");
     expect(shown).not.toContain(NOTE_OPEN);
     expect(shown).not.toContain("Today is");
+  });
+
+  it("#9517: is told its computer's name as the cards and tools give it, without .local", async () => {
+    const e = await engineWith(1, scripted(1), TOKYO, { ...COMPUTER, host: "studio.local" });
+    const botId = await e.bot("Ada", "Keeps the books.");
+    const { made } = await e.command("task.create", { botId, title: "Chores" });
+    const taskId = (made as string[])[0] as string;
+    await followTask(e, taskId);
+    await e.send(taskId, "Hi");
+
+    const instructions = e.agent.opened[0]?.instructions ?? "";
+    expect(instructions).toContain("This computer is studio, running Testix 1.2 on riscv64.");
+    expect(instructions).not.toContain("studio.local");
   });
 
   it("#7490: both modes get the app guide, only an asking bot gets the reading advice", async () => {

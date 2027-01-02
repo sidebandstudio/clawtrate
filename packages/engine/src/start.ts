@@ -1519,6 +1519,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         botsRoot,
         clock,
         ...(computer && { computer }),
+        computerName: names.own,
         notGiven(bot, machine) {
           const { agent, botRules } = bot;
           return bot.forWork !== undefined && machine === undefined
