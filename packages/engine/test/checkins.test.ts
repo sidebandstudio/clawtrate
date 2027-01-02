@@ -1765,7 +1765,7 @@ describe("check-ins", () => {
     await e.worker.drain();
     expect(runs(e.record, id)[0]).toMatchObject({
       status: "failed",
-      reason: "Bot wasn't ready to run it.",
+      reason: "Bot couldn't be set up.",
     });
   });
 
