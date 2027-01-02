@@ -39,6 +39,8 @@ export function createMenuBarItem(
   /** The person has the menu open. A new one would close it under their hand. */
   let open = false;
   let quitting = false;
+  /** This start makes no usual icon (`icon-watch.ts`); the one with Stop comes all the same. */
+  let without = false;
   let endPending = false;
 
   function remove() {
@@ -64,7 +66,7 @@ export function createMenuBarItem(
     try {
       // A visible window can be showing a different bot or another machine.
       const actor = current && (current.kind === "bot" || !windowVisible()) ? current : null;
-      if (!actor && !usual && !device) return remove();
+      if (!actor && (without || (!usual && !device))) return remove();
       if (open) return;
       // Two successive sessions can show the same name but have different Stop actions.
       const next = JSON.stringify([usual?.bar, actor, device?.origin]);
@@ -108,6 +110,9 @@ export function createMenuBarItem(
   }
 
   return {
+    leaveOut() {
+      without = true;
+    },
     show(bar: MenuBar | null, actions: Actions, choice: DeviceChoice | null) {
       if (quitting) return;
       device = choice;

@@ -130,10 +130,11 @@ describe("the desktop main bundle", () => {
     expect(look).not.toContain(resolve(engineSource, "start.ts"));
   });
 
-  it("builds the app and its engine as its only entries", () => {
+  it("builds the app, its engine and the thread beside its icon as its only entries", () => {
     expect(build?.rolldownOptions?.input).toEqual({
       index: "src/main/index.ts",
       engine: "src/engine/utility.ts",
+      "icon-watch-thread": "src/main/icon-watch-thread.ts",
     });
   });
 

@@ -3,7 +3,7 @@
 // Applications and opens the copy. It makes the copy itself, and not with Electron's
 // `moveToApplicationsFolder`: that asks for a password, compares no versions and deletes the
 // original (docs/decisions.md, "Moving to Applications").
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { constants, existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -352,15 +352,6 @@ export function watchArrival(look: () => Promise<boolean>, arrived: () => void):
     });
   };
   return forward;
-}
-
-/** Opens `app` once the process `pid` has ended: before that, macOS would bring this one forward. */
-export function openAfterQuit(app: string, pid = process.pid): void {
-  const wait =
-    'while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open "$2"';
-  spawn("/bin/sh", ["-c", wait, "sh", String(pid), app], { detached: true, stdio: "ignore" })
-    .on("error", () => {})
-    .unref();
 }
 
 /** Kept in the data folder for the copy in Applications: that it was moved, and opened at login. */
