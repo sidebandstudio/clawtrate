@@ -504,8 +504,10 @@ export async function* untilStopped(
   }
 }
 
-const NO_ROOM = "There isn't enough room on the disk. Free some space, then save it again.";
-const NO_QUOTA = "You've used up your space on that disk. Free some of it, then save it again.";
+const NO_ROOM =
+  "There isn't enough room on the disk. Free some space or choose another disk, then save it again.";
+const NO_QUOTA =
+  "You've used up your space on that disk. Free some of it or choose another disk, then save it again.";
 const NOT_ALLOWED = "Clawtrate isn't allowed to write there. Choose where to save it again.";
 const FOLDER_GONE = "The folder isn't there anymore. Choose where to save it again.";
 const SAID: Readonly<Record<string, string>> = {

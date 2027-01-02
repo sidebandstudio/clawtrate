@@ -620,10 +620,10 @@ describe("saving a file the Work pane holds", () => {
       return (result as { message: string }).message;
     };
     expect(await said("ENOSPC")).toBe(
-      "There isn't enough room on the disk. Free some space, then save it again.",
+      "There isn't enough room on the disk. Free some space or choose another disk, then save it again.",
     );
     expect(await said("EDQUOT")).toBe(
-      "You've used up your space on that disk. Free some of it, then save it again.",
+      "You've used up your space on that disk. Free some of it or choose another disk, then save it again.",
     );
     for (const code of ["EROFS", "ENOENT", "ENAMETOOLONG", "EBUSY", "EIO", "EFBIG"])
       expect(await said(code)).not.toMatch(new RegExp(`${code}|as the system|a\\.md`));
@@ -640,6 +640,15 @@ describe("saving a file the Work pane holds", () => {
     for (const words of ["gone from /private", "gone from C:\\Users", "Bot moss: EACCES."])
       expect(saveFailure(new Error(words))).toBe("The file didn't load.");
   });
+
+  it.each(["ENOSPC", "EDQUOT"])(
+    "#7592: a save that finds too little space suggests another disk (%s)",
+    (code) => {
+      expect(saveFailure(Object.assign(new Error(code), { code }))).toContain(
+        " or choose another disk, then save it again.",
+      );
+    },
+  );
 
   it("F-319: a write that failed and left something else says it may be incomplete", async () => {
     const dir = folder();
@@ -1823,7 +1832,8 @@ describe("the main process's save handler", () => {
             { status: "saved", name: "a.bin" },
             {
               status: "failed",
-              message: "There isn't enough room on the disk. Free some space, then save it again.",
+              message:
+                "There isn't enough room on the disk. Free some space or choose another disk, then save it again.",
             },
             { status: "failed", message: "The file didn't load." },
             { status: "failed", message: fileTooLarge("huge.bin") },
