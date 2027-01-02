@@ -70,6 +70,8 @@ type Given = {
   instead?: true;
   /** The bot's weekly limit, and its week as the engine counts it; null for one not read. */
   limit?: WeekLimit | null;
+  /** Until when the plan is marked used up, where that isn't `RESET`. */
+  until?: number | null;
   /** The plan isn't marked used up any more. */
   back?: boolean;
   /** The bot's chats whose message waits for a reset. */
@@ -93,6 +95,7 @@ async function drawn(given: Given = {}) {
     other,
     limit,
     back,
+    until = RESET,
     waiting = [],
     week = null,
     openCode,
@@ -133,7 +136,7 @@ async function drawn(given: Given = {}) {
     ...(here.apps && { apps: [] }),
     accounts: {
       ...initialState.accounts,
-      accounts: [{ ...account, ...(!back && { out: { until: RESET } }) }, ...(other ? [work] : [])],
+      accounts: [{ ...account, ...(!back && { out: { until } }) }, ...(other ? [work] : [])],
       bindings: [
         {
           ...{
@@ -476,6 +479,56 @@ describe("a message sent again at its plan's reset", () => {
     ["it is a routine's", { item: { sender: "check-in", routineId: "backup" } }],
   ])("#5276: isn't offered where %s", async (_, given) => {
     expect((await drawn(given)).names().join()).not.toMatch(/Try again at/u);
+  });
+
+  const AGAIN = "You can try this one again at 7:20 PM.";
+  const since = { later: [{ ...failed, id: "run-2" }] };
+
+  it("#9546: an earlier message says when it can go again, and the last one, which can wait for it, doesn't", async () => {
+    expect((await drawn(since)).words()).toContain(AGAIN);
+    expect((await drawn()).words()).not.toContain(AGAIN);
+    // Someone else's message, which doesn't wait for this person.
+    expect((await drawn({ item: { notAtReset: true } })).words()).toContain(AGAIN);
+    // The last one waits: the earlier one sounds no more as if it went by itself.
+    const atReset = { at: RESET, state: "waiting" as const };
+    const waits = await drawn({ later: [{ ...failed, id: "run-2", atReset }] });
+    expect(waits.words()).toContain(AGAIN);
+    expect(waits.status()).not.toContain(TRYING);
+  });
+
+  it("#9546: a reset on another day is said with its date, as the card's first line says it", async () => {
+    const until = RESET + 3 * 24 * 3_600_000;
+    const run = { error: { ...error, resetsAt: until } };
+    const words = (await drawn({ ...since, run, until })).words();
+    const day = /until (.*)\.$/u.exec(words[0]!)![1];
+    expect(day).toMatch(/17/u);
+    expect(words).toContain(`You can try this one again at ${day}.`);
+  });
+
+  it("#9546: nothing is said of a time that isn't known, nor where there is a press or none will come", async () => {
+    const unknown = { error: { message: "Used up.", kind: "usage-limit" as const } };
+    for (const given of [
+      { run: unknown, until: null },
+      // Its bot moved: it can go now.
+      { other: "moved" as const },
+      { on: { canOperate: false } },
+      { item: { sender: "bot" } },
+      { item: { sender: "check-in", routineId: "backup" } },
+      { run: { sentAgain: true } },
+    ]) {
+      const card = await drawn({ ...since, ...given } as Given);
+      expect(card.words().join(" "), JSON.stringify(given)).not.toContain("try this one again");
+    }
+  });
+
+  it("#9546: at the reset the open card changes the sentence for its Try again, which sends that message", async () => {
+    const card = await drawn(since);
+    expect(card.names()).not.toContain("Try again");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(RESET - NOW + 1000)));
+    expect(card.words().join(" ")).not.toContain("try this one again");
+    await card.press("Try again");
+    // Its own run, not the later one's. This one never started, so its card sends it as not run.
+    expect(card.sent).toMatchObject([{ type: "retryNotRun", key: "chat-1", runId: "run-1" }]);
   });
 
   it("#8812: isn't offered where the engine says it would refuse it, and Try again stays", async () => {
