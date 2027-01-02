@@ -23,6 +23,7 @@ import {
   settledName,
   typedDraft,
   unanswerableTitle,
+  wordsAnswer,
 } from "../src/cards/question-draft.ts";
 
 const item = (
@@ -51,6 +52,25 @@ describe("a question card's answer", () => {
     draft = chooseOption(many, draft, 0);
     expect(draft).toEqual({ picked: [0, 2], own: "" });
     expect(chooseOption(many, draft, 2)).toEqual({ picked: [0], own: "" });
+  });
+
+  it("#9598: a lone letter of the card is that choice, and anything else is the words as typed", () => {
+    const card = (raw: object, each: Partial<QuestionItem> = {}) =>
+      ({ raw, questions: [{ ...item("route"), ...each }] }) as Pick<
+        QuestionCard,
+        "raw" | "questions"
+      >;
+    const asked = card({ kind: "question" });
+    for (const words of ["b", "B", "b.", "B)", " b\n"])
+      expect(wordsAnswer(asked, words), words).toEqual({ picked: [1], own: "" });
+    // No choice has it, or it is more than one letter of the card.
+    for (const words of ["d", "a b", "a, b", "ab", "b!", "(b)", "1", "é", "", "B is fine"])
+      expect(wordsAnswer(asked, words), words).toEqual(typedDraft(words));
+    // Where several can be chosen, it is that one.
+    expect(wordsAnswer(card({ kind: "question" }, { multiSelect: true }), "c").picked).toEqual([2]);
+    expect(wordsAnswer(card({ kind: "question" }, { secret: true }), "a")).toEqual(typedDraft("a"));
+    // An approval drawn as a question: a letter allows nothing.
+    expect(wordsAnswer(card({ kind: "approval" }), "a")).toEqual(typedDraft("a"));
   });
 
   it("typing clears that question's chosen options, and blank text is no answer", () => {

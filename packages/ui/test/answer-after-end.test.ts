@@ -424,3 +424,76 @@ it("#5356: a command typed by hand is sent as before once the run has ended, and
   expect(types(at.sent)).toEqual(["answerQuestion"]);
   await at.close();
 });
+
+const BEDS = {
+  options: [
+    { id: "north", label: "North bed" },
+    { id: "south", label: "South bed" },
+  ],
+};
+
+it.each([
+  ["waits", chat(asks("q1", BEDS))],
+  ["has ended", chat(asks("q1", BEDS), ends("stopped"))],
+])(
+  "#9598: a letter of the card typed in the message box answers with that choice while the asking run %s",
+  async (_, asked) => {
+    const at = await box(asked);
+    const answers: unknown[] = [];
+    for (const words of ["b", "A)", "c", "b, I think"]) {
+      await at.type(words);
+      await at.enter();
+      const [answer] = at.sent.splice(0) as { type: string; answers: Record<string, unknown[]> }[];
+      expect(answer?.type).toBe("answerQuestion");
+      answers.push(...Object.values(answer!.answers).flat());
+    }
+    expect(answers).toEqual([{ option: 1 }, { option: 0 }, "c", "b, I think"]);
+    await at.close();
+  },
+);
+
+it("#9598: beside a quote, a letter is a message and chooses nothing", async () => {
+  const at = await box(chat(asks("q1", BEDS)));
+  const quote = at.part<{ place: QuotePlace; full: boolean }>("full");
+  await act(async () => {
+    addQuote(quote.place, { title: "Ada", where: null, text: "Beds first.", cut: false });
+  });
+  await at.type("b");
+  await at.enter();
+  expect(at.sent).toMatchObject([
+    { type: "sendMessage", text: expect.stringMatching(/Beds first\.\n\nb$/) },
+  ]);
+  await at.close();
+});
+
+it("#9598: beside a file, a letter is a message and chooses nothing", async () => {
+  const asked = chat(asks("q1", BEDS));
+  const message = { id: "w1", text: "b", mode: "queue", status: "not-sent" };
+  const outbox = [{ ...message, attachments: [], createdAt: 60 }] as unknown as OutgoingMessage[];
+  const at = await box({ ...asked, outbox });
+  const row = at.part<{ onTakenBack(back: object): void }>("onTakenBack");
+  const file = { id: "f1", fileName: "beds.pdf", mimeType: "application/pdf", sizeBytes: 12 };
+  await act(async () => row.onTakenBack({ text: "b", attachments: [file] }));
+  await at.now(asked);
+  await at.enter();
+  expect(at.sent).toMatchObject([{ type: "sendMessage", text: "b", attachmentIds: ["f1"] }]);
+  await at.close();
+});
+
+it("#9598: a letter typed while an approval waits is a message and allows nothing", async () => {
+  const options = [
+    { id: "allow_once", label: "Allow" },
+    { id: "decline", label: "Decline" },
+  ];
+  const unknown = [{ id: "go", label: "Go ahead" }, options[1]];
+  // As an approval card, and drawn as a question for a choice its card doesn't know.
+  for (const given of [options, unknown]) {
+    const at = await box(chat(asks("q1", { kind: "approval", options: given })));
+    for (const words of ["a", "A."]) {
+      await at.type(words);
+      await at.enter();
+      expect(at.sent.splice(0)).toMatchObject([{ type: "sendMessage", text: words }]);
+    }
+    await at.close();
+  }
+});
