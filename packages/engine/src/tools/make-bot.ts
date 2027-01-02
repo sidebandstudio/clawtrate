@@ -1,11 +1,16 @@
 import { z } from "zod";
-import { MAX_MADE_CHAIN, ONE_SUGGESTED } from "../bots/make.ts";
+import { suggestedIn } from "../bots/bot-proposal.ts";
+import { MAX_MADE_CHAIN, nameInLine, ONE_SUGGESTED } from "../bots/make.ts";
 import { defineTool, refuse } from "./tool.ts";
 
 const SUGGESTED =
   "The person sees a card with this name and job. They make the bot there, or change it first. " +
   "Nothing is made yet. Don't say it's ready. The iPhone app shows only the name, so say in a few " +
   "words what the bot is for.";
+/** `ONE_SUGGESTED`, once the person made the bot from its card, as `name`. */
+const suggestedMade = (name: string): string =>
+  "You have already suggested a bot in this turn; one turn suggests at most one. The person has " +
+  `already made it, as ${nameInLine(name)}.`;
 
 export const makeBot = defineTool({
   name: "make_bot",
@@ -41,8 +46,15 @@ export const makeBot = defineTool({
       ...(asks && { asks }),
     });
     const { status, error } = result.receipt;
-    // Its card stands, as after a run that was tried again.
-    if (error === ONE_SUGGESTED) return { text: ONE_SUGGESTED, existed: true };
+    // Its card stands, as after a run that was tried again, until the person makes the bot from it.
+    if (error === ONE_SUGGESTED) {
+      const receipt = context.record.view((state) => {
+        const turn = state.runningTurn(taskId);
+        return turn && suggestedIn(state, turn)?.receipt;
+      });
+      const text = receipt && !receipt.failed ? suggestedMade(receipt.name) : ONE_SUGGESTED;
+      return { text, existed: true };
+    }
     if (status === "refused") return refuse(error ?? "Refused.");
     const made = result.events.find((event) => event.kind === "bot.made")?.payload;
     if (made === undefined) return { text: SUGGESTED, existed: true };
