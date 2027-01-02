@@ -3,6 +3,7 @@
 ```bash
 pnpm package:mac      # on macOS: Clawtrate.app, a .dmg and a .zip for Apple silicon and Intel
 pnpm package:win      # on Windows: an NSIS installer for x64
+pnpm package:linux    # on Linux: a Debian package for x64 and one for arm64
 pnpm check:packaged   # builds and launches a disposable macOS app, or launches the packaged Windows app
 ```
 
@@ -31,6 +32,28 @@ pnpm package:win
 The release-candidate plan checks for Windows PE executable structure. Before upload, the Windows build job reads the PE header of `apps/desktop/dist/win-unpacked/Clawtrate.exe` and requires AMD64. The plan can carry that observation from the build record.
 
 `pnpm check:packaged` then starts `win-unpacked\Clawtrate.exe` with a temporary profile, roaming and local AppData folders, and a temporary data folder; with `CLAWTRATE_PACKAGED_APP` set to the folder the installer installed into, it starts that app instead, as CI does. Run it from a terminal in your own desktop session, since it opens the app's window. It also moves the pointer, clicks and presses Enter for a few seconds, so leave the mouse and keyboard alone while it runs. Playwright needs no browser download for it. On Windows it checks that the window is titled Clawtrate, that Windows' caption buttons sit over the end of the title row, which leaves room for them and gives them its colour, the page comes from the app's archive and connects to its own engine, the page has no Node and stays on its own content, the bridge and the content security policy, that the executable's fuses are the ones packaging sets, that the renderers run at untrusted integrity (the sandbox), that a count sent through `setBadge` puts an overlay on its taskbar button and zero clears it, that a second launch hands over to the running app, that a copy started from a hidden PowerShell console keeps running with its engine after that console closes and its engine's Codex opens no console window, that a launch logging to standard error stays in its console and one whose copy can't start carries on there, and that the app closes when asked and leaves nothing running. The first run can spend half a minute in the sandbox test while PowerShell compiles the small helper that reads the processes' integrity levels.
+
+## On Linux
+
+`pnpm package:linux` builds on an x64 Linux computer and writes two Debian packages to `apps/desktop/dist`: `clawtrate_<version>_amd64.deb` and `clawtrate_<version>_arm64.deb`, with `linux-unpacked` and `linux-arm64-unpacked` beside them. electron-builder's `fpm` runs only on x64, so both packages are built there. Set `CLAWTRATE_PACKAGE_OUTPUT` to an absolute folder to write them elsewhere. The packages are not signed.
+
+Each package installs the app in `/opt/Clawtrate`, a `/usr/bin/clawtrate` link, the menu entry `clawtrate.desktop` and its icons. The menu entry runs `/opt/Clawtrate/clawtrate -- %u` and opens `clawtrate:` links. On Ubuntu 24.04 and later the package also installs an AppArmor profile that lets the app make the user namespaces Chromium's sandbox needs. [Packaging on Linux](../decisions.md#packaging-on-linux) says why.
+
+The build reads each package back with [`packaging/deb-check.ts`](../../apps/desktop/packaging/deb-check.ts), without dpkg, and fails on any problem: the control fields, the scripts dpkg runs, every path it installs, the menu entry, the processor of each program and library, the app's fuses and its `desktopName`, and any file that turns Chromium's sandbox off. Run it on a package yourself with `node apps/desktop/packaging/deb-check.ts <file.deb>`.
+
+The scripts in [`packaging/linux`](../../apps/desktop/packaging/linux) check an installed package as CI's `linux-package-install` job does. To try a package without installing it on your own computer, run it in a throwaway container:
+
+```bash
+docker run --rm --cap-add SYS_ADMIN -v "$PWD/apps/desktop/dist:/debs:ro" \
+  -v "$PWD/apps/desktop/packaging/linux:/checks:ro" ubuntu:24.04 \
+  /checks/container-check.sh /debs/clawtrate_<version>_amd64.deb --start
+```
+
+It installs the package with `apt-get`, checks what it installed and that every library is found, installs it again with `--reinstall`, starts the app on Xvfb as a user who is not root with a home of its own (`--start`), checks that its window opens and every page runs in Chromium's sandbox, opens `clawtrate:` links with `xdg-open` through the menu entry (`link-check.sh`), purges the package and checks that nothing is left. `--start` needs `--cap-add SYS_ADMIN`: in a container Chromium can make its user namespaces only with it. Without `--start` it needs nothing extra.
+
+A reinstall runs dpkg's upgrade scripts but changes no file. To check a real upgrade, build a second package with a higher version and give the earlier one with `--from /debs/clawtrate_<earlier version>_amd64.deb`. The check then installs that one first, upgrades to the later one, and checks with `upgraded-check.sh` that the later version is installed and that nothing only the earlier version had is left. CI runs only the reinstall, since it builds one version.
+
+`link-check.sh` opens a chat link with Clawtrate closed and checks that the menu entry started the app with the whole link after `--`. Then it starts the app with a DevTools port, opens a second chat link, and checks that the second copy ended and the open window's page got that link's values. Each link's words are new for each run. A chat link fills a draft and sends nothing.
 
 ## Signing and notarizing
 
