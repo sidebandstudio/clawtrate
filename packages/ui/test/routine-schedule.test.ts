@@ -1,5 +1,6 @@
 import type { Routine } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cadenceWords } from "../src/brief/Repeat.tsx";
 import {
   fullWhen,
   frequent,
@@ -139,6 +140,15 @@ describe("F-191: a schedule in words", () => {
     expect(zoneWords(once)).toBe(zoneCity(Intl.DateTimeFormat().resolvedOptions().timeZone));
     expect(zoneWords(schedule({ kind: "every", everyMs: 60_000 }))).toBe("");
   });
+});
+
+it("#7753: a schedule inside a brief's sentence keeps the capital of a day's name alone", () => {
+  const said = (expr: string) => cadenceWords(routine({ schedule: schedule({ expr, tz: NY }) }));
+  expect(said("0 17 * * 3")).toBe("Wednesdays at 5:00 PM");
+  expect(said("0 9 * * 1,4")).toMatch(/^Mon.+Thu.+ at 9:00 AM$/u);
+  expect(said("0 8 * * 1-5")).toBe("weekdays at 8:00 AM");
+  expect(said("0 8 * * 0,6")).toBe("weekends at 8:00 AM");
+  expect(said("30 3 * * *")).toBe("every day at 3:30 AM");
 });
 
 describe("F-353: times in a zone", () => {

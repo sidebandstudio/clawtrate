@@ -165,6 +165,22 @@ async function shown(
 const WRITES = /^(?:set|create|update|remove|restore|run|keep)Routine/u;
 const page = { nav: { routine: "r1" } };
 
+it("#7753: a weekly routine's page keeps the capital of its day's name", async () => {
+  const says = async (expr: string) => {
+    const schedule = { ...held.schedule, kind: "cron" as const, everyMs: null, expr, tz: "UTC" };
+    const weekly = {
+      ...paused,
+      schedule,
+      enabled: true,
+      lastStatus: "ok" as const,
+      lastError: null,
+    };
+    return (await shown(stateOf([weekly]), page, [])).said("routine-state")[0];
+  };
+  expect(await says("0 17 * * 3")).toContain("Runs Wednesdays at 5:00 PM");
+  expect(await says("0 8 * * 1-5")).toContain("Runs weekdays at 8:00 AM");
+});
+
 describe("a routine held for its bot team's chat, under Routines", () => {
   it("#6496: its row says why by kind, and Runs and details opens its page, not a chat or the editor", async () => {
     for (const [hold, admin, phone] of [

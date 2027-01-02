@@ -265,6 +265,12 @@ export function scheduleWords(schedule: RoutineSchedule): { text: string; writte
   }
 }
 
+/** Those words inside a sentence: "weekdays at 8:00 AM", "Wednesdays at 5:00 PM". */
+export const inSentence = (text: string): string =>
+  /^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day/u.test(text)
+    ? text
+    : text[0]!.toLowerCase() + text.slice(1);
+
 /** The zone as a row says it: ", New York", ", gateway's time", "" for a repeating schedule. */
 export function zoneWords(
   schedule: RoutineSchedule,

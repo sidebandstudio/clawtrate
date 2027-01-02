@@ -43,6 +43,7 @@ import { useKeyedRead } from "../routines/read.ts";
 import {
   awayZone,
   daysFromToday,
+  inSentence,
   scheduleWords,
   viewerZone,
   zoneCity,
@@ -177,8 +178,7 @@ export const dueClock = (ms: number, tz: string) =>
 
 /** "weekdays at 7:30 AM", from the schedule as written. */
 export function cadenceWords(routine: Routine): string {
-  const { text } = scheduleWords(routine.schedule);
-  return text[0]!.toLowerCase() + text.slice(1);
+  return inSentence(scheduleWords(routine.schedule).text);
 }
 
 /** Who sends it, when, and the next one: "Marlow sends this brief weekdays at 7:30 AM New York." */
