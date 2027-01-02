@@ -156,6 +156,8 @@ export const MODEL_COMMANDS = {
         : model.startsWith(prefix)
           ? model.slice(prefix.length)
           : model;
+    // The bot may have changed since the list was read. Null still asks for the bot's own.
+    if (id === DEFAULT_MODEL && bot.model !== null) throw new Error(CHANGED_WHILE_CHOOSING);
     const own = id === null || id === DEFAULT_MODEL || (id === bot.model && !needsModel(bot));
     const before = client.state.tasksByBot[botId]?.find((each) => each.key === key);
     const change = {

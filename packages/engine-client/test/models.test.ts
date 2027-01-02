@@ -4,7 +4,13 @@
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentLook, AgentModel, LookInput } from "@clawtrate/agents";
-import { NO_FAST_MODE, withModelsOf, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import {
+  CHANGED_WHILE_CHOOSING,
+  NO_FAST_MODE,
+  withModelsOf,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
@@ -314,6 +320,33 @@ describe("models on the engine", () => {
       await until(later.client, () => run(later) !== undefined);
       expect([run(later)!.model, run(later)!.asked]).toEqual([model, asked]);
     }
+  });
+
+  it("#7184: a stale Codex picks leaves the task's model alone but the bot's own still works", async () => {
+    const { address } = await engine([], listing(LISTED));
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    const task = { key, botId, sessionId: key };
+    const choose = (model: string | null) =>
+      me.apply({ type: "setTaskModel", task, stamp: stamp(me.client), patch: { model } });
+    const row = () => me.client.state.tasksByBot[botId]?.find((each) => each.key === key);
+    await choose("codex/gpt-a");
+    const other = await peer(address);
+    await until(other.client, () => other.client.bot(botId) !== undefined);
+    await other.apply({
+      type: "setBotModel",
+      botId,
+      model: "gpt-b",
+      effort: null,
+      stamp: stamp(other.client),
+    });
+    await until(me.client, () => row()?.inheritedModel === "codex/gpt-b");
+    await expect(choose("codex/default")).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(row()?.modelOverride).toBe("codex/gpt-a");
+    await choose(null);
+    expect(row()?.modelOverride).toBeUndefined();
+    expect(row()?.inheritedModel).toBe("codex/gpt-b");
   });
 
   it("turns a bot's fast mode on, in the bot and its binding", async () => {

@@ -49,7 +49,7 @@ const LISTS: Record<string, ReturnType<typeof model>[]> = {
 };
 
 /** Ada's Details open on her task, on `agent`'s subscription `account`, and a move of her. */
-async function detailsOpen(agent: string, account: string) {
+async function detailsOpen(agent: string, account: string, ownModel?: string) {
   const connection: ConnectionState = {
     ...initialConnectionState,
     status: "connected",
@@ -64,6 +64,7 @@ async function detailsOpen(agent: string, account: string) {
       sessionId: "t1",
       title: "Notes",
       inheritedModel: `${on}/${first}`,
+      ...(ownModel && { modelOverride: `${on}/${ownModel}` }),
       effort: "low",
     }) as Task;
   const binding = (on: string, subscription: string) =>
@@ -80,6 +81,7 @@ async function detailsOpen(agent: string, account: string) {
   const listeners = new Set<() => void>();
   /** The subscription each read of the models was answered for, in order. */
   const reads: string[] = [];
+  let inherited = ownModel ? "default" : LISTS[account]![0]!.id;
   const bridge = {
     getState: () => state,
     subscribe: (listener: () => void) => {
@@ -92,7 +94,8 @@ async function detailsOpen(agent: string, account: string) {
       if (command.type !== "listTaskModels") return new Promise(() => {});
       const on = state.accounts.bindings[0]!.account!;
       reads.push(on);
-      return Promise.resolve({ status: "ready", models: LISTS[on] });
+      const models = inherited === "default" ? [model(agent, "default"), ...LISTS[on]!] : LISTS[on];
+      return Promise.resolve({ status: "ready", models });
     },
   } as unknown as ClawtrateBridge;
   const details = (shown: Task) =>
@@ -110,7 +113,7 @@ async function detailsOpen(agent: string, account: string) {
     });
   let view!: Renderer;
   await act(async () => {
-    view = create(details(task(agent, LISTS[account]![0]!.id)));
+    view = create(details(task(agent, inherited)));
   });
   onTestFinished(() => act(() => view.unmount()));
   /** The models the select offers now. */
@@ -119,15 +122,25 @@ async function detailsOpen(agent: string, account: string) {
     return (select!.props.choices as { value: string }[]).map((choice) => choice.value);
   };
   /** The bot moves to `on`'s subscription `to`, as the engine's shell says it. */
-  const move = async (on: string, to: string) => {
+  const move = async (on: string, to: string, next = LISTS[to]![0]!.id) => {
     await act(async () => {
+      inherited = next;
       state = { ...state, accounts: { ...state.accounts, bindings: [binding(on, to)] } };
       for (const listener of [...listeners]) listener();
-      view.update(details(task(on, LISTS[to]![0]!.id)));
+      view.update(details(task(on, inherited)));
     });
   };
   return { offered, move, reads };
 }
+
+it("#7184: an open task with its own model offers Codex picks only while the bot does", async () => {
+  const d = await detailsOpen("codex", "codex", "gpt-a");
+  expect(d.offered()).toEqual(["default", "gpt-a", "gpt-b"]);
+  await d.move("codex", "codex", "gpt-b");
+  expect(d.offered()).toEqual(["gpt-a", "gpt-b"]);
+  await d.move("codex", "codex", "default");
+  expect(d.offered()).toEqual(["default", "gpt-a", "gpt-b"]);
+});
 
 describe("#4093: a task's Details follows its bot's move", () => {
   it("#4093: a move to another agent while Details is open shows that agent's models", async () => {

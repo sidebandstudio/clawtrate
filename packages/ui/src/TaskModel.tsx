@@ -204,10 +204,11 @@ export function TaskModel({
       shownNow.current = null;
     };
   }, [scope, visible]);
-  // The catalog is the bot's agent's, subscription's and machine's as well: a move of the bot, or
-  // other models there, reads it again.
+  // The bot's own model decides whether the agent can pick for this task, even while the
+  // task uses a different model. Read again when that changes on another device.
   const readKey = JSON.stringify([
     scope,
+    task.inheritedModel,
     runsOn?.provider ?? null,
     runsOn?.account ?? null,
     bot.worksOn ?? null,
