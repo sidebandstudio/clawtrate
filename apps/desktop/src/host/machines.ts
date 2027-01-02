@@ -336,6 +336,11 @@ export type MachinesOptions = {
   clock?: EngineClock;
   /** Where the last view of the machine or computer in use is kept, to reopen on it at once. */
   views?: SavedViews;
+  /**
+   * This launch's secure storage, where a run can have no keyring (Linux): while it has none, the
+   * computers added are kept only until the app quits, and the state says so (`noKeyring`).
+   */
+  keyring?: { noKeyring(): boolean; follow(told: () => void): () => void };
 };
 
 /**
@@ -1169,11 +1174,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       }
       return computers.removalHome(engineId, key, via);
     });
-    if (pendingRemovals.length === 0 && computerAsks === undefined) return state;
+    const noKeyring = options.keyring?.noKeyring() === true;
+    if (pendingRemovals.length === 0 && computerAsks === undefined && !noKeyring) return state;
     return {
       ...state,
       ...(pendingRemovals.length && { pendingRemovals }),
       ...(computerAsks && { computerAsks }),
+      ...(noKeyring && { noKeyring: true as const }),
     };
   };
   const withHomes = (state: ClawtrateState): ClawtrateState => {
@@ -1299,6 +1306,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
   const unfollowComputers = computers.client.store.subscribe(refresh);
   const unfollowRemovals = cancelled.follow(() => store.set(snapshot()));
+  const unfollowKeyring = options.keyring?.follow(() => store.set(snapshot()));
   /**
    * Keeps the key of a machine added before the app kept one, as `learnKey` does for a computer
    * added with a code: the one its welcome named, once the engine there shows it.
@@ -3784,6 +3792,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       atLaunch.giveUp();
       unfollowComputers();
       unfollowRemovals();
+      unfollowKeyring?.();
       marks.stop();
       joins.stop();
       already.stop();

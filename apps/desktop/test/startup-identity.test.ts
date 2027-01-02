@@ -354,11 +354,25 @@ vi.mock("electron", () => {
     commandLine: {
       hasSwitch: (name: string) => recorded.chromiumSwitches.includes(name),
       getSwitchValue: () => "",
+      appendSwitch: (name: string, value = "") => calls.push(`appendSwitch ${name} ${value}`),
     },
   };
   return {
     app,
     BrowserWindow,
+    // Secure storage, which no launch here may ask: each call is recorded, and none answers.
+    safeStorage: {
+      isAsyncEncryptionAvailable: async () => calls.push("safeStorage available") < 0,
+      encryptStringAsync: async () => {
+        calls.push("safeStorage encrypt");
+        throw new Error("Not here.");
+      },
+      decryptStringAsync: async () => {
+        calls.push("safeStorage decrypt");
+        throw new Error("Not here.");
+      },
+      getSelectedStorageBackend: () => (calls.push("safeStorage backend"), "unknown"),
+    },
     View,
     ImageView: View,
     BaseWindow: class {
@@ -848,6 +862,41 @@ describe("the AppUserModelID at startup", () => {
       vi.resetModules();
       const calls = await startUp(os, true);
       expect(calls.some((call) => call.startsWith("setAppUserModelId"))).toBe(false);
+    }
+  });
+});
+
+describe("#6985: Chromium's key and the keyring as the app starts", () => {
+  it("#6985: an automated Linux launch passes --password-store=basic before the app is ready, and asks secure storage nothing", async () => {
+    const ready = Promise.withResolvers<void>();
+    recorded.ready = ready.promise;
+    const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    recorded.packaged = true;
+    await import("../src/main/index.ts");
+    // The app isn't ready yet: the switch is in already, once.
+    expect(recorded.calls.filter((call) => call.startsWith("appendSwitch"))).toEqual([
+      "appendSwitch password-store basic",
+    ]);
+    expect(recorded.windows).toHaveLength(0);
+    ready.resolve();
+    await vi.waitFor(() => expect(machines).toHaveBeenCalledOnce());
+    expect(machines.mock.calls[0]![0].keyring).toBeUndefined();
+    expect(recorded.calls.filter((call) => call.startsWith("safeStorage"))).toEqual([]);
+  });
+
+  it("#6985: launches on macOS and Windows pass no password store", async () => {
+    for (const os of ["darwin", "win32"] as const) {
+      recorded.calls.length = 0;
+      vi.resetModules();
+      const calls = await startUp(os, true);
+      expect(
+        calls.filter((call) => call.startsWith("appendSwitch")),
+        os,
+      ).toEqual([]);
     }
   });
 });

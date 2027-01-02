@@ -493,6 +493,18 @@ it("#6058: Computers explains manual removal for an unlisted computer, also when
   expect(draw()).not.toContain("wasn't removed");
 });
 
+it("#6985: Computers says the computers added last only until Clawtrate quits while no keyring keeps them", () => {
+  const line =
+    "This computer's keyring isn't available, so the computers you add are kept only until Clawtrate quits.";
+  expect(W.noKeyring).toBe(line);
+  const list = draw(HOMES, { ...stateOf(), noKeyring: true });
+  expect(list).toContain(`<p class="settings-note" role="status">${line}</p>`);
+  // Said once, above the list of computers.
+  expect(list.split(line)).toHaveLength(2);
+  expect(list.indexOf(line)).toBeLessThan(list.indexOf(W.live));
+  expect(draw()).not.toContain("keyring");
+});
+
 describe("#4657: Switch is on each computer's own page", () => {
   it("#4657: no computer's row has Switch, each opens its page, and an offline one keeps Retry", async () => {
     const homes = away();

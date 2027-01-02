@@ -33,6 +33,7 @@ export const SWITCHES = {
   "windows-engine": "windows",
   "windows-probe": "windows",
   "windows-package": "windows-package",
+  "linux-keyring": "linux-keyring",
   keychain: "keychain",
 } as const;
 
@@ -292,6 +293,24 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/fixtures/waited-handoff-74.json",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
+];
+
+// The linux-keyring job's check: Electron's safeStorage on a keyring of its own, through the app's
+// box, its launch rules and the stores it seals (test/ci-linux-keyring-gate.test.ts follows what the
+// check loads).
+// It loads the stores' workspace packages too; their own tests cover them.
+export const LINUX_KEYRING_PATHS = [
+  ".github/workflows/ci.yml",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "vitest.config.ts",
+  "test/run-temp.ts",
+  "apps/desktop/package.json",
+  "apps/desktop/src/main/secret-box.ts",
+  "apps/desktop/src/setup/**",
+  "apps/desktop/src/host/**",
+  "apps/desktop/test/linux-secure-storage.test.ts",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
@@ -637,6 +656,7 @@ const windowsInput = jobInputs(WINDOWS_PATHS);
 /** The Windows jobs run every test file with this name, whole. Adding one changes no list. */
 const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
+const inLinuxKeyring = jobInputs(LINUX_KEYRING_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
 const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
@@ -1017,6 +1037,7 @@ export function plan(run: Run): Decision {
   );
   set("windows", code.find(inWindows));
   set("windows-package", code.find(inWindowsPackage));
+  set("linux-keyring", code.find(inLinuxKeyring));
   set("visual", code.find(needsVisual));
   return decided;
 }

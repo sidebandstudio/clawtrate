@@ -2878,6 +2878,8 @@ export type ClawtrateState = {
   deviceJoined?: JoinedNotice;
   /** Only this desktop's cancelled joins. An unlisted computer may have no known name. */
   pendingRemovals?: { homeId?: string; computer?: string }[];
+  /** On the desktop app: no keyring keeps the computers added, so they last only until it quits. */
+  noKeyring?: true;
   computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];

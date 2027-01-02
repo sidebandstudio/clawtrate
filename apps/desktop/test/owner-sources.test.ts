@@ -411,6 +411,10 @@ const ALLOWED: Record<string, string> = {
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/main/index.ts:startInterface>coveredChats":
     "one weak key per page with a covered chat, removed when the chat shows again or the page is collected",
+  "apps/desktop/src/main/secret-box.ts:LINUX_KEYRINGS":
+    "static, the four Linux backends that keep safeStorage's key in a keyring",
+  "apps/desktop/src/main/secret-box.ts:safeStorageBox>followers":
+    "one entry per follower of the box's keyring answer, the app's one machines host, removed when it stops",
   "apps/desktop/src/main/save.ts:replacing":
     "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":

@@ -220,7 +220,7 @@ export function ComputersList({
 }) {
   const bridge = useBridge();
   const infoId = useId();
-  const { connection, discovery, bots, botHomes, pendingRemovals } = useClawtrateState();
+  const { connection, discovery, bots, botHomes, pendingRemovals, noKeyring } = useClawtrateState();
   const wait = useWait(connection);
   // Once the host stopped trying it, not connected, its bots shown or not.
   const waiting = connection.otherComputer?.current
@@ -252,6 +252,11 @@ export function ComputersList({
       <SettingsPage>
         {add && <PageAction>{add}</PageAction>}
         <BackgroundEngineCard />
+        {noKeyring && (
+          <p className="settings-note" role="status">
+            {computersWords.noKeyring}
+          </p>
+        )}
         {pendingRemovals?.map(
           ({ homeId, computer }, index) =>
             homeId === undefined && (

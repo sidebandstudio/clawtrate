@@ -392,6 +392,27 @@ it("#312: main can reuse Windows checks only if both halves and the probe passed
   }
 });
 
+it("#6985: main reuses the queue's linux-keyring check instead of running it again", async () => {
+  const input = { event: "push", files: ["apps/desktop/src/main/secret-box.ts"] };
+  const decided = plan(input);
+  expect(decided.plan["linux-keyring"]).toBe(true);
+  const candidates = queueCandidates(input, decided.plan);
+  expect(candidates).toContain("linux-keyring");
+  const keyring = { ...passed, name: "linux-keyring", run_id: run.id, steps: [] };
+  const records = [...jobs.filter((job) => ["changes", "check"].includes(job.name)), keyring];
+  const read = (list: unknown[]) => actions(runs, { total_count: list.length, jobs: list });
+  const checked = await passedQueueRun(push, ["linux-keyring"], read(records), checkout);
+  expect(checked?.jobs).toEqual(["linux-keyring"]);
+  useQueueChecks(decided, checked!.jobs, checked!.url);
+  expect(decided.plan["linux-keyring"]).toBe(false);
+  expect(decided.why["linux-keyring"]).toContain(checked!.url);
+  // A keyring check the queue skipped or failed proves nothing, so main runs its own.
+  for (const conclusion of ["skipped", "failure"]) {
+    const other = records.map((job) => (job === keyring ? { ...keyring, conclusion } : job));
+    expect(await passedQueueRun(push, ["linux-keyring"], read(other), checkout)).toBeUndefined();
+  }
+});
+
 it("#2761: a native test result cannot stand in for an installer or vice versa", async () => {
   for (const os of ["macos", "windows"] as const) {
     const installer = `${os}-package` as const;

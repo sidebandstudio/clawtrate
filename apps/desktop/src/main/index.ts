@@ -239,11 +239,14 @@ import {
   type SaveResult,
 } from "./save.ts";
 import {
+  askKeyringAtLaunch,
   keychainCheckName,
   KEYCHAIN_CHECK_SIGNALS,
   KEYCHAIN_CHECK_SWITCH,
   MOCK_KEYCHAIN_SWITCH,
   observedForKeychainCheck,
+  PASSWORD_STORE_SWITCH,
+  passwordStoreFor,
   safeStorageBox,
   usesSecureStorage,
 } from "./secret-box.ts";
@@ -601,6 +604,9 @@ const SETUP = resolveSetupLaunch({
   switchValue,
   context: { platform: process.platform, home: accountHome(), uid: process.getuid?.() ?? null },
 });
+// Before ready, when Chromium reads it: on Linux no launch but a person's own reaches a keyring.
+const PASSWORD_STORE = passwordStoreFor(SETUP, process.platform);
+if (PASSWORD_STORE) app.commandLine?.appendSwitch(PASSWORD_STORE_SWITCH, PASSWORD_STORE);
 
 /**
  * What the host starts on, from that launch, also before the lock: a sandbox's
@@ -1289,6 +1295,8 @@ async function startOnEngine(): Promise<boolean> {
       )
     : null;
   secureBox = box;
+  // Settings › Computers says, before anything is added, whether a keyring keeps it (Linux).
+  if (box !== null) void askKeyringAtLaunch(box, process.platform);
   if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
   const machines = sealedMachineStore(join(app.getPath("userData"), "machine"), box);
   const computers = sealedComputerStore(
@@ -1406,6 +1414,8 @@ async function startOnEngine(): Promise<boolean> {
     }),
     store: machines,
     views: savedViews(join(app.getPath("userData"), "machine-views"), box),
+    // Settings › Computers says when no keyring keeps what is added (Linux).
+    ...(box && { keyring: box }),
     // The engine package this build's release ships; a build given none answers `no-package`.
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),

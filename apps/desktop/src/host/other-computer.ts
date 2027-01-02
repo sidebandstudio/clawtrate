@@ -464,9 +464,19 @@ export function sealedListStore<T extends { current: boolean }>(
           usedCopies.length === 0
             ? list
             : savedOf([...here.map(fields), ...others], [...aside, { usedCopies }]);
+        let sealedList: Uint8Array | null = null;
+        if (saved !== null) {
+          try {
+            sealedList = await box!.encrypt(JSON.stringify(saved));
+          } catch (error) {
+            // Secure storage went away since it was asked: kept for the run, as when it was away
+            // from the start, never rolled back.
+            if (!(await sealed())) return forTheRun();
+            throw error;
+          }
+        }
         const next = `${path}.next`;
-        if (saved !== null)
-          await writeFile(next, await box!.encrypt(JSON.stringify(saved)), { mode: 0o600 });
+        if (sealedList !== null) await writeFile(next, sealedList, { mode: 0o600 });
         // Moved only now that the new list is ready beside it, so a write that fails before this
         // leaves the file as it was. One list never has two names.
         if (copy !== null) {

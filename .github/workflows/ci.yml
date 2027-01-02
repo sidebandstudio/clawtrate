@@ -67,6 +67,7 @@ jobs:
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
       windows-package: ${{ steps.plan.outputs.windows-package }}
+      linux-keyring: ${{ steps.plan.outputs.linux-keyring }}
       keychain: ${{ steps.plan.outputs.keychain }}
     steps:
       # A PR checks out its merge commit. Two levels include the base we
@@ -816,6 +817,49 @@ jobs:
           path: test-results/
           retention-days: 3
 
+  # What needs Linux's own desktop services: Electron's secure storage on a session bus and a
+  # gnome-keyring the check starts for itself, never a person's, with a display from Xvfb.
+  linux-keyring:
+    needs: changes
+    if: needs.changes.outputs.linux-keyring == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends dbus-bin dbus-daemon gnome-keyring xvfb
+      # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      - run: node -e "require('electron')"
+        working-directory: apps/desktop
+      # Chromium's sandbox stays on. Ubuntu 24.04 keeps unprivileged programs from making the
+      # namespaces it would use, so its helper is setuid root, as an installed app's is.
+      - run: |
+          helper="$(node -p "require('node:path').join(require('node:path').dirname(require('electron')), 'chrome-sandbox')")"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+        working-directory: apps/desktop
+      # The variable makes a missing binary, program or display fail the check instead of skipping
+      # it. A run that skips a case passes, so the count is checked: each of the 7 must run and pass.
+      - name: Check Electron's secure storage on a keyring of its own on Linux
+        run: |
+          xvfb-run -a pnpm exec vitest run apps/desktop/test/linux-secure-storage.test.ts --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/secure-storage.json"
+          node -e '
+            const ran = require(process.argv[1]);
+            if (ran.numTotalTests !== 7 || ran.numPassedTests !== 7) {
+              console.error("Expected the 7 cases of the secure storage check on Linux to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/secure-storage.json"
+        env:
+          CLAWTRATE_LINUX_SAFE_STORAGE_TESTS: "1"
+        timeout-minutes: 10
+
   # The packaged Keychain check (docs/development/packaging.md), by hand only: it needs a default
   # login keychain no person uses, so the job makes one on a runner that is discarded afterwards.
   keychain:
@@ -877,6 +921,7 @@ jobs:
         windows-engine,
         windows-probe,
         windows-package,
+        linux-keyring,
         keychain,
       ]
     if: always()

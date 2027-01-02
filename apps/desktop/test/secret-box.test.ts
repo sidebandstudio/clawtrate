@@ -5,14 +5,18 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { resolveSetupLaunch } from "../src/setup/sandbox.ts";
 import { mustSandbox, SANDBOX_MARKERS, SANDBOX_SWITCHES } from "../src/setup/world.ts";
 import {
+  askKeyringAtLaunch,
   keychainCheckName,
   KEYCHAIN_CHECK_SIGNALS,
+  LINUX_KEYRINGS,
   MOCK_KEYCHAIN_SWITCH,
   observedForKeychainCheck,
+  passwordStoreFor,
+  PASSWORD_STORE_SWITCH,
   safeStorageBox,
   usesSecureStorage,
   type SafeStorageLike,
@@ -27,6 +31,32 @@ function fakeSafeStorage(available: boolean, backend = "unknown"): SafeStorageLi
     decryptStringAsync: async (data) => ({ result: data.toString().replace(/^sealed:/, "") }),
     getSelectedStorageBackend: () => backend,
   };
+}
+
+/**
+ * Electron's safeStorage on Linux as Chromium answers there: sealed under `v11` with the keyring's
+ * key while `keyring` is on, else under `v10` with its fixed password, and no error either way.
+ * `asked` has each call but the backend's, in order.
+ */
+function linuxSafeStorage(backend: string, keyring = true) {
+  const asked: string[] = [];
+  const sealing = (tag: string, text: string) => Buffer.from(`${tag}sealed:${text}`);
+  return {
+    asked,
+    isAsyncEncryptionAvailable: async () => {
+      asked.push("available");
+      return true;
+    },
+    encryptStringAsync: async (text: string) => {
+      asked.push("encrypt");
+      return sealing(keyring ? "v11" : "v10", text);
+    },
+    decryptStringAsync: async (data: Buffer) => {
+      asked.push("decrypt");
+      return { result: data.toString().replace(/^v1[01]sealed:/, "") };
+    },
+    getSelectedStorageBackend: () => backend,
+  } satisfies SafeStorageLike & { asked: string[] };
 }
 
 /** Every TypeScript source file under a folder. */
@@ -44,9 +74,9 @@ describe("the Keychain through safeStorage", () => {
     expect(await safeStorageBox(fakeSafeStorage(false), "darwin").available()).toBe(false);
     const basic = fakeSafeStorage(true, "basic_text");
     expect(await safeStorageBox(basic, "linux").available()).toBe(false);
-    expect(
-      await safeStorageBox(fakeSafeStorage(true, "gnome_libsecret"), "linux").available(),
-    ).toBe(true);
+    expect(await safeStorageBox(linuxSafeStorage("gnome_libsecret"), "linux").available()).toBe(
+      true,
+    );
     const box = safeStorageBox(fakeSafeStorage(true), "darwin");
     expect(await box.decrypt(await box.encrypt("record"))).toBe("record");
   });
@@ -55,7 +85,6 @@ describe("the Keychain through safeStorage", () => {
     const production = { kind: "production" };
     const sandbox = { kind: "sandbox" };
     expect(usesSecureStorage(production, "darwin", null)).toBe(true);
-    expect(usesSecureStorage(production, "linux", null)).toBe(false);
     expect(usesSecureStorage(sandbox, "darwin", null)).toBe(false);
     expect(usesSecureStorage({ kind: "refused" }, "darwin", null)).toBe(false);
 
@@ -102,6 +131,194 @@ describe("the Keychain through safeStorage", () => {
     expect(await safeStorageBox(windows(false), "win32").available()).toBe(false);
     const sealed = safeStorageBox(windows(true), "win32");
     expect(await sealed.decrypt(await sealed.encrypt("record"))).toBe("record");
+  });
+
+  it("#6985: on Linux only a person's own launch seals its computers, and only with a keyring backend, GNOME's or KWallet", async () => {
+    const box = (packaged: boolean, env: NodeJS.ProcessEnv, flag = "") => {
+      const launch = resolveSetupLaunch({
+        packaged,
+        env,
+        switches: (name) => name === flag,
+        switchValue: () => "",
+        context: { platform: "linux", home: null, uid: null },
+      });
+      return usesSecureStorage(launch, "linux", null, flag === MOCK_KEYCHAIN_SWITCH);
+    };
+    expect(box(true, {})).toBe(true);
+    // A development build, and any run a marker or a switch says is automated, keeps nothing.
+    expect(box(false, {})).toBe(false);
+    for (const marker of SANDBOX_MARKERS) expect(box(true, { [marker]: "" }), marker).toBe(false);
+    for (const flag of SANDBOX_SWITCHES) expect(box(true, {}, flag), flag).toBe(false);
+    for (const kind of ["sandbox", "windows", "refused"])
+      expect(usesSecureStorage({ kind }, "linux", null), kind).toBe(false);
+
+    // Each keyring backend seals, and opens what it sealed.
+    expect(LINUX_KEYRINGS).toEqual(["gnome_libsecret", "kwallet", "kwallet5", "kwallet6"]);
+    for (const backend of LINUX_KEYRINGS) {
+      const sealed = safeStorageBox(linuxSafeStorage(backend), "linux");
+      expect(await sealed.available(), backend).toBe(true);
+      expect(sealed.noKeyring(), backend).toBe(false);
+      const record = await sealed.encrypt("record");
+      expect(record.subarray(0, 3).toString(), backend).toBe("v11");
+      expect(await sealed.decrypt(record), backend).toBe("record");
+    }
+    // basic_text, unknown or anything else: refused before safeStorage is asked anything more,
+    // as Chromium's own lookup can still go to a keyring it finds.
+    for (const backend of ["basic_text", "unknown", "", "gnome_libsecret "]) {
+      const storage = linuxSafeStorage(backend);
+      const refused = safeStorageBox(storage, "linux");
+      expect(refused.noKeyring(), backend).toBe(true);
+      expect(await refused.available(), backend).toBe(false);
+      await expect(refused.encrypt("record"), backend).rejects.toThrow();
+      await expect(refused.decrypt(Buffer.from("v11sealed:record")), backend).rejects.toThrow();
+      expect(storage.asked, backend).toEqual([]);
+    }
+  });
+
+  it("#6985: on Linux a keyring backend whose keyring didn't answer is no keyring: Chromium's fixed password seals nothing and opens nothing, and the box says so", async () => {
+    const storage = linuxSafeStorage("gnome_libsecret", false);
+    const box = safeStorageBox(storage, "linux");
+    const told: boolean[] = [];
+    const stop = box.follow(() => told.push(box.noKeyring()));
+    // Not known before the first ask: nothing is said yet.
+    expect(box.noKeyring()).toBe(false);
+    expect(await box.available()).toBe(false);
+    expect(box.noKeyring()).toBe(true);
+    expect(told).toEqual([true]);
+    // Asked again, the same answer tells no one again.
+    expect(await box.available()).toBe(false);
+    expect(told).toEqual([true]);
+    await expect(box.encrypt("record")).rejects.toThrow();
+    // A record under Chromium's fixed password is never opened, nor one with no tag at all.
+    for (const data of [Buffer.from("v10sealed:record"), Buffer.from("record"), Buffer.alloc(0)])
+      await expect(box.decrypt(data)).rejects.toThrow();
+    expect(storage.asked).not.toContain("decrypt");
+
+    // A keyring that answers at a later ask: sealing again, and the box says so.
+    const later = linuxSafeStorage("kwallet6", false);
+    const back = safeStorageBox(later, "linux");
+    back.follow(() => told.push(back.noKeyring()));
+    expect(await back.available()).toBe(false);
+    Object.assign(later, linuxSafeStorage("kwallet6", true), { asked: later.asked });
+    expect(await back.available()).toBe(true);
+    expect(back.noKeyring()).toBe(false);
+    expect(told).toEqual([true, true, false]);
+    stop();
+    expect(await box.available()).toBe(false);
+    expect(told).toEqual([true, true, false]);
+
+    // Elsewhere there is no keyring to want: never said, and the backend is never asked.
+    for (const platform of ["darwin", "win32"]) {
+      const other = safeStorageBox(
+        {
+          ...fakeSafeStorage(false),
+          getSelectedStorageBackend: () => {
+            throw new Error("Linux only");
+          },
+        },
+        platform,
+      );
+      expect(await other.available(), platform).toBe(false);
+      expect(other.noKeyring(), platform).toBe(false);
+    }
+  });
+
+  it("#6985: on Linux the app asks the keyring as it starts, so Computers says before anything is added that nothing is kept, and a seal that comes back untagged says so too", async () => {
+    // No keyring answers: known at launch, before any computer is added.
+    const away = linuxSafeStorage("gnome_libsecret", false);
+    const box = safeStorageBox(away, "linux");
+    const told: boolean[] = [];
+    box.follow(() => told.push(box.noKeyring()));
+    expect(await askKeyringAtLaunch(box, "linux")).toBe(false);
+    expect(box.noKeyring()).toBe(true);
+    expect(told).toEqual([true]);
+
+    // A keyring that answered is asked once a run, since Chromium keeps one key for the run.
+    const answering = linuxSafeStorage("gnome_libsecret");
+    const kept = safeStorageBox(answering, "linux");
+    kept.follow(() => told.push(kept.noKeyring()));
+    expect(await askKeyringAtLaunch(kept, "linux")).toBe(true);
+    expect(await kept.available()).toBe(true);
+    expect(answering.asked).toEqual(["available", "encrypt"]);
+    // A seal that comes back under the fixed password: refused, and Computers says so at once.
+    Object.assign(answering, linuxSafeStorage("gnome_libsecret", false), {
+      asked: answering.asked,
+    });
+    await expect(kept.encrypt("record")).rejects.toThrow();
+    expect(kept.noKeyring()).toBe(true);
+    expect(told).toEqual([true, true]);
+    expect(await kept.available()).toBe(false);
+
+    // Elsewhere nothing is asked at launch.
+    const mac = fakeSafeStorage(true);
+    const asked = vi.spyOn(mac, "isAsyncEncryptionAvailable");
+    for (const platform of ["darwin", "win32"])
+      expect(askKeyringAtLaunch(safeStorageBox(mac, platform), platform), platform).toBe(null);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("#6985: on Linux a seal under the keyring's tag after a failed ask clears the no-keyring line at once", async () => {
+    const storage = linuxSafeStorage("gnome_libsecret");
+    // The launch's ask fails once, before Chromium has answered.
+    storage.isAsyncEncryptionAvailable = async () => {
+      throw new Error("Not yet.");
+    };
+    const box = safeStorageBox(storage, "linux");
+    const told: boolean[] = [];
+    box.follow(() => told.push(box.noKeyring()));
+    expect(await askKeyringAtLaunch(box, "linux")).toBe(false);
+    expect(box.noKeyring()).toBe(true);
+    const record = await box.encrypt("record");
+    expect(record.subarray(0, 3).toString()).toBe("v11");
+    expect(box.noKeyring()).toBe(false);
+    expect(told).toEqual([true, false]);
+    // A keyring that answered isn't asked again this run.
+    storage.asked.length = 0;
+    expect(await box.available()).toBe(true);
+    expect(storage.asked).toEqual([]);
+  });
+
+  it("#6985: on Linux a seal that fails outright marks the keyring gone, as an untagged one does, so Computers says so at once", async () => {
+    const storage = linuxSafeStorage("gnome_libsecret");
+    const box = safeStorageBox(storage, "linux");
+    const told: boolean[] = [];
+    box.follow(() => told.push(box.noKeyring()));
+    expect(await askKeyringAtLaunch(box, "linux")).toBe(true);
+    expect(box.noKeyring()).toBe(false);
+    // The keyring goes away: Chromium's seal rejects instead of coming back.
+    storage.encryptStringAsync = async () => {
+      throw new Error("The keyring went away.");
+    };
+    await expect(box.encrypt("record")).rejects.toThrow("Only a keyring seals here.");
+    expect(box.noKeyring()).toBe(true);
+    expect(told).toEqual([true]);
+    // The next ask tries the keyring again, and finds none.
+    expect(await box.available()).toBe(false);
+    expect(told).toEqual([true]);
+  });
+
+  it("#6985: development and automated Linux launches keep Chromium's key off the keyring with --password-store=basic, a person's own passes nothing", () => {
+    expect(PASSWORD_STORE_SWITCH).toBe("password-store");
+    const launch = (platform: NodeJS.Platform, packaged: boolean, env: NodeJS.ProcessEnv) =>
+      resolveSetupLaunch({
+        packaged,
+        env,
+        switches: () => false,
+        switchValue: () => "",
+        context: { platform, home: null, uid: null },
+      });
+    expect(passwordStoreFor(launch("linux", true, {}), "linux")).toBe(null);
+    expect(passwordStoreFor(launch("linux", false, {}), "linux")).toBe("basic");
+    for (const marker of SANDBOX_MARKERS)
+      expect(passwordStoreFor(launch("linux", true, { [marker]: "" }), "linux"), marker).toBe(
+        "basic",
+      );
+    for (const kind of ["sandbox", "windows", "refused"])
+      expect(passwordStoreFor({ kind }, "linux"), kind).toBe("basic");
+    // No other system has the switch.
+    for (const platform of ["darwin", "win32"] as const)
+      for (const kind of ["production", "sandbox", "windows", "refused"])
+        expect(passwordStoreFor({ kind }, platform), `${platform} ${kind}`).toBe(null);
   });
 
   it("a packaged launch check writes one constant line at each availability ask, and changes no answer", async () => {
