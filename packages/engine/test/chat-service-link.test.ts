@@ -828,6 +828,22 @@ it("#4187: a second start on another device ends the first, which says so where 
   });
 });
 
+it("#9531: started again where it began, the older try ends and only the new one can be finished", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const first = await start(engine);
+  const second = await start(engine);
+  await soon(() =>
+    expect(service.calls).toContainEqual(
+      expect.objectContaining({ kind: "cancel", request: first.request }),
+    ),
+  );
+  await expect(engine.call("finish", { request: first.request, code: "good" })).rejects.toThrow();
+  expect(engine.links()?.linking).toEqual({ step: "browser", service: "slack" });
+  await engine.call("finish", { request: second.request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
+});
+
 it("#4187: a bot is changed only from the one the person saw there", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

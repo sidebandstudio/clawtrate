@@ -1,0 +1,21 @@
+- status
+- region "Connections":
+  - button "Back to settings": Settings
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access"
+    - button "Google, club@example.com No access": Google, club@example.com Waiting to confirm No access
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - alert: Adding Slack didn't finish.
+  - button "Start again"
+  - status
+- status

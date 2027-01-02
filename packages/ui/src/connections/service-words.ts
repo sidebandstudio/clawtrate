@@ -241,7 +241,7 @@ export const SERVICE_WORDS = {
     cancelled: "Not linked. Nothing changed.",
     expired: `${EXPIRED.title}. ${EXPIRED.line}`,
     admin: "Not linked. Your Slack admin has to approve Clawtrate first.",
-    refused: "Couldn't link. Nothing changed.",
+    refused: "Couldn't link. Nothing changed. You can try again.",
     unsure:
       "Couldn't link. The bot on your other computer may have stopped answering. Link this conversation again.",
   },
@@ -254,14 +254,18 @@ export const SERVICE_WORDS = {
   /** For a way back from the browser that nothing waits for, whether it ran out or was cancelled. */
   lateReturn:
     "That was too late, so nothing new was linked. To link a bot, start again here with Add app.",
-  /** For one that comes once the app started again: the engine still waits, and can't be answered. */
+  /**
+   * For one that comes once the app started again: the engine still waits, and can't be answered.
+   * `startAgain` stands beside it.
+   */
   unfinished: {
-    slack: "Adding Slack didn't finish. Press Cancel, then add Slack again.",
-    discord: "Adding Discord didn't finish. Press Cancel, then add Discord again.",
+    slack: "Adding Slack didn't finish.",
+    discord: "Adding Discord didn't finish.",
   },
   unlinked: "Unlinked. Linking again starts over.",
   adminTitle: ADMIN,
-  adminLine: "No link was made. Once they approve it, press Add to Slack again.",
+  adminLine:
+    "No link was made. Once they approve it, open Slack in Settings › Connections and press Add to Slack again.",
   noBots: (agents: string) =>
     `This works with Claude Code bots for now. Yours run on ${agents}. Make a bot on Claude Code, or choose a Claude Code subscription for one in Bot settings › Runs on.`,
   /** Every bot works on another computer than the engine's, `here` (`machineName`). */

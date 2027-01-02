@@ -585,14 +585,36 @@ export function useServiceLinks({
     />
   );
 
+  // The way back to the one still waited for came too late: starting again takes its place.
+  const stalled =
+    unfinished !== null &&
+    unfinished.id === links.linkingId &&
+    linking?.step === "browser" &&
+    step !== closed;
+  const again = stalled && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-again=""
+      disabled={busy || linkable.length === 0}
+      onClick={() => {
+        // From the list, on to the page that says what to press in the browser.
+        const at = groups.find((group) => group.service === unfinished.service);
+        if (!page) go({ service: unfinished.service, workspaceId: at?.workspaceId ?? null });
+        start(unfinished.service);
+      }}
+    >
+      {SERVICE_WORDS.startAgain}
+    </button>
+  );
+
   /** What a service waits for, or how linking it ended, for each place that shows the service. */
   const standing = (service: ChatServiceName): string | null => {
     if (linking?.service !== service) return null;
     if (step !== null && step !== closed) {
       if (linking.step === "browser")
-        return unfinished && unfinished.id === links.linkingId
-          ? SERVICE_WORDS.unfinished[service]
-          : SERVICE_WORDS.waitBrowser[service];
+        return stalled ? SERVICE_WORDS.unfinished[service] : SERVICE_WORDS.waitBrowser[service];
       if (linking.step === "command") return SERVICE_WORDS.waitCommand[service];
     }
     return ending && endedNote(linking, service);
@@ -659,6 +681,13 @@ export function useServiceLinks({
   );
 
   const refused = (listed: boolean) => {
+    if (answerLine && again)
+      return (
+        <div className="cx-again">
+          {answerLine}
+          {again}
+        </div>
+      );
     const onRow = listed && groups.some((group) => group.service === ended?.service);
     if (answerLine || ended?.why !== "refused" || !endedWords || onRow) return answerLine;
     return <p className="cx-line cx-answer">{endedWords}</p>;
@@ -686,6 +715,14 @@ export function useServiceLinks({
       {SERVICE_WORDS.cancel}
     </button>
   );
+  const whileWaiting = again ? (
+    <span className="cx-link-actions">
+      {cancelButton}
+      {again}
+    </span>
+  ) : (
+    cancelButton
+  );
 
   const crumb = <BackTo name={ACCESS_WORDS.section} onClick={() => go(null)} />;
 
@@ -706,7 +743,7 @@ export function useServiceLinks({
       testId={`add-${service}`}
     >
       {waiting ? (
-        cancelButton
+        whileWaiting
       ) : (
         <button
           type="button"
@@ -1172,7 +1209,7 @@ export function useServiceLinks({
                     line={stands}
                     testId="service-linking"
                   >
-                    {waiting ? cancelButton : null}
+                    {waiting ? whileWaiting : null}
                   </SettingsRow>
                 )}
               </SettingsCard>

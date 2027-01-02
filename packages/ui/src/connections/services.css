@@ -57,20 +57,20 @@
   }
 
   /* What a service will ask for is a long sentence: its buttons go under it. */
-  .sp-row:has([data-add], [data-repair]) {
+  .sp-row:has([data-add], [data-again], [data-repair]) {
     flex-wrap: wrap;
   }
 
-  .sp-row:has([data-add], [data-repair]) > .sp-words {
+  .sp-row:has([data-add], [data-again], [data-repair]) > .sp-words {
     flex: 1 1 0;
     min-width: 60%;
   }
 
-  .sp-row:has([data-add], [data-repair]) .cx-link-actions {
+  .sp-row:has([data-add], [data-again], [data-repair]) .cx-link-actions {
     flex-direction: row;
   }
 
-  .sp-row:has([data-add], [data-repair]) > .sp-value {
+  .sp-row:has([data-add], [data-again], [data-repair]) > .sp-value {
     flex: 1 0 100%;
     max-width: 100%;
   }
@@ -224,4 +224,17 @@
 
 .cx-choice[aria-checked="true"] .cx-radio {
   border: 5px solid var(--accent-line);
+}
+
+/* A linking that didn't finish, said on the list with the button that starts it again. */
+.cx-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 2px 0;
+}
+
+.cx-again > .cx-answer {
+  margin: 0;
 }
