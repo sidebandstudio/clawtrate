@@ -105,13 +105,14 @@ import {
   macRun,
   movedLine,
   moveWhenAsked,
-  openAfterQuit,
   takeLink,
   takeMoved,
   translocated,
   watchArrival,
   type MoveHost,
 } from "./move-to-applications.ts";
+import { openAfterQuit } from "./open-after-quit.ts";
+import { afterIconStood, holdForIcon, iconCanStand, makeIcon } from "./icon-watch.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
 import { onSessionEnd } from "./session-end.ts";
 import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
@@ -126,6 +127,7 @@ import {
   idleInstallHold,
   idleInstallQuit,
   restartHeld,
+  workHold,
 } from "./update/idle-install.ts";
 import type { ThisMacUpdater } from "./update/this-mac.ts";
 import { noRoomWords, updateShortfall } from "./update/windows-room.ts";
@@ -1864,7 +1866,14 @@ async function startInterface(): Promise<void> {
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
   // with no window until the person opens it, and at login with no Dock icon until then either.
-  const cameBack = realMac ? cameBackClosed(closedForUpdatePath()) : null;
+  const iconMark = join(app.getPath("userData"), "icon-stood");
+  const stood =
+    realMac && iconCanStand(process.platform, process.getSystemVersion?.() ?? "")
+      ? afterIconStood(iconMark)
+      : null;
+  if (stood?.reopened) menuItem.leaveOut();
+  const cameBack =
+    (realMac ? cameBackClosed(closedForUpdatePath()) : null) ?? (stood?.closed ? "dock" : null);
   const atLogin = !opensWindow(
     realMac,
     realMac && (cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin),
@@ -2835,6 +2844,17 @@ async function startInterface(): Promise<void> {
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
   if (!atLogin) slow.through(firstWindow);
+  const watch =
+    stood?.watch === true &&
+    !hidden &&
+    (await holdForIcon(
+      engineProcess,
+      () => caughtUp([engine!.local]),
+      // A state with no tasks read says nothing of them.
+      () => !menuState()?.discovery.tasksRead || workHold(menuState()) !== null,
+      () => quitting || endingSession || sessionAsked || updateHolds !== undefined,
+    ));
+  // No wait from here to the icon: the bots are held for this turn alone (`holdForIcon`).
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
@@ -2895,7 +2915,7 @@ async function startInterface(): Promise<void> {
     batchSnapshots(client.store.subscribe, refresh);
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
-    refresh();
+    makeIcon(refresh, watch ? { app: macApp, mark: iconMark, closed: !window } : null);
   }
   if (realMac && macApp === APPLICATIONS_PLACE) void mover().clear();
   const openAtLogin = () => app.setLoginItemSettings({ openAtLogin: true });

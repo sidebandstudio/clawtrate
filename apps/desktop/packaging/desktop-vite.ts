@@ -34,6 +34,7 @@ export async function desktopEntries() {
           input: {
             index: "src/main/index.ts",
             engine: "src/engine/utility.ts",
+            "icon-watch-thread": "src/main/icon-watch-thread.ts",
           },
         },
       },
