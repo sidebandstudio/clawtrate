@@ -1,4 +1,11 @@
-import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
+import type {
+  Bot,
+  ConnectionState,
+  MissedWhy,
+  Routine,
+  RoutineChatFile,
+  RoutineFile,
+} from "@clawtrate/core";
 import {
   fullWhen,
   offsetAt,
@@ -14,6 +21,9 @@ import {
 } from "./schedule.ts";
 import { sizeWords } from "../bots/file-words.ts";
 import { atStart } from "../format.ts";
+
+/** Why nothing ran on the computer in use, by what is known of it (`useAway`). */
+export type Away = Record<MissedWhy | "unknown", string>;
 
 /** A routine in a notice or a question, with its bot: two bots can have one of the same name. */
 export const ofBot = (name: string, bot: string) => `“${name}” for ${bot}`;
@@ -187,8 +197,9 @@ const RUNS_APART_MS = 23 * 60 * 60_000;
  * A one-time routine turns off after a miss. Pausing a repeating one hides its old miss.
  * The engine names one time it was due and when it found nothing had run since. Where another run
  * could have been due in between, both times are said, and no other time is made up.
+ * `away`: why nothing ran, as the line in its chat says it.
  */
-export function missedWords(routine: Routine, now: number): string | null {
+export function missedWords(routine: Routine, now: number, away?: Away): string | null {
   if (!routine.enabled && routine.schedule.kind !== "at") return null;
   // The engine distinguishes a disconnected computer from two using the same connection.
   if (routine.lastSkip === "away")
@@ -196,11 +207,12 @@ export function missedWords(routine: Routine, now: number): string | null {
   if (routine.lastSkip !== "missed") return null;
   // An engine from before it kept the time names none.
   const { lastDueAt: due, lastRunAt: found, schedule } = routine;
-  if (due === undefined) return "Missed its last run.";
+  const why = away ? `: ${away[routine.lastMissed ?? "unknown"]}.` : ".";
+  if (due === undefined) return `Missed its last run${why}`;
   const onceADay = schedule.kind !== "cron" || !scheduleWords(schedule).written;
   if (found === null || found <= due || (onceADay && found - due < RUNS_APART_MS))
-    return `Didn't run ${ownWhen(due, now, routine)}.`;
-  return `Didn't run between ${whenAt(due, now, zoneOf(routine))} and ${ownWhen(found, now, routine)}.`;
+    return `Didn't run ${ownWhen(due, now, routine)}${why}`;
+  return `Didn't run between ${whenAt(due, now, zoneOf(routine))} and ${ownWhen(found, now, routine)}${why}`;
 }
 
 /**

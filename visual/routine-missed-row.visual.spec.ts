@@ -18,12 +18,13 @@ const setRun = (page: Page, how: "missed" | "ran") =>
         ...state.routines,
         routines: state.routines.routines.map((routine) => {
           if (routine.name !== "Morning digest") return routine;
-          const { lastSkip: _, lastDueAt: __, ...rest } = routine;
+          const { lastSkip: _, lastDueAt: __, lastMissed: ___, ...rest } = routine;
           return how === "missed"
             ? {
                 ...rest,
                 lastStatus: "skipped",
                 lastSkip: "missed",
+                lastMissed: "asleep",
                 lastDueAt: Date.parse("2026-11-16T13:00:00Z"),
               }
             : {
@@ -41,7 +42,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A missed run on Schedule at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("#6706: the row names the missed time beside the next one, opens its runs, and says when it ran since", async ({
+    test("#6706 #9580: the row names the missed time and why beside the next one, offers Run now, opens its runs, and says when it ran since", async ({
       page,
     }) => {
       await openFixture(page, "scene=main&routines=on&access=admin", "dark");
@@ -53,7 +54,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = view.getByTestId("routine-row").filter({ hasText: "Morning digest" });
       await setRun(page, "missed");
       await expect(view.getByTestId("routine-missed")).toHaveCount(1);
-      await expect(row.getByTestId("routine-missed")).toContainText("Didn't run today at 8:00 AM.");
+      await expect(row.getByTestId("routine-missed")).toContainText(
+        "Didn't run today at 8:00 AM: this Mac was asleep.",
+      );
+      // #9580: it runs from here too, as from its line in the chat.
+      await expect(
+        row.getByRole("button", { name: "Run now: Morning digest, Marlow" }),
+      ).toBeEnabled();
       await expect(row.locator(".r-row-time")).toHaveText("8:00 AM");
       await page.mouse.move(0, 0);
       await settle(page);

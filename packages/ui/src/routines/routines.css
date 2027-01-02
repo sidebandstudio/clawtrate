@@ -1193,6 +1193,7 @@
 }
 
 .r-schedule .r-missed {
+  justify-content: flex-start;
   color: var(--text-muted);
 }
 
