@@ -108,6 +108,10 @@ export function BotJob({
     setDraft(null);
     setProblem(JOB_CHANGED);
     if (draft.text.trim() && jobDigest(draft.text) !== draft.original) setKept(draft.text);
+  } else if (draft && loaded && draft.original !== expected && cleanJob(draft.text) === job) {
+    // Its Save landed after the page closed or the connection went: the job is the draft.
+    setDraft(null);
+    setProblem(null);
   } else if (draft && loaded && scope && draft.at !== connection.connectedAt) {
     setDraft({ ...draft, at: connection.connectedAt, scope });
   }
