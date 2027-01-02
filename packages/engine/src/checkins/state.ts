@@ -126,6 +126,8 @@ export interface CheckInRun {
 /** How the turn a run started stands, as its turn's row says when it is read. */
 export interface RunTurn {
   state: "running" | "done" | "failed" | "stopped";
+  /** Of a stopped one: the time limit stopped it, not a person. */
+  stopReason?: "limit";
   waiting?: true;
   /** Not begun yet, and sent for this machine: it starts there alone. Told to whoever manages it. */
   waitsFor?: string;

@@ -5,10 +5,10 @@ import type { BridgeCommand, ClawtrateBridge, RoutineRun } from "../packages/cor
 import { contextFor, expect, openFixture, pictureOnly, settle, SIZES } from "./fixture.ts";
 import { onEngine, type Fixture } from "./link-chips-helpers.ts";
 
-async function ranByHand(page: Page) {
+async function ranByHand(page: Page, last: RoutineRun["turn"] = "done") {
   await openFixture(page, "scene=main&routines=on&access=admin");
   await onEngine(page);
-  await page.evaluate(() => {
+  await page.evaluate((last) => {
     const { clawtrateFixture: fixture } = window as unknown as {
       clawtrateFixture: Fixture & ClawtrateBridge;
     };
@@ -34,7 +34,7 @@ async function ranByHand(page: Page) {
     });
     const due = "2026-11-16T13:15:00.000Z";
     const runs = [
-      run("again", "2026-11-16T13:32:00.000Z", { turn: "done" }),
+      run("again", "2026-11-16T13:32:00.000Z", { turn: last }),
       run("failed", "2026-11-16T13:30:00.000Z", {
         status: "error",
         error: "That bot is not ready.",
@@ -73,7 +73,7 @@ async function ranByHand(page: Page) {
         ],
       },
     }));
-  });
+  }, last);
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -144,3 +144,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+test.describe("Runs started by hand on a phone", () => {
+  test.use({ ...contextFor(SIZES.find(({ phone }) => phone)!), timezoneId: "America/New_York" });
+
+  test("#9533: History says how each run started by hand went to the end, on two lines where it needs them", async ({
+    page,
+  }) => {
+    await ranByHand(page, "time-limit");
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    const view = page.getByTestId("routines-view");
+    await view.getByRole("button", { name: "History", exact: true }).click();
+    const lines = view.getByTestId("history-row").locator(".r-row-line");
+    await expect(lines.first()).toHaveText("Marlow · Started by hand · Stopped at the time limit");
+    for (const line of await lines.all())
+      expect(
+        await line.evaluate((each) => ({
+          line: each.textContent,
+          wider: Math.max(0, each.scrollWidth - each.clientWidth),
+          taller: Math.max(0, each.scrollHeight - each.clientHeight),
+        })),
+      ).toEqual({ line: await line.textContent(), wider: 0, taller: 0 });
+  });
+});

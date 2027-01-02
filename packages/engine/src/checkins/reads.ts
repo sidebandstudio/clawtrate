@@ -126,7 +126,7 @@ const dueIn = (value: unknown): [number, number] | undefined => {
 function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
     .prepare(
-      `SELECT id, status, started_at, ended_at, failure_kind, failure_message,
+      `SELECT id, status, stop_reason, started_at, ended_at, failure_kind, failure_message,
          failure_detail, failure_choice, works_on,
          CASE WHEN works_on IS NULL AND failure_kind IN ('not-signed-in', 'auth-required')
            THEN subscription_id END AS sign_in,
@@ -152,6 +152,7 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
       String(row.id),
       {
         state: STATES[String(row.status)] as RunTurn["state"],
+        ...(row.stop_reason === "limit" && { stopReason: "limit" as const }),
         ...(row.waiting === 1 ? { waiting: true } : {}),
         ...(row.waits_for === null ? {} : { waitsFor: String(row.waits_for) }),
         ...(row.waits_on === null

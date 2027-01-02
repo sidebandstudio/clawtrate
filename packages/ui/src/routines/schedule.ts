@@ -404,6 +404,7 @@ export const ENGINE_RUN = {
   done: "Done",
   "no-brief": "No brief posted",
   stopped: "Stopped",
+  "time-limit": "Stopped at the time limit",
 } as const;
 
 /** Why nothing ran, where the screen doesn't name the computer. */

@@ -136,6 +136,14 @@ describe("#3011: a routine's runs in the task list", () => {
       endedAs: "time-limit",
       routineRun: { id, endedAt: T0 + 5005, failed: true },
     });
+    // #9533: the routine's runs tell it from the one the person stopped.
+    const answer = e.record.readers()["checkin.runs"]!({ checkInId: id, limit: 3 });
+    const { runs } = (answer as unknown as { value: { runs: { turn: object }[] } }).value;
+    expect(runs[0]!.turn).toMatchObject({ state: "stopped", stopReason: "limit" });
+    const stopped = runs.find(
+      ({ turn }) => turn !== runs[0]!.turn && "state" in turn && turn.state === "stopped",
+    )!;
+    expect(stopped.turn).not.toHaveProperty("stopReason");
   });
 
   it("#3011: a task a routine keeps its runs in belongs to no routine's row, also once that routine is gone", () => {

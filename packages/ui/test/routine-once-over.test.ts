@@ -75,6 +75,11 @@ describe("a one-time routine's page once its time has passed", () => {
 
   it.each([
     ["stopped", { ...ran, lastTurn: "stopped" }, "Stopped. It ran today at 8:15 AM."],
+    [
+      "stopped at the time limit",
+      { ...ran, lastTurn: "time-limit" },
+      "Stopped at the time limit. It ran today at 8:15 AM.",
+    ],
     ["still running", { ...ran, lastTurn: "running" }, "Running. It started today at 8:15 AM."],
     [
       "waiting for the person",

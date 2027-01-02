@@ -75,6 +75,22 @@ describe("#6700: a run that waits to begin", () => {
   });
 });
 
+describe("how a run that was stopped ended", () => {
+  it("#9533: the time limit's is told from a person's Stop, and an older engine's reads as stopped", () => {
+    for (const [stopReason, said] of [
+      ["limit", "time-limit"],
+      [undefined, "stopped"],
+      ["moon", "stopped"],
+    ] as const) {
+      const turn = { state: "stopped", ...(stopReason && { stopReason }) };
+      const ran = { ...run, status: "sent", turn };
+      expect(runOf(ran as never)).toMatchObject({ status: "ok", turn: said });
+      const last = routineOf({ ...checkIn, lastStatus: "sent" } as never, turn as never);
+      expect(last).toMatchObject({ lastStatus: "ok", lastTurn: said });
+    }
+  });
+});
+
 describe("#3537: why a run was skipped", () => {
   it("#3537: a routine's last run and each run name their kind of skip", () => {
     const kinds = [
