@@ -12,7 +12,8 @@ export type Room = { width: number; height: number; titlebarHeight?: number };
 /** The room kept around the panel: from the window's edges, and the title band above it. */
 export const EDGE = 16;
 export const TITLE_BAND = 48;
-// The Windows row follows the caption buttons at each zoom. Leave 8 whole pixels below it.
+// The Windows and Linux row follows the caption buttons at each zoom. Leave 8 whole pixels
+// below it.
 const titleBand = (room: Room) =>
   room.titlebarHeight === undefined ? TITLE_BAND : Math.ceil(room.titlebarHeight) + 8;
 /** The panel's width as it opens, and the least size it may be resized to. */
@@ -44,7 +45,7 @@ export function clampPlace(place: Place, room: Room): Place {
   return { left: Math.max(EDGE, left), top: Math.max(band, top), width, height };
 }
 
-/** At high zoom the room below the Windows row can be shorter than the usual minimum. */
+/** At high zoom the room below the Windows and Linux row can be shorter than the usual minimum. */
 export const mostHeight = (top: number, room: Room) =>
   Math.max(room.titlebarHeight === undefined ? LEAST_SIZE.height : 0, room.height - top - EDGE);
 

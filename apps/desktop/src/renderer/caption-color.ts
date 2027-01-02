@@ -1,7 +1,7 @@
 /**
- * Windows draws its caption buttons over the title row in the colour the page names as its theme
- * colour (main/index.ts): the title row's fill, `--bg-rail`, as the theme, the system's light or
- * dark and a high-contrast theme make it. A swatch that is never seen holds that fill.
+ * Windows and Linux draw their caption buttons over the title row in the colour the page names as
+ * its theme colour (main/index.ts): the title row's fill, `--bg-rail`, as the theme, the system's
+ * light or dark and a high-contrast theme make it. A swatch that is never seen holds that fill.
  */
 export function keepCaptionColor(): void {
   const swatch = document.createElement("div");

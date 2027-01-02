@@ -29,13 +29,17 @@
   padding-left: 80px;
 }
 
-/* Windows desktop: no system title bar. Windows draws its caption buttons over one end of the title
-   row, 40 DIP tall at any zoom (main/window-frame.ts), and env(titlebar-area-*) says where the row
-   is free of them, in CSS px. That is the right end, or the left in a window laid out right to
-   left, so the row keeps clear of both ends. It is as tall as the buttons, never less than 24 px,
-   which its own controls need. In full screen Windows draws no buttons but still gives their
-   place, so the window's own state frees the row to both ends there (main/index.ts). */
-:root[data-host="desktop"][data-platform="win32"] {
+/* Windows and Linux desktop: no system title bar, and the app draws its own title row (the root's
+   data-own-title-row, apps/desktop/src/title-row.ts). The system's caption buttons are drawn over
+   one end of the row, 40 DIP tall at any zoom (main/window-frame.ts), and env(titlebar-area-*) says
+   where the row is free of them, in CSS px. That is the right end on Windows, or the left in a
+   window laid out right to left; on Linux the desktop's own button layout decides, at either end
+   or both. So the row keeps clear of both ends. It is as tall as the buttons, never less than
+   24 px, which its own controls need. In full screen no buttons are drawn, but Windows still gives
+   their place, so the window's own state frees the row to both ends there (main/index.ts). Linux
+   gives none there, so its row keeps the buttons' 40 DIP: 40 CSS px divided by the page's zoom,
+   which the desktop renderer sets as --window-zoom. */
+:root[data-host="desktop"][data-own-title-row] {
   --titlebar-area-x: env(titlebar-area-x, 0px);
   --titlebar-area-width: env(titlebar-area-width, 100vw);
   --titlebar-area-height: env(titlebar-area-height, 40px);
@@ -44,12 +48,16 @@
   --titlebar-height: max(var(--titlebar-area-height), 24px);
 }
 
-:root[data-host="desktop"][data-platform="win32"][data-full-screen] {
+:root[data-host="desktop"][data-own-title-row][data-platform="linux"] {
+  --titlebar-area-height: env(titlebar-area-height, calc(40px / var(--window-zoom, 1)));
+}
+
+:root[data-host="desktop"][data-own-title-row][data-full-screen] {
   --caption-start: 0px;
   --caption-end: 0px;
 }
 
-[data-host="desktop"][data-platform="win32"] .titlebar {
+[data-host="desktop"][data-own-title-row] .titlebar {
   height: var(--titlebar-height);
   padding: 0 calc(var(--caption-end) + 12px) 0 calc(var(--caption-start) + 12px);
 }
@@ -75,72 +83,72 @@ button.brand {
   padding: 0 6px;
 }
 
-[data-host="desktop"][data-platform="win32"] .titlebar .update-button {
+[data-host="desktop"][data-own-title-row] .titlebar .update-button {
   height: min(26px, var(--titlebar-height) - 8px);
 }
 
 /* The connection screens stand under the row, which drags the window in their place. */
-[data-host="desktop"][data-platform="win32"] .connect-drag {
+[data-host="desktop"][data-own-title-row] .connect-drag {
   display: none;
 }
 
 /* Nothing laid over the window reaches under the caption buttons, and no scrim dims the row they
    stand in: each overlay starts under the row. A dialog keeps its size where the window has room. */
-[data-host="desktop"][data-platform="win32"] dialog:modal:not(.search-layer, .mac-view) {
+[data-host="desktop"][data-own-title-row] dialog:modal:not(.search-layer, .mac-view) {
   top: var(--titlebar-height);
   max-height: calc(100dvh - var(--titlebar-height) - 16px);
 }
 
-[data-host="desktop"][data-platform="win32"]
+[data-host="desktop"][data-own-title-row]
   .b-dialog:modal:not([data-kind="copy"], [data-kind="picture"]) {
   max-height: min(720px, calc(100dvh - var(--titlebar-height) - 16px));
 }
 
-[data-host="desktop"][data-platform="win32"] dialog:modal::backdrop {
+[data-host="desktop"][data-own-title-row] dialog:modal::backdrop {
   top: var(--titlebar-height);
 }
 
-[data-host="desktop"][data-platform="win32"] :is(.search-layer, .mac-view):modal,
-[data-host="desktop"][data-platform="win32"] .desktop-picture[data-full="true"],
-[data-host="desktop"][data-platform="win32"] .b-settings-page,
-[data-host="desktop"][data-platform="win32"] .drawer-scrim,
-[data-host="desktop"][data-platform="win32"] .sheet-scrim {
+[data-host="desktop"][data-own-title-row] :is(.search-layer, .mac-view):modal,
+[data-host="desktop"][data-own-title-row] .desktop-picture[data-full="true"],
+[data-host="desktop"][data-own-title-row] .b-settings-page,
+[data-host="desktop"][data-own-title-row] .drawer-scrim,
+[data-host="desktop"][data-own-title-row] .sheet-scrim {
   top: var(--titlebar-height);
   bottom: 0;
   height: auto;
   max-height: none;
 }
 
-[data-host="desktop"][data-platform="win32"] .app > .settings-layer {
+[data-host="desktop"][data-own-title-row] .app > .settings-layer {
   top: var(--titlebar-height);
 }
 
-[data-host="desktop"][data-platform="win32"] .shortcuts {
+[data-host="desktop"][data-own-title-row] .shortcuts {
   top: calc(50% + var(--titlebar-height) / 2);
   max-height: calc(100% - var(--titlebar-height) - 32px);
 }
 
 /* Below the one-pane width a sheet still meets the window's foot. */
 @media (max-width: 687px) {
-  [data-host="desktop"][data-platform="win32"]
+  [data-host="desktop"][data-own-title-row]
     .b-dialog:modal:not([data-kind="copy"], [data-kind="picture"], [data-kind="confirm"]) {
     max-height: calc(100dvh - var(--titlebar-height) - 8px);
   }
 }
 
 /* First-run pages fill the window below the row, without a card's height cap or a sheet's gap. */
-[data-host="desktop"][data-platform="win32"] .b-dialog[data-kind="page"]:modal {
+[data-host="desktop"][data-own-title-row] .b-dialog[data-kind="page"]:modal {
   max-height: calc(100dvh - var(--titlebar-height));
 }
 
 /* The setup page alone leaves its own row available, even while its content scrolls. */
-[data-host="desktop"][data-platform="win32"] .b-dialog[data-kind="page"]:modal > .titlebar {
+[data-host="desktop"][data-own-title-row] .b-dialog[data-kind="page"]:modal > .titlebar {
   position: fixed;
   inset: 0 0 auto;
   -webkit-app-region: drag !important;
 }
 
-[data-host="desktop"][data-platform="win32"]
+[data-host="desktop"][data-own-title-row]
   .b-dialog[data-kind="page"]:modal
   > .titlebar
   .window-menu {
@@ -148,7 +156,7 @@ button.brand {
 }
 
 /* The brand: the mark, the name and, on a Beta build only, the Beta pill. A control only on
-   Windows, where it opens the window's menu. */
+   Windows and Linux, where it opens the window's menu. */
 .brand {
   display: flex;
   flex: none;
@@ -477,19 +485,19 @@ button.brand {
     display: none;
   }
 
-  /* The Windows app keeps its row too, empty, for the caption buttons. The brand at the start of
-     the rail's top band opens the window's menu instead, and F10 and Alt still do. */
-  [data-host="desktop"][data-platform="win32"] .titlebar {
+  /* The Windows and Linux app keeps its row too, empty, for the caption buttons. The brand at the
+     start of the rail's top band opens the window's menu instead, and F10 and Alt still do. */
+  [data-host="desktop"][data-own-title-row] .titlebar {
     display: flex;
   }
 
   /* A restart confirmation opened from the wider row is still in the top layer. */
-  [data-host="desktop"][data-platform="win32"] .titlebar > :not(:modal) {
+  [data-host="desktop"][data-own-title-row] .titlebar > :not(:modal) {
     display: none;
   }
 
   /* Restarting stands under that row too, where the Mac's one-pane screen covers the window. */
-  [data-host="desktop"][data-platform="win32"] .app:has(> .titlebar) > .restarting {
+  [data-host="desktop"][data-own-title-row] .app:has(> .titlebar) > .restarting {
     top: var(--titlebar-height);
   }
 

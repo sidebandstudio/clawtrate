@@ -1,5 +1,5 @@
-// Stand-ins for macOS's Notification Center and for Windows toasts, so no test shows a real
-// notification or reads a person's own.
+// Stand-ins for macOS's Notification Center, for Windows toasts and for a Linux notification
+// service, so no test shows a real notification or reads a person's own.
 
 import { EventEmitter } from "node:events";
 import v8 from "node:v8";
@@ -248,5 +248,129 @@ export function windowsToastCenter() {
       heard?.emit("click");
     },
     states: () => toasts.map((each) => each.state),
+  };
+}
+
+/** One notification a Linux notification service was given, as `linuxNotificationService` keeps it. */
+export type LinuxNotification = {
+  body: string;
+  /** The picture it came with: a path, as the app gives it. */
+  icon: unknown;
+  /**
+   * A banner on screen, in the service's list once the banner went (GNOME's list, KDE's history),
+   * in KDE's history marked expired, or gone.
+   */
+  state: "banner" | "list" | "expired" | "gone";
+  /**
+   * Electron still holds its own notification for it (`LibnotifyNotification`), so a close reaches
+   * the service: not once the service said it closed it, it was clicked, or the app closed it.
+   */
+  held: boolean;
+  /** The JS notification Electron tells of it, held only weakly, as in `windowsToastCenter`. */
+  heard: WeakRef<EventEmitter> | null;
+};
+
+/**
+ * A freedesktop notification service on Linux, GNOME's or KDE's, with Electron 45.7's
+ * `Notification` over it through libnotify, as Electron's source has it
+ * (`libnotify_notification.cc`, `notification.cc`, `electron_api_notification.cc` at v45.7.0),
+ * not as GNOME or KDE were seen to show it. Without libnotify `isSupported` is false and `show`
+ * does nothing. `show` calls the service's `Notify` before it returns and says `show`, or `failed`
+ * when no service is running. A banner that goes (`away`) leaves its notification in the list and
+ * says nothing. One the service closes itself, dismissed by the person or marked expired by KDE,
+ * says `close`, and Electron lets go of it: no close reaches it after that, and KDE keeps an
+ * expired one in its history. A click says `click`, and Electron lets go of it too. A close while
+ * Electron holds it is `CloseNotification`, which takes it out of the list. `calls` has the
+ * service's methods as they were called, as `dbus-monitor` shows them. `getHistory` and `remove`
+ * are macOS-only and throw here.
+ */
+export function linuxNotificationService(options: { libnotify?: boolean } = {}) {
+  const notifications: LinuxNotification[] = [];
+  const calls: { method: "Notify" | "CloseNotification"; body: string }[] = [];
+  const own = new WeakMap<EventEmitter, LinuxNotification>();
+  let running = true;
+  /** Electron lets go of it, and tells the JS notification `event` if anything still holds it. */
+  const letGo = (each: LinuxNotification, event: "close" | "click") => {
+    if (!each.held) return;
+    each.held = false;
+    const heard = each.heard?.deref();
+    each.heard = null;
+    heard?.emit(event);
+  };
+  class Note extends EventEmitter {
+    static isSupported = () => options.libnotify !== false;
+    static getHistory = () => {
+      throw new Error("Notification.getHistory is macOS-only in Electron 45");
+    };
+    static remove = () => {
+      throw new Error("Notification.remove is macOS-only in Electron 45");
+    };
+    readonly text: Text & { icon?: unknown };
+    constructor(text: Text & { icon?: unknown }) {
+      super();
+      this.text = text;
+    }
+    show() {
+      this.close();
+      if (!Note.isSupported()) return;
+      // libnotify's `Notify` found no service: Electron says so and lets go of it.
+      if (!running) {
+        this.emit("failed", "The name is not activatable");
+        return;
+      }
+      const shown: LinuxNotification = {
+        body: this.text.body,
+        icon: this.text.icon,
+        state: "banner",
+        held: true,
+        heard: new WeakRef(this),
+      };
+      notifications.push(shown);
+      own.set(this, shown);
+      calls.push({ method: "Notify", body: shown.body });
+      this.emit("show");
+    }
+    close() {
+      const shown = own.get(this);
+      own.delete(this);
+      if (shown === undefined || !shown.held) return;
+      // Electron stops hearing it as it asks the service to close it.
+      shown.held = false;
+      shown.heard = null;
+      calls.push({ method: "CloseNotification", body: shown.body });
+      shown.state = "gone";
+    }
+  }
+  return {
+    Notification: Note as unknown as typeof ElectronNotification,
+    notifications,
+    calls,
+    /** No service is running from now on: `Notify` fails. */
+    stop: () => void (running = false),
+    /** A service is running again. */
+    start: () => void (running = true),
+    /** The banner goes into the list (GNOME) or history (KDE): nothing is said of it. */
+    away(each: LinuxNotification) {
+      if (each.state === "banner") each.state = "list";
+    },
+    /** KDE marks it expired, minutes after it came, and keeps it in its history. */
+    expire(each: LinuxNotification) {
+      if (each.state !== "banner" && each.state !== "list") return;
+      each.state = "expired";
+      letGo(each, "close");
+    },
+    /** The person dismisses it. */
+    dismiss(each: LinuxNotification) {
+      if (each.state === "gone") return;
+      each.state = "gone";
+      letGo(each, "close");
+    },
+    /** The person clicks it, which KDE allows only before it expired. */
+    click(each: LinuxNotification) {
+      if (each.state !== "banner" && each.state !== "list") return;
+      each.state = "gone";
+      letGo(each, "click");
+    },
+    states: () => notifications.map((each) => each.state),
   };
 }

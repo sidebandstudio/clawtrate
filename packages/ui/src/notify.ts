@@ -62,11 +62,12 @@ export function useNotificationsSnapshot(
   return host ? snapshot : null;
 }
 
-/** This computer, as the notifications rows name it. */
+/** This computer, as the notifications rows name it: on Linux, as Settings › Computers does. */
 const DEVICE_NAME: Record<NotificationsSnapshot["platform"], string> = {
   darwin: "this Mac",
+  linux: "this computer",
   win32: "this PC",
-  other: "this device",
+  other: "this computer",
 };
 
 /** This computer as a heading over its notifications: "This Mac". */
@@ -80,8 +81,8 @@ export function notificationsDeviceLabel(platform: NotificationsSnapshot["platfo
   return `Notifications on ${DEVICE_NAME[platform]}`;
 }
 
-/** That label on every kind of device: Settings' search finds the switch by each. */
-export const NOTIFICATIONS_DEVICE_LABELS = Object.values(DEVICE_NAME).map(
+/** That label on every kind of device, each once: Settings' search finds the switch by each. */
+export const NOTIFICATIONS_DEVICE_LABELS = [...new Set(Object.values(DEVICE_NAME))].map(
   (name) => `Notifications on ${name}`,
 );
 
@@ -127,6 +128,10 @@ export function notificationsOffLine(platform: NotificationsSnapshot["platform"]
   return `Notifications are off on ${DEVICE_NAME[platform]}.`;
 }
 
+/** Whether the system's answer marks the switch: it has notifications off, failed or has none. */
+export const systemWarns = (system: NotificationsSnapshot["system"]): boolean =>
+  system === "off" || system === "failed" || system === "unsupported";
+
 /** What the "i" beside a bot's Notifications switch says; beside quiet hours or the device switch, `kept` is theirs. */
 export function notificationsNote(
   snapshot: Pick<NotificationsSnapshot, "system" | "platform"> & { enabled?: boolean },
@@ -137,10 +142,27 @@ export function notificationsNote(
   return warning ? `${warning} ${kept}` : kept;
 }
 
+/**
+ * What the system said of Clawtrate's notifications, in words, for Settings and a bot's row; null
+ * while it shows them or hasn't said. On Linux there is no system page to open, so the words say
+ * where to look.
+ */
 export function systemNotificationWarning({
   system,
   platform,
-}: Pick<NotificationsSnapshot, "system" | "platform">) {
+}: Pick<NotificationsSnapshot, "system" | "platform">): string | null {
+  if (platform === "linux")
+    switch (system) {
+      case "off":
+        return "Your system has notifications off for Clawtrate. Turn them on in Settings › Notifications.";
+      case "failed":
+        return "Your system couldn't show the last notification. If none show, check that a notification service is running.";
+      // Only Linux says this: Electron can't load libnotify.
+      case "unsupported":
+        return "Your system can't show notifications from Clawtrate. Install libnotify to get them.";
+      default:
+        return null;
+    }
   if (system === "failed") return "Windows couldn't show the last notification.";
   if (system !== "off") return null;
   const name = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Your system";

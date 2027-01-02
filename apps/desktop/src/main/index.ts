@@ -142,6 +142,7 @@ import {
   windowFrame,
   type CaptionColors,
 } from "./window-frame.ts";
+import { drawsOwnTitleRow } from "../title-row.ts";
 import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
@@ -153,6 +154,7 @@ import {
   electronNotifier,
   followEngine,
   notificationFileAt,
+  notificationIcon,
   notificationsOfCopy,
   serveNotifications,
   startNotifications,
@@ -647,7 +649,8 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   // Match the saved ground before the page has supplied its title row colour.
   const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
-  const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
+  const ownRow = drawsOwnTitleRow(process.platform);
+  const initialRow = ownRow ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
     ...windowBounds(boundsPath, screen),
@@ -660,7 +663,8 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
     // x 13 starts them 14 px in, as far as they sit from the top, 14.5 px clear of the mark at
     // 80. hiddenInset's own placement put the centre line at 18.75.
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 13, y: 12 } } : {}),
-    // Windows: no system title bar or menu bar; its caption buttons over the title row's right end.
+    // Windows and Linux: no system title bar or menu bar; the caption buttons over one end of the
+    // title row.
     ...windowFrame(process.platform, initialRow && windowCaptionColors(initialRow)),
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
@@ -741,12 +745,14 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
     followColorAlone(win);
-  } else if (process.platform === "win32") {
-    // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
+  } else if (ownRow) {
+    // Keep the application menu and its accelerators. Only the brand, F10 or Alt should open it.
     win.setMenuBarVisibility(false);
     followCaptionColors(win, initialRow!);
     followMenuKeys(win);
     followFullScreen(win);
+  }
+  if (process.platform === "win32") {
     // Asked while the window is still up, as its page holds what isn't saved. Without a question it
     // closes, and the quit that follows asks nothing.
     win.on("close", (event) => {
@@ -805,7 +811,7 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
 }
 
 /**
- * Windows' caption buttons in the title row's colours, which the page names as its theme colour
+ * The caption buttons in the title row's colours, which the page names as its theme colour
  * (renderer/caption-color.ts), or in the system's own while Windows uses a high-contrast theme.
  */
 function windowCaptionColors(row: CaptionColors): CaptionColors {
@@ -818,7 +824,7 @@ function windowCaptionColors(row: CaptionColors): CaptionColors {
       ) ?? row
     );
   } catch {
-    // Keep the row legible if Windows cannot supply both system colours.
+    // Keep the row legible if the system cannot supply both colours: Linux has no getColor.
     return row;
   }
 }
@@ -858,6 +864,17 @@ function followMenuKeys(win: BrowserWindow): void {
   contents.on("did-navigate", cancel);
   win.on("blur", cancel);
   win.on("closed", cancel);
+  if (process.platform === "linux") {
+    // A desktop keeps the rest of its own Alt shortcuts and Alt with a drag, such as Alt+F10, which
+    // maximizes, so the window sees Alt alone. Those that move or size it let go of the Alt.
+    const forget = () => keys.forget();
+    win.on("move", forget);
+    win.on("resize", forget);
+    win.on("maximize", forget);
+    win.on("unmaximize", forget);
+    win.on("enter-full-screen", forget);
+    win.on("leave-full-screen", forget);
+  }
   contents.on("before-input-event", (event, input) => {
     // Measuring the button takes a round trip. Keep keys intended for the menu from acting
     // on the field underneath it. Escape dismisses the request even before the menu appears.
@@ -907,9 +924,9 @@ function followMenuKeys(win: BrowserWindow): void {
 }
 
 /**
- * Whether the window is in full screen, for the page's title row: Windows draws no caption buttons
- * there but still says where they would be (titlebar.css). Told on each change, and to a page that
- * has just loaded.
+ * Whether the window is in full screen, for the page's title row: no caption buttons are drawn
+ * there, though Windows still says where they would be (titlebar.css). Told on each change, and to
+ * a page that has just loaded.
  */
 function followFullScreen(win: BrowserWindow): void {
   const tell = () => {
@@ -2643,12 +2660,13 @@ async function startInterface(): Promise<void> {
   );
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
-    if (process.platform !== "win32" || !fromAppPage(event) || !committedPage) return;
+    if (!drawsOwnTitleRow(process.platform) || !fromAppPage(event) || !committedPage) return;
     committedPage.computerKeys = focused === true;
   });
-  // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
+  // The window's menu, from the title row's menu button or Alt or F10: Windows and Linux show no
+  // menu bar.
   ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {
-    if (process.platform !== "win32" || !fromAppPage(event)) return;
+    if (!drawsOwnTitleRow(process.platform) || !fromAppPage(event)) return;
     const owner = BrowserWindow.fromWebContents(event.sender);
     const at = owner && menuAt(raw, event.sender.getZoomFactor(), owner.getContentBounds());
     if (owner && at) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
@@ -2668,6 +2686,7 @@ async function startInterface(): Promise<void> {
         addedOnceFile(join(userDir, "request-notified")),
         appUserModelId ? removeWindowsToasts : undefined,
         appUserModelId ? windowsNotificationSetting : undefined,
+        notificationIcon(process.platform, RESOURCES),
       ),
     ),
     file:

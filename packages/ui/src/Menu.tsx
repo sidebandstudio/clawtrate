@@ -208,9 +208,9 @@ export function Menu({
     const { left, right, width } = menu.getBoundingClientRect();
     const shift = width && Math.max(margin - left, Math.min(0, window.innerWidth - margin - right));
     if (shift) menu.style.translate = `${shift}px`;
-    // Windows keeps its title row even in full screen. Use the whole list's height, including
-    // what scrolls, so both bounds follow a change of zoom while the menu is open.
-    if (menu.matches(':root[data-host="desktop"][data-platform="win32"] .rail-menu')) {
+    // Windows and Linux keep their title row even in full screen. Use the whole list's height,
+    // including what scrolls, so both bounds follow a change of zoom while the menu is open.
+    if (menu.matches(':root[data-host="desktop"][data-own-title-row] .rail-menu')) {
       const room = Math.max(menu.scrollHeight, menu.getBoundingClientRect().height) + margin;
       if (typeof style?.top === "number") {
         menu.style.top = `clamp(var(--titlebar-height) + ${margin}px, ${style.top}px, 100vh - ${room}px)`;

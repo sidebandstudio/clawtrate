@@ -39,6 +39,7 @@ import {
   onDevice,
   parseClockText,
   QUIET_HOURS_NOTE,
+  systemWarns,
   useBotNotificationSaves,
   useNotificationsSnapshot,
 } from "../notify.ts";
@@ -168,7 +169,7 @@ export function NotificationsPage({
   const quiet = pending ?? snapshot.quiet;
   const deviceLabel = notificationsDeviceLabel(snapshot.platform);
   const offLine = notificationsOffLine(snapshot.platform);
-  const systemWarning = enabled && (snapshot.system === "off" || snapshot.system === "failed");
+  const systemWarning = enabled && systemWarns(snapshot.system);
   const saveEnabled = (next: boolean) => {
     const n = ++enabledChanges.current;
     setFailed(false);

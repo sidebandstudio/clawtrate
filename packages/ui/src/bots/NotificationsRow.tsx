@@ -1,7 +1,9 @@
 // A bot's Notifications switch (docs/design/notifications.md, sections 5 and 6): on for every bot,
 // kept on this device. Shown only where the host shows system notifications (the desktop app).
-// The system's warning and Turn on appear here and in Settings › Notifications (`settings/NotificationsPage.tsx`). A task's
-// own setting (section 8), in the Work pane's Details, is shown only there too.
+// The system's warning, when it has them off for Clawtrate, couldn't show one or can't show any, and
+// Turn on where the system has a page for it, appear here and in Settings › Notifications
+// (`settings/NotificationsPage.tsx`). A task's own setting (section 8), in the Work pane's Details,
+// is shown only there too.
 
 import {
   MAX_TASK_NOTIFY_CHOICES,
@@ -31,6 +33,7 @@ import {
   offUntilAnnouncement,
   pendingTaskChoice,
   saveTaskChoice,
+  systemWarns,
   TASK_CHOICES_FULL,
   taskIdentity,
   taskNotifyChoice,
@@ -79,7 +82,7 @@ export function NotificationsSwitch({
   const on = !botNotifyOff(snapshot, botId);
   const until = deviceOff ? null : botOffUntil(snapshot, botId);
   // Under the name: why the switch can't be used, or until when it is off.
-  const systemWarning = !deviceOff && (snapshot.system === "off" || snapshot.system === "failed");
+  const systemWarning = !deviceOff && systemWarns(snapshot.system);
   const line = deviceOff ? (
     notificationsOffLine(snapshot.platform)
   ) : systemWarning ? (

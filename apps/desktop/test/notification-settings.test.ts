@@ -29,7 +29,10 @@ function shows(gatewayId: string, chatKey: string): NoticeState & { botHomeId: s
   } as never;
 }
 
-async function app(file: object | null = null, { failing = false, unread = false } = {}) {
+async function app(
+  file: object | null = null,
+  { failing = false, unread = false, platform = "darwin", supported = true } = {},
+) {
   const [here, there] = [shows("g-here", "t-1"), shows("g-there", "t-2")];
   const clients = new Map(
     [here, there].map((state) => [state.botHomeId, { state, handlingEvent: () => true }]),
@@ -37,7 +40,7 @@ async function app(file: object | null = null, { failing = false, unread = false
   let kept = file === null ? null : JSON.stringify(file);
   const clock = { now: 0 };
   const notifications = startNotifications({
-    system: { show: () => null },
+    system: { show: () => null, supported: () => supported },
     file: {
       read: async () => {
         if (unread) throw new Error("EBUSY");
@@ -48,7 +51,7 @@ async function app(file: object | null = null, { failing = false, unread = false
         kept = text;
       },
     },
-    platform: "darwin",
+    platform,
     focused: () => false,
     // The window shows the first engine.
     current: () => here,
@@ -190,6 +193,24 @@ describe("#3873: a bot changes the notifications of the device it was asked from
     expect(await askThere({ do: "read" })).toMatchObject({
       settings: [{}, { name: "On for every bot" }, { setting: "quiet_hours" }, {}],
     });
+  });
+
+  it("#6985: on a Linux computer that can't show notifications a read says so, not only On", async () => {
+    /** The name a read gives this device's notifications. */
+    const said = async ({ ask }: Awaited<ReturnType<typeof app>>) => {
+      const answer = await ask({ do: "read" });
+      return "settings" in answer
+        ? answer.settings.find(({ setting }) => setting === "notifications")?.name
+        : answer;
+    };
+    const without = await app(null, { platform: "linux", supported: false });
+    expect(await said(without)).toBe("On, but this system can't show notifications");
+    // Turned off here, it is off whatever the system can show.
+    await without.ask(set("notifications", "off"));
+    expect(await said(without)).toBe("Off");
+    // One that can, and a Mac whatever Electron says, are only On.
+    expect(await said(await app(null, { platform: "linux" }))).toBe("On");
+    expect(await said(await app(null, { platform: "darwin", supported: false }))).toBe("On");
   });
 
   describe("off for a while (#5081)", () => {

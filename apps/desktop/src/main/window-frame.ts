@@ -1,7 +1,8 @@
-// The window's frame on Windows: the app draws the title row, and Windows draws its own caption
-// buttons over the row's right end, in the row's colours.
+// The window's frame on Windows and Linux: the app draws the title row, and the system's caption
+// buttons are drawn over one end of it, in the row's colours.
 
 import type { BrowserWindowConstructorOptions, PopupOptions, Size } from "electron";
+import { drawsOwnTitleRow } from "../title-row.ts";
 
 /** The title row's height, and the caption buttons' with it, in DIP. */
 export const CAPTION_HEIGHT = 40;
@@ -55,12 +56,15 @@ export function contrastColors(window: string, text: string): CaptionColors | nu
     : null;
 }
 
-/** The frame options for a new window on `platform`; on Windows, the caption buttons. */
+/**
+ * The frame options for a new window on `platform`: on Windows and Linux, no system title bar and
+ * the caption buttons over the app's own row. Null elsewhere.
+ */
 export function windowFrame(
   platform: NodeJS.Platform,
   colors: CaptionColors | null = null,
 ): Pick<BrowserWindowConstructorOptions, "titleBarStyle" | "titleBarOverlay"> | null {
-  if (platform !== "win32") return null;
+  if (!drawsOwnTitleRow(platform)) return null;
   return {
     titleBarStyle: "hidden",
     titleBarOverlay: { ...(colors ?? captionColors(DARK_ROW)!), height: CAPTION_HEIGHT },

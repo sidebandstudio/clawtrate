@@ -10,7 +10,9 @@ export function SystemNotifications({
   open: DesktopNotifications["openSystem"];
 }) {
   const [failed, setFailed] = useState(false);
-  const available = open && snapshot.platform !== "other";
+  // Only macOS and Windows have a page of their own the host can open (`open-system-notifications.ts`).
+  const available =
+    open !== undefined && (snapshot.platform === "darwin" || snapshot.platform === "win32");
   return (
     <>
       <span>{systemNotificationWarning(snapshot)}</span>{" "}

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  computerOn,
   initialState,
   QUIET_HOURS_DEFAULT,
   type Bot,
@@ -32,11 +33,15 @@ import {
   listenTaskSaves,
   NOT_KEPT,
   noticeOpening,
+  NOTIFICATIONS_DEVICE_LABELS,
   notificationsDeviceAnnouncement,
+  notificationsDeviceHeading,
   notificationsDeviceLabel,
   notificationsNote,
   notificationsOffLine,
+  onDevice,
   parseClockText,
+  systemNotificationWarning,
   pendingTaskChoice,
   QUIET_HOURS_NOTE,
   saveTaskChoice,
@@ -129,6 +134,96 @@ describe("a bot's Notifications row", () => {
     expect(notificationsNote({ ...failed, enabled: false })).toBe("Kept on this device.");
   });
 
+  it("#6985: on Linux the rows name this computer, as Settings › Computers does", () => {
+    expect(notificationsDeviceHeading("linux")).toBe("This computer");
+    expect(notificationsDeviceLabel("linux")).toBe("Notifications on this computer");
+    expect(notificationsOffLine("linux")).toBe("Notifications are off on this computer.");
+    expect(notificationsDeviceAnnouncement("linux", false)).toBe(
+      "Notifications off on this computer",
+    );
+    expect(notificationsDeviceAnnouncement("linux", true)).toBe(
+      "Notifications on for this computer",
+    );
+    expect(onDevice("linux")).toBe(`on ${computerOn("linux")}`);
+    // Settings' search finds the switch by it.
+    expect(NOTIFICATIONS_DEVICE_LABELS).toContain("Notifications on this computer");
+  });
+
+  it("#6985: a system it can't tell keeps the neutral name, this computer, beside Linux's own", () => {
+    expect(notificationsDeviceHeading("other")).toBe("This computer");
+    expect(notificationsDeviceAnnouncement("other", false)).toBe(
+      "Notifications off on this computer",
+    );
+    // Settings' search lists each name once.
+    expect(NOTIFICATIONS_DEVICE_LABELS).toEqual([
+      "Notifications on this Mac",
+      "Notifications on this computer",
+      "Notifications on this PC",
+    ]);
+  });
+
+  it("#6985: on Linux one that failed is a mark and says the last one couldn't be shown, never that notifications are off", () => {
+    const failed = { ...ON, platform: "linux", system: "failed" } as const;
+    const warning =
+      "Your system couldn't show the last notification. If none show, check that a notification service is running.";
+    expect(notificationsNote(failed)).toBe(`${warning} Kept on this device.`);
+    expect(notificationsNote(failed, DEVICE_NOTIFY_NOTE)).toBe(`${warning} ${DEVICE_NOTIFY_NOTE}`);
+    const html = row(failed);
+    expect(html).toContain('data-testid="system-notify-off"');
+    expect(html).toContain('aria-checked="true"');
+    expect(html).not.toContain("notifications off for Clawtrate");
+    expect(notificationsNote({ ...failed, enabled: false })).toBe("Kept on this device.");
+    // Windows keeps its own words.
+    expect(notificationsNote({ ...failed, platform: "win32" })).toBe(
+      "Windows couldn't show the last notification. Kept on this device.",
+    );
+  });
+
+  it("#6985: on Linux without libnotify the row has a mark and says this system can't show notifications, and how to get them", () => {
+    const none = { ...ON, platform: "linux", system: "unsupported" } as const;
+    expect(notificationsNote(none)).toBe(
+      "Your system can't show notifications from Clawtrate. Install libnotify to get them. Kept on this device.",
+    );
+    expect(notificationsNote({ ...none, enabled: false })).toBe("Kept on this device.");
+    const html = row(none);
+    expect(html).toContain('data-testid="system-notify-off"');
+    // The switch stays as the person set it.
+    expect(html).toContain('aria-checked="true"');
+  });
+
+  it("#6985: on Linux a bot's row says the system's words under its name and offers no button to system settings", () => {
+    const opens = { ...{ botId: "otto", error: null, onToggle: () => {} } };
+    const shown = (snapshot: NotificationsSnapshot) =>
+      renderToStaticMarkup(
+        createElement(NotificationsSwitch, {
+          ...opens,
+          snapshot,
+          openSystem: async () => true,
+          ...{ onPause: () => {}, onTime: async () => {}, speak: () => {} },
+        }),
+      );
+    for (const system of ["off", "failed", "unsupported"] as const) {
+      const snapshot = { ...ON, platform: "linux", system } as const;
+      const words = systemNotificationWarning(snapshot)!;
+      const html = shown(snapshot);
+      // One place for the words: the line under the name and the "i" both say them.
+      expect(html).toContain(`<span>${words.replaceAll("'", "&#x27;")}</span>`);
+      expect(notificationsNote(snapshot)).toBe(`${words} Kept on this device.`);
+      expect(html).not.toContain('<button type="button" class="button"');
+      expect(html).not.toContain("Turn on");
+      expect(html).not.toContain("Open notification settings");
+    }
+    expect(systemNotificationWarning({ platform: "linux", system: "off" })).toBe(
+      "Your system has notifications off for Clawtrate. Turn them on in Settings › Notifications.",
+    );
+    expect(systemNotificationWarning({ platform: "linux", system: "on" })).toBeNull();
+    // Windows and the Mac, which have a page to open, keep their button.
+    expect(shown({ ...ON, platform: "win32", system: "failed" })).toContain(
+      ">Open notification settings</button>",
+    );
+    expect(shown({ ...ON, system: "off" })).toContain(">Turn on</button>");
+  });
+
   it("F-788 while notifications are off on this Mac, the bot switch keeps its value, is disabled and says why", () => {
     const htmlOn = row({ ...ON, enabled: false, system: "off" });
     expect(htmlOn).toContain('data-inactive="true"');
@@ -144,10 +239,10 @@ describe("a bot's Notifications row", () => {
     expect(htmlOff).toContain("disabled");
     expect(notificationsDeviceLabel("darwin")).toBe("Notifications on this Mac");
     expect(notificationsDeviceLabel("win32")).toBe("Notifications on this PC");
-    expect(notificationsDeviceLabel("other")).toBe("Notifications on this device");
+    expect(notificationsDeviceLabel("other")).toBe("Notifications on this computer");
     expect(notificationsOffLine("darwin")).toBe("Notifications are off on this Mac.");
     expect(notificationsOffLine("win32")).toBe("Notifications are off on this PC.");
-    expect(notificationsOffLine("other")).toBe("Notifications are off on this device.");
+    expect(notificationsOffLine("other")).toBe("Notifications are off on this computer.");
     expect(notificationsDeviceAnnouncement("darwin", false)).toBe("Notifications off on this Mac");
     expect(notificationsDeviceAnnouncement("darwin", true)).toBe("Notifications on for this Mac");
     expect(DEVICE_NOTIFY_LINE).toBe("Get an alert when a bot needs you or finishes.");

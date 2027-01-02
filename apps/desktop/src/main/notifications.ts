@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Notification as ElectronNotification } from "electron";
 import {
   createNotifier,
@@ -66,6 +67,8 @@ export type SystemNotifier = {
     text: { title: string; body: string; id?: string },
     events: { chosen(): void; shown(): void; failed(): void; closed(): void },
   ): { close(): void; tag?: string } | null;
+  /** Whether this system can show notifications at all; absent, it can. */
+  supported?(): boolean;
   /** Where the system can tell us without sending a notification. */
   setting?(): Promise<"on" | "off" | undefined>;
   /** On Windows, remove these toast tags from this app's Action Center history. */
@@ -222,15 +225,26 @@ export function systemNotifierFor(launch: string, system: () => SystemNotifier):
 }
 
 /**
+ * The picture each notification carries: on Linux the app's own icon, which the notification
+ * service shows beside the words. None on macOS and Windows: they show the app's icon by
+ * themselves, and would show one given here as a picture of the notification's own.
+ */
+export function notificationIcon(platform: string, resources: string): string | undefined {
+  return platform === "linux" ? join(resources, "icon.png") : undefined;
+}
+
+/**
  * The system's notifications through Electron's. `asked` keeps that one with an id was shown:
  * looking in Notification Center makes macOS ask whether Clawtrate may notify, so a launch looks
  * only once an earlier one has shown such a notification, and the question comes when it always did.
+ * `icon`, a picture's path, goes with each one (`notificationIcon`).
  */
 export function electronNotifier(
   Notification: typeof ElectronNotification,
   asked: { added(): boolean; mark(): boolean },
   removeToasts?: SystemNotifier["removeToasts"],
   setting?: SystemNotifier["setting"],
+  icon?: string,
 ): SystemNotifier {
   let marked = false;
   return {
@@ -239,7 +253,7 @@ export function electronNotifier(
     show(text, events) {
       // No notifications on this system: `show` would do nothing and say nothing.
       if (!Notification.isSupported()) return null;
-      const shown = new Notification(text);
+      const shown = new Notification(icon === undefined ? text : { ...text, icon });
       shown.on("click", events.chosen);
       shown.on("show", events.shown);
       shown.on("failed", events.failed);
@@ -248,6 +262,8 @@ export function electronNotifier(
       if (text.id !== undefined && !marked) marked = asked.mark();
       return { close: () => shown.close(), ...(removeToasts && { tag: shown.id }) };
     },
+    // On Linux, false where libnotify can't be loaded.
+    supported: () => Notification.isSupported(),
     async delivered() {
       if (!asked.added()) return [];
       return (await Notification.getHistory()).map((each) => ({
@@ -531,7 +547,7 @@ export function notificationFileText(settings: NotificationSettings): string {
 export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have their own notification setting on this device.`;
 
 const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
-  platform === "darwin" || platform === "win32" ? platform : "other";
+  platform === "darwin" || platform === "win32" || platform === "linux" ? platform : "other";
 
 /**
  * At most this many question and approval notifications are kept past the bound, on macOS, and at
@@ -685,6 +701,12 @@ export function startNotifications(options: {
   // kept waits to be made, a new notice waits in `waiting` instead. A banner that goes, timed
   // out or dismissed, leaves its toast in Action Center, so on Windows a closed one stays here
   // until it is chosen or closed in its turn, or its request no longer waits (`withdraw`).
+  //
+  // On Linux (Electron 45, libnotify) a notification is made, or has failed, before `show`
+  // returns. A banner that goes leaves it in the notification service's list (GNOME) or history
+  // (KDE) and says nothing to the app, so it stays here, and its close takes it out of there. A
+  // close the service tells of (the person dismissed it, or KDE marked it expired) ends it:
+  // Electron lets go of it then, and no close reaches it after that.
   const shown: Kept[] = [];
   // At most `MAX_NOTICES_SHOWN`, the oldest dropped first: a system that never answers holds
   // that many notices and that many handles, no more. On macOS only ones that count toward the
@@ -695,8 +717,12 @@ export function startNotifications(options: {
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
-  const failureStatus = windows ? "failed" : "off";
+  const linux = platform === "linux";
+  // One that failed on Windows or Linux says nothing of the system's switch for Clawtrate.
+  const failureStatus = windows || linux ? "failed" : "off";
   const mac = platform === "darwin";
+  // Without libnotify, Electron on Linux shows none and says nothing of any.
+  if (linux && options.system.supported?.() === false) system = "unsupported";
   const botsOf = (homeId: string | undefined) =>
     homeId && options.homes
       ? (options.homes.homeClients().get(homeId)?.state.bots ?? [])
@@ -1258,16 +1284,18 @@ export function startNotifications(options: {
     return end;
   };
 
-  // On macOS and Windows a question's or an approval's notification goes once its request no
-  // longer waits in the home it came from (`requestSettled`): answered here or on another device,
-  // refused, withdrawn, or its task moved past it. Only that one, by its own handle; on macOS one
-  // still waiting its turn is never shown, and on Windows it is still shown in its turn (#3625).
-  // One not made yet is closed once it is (`shown`): a close before then misses it. On Windows a
-  // toast whose banner went to Action Center is still kept, and Electron closes it with `Remove`,
-  // out of Action Center, once it has heard the banner go; a close in the moment before it hears
-  // is `Hide`, and the toast stays there. Elsewhere nothing is closed on answer.
+  // On macOS, Windows and Linux a question's or an approval's notification goes once its request
+  // no longer waits in the home it came from (`requestSettled`): answered here or on another
+  // device, refused, withdrawn, or its task moved past it. Only that one, by its own handle; on
+  // macOS one still waiting its turn is never shown, and on Windows it is still shown in its turn
+  // (#3625). One not made yet is closed once it is (`shown`): a close before then misses it. On
+  // Windows a toast whose banner went to Action Center is still kept, and Electron closes it with
+  // `Remove`, out of Action Center, once it has heard the banner go; a close in the moment before
+  // it hears is `Hide`, and the toast stays there. On Linux the close takes it out of the
+  // notification service's list or history, unless the service has said it closed it. Elsewhere
+  // nothing is closed on answer.
   const withdraw = (id: string, state: NoticeState) => {
-    if (!mac && !windows) return;
+    if (!mac && !windows && !linux) return;
     const settled = (notice: RequestOf) =>
       notice.homeId === id && (requestSettled(notice, state) || (mac && noticeRead(notice, state)));
     if (mac)

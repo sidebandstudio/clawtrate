@@ -45,6 +45,16 @@
   }
 }
 
+/* On Linux, "Notifications on this computer" with the system's mark beside it wraps balanced
+   (rule 26). The Mac's and Windows' shorter names keep the usual wrapping. */
+:root[data-platform="linux"]
+  .notifications-page
+  [data-testid="device-notifications"]
+  .sp-title
+  > span:first-child {
+  text-wrap: balance;
+}
+
 /* Off on this device: the rows it turns off read as off. */
 .notifications-page[data-off] .sp-row:has(.b-switch:disabled) .sp-title {
   color: var(--text-muted);

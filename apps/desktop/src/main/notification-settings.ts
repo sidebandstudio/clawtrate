@@ -191,11 +191,14 @@ export function notificationSettings(
           settings: [
             {
               setting: "notifications",
-              // On here, and yet none come: the person turned them off for the app in the system.
+              // On here, and yet none come: the person turned them off for the app in the system,
+              // or the system can't show any (Linux without libnotify).
               name:
                 device.value === "on" && system === "off"
                   ? "On, but off in the system's settings"
-                  : named(device),
+                  : device.value === "on" && system === "unsupported"
+                    ? "On, but this system can't show notifications"
+                    : named(device),
             },
             {
               setting: "bot_notifications",

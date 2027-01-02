@@ -1,7 +1,9 @@
 // A stand-in for the desktop host's notifications in the fixture mode (docs/design/notifications.md):
 // no system notification is ever shown. `notify=` in the address chooses it: `on` (the system shows
 // them), `off` (notifications turned off on this Mac), `system-off` (the system has them off for
-// Clawtrate), `windows-failed` (Windows couldn't show one notification),
+// Clawtrate), `windows-failed` (Windows couldn't show one notification), `linux` (a Linux computer
+// that shows them), `linux-failed` (Linux couldn't show one), `linux-unsupported` (Linux without
+// libnotify, which shows none),
 // `bot-off` (Otto's switch is off), `quiet` (quiet hours on, 22:00 to 08:00),
 // `task-on` or `task-off` (the open task, Heat pump, has its own setting on the fixture's gateway),
 // `paused` (off for a while: Juniper and the open task until tomorrow morning; Pip is off until turned on),
@@ -26,6 +28,9 @@ const PARAMS = [
   "off",
   "system-off",
   "windows-failed",
+  "linux",
+  "linux-failed",
+  "linux-unsupported",
   "bot-off",
   "quiet",
   "task-on",
@@ -35,6 +40,14 @@ const PARAMS = [
   "failing-off",
   "paused",
 ];
+
+/** What the system said, where `notify=` names it; otherwise it shows them. */
+const SYSTEM_SAID: Partial<Record<string, NotificationsSnapshot["system"]>> = {
+  "system-off": "off",
+  "windows-failed": "failed",
+  "linux-failed": "failed",
+  "linux-unsupported": "unsupported",
+};
 
 export type FixtureNotifications = DesktopNotifications & {
   /** As if the person chose a notification for `target`. */
@@ -59,8 +72,8 @@ export function fixtureNotifications(
     enabled: param !== "off",
     off:
       param === "bot-off" || param === "failing-off" ? ["otto"] : param === "paused" ? ["pip"] : [],
-    system: windowsFailed ? "failed" : param === "system-off" ? "off" : "on",
-    platform: windowsFailed ? "win32" : "darwin",
+    system: SYSTEM_SAID[param] ?? "on",
+    platform: windowsFailed ? "win32" : param.startsWith("linux") ? "linux" : "darwin",
     quiet: { ...QUIET_HOURS_DEFAULT, on: param === "quiet" },
     tasks: own
       ? [{ ...own, on: param === "task-on" }]

@@ -3,7 +3,7 @@
 // notification opens, quiet hours in Settings › Conversation, and a task's own setting in its
 // Details. The fixture's host is a stand-in: no system notification is shown, and one
 // can't be pictured here.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
@@ -487,8 +487,11 @@ test.describe("1440 dark", () => {
 });
 
 /** Settings › Notifications, with the host's notifications as `notify` chooses them. */
-async function notificationSettings(page: Page, notify: string) {
-  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&notify=${notify}`);
+async function notificationSettings(page: Page, notify: string, host?: string) {
+  await openFixture(
+    page,
+    `scene=composer&${OTTO_DISK}&panel=closed&notify=${notify}${host ? `&host=${host}` : ""}`,
+  );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "Notifications", exact: true }).click();
@@ -596,6 +599,103 @@ for (const size of [WIDE, PHONE])
       await expect(note).toBeVisible();
       await expect(note).toHaveText(message);
       await picture(page, `settings-notifications-windows-failed-dark-${size.name}.png`);
+    });
+  });
+
+/** How the device row's title wraps: "balance" where it is balanced. */
+const deviceTitleWrap = (row: Locator) =>
+  row
+    .locator(".sp-title > span")
+    .first()
+    .evaluate((title) => getComputedStyle(title).textWrapStyle);
+
+test.describe("the device row's title on the Mac and Windows", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  for (const [host, notify, name] of [
+    ["mac", "on", "Notifications on this Mac"],
+    ["windows", "windows-failed", "Notifications on this PC"],
+  ] as const)
+    test(`#6985: on ${host === "mac" ? "the Mac" : "Windows"} the device row's title keeps the usual wrapping`, async ({
+      page,
+    }) => {
+      const settings = await notificationSettings(page, notify, host);
+      const row = settings.getByTestId("device-notifications");
+      await expect(row.getByRole("switch", { name })).toBeVisible();
+      await expect(deviceTitleWrap(row)).resolves.not.toBe("balance");
+    });
+});
+
+/** What the "i" beside the device's switch says while the system shows them. */
+const DEVICE_NOTE =
+  "Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.";
+
+for (const size of [WIDE, PHONE])
+  test.describe(`Linux notifications ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    /** The device's row, its switch, and what its "i" says once opened by keyboard. */
+    async function deviceRow(page: Page, notify: string) {
+      const settings = await notificationSettings(page, notify, "linux");
+      await expect(settings.getByRole("heading", { name: "This computer" })).toBeVisible();
+      const row = settings.getByTestId("device-notifications");
+      const toggle = row.getByRole("switch", { name: "Notifications on this computer" });
+      await expect(toggle).toBeChecked();
+      await row.getByRole("button", { name: "About Notifications on this computer" }).focus();
+      const note = settings.locator("#device-notify-note");
+      await expect(note).toBeVisible();
+      return { row, toggle, note };
+    }
+
+    test("#6985: Settings names this computer on Linux, with no mark while it shows them", async ({
+      page,
+    }) => {
+      const { row, toggle, note } = await deviceRow(page, "linux");
+      await expect(row.getByTestId("system-notify-off")).toHaveCount(0);
+      await expect(toggle).toHaveAccessibleDescription(DEVICE_NOTE);
+      await expect(note).toHaveText(DEVICE_NOTE);
+      await expect(deviceTitleWrap(row)).resolves.toBe("balance");
+      await picture(page, `settings-notifications-linux-dark-${size.name}.png`);
+    });
+
+    test("#6985: Settings warns about one notification Linux couldn't show, keeps the switch on and offers no settings button", async ({
+      page,
+    }) => {
+      const { row, toggle, note } = await deviceRow(page, "linux-failed");
+      await expect(
+        row.getByText(
+          "Your system couldn't show the last notification. If none show, check that a notification service is running.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        row.getByRole("button", { name: /Turn on|Open notification settings/ }),
+      ).toHaveCount(0);
+      const message = `Your system couldn't show the last notification. If none show, check that a notification service is running. ${DEVICE_NOTE}`;
+      await expect(row.getByTestId("system-notify-off")).toBeVisible();
+      await expect(toggle).toHaveAccessibleDescription(message);
+      await expect(note).toHaveText(message);
+      await picture(page, `settings-notifications-linux-failed-dark-${size.name}.png`);
+    });
+
+    test("#6985: Settings says a Linux system without libnotify can't show notifications, keeps the switch on and offers no settings button", async ({
+      page,
+    }) => {
+      const { row, toggle, note } = await deviceRow(page, "linux-unsupported");
+      await expect(
+        row.getByText(
+          "Your system can't show notifications from Clawtrate. Install libnotify to get them.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        row.getByRole("button", { name: /Turn on|Open notification settings/ }),
+      ).toHaveCount(0);
+      const message = `Your system can't show notifications from Clawtrate. Install libnotify to get them. ${DEVICE_NOTE}`;
+      await expect(row.getByTestId("system-notify-off")).toBeVisible();
+      await expect(toggle).toHaveAccessibleDescription(message);
+      await expect(note).toHaveText(message);
+      await picture(page, `settings-notifications-linux-unsupported-dark-${size.name}.png`);
     });
   });
 

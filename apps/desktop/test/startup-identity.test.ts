@@ -83,6 +83,8 @@ const recorded = vi.hoisted(() => ({
   popup: vi.fn(),
   showMenuBar: vi.fn(),
   caption: vi.fn(),
+  /** The frame the window was made with: its title bar, and the caption buttons over the page. */
+  titleBarStyle: undefined as WindowOptions["titleBarStyle"],
   overlay: undefined as WindowOptions["titleBarOverlay"],
   highContrast: false,
   themeChange: null as (() => void) | null,
@@ -186,7 +188,15 @@ vi.mock("electron", () => {
     };
     setMenuBarVisibility = recorded.showMenuBar;
     setTitleBarOverlay = recorded.caption;
-    constructor({ x, y, width, height, titleBarOverlay }: Rectangle & WindowOptions) {
+    constructor({
+      x,
+      y,
+      width,
+      height,
+      titleBarStyle,
+      titleBarOverlay,
+    }: Rectangle & WindowOptions) {
+      recorded.titleBarStyle = titleBarStyle;
       recorded.overlay = titleBarOverlay;
       this.bounds = { x, y, width, height };
       calls.push("window");
@@ -405,6 +415,7 @@ vi.mock("electron", () => {
             "clawtrate:badge",
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
+            "clawtrate:window-menu",
             "clawtrate:copied-theme",
             "clawtrate:storage-written",
             "clawtrate:drafts-changed",
@@ -587,6 +598,7 @@ beforeEach(() => {
   recorded.popup.mockClear();
   recorded.showMenuBar.mockClear();
   recorded.caption.mockClear();
+  recorded.titleBarStyle = undefined;
   recorded.overlay = undefined;
   recorded.highContrast = false;
   recorded.themeChange = null;
@@ -1085,6 +1097,114 @@ it("#312: Windows never carries a held Alt across a document commit", async () =
   commit(win, PAGE);
   win.webContents.emit("before-input-event", event, { type: "keyUp", key: "Alt" });
   expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+});
+
+it("#6985: Linux starts with one title row in the saved light theme and keeps its menu commands", async () => {
+  writeFileSync(join(dataDir, "window-background"), "#F4F7FB");
+  const win = await startWith("linux", []);
+  expect(recorded.titleBarStyle).toBe("hidden");
+  expect(recorded.overlay).toEqual({ color: "#f4f7fb", symbolColor: "#111213", height: 40 });
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+  expect(recorded.menu.length).toBeGreaterThan(0);
+  win.webContents.emit("did-change-theme-color", {}, "#0B0C0D");
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#0b0c0d", symbolColor: "#f3f3f2" });
+  commit(win, PAGE);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+});
+
+it("#6985: F10 and Alt open the Linux menu, under the brand once the page is in", async () => {
+  const win = await startWith("linux", []);
+  const { webContents } = win;
+  const loading = vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  const press = (key: string) => {
+    for (const type of ["keyDown", "keyUp"])
+      webContents.emit("before-input-event", event, { type, key });
+  };
+  const fallback = { window: win, x: 0, y: 40, sourceType: "keyboard" };
+  press("F10");
+  expect(recorded.popup).toHaveBeenCalledWith(fallback);
+  expect(measure).not.toHaveBeenCalled();
+  loading.mockReturnValue(false);
+  commit(win, PAGE);
+  measure.mockResolvedValueOnce({ x: 6, y: 36, keyboard: true });
+  press("Alt");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(2));
+  expect(recorded.popup).toHaveBeenLastCalledWith({ ...fallback, x: 6, y: 36 });
+  measure.mockResolvedValueOnce({ x: 6, y: 36, keyboard: true });
+  press("F10");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(3));
+  // AltGr comes alone, as AltGraph.
+  press("AltGraph");
+  expect(recorded.popup).toHaveBeenCalledTimes(3);
+  expect(event.preventDefault).toHaveBeenCalledTimes(3);
+});
+
+it("#6985: on Linux an Alt shortcut the desktop keeps, which moves, sizes or maximizes the window, opens no menu", async () => {
+  const win = await startWith("linux", []);
+  const { webContents } = win;
+  const event = { preventDefault: vi.fn() };
+  const alt = (type: string) => webContents.emit("before-input-event", event, { type, key: "Alt" });
+  for (const change of [
+    "maximize",
+    "unmaximize",
+    "move",
+    "resize",
+    "enter-full-screen",
+    "leave-full-screen",
+  ]) {
+    alt("keyDown");
+    win.listeners.get(change)!();
+    alt("keyUp");
+  }
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+  // Alt alone still opens it.
+  alt("keyDown");
+  alt("keyUp");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(1));
+});
+
+it.each(["win32", "linux"] as const)(
+  "#6985: on %s the brand opens the window's menu where the app page asks, and no other page can",
+  async (os) => {
+    const win = await startWith(os, []);
+    const { BrowserWindow } = await import("electron");
+    vi.spyOn(BrowserWindow, "fromWebContents").mockReturnValue(win as never);
+    const open = recorded.handlers.get("clawtrate:window-menu")!;
+    const own = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+    const point = { x: 6, y: 36, keyboard: false };
+    open({ ...own, senderFrame: { ...own.senderFrame } }, point);
+    open(own, "6,36");
+    expect(recorded.popup).not.toHaveBeenCalled();
+    open(own, point);
+    expect(recorded.popup.mock.calls).toEqual([
+      [{ window: win, x: 6, y: 36, sourceType: "mouse" }],
+    ]);
+    commit(win, "about:blank");
+    open(own, point);
+    expect(recorded.popup).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("#6985: the Mac keeps its own title bar and menu bar, and F10 opens no window menu", async () => {
+  const win = await startWith("darwin", []);
+  expect(recorded.titleBarStyle).toBe("hiddenInset");
+  expect(recorded.overlay).toBeUndefined();
+  expect(recorded.showMenuBar).not.toHaveBeenCalled();
+  const event = { preventDefault: vi.fn() };
+  commit(win, PAGE);
+  for (const type of ["keyDown", "keyUp"])
+    win.webContents.emit("before-input-event", event, { type, key: "F10" });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+  expect(recorded.handlers.has("clawtrate:window-menu")).toBe(true);
+  recorded.handlers.get("clawtrate:window-menu")!(
+    { sender: win.webContents, senderFrame: win.webContents.mainFrame },
+    { x: 6, y: 36, keyboard: false },
+  );
   expect(recorded.popup).not.toHaveBeenCalled();
 });
 

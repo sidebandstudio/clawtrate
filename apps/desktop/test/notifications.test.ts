@@ -36,6 +36,7 @@ import {
   notificationFileAt,
   notificationsOfCopy,
   notificationFileText,
+  notificationIcon,
   parseNotifyId,
   readNotificationFile,
   readOff,
@@ -50,7 +51,7 @@ import {
 import { openSystemNotifications } from "../src/main/open-system-notifications.ts";
 import { localHomeOf } from "../../../packages/ui/src/local-home.ts";
 import { pairingId } from "../src/host/saved-view.ts";
-import { notificationCenter } from "./notification-center.ts";
+import { linuxNotificationService, notificationCenter } from "./notification-center.ts";
 
 const GATEWAY = "c".repeat(64);
 
@@ -1003,12 +1004,12 @@ it("#3875 review: on macOS a kept notification, and a task's next one after its 
   expect(app.notifications.take()).toMatchObject({ taskKey: key, requestId: "q3" });
 });
 
-it("#3875 on systems other than macOS and Windows an answered request's notification is left as main leaves it", async () => {
-  // Windows closes them too (#3924, windows-toast-resolution.test.ts).
+it("#3875 on systems other than macOS, Windows and Linux an answered request's notification is left as main leaves it", async () => {
+  // Windows closes them too (#3924, windows-toast-resolution.test.ts), and so does Linux (#6985).
   const keys = ["agent:marlow:t0"];
   const closed: boolean[] = [];
   const other = await host({
-    platform: "linux",
+    platform: "freebsd",
     system: {
       show(_text, events) {
         const at = closed.push(false) - 1;
@@ -1021,6 +1022,172 @@ it("#3875 on systems other than macOS and Windows an answered request's notifica
   other.notifications.update(state([askingFor(keys[0]!, "r0")]), true);
   other.notifications.update(state([ended(keys[0]!)]), true);
   expect(closed).toEqual([false]);
+});
+
+/** Nothing on Linux marks a notification with an id: only macOS looks in Notification Center. */
+const NO_MARK = {
+  added: () => false,
+  mark: (): boolean => {
+    throw new Error("Nothing on Linux marks a notification with an id");
+  },
+};
+
+/** The desktop host's notifications on Linux, through Electron's, over a notification service. */
+async function onLinux(service = linuxNotificationService()) {
+  const icon = notificationIcon("linux", join("/app", "resources"));
+  const app = await host({
+    platform: "linux",
+    system: electronNotifier(service.Notification, NO_MARK, undefined, undefined, icon),
+  });
+  return { ...app, service, icon };
+}
+
+/** Waiting on `requestId`, as an engine that lists the task's open requests says it. */
+const waitsOn = (key: string, requestId: string, kind: "question" | "approval" = "question") =>
+  task(key, {
+    status: "waiting",
+    waitingFor: kind,
+    asking: { requestId, kind, prompt: "Which notes?", createdAt: 1 },
+    openRequests: [requestId],
+  });
+
+describe("notifications on Linux", () => {
+  const [a, b, c, d] = ["agent:marlow:a", "agent:marlow:b", "agent:pip:c", "agent:pip:d"];
+  const methods = (service: ReturnType<typeof linuxNotificationService>) =>
+    service.calls.map((each) => each.method);
+
+  it("#6985: an answered question's or approval's notification is taken out of the notification list, its banner gone or not; others stay", async () => {
+    const { notifications, service } = await onLinux();
+    const failed = task(d, { status: "failed" });
+    notifications.update(state([task(a), task(b), task(c), task(d)]), false);
+    notifications.update(
+      state([waitsOn(a, "q1"), waitsOn(b, "r2", "approval"), waitsOn(c, "q3"), failed]),
+      true,
+    );
+    expect(service.notifications.map((each) => each.body)).toEqual([
+      "Tidy the notes\nHas a question for you.",
+      "Tidy the notes\nNeeds your approval.",
+      "Tidy the notes\nHas a question for you.",
+      "Tidy the notes\nCouldn't finish.",
+    ]);
+    // The banners of the first question and of the failure go into the list, and the app hears
+    // nothing of it.
+    service.away(service.notifications[0]!);
+    service.away(service.notifications[3]!);
+    expect(service.states()).toEqual(["list", "banner", "banner", "list"]);
+
+    // Answered on another device: its run goes on, and its notification leaves the list.
+    notifications.update(
+      state([
+        task(a, { openRequests: [] }),
+        waitsOn(b, "r2", "approval"),
+        waitsOn(c, "q3"),
+        failed,
+      ]),
+      true,
+    );
+    expect(service.states()).toEqual(["gone", "banner", "banner", "list"]);
+    // The approval's task ends with its banner still up: it goes too. The question still
+    // waiting and the failure stay.
+    notifications.update(state([ended(a), ended(b), waitsOn(c, "q3"), failed]), true);
+    expect(service.states()).toEqual(["gone", "gone", "banner", "list"]);
+    expect(methods(service)).toEqual([
+      "Notify",
+      "Notify",
+      "Notify",
+      "Notify",
+      "CloseNotification",
+      "CloseNotification",
+    ]);
+  });
+
+  it("#6985: one chosen from the list brings the window to its task once, and nothing closes it again", async () => {
+    const { notifications, service, chosen } = await onLinux();
+    notifications.update(state([task(a)]), false);
+    notifications.update(state([waitsOn(a, "q1")]), true);
+    service.away(service.notifications[0]!);
+    service.click(service.notifications[0]!);
+    expect(chosen()).toBe(1);
+    expect(notifications.take()).toMatchObject({ taskKey: a, card: "question", requestId: "q1" });
+    // Answered from there: Electron let go of it with the click, and the service is asked nothing.
+    notifications.update(state([ended(a)]), true);
+    expect(methods(service)).toEqual(["Notify"]);
+  });
+
+  it("#6985: the limit: one the service closed itself is let go, as Electron lets go of it, and KDE keeps an expired one in its history", async () => {
+    // Electron 45.7 destroys its libnotify notification once the service says it closed it
+    // (`LibnotifyNotification::OnNotificationClosed`), so no `CloseNotification` names it after
+    // that. KDE says so of one it marks expired, minutes after it came, and keeps it in its
+    // history; GNOME says it only of one the person dismissed.
+    const { notifications, service } = await onLinux();
+    notifications.update(state([task(a), task(c)]), false);
+    notifications.update(state([waitsOn(a, "q1"), waitsOn(c, "q3")]), true);
+    service.away(service.notifications[0]!);
+    service.expire(service.notifications[0]!);
+    service.dismiss(service.notifications[1]!);
+    notifications.update(state([ended(a), ended(c)]), true);
+    expect(service.states()).toEqual(["expired", "gone"]);
+    expect(methods(service)).toEqual(["Notify", "Notify"]);
+  });
+
+  it("#6985: a quit takes the app's notifications still in the list out of it", async () => {
+    const { notifications, service } = await onLinux();
+    notifications.update(state([task(a), task(d)]), false);
+    notifications.update(state([waitsOn(a, "q1"), task(d, { status: "failed" })]), true);
+    service.away(service.notifications[1]!);
+    notifications.stop();
+    expect(service.states()).toEqual(["gone", "gone"]);
+  });
+
+  it("#6985: one no notification service took says that the last one couldn't be shown, never that notifications are off, until one is shown", async () => {
+    const { notifications, service, changes, written } = await onLinux();
+    const before = await notifications.get();
+    service.stop();
+    notifications.update(state([task(a)]), false);
+    notifications.update(state([waitsOn(a, "q1")]), true);
+    expect(service.notifications).toEqual([]);
+    expect(await notifications.get()).toEqual({ ...before, system: "failed" });
+    service.start();
+    notifications.showOwn("Ready", () => {});
+    expect(await notifications.get()).toEqual({ ...before, system: "on" });
+    expect(changes.map((each) => each.system)).toEqual(["failed", "on"]);
+    expect(written).toEqual([]);
+  });
+
+  it("#6985: without libnotify the app says from the start that this system can't show notifications; macOS and Windows say nothing of it", async () => {
+    const { notifications, service } = await onLinux(
+      linuxNotificationService({ libnotify: false }),
+    );
+    expect((await notifications.get()).system).toBe("unsupported");
+    notifications.update(state([task(a)]), false);
+    notifications.update(state([waitsOn(a, "q1")]), true);
+    expect(service.calls).toEqual([]);
+    expect((await notifications.get()).system).toBe("unsupported");
+    for (const platform of ["darwin", "win32"]) {
+      const { Notification } = linuxNotificationService({ libnotify: false });
+      const elsewhere = await host({ platform, system: electronNotifier(Notification, NO_MARK) });
+      expect((await elsewhere.notifications.get()).system, platform).toBe("unknown");
+    }
+  });
+
+  it("#6985: each notification carries the app's icon and names the app's desktop entry; this computer is a Linux one", async () => {
+    const { notifications, service, icon } = await onLinux();
+    expect(icon).toBe(join("/app", "resources", "icon.png"));
+    notifications.update(state([task(a)]), false);
+    notifications.update(state([waitsOn(a, "q1")]), true);
+    expect(service.notifications.map((each) => each.icon)).toEqual([icon]);
+    expect((await notifications.get()).platform).toBe("linux");
+    // Electron names the app's desktop entry to the service with each one, by `desktopName`, so the
+    // service can tell they are Clawtrate's.
+    const app = JSON.parse(await readFile(join(import.meta.dirname, "../package.json"), "utf8"));
+    expect(app.desktopName).toBe("clawtrate.desktop");
+    // macOS and Windows show the app's own icon and take none from here; any other system is
+    // named as one.
+    for (const platform of ["darwin", "win32"])
+      expect(notificationIcon(platform, join("/app", "resources")), platform).toBeUndefined();
+    const other = await host({ platform: "freebsd" });
+    expect((await other.notifications.get()).platform).toBe("other");
+  });
 });
 
 it("#3783: on macOS a request answered before its notification is delivered is closed once it is, by a single close", async () => {

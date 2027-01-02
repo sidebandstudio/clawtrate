@@ -44,6 +44,10 @@ export function applicationMenu(
   checkForUpdates: () => void = () => {},
 ): Item[] {
   const mac = platform === "darwin";
+  // Linux has no app menu: File ends with Quit, on Ctrl+Q as Linux apps have it. Windows leaves
+  // with its window, by Alt+F4 or the close button.
+  const quit: Item[] =
+    platform === "linux" ? [{ role: "quit", label: "Quit", accelerator: "Ctrl+Q" }] : [];
   const choose =
     (keys: MenuShortcut): NonNullable<Item["click"]> =>
     (_item, _window, event) =>
@@ -125,6 +129,7 @@ export function applicationMenu(
         separator,
         ...(mac ? [] : [settings, separator]),
         { role: "close" },
+        ...quit,
       ],
     },
     { role: "editMenu", submenu: edit },
