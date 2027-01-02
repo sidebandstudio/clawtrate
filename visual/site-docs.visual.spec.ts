@@ -37,7 +37,7 @@ test("#1776: search the docs and jump to a result with the keyboard", async ({ p
   );
 });
 
-test("#1776: a Search result for a smaller heading leads to that heading", async ({ page }) => {
+test("#9497: a Search result for a smaller heading leads to that heading", async ({ page }) => {
   await page.goto(docs);
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const search = page.getByRole("dialog", { name: "Search" });
@@ -54,7 +54,7 @@ test("#1776: a Search result for a smaller heading leads to that heading", async
   expect((await heading.boundingBox())!.y).toBeLessThan(200);
 });
 
-test("#1776: a Search result for a smaller heading without an id leads to its section", async ({
+test("#9497: a Search result for a smaller heading without an id leads to its section", async ({
   page,
 }) => {
   await page.goto(docs);
