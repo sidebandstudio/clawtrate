@@ -2593,9 +2593,10 @@ async function startInterface(): Promise<void> {
     );
     batchSnapshots(client.store.subscribe, dock.look);
   }
+  // The count of tasks that need the person, from the app's page alone.
   ipcMain.on("clawtrate:badge", (event, raw: unknown) => {
     const count = parseBadgeCount(raw);
-    if (count === null) return;
+    if (count === null || !fromAppPage(event)) return;
     if (dock) {
       // A last count from a closed window must not take the Dock back.
       if (event.sender === window?.webContents) dock.page(count);
@@ -3299,7 +3300,7 @@ if (background && !computer) {
     if (link === null) openWindow();
     else openLink(link);
   });
-  // Windows: the link the app was started with.
+  // Windows and Linux: the link the app was started with.
   const launchLink = linkArgument(process.argv);
   if (launchLink !== null) links.receive(launchLink);
   void main();

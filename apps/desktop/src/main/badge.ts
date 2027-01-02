@@ -1,5 +1,8 @@
-// macOS and Linux show the count on the icon. Windows shows a taskbar dot with
-// the count in its description. A waiting task may already have been read.
+// macOS shows the count on the Dock icon. On Linux, Electron sends it over D-Bus
+// as the launcher entry of the app's desktop file (`LINUX_DESKTOP_NAME`). Ubuntu
+// Dock, Dash to Dock and KDE Plasma's task manager show it, and a desktop
+// without such a dock shows nothing. Windows shows a taskbar dot with the count
+// in its description. A waiting task may already have been read.
 
 export type BadgeHost = {
   platform: string;

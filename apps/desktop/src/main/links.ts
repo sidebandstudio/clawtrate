@@ -1,7 +1,8 @@
 // Clawtrate links from the operating system (`chat-link.ts`). macOS sends
-// them as `open-url`, also the one that launches the app; Windows starts the
-// app, or a second copy that hands over, with the command the scheme is
-// registered with, `"<app>" -- "%1"`. Each link is validated here, and only the
+// them as `open-url`, also the one that launches the app; Windows and Linux
+// start the app, or a second copy that hands over, with the command the scheme
+// is registered with: `"<app>" -- "%1"` on Windows, and the desktop file's
+// `clawtrate -- %u` on Linux. Each link is validated here, and only the
 // latest is held until the window takes it. The renderer gets its values, never
 // the raw link, which only the copy in Applications may get
 // (`move-to-applications.ts`). `clawtrate://open` has none: the renderer gets only

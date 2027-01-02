@@ -65,6 +65,7 @@ const ALL: Plan = {
   engine: true,
   windows: true,
   "windows-package": true,
+  "linux-package": true,
   keychain: false,
 };
 const DOCS_ONLY: Plan = {
@@ -80,6 +81,7 @@ const DOCS_ONLY: Plan = {
   engine: false,
   windows: false,
   "windows-package": false,
+  "linux-package": false,
 };
 const UNIT_ONLY: Plan = {
   ...ALL,
@@ -92,6 +94,7 @@ const UNIT_ONLY: Plan = {
   engine: false,
   windows: false,
   "windows-package": false,
+  "linux-package": false,
 };
 const pr = (files: string[], rest: Partial<Run> = {}) =>
   plan({ event: "pull_request", files, ...rest }).plan;
@@ -121,9 +124,10 @@ describe("the plan", () => {
       engine: true,
       windows: true,
       "windows-package": true,
-      // pnpm package:mac bundles the engine.
+      // pnpm package:mac and pnpm package:linux bundle the engine.
       macos: true,
       "macos-package": true,
+      "linux-package": true,
     };
     expect(
       pr([
@@ -164,6 +168,7 @@ describe("the plan", () => {
         "macos-package": true,
         windows: true,
         "windows-package": true,
+        "linux-package": true,
       });
       expect(pr(["apps/desktop/src/web-host/" + file])).toEqual({
         ...UNIT_ONLY,
@@ -259,13 +264,14 @@ describe("the plan", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
     expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(unitAndWindows);
-    // Both installers bundle the engine. The web host runs it too.
+    // Every installer bundles the engine. The web host runs it too.
     expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({
       ...unitAndWindows,
       "windows-package": true,
       "e2e-engine": true,
       macos: true,
       "macos-package": true,
+      "linux-package": true,
     });
     expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({
       ...unitAndWindows,
@@ -273,6 +279,7 @@ describe("the plan", () => {
       "e2e-engine": true,
       macos: true,
       "macos-package": true,
+      "linux-package": true,
     });
     // A desktop unit test the Windows job doesn't run runs only lint, typecheck and unit tests.
     expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
@@ -417,6 +424,7 @@ describe("the plan", () => {
       "macos-package": true,
       windows: true,
       "windows-package": true,
+      "linux-package": true,
     });
     expect(pr(["apps/desktop/packaging/build.ts"])).toEqual({
       ...UNIT_ONLY,
@@ -425,6 +433,7 @@ describe("the plan", () => {
       "macos-package": true,
       windows: true,
       "windows-package": true,
+      "linux-package": true,
       engine: true,
     });
     expect(pr(["packages/chat-service/src/handler.ts"])).toEqual({
@@ -554,6 +563,7 @@ describe("the plan", () => {
       "macos-package": false,
       windows: false,
       "windows-package": false,
+      "linux-package": false,
       engine: false,
     });
     expect(pr(["packages/ui/src/notify.ts"])).toEqual({
@@ -561,6 +571,7 @@ describe("the plan", () => {
       older: false,
       macos: false,
       "macos-package": false,
+      "linux-package": false,
       engine: false,
     });
     expect(pr(["pnpm-lock.yaml"])).toEqual(ALL);
@@ -1193,6 +1204,7 @@ describe("what the skipped jobs run", () => {
         ...app,
       ],
       "windows-package": ["playwright.packaged.config.ts", ...tracked("e2e-packaged/*.ts"), ...app],
+      "linux-package": app,
       engine: [...tracked("packages/engine/scripts/*.ts"), "packages/engine/src/bin.ts", ...app],
       "e2e-engine": e2eEngineEntries,
       visual: visualEntries,
@@ -1342,7 +1354,9 @@ describe("ci.yml", () => {
       });
       // The Mac jobs come in pairs, one of them for pull requests (test/ci-macos-gate.test.ts).
       if (output === "macos" || output === "macos-package") continue;
-      expect(workflow.jobs[job]!.needs, job).toBe("changes");
+      // The Linux packages are built once, then each is installed on its own architecture.
+      const needs = job === "linux-package-install" ? ["changes", "linux-package"] : "changes";
+      expect(workflow.jobs[job]!.needs, job).toEqual(needs);
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
   });
