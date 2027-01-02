@@ -96,6 +96,8 @@ export const WORKS_ON_WORDS = {
   meantForOnly: (then: string, bot: string) =>
     `This was meant for ${then}. To send it, choose what ${bot} runs on.`,
   waitingFor: (machine: string) => `Waiting for ${machine}`,
+  /** On a waiting message, like "Sends when it's done". */
+  sendsOnceBack: (machine: string) => `Sends when ${machine} is back`,
   /** The chat's line; `opens`: this person can open Settings › Computers. */
   twoWaits: (machine: string, bot: string, opens: boolean) =>
     `${MACHINES_WORDS.twoConnected(machine)}, so ${bot} waits.${opens ? " Choose one in Settings › Computers." : ""}`,
@@ -193,6 +195,16 @@ export function awayWait(
         ? " behind other chats"
         : ` in ${run.waitsIn ? `“${run.waitsIn}”` : "its chat"}`;
   return dueAndWait(run.waitsDue, `${RUN_WAIT_WORDS[run.waitsOn]}${where}`);
+}
+
+/** What a message for a computer that isn't connected says; undefined for any other. */
+export function sendsOnceBack(
+  machines: readonly WorkMachine[] | undefined,
+  id: string | undefined,
+): string | undefined {
+  const machine = waitingMachine(machines, id);
+  // Two connected as it: it is there, and the chat says to choose one.
+  return machine && !machine.twoConnected ? WORKS_ON_WORDS.sendsOnceBack(machine.name) : undefined;
 }
 
 export function waitingComputer(
