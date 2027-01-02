@@ -336,6 +336,8 @@ const placeNow = (state: StateView, { id, taskId }: Message): { ordinal?: number
 const startOf = (taskId: string, turnId: string, messageId: string): NewEffect => ({
   kind: "turn.start",
   taskId,
+  // The task's lane orders these. Its old wall time must not hold one back after a clock change.
+  availableAt: 0,
   payload: { turnId, messageId },
   diesWithAgent: true,
 });

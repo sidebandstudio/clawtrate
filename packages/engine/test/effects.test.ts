@@ -192,6 +192,37 @@ describe("effects", () => {
     await worker.stop();
   });
 
+  it("#7504: queued messages start in order when the reply ends after the clock moved back", async () => {
+    const record = testRecord();
+    const taskId = withTask(record);
+    let now = 3_600_000;
+    const starts: string[] = [];
+    const waits: number[] = [];
+    const worker = record.startWorker({
+      now: () => now,
+      wait: async (ms) => {
+        waits.push(ms);
+        now += ms;
+      },
+      handlers: {
+        "turn.start": async (effect) => {
+          starts.push(effect.commandId);
+          if (starts.length === 1) {
+            sendMessage(record, taskId, "second", now);
+            sendMessage(record, taskId, "third", now);
+            now -= 30 * 60_000;
+          }
+          return undefined;
+        },
+      },
+    });
+    sendMessage(record, taskId, "first", now);
+    await worker.drain();
+    await worker.stop();
+    expect(starts).toEqual(["first", "second", "third"]);
+    expect(waits).toEqual([]);
+  });
+
   it("retries a failed handler later each time, then marks it failed", async () => {
     let clock = 3000;
     const attempts: number[] = [];
