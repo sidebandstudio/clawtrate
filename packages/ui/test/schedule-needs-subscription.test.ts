@@ -41,7 +41,7 @@ async function row(routine: Routine, { admin = true, from = back } = {}) {
     ({ type, props }) =>
       typeof type === "string" && props["data-testid"] === "routine-needs-subscription",
   )[0];
-  return { text: note && textOf(note), button: note?.findAllByType("button")[0] };
+  return { text: note && textOf(note), button: note?.findAll(({ type }) => type === "button")[0] };
 }
 
 describe("a routine of a bot with no subscription chosen here", () => {
