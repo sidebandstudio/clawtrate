@@ -13,11 +13,13 @@
 import {
   ATTACHMENT_TTL_MS,
   attachmentInfoOf,
+  FILES_WAITING_FULL,
   MAX_PENDING_ATTACHMENTS,
   MAX_SWEPT_ATTACHMENTS,
   type AttachmentInfo,
   type ClawtrateBridge,
 } from "@clawtrate/core";
+import { TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
 import { carry, onCarried, onDropped, storage } from "./kept-drafts.ts";
 import {
   ENGINE_FILES,
@@ -652,6 +654,16 @@ function markKept(
       changeKept(key, (all) => all.map((file) => (isOne(file) ? { ...file, ...mark } : file)));
 }
 
+/** Refused for want of room, by this app or by the engine: it can go once another file is let go. */
+export const isFull = ({ error }: Pick<Attached, "error">): boolean =>
+  error === FILES_WAITING_FULL || error === TOO_MUCH_WAITING;
+/** There may be room again: the files refused for want of it, in any chat, are handed over anew. */
+export function tryFull(): void {
+  for (const [key, files] of [...kept])
+    if (files.some(isFull))
+      changeKept(key, (all) => all.map((file) => (isFull(file) ? { ...file, error: null } : file)));
+}
+
 type Host = Pick<ClawtrateBridge, "invoke" | "send" | "info">;
 let host: Host | null = null;
 /** The host said that it has no folder to write them to. */
@@ -661,7 +673,7 @@ const hasDisk = () => host?.info.kind === "desktop" && !diskless;
 export function letGoIds(ids: readonly string[], from: Pick<Host, "send"> | null = host): void {
   for (let at = 0; at < ids.length; at += MAX_PENDING_ATTACHMENTS) {
     const attachmentIds = ids.slice(at, at + MAX_PENDING_ATTACHMENTS);
-    void from?.send({ type: "releaseAttachments", attachmentIds });
+    void from?.send({ type: "releaseAttachments", attachmentIds }).then(tryFull);
   }
 }
 /** The same for those of `files` the host holds. */

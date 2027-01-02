@@ -132,11 +132,12 @@ function hostOf(write?: Promise<void>, maxTotalBytes = ENGINE_ATTACHMENTS.maxTot
 
 /** The other chat a message may link. */
 const TASKS = [{ key: "t9", title: "Beds" }];
-/** The real composer of the chat `t1` of `engine`, on `host`. */
+/** The real composer of the chat `taskKey` of `engine`, on `host`. */
 async function box(
   engine: string,
   host: ReturnType<typeof hostOf>,
   last?: { text: string; attachments?: SentAttachment[]; links?: SentThreadLink[] },
+  taskKey = "t1",
 ) {
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
@@ -185,7 +186,7 @@ async function box(
             value: { engine: true, gatewayId: engine, tasks: TASKS, bot: none } as never,
             children: createElement(Composer, {
               ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
-              ...{ gatewayId: engine, taskKey: "t1", transcript, connected: true, canAnswer: true },
+              ...{ gatewayId: engine, taskKey, transcript, connected: true, canAnswer: true },
               ...{ newTasks: true, notesHost: {}, quoteWrap: {}, notices: [], limits: null },
               ...{ focusRef: { current: null }, onReview: none, attachFiles },
               onAnnounce: (text: string) => void said.push(text),
@@ -306,6 +307,49 @@ it("#9137: removing a held file retries only a file refused for space, once per 
   await at.press();
   expect(host.messages()).toMatchObject([{ attachmentIds: host.holds() }]);
   await at.close();
+});
+
+it("#9584: a file refused for space is taken by itself once a message of another chat has gone", async () => {
+  const [engine, host] = [engineId(), hostOf(undefined, 3)];
+  const answer = Promise.withResolvers<void>();
+  host.answer = async () => {
+    await answer.promise;
+    host.store.release(host.messages()[0]!.attachmentIds);
+    return { messageId: "m2" };
+  };
+  const other = await box(engine, host, undefined, "t2");
+  await other.add("one.txt", "1");
+  await other.press();
+  await other.close();
+  const at = await box(engine, host);
+  await at.drop("three.txt", "333");
+  await settled();
+  expect(at.chips()).toEqual([expect.stringContaining(ENGINE_ATTACHMENTS.noRoom)]);
+  await act(async () => answer.resolve());
+  await settled();
+  expect(at.chips()).toEqual([expect.not.stringContaining(ENGINE_ATTACHMENTS.noRoom)]);
+  await at.press();
+  expect(host.messages()[1]).toMatchObject({ attachmentIds: host.holds() });
+  expect(host.holds()).toHaveLength(1);
+  await at.close();
+});
+
+it("#9584: a file refused for space is taken when its chat is opened after another chat's file was removed", async () => {
+  const [engine, host] = [engineId(), hostOf(undefined, 3)];
+  const other = await box(engine, host, undefined, "t2");
+  await other.add("one.txt", "1");
+  await other.close();
+  const at = await box(engine, host);
+  await at.drop("three.txt", "333");
+  await settled();
+  await at.close();
+  const again = await box(engine, host, undefined, "t2");
+  await again.takeOff("one.txt");
+  await again.close();
+  const back = await box(engine, host);
+  expect(back.chips()).toEqual([expect.not.stringContaining(ENGINE_ATTACHMENTS.noRoom)]);
+  expect(host.holds()).toHaveLength(1);
+  await back.close();
 });
 
 it("#8099: sending words leaves the file another window added for the next message", async () => {
