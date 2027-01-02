@@ -450,6 +450,18 @@ describe("bring-over rough spots (#2931)", () => {
     );
   });
 
+  it("#6391: a chat that couldn't be saved is named, and said to be tried again, with nothing changed where it came from", () => {
+    const failed = run("hermes", [
+      result(OTTO.source, "otto", [{ code: "chatsFailed", where: "Garden plans" }]),
+    ]);
+    expect(text(sheet({ run: failed, left: true }))).toContain(
+      "\nChats Clawtrate couldn't save completely\nNothing in Hermes was changed. The next time you bring the bot over, Clawtrate tries them again.\n1\n",
+    );
+    expect(text(sheet({ run: failed, every: true }))).toContain(
+      "\nChats Clawtrate couldn't save completely\nGarden plans\n",
+    );
+  });
+
   it("names the source the person chose in messages not read this time", () => {
     const line = (product: "openclaw" | "hermes") =>
       leftGroups({ messagesNotReadYet: 2 }, product).groups[0]!.line;

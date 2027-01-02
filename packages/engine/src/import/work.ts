@@ -230,6 +230,8 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   return model === "" ? undefined : model;
 };
 
+/** A chat is named by its title, else by the key it is kept under. */
+const chatName = (chat: OpenClawChat): string => chat.title?.trim() || chat.key;
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -678,6 +680,15 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
   return held;
 }
 
+/**
+ * Whether a chat's page was refused because a step's id is already in its turn: the primary key of
+ * the steps, which only a page writes here. Any other error isn't known to be of that chat alone.
+ */
+const isStepIdTaken = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error as { errcode?: unknown }).errcode === 1555 && // SQLite's code for a primary key
+  error.message.includes("items.turn_id, items.id");
+
 /** Whether a bot can be given more: it is ready, or only its folder is missing, which is said apart. */
 const isStillHere = (row: BotRow | undefined): boolean =>
   row !== undefined && (row.status === "ready" || row.failure === "missing");
@@ -748,8 +759,8 @@ export function importEffectHandlers(options: {
         bots: results,
         ...(routineWarning && { routineWarning }),
       });
-      const report = (): void => {
-        if (now() - reported < PROGRESS_EVERY_MS) return;
+      const report = (always = false): void => {
+        if (!always && now() - reported < PROGRESS_EVERY_MS) return;
         reported = now();
         commit("import.progress", `progress:${++commits}`, counted());
       };
@@ -1053,6 +1064,7 @@ export function importEffectHandlers(options: {
        */
       const copyChat = async (
         chat: OpenClawChat,
+        messages: AsyncIterator<OpenClawMessage>,
         source: string,
         botId: string,
         result: ImportedBot,
@@ -1061,8 +1073,7 @@ export function importEffectHandlers(options: {
         folder: Held,
       ) => {
         const { came } = result;
-        // A chat is named by its title, else by the key it is kept under.
-        const named = chat.title?.trim() || chat.key;
+        const named = chatName(chat);
         folder.confirm();
         const task = commit("import.task", `task:${hash(source)}`, {
           botId,
@@ -1141,7 +1152,6 @@ export function importEffectHandlers(options: {
         // A chat whose read fails part way is cut short: what was read is kept, and no closing line
         // is written. The next import finds the same task by the chat's source, reads the chat
         // again from its start, and `newEntries` leaves out each message the task already has.
-        const messages = chat.messages()[Symbol.asyncIterator]();
         let whole = true;
         for (;;) {
           let next: IteratorResult<OpenClawMessage>;
@@ -1273,7 +1283,20 @@ export function importEffectHandlers(options: {
           const there = await settled(botId);
           if (!isStillHere(there)) return gone(`bot${upper(there?.status ?? "removed")}`);
           const main = isMain(chat);
-          await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
+          const from = chatSource(source, chat);
+          const messages = chat.messages();
+          try {
+            await copyChat(chat, messages, from, botId, result, product, main, folder);
+          } catch (error) {
+            if (!isStepIdTaken(error)) throw error;
+            // It is counted and the others go on. The next import tries it again.
+            leave(result, "chatsFailed", chatName(chat));
+            // Kept now: a restart right after has nothing else to know it by.
+            report(true);
+          } finally {
+            // Its file is closed before the next chat's is opened. An error of that hides none.
+            await messages.return(undefined).catch(() => {});
+          }
           progress.chats.done += 1;
           report();
           // Everything else of the engine gets a turn between two chats, a Stop among it. Never
