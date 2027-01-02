@@ -4,6 +4,7 @@
 import type { Transcript, TranscriptItem } from "@clawtrate/core";
 import { fold, holdsWords, wordsIn } from "@clawtrate/engine/fold";
 import { withoutSaidErrors } from "../live.ts";
+import { OWN_LINK } from "../words-to-copy.ts";
 
 /** A name folded for matching, with where in the name each folded character starts and ends. */
 function folded(text: string): { text: string; from: number[]; to: number[] } {
@@ -180,7 +181,10 @@ function canonical(raw: string): Pick<IndexedLink, "address" | "host" | "refused
   return { address: url.href, host: url.host, refused: null };
 }
 
-/** The links in one message, as often as it holds them. */
+/**
+ * The links in one message, as often as it holds them. Not those to a file in the chat, a setting
+ * or the main chat: they are no web addresses, and open from the message (#9611).
+ */
 function linksIn(item: TranscriptItem, sessionKey: string): IndexedLink[] {
   if (item.role === "system") return [];
   const out: IndexedLink[] = [];
@@ -189,7 +193,8 @@ function linksIn(item: TranscriptItem, sessionKey: string): IndexedLink[] {
     const messageId = item.role === "user" ? item.messageId : block.messageId;
     if (!messageId) continue;
     for (const raw of addressesIn(block.text))
-      out.push({ ...canonical(raw), sessionKey, messageId, role: item.role });
+      if (!OWN_LINK.test(raw))
+        out.push({ ...canonical(raw), sessionKey, messageId, role: item.role });
   }
   return out;
 }

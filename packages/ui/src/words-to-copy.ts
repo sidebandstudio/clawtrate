@@ -5,7 +5,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "@clawtrate/engine/gfm";
 
 /** A link to a file in the chat, a bot's setting or its main chat opens only in Clawtrate. */
-const OWN_LINK = /^(?:clawtrate:\/\/file\/|clawtrate-setting:|clawtrate-chat:)/;
+export const OWN_LINK = /^(?:clawtrate:\/\/file\/|clawtrate-setting:|clawtrate-chat:)/;
 
 /** What of `text` is such a link and not its words: what stands before them and after them. */
 function aroundWords(text: string): { start: number; end: number }[] {
