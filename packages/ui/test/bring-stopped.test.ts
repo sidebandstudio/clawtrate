@@ -188,6 +188,26 @@ async function open(run: BringRun | null, first = found([CORAL, DAHLIA])) {
 }
 
 describe("a run that ended before it finished every bot", () => {
+  it("#7364: a bot missing from the source is named and Check again reads the list afresh", async () => {
+    const sheet = await open(
+      ended([], {
+        result: {
+          id: "i1",
+          status: "failed",
+          bots: [landed(CORAL), { ...never(DAHLIA), left: { sourceMissing: 1 } }],
+        },
+      }),
+      found([CORAL, DAHLIA]),
+    );
+    expect(sheet.rows()).toEqual([
+      ["Coral", "1 chat · 1 routine, paused · 1 skill", "Open"],
+      ["Dahlia", "Couldn't find this bot in Hermes."],
+    ]);
+    expect(sheet.buttons()).toEqual(["Open", "Undo", "Done", "Check again"]);
+    await sheet.press("Check again");
+    expect(sheet.calls).toEqual(["clear", "look again"]);
+  });
+
   it("#6481: names the bot that is not complete and the one not brought over, never 2 bots are here", async () => {
     const sheet = await open(
       ended([landed(CORAL), under(DAHLIA), never(FERN)], { bots: [CORAL, DAHLIA, FERN] }),

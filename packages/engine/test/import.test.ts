@@ -465,6 +465,37 @@ describe("bringing bots over", () => {
     expect(readFileSync(old[1]!.path, "utf8")).toBe(old[1]!.expected);
   });
 
+  it("#7364: each chosen bot has a result when one disappears after the preview", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const home = homes[0]!.id;
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    expect(bots).toHaveLength(2);
+    write(
+      join(made.dir, "openclaw.json"),
+      JSON.stringify({ agents: { entries: { main: { default: true } } } }),
+    );
+    const [importId] = (await ask(e.peer, "command", "import.start", {
+      home,
+      bots,
+      agent: "codex",
+    })) as string[];
+    await e.worker.drain();
+    const result = await ask(e.peer, "read", "import.result", { importId });
+    expect(result).toMatchObject({
+      status: "failed",
+      progress: { bots: { done: 1, total: 2 } },
+      bots: [
+        { source: bots[0], botId: expect.any(String), made: true },
+        { source: bots[1], botId: null, left: { sourceMissing: 1 } },
+      ],
+    });
+  });
+
   it("F-751: records one start for two agents and gives the same run on replay", async () => {
     const made = makeHome();
     const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });

@@ -762,7 +762,11 @@ export function importEffectHandlers(options: {
         if (status !== "done") {
           // Those it never began are said too, so none is taken for one it lost count of.
           const reached = new Set(results.map((bot) => bot.source));
-          results.push(...notReached([...chosen], reached));
+          const missing = notReached([...chosen], reached);
+          if (failure === "sourceMissing") {
+            for (const bot of missing) bot.left.sourceMissing = 1;
+          }
+          results.push(...missing);
           progress.bots.total = results.length;
         }
         return {
@@ -1299,7 +1303,7 @@ export function importEffectHandlers(options: {
       // Once for the run, so its own bots change none.
       const sources = sourcesIn(record, found, home, importFrom);
       const bots = home.bots.filter((bot) => chosen.has(sources.bots.get(bot.id) as string));
-      progress.bots.total = bots.length;
+      progress.bots.total = chosen.size;
       progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
       try {
         for (const bot of bots) {
@@ -1341,7 +1345,7 @@ export function importEffectHandlers(options: {
         if (error instanceof EngineClosingError) throw error;
         return end("failed", "interrupted");
       }
-      return end("done");
+      return results.length === chosen.size ? end("done") : end("failed", "sourceMissing");
     },
   };
 }

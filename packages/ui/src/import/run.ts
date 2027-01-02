@@ -597,7 +597,8 @@ export function leftOf(bots: ImportResult["bots"]): Record<string, number> {
   const left: Record<string, number> = {};
   for (const bot of bots)
     for (const [code, n] of Object.entries(bot.left))
-      if (code !== "botsRefused" || bot.refused === undefined) left[code] = (left[code] ?? 0) + n;
+      if (code !== "sourceMissing" && (code !== "botsRefused" || bot.refused === undefined))
+        left[code] = (left[code] ?? 0) + n;
   return left;
 }
 

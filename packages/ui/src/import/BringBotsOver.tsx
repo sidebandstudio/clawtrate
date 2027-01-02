@@ -1047,6 +1047,8 @@ function Landed({
     const end = endingOf(run, bot.source);
     if (end !== "not-brought" && end !== "unknown") return null;
     if (end === "unknown") return W.notConfirmed(bot.before);
+    if (counted.find((each) => each.source === bot.source)?.left.sourceMissing)
+      return W.sourceMissing(run.product);
     return bot.before ? W.notUpdated : W.notBrought;
   };
   const rows = run.bots.filter((bot) => here.includes(bot) || missing(bot) !== null);
