@@ -467,6 +467,57 @@ test.describe("the Work pane", () => {
     await expect(page.locator(".rail")).not.toHaveAttribute("inert", "");
   });
 
+  test("#9600: a window made smaller while a message is written keeps the cursor there, and Work and what is typed in it come back with the room", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1240, height: 800 });
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files&files=many`, "light");
+    const work = page.getByTestId("work-panel");
+    const filter = work.getByRole("searchbox", { name: "Search file names and folders" });
+    await filter.fill("no");
+    const field = page.getByTestId("composer-input");
+    await field.focus();
+    await page.keyboard.type("Dear ");
+
+    await page.setViewportSize({ width: 1239, height: 800 });
+    await expect(work).toBeHidden();
+    await expect(page.locator(".rail")).not.toHaveAttribute("inert", "");
+    await expect(field).toBeFocused();
+    await page.keyboard.type("Anna");
+    await expect(field).toHaveValue("Dear Anna");
+    // Smaller still, it stays away.
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await expect(field).toBeFocused();
+    await expect(work).toBeHidden();
+
+    await page.setViewportSize({ width: 1240, height: 800 });
+    await expect(work).toBeVisible();
+    await expect(filter).toHaveValue("no");
+    await expect(field).toBeFocused();
+
+    // Put away, its button opens it over the chat, as at any such width.
+    await page.setViewportSize({ width: 1239, height: 800 });
+    await expect(work).toBeHidden();
+    await page.getByRole("button", { name: "Show work panel" }).click();
+    await expect(work).toHaveAttribute("role", "dialog");
+    await expect(filter).toHaveValue("no");
+    await expect(page.getByRole("button", { name: "Close work panel" }).last()).toBeFocused();
+  });
+
+  test("#9600: a window made smaller while the focus is in Work leaves Work open and the focus there", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1240, height: 800 });
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files&files=many`, "light");
+    const work = page.getByTestId("work-panel");
+    const filter = work.getByRole("searchbox", { name: "Search file names and folders" });
+    await filter.fill("no");
+    await page.setViewportSize({ width: 1239, height: 800 });
+    await expect(work).toHaveAttribute("role", "dialog");
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveValue("no");
+  });
+
   test("F-773: Back on the bot's Settings page returns to the tab its gear was pressed on, after the pane was closed and opened again", async ({
     page,
   }) => {

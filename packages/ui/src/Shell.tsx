@@ -487,7 +487,10 @@ export function Shell({
   /** What stands in place of a chat that is no more. */
   const deletedChat = gone?.how === "deleted" ? gone : null;
   const unsentThere = useUnsent(deletedChat, bridge);
-  const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
+  const [panelHere, setPanelHere] = useState(() => readPreference("panel") === "open");
+  // Put away, with all that is typed in it, as the window got too small for it beside the chat (#9600).
+  const [panelFolded, setPanelFolded] = useState(false);
+  const panelOpen = panelHere && !panelFolded;
   // Whether the pane has the whole window (a handed-over file's view asks for it).
   const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
@@ -552,6 +555,15 @@ export function Shell({
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
   const overlay = layout !== null && layout !== "docked";
+  // Work would cover the message being written and take the cursor: it folds away instead, until
+  // there is room beside the chat again or the person opens it.
+  const [layoutBefore, setLayoutBefore] = useState(layout);
+  if (layout !== layoutBefore) {
+    setLayoutBefore(layout);
+    if (!overlay) setPanelFolded(false);
+    else if (layoutBefore === "docked" && document.activeElement?.matches(".composer-input"))
+      setPanelFolded(true);
+  }
   // Whether Work will be a drawer beside a sidebar `rail` wide, once Settings and the whole window
   // are gone. Both change the main pane's width, so this comes from the sidebar's width, else from
   // the last measurement. In one pane it always is.
@@ -604,7 +616,8 @@ export function Shell({
       }
       // Work is beside a chat in the main pane, not one with an app.
       if (open && appChat) setApps(null);
-      setPanelOpen(open);
+      setPanelHere(open);
+      setPanelFolded(false);
       // Closing the pane gives the window back: it opens beside the conversation next time.
       if (!open) setWorkWide(false);
       writePreference("panel", open ? "open" : "closed");
@@ -3823,7 +3836,7 @@ export function Shell({
             tabIndex={-1}
             onClick={() => closePane.current()}
           />
-          {panelOpen && !workless && (
+          {panelHere && !workless && (
             <PanelBoundary
               key={`work:${botHomeId ?? ""}`}
               className="work-panel"
