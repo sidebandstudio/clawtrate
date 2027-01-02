@@ -129,6 +129,7 @@ async function mount(
     ...(!hidden && { workMachines: [] }),
     accounts: { ...initialState.accounts, bindings },
     routines: { ...initialState.routines, routines: [PAUSED] },
+    transcripts: { [KEY]: transcript(run, false, asked) },
   };
   const bridge = {
     info: { kind: "desktop", version: "test", engine: true },
@@ -380,20 +381,17 @@ describe("a run a restart found at work", () => {
     expect(words(note)).not.toContain("The reason is under Details.");
   });
 
-  it("whose outcome is unknown: it couldn't continue, to check the last action, with no Try again, and no Review work while its step isn't drawn", async () => {
+  it("whose outcome is unknown: it stopped, to check the last action, with Continue, no Try again, and no Review work while its step isn't drawn", async () => {
     const { renderer } = await mount(
       recovered({ outcome: "unknown", action: true, target: { kind: "step", id: "c1" } }),
     );
     const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;
-    expect(note.findAllByType("b").map(words)).toEqual([
-      "Otto couldn't continue after the engine restarted.",
-    ]);
+    expect(note.findAllByType("b").map(words)).toEqual(["Otto stopped when Clawtrate restarted."]);
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
       "Check whether the last action finished.",
-      GO_ON,
     ]);
     // With Show commands off, the default, a run's steps aren't drawn: nowhere to review (#3888).
-    expect(renderer.root.findAllByType("button").map(words)).toEqual([]);
+    expect(renderer.root.findAllByType("button").map(words)).toEqual(["Continue"]);
   });
 
   it("whose outcome is unknown with no action left open: no line about one; a reason reads as its own sentence", async () => {
@@ -402,16 +400,14 @@ describe("a run a restart found at work", () => {
     );
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
       "Its model changed while the engine was off.",
-      GO_ON,
     ]);
-    expect(renderer.root.findAllByType("button").map(words)).toEqual(["Review work"]);
+    expect(renderer.root.findAllByType("button").map(words)).toEqual(["Continue", "Review work"]);
   });
 
-  it("#7315: whose outcome is unknown with nothing more to say: how to go on, as the time limit's card says it", async () => {
+  it("#7315: whose outcome is unknown with nothing more to say: Continue alone, and the time limit's card says how to go on", async () => {
     const { renderer } = await mount(recovered({ outcome: "unknown" }));
-    expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
-      GO_ON,
-    ]);
+    expect(renderer.root.findAllByProps({ "data-testid": "restart-line" })).toHaveLength(0);
+    expect(renderer.root.findAllByType("button").map(words)).toEqual(["Continue"]);
     const run = stopped(false);
     const limit = turnErrorOf(
       run,
@@ -427,12 +423,13 @@ describe("a run a restart found at work", () => {
   });
 
   for (const kept of ["chat", "bot", "connection", "device"] as const)
-    it(`#7315: never says to send a message where this person can't (${kept})`, async () => {
+    it(`#7315: never offers to go on where this person can't (${kept})`, async () => {
       const run = recovered({ outcome: "unknown", action: true });
       const { renderer } = await mount(run, null, true, false, kept);
       expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
         "Check whether the last action finished.",
       ]);
+      expect(renderer.root.findAllByType("button")).toHaveLength(0);
     });
 
   it("asking a question: no line of its own, as its card and the bar that says it asked show it", async () => {
@@ -508,7 +505,7 @@ describe("a run's ending drawn on a server", () => {
     const atStep = draw(
       recovered({ outcome: "unknown", action: true, target: { kind: "step", id: "c1" } }),
     );
-    expect(atStep).toContain("continue after the engine restarted.");
+    expect(atStep).toContain("Otto stopped when Clawtrate restarted.");
     expect(atStep).not.toContain("Review work");
     expect(
       draw(recovered({ outcome: "unknown", target: { kind: "reply", id: "u1/r1" } })),
@@ -533,7 +530,7 @@ describe("a run's ending drawn on a server", () => {
   it("#4730: a restart that stood at a progress note offers Review work, as the note is always drawn", () => {
     const atNote = recovered({ outcome: "unknown", target: { kind: "reply", id: "u1/r1" } });
     const html = draw(atNote, true);
-    expect(html).toContain("continue after the engine restarted.");
+    expect(html).toContain("Otto stopped when Clawtrate restarted.");
     expect(html).toContain("Review work");
   });
 });

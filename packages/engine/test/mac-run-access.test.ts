@@ -346,6 +346,43 @@ it("#6463: a View only bot's yes for one run is to looking, and more control in 
   expect(await s.allowed()).toEqual([]);
 });
 
+it("#9527: after a restart cut a run off, nothing starts by itself, and the message that goes on asks again for what was allowed for that run alone", async () => {
+  const s = await studio("local");
+  const go = s.hold();
+  const taskId = await s.task();
+  await s.ask(taskId);
+  await s.answer(await s.card(taskId, 1), "allow_run");
+  await vi.waitFor(() => expect(s.pictures()).toBe(1));
+  await s.close();
+  go();
+  const next = await studio("local", s.home);
+  // Only an app that reads it is told what a restart did.
+  await send(next.me, "call", "connection.understands", { recovery: true });
+  expect(await next.ended(taskId, 1)).toMatchObject({ cards: 1 });
+  expect((await next.record(taskId)).turns).toMatchObject([
+    { status: "stopped", failureKind: "engine-restarted", recovery: { outcome: "unknown" } },
+  ]);
+  expect(next.pictures()).toBe(0);
+  // Two devices press Continue. Both send the one id the run has for it, so the engine takes one
+  // message.
+  const id = "message-send:3f1c9a0b7d2e4c5a8b6d0e1f2a3b4c5d";
+  const text = "Go on where you left off. Check what is already done first.";
+  const pressed = [next.me, next.desk].map(async (peer) => {
+    peer.send({ t: "command", id, kind: "message.send", payload: { taskId, text } });
+    return until(peer, (each) => each.t === "result" && each.id === id);
+  });
+  const [mine, desks] = await Promise.all(pressed);
+  expect(mine).toMatchObject({ ok: true, made: [expect.any(String), expect.any(String)] });
+  expect(desks).toMatchObject({ ok: true, made: mine!.made });
+  const card = await next.card(taskId, 2);
+  expect(card.options).toEqual(CHOICES);
+  expect(next.pictures()).toBe(0);
+  await next.answer(card, "allow_run");
+  await next.ended(taskId, 2);
+  const { messages } = await next.record(taskId);
+  expect(messages.filter((each) => each.text === text)).toHaveLength(1);
+});
+
 it("#6463: the welcome says that one task's access can be ended, to an app that may change it", async () => {
   expect((await studio("paired")).welcome).toMatchObject({
     macComputer: true,
