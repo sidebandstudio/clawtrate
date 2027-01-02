@@ -62,7 +62,11 @@ export function sortFiles<T extends Pick<WorkspaceEntry, "name" | "updatedAt"> &
   return [...entries].sort((a, b) => {
     const folders = Number(b.kind === "directory") - Number(a.kind === "directory");
     const modified = (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-    return folders || (sort === "modified" ? modified : 0) || a.name.localeCompare(b.name);
+    return (
+      folders ||
+      (sort === "modified" ? modified : 0) ||
+      a.name.localeCompare(b.name, undefined, { numeric: true })
+    );
   });
 }
 
