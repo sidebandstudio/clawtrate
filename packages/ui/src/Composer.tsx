@@ -54,7 +54,6 @@ import {
   type WeekLimitRefused,
   type WorkMachine,
 } from "@clawtrate/core";
-import { TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
 import {
   useCallback,
   useContext,
@@ -166,6 +165,7 @@ import {
   attachedAs,
   heldOf,
   holdFilesOf,
+  isFull,
   isHere,
   isOnlyHere,
   keepFiles,
@@ -188,6 +188,7 @@ import {
   stuckFilesOf,
   sureOfFiles,
   takesOff,
+  tryFull,
   unsureFilesOf,
 } from "./kept-files.ts";
 import { ENGINE_FILES, storedAt } from "./kept-file-lists.ts";
@@ -996,7 +997,10 @@ function sendAsItWas(
         if (!kept.waits(why, back)) kept.leaves();
       },
     )
-    .finally(() => kept.settled());
+    .finally(() => {
+      kept.settled();
+      if (infos.length > 0) tryFull();
+    });
 }
 
 /** `files` of `home` but for those the person took off that couldn't be removed (#8608). */
@@ -3251,17 +3255,7 @@ export function Composer({
     const attachmentIds = off.flatMap(({ info, missing }) =>
       info && !missing && !waited(info.id) ? [info.id] : [],
     );
-    if (attachmentIds.length > 0) {
-      const released = bridge.send({ type: "releaseAttachments", attachmentIds });
-      if (files.some((file) => file.error === TOO_MUCH_WAITING))
-        void released.then(() =>
-          setFiles((current) =>
-            current.map((file) =>
-              file.error === TOO_MUCH_WAITING ? { ...file, error: null } : file,
-            ),
-          ),
-        );
-    }
+    letGoIds(attachmentIds, bridge);
     setFiles((current) => current.filter(({ key }) => !off.some((each) => each.key === key)));
     if (off.length === gone.length) {
       focusRef.current?.focus();
@@ -3846,7 +3840,7 @@ export function Composer({
         const off = edit.original.files.flatMap(({ info }) =>
           info && !taken.some((file) => file.info?.id === info.id) ? [info.id] : [],
         );
-        if (off.length > 0) void bridge.send({ type: "releaseAttachments", attachmentIds: off });
+        letGoIds(off, bridge);
       }
       /** Its files after a refusal, as they go back to the box. */
       const refusedWith = (error: unknown, reader?: Attached): Attached[] => {
@@ -4101,6 +4095,7 @@ export function Composer({
       } finally {
         if (holds) handedOff();
         keptSend?.settled();
+        if (attachmentIds.length > 0) tryFull();
         send.settle(true);
       }
     },
@@ -4979,7 +4974,7 @@ export function Composer({
   const handing = useRef(new Set<string>());
   useEffect(() => {
     for (const chip of files) {
-      if (chip.error === TOO_MUCH_WAITING) handing.current.delete(chip.key);
+      if (isFull(chip)) handing.current.delete(chip.key);
       if (!chip.file || chip.info || chip.error || handing.current.has(chip.key)) continue;
       if (refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, ceilings))
         continue;

@@ -13,7 +13,6 @@ import {
   MAX_MESSAGE_FILES,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
-  TOO_MUCH_WAITING,
 } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
@@ -600,13 +599,20 @@ describe("the engine host's attachment store", () => {
     ]);
   });
 
-  it("holds 128 MB waiting in all: four files of 30 MB, and the fifth is refused", () => {
-    const store = engineStore();
-    for (const n of [1, 2, 3, 4]) add(store, `part-${n}.bin`, "application/zip", 30 * MB);
-    expect(refusal(() => add(store, "part-5.bin", "application/zip", 30 * MB))).toEqual([
-      "Error",
-      TOO_MUCH_WAITING,
-    ]);
+  it("#9550: four files of 30 MB wait and the fifth is refused, or 64 and the next, each naming both limits", () => {
+    const full =
+      "Up to 64 files and 128 MB can wait to be sent, in all chats together. Send or remove some first.";
+    for (const [count, size] of [
+      [4, 30 * MB],
+      [64, 1],
+    ] as const) {
+      const store = engineStore();
+      for (let n = 0; n < count; n += 1) add(store, `part-${n}.bin`, "application/zip", size);
+      expect(refusal(() => add(store, "more.bin", "application/zip", size))).toEqual([
+        "Error",
+        full,
+      ]);
+    }
   });
 
   it("#6052: a page that still shows a file has it kept past its time, and hears of one that is gone", async () => {
