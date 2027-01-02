@@ -361,7 +361,14 @@ describe("a bot missing its folder", () => {
       expect(record.view((s) => s.checkIn(recurring)?.nextRunAt)).toBe(at + HOUR);
       const runs = record.readers()["checkin.runs"]!({ checkInId: recurring, limit: 10 });
       expect(runs).toMatchObject({
-        value: { runs: [{ status: "failed", reason: "Bot wasn't ready to run it." }] },
+        value: {
+          runs: [
+            {
+              status: "failed",
+              reason: "Bot's folder is missing. Put it back, or remove Bot.",
+            },
+          ],
+        },
       });
     },
   );

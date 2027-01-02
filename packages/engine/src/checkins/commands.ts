@@ -429,14 +429,15 @@ function run(
     reason = "A retry is waiting in this chat.";
   } else if (!ready(state, checkIn.botId)) {
     status = "failed";
-    reason = `${state.bot(checkIn.botId)?.name ?? "The bot"} wasn't ready to run it.`;
     const bot = state.bot(checkIn.botId);
-    if (bot !== undefined && bot.status !== "removed")
-      sayWhy(
-        bot.failure === "missing"
+    // Its runs and its chat say the same.
+    reason =
+      bot === undefined
+        ? "The bot wasn't ready to run it."
+        : bot.status !== "removed" && bot.failure === "missing"
           ? `${whyNotReady(bot)} Put it back, or remove ${bot.name}.`
-          : whyNotReady(bot),
-      );
+          : whyNotReady(bot);
+    if (bot !== undefined && bot.status !== "removed") sayWhy(reason);
   } else if (unrunnable !== undefined) {
     // No turn is made for it, and no message of the routine's.
     status = "failed";

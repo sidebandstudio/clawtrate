@@ -121,6 +121,20 @@ describe("a planned run that couldn't start", () => {
     expect(e.record.shell().tasks).toHaveLength(1);
   });
 
+  it.each([
+    [noFolder, "Bot's folder is missing. Put it back, or remove Bot."],
+    [{ status: "failed", failure: null }, "Bot couldn't be set up."],
+    [{ status: "creating", failure: null }, "Bot is still being set up."],
+  ])("#9605: has in its history why its bot wasn't ready, as the chat says it", (bot, why) => {
+    const e = engine();
+    const id = e.create();
+    e.bot(bot);
+    e.due(1, 2);
+    expect(lines(e.record)).toEqual([`“Stock” didn't run: ${why}`]);
+    expect(runs(e.record, id).map((run) => run.reason)).toEqual([why, why]);
+    expect(e.record.view((state) => state.checkIn(id)?.lastError)).toBe(why);
+  });
+
   it("#9532: goes to the chat of the last run, and isn't said again once that chat is archived", () => {
     const e = engine();
     const id = e.create();
