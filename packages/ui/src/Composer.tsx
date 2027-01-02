@@ -4882,9 +4882,11 @@ export function Composer({
     setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
   const pickerOpens = () => void (secretSincePick.current = secretNow.current !== null);
+  const pickedFrom = useRef<Element | null>(null);
   const openPicker = () => {
     if (press) return;
     pickerOpens();
+    pickedFrom.current = document.activeElement;
     fileInput.current?.click();
   };
   useImperativeHandle(pickFiles, () => openPicker);
@@ -4909,7 +4911,19 @@ export function Composer({
     },
     [press, fileLimit, gateway, draftTask],
   );
-  useImperativeHandle(attachFiles, () => (list) => addFiles(list), [addFiles]);
+  // Once files are added, the words that go with them come next (#9596). On a phone that would
+  // bring the keyboard up over them.
+  const toWords = useCallback(() => {
+    if (!globalThis.matchMedia?.("(pointer: coarse)").matches) focusRef.current?.focus();
+  }, [focusRef]);
+  useImperativeHandle(
+    attachFiles,
+    () => (list) => {
+      addFiles(list);
+      toWords();
+    },
+    [addFiles, toWords],
+  );
   // A picker still open as this box goes answers the input it was opened from, which React no longer
   // hears (#6789): that input keeps this listener of its own.
   const addLate = useRef<(list: FileList, insteadOf?: string) => void>(() => {});
@@ -6212,7 +6226,12 @@ export function Composer({
               multiple
               hidden
               onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                if (event.target.files) addFiles(event.target.files, secretSincePick.current);
+                const chosen = event.target.files;
+                if (chosen) addFiles(chosen, secretSincePick.current);
+                // Not where the person has gone on to something else by now.
+                const at = document.activeElement;
+                if (chosen?.length && (at === pickedFrom.current || at === document.body))
+                  toWords();
                 event.target.value = "";
               }}
             />

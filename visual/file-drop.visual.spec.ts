@@ -157,6 +157,93 @@ test.describe("a file dragged over the conversation", () => {
   });
 });
 
+const field = (page: Page) => page.getByTestId("composer-input");
+const plus = (page: Page) => page.getByRole("button", { name: "Attach files", exact: true });
+const NOTES = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Water the beds") };
+/** The picker that + opens, with the focus on +. */
+const openPicker = async (page: Page) => {
+  const opened = page.waitForEvent("filechooser");
+  await plus(page).click();
+  return opened;
+};
+
+test.describe("the cursor once files are added", () => {
+  test.use(contextFor(WIDE));
+
+  test("#9596: after files are chosen with + the next words go in the message", async ({
+    page,
+  }) => {
+    await open(page);
+    await field(page).fill("Read ");
+    await (await openPicker(page)).setFiles(NOTES);
+    await expect(chips(page)).toHaveCount(1);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type("this");
+    await expect(field(page)).toHaveValue("Read this");
+    expect(await sends(page)).toBe(0);
+  });
+
+  test("#9596: a picker closed without a file leaves the focus on +", async ({ page }) => {
+    await open(page);
+    await (await openPicker(page)).setFiles([]);
+    await expect(plus(page)).toBeFocused();
+    await expect(chips(page)).toHaveCount(0);
+  });
+
+  test("#9596: files chosen after the person has gone on elsewhere leave the focus there", async ({
+    page,
+  }) => {
+    await open(page);
+    const picker = await openPicker(page);
+    const elsewhere = page.getByRole("button", { name: "Search", exact: true }).first();
+    await elsewhere.focus();
+    await picker.setFiles(NOTES);
+    await expect(chips(page)).toHaveCount(1);
+    await expect(elsewhere).toBeFocused();
+  });
+
+  test("#9596: after a drop on the conversation the next words go in the message", async ({
+    page,
+  }) => {
+    await open(page);
+    await plus(page).focus();
+    await holdFiles(page, [{ name: "notes.txt", type: "text/plain", bytes: 2048 }]);
+    await hover(page);
+    await fire(page, "drop", TRANSCRIPT);
+    await expect(chips(page)).toHaveCount(1);
+    await expect(field(page)).toBeFocused();
+  });
+
+  test("#9596: after files are pasted the cursor is still in the message", async ({ page }) => {
+    await open(page);
+    await field(page).focus();
+    await holdFiles(page, [{ name: "notes.txt", type: "text/plain", bytes: 2048 }]);
+    await field(page).evaluate((element) =>
+      element.dispatchEvent(
+        new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: (window as unknown as { held: DataTransfer }).held,
+        }),
+      ),
+    );
+    await expect(chips(page)).toHaveCount(1);
+    await expect(field(page)).toBeFocused();
+  });
+});
+
+test.describe("the cursor once files are added on a phone", () => {
+  test.use(contextFor(PHONE));
+
+  test("#9596: files chosen on a phone bring up no keyboard", async ({ page }) => {
+    await open(page);
+    await (await openPicker(page)).setFiles(NOTES);
+    await expect(chips(page)).toHaveCount(1);
+    await settle(page);
+    await expect(field(page)).not.toBeFocused();
+  });
+});
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`a file held over the conversation ${size.name}`, () => {
     test.use(contextFor(size));
