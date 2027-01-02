@@ -6156,6 +6156,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const open = [...connections].map(({ socket }) => socket);
     const cut = clock.after(CLOSE_GRACE_MS, () => {
       for (const socket of open) socket.terminate();
+      keyWay.cut();
     });
     await Promise.all(
       open.map(
@@ -6167,8 +6168,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           }),
       ),
     );
-    cut();
     await stopped;
+    cut();
   };
 
   return {

@@ -4,6 +4,7 @@ import type { ScriptedAgent } from "@clawtrate/agents";
 import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
+  CLOSE_GRACE_MS,
   ENGINE_PROTOCOL,
   startEngineServer,
   type EngineRecord,
@@ -44,7 +45,13 @@ export async function serve(
 ) {
   const on = { calls: true, people: true };
   const server = await startEngineServer({ record, ownerSecret: SECRET, ...on, ...options });
-  onTestFinished(() => server.close());
+  onTestFinished(async () => {
+    // A clock moved by hand stands still by now, and a silent socket is cut by that clock.
+    const clock = options.clock as Partial<ReturnType<typeof manualClock>> | undefined;
+    const grace = setTimeout(() => clock?.advance?.(CLOSE_GRACE_MS), CLOSE_GRACE_MS);
+    await server.close();
+    clearTimeout(grace);
+  });
   return server;
 }
 
