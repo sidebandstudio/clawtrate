@@ -74,7 +74,7 @@ import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promi
 import { hostname, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
+import { followAtChat, systemInUse } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { dockCount, type DockCount } from "./dock-count.ts";
 import { lostWords } from "./lost-words.ts";
@@ -111,7 +111,7 @@ import {
   type MoveHost,
 } from "./move-to-applications.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
-import { onSessionEnd } from "./session-end.ts";
+import { onQuitSignal, onSessionEnd, onShutdown } from "./session-end.ts";
 import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
 import { FIRST_CONTENT, type Opening, openingWindow } from "./opening-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
@@ -142,6 +142,7 @@ import {
   windowFrame,
   type CaptionColors,
 } from "./window-frame.ts";
+import { drawsOwnTitleRow } from "../title-row.ts";
 import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
@@ -160,7 +161,7 @@ import {
 } from "./notifications.ts";
 import { openSystemNotifications } from "./open-system-notifications.ts";
 import { removeWindowsToasts, windowsNotificationSetting } from "./windows-toast-history.ts";
-import { notificationSettings } from "./notification-settings.ts";
+import { clockLocale, notificationSettings } from "./notification-settings.ts";
 import { openExternally, openPage } from "./open-page.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
@@ -415,6 +416,11 @@ const callChecks = new AbortController();
 let endingSession = false;
 /** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
 const goes = new AbortController();
+/**
+ * Closing the window quits the app on Windows and on Linux, so a quit's question stands on the window
+ * and never holds this process (`showWindowsQuit`).
+ */
+const closeQuits = process.platform === "win32" || process.platform === "linux";
 /** Dismiss a menu sheet before Quit asks its own question, even if that quit is cancelled. */
 let menuQuit = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
@@ -530,11 +536,11 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
 
 /** How this computer writes a time of day, as the times in Settings do. */
 const clockHere = (): ClockStyle => {
-  const locale = app.getSystemLocale();
+  const locale = clockLocale(app.getSystemLocale());
   const chosen = (key: string) =>
     process.platform === "darwin" && systemPreferences.getUserDefault(key, "boolean");
   return {
-    ...(locale !== "" && { locale }),
+    ...(locale !== undefined && { locale }),
     // 12 or 24 hours where the person chose other than their region's.
     ...(chosen("AppleICUForce24HourTime")
       ? { hour12: false }
@@ -647,7 +653,8 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   // Match the saved ground before the page has supplied its title row colour.
   const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
-  const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
+  const ownRow = drawsOwnTitleRow(process.platform);
+  const initialRow = ownRow ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
     ...windowBounds(boundsPath, screen),
@@ -660,7 +667,8 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
     // x 13 starts them 14 px in, as far as they sit from the top, 14.5 px clear of the mark at
     // 80. hiddenInset's own placement put the centre line at 18.75.
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 13, y: 12 } } : {}),
-    // Windows: no system title bar or menu bar; its caption buttons over the title row's right end.
+    // Windows and Linux: no system title bar or menu bar; the caption buttons over one end of the
+    // title row.
     ...windowFrame(process.platform, initialRow && windowCaptionColors(initialRow)),
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
@@ -741,18 +749,21 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
     followColorAlone(win);
-  } else if (process.platform === "win32") {
-    // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
+  } else if (ownRow) {
+    // Keep the application menu and its accelerators. Only the brand, F10 or Alt should open it.
     win.setMenuBarVisibility(false);
     followCaptionColors(win, initialRow!);
     followMenuKeys(win);
     followFullScreen(win);
+  }
+  if (closeQuits) {
     // Asked while the window is still up, as its page holds what isn't saved. Without a question it
     // closes, and the quit that follows asks nothing.
     win.on("close", (event) => {
       if (!quitting && confirmQuit() === "cancel") event.preventDefault();
     });
-    // Windows can leave a window in front as it is minimized or hidden, with nobody at its chat.
+    // Windows and Linux can leave a window in front as it is minimized or hidden, with nobody at its
+    // chat.
     win.on("minimize", () => atChat?.look());
     win.on("hide", () => atChat?.look());
   }
@@ -805,7 +816,7 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
 }
 
 /**
- * Windows' caption buttons in the title row's colours, which the page names as its theme colour
+ * The caption buttons in the title row's colours, which the page names as its theme colour
  * (renderer/caption-color.ts), or in the system's own while Windows uses a high-contrast theme.
  */
 function windowCaptionColors(row: CaptionColors): CaptionColors {
@@ -818,7 +829,7 @@ function windowCaptionColors(row: CaptionColors): CaptionColors {
       ) ?? row
     );
   } catch {
-    // Keep the row legible if Windows cannot supply both system colours.
+    // Keep the row legible if the system cannot supply both colours: Linux has no getColor.
     return row;
   }
 }
@@ -858,6 +869,17 @@ function followMenuKeys(win: BrowserWindow): void {
   contents.on("did-navigate", cancel);
   win.on("blur", cancel);
   win.on("closed", cancel);
+  if (process.platform === "linux") {
+    // A desktop keeps the rest of its own Alt shortcuts and Alt with a drag, such as Alt+F10, which
+    // maximizes, so the window sees Alt alone. Those that move or size it let go of the Alt.
+    const forget = () => keys.forget();
+    win.on("move", forget);
+    win.on("resize", forget);
+    win.on("maximize", forget);
+    win.on("unmaximize", forget);
+    win.on("enter-full-screen", forget);
+    win.on("leave-full-screen", forget);
+  }
   contents.on("before-input-event", (event, input) => {
     // Measuring the button takes a round trip. Keep keys intended for the menu from acting
     // on the field underneath it. Escape dismisses the request even before the menu appears.
@@ -907,9 +929,9 @@ function followMenuKeys(win: BrowserWindow): void {
 }
 
 /**
- * Whether the window is in full screen, for the page's title row: Windows draws no caption buttons
- * there but still says where they would be (titlebar.css). Told on each change, and to a page that
- * has just loaded.
+ * Whether the window is in full screen, for the page's title row: no caption buttons are drawn
+ * there, though Windows still says where they would be (titlebar.css). Told on each change, and to
+ * a page that has just loaded.
  */
 function followFullScreen(win: BrowserWindow): void {
   const tell = () => {
@@ -958,7 +980,7 @@ async function captureAndQuit(win: BrowserWindow, path: string): Promise<void> {
   app.quit();
 }
 
-/** The question on a window on Windows, to take away. */
+/** The question on a window on Windows or Linux, to take away. */
 let windowsQuestion: AbortController | undefined;
 /** Windows has asked whether its session may end, and hasn't said yet. */
 let sessionAsked = false;
@@ -1017,11 +1039,12 @@ function lockDownSession(): void {
   const ses = session.defaultSession;
   // For a language Windows has no spell checker for, Chromium downloads a
   // dictionary from Google's servers, and the filter below never sees that
-  // request. Until the person can choose such a download (F-393), Windows
-  // checks no spelling: with no languages, Chromium loads no checker and asks
-  // for no dictionary. macOS downloads none. Linux, where Hunspell is the only
-  // checker, keeps Chromium's download.
-  if (process.platform === "win32") ses.setSpellCheckerLanguages([]);
+  // request. On Linux Hunspell is the only checker, so it downloads one for
+  // every language. Until the person can choose such a download (F-393),
+  // Windows and Linux check no spelling: with no languages, Chromium loads no
+  // checker and asks for no dictionary. macOS downloads none.
+  if (process.platform === "win32" || process.platform === "linux")
+    ses.setSpellCheckerLanguages([]);
   ses.webRequest.onBeforeRequest((details, callback) => {
     const allowed =
       isAppContent(details.url) ||
@@ -1588,6 +1611,21 @@ async function main(): Promise<void> {
       goes.abort();
       computer?.close();
       menuItem.quit();
+    });
+  }
+  if (process.platform === "linux") {
+    // Linux says it shuts down or restarts before it quits the app, and a logout, `kill` or Ctrl+C in
+    // a terminal sends a signal to quit: nobody may be there to answer. From then on nothing is
+    // asked, a question on the window goes, and no run starts that would only be cut off (#6985).
+    const ending = () => {
+      endingSession = true;
+      goes.abort();
+      void engineProcess?.pauseRuns(true);
+    };
+    onShutdown(powerMonitor, ending);
+    onQuitSignal(process, () => {
+      ending();
+      app.quit();
     });
   }
   if (computer) {
@@ -2620,7 +2658,7 @@ async function startInterface(): Promise<void> {
   ipcMain.on(
     "clawtrate:unsent",
     (event, unsent: unknown, lost: unknown, entries: unknown, edits: unknown) => {
-      if (process.platform === "linux" || !fromAppPage(event) || !committedPage) return;
+      if (!fromAppPage(event) || !committedPage) return;
       const count = (n: unknown) =>
         typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0;
       committedPage.entries = count(entries);
@@ -2643,12 +2681,13 @@ async function startInterface(): Promise<void> {
   );
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
-    if (process.platform !== "win32" || !fromAppPage(event) || !committedPage) return;
+    if (!drawsOwnTitleRow(process.platform) || !fromAppPage(event) || !committedPage) return;
     committedPage.computerKeys = focused === true;
   });
-  // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
+  // The window's menu, from the title row's menu button or Alt or F10: Windows and Linux show no
+  // menu bar.
   ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {
-    if (process.platform !== "win32" || !fromAppPage(event)) return;
+    if (!drawsOwnTitleRow(process.platform) || !fromAppPage(event)) return;
     const owner = BrowserWindow.fromWebContents(event.sender);
     const at = owner && menuAt(raw, event.sender.getZoomFactor(), owner.getContentBounds());
     if (owner && at) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
@@ -2770,18 +2809,17 @@ async function startInterface(): Promise<void> {
     () => openSystemNotifications(process.platform, (url) => shell.openExternal(url)),
   );
   // The chat somebody is at here: its answers don't also go to their phones (#5276). Never from a
-  // Mac build that isn't told when a bot has the Mac. No bot or paired device has a Windows PC.
-  const windows = process.platform === "win32";
-  if (windows || (process.platform === "darwin" && macMode !== "local")) {
+  // Mac build that isn't told when a bot has the Mac. No bot or paired device has a Windows PC or a
+  // Linux computer.
+  if (closeQuits || (process.platform === "darwin" && macMode !== "local")) {
     const following = followAtChat({
       app,
       power: powerMonitor,
       inFront: () =>
-        !saver && inFront() && !(windows && (window!.isMinimized() || !window!.isVisible())),
+        !saver && inFront() && !(closeQuits && (window!.isMinimized() || !window!.isVisible())),
       // Windows also says when it was locked before the app started, and that its screen saver is on.
-      ...(windows && {
-        inUse: () => powerMonitor.getSystemIdleState(AT_CHAT_MS / 1000) === "active",
-      }),
+      // Linux says when it is locked only there (#6985).
+      ...(closeQuits && { inUse: systemInUse(powerMonitor) }),
       driven: () => macDriven,
       tell: (chat) => {
         if (chat !== null) notifications.atChat(chat);
@@ -3012,10 +3050,11 @@ function openWindow(): void {
 /**
  * Shows a quit's question on the window in sight, where the chat behind it goes on (#6308). With no
  * window there it holds this process, as macOS has it, and so it does for an update's restart and
- * the move to Applications, which wait for the answer where they stand.
+ * the move to Applications, which wait for the answer where they stand. Windows and Linux ask on
+ * the window (`showWindowsQuit`).
  */
 function showQuit(question: QuitDialog, update: boolean): number | Promise<number> {
-  if (process.platform === "win32") return showWindowsQuit(question);
+  if (closeQuits) return showWindowsQuit(question);
   // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
   if (quitting || endingSession) return 1;
   const options = { ...question, defaultId: 0, cancelId: question.buttons.indexOf("Cancel") };
@@ -3073,10 +3112,11 @@ function confirmQuit(
 }
 
 /**
- * A quit's question on Windows (`showQuit`), which never holds this process, so that the end of the
- * session can take it away. It offers no Keep working, since closing the window quits there. Answers
- * with the place of the button among the question's own. Taken away or with its window gone, the
- * answer is Cancel, and so is one that fails (`quitAsker`).
+ * A quit's question on Windows and Linux (`showQuit`), which never holds this process, so that the
+ * end of the session can take it away. It offers no Keep working, since closing the window quits
+ * there. Cancel is the default, so Return stops nothing. Answers with the place of the button among
+ * the question's own. Taken away or with its window gone, the answer is Cancel, and so is one that
+ * fails (`quitAsker`).
  */
 async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<number> {
   const cancel = buttons.indexOf("Cancel");
@@ -3128,20 +3168,20 @@ async function windowsHasRoom({ path }: { path: string }): Promise<boolean> {
 }
 
 /**
- * The window a quit on Windows is asked on, whatever its page is doing: a bot can be at work behind
- * a crashed page, or before the start is through. With none left, a quit asks nothing, since Cancel
- * would leave the app with no window.
+ * The window a quit on Windows or Linux is asked on, whatever its page is doing: a bot can be at work
+ * behind a crashed page, or before the start is through. With none left, a quit asks nothing, since
+ * Cancel would leave the app with no window.
  */
 const windowsOwner = () =>
-  process.platform === "win32" && !process.env.CLAWTRATE_SCREENSHOT
+  closeQuits && !process.env.CLAWTRATE_SCREENSHOT
     ? (window ?? (started ? undefined : BrowserWindow.getAllWindows()[0]))
     : undefined;
 
 /** A quit that was asked about, and isn't one. */
 function stayOpen(choice: "keep" | "cancel"): void {
   // It may have been an update's, which paused them. On Windows a restart under way lets go of its
-  // own pause, and the end of the session keeps its.
-  if (!restarting && !sessionAsked) void engineProcess?.pauseRuns(false);
+  // own pause, and the end of the session keeps its, as a Linux shutdown or signal to quit does.
+  if (!restarting && !sessionAsked && !endingSession) void engineProcess?.pauseRuns(false);
   // Stop can request a quit after the last window has already closed. No close
   // event remains to show local work, and the temporary item has gone.
   if (window && !putAway) return;

@@ -1,6 +1,7 @@
-// Somebody at a chat on this Mac or Windows PC: it is the one on screen in the window in front, the
-// computer is awake and unlocked, and it was used within the last two minutes. On a Mac a bot or a
-// paired device that uses it moves its mouse and presses its keys as a person does, and the
+// Somebody at a chat on this Mac, Windows PC or Linux computer: it is the one on screen in the
+// window in front, the computer is awake and unlocked, and it was used within the last two minutes.
+// Windows and Linux are also asked at each look whether they are in use (`systemInUse`). On a Mac a
+// bot or a paired device that uses it moves its mouse and presses its keys as a person does, and the
 // system's number doesn't tell them apart: while one has the Mac nobody is there, nor until any use
 // counted can only be the person's own. In doubt nobody is, and the phone hears it. The chat's
 // engine is told, so that an answer read here doesn't also go to the same person's phones. The time
@@ -16,6 +17,15 @@ export const LOOK_MS = 15_000;
 const LATE_MS = 2_000;
 
 type Events<E extends string> = { on(event: E, listener: () => void): unknown };
+
+/**
+ * Whether Windows or Linux says now that the computer is in use: not locked, its screen saver off,
+ * and used within the last two minutes. Linux sends no word of a lock, so this is where it is seen
+ * there. A system that can't tell says "unknown": in doubt nobody is there.
+ */
+export const systemInUse =
+  (power: { getSystemIdleState(seconds: number): string }) => (): boolean =>
+    power.getSystemIdleState(AT_CHAT_MS / 1000) === "active";
 
 export type AtChatHost = {
   app: Events<"browser-window-focus" | "browser-window-blur">;

@@ -1,8 +1,10 @@
 {
   "name": "@clawtrate/desktop",
   "productName": "Clawtrate",
+  "desktopName": "clawtrate.desktop",
   "description": "Your agents, orchestrated.",
   "author": "Clawtrate contributors",
+  "homepage": "https://clawtrate.dev",
   "version": "0.2.0",
   "private": true,
   "type": "module",
@@ -17,7 +19,8 @@
     "fixture:build": "vite build --config vite.fixture.config.ts",
     "fixture": "vite build --config vite.fixture.config.ts && vite preview --config vite.fixture.config.ts",
     "package:mac": "node packaging/bundle.ts && node packaging/build.ts mac",
-    "package:win": "node packaging/bundle.ts && node packaging/build.ts win"
+    "package:win": "node packaging/bundle.ts && node packaging/build.ts win",
+    "package:linux": "node packaging/bundle.ts && node packaging/build.ts linux"
   },
   "dependencies": {
     "@clawtrate/agents": "workspace:*",

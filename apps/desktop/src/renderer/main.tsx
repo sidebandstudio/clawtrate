@@ -16,6 +16,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { DraftReturn, draftReturn } from "../../../../packages/ui/src/draft-return.ts";
 import { StartupTitleBar } from "../../../../packages/ui/src/TitleBar.tsx";
+import { drawsOwnTitleRow, OWN_TITLE_ROW } from "../title-row.ts";
 import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
 import { keepCaptionColor } from "./caption-color.ts";
@@ -26,6 +27,8 @@ async function boot() {
   const root = createRoot(document.getElementById("root")!);
   const api = window.clawtrateHost;
   let copy: ReturnType<typeof draftCopy> | undefined;
+  // Windows and Linux: the page's own title row, with the system's caption buttons over it.
+  const ownRow = !!api && drawsOwnTitleRow(api.platform);
   document.documentElement.dataset.host = api ? "desktop" : "web";
   if (api) {
     document.documentElement.dataset.platform = api.platform;
@@ -49,16 +52,17 @@ async function boot() {
       api.onDifferentiateColor((on) =>
         document.documentElement.toggleAttribute("data-differentiate-color", on),
       );
-    if (api.platform === "win32") {
+    if (ownRow) {
+      document.documentElement.toggleAttribute(OWN_TITLE_ROW, true);
       keepCaptionColor();
       followComputerKeys(api.computerKeys);
-      // In full screen Windows draws no caption buttons, though it still says where they would be.
+      // In full screen no caption buttons are drawn, though Windows still says where they would be.
       api.onFullScreen((full) =>
         document.documentElement.toggleAttribute("data-full-screen", full),
       );
     }
   }
-  const windowMenu = api?.platform === "win32" ? { open: api.windowMenu } : undefined;
+  const windowMenu = api && ownRow ? { open: api.windowMenu } : undefined;
   const title = windowMenu && <StartupTitleBar />;
   if (title) root.render(<div className="app">{title}</div>);
   try {

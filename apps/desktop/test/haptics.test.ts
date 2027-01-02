@@ -193,7 +193,13 @@ describe("the preload's haptic call", () => {
       api.setUnsent!(...lost);
       expect(send).toHaveBeenCalledExactlyOnceWith("clawtrate:unsent", ...lost);
     }
-    expect((await preloadOn("linux")).api.setUnsent).toBeUndefined();
+  });
+
+  it("#6985: on Linux the page says what a quit would lose too", async () => {
+    const lost = [true, ["draft"], 1, { pages: 1, files: 2, marks: [] }] as const;
+    const { api, send } = await preloadOn("linux");
+    api.setUnsent!(...lost);
+    expect(send).toHaveBeenCalledExactlyOnceWith("clawtrate:unsent", ...lost);
   });
 
   it("#6091: on a Mac and on Windows the page says which chat is on screen", async () => {
@@ -202,7 +208,16 @@ describe("the preload's haptic call", () => {
       api.chatOnScreen!("plan");
       expect(send).toHaveBeenCalledExactlyOnceWith("clawtrate:chat-on-screen", "plan");
     }
-    expect((await preloadOn("linux")).api.chatOnScreen).toBeUndefined();
+  });
+
+  it("#6985: on Linux the page says which chat is on screen too, and when none is", async () => {
+    const { api, send } = await preloadOn("linux");
+    api.chatOnScreen!("plan");
+    api.chatOnScreen!(null);
+    expect(send.mock.calls).toEqual([
+      ["clawtrate:chat-on-screen", "plan"],
+      ["clawtrate:chat-on-screen", null],
+    ]);
   });
 });
 

@@ -1,5 +1,5 @@
-// The Windows window's frame: caption buttons over the title row, in its colours, and the window's
-// menu where the page asks for it.
+// The window's frame on Windows and Linux: caption buttons over the title row, in its colours, and
+// the window's menu where the page asks for it.
 import { describe, expect, it } from "vitest";
 import {
   CAPTION_HEIGHT,
@@ -8,15 +8,33 @@ import {
   menuAt,
   windowFrame,
 } from "../src/main/window-frame.ts";
+import { drawsOwnTitleRow } from "../src/title-row.ts";
 
 describe("the window's frame", () => {
-  it("F-523: on Windows only, has no title bar and draws the caption buttons over the row", () => {
+  it("F-523: on Windows, has no title bar and draws the caption buttons over the row", () => {
     expect(windowFrame("win32")).toEqual({
       titleBarStyle: "hidden",
       titleBarOverlay: { color: "#0b0c0d", symbolColor: "#f3f3f2", height: CAPTION_HEIGHT },
     });
     expect(CAPTION_HEIGHT).toBe(40);
-    for (const platform of ["darwin", "linux"] as const) expect(windowFrame(platform)).toBeNull();
+    expect(windowFrame("darwin")).toBeNull();
+  });
+
+  it("#6985: on Linux, has no title bar and draws the caption buttons over the row, as on Windows", () => {
+    expect(windowFrame("linux")).toEqual(windowFrame("win32"));
+    const light = { color: "#f4f7fb", symbolColor: "#111213" };
+    expect(windowFrame("linux", light)).toEqual({
+      titleBarStyle: "hidden",
+      titleBarOverlay: { ...light, height: CAPTION_HEIGHT },
+    });
+  });
+
+  it("#6985: only Windows and Linux draw their own title row", () => {
+    expect(drawsOwnTitleRow("win32")).toBe(true);
+    expect(drawsOwnTitleRow("linux")).toBe(true);
+    for (const platform of ["darwin", "freebsd", "openbsd", "sunos", "aix", "android", ""])
+      expect(drawsOwnTitleRow(platform)).toBe(false);
+    for (const platform of ["darwin", "freebsd"] as const) expect(windowFrame(platform)).toBeNull();
   });
 });
 

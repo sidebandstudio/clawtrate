@@ -83,6 +83,8 @@ const recorded = vi.hoisted(() => ({
   popup: vi.fn(),
   showMenuBar: vi.fn(),
   caption: vi.fn(),
+  /** The frame the window was made with: its title bar, and the caption buttons over the page. */
+  titleBarStyle: undefined as WindowOptions["titleBarStyle"],
   overlay: undefined as WindowOptions["titleBarOverlay"],
   highContrast: false,
   themeChange: null as (() => void) | null,
@@ -186,7 +188,15 @@ vi.mock("electron", () => {
     };
     setMenuBarVisibility = recorded.showMenuBar;
     setTitleBarOverlay = recorded.caption;
-    constructor({ x, y, width, height, titleBarOverlay }: Rectangle & WindowOptions) {
+    constructor({
+      x,
+      y,
+      width,
+      height,
+      titleBarStyle,
+      titleBarOverlay,
+    }: Rectangle & WindowOptions) {
+      recorded.titleBarStyle = titleBarStyle;
       recorded.overlay = titleBarOverlay;
       this.bounds = { x, y, width, height };
       calls.push("window");
@@ -405,6 +415,7 @@ vi.mock("electron", () => {
             "clawtrate:badge",
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
+            "clawtrate:window-menu",
             "clawtrate:copied-theme",
             "clawtrate:storage-written",
             "clawtrate:drafts-changed",
@@ -568,6 +579,12 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
 
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 let dataDir: string;
+/** The listeners this test process had for the signals that quit Linux's app, before each test. */
+let signalListeners: Map<NodeJS.Signals, Function[]>;
+const QUIT_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+/** The listener the app added for `signal` in this test. */
+const appSignal = (signal: NodeJS.Signals) =>
+  process.listeners(signal).find((listener) => !signalListeners.get(signal)!.includes(listener));
 
 beforeEach(() => {
   recorded.calls.length = 0;
@@ -587,6 +604,7 @@ beforeEach(() => {
   recorded.popup.mockClear();
   recorded.showMenuBar.mockClear();
   recorded.caption.mockClear();
+  recorded.titleBarStyle = undefined;
   recorded.overlay = undefined;
   recorded.highContrast = false;
   recorded.themeChange = null;
@@ -609,6 +627,7 @@ beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
   vi.stubEnv("CLAWTRATE_SCREENSHOT", "");
+  signalListeners = new Map(QUIT_SIGNALS.map((signal) => [signal, process.listeners(signal)]));
   vi.resetModules();
 });
 
@@ -616,6 +635,10 @@ afterEach(async () => {
   // A quit under way asks again a turn after what it waits for: that belongs to its own test.
   for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
   Object.defineProperty(process, "platform", platform);
+  // A Linux start's own signal listeners go with its test.
+  for (const signal of QUIT_SIGNALS)
+    for (const listener of process.listeners(signal))
+      if (!signalListeners.get(signal)!.includes(listener)) process.off(signal, listener);
   vi.unstubAllEnvs();
   rmSync(dataDir, { recursive: true, force: true });
   for (const dir of recorded.userData.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -1085,6 +1108,114 @@ it("#312: Windows never carries a held Alt across a document commit", async () =
   commit(win, PAGE);
   win.webContents.emit("before-input-event", event, { type: "keyUp", key: "Alt" });
   expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+});
+
+it("#6985: Linux starts with one title row in the saved light theme and keeps its menu commands", async () => {
+  writeFileSync(join(dataDir, "window-background"), "#F4F7FB");
+  const win = await startWith("linux", []);
+  expect(recorded.titleBarStyle).toBe("hidden");
+  expect(recorded.overlay).toEqual({ color: "#f4f7fb", symbolColor: "#111213", height: 40 });
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+  expect(recorded.menu.length).toBeGreaterThan(0);
+  win.webContents.emit("did-change-theme-color", {}, "#0B0C0D");
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#0b0c0d", symbolColor: "#f3f3f2" });
+  commit(win, PAGE);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+});
+
+it("#6985: F10 and Alt open the Linux menu, under the brand once the page is in", async () => {
+  const win = await startWith("linux", []);
+  const { webContents } = win;
+  const loading = vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  const press = (key: string) => {
+    for (const type of ["keyDown", "keyUp"])
+      webContents.emit("before-input-event", event, { type, key });
+  };
+  const fallback = { window: win, x: 0, y: 40, sourceType: "keyboard" };
+  press("F10");
+  expect(recorded.popup).toHaveBeenCalledWith(fallback);
+  expect(measure).not.toHaveBeenCalled();
+  loading.mockReturnValue(false);
+  commit(win, PAGE);
+  measure.mockResolvedValueOnce({ x: 6, y: 36, keyboard: true });
+  press("Alt");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(2));
+  expect(recorded.popup).toHaveBeenLastCalledWith({ ...fallback, x: 6, y: 36 });
+  measure.mockResolvedValueOnce({ x: 6, y: 36, keyboard: true });
+  press("F10");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(3));
+  // AltGr comes alone, as AltGraph.
+  press("AltGraph");
+  expect(recorded.popup).toHaveBeenCalledTimes(3);
+  expect(event.preventDefault).toHaveBeenCalledTimes(3);
+});
+
+it("#6985: on Linux an Alt shortcut the desktop keeps, which moves, sizes or maximizes the window, opens no menu", async () => {
+  const win = await startWith("linux", []);
+  const { webContents } = win;
+  const event = { preventDefault: vi.fn() };
+  const alt = (type: string) => webContents.emit("before-input-event", event, { type, key: "Alt" });
+  for (const change of [
+    "maximize",
+    "unmaximize",
+    "move",
+    "resize",
+    "enter-full-screen",
+    "leave-full-screen",
+  ]) {
+    alt("keyDown");
+    win.listeners.get(change)!();
+    alt("keyUp");
+  }
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+  // Alt alone still opens it.
+  alt("keyDown");
+  alt("keyUp");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(1));
+});
+
+it.each(["win32", "linux"] as const)(
+  "#6985: on %s the brand opens the window's menu where the app page asks, and no other page can",
+  async (os) => {
+    const win = await startWith(os, []);
+    const { BrowserWindow } = await import("electron");
+    vi.spyOn(BrowserWindow, "fromWebContents").mockReturnValue(win as never);
+    const open = recorded.handlers.get("clawtrate:window-menu")!;
+    const own = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+    const point = { x: 6, y: 36, keyboard: false };
+    open({ ...own, senderFrame: { ...own.senderFrame } }, point);
+    open(own, "6,36");
+    expect(recorded.popup).not.toHaveBeenCalled();
+    open(own, point);
+    expect(recorded.popup.mock.calls).toEqual([
+      [{ window: win, x: 6, y: 36, sourceType: "mouse" }],
+    ]);
+    commit(win, "about:blank");
+    open(own, point);
+    expect(recorded.popup).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("#6985: the Mac keeps its own title bar and menu bar, and F10 opens no window menu", async () => {
+  const win = await startWith("darwin", []);
+  expect(recorded.titleBarStyle).toBe("hiddenInset");
+  expect(recorded.overlay).toBeUndefined();
+  expect(recorded.showMenuBar).not.toHaveBeenCalled();
+  const event = { preventDefault: vi.fn() };
+  commit(win, PAGE);
+  for (const type of ["keyDown", "keyUp"])
+    win.webContents.emit("before-input-event", event, { type, key: "F10" });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+  expect(recorded.handlers.has("clawtrate:window-menu")).toBe(true);
+  recorded.handlers.get("clawtrate:window-menu")!(
+    { sender: win.webContents, senderFrame: win.webContents.mainFrame },
+    { x: 6, y: 36, keyboard: false },
+  );
   expect(recorded.popup).not.toHaveBeenCalled();
 });
 
@@ -1726,6 +1857,57 @@ it("#6091: on Windows somebody is at a chat only in a window that can be seen, o
     state.mockReturnValue(other);
     expect(inUse!(), other).toBe(false);
   }
+});
+
+it("#6985: on Linux the chat on screen reaches the engine's session while somebody is at it: in a window that can be seen, on a computer the system says is in use", async () => {
+  const { powerMonitor } = await import("electron");
+  const state = vi.fn(() => "active" as ReturnType<typeof powerMonitor.getSystemIdleState>);
+  Object.assign(powerMonitor, { getSystemIdleTime: () => 0, getSystemIdleState: state });
+  onTestFinished(() => {
+    Reflect.deleteProperty(powerMonitor, "getSystemIdleTime");
+    Reflect.deleteProperty(powerMonitor, "getSystemIdleState");
+  });
+  const present = vi.fn<(chat: string | null) => void>();
+  recorded.session = { apply: async () => undefined, openTasks: () => new Set(), present };
+  const window = await startWith("linux", []);
+  Object.assign(window, { focused: true, visible: true, minimized: false });
+  const page = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+  const { origin } = (await recorded.handlers.get("clawtrate:hello")!(page)) as {
+    origin: string;
+  };
+  await recorded.handlers.get("clawtrate:command")!(
+    page,
+    { type: "openSession", key: "plan" },
+    origin,
+  );
+  const onScreen = recorded.handlers.get("clawtrate:chat-on-screen")!;
+  const told = () => present.mock.calls.splice(0).map(([chat]) => chat);
+
+  onScreen({ ...page, senderFrame: { ...page.senderFrame } }, "plan");
+  expect(told()).toEqual([]);
+  onScreen(page, "plan");
+  expect(told()).toEqual(["plan"]);
+  expect(state).toHaveBeenCalledWith(120);
+  // Minimized or hidden, the window may still be called focused.
+  window.minimized = true;
+  window.listeners.get("minimize")!();
+  expect(told()).toEqual([null]);
+  window.minimized = false;
+  onScreen(page, "plan");
+  expect(told()).toEqual(["plan"]);
+  window.visible = false;
+  window.listeners.get("hide")!();
+  expect(told()).toEqual([null]);
+  window.show();
+  onScreen(page, "plan");
+  expect(told()).toEqual(["plan"]);
+  // A system that can't tell has nobody at it.
+  state.mockReturnValue("unknown");
+  onScreen(page, "plan");
+  expect(told()).toEqual([null]);
+  // No chat on screen: nothing is looked at any more.
+  onScreen(page, null);
+  expect(told()).toEqual([]);
 });
 
 it("#8771: a start that takes long has one window, which shows the logo until its page has something", async () => {
@@ -3942,11 +4124,191 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.sheet).toHaveBeenCalledTimes(2);
     held.resolve();
   });
+});
 
-  it("#8609: on Linux closing the window with a bot at work still closes it, and the quit asks nothing", async () => {
-    recorded.tasks = { a: [open] };
+describe("leaving Clawtrate on Linux", () => {
+  const open = { botId: "a", key: "open", status: "running" } as Task;
+  const done = { ...open, status: "done" } as Task;
+  const asking = { requestId: "r", kind: "approval", prompt: "p", createdAt: 1, live: true };
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  type Edits = { pages: number; files: number };
+  /** What the page says would be lost: drafts by their keys, pages and files. */
+  const says = ({ webContents }: FakeWindow, lost: string[], edits?: Edits) =>
+    recorded.handlers.get("clawtrate:unsent")!(
+      { sender: webContents, senderFrame: webContents.mainFrame },
+      true,
+      lost,
+      0,
+      edits,
+    );
+  const pauses = () => recorded.runtimeUse.filter((use) => use.includes("pauseRuns"));
+  const stopped = () => recorded.runtimeUse.includes("engine.stop");
+  const question = (message: string, stop: string) =>
+    expect.objectContaining({
+      message,
+      ...{ buttons: [stop, "Cancel"], defaultId: 1, cancelId: 1, noLink: true },
+    });
+
+  /** Clawtrate on Linux with its window in sight; `answer` presses a button of its question. */
+  async function onLinux(tasks: Task[] = [done]) {
+    recorded.tasks = { a: tasks };
+    const answers: ((response: number) => void)[] = [];
+    recorded.sheet.mockImplementation(
+      (_window, { signal, cancelId }) =>
+        new Promise((resolve) => {
+          answers.push((response) => resolve({ response }));
+          // Taken away by the app, or by one that was away already, it ends as cancelled.
+          if (signal?.aborted) resolve({ response: cancelId! });
+          signal?.addEventListener("abort", () => resolve({ response: cancelId! }));
+        }),
+    );
     const window = await startWith("linux", []);
-    says(window, ["engine:none|agent:a:main"], { pages: 1, files: 1 });
+    window.show();
+    return {
+      window,
+      async answer(response: number) {
+        answers.at(-1)!(response);
+        await turn();
+      },
+    };
+  }
+
+  const CASES: [string, Task, [string[], Edits?] | null, string, string][] = [
+    ["a bot works", open, null, "Otto is still working. Quit and stop it?", "Quit and stop"],
+    [
+      "a bot waits for approval",
+      { ...open, status: "waiting", asking } as Task,
+      null,
+      "Otto is waiting for approval. Quit and stop it?",
+      "Quit and stop",
+    ],
+    [
+      "an attachment has no saved copy",
+      done,
+      [[], { pages: 0, files: 1 }],
+      "Quit and lose 1 unsent attachment?",
+      "Quit anyway",
+    ],
+    [
+      "a page has unsaved changes",
+      done,
+      [[], { pages: 1, files: 0 }],
+      "Quit and lose changes on 1 page?",
+      "Quit anyway",
+    ],
+    [
+      "a message is unsent or may not have arrived",
+      done,
+      [["engine:none|agent:a:main"]],
+      "Some of your words can't be kept. Quit and lose them?",
+      "Quit anyway",
+    ],
+  ];
+
+  describe.each(CASES)("while %s", (_, task, unsaved, message, stop) => {
+    it("#6985: closing the window asks on it with no Keep working, and Cancel, the default, leaves everything as it is", async () => {
+      const { window, answer } = await onLinux([task]);
+      if (unsaved) says(window, ...unsaved);
+      window.close();
+      expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(window, question(message, stop));
+      expect(JSON.stringify(recorded.sheet.mock.calls[0]![1])).not.toContain("Mac");
+      expect(window.closed).toBe(false);
+      await answer(1);
+      expect([window.closed, window.visible, recorded.quits, stopped()]).toEqual([
+        ...[false, true],
+        ...[0, false],
+      ]);
+      expect(recorded.ask).not.toHaveBeenCalled();
+    });
+
+    it("#6985: Quit from the menu asks on the window, and its yes quits, asked once", async () => {
+      const { window, answer } = await onLinux([task]);
+      if (unsaved) says(window, ...unsaved);
+      expect(quit()).toBe(true);
+      expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(window, question(message, stop));
+      await answer(0);
+      await vi.waitFor(() => expect(recorded.quits).toBe(1));
+      expect(quit()).toBe(true);
+      await vi.waitFor(() => expect(stopped()).toBe(true));
+      expect(recorded.sheet).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("#6985: with nothing to stop or lose, the window closes and the app quits without a question", async () => {
+    const { window } = await onLinux();
+    window.close();
+    expect([window.closed, recorded.quits]).toEqual([true, 1]);
+    quit();
+    await vi.waitFor(() => expect(stopped()).toBe(true));
+    expect(recorded.sheet).not.toHaveBeenCalled();
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  it("#6985: another run of the same bot behind the question is asked about too", async () => {
+    const { window, answer } = await onLinux([open]);
+    window.close();
+    recorded.store!.update((state) => ({
+      ...state,
+      tasksByBot: { a: [done, { ...open, key: "other", status: "waiting", asking } as Task] },
+    }));
+    await answer(0);
+    await vi.waitFor(() => expect(recorded.sheet).toHaveBeenCalledTimes(2));
+    expect(recorded.sheet).toHaveBeenLastCalledWith(
+      window,
+      question("Otto is waiting for approval. Quit and stop it?", "Quit and stop"),
+    );
+    expect(recorded.quits).toBe(0);
+    await answer(1);
+    expect([window.closed, recorded.quits, stopped()]).toEqual([false, 0, false]);
+  });
+
+  it("#6985: as Linux shuts down the engine starts no run, and the quit that follows asks nothing", async () => {
+    await onLinux([open]);
+    expect(pauses()).toEqual([]);
+    emit("shutdown");
+    expect(pauses()).toEqual(["engine.pauseRuns true"]);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(stopped()).toBe(true));
+    await vi.waitFor(() => expect(quit()).toBe(false));
+    expect(recorded.ask).not.toHaveBeenCalled();
+    expect(recorded.sheet).not.toHaveBeenCalled();
+  });
+
+  it("#6985: a shutdown takes the question off the window, the runs stay paused, and the quit that follows asks nothing", async () => {
+    const { window } = await onLinux([open]);
+    window.close();
+    const { signal } = recorded.sheet.mock.calls[0]![1];
+    expect(signal!.aborted).toBe(false);
+    emit("shutdown");
+    expect(signal!.aborted).toBe(true);
+    await turn();
+    expect(pauses()).toEqual(["engine.pauseRuns true"]);
+    window.close();
+    expect(window.closed).toBe(true);
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(stopped()).toBe(true));
+    expect(recorded.sheet).toHaveBeenCalledOnce();
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
+
+  it.each(QUIT_SIGNALS)(
+    "#6985: a signal to quit, as a logout or kill sends, quits at once with a bot at work, and nothing is asked: %s",
+    async (signal) => {
+      await onLinux([open]);
+      appSignal(signal)!(signal);
+      expect(pauses()).toEqual(["engine.pauseRuns true"]);
+      expect(recorded.quits).toBe(1);
+      expect(quit()).toBe(true);
+      await vi.waitFor(() => expect(stopped()).toBe(true));
+      await vi.waitFor(() => expect(quit()).toBe(false));
+      expect(recorded.ask).not.toHaveBeenCalled();
+      expect(recorded.sheet).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#6985: a screenshot check nobody watches closes and quits with a bot at work, and nothing is asked", async () => {
+    const { window } = await onLinux([open]);
+    vi.stubEnv("CLAWTRATE_SCREENSHOT", join(dataDir, "shot.png"));
     window.close();
     expect(window.closed).toBe(true);
     quit();

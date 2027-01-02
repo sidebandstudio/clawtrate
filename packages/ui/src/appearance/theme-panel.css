@@ -199,14 +199,15 @@
   height: 22px;
 }
 
-/* The narrow Windows row hides its other children. Keep the pill displayed even before the
-   resize reaches React, or the browser drops focus as the pill moves above the composer. */
-:root[data-host="desktop"][data-platform="win32"] .titlebar > .tp-pill {
+/* The narrow Windows and Linux row hides its other children. Keep the pill displayed even before
+   the resize reaches React, or the browser drops focus as the pill moves above the composer. */
+:root[data-host="desktop"][data-own-title-row] .titlebar > .tp-pill {
   display: flex;
 }
 
-/* In the Windows row the caption buttons can be at either end or absent. The row already keeps
-   their space. Let a long name give way to the update button and keep the focus ring inside. */
+/* In the Windows and Linux row the caption buttons can be at either end or absent. The row
+   already keeps their space. Let a long name give way to the update button and keep the focus
+   ring inside. */
 .titlebar > .tp-pill:not([data-sheet]) {
   position: static;
   order: 1;

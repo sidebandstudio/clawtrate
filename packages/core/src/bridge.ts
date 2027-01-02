@@ -3240,7 +3240,7 @@ export type ClawtrateBridge = {
   haptic?(kind: HapticKind): void;
   /**
    * Which task's chat is on screen, null for none, for the host to know whether somebody is at it
-   * (#5276). The desktop host on a Mac or on Windows; absent everywhere else.
+   * (#5276). The desktop host on a Mac, Windows or Linux; absent everywhere else.
    */
   chatOnScreen?(key: string | null): void;
   /**

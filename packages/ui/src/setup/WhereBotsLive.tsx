@@ -637,8 +637,8 @@ export function WhereBotsLive({
     onClose();
   };
   const setView = (next: View) => (adding && next.at === "list" ? close() : setShown(next));
-  // Keep the welcome in place by reusing the list's offset inside the dialog. On Windows the
-  // dialog itself starts below the title row.
+  // Keep the welcome in place by reusing the list's offset inside the dialog. On Windows and Linux
+  // the dialog itself starts below the title row.
   const [top, setTop] = useState<number | null>(null);
   // Listed once, from the person's own settings: nothing is dialled.
   useEffect(() => {

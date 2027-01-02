@@ -226,3 +226,32 @@ it.each(["win32", "linux"])("F-735: %s puts Settings in File and uses Control", 
   click("fileMenu", "Settings…");
   expect(run.mock.calls).toEqual([[{ key: ",", code: "Comma", metaKey: false, ctrlKey: true }]]);
 });
+
+it("#6985: Linux File ends with Quit on Ctrl+Q, which Mac and Windows File leave out", () => {
+  const { group, labels } = menu("linux");
+  expect(labels("fileMenu")).toEqual([
+    "New Task",
+    "New Bot…",
+    "separator",
+    "Settings…",
+    "separator",
+    "close",
+    "Quit",
+  ]);
+  expect(group("fileMenu").at(-1)).toEqual({ role: "quit", label: "Quit", accelerator: "Ctrl+Q" });
+  expect(menu("win32").labels("fileMenu")).toEqual([
+    "New Task",
+    "New Bot…",
+    "separator",
+    "Settings…",
+    "separator",
+    "close",
+  ]);
+  expect(menu("darwin").labels("fileMenu")).toEqual(["New Task", "New Bot…", "separator", "close"]);
+  // The Mac quits from its app menu, with its own Cmd+Q.
+  expect(menu("darwin").group("appMenu").at(-1)).toEqual({ role: "quit" });
+  // The page has no Ctrl+Q of its own, so the menu answers it.
+  expect(isMenuShortcut({ key: "q", meta: false, control: true, alt: false, shift: false })).toBe(
+    false,
+  );
+});

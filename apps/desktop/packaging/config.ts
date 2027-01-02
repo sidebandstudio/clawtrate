@@ -32,10 +32,12 @@ export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
 /**
  * Electron fuses, flipped in the binary at package time. The packaged app has
  * no use for Node's own entry points, so they are off. Loading only from the
- * app archive, checked against its hash, is turned on for the two platforms
- * that are built: electron-builder writes the hash into Info.plist on macOS
- * and into the executable's resources on Windows. docs/decisions.md says how
- * both fuses were shown to work on Windows.
+ * app archive, checked against its hash, is turned on for macOS and Windows:
+ * electron-builder writes the hash into Info.plist on macOS and into the
+ * executable's resources on Windows. docs/decisions.md says how both fuses
+ * were shown to work on Windows. Electron 45 checks the archive's hash on
+ * macOS and Windows only, so on Linux the app loads only from its archive and
+ * the hash check stays off, as Electron ships it.
  */
 export function fuses(platform: string): FuseV1Config {
   return {
@@ -48,7 +50,12 @@ export function fuses(platform: string): FuseV1Config {
           [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
           [FuseV1Options.OnlyLoadAppFromAsar]: true,
         }
-      : {}),
+      : platform === "linux"
+        ? {
+            [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: false,
+            [FuseV1Options.OnlyLoadAppFromAsar]: true,
+          }
+        : {}),
   };
 }
 
@@ -133,6 +140,49 @@ export function winFastCompressionRequested(env: Env): boolean {
   return signingPlan(env).windows === "unsigned" && env.CLAWTRATE_PACKAGE_FAST === "1";
 }
 
+/** What dpkg runs once it has removed the package's files (postrm), relative to apps/desktop. */
+export const LINUX_AFTER_REMOVE = "packaging/linux/after-remove.sh";
+
+/**
+ * What the Debian packages install, and under which names (docs/decisions.md, Packaging on
+ * Linux): the package and its program are `clawtrate`, in /opt/Clawtrate, and the menu entry is
+ * clawtrate.desktop, the name Electron gives the window (`desktopName` in package.json).
+ */
+export const LINUX = {
+  package: "clawtrate",
+  folder: `/opt/${PRODUCT_NAME}`,
+  executable: "clawtrate",
+  desktopFile: "clawtrate.desktop",
+  /** What the menu entry runs: a link comes after `--`, as `linkArgument` in links.ts reads it. */
+  exec: `/opt/${PRODUCT_NAME}/clawtrate -- %u`,
+  /** The X11 class name Electron gives the window, `xprop WM_CLASS`'s first string. */
+  wmClass: "clawtrate",
+  category: "Utility",
+  /** The Debian section. */
+  section: "utils",
+  synopsis: "Run your own bots on the agent programs you already have",
+  /** No address: the project names no public contact one yet. */
+  maintainer: "Clawtrate contributors",
+  license: "MIT",
+  /** electron-builder's defaults, then ALSA and GBM, which Electron links and nothing above brings. */
+  depends: [
+    "libgtk-3-0",
+    "libnotify4",
+    "libnss3",
+    "libxss1",
+    "libxtst6",
+    "xdg-utils",
+    "libatspi2.0-0",
+    "libuuid1",
+    "libsecret-1-0",
+    "libasound2t64 | libasound2",
+    "libgbm1",
+  ],
+  /** gzip: every dpkg and Node.js read it. fpm 1.17.0 makes zstd at a negative level (bigger). */
+  compression: "gz",
+  architectures: ["amd64", "arm64"],
+} as const;
+
 export function builderConfig(
   env: Env,
   electronVersion: string,
@@ -212,6 +262,34 @@ export function builderConfig(
       // The installer registers Clawtrate's links; the uninstaller removes them, the copy of the
       // installer kept for an updater, and from the install folder only what was installed.
       include: "packaging/installer.nsh",
+    },
+    // Debian packages for x64 and arm64, both built on an x64 Linux computer. packaging/deb-check.ts
+    // reads each one back. The launch check's build (`build.ts linux --check`) takes only the
+    // unpacked app for this computer's architecture.
+    linux: {
+      executableName: LINUX.executable,
+      icon: "resources/icon.png",
+      category: LINUX.category,
+      synopsis: LINUX.synopsis,
+      // A link opens the app with the link after `--`; with none, `%u` is left out.
+      executableArgs: ["--", "%u"],
+      mimeTypes: [`x-scheme-handler/${CHAT_LINK_SCHEME}`],
+      target: [{ target: "deb", arch: ["x64", "arm64"] }],
+    },
+    deb: {
+      packageName: LINUX.package,
+      artifactName: `${LINUX.package}_\${version}_\${arch}.\${ext}`,
+      maintainer: LINUX.maintainer,
+      packageCategory: LINUX.section,
+      depends: [...LINUX.depends],
+      // electron-builder recommends a tray library; the app has no tray item on Linux.
+      recommends: [],
+      priority: "optional",
+      compression: LINUX.compression,
+      // electron-builder's own after-install; an after-remove of ours (packaging/linux).
+      afterRemove: LINUX_AFTER_REMOVE,
+      // electron-builder takes the license from package.json, which names none.
+      fpm: ["--license", LINUX.license],
     },
   };
 }

@@ -52,7 +52,7 @@ export type DesktopHostApi = {
   /**
    * What a restart would lose, so a quit asks and no update installs by itself (`followUnsent`):
    * true for files, passages and recordings not yet sent, or since when words stand in a field that
-   * keeps them nowhere. On a Mac and on Windows.
+   * keeps them nowhere. On a Mac, Windows and Linux.
    */
   setUnsent?(
     unsent: boolean | number,
@@ -71,16 +71,22 @@ export type DesktopHostApi = {
   copiedTheme(): CopiedTheme | null;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
-  /** On Windows, leave F10 with the focused computer view while it handles keys. */
+  /** On Windows and Linux, leave F10 with the focused computer view while it handles keys. */
   computerKeys(focused: boolean): void;
-  /** Open the window's menu at a point in the page's CSS px; on Windows only, where no menu bar shows. */
+  /**
+   * Open the window's menu at a point in the page's CSS px; on Windows and Linux only, where no
+   * menu bar shows.
+   */
   windowMenu(at: { x: number; y: number; keyboard: boolean }): void;
   /**
    * Hears each time F10, or Alt pressed and let go alone, asks for the window's menu; on Windows
-   * only. The window takes those keys before the page and every frame in it does.
+   * and Linux only. The window takes those keys before the page and every frame in it does.
    */
   onWindowMenuKey(listener: () => void): () => void;
-  /** Hears whether the window is in full screen, on each change and once the page loads; on Windows only. */
+  /**
+   * Hears whether the window is in full screen, on each change and once the page loads; on Windows
+   * and Linux only.
+   */
   onFullScreen(listener: (full: boolean) => void): () => void;
   /** Hears whether the system asks that colour never stands alone; on macOS only. */
   onDifferentiateColor(listener: (on: boolean) => void): () => void;
@@ -152,6 +158,6 @@ export type DesktopHostApi = {
   openTailscaleApp?(): Promise<boolean>;
   /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
   haptic?(kind: HapticKind): void;
-  /** Which task's chat is on screen, for whether somebody is at it. On a Mac and on Windows. */
+  /** Which task's chat is on screen, for whether somebody is at it. On a Mac, Windows and Linux. */
   chatOnScreen?(key: string | null): void;
 };

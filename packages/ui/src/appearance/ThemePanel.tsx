@@ -113,7 +113,7 @@ function readRoom(titlebar: Element | null): Room {
   };
 }
 
-/** At a new zoom the Windows row can change height after the window resizes. */
+/** At a new zoom the Windows and Linux row can change height after the window resizes. */
 function useRoom(titlebar: Element | null): Room {
   const [room, setRoom] = useState(() => readRoom(titlebar));
   useEffect(() => {
@@ -327,9 +327,9 @@ function Editor({
     else themePanel.close();
   };
 
-  // On Windows the title row makes room for the pill beside the native caption buttons.
+  // On Windows and Linux the title row makes room for the pill beside the native caption buttons.
   const [titlebar] = useState(() =>
-    document.querySelector(':root[data-host="desktop"][data-platform="win32"] .app > .titlebar'),
+    document.querySelector(':root[data-host="desktop"][data-own-title-row] .app > .titlebar'),
   );
   const room = useRoom(titlebar);
   const sheet = room.width < ONE_PANE_BELOW;
@@ -417,7 +417,7 @@ function Editor({
       <section
         ref={panel}
         className="theme-panel"
-        // A minimized Windows editor leaves the row free to drag (open-over-window.ts).
+        // A minimized editor on Windows or Linux leaves the row free to drag (open-over-window.ts).
         role={titlebar && minimized ? undefined : "dialog"}
         aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-who`}

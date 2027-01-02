@@ -340,9 +340,7 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:app-setting", handler);
     return () => ipcRenderer.removeListener("clawtrate:app-setting", handler);
   },
-  ...((process.platform === "darwin" || process.platform === "win32") && {
-    chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
-  }),
+  chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"
     ? {
@@ -372,14 +370,12 @@ const api: DesktopHostApi = {
       ipcRenderer.removeListener("clawtrate:device-menu:show", show);
     };
   },
-  ...((process.platform === "darwin" || process.platform === "win32") && {
-    setUnsent: (
-      unsent: boolean | number,
-      lost: readonly string[],
-      entries: number,
-      edits: PageEdits,
-    ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
-  }),
+  setUnsent: (
+    unsent: boolean | number,
+    lost: readonly string[],
+    entries: number,
+    edits: PageEdits,
+  ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);

@@ -29,7 +29,9 @@ export async function debuggingPort(userData: string, app: ChildProcess): Promis
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "EBUSY") throw error;
     }
-    if (app.exitCode !== null) throw new Error(`the app exited with ${app.exitCode}`);
+    // Ended by a signal too, as Chromium ends itself when it finds no sandbox on Linux.
+    if (app.exitCode !== null || app.signalCode !== null)
+      throw new Error(`the app exited with ${app.exitCode ?? app.signalCode}`);
     if (Date.now() > deadline) throw new Error("the app did not open its debugging port");
     await sleep(200);
   }

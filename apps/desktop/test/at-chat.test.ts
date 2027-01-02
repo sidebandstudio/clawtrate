@@ -2,7 +2,7 @@
 // window, the lock and the time since the Mac was last used, on a clock the test moves.
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { followAtChat, LOOK_MS } from "../src/main/at-chat.ts";
+import { followAtChat, LOOK_MS, systemInUse } from "../src/main/at-chat.ts";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -112,6 +112,42 @@ it("#6091: on Windows nobody is at a chat while the system doesn't say that the 
   now.inUse = true;
   vi.advanceTimersByTime(LOOK_MS);
   expect(told()).toEqual(["plan"]);
+});
+
+it("#6985: on Linux, which sends no word of a lock, the system is asked at each look, and only one in use has somebody there, never one that can't tell", () => {
+  const app = new EventEmitter();
+  const state = { now: "active" };
+  const asked: number[] = [];
+  const power = Object.assign(new EventEmitter(), {
+    getSystemIdleTime: () => 0,
+    getSystemIdleState(seconds: number) {
+      asked.push(seconds);
+      return state.now;
+    },
+  });
+  const said: (string | null)[] = [];
+  const { show } = followAtChat({
+    app,
+    power,
+    inFront: () => true,
+    driven: () => 0,
+    inUse: systemInUse(power),
+    tell: (chat) => said.push(chat),
+  });
+  show("plan");
+  expect(said.splice(0)).toEqual(["plan"]);
+  // Idle for two minutes, in the system's seconds.
+  expect(new Set(asked)).toEqual(new Set([120]));
+  for (const other of ["locked", "idle", "unknown"]) {
+    state.now = other;
+    vi.advanceTimersByTime(LOOK_MS);
+    expect(said.splice(0), other).toEqual([null]);
+    vi.advanceTimersByTime(LOOK_MS * 2);
+    expect(said.splice(0), other).toEqual([]);
+    state.now = "active";
+    vi.advanceTimersByTime(LOOK_MS);
+    expect(said.splice(0)).toEqual(["plan"]);
+  }
 });
 
 it("#5276: while a bot or a paired device has the Mac nobody is there, nor until what was used since can't be its own", () => {

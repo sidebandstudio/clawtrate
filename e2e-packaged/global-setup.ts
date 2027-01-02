@@ -5,8 +5,10 @@ import { appEnv, debuggingPort } from "./desktop-driver.ts";
 // On macOS the run builds its own ad hoc signed app under a fresh
 // `<APP_ID>.check.<16 hex>` bundle identifier and refuses any other, since
 // macOS keeps preferences by bundle identifier outside every data folder. On
-// Windows it starts the unpacked or installed app. Every launch gets a data
-// folder, home and temporary folder of the run's own.
+// Linux it builds the unpacked app, or starts the one `CLAWTRATE_PACKAGED_APP`
+// names, such as the installed /opt/Clawtrate, on an X server and a session bus
+// of the run's own. On Windows it starts the unpacked or installed app. Every
+// launch gets a data folder, home and temporary folder of the run's own.
 // The check drives the window over the Chrome DevTools protocol on a port the
 // system picks: the shipped binary has Node's inspector turned off.
 //
@@ -24,6 +26,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -36,7 +39,15 @@ import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/global-setup.ts";
-import { askToClose, forceEnd, windowsProcesses } from "./windows.ts";
+import { askToClose, windowsProcesses } from "./windows.ts";
+import {
+  LINUX_EXECUTABLE,
+  linuxSessionProblem,
+  processTree,
+  sandboxRefusal,
+  stillRunning,
+  type TreeProcess,
+} from "./linux.ts";
 import { exitOf, recordTeardownExit, type TeardownExit } from "./overlay-diagnostics.ts";
 import type { FullConfig } from "@playwright/test";
 import {
@@ -63,15 +74,23 @@ const MADE_UP_SENDER = "https://push.example/notify";
 /**
  * The packaged app to check: `CLAWTRATE_PACKAGED_APP` when it names one, such
  * as the folder the Windows installer installed into; else on Windows the
- * unpacked folder `pnpm package:win` built, and on macOS a check build for this
- * machine's architecture, made now in a temporary folder removed at exit.
+ * unpacked folder `pnpm package:win` built, and on macOS and Linux a check
+ * build for this machine's architecture, made now in a temporary folder
+ * removed at exit.
  */
 export function packagedApp(): string {
   // Only the app's packaging gets a release's Google sign-in settings, never the bundler or a check.
   const given = takeConnections(process.env);
   if (process.env.CLAWTRATE_PACKAGED_APP) return process.env.CLAWTRATE_PACKAGED_APP;
   if (process.platform === "win32") return join(ROOT, "apps/desktop/dist/win-unpacked");
-  const folder = process.arch === "arm64" ? "mac-arm64" : "mac";
+  const arm = process.arch === "arm64";
+  if (process.platform === "linux")
+    return join(checkBuild("linux", given), arm ? "linux-arm64-unpacked" : "linux-unpacked");
+  return join(checkBuild("mac", given), arm ? "mac-arm64" : "mac", "Clawtrate.app");
+}
+
+/** Builds the check build for `target` in a temporary folder removed at exit, and returns the folder. */
+function checkBuild(target: "mac" | "linux", given: NodeJS.ProcessEnv): string {
   const output = mkdtempSync(join(tmpdir(), "clawtrate-check-build-"));
   process.on("exit", () => rmSync(output, { recursive: true, force: true }));
   const cwd = join(ROOT, "apps/desktop");
@@ -81,19 +100,19 @@ export function packagedApp(): string {
     stdio: "inherit",
   });
   process.env.CLAWTRATE_PACKAGED_SENDER = MADE_UP_SENDER;
-  execFileSync(process.execPath, ["packaging/build.ts", "mac", "--check", output], {
+  execFileSync(process.execPath, ["packaging/build.ts", target, "--check", output], {
     cwd,
     env: given,
     stdio: "inherit",
   });
-  return join(output, folder, "Clawtrate.app");
+  return output;
 }
 
 /** The executable inside the packaged app. */
 export function packagedExecutable(app: string): string {
-  return process.platform === "win32"
-    ? join(app, "Clawtrate.exe")
-    : join(app, "Contents/MacOS/Clawtrate");
+  if (process.platform === "win32") return join(app, "Clawtrate.exe");
+  if (process.platform === "linux") return join(app, LINUX_EXECUTABLE);
+  return join(app, "Contents/MacOS/Clawtrate");
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -204,7 +223,12 @@ export function processesUsing(dir: string, timeout?: number): number[] {
  * folder, in a working folder of the run's own. Made under `dir`. macOS
  * ignores `HOME` for an app's Library (logs, caches, preferences) unless
  * `CFFIXED_USER_HOME` names it too. Windows keeps a profile's folders in
- * variables of their own, which it treats regardless of case.
+ * variables of their own, which it treats regardless of case. Linux keeps
+ * them in the XDG folders, which follow `HOME` only when they are not set, so
+ * each is set under the run's home, and the runtime folder under `dir`. The X
+ * server and the session bus are the run's own (`linuxSessionProblem`), so
+ * `DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` are kept, and a Wayland session the
+ * shell names is left out: the app opens its window on that X server.
  */
 export function launchPlace(
   dir: string,
@@ -230,6 +254,20 @@ export function launchPlace(
     for (const folder of [env.APPDATA, env.LOCALAPPDATA]) mkdirSync(folder, { recursive: true });
   }
   if (platform === "darwin") env.CFFIXED_USER_HOME = home;
+  if (platform === "linux") {
+    for (const key of ["WAYLAND_DISPLAY", "XDG_SESSION_TYPE"]) delete env[key];
+    const folders = {
+      XDG_CONFIG_HOME: join(home, ".config"),
+      XDG_DATA_HOME: join(home, ".local", "share"),
+      XDG_CACHE_HOME: join(home, ".cache"),
+      XDG_STATE_HOME: join(home, ".local", "state"),
+      XDG_RUNTIME_DIR: join(dir, "runtime"),
+    };
+    for (const [key, folder] of Object.entries(folders)) {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      env[key] = folder;
+    }
+  }
   return { env: { ...env, HOME: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp }, cwd };
 }
 
@@ -310,11 +348,13 @@ export const CHECKOUT = realpathSync(ROOT);
  * The sandbox the app's look on this computer is given (docs/development/setup.md):
  * a private run folder whose description names this run's instance and its
  * current run. On Windows the look reads nothing and no instance runs, so the
- * description there names none that is running.
+ * description there names none that is running. Its folders are this
+ * account's alone whatever the umask: the app refuses to keep updates under a
+ * folder another account can write to.
  */
-function setupSandbox(dir: string, instance: string): { file: string; appData: string } {
+export function setupSandbox(dir: string, instance: string): { file: string; appData: string } {
   const parent = join(dir, "setup");
-  mkdirSync(parent, { recursive: true });
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
   const sandbox = writeSandbox({ instance, parent, run: "0".repeat(48) });
   // The app keeps its data in the sandbox's own folder; the check passes and reads that one.
   return { file: sandbox.file, appData: realpathSync.native(sandbox.appData) };
@@ -323,7 +363,9 @@ function setupSandbox(dir: string, instance: string): { file: string; appData: s
 export default async function globalSetup(config: FullConfig) {
   if (process.platform === "win32")
     return windowsSetup(config.projects.map(({ outputDir }) => outputDir));
-  if (process.platform !== "darwin") throw new Error("the launch check runs on macOS and Windows");
+  if (process.platform === "linux") return linuxSetup();
+  if (process.platform !== "darwin")
+    throw new Error("the launch check runs on macOS, Windows and Linux");
   const app = packagedApp();
   if (!existsSync(app)) throw new Error(`${app} does not exist. Check the packaged app path.`);
   return withCheckBundle(bundleIdentifier(app), (domain) => macSetup(app, domain));
@@ -331,8 +373,39 @@ export default async function globalSetup(config: FullConfig) {
 
 async function macSetup(app: string, domain: string) {
   // Forgotten by every way this run ends.
-  const forgetPreferences = preferencesForgetter(domain);
+  return posixSetup(app, { domain, forget: preferencesForgetter(domain) });
+}
 
+/**
+ * The Linux run, as the macOS one with no preferences kept outside the data
+ * folder. Its session is checked before anything is built or started.
+ */
+async function linuxSetup() {
+  const problem = linuxSessionProblem(process.env);
+  if (problem) throw new Error(problem);
+  const app = packagedApp();
+  const exe = packagedExecutable(app);
+  if (!existsSync(exe)) throw new Error(`${exe} does not exist. Check the packaged app path.`);
+  return posixSetup(app, null);
+}
+
+/** The text of the app's log, or nothing when it has none. */
+function readLog(log: string): string {
+  try {
+    return readFileSync(log, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The run on macOS and Linux. `preferences`: on macOS the check build's
+ * bundle identifier, and what forgets the preferences macOS keeps by it.
+ */
+async function posixSetup(
+  app: string,
+  preferences: { domain: string; forget: () => string | null } | null,
+) {
   const run = process.env.CLAWTRATE_E2E_RUN ?? randomBytes(4).toString("hex");
   if (!/^[0-9a-f]{8}$/.test(run)) throw new Error("CLAWTRATE_E2E_RUN must be 8 hex digits");
   const name = `e2e-${run}`;
@@ -361,7 +434,7 @@ async function macSetup(app: string, domain: string) {
   // Forgotten after the app is gone, which cleanUp makes sure of.
   const finish = () => {
     const problems = [...cleanUpOnce()];
-    const prefs = forgetPreferences();
+    const prefs = preferences?.forget() ?? null;
     if (prefs) problems.push(prefs);
     return problems;
   };
@@ -381,20 +454,28 @@ async function macSetup(app: string, domain: string) {
   saveRecord(RECORDS, record);
   // The sandbox's data folder once it is written; nothing of the app's runs before that.
   let userData = join(realpathSync.native(dir), "user-data");
+  // What the app writes to its output, its log, kept beside its data folder for the checks.
+  const log = join(dir, "app.log");
 
   const teardown = async () => {
     const problems: string[] = [];
+    // On Linux, the app and every process under it as the quit begins: Chromium's zygotes
+    // don't name the data folder, so only this finds them.
+    let tree: TreeProcess[] = [];
     // Quit the app the way the system does at logout, and wait for it and its helpers.
     if (appProcess && appProcess.exitCode === null && appProcess.signalCode === null) {
+      if (process.platform === "linux") tree = processTree(appProcess.pid!);
       appProcess.kill("SIGTERM");
       if (!(await exitedWithin(appProcess, 15_000))) {
-        // The graceful shutdown failed: that is reported, and only the recorded app is ended.
+        // The graceful shutdown failed: that is reported, and only the recorded app is ended,
+        // by its handle, which Node keeps until it has reported the exit.
         problems.push(`the app (pid ${appProcess.pid}) did not quit within 15 seconds`);
-        forceEnd(appProcess.pid!);
+        appProcess.kill("SIGKILL");
       }
     }
-    for (let i = 0; i < 50 && processesUsing(userData).length > 0; i += 1) await sleep(200);
-    const left = processesUsing(userData);
+    const running = () => [...new Set([...processesUsing(userData), ...stillRunning(tree)])];
+    for (let i = 0; i < 50 && running().length > 0; i += 1) await sleep(200);
+    const left = running();
     if (left.length > 0) problems.push(`app processes still running: ${left.join(", ")}`);
     problems.push(...finish());
     const listenersAfter = protectedListeners();
@@ -405,12 +486,14 @@ async function macSetup(app: string, domain: string) {
       );
     }
     if (problems.length > 0) throw new Error(problems.join("\n"));
-    console.log(`Quit the packaged app, removed ${dir}, and forgot ${domain}'s preferences`);
+    console.log(
+      preferences
+        ? `Quit the packaged app, removed ${dir}, and forgot ${preferences.domain}'s preferences`
+        : `Quit the packaged app and removed ${dir}`,
+    );
   };
 
   try {
-    // What the app writes to its output, its log, kept beside its data folder for the checks.
-    const log = join(dir, "app.log");
     const logFd = openSync(log, "a", 0o600);
     record.hostPending = true;
     saveRecord(RECORDS, record);
@@ -450,11 +533,13 @@ async function macSetup(app: string, domain: string) {
     process.env.CLAWTRATE_PACKAGED_PID = String(appProcess.pid);
     process.env.CLAWTRATE_PACKAGED_LOG = log;
     process.env.CLAWTRATE_PACKAGED_EXIT = exitFile;
-    process.env.CLAWTRATE_PACKAGED_BUNDLE_ID = domain;
+    if (preferences) process.env.CLAWTRATE_PACKAGED_BUNDLE_ID = preferences.domain;
     process.env.CLAWTRATE_PACKAGED_RECORD = recordPath(RECORDS, record.run);
   } catch (error) {
+    // Read before the teardown removes the run's folder, and the log with it.
+    const refused = process.platform === "linux" ? sandboxRefusal(readLog(log)) : null;
     await teardown().catch((problem: unknown) => console.error(String(problem)));
-    throw error;
+    throw refused ? new Error(`${(error as Error).message ?? String(error)}: ${refused}`) : error;
   }
   return teardown;
 }

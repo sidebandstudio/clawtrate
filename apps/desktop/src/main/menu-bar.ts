@@ -68,9 +68,12 @@ export function quitQuestion(engine: NonNullable<Engine>): string | null {
 export const stoppedBotIds = ({ tasksByBot }: NonNullable<Engine>): string[] =>
   Object.keys(tasksByBot).filter((id) => tasksByBot[id]!.some(endsWithEngine));
 
-/** What a yes covers: on Windows each run that the engine's stop ends, elsewhere its bot. */
+/**
+ * What a yes covers: on Windows and Linux each run that the engine's stop ends, elsewhere its bot.
+ * There the question stays up while the chat goes on, so a bot may finish and start another run.
+ */
 const stoppedRuns = (engine: NonNullable<Engine>): string[] =>
-  process.platform === "win32"
+  process.platform === "win32" || process.platform === "linux"
     ? Object.values(engine.tasksByBot)
         .flat()
         .filter(endsWithEngine)
