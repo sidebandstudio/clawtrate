@@ -15,6 +15,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { avatarKeyframes, Creature, Presence, type FaceState } from "../src/Avatar.tsx";
+import { AvatarPicker } from "../src/bots/AvatarPicker.tsx";
 
 type Instance = {
   props: Record<string, unknown>;
@@ -171,4 +172,16 @@ describe("the creature renderer", () => {
     );
     expect(css).toContain("93.5%{translate: 0px 6.7px}");
   });
+});
+
+it("#7781: a picture's heading and choices say color and gray, as the rest of the app", () => {
+  const html = renderToStaticMarkup(
+    createElement(AvatarPicker, {
+      draft: { choice: FAMILIES[0]!, upload: null },
+      onChange: () => {},
+    }),
+  );
+  expect(html).toMatch(/id="b-color-label"[^>]*>Color</);
+  expect(html).toContain('aria-label="Gray"');
+  expect(html).not.toMatch(/Colour|Grey/);
 });

@@ -51,7 +51,7 @@ export const COLOR_WORDS: Record<string, string> = {
   lime: "Lime",
   black: "Black",
   white: "White",
-  grey: "Grey",
+  grey: "Gray",
   teal: "Teal",
   navy: "Navy",
   magenta: "Magenta",

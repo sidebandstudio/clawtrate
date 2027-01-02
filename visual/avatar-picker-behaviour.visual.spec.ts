@@ -57,7 +57,7 @@ test("F-035: New bot picks a family, its parts and a colour, and the new bot is 
   await expect(page.getByRole("radiogroup", { name: "Claws" })).toBeVisible();
   await page.getByRole("radio", { name: "Lanterns" }).click();
   await expect(page.getByRole("radiogroup", { name: "Claws" })).toHaveCount(0);
-  for (const group of ["Body", "Lure", "Eyes", "Colour"])
+  for (const group of ["Body", "Lure", "Eyes", "Color"])
     await expect(page.getByRole("radiogroup", { name: group })).toBeVisible();
   await page.getByRole("radio", { name: "Wave" }).click();
   await page.getByRole("radio", { name: "One eye" }).click();
@@ -1021,9 +1021,9 @@ for (const size of [WIDE, PHONE])
         await openFixture(page, ADMIN, theme);
         await page.keyboard.press("ControlOrMeta+n");
         await page.getByRole("textbox", { name: "Name" }).fill("Ink");
-        const colours = page.getByRole("radiogroup", { name: "Colour" });
+        const colours = page.getByRole("radiogroup", { name: "Color" });
         const words = ["Green", "Blue", "Orchid", "Violet", "Yellow", "Pink", "Sky", "Lime"];
-        const six = ["Black", "White", "Grey", "Teal", "Navy", "Magenta"];
+        const six = ["Black", "White", "Gray", "Teal", "Navy", "Magenta"];
         const names = await colours
           .getByRole("radio")
           .evaluateAll((radios) => radios.map((radio) => radio.getAttribute("aria-label")));

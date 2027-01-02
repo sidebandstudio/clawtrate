@@ -600,7 +600,7 @@ test.describe("apps, desktop", () => {
     await sheet.getByRole("textbox", { name: "Name" }).fill("Shopping");
     await sheet.getByRole("radio", { name: "leaf" }).click();
     await sheet
-      .getByRole("radiogroup", { name: "Colour" })
+      .getByRole("radiogroup", { name: "Color" })
       .getByRole("radio", { checked: true })
       .press("Home");
     await sheet.getByRole("button", { name: "Save" }).click();
@@ -830,7 +830,7 @@ test.describe("apps, desktop", () => {
     await more(page, "Groceries", "Rename…");
     const sheet = page.getByTestId("app-look");
     await sheet
-      .getByRole("radiogroup", { name: "Colour" })
+      .getByRole("radiogroup", { name: "Color" })
       .getByRole("radio", { checked: true })
       .press("Home");
     await setState(page, (state) => ({

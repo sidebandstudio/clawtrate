@@ -161,8 +161,8 @@
     - radiogroup "Eyes":
       - radio "Two eyes"
       - radio "One eye" [checked]
-    - paragraph: Colour
-    - radiogroup "Colour":
+    - paragraph: Color
+    - radiogroup "Color":
       - radio "Green"
       - radio "Blue"
       - radio "Orchid"
@@ -173,7 +173,7 @@
       - radio "Lime" [checked]
       - radio "Black"
       - radio "White"
-      - radio "Grey"
+      - radio "Gray"
       - radio "Teal"
       - radio "Navy"
       - radio "Magenta"
