@@ -3,7 +3,7 @@
 // type as the gateway sent it is never what a person reads.
 import { isDrawnPicture } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { fileDetails, openName } from "../src/BotFiles.tsx";
+import { openName } from "../src/BotFiles.tsx";
 import {
   bodyOf,
   delimiterOf,
@@ -74,20 +74,19 @@ describe("a file's kind, in words", () => {
   it("#1370: a handed-over file's row says its kind then its size, as the reader's head does, never its media type", () => {
     for (const mimeType of RAW) {
       const file = { name: "trail-report.docx", mimeType, sizeBytes: 182_272 };
-      expect(fileDetails(file)).toBe(metaLine(file));
-      expect(fileDetails(file)).not.toContain("/");
+      expect(metaLine(file)).not.toContain("/");
       expect(openName({ ...file, artifactId: "a" } as never)).not.toContain(mimeType);
     }
     expect(
-      fileDetails({
+      metaLine({
         name: "gps-track.bin",
         mimeType: "application/octet-stream",
         sizeBytes: 2_048,
       }),
     ).toBe("BIN file · 2 KB");
-    expect(
-      fileDetails({ name: "blob", mimeType: "application/octet-stream", sizeBytes: null }),
-    ).toBe("File");
+    expect(metaLine({ name: "blob", mimeType: "application/octet-stream", sizeBytes: null })).toBe(
+      "File",
+    );
   });
 
   it("#1370: an extension that names a member of a plain object is no kind of its own", () => {

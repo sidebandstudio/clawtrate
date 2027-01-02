@@ -146,10 +146,6 @@ export async function saveChatFile(
   }
 }
 
-/** The row's second line: its kind in the reader's own words, then its size; never its media type. */
-export const fileDetails = (file: Pick<ChatFile, "name" | "mimeType" | "sizeBytes">) =>
-  metaLine(file);
-
 /** The row's name for its open button: "reviews-draft.pdf, PDF, 861 B. Open in the Work pane." */
 export const openName = (file: ChatFile, place?: string) =>
   `${[file.name, ...(place ? [place] : []), ...(file.updates ? ["Updated"] : []), ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
@@ -236,7 +232,7 @@ export function BotFile({
         />
       </div>
     );
-  const details = sent ? messageFileDetail(file.sizeBytes, sent.place) : fileDetails(file);
+  const details = sent ? messageFileDetail(file.sizeBytes, sent.place) : metaLine(file);
   const kind = kindOf(file.name, file.mimeType);
   // The reader draws neither a file of no known kind nor an archive: it opens to their facts.
   const preview =
