@@ -513,6 +513,40 @@ async function startOf(path: string): Promise<string> {
   }
 }
 
+/**
+ * The name in what follows `name:` on its line, without the gaps and the quotes around it; undefined
+ * when it isn't one. The gaps are taken off in code: a pattern would try a long one again and again.
+ */
+function namedIn(rest: string): string | undefined {
+  const isGap = (at: number) => rest[at] === " " || rest[at] === "\t";
+  const isQuote = (at: number) => rest[at] === '"' || rest[at] === "'";
+  let from = 0;
+  let to = rest.length;
+  while (from < to && isGap(from)) from += 1;
+  while (from < to && isGap(to - 1)) to -= 1;
+  const quoted = from < to && isQuote(from);
+  if (quoted) from += 1;
+  if (from < to && isQuote(to - 1)) to -= 1;
+  const name = rest.slice(from, to);
+  if (name !== "") return /^[\p{L}\p{N}_. -]+$/u.test(name) ? name : undefined;
+  // With no name there, a space beside the one quote, or any without a quote, counts as it.
+  const space = quoted ? rest[from] === " " || rest[from - 2] === " " : rest.includes(" ");
+  return space && !isQuote(to) ? " " : undefined;
+}
+
+/** The first name that a skill's `header`, its text up to its second `---`, gives it. */
+function headerName(header: string): string | undefined {
+  const start = /^\uFEFF?---[ \t]*\r?\n/mu.exec(header);
+  if (start === null) return undefined;
+  for (const [, rest] of header
+    .slice(start.index + start[0].length)
+    .matchAll(/^name:([^\n\r\u2028\u2029]*)/gmu)) {
+    const name = namedIn(rest!);
+    if (name !== undefined) return name;
+  }
+  return undefined;
+}
+
 /** The skills in the folder `path` that can be given so, and the names of those that can't. */
 async function skillsToGive(path: string, left: Left) {
   const given: GivenSkill[] = [];
@@ -542,9 +576,7 @@ async function skillsToGive(path: string, left: Left) {
       continue;
     }
     const text = await startOf(join(at, "SKILL.md")).catch(() => "");
-    const header =
-      /^\uFEFF?---[ \t]*\r?\n[\s\S]*?^name:[ \t]*["']?([\p{L}\p{N}_. -]+?)["']?[ \t]*\r?$/mu;
-    const called = header.exec(text.split(/\r?\n---[ \t]*(?:\r?\n|$)/u, 1)[0]!)?.[1] ?? name;
+    const called = headerName(text.split(/\r?\n---[ \t]*(?:\r?\n|$)/u, 1)[0]!) ?? name;
     given.push({ path: at, names: [...new Set([`${name}:${name}`, `${name}:${called}`])] });
   }
   return { given, not, plugins, away };
@@ -769,7 +801,8 @@ export const unusedSkills = async (
 
 /** The name in the bot's folder of a skill that Claude Code calls `name`, given as `skills` say. */
 export function folderSkillName(name: unknown, skills: readonly GivenSkill[]): unknown {
-  const plugin = typeof name === "string" ? /^\s*\/?([^:]+):/u.exec(name)?.[1] : undefined;
+  const plugin =
+    typeof name === "string" ? /^(?=[^:]*:)\s*\/?([^:]+):/u.exec(name)?.[1] : undefined;
   return skills.some(({ path }) => basename(path) === plugin) ? plugin : name;
 }
 

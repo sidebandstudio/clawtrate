@@ -24,9 +24,10 @@ const SIDE_MIN_CHARS = 16;
  */
 export function webAddress(text: string): WebAddress | null {
   // Breaks and tabs in an address, and controls and spaces around it, are no part of where it leads.
+  // The ones at the end are looked for only from where they begin, so a long gap is read once.
   const typed = text
     // eslint-disable-next-line no-control-regex
-    .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$|[\t\n\r]/gu, "");
+    .replace(/^[\u0000-\u0020]+|(?<![\u0000-\u0020])[\u0000-\u0020]+$|[\t\n\r]/gu, "");
   const after = /^https?:[\\/]*[^\\/?#]*(.*)$/isu.exec(typed)?.[1];
   if (after === undefined) return null;
   let url: URL;

@@ -143,10 +143,14 @@ export async function folderInstructions(
       const text = await textAt(folder, path);
       if (text === undefined) return false;
       let whole = text;
+      // Each once, however often it is named: it is put in at all of those places together.
+      const names = new Map<string, string>();
       for (const [named, file] of (text ?? "").matchAll(
         /(?<=^|\s)@((?:\.{1,2}\/)*AGENTS\.md)(?=\s|$)/gu,
-      )) {
-        const beside = await textAt(folder, resolve(dirname(path), file!));
+      ))
+        names.set(named, file!);
+      for (const [named, file] of names) {
+        const beside = await textAt(folder, resolve(dirname(path), file));
         if (typeof beside === "string") whole = whole!.replaceAll(named, () => beside);
       }
       to.push({ path, text: whole });

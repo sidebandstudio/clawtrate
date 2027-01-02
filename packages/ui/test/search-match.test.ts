@@ -77,6 +77,29 @@ describe("indexLinks", () => {
       },
     ]);
   });
+
+  const addresses = (text: string) =>
+    indexLinks({ week: transcript(text) }).map((link) => link.address);
+
+  it("#9524: reads links, pictures and addresses in their order, also beside open brackets", () => {
+    expect(
+      addresses(
+        '[ ] [the [menu]( <https://a.example/1> ) ![Map](https://b.example/2 "A map"), ' +
+          "x[0] (https://c.example/3). [none]() www.d.example. [open](https://e.example/5",
+      ),
+    ).toEqual([
+      "https://a.example/1",
+      "https://b.example/2",
+      "https://c.example/3",
+      "http://www.d.example/",
+      "https://e.example/5",
+    ]);
+  });
+
+  it("#9524: reads a message with very many links that never end at once", () => {
+    const text = `[The menu](https://example.com/menu) ${"[](a".repeat(2_500)}`;
+    expect(addresses(text)).toEqual(["https://example.com/menu"]);
+  });
 });
 
 describe("exact matches", () => {

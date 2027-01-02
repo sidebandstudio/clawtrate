@@ -130,8 +130,41 @@ export type IndexedLink = {
 
 // shortcut: a pattern for markdown links and GFM's bare web addresses, not the parsed tree the
 // conversation draws; upgrade with the link confirmation of #71, which brings one parser for both.
-const LINK =
-  /\[[^\]]*\]\(\s*<?([^\s)>]+)>?[^)]*\)|\b((?:https?:\/\/|www\.)[^\s<>()]+[^\s<>().,;:!?'"])/gi;
+const LINK_OR_ADDRESS = /\[|\b((?:https?:\/\/|www\.)[^\s<>()]+[^\s<>().,;:!?'"])/gi;
+const LINK_ADDRESS = /\s*<?([^\s)>]+)/y;
+
+/** The addresses in `text` in order: each `[words](address)`, and each that stands on its own. */
+function addressesIn(text: string): string[] {
+  const out: string[] = [];
+  const next = new RegExp(LINK_OR_ADDRESS);
+  // Looked for once and kept: where the words of a link end, and its address after them.
+  let close = -1;
+  let end = -1;
+  let address: string | undefined;
+  const from = (mark: string, at: number) => {
+    const found = text.indexOf(mark, at);
+    return found === -1 ? text.length : found;
+  };
+  for (let match = next.exec(text); match; match = next.exec(text)) {
+    if (match[1] !== undefined) {
+      out.push(match[1]);
+      continue;
+    }
+    if (close < match.index) {
+      close = from("]", match.index);
+      address = undefined;
+      if (text[close + 1] === "(") {
+        if (end < close + 2) end = from(")", close + 2);
+        LINK_ADDRESS.lastIndex = close + 2;
+        if (end < text.length) address = LINK_ADDRESS.exec(text)?.[1];
+      }
+    }
+    if (address === undefined) continue;
+    out.push(address);
+    next.lastIndex = end + 1;
+  }
+  return out;
+}
 
 function canonical(raw: string): Pick<IndexedLink, "address" | "host" | "refused"> {
   let url: URL;
@@ -155,10 +188,8 @@ function linksIn(item: TranscriptItem, sessionKey: string): IndexedLink[] {
     if (block.kind !== "text") continue;
     const messageId = item.role === "user" ? item.messageId : block.messageId;
     if (!messageId) continue;
-    for (const match of block.text.matchAll(LINK)) {
-      const raw = match[1] ?? match[2];
-      if (raw) out.push({ ...canonical(raw), sessionKey, messageId, role: item.role });
-    }
+    for (const raw of addressesIn(block.text))
+      out.push({ ...canonical(raw), sessionKey, messageId, role: item.role });
   }
   return out;
 }

@@ -71,6 +71,10 @@ describe("#4904: the site a web address leads to", () => {
   ])("%s can't be read as an address", (_, text) => {
     expect(webAddress(text)).toBeNull();
   });
+
+  it("#9524: an address with a very long gap is read at once", () => {
+    expect(webAddress(`https://example.com/a${" ".repeat(300_000)}b`)?.site).toBe("example.com");
+  });
 });
 
 describe("#4904: a long address is cut in its middle, never in its site", () => {
