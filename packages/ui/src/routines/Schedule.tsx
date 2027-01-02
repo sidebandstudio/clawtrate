@@ -5,10 +5,13 @@
 import { CLOCK_HOURS, type Bot, type Routine, type WorkMachine } from "@clawtrate/core";
 import type { MouseEvent, ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { useClawtrateSelector } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
 import { mouseWasLast } from "../kept-focus.ts";
+import { machineName } from "../format.ts";
 import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
-import { awayWait } from "../bots/works-on-words.ts";
+import { requestBotSettings } from "../bots/settings-request.ts";
+import { awayWait, WORKS_ON_WORDS } from "../bots/works-on-words.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import {
   noteTone,
@@ -180,6 +183,10 @@ function lastWords(routine: Routine, now: number, wait?: string): string {
 
 /** A line's words inside a label: "Didn't run today at 8:15 AM." goes on as "didn't run today at 8:15 AM". */
 const spoken = (words: string) => (words[0]!.toLowerCase() + words.slice(1)).replace(/\.$/u, "");
+
+/** Whether its bot came back from another computer and none of its runs can begin, or its one didn't. */
+const unchosen = (routine: Routine, bot: Pick<Bot, "needsSubscription">) =>
+  bot.needsSubscription === true && (routine.enabled || routine.lastSkip === "no-subscription");
 
 /** On the engine a run in progress is its last run's turn; on a gateway, the routine's own. */
 const runningNow = (routine: Routine) =>
@@ -429,6 +436,7 @@ export function ScheduleList({
   onMenu: (routine: Routine, at: { x: number; y: number }, trigger?: HTMLElement) => void;
   announce: (text: string) => void;
 }) {
+  const computer = useClawtrateSelector((state) => machineName(state.connection));
   const groups = new Map<string, Routine[]>();
   const listed = ordered(routines).sort(
     (a, b) => Number(isPaused(a, now)) - Number(isPaused(b, now)),
@@ -602,6 +610,26 @@ export function ScheduleList({
                       >
                         Open chat
                       </button>
+                    </div>
+                  )}
+                  {unchosen(routine, owner) && hold === null && since === null && (
+                    <div
+                      className="r-row-note r-run-status r-held"
+                      role="status"
+                      data-testid="routine-needs-subscription"
+                    >
+                      <span>{WORKS_ON_WORDS.needsSubscription(owner.name, computer)}.</span>
+                      {admin && (
+                        <button
+                          type="button"
+                          className="button"
+                          data-size="sm"
+                          aria-label={`Choose a subscription for ${owner.name}, ${routine.name}`}
+                          onClick={() => requestBotSettings(owner.id, "runs-on")}
+                        >
+                          Choose a subscription
+                        </button>
+                      )}
                     </div>
                   )}
                   <RowRun
