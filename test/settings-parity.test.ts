@@ -523,8 +523,10 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
     // A code for a person: whoever invites someone gives it to them, never a bot.
     const invites = parity.person.filter(is(isPersonCodeCommand));
     expect(invites).toEqual(["personCode"]);
+    // What macOS lets the app read is theirs to say in System Settings (#9607).
+    const system = "openFolderSettings";
     for (const action of parity.person) {
-      if ([...computers, ...keys, ...marks, ...invites].includes(action)) continue;
+      if ([...computers, ...keys, ...marks, ...invites, system].includes(action)) continue;
       expect(
         action in ANSWERED || is(isBackgroundEngineCommand)(action) || is(isGoogleCommand)(action),
         action,

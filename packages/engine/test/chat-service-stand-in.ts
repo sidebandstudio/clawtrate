@@ -48,6 +48,7 @@ import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import type { ChatServiceConfig } from "../src/chat/service-config.ts";
 import type { GoogleOptions } from "../src/connections/accounts.ts";
 import { startEngine, type ServerClock } from "../src/index.ts";
+import type { PersonFolders } from "../src/tools/check-folder.ts";
 import type { Snapshot } from "../src/types.ts";
 import type { ServiceWaiting, ShellServiceLinks } from "../src/wire/frames.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
@@ -704,6 +705,7 @@ export async function chatEngine(
     opening,
     look,
     serial,
+    personFolders,
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
@@ -726,6 +728,8 @@ export async function chatEngine(
     look?: AgentAdapter["look"];
     /** The serial number of the Mac it is on, by which a copied home is found. */
     serial?: string;
+    /** The folders macOS asks about, for an engine in the app on a Mac. */
+    personFolders?: PersonFolders;
   } = {},
 ) {
   const opened: OpenSessionInput[] = [];
@@ -770,6 +774,7 @@ export async function chatEngine(
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
     ...(serial !== undefined && { serial: async () => serial }),
+    ...(personFolders && { personFolders }),
     ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),
   });
   let closed = false;

@@ -171,6 +171,8 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "read_usage",
   // Asks the update feed whether a newer Clawtrate is out; it changes nothing.
   "check_for_update",
+  // Says whether macOS lets the bots read one of three folders, and nothing of what is in it.
+  "check_folder",
   // Says whether Clawtrate connects an app, and changes nothing.
   "connect_app",
   // List a T3 Code project's threads and read one, on the bot's computer; they change nothing.
@@ -440,6 +442,8 @@ export function engineToolPrompt(
       return "Read what was used and what is left";
     case "list_devices":
       return "List your paired devices";
+    case "check_folder":
+      return "Look whether macOS lets it read a folder of yours";
     case "connect_app":
       return "Look up whether Clawtrate can connect an app";
     case "check_for_update":

@@ -35,6 +35,8 @@ import { offerUnreleased } from "@clawtrate/engine/wire";
 import { agentsFor, type EngineAgents } from "./mode.ts";
 import { scriptedAgents } from "./scripted-agents.ts";
 
+export type PersonFolders = NonNullable<StartEngineOptions["personFolders"]>;
+
 /** What the main process sends first: the engine's home, the owner's secret, the port it had. */
 export interface EngineStart {
   home: string;
@@ -45,6 +47,8 @@ export interface EngineStart {
   agents: EngineAgents;
   /** Whether it reaches the person's own home, as the main process decided (`engineReachesHome`). */
   reachesHome: boolean;
+  /** The Desktop, Documents and Downloads, as macOS names them, for one that does on a Mac. */
+  personFolders?: PersonFolders;
   useComputer?: true;
   /** Only a desktop host that owns the session can answer its local Stop. */
   computerActivity?: true;
@@ -193,8 +197,8 @@ function readAgents(agents: unknown): EngineAgents {
 }
 
 function readStart(data: unknown): EngineStart | null {
-  const { home, secret, port, agents, reachesHome, useComputer, computerActivity } = (data ??
-    {}) as Partial<Record<keyof EngineStart, unknown>>;
+  const { home, secret, port, agents, reachesHome, useComputer, computerActivity, personFolders } =
+    (data ?? {}) as Partial<Record<keyof EngineStart, unknown>>;
   if (typeof home !== "string" || home === "" || typeof secret !== "string") return null;
   if (port !== undefined && !(Number.isInteger(port) && (port as number) > 0)) return null;
   return {
@@ -205,6 +209,8 @@ function readStart(data: unknown): EngineStart | null {
     ...(useComputer === true && { useComputer: true as const }),
     ...(useComputer === true && computerActivity === true && { computerActivity: true as const }),
     reachesHome: reachesHome === true,
+    ...(reachesHome === true &&
+      personFolders !== undefined && { personFolders: personFolders as PersonFolders }),
   };
 }
 
@@ -214,6 +220,7 @@ export type FromThisComputer = Pick<
   | "google"
   | "chat"
   | "computerHost"
+  | "personFolders"
   | "computer"
   | "importFrom"
   | "setUp"
@@ -399,6 +406,7 @@ export function serveEngine(
           programs,
           {
             ...machine(start.reachesHome, programs, start.home),
+            ...(start.personFolders && { personFolders: start.personFolders }),
             ...(start.useComputer && {
               computerHost: computerOnPort(main, start.computerActivity),
             }),

@@ -35,7 +35,7 @@ const automated = (platform: NodeJS.Platform) =>
   });
 
 /** The engine's process run in this one, on the channel the main process hands it. */
-function inProcess() {
+function inProcess(agent = new ScriptedAgent({ turns: [] })) {
   const port = () => {
     const ends = [new EventEmitter(), new EventEmitter()] as const;
     const end = (self: EventEmitter, other: EventEmitter) =>
@@ -55,7 +55,7 @@ function inProcess() {
           parent.emit("message", { data: message, ports }),
         kill: () => true,
       });
-      const agents = new Map([["codex", new ScriptedAgent({ turns: [] })]]);
+      const agents = new Map([["codex", agent]]);
       void serveEngine(
         parent as unknown as ParentPort,
         () => agents,
@@ -412,6 +412,39 @@ describe("what the engine gets of the person's computer", () => {
       expect(sent.map((start) => start.reachesHome)).toEqual([reachesHome === true]);
       await engine.stop();
       await ready;
+    }
+  });
+
+  it("#9607: hands on this Mac's folders from the main process only where it reaches the person's home", async () => {
+    for (const reachesHome of [true, false]) {
+      const told: string[] = [];
+      const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi!"] }]] });
+      const open = agent.openSession.bind(agent);
+      agent.openSession = (input) => {
+        told.push(input.instructions ?? "");
+        return open(input);
+      };
+      const desktop = startDesktopEngine({
+        ...{ home: join(tempDir("engine-home-"), "home"), agents: "scripted", version: "0.2.0" },
+        personFolders: { desktop: "/p/Desktop", documents: "/p/Docs", downloads: "/p/Loads" },
+        ...{ reachesHome, ...inProcess(agent) },
+      });
+      try {
+        const runtime = await desktop.started;
+        const session = runtime.session({});
+        const { gatewayId, target } = runtime.client.state.connection;
+        const { botId } = await session.apply({
+          ...{ type: "createBot", name: "Ada", avatar: null, account: null, provider: "codex" },
+          ...{ model: "", effort: null, job: "", stamp: { gatewayId, target } },
+        });
+        await session.apply({ type: "createTask", botId, text: "Hello", label: null });
+        await vi.waitFor(() => expect(told).not.toEqual([]));
+        session.dispose();
+      } finally {
+        await desktop.stop();
+      }
+      // A bot is told of the tool only where it has it.
+      expect(told[0]!.includes("check_folder")).toBe(reachesHome);
     }
   });
 });

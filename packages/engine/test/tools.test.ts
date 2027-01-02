@@ -3194,7 +3194,8 @@ if (process.argv[2] === "serve") {
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
     // Two of them are offered only where a bot can use the Mac (#4657, #3873), one only where Google
-    // sign-in is set up (#9106), and one is made for what the build connects (#9120).
+    // sign-in is set up (#9106), one is made for what the build connects (#9120), and one is for the
+    // app on a Mac (#9607).
     for (const kept of OWN_TOOLS)
       expect([
         ...names,
@@ -3202,6 +3203,7 @@ if (process.argv[2] === "serve") {
         "set_mac_level",
         "connect_google",
         "connect_app",
+        "check_folder",
       ]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",

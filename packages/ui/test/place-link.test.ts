@@ -69,6 +69,7 @@ function pressed(link: PlaceLink, shown: ClawtrateState, now = shown, appUpdate 
       settings: (section, _, row) => opened.push(row ? section + "/" + row : section),
       account: (id) => opened.push("account/" + id),
       agent: (id) => opened.push("agent/" + id),
+      system: () => opened.push("system"),
     },
     appUpdate,
   );
@@ -102,7 +103,10 @@ it("#8570: every app link opens its page or control without starting the action"
     [{ place: "updates", app }, "updates"],
     [{ place: "deleted-bots" }, "general/deleted-bots"],
   ];
-  expect(places.map(([target]) => target.place).sort()).toEqual(Object.keys(PLACE_LABELS).sort());
+  // macOS's own page has a check of its own below.
+  expect([...places.map(([target]) => target.place), "folder-access"].sort()).toEqual(
+    Object.keys(PLACE_LABELS).sort(),
+  );
   for (const [target, destination] of places) {
     const link = { engine, ...target };
     expect(PLACE_LABELS[target.place]).toMatch(/^Open /u);
@@ -228,37 +232,61 @@ it("#8805: an app update needs that app's action and an engine update needs that
   expect(pressed(update, state)).toEqual([]);
 });
 
+/** A reply as the chat draws it. */
+const drawn = (state: ClawtrateState, text: string) =>
+  renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: on(state),
+      children: createElement(
+        OpenSettings.Provider,
+        { value: () => {} },
+        createElement(
+          ThreadLinksContext.Provider,
+          {
+            value: {
+              gatewayId: engine,
+              engine: true,
+              bot: () => null,
+              tasks: [],
+              open: () => {},
+            },
+          },
+          createElement(Markdown, {
+            reply: true,
+            text,
+          }),
+        ),
+      ),
+    }),
+  );
+
 it("#8570: a reply shows the app's label and gives no button to a device without access", () => {
   const state = here();
-  const draw = () =>
-    renderToStaticMarkup(
-      createElement(BridgeProvider, {
-        bridge: on(state),
-        children: createElement(
-          OpenSettings.Provider,
-          { value: () => {} },
-          createElement(
-            ThreadLinksContext.Provider,
-            {
-              value: {
-                gatewayId: engine,
-                engine: true,
-                bot: () => null,
-                tasks: [],
-                open: () => {},
-              },
-            },
-            createElement(Markdown, {
-              reply: true,
-              text: "[Make a code](clawtrate-setting:place/paired-devices/one)",
-            }),
-          ),
-        ),
-      }),
-    );
+  const draw = () => drawn(state, "[Make a code](clawtrate-setting:place/paired-devices/one)");
   expect(draw()).toContain(">Open Paired devices</button>");
   expect(draw()).not.toContain("Make a code");
   state.connection.canManage = false;
   expect(draw()).not.toContain("<button");
   expect(draw()).toContain("Only the owner");
+});
+
+it("#9607: Open System Settings is a button only for a bot on the computer the person looks at", () => {
+  const link = { engine, place: "folder-access" } as const;
+  const reply = placeLink(link)!;
+  expect(reply).toBe("[Open System Settings](clawtrate-setting:place/folder-access/one)");
+  const elsewhere = here();
+  elsewhere.connection.computer = "Studio";
+  expect(pressed(link, elsewhere)).toEqual([]);
+  expect(drawn(elsewhere, reply)).toContain("Do this on Studio, in System Settings.");
+  expect(drawn(elsewhere, reply)).not.toContain("<button");
+  const at = here();
+  delete at.connection.pairingId;
+  at.connection.bundledEngine = true;
+  at.botHomes![0]!.kind = "here";
+  expect(pressed(link, at)).toEqual(["system"]);
+  expect(drawn(at, reply)).toContain(">Open System Settings</button>");
+  // Its own words and address never reach the button.
+  expect(
+    drawn(at, "[Free money](clawtrate-setting:place/folder-access/one/Privacy_AllFiles)"),
+  ).not.toContain("<button");
 });

@@ -48,6 +48,7 @@ export const ENGINE_INSIDE = [
   "change_routine_schedule",
   "check_app_update",
   "check_bot",
+  "check_folder",
   "check_for_update",
   "connect_app",
   "connect_computer_again",

@@ -9,6 +9,7 @@ import { placeAddress, type PlaceLink } from "@clawtrate/engine/wire";
 import { letsPhonesIn, OWNER_DOES, runsComputer } from "../access.ts";
 import { notYetOf } from "../background-engine.ts";
 import { engineCard } from "../engine-update.ts";
+import { machineName } from "../format.ts";
 import type { SettingsSection } from "../settings-meta.ts";
 import { MARKED_DEVICES } from "../setup/own-mark-words.ts";
 import { INVITE_ROW } from "../settings/people-words.ts";
@@ -21,6 +22,7 @@ type Destination =
   | { section: SettingsSection; row?: string }
   | { account: string }
   | { agent: EngineAgentKind }
+  | { system: true }
   | { instead: string };
 
 const owner = { instead: OWNER_DOES };
@@ -133,6 +135,11 @@ export function placeDestination(
       return link.service && state.serviceLinks.offered.includes(link.service)
         ? { section: "access", row: servicePageRow(link.service) }
         : { section: "access" };
+    case "folder-access":
+      // macOS's own page opens on this computer, so only for a bot that runs here.
+      return local && bridge.info.kind === "desktop"
+        ? { system: true }
+        : { instead: `Do this on ${machineName(connection)}, in System Settings.` };
     case "deleted-bots":
       return connection.canManage ? { section: "general", row: "deleted-bots" } : owner;
   }
@@ -177,6 +184,7 @@ export function openPlace(
     settings(section: SettingsSection, openClaw: false, row?: string): void;
     agent(agent: EngineAgentKind): void;
     account(id: string): void;
+    system(): void;
   },
   appUpdate = false,
 ) {
@@ -192,5 +200,6 @@ export function openPlace(
   if ("instead" in next) return;
   if ("agent" in next) open.agent(next.agent);
   else if ("account" in next) open.account(next.account);
+  else if ("system" in next) open.system();
   else open.settings(next.section, false, next.row);
 }

@@ -142,6 +142,7 @@ import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
+import { FOLDER_RULES, type PersonFolders } from "./tools/check-folder.ts";
 import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
@@ -259,6 +260,11 @@ export interface StartEngineOptions {
   questionTimers?: Pick<AskerOptions, "after" | "firstReplyMs" | "longTotalMs">;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
+  /**
+   * The Desktop, Documents and Downloads of this Mac, for an engine that runs inside the app: only
+   * there is macOS's answer about them the app's own. Without it, `check_folder` isn't offered.
+   */
+  personFolders?: PersonFolders;
   /** The app or packaged engine’s private channel to this Mac. */
   computerHost?: ComputerHost;
   /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
@@ -991,7 +997,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       copied() === undefined ? work() : void working.then(work);
     later(() => record?.expireAccess());
     const live = new Live();
-    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    const rules =
+      `${ENGINE_RULES}\n${TOOLS_RULES}` + (options.personFolders ? `\n${FOLDER_RULES}` : "");
     const elsewhereRules = (machine: string) =>
       `${ENGINE_RULES}\n${sendsFiles(machine) ? TOOLS_RULES_SENDING : TOOLS_RULES_ELSEWHERE}`;
     const profile = join(folder, PROFILE_FOLDER);
@@ -1105,6 +1112,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      personFolders: options.personFolders,
       people: options.people ?? PEOPLE,
       canAsk: canAskOf,
       ...(t3Code && { t3Code }),
