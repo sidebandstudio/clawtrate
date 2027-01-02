@@ -49,6 +49,7 @@ export function DescribeTeam({
   onFresh,
   opening,
   problem,
+  google,
 }: {
   /** What the sheet is kept under. */
   keptAs: string;
@@ -61,6 +62,8 @@ export function DescribeTeam({
   onFresh: ((bot: Bot, goal: string, onOpened: () => void) => void) | null;
   opening: boolean;
   problem: string | null;
+  /** Whether a Google account is connected there: only then is Google spoken of. */
+  google: boolean;
   /** Opens that bot's chat with the description, empty where none was given. */
   onAsk: (botId: string, goal: string) => void;
 }) {
@@ -169,8 +172,8 @@ export function DescribeTeam({
           ) : (
             onFresh && (
               <p>
-                After a bot reads Google in a chat, ask for a team in a new chat. Nothing is sent
-                until you send it.
+                {google && "After a bot reads Google in a chat, ask for a team in a new chat. "}
+                Nothing is sent until you send it.
               </p>
             )
           )}

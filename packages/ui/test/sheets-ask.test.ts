@@ -15,6 +15,7 @@ import {
   type ClawtrateState,
   type EngineLine,
   type GatewayAccount,
+  type GoogleAccount,
   type Routine,
   type Task,
 } from "@clawtrate/core";
@@ -1874,6 +1875,25 @@ describe("Describe a team", () => {
     const back = await teamsPage();
     await back.open();
     expect(back.value(GOAL)).toBe("Find a flat");
+  });
+
+  it("#7754: Describe a team speaks of Google only where an account is connected", async () => {
+    const said = "Nothing is sent until you send it.";
+    const google = "After a bot reads Google in a chat, ask for a team in a new chat.";
+    const account = (state: GoogleAccount["state"]) => ({ id: "a1", state }) as GoogleAccount;
+    for (const [accounts, speaks] of [
+      [undefined, false],
+      [[], false],
+      [[account("needs-reconnect")], false],
+      [[account("connected")], true],
+    ] as const) {
+      const connections = accounts && { reviewed: 1, accounts: [...accounts] };
+      const page = await teamsPage(stateOf({}, connections && { connections }));
+      await page.open();
+      expect(page.text()).toContain(said);
+      expect(page.text().includes(google)).toBe(speaks);
+      await leaveAll();
+    }
   });
 
   it("#5912: a description that went to a new chat isn't kept, and one that didn't is", async () => {

@@ -810,6 +810,7 @@ export function BotTeamsSection({
           asked={asked?.id ?? ""}
           opening={fresh.opening}
           problem={fresh.error}
+          google={state.connections?.accounts.some((each) => each.state === "connected") === true}
           onFresh={
             canCreate
               ? (bot, goal, onOpened) =>

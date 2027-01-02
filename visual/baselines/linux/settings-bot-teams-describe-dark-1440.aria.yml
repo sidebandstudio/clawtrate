@@ -58,7 +58,7 @@
     - button "Sales outreach"
     - button "Release check"
     - button "Real estate"
-    - paragraph: After a bot reads Google in a chat, ask for a team in a new chat. Nothing is sent until you send it.
+    - paragraph: Nothing is sent until you send it.
     - button "Cancel"
     - button "Open a new chat"
     - button "Open chat"
