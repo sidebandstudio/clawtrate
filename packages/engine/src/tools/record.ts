@@ -925,7 +925,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const gap = shortestGap(schedule);
     if (gap !== undefined && gap < BOT_MIN_EVERY_MS) {
       return {
-        refused: `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`,
+        // The Routines page takes one from every 5 minutes (`MIN_GAP_MINUTES` in the interface).
+        refused:
+          `You can't set up a routine that runs more often than every ${BOT_MIN_EVERY_MS / 60_000} ` +
+          "minutes. The person can make one on the Routines page that runs every 5, or you can set " +
+          `up one for every ${BOT_MIN_EVERY_MS / 60_000}.`,
       };
     }
     // In work a routine's run led to, a check-in that would run soon after it is that routine

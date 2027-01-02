@@ -3,7 +3,12 @@
 // at once when the owner's own message began the run; one that stops what is running always asks
 // first, on a card. The engine sees it through after the run that asked (`asked-update.ts`), and the
 // task says how it went, after the restart too. The app's own update is the person's.
-import { UPDATE_PLACE, UPDATE_WORDS, type AskedUpdates } from "../asked-update.ts";
+import {
+  UPDATE_ENDS_HERE,
+  UPDATE_PLACE,
+  UPDATE_WORDS,
+  type AskedUpdates,
+} from "../asked-update.ts";
 import { settingRefusal } from "../setting-refusal.ts";
 import { settingNotTheOwner } from "../setting-changes.ts";
 import { ownersTurn } from "../turns/speaker.ts";
@@ -16,7 +21,7 @@ import { z } from "zod";
 
 export const UPDATE_TOOL_WORDS = {
   notHere: "Clawtrate can't update itself here. Nothing was changed.",
-  notChecked: (why: string) => `Clawtrate couldn't look for an update. ${why}`,
+  notChecked: (why: string) => `Clawtrate couldn't look for an update. ${why} ${UPDATE_ENDS_HERE}`,
   byApp: (computer: string | undefined) =>
     `The Clawtrate app${computer === undefined ? "" : ` on ${computer}`} brings its own updates, this part ` +
     "included. Call check_app_update now, with download true when the person asked for the update " +

@@ -41,8 +41,9 @@ export const DEVICE_WORDS = {
     `Only the person can turn off sharing now, in Clawtrate on ${computer}, under Settings › Computers. ${UNCHANGED}`,
   /** Where no app may turn sharing off, as for bots that run in the background. */
   sharingByDevice: (computer: string) =>
-    `A bot can't turn off sharing on ${computer}. ${UNCHANGED} It can remove each paired phone and ` +
-    "app, one at a time.",
+    `Clawtrate runs in the background on ${computer}, and the app can't turn sharing off there. ` +
+    `${UNCHANGED} You can remove each paired phone and app instead. Each then needs a new setup ` +
+    "code to come back.",
   moreInSettings: "Settings › Computers has others, which only the person can change there.",
   invite:
     "Nobody is invited yet. Say in one sentence that they choose there who it is and what that " +

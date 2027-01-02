@@ -31,8 +31,7 @@ const NOT_YOUR_ROUTINE =
 const ALREADY_PAUSED = "That routine is already paused.";
 const ALREADY_ON = "That routine is already on.";
 const CAME_OVER =
-  "That routine came over with you, and it stays off until the person turns it on, on the " +
-  "Routines page. Nothing was changed.";
+  "That routine came over with you turned off. Only the person can turn it on. Nothing was changed.";
 const SAME_SCHEDULE = "That routine already runs then.";
 const SAME_MESSAGE = "That routine's message is already that.";
 const NOTHING_TO_UNDO = "The routine has changed since, so there is nothing to undo.";
@@ -471,6 +470,45 @@ describe("a bot's tools for its own routines", () => {
     expect(e.checkIn(own)?.enabled).toBe(false);
     expect(e.lines()).toEqual([]);
   });
+
+  it.each([
+    [
+      "openclaw:home:morning",
+      "That routine came over from OpenClaw and may still run there, so it could run twice. " +
+        "The person can turn it on here once it's off in OpenClaw. Nothing was changed.",
+    ],
+    [
+      "hermes:home:morning",
+      "That routine came over from Hermes and may still run there, so it could run twice. " +
+        "The person can turn it on here once it's off in Hermes. Nothing was changed.",
+    ],
+    [
+      "machine:m-1:ada:1:routine:r-1",
+      "That routine came here turned off with you, from another computer. The person can turn it " +
+        "on once they have checked its chat. Nothing was changed.",
+    ],
+  ])(
+    "#9522: asked to turn on a routine that came over (%s), a bot says why it is off and opens it",
+    async (source, why) => {
+      const e = await engine();
+      const made = e.record.commit({
+        id: "effect:import-1",
+        kind: "checkin.create",
+        payload: {
+          ...{ botId: "ada", name: "Morning tide", text: "Check the tides.", schedule: DAILY_8 },
+          source,
+        },
+        at: e.clock.now(),
+      });
+      const id = String(made.receipt.made[0]);
+      expect(await e.call("resume_routine", { routine_id: id }, true)).toEqual({
+        text: why,
+        error: true,
+        advice: `End your reply with [Open in Routines](clawtrate-setting:routine/${e.record.engineId}/ada/${id})`,
+      });
+      expect(e.checkIn(id)).toMatchObject({ enabled: false, pausedReason: "imported" });
+    },
+  );
 
   it("#4118: resume_routine never turns on one brought over with its bot: only the person does", async () => {
     const e = await engine();
@@ -1248,6 +1286,44 @@ describe("a bot's routines over weeks", () => {
     return id;
   };
 
+  it("#9522: a bot with ten routines of its own asks which to remove, and removing it makes room", async () => {
+    const e = await engine();
+    const hourly = { text: "Look at the tides.", every_minutes: 60 };
+    for (let n = 1; n <= 10; n++)
+      expect((await e.call("schedule_check_in", { ...hourly, name: `Look ${n}` })).error).toBe(
+        false,
+      );
+    const full = await e.call("schedule_check_in", hourly);
+    expect(full).toMatchObject({ error: true, text: expect.stringContaining("which of them") });
+    expect(full.text).not.toContain("check-in");
+    const { routines } = JSON.parse((await e.call("list_routines", {})).text) as {
+      routines: { id: string }[];
+    };
+    const removed = await e.call("remove_routine", { routine_id: routines[0]!.id });
+    expect(removed.error).toBe(false);
+    expect((await e.call("schedule_check_in", hourly)).error).toBe(false);
+  });
+
+  it("#9522: asked for a routine every 5 minutes, a bot says who can make one and what it can do itself", async () => {
+    const e = await engine();
+    const often = { text: "Look at the tides.", every_minutes: 5 };
+    expect(await e.call("schedule_check_in", often)).toEqual({
+      text:
+        "You can't set up a routine that runs more often than every 10 minutes. The person can make " +
+        "one on the Routines page that runs every 5, or you can set up one for every 10.",
+      error: true,
+    });
+    expect((await e.call("schedule_check_in", { ...often, every_minutes: 10 })).error).toBe(false);
+  });
+
+  it("#9522: a bot knows before it asks anything that the person can make a routine for every 5 minutes, and where", () => {
+    const { description } = TOOLS.find(({ name }) => name === "schedule_check_in")!;
+    expect(description).toContain(
+      "none runs more often than every 10 minutes: for one more often, say that the person can make " +
+        "it on the Routines page.",
+    );
+  });
+
   it("#8839: reminders that already ran don't use up the ten routines a bot may hold, and it reads them as finished", async () => {
     const e = await engine();
     for (let n = 1; n <= 10; n++) await reminder(e, `Reminder ${n}.`);
@@ -1257,7 +1333,8 @@ describe("a bot's routines over weeks", () => {
       expect(text).toMatch(/^Scheduled the check-in/);
     }
     expect((await e.call("schedule_check_in", weekly)).text).toBe(
-      "You already have 10 check-ins you scheduled, the most a bot may. The person can remove one.",
+      "You already have 10 routines you set up, the most you can have. Ask the person which of them " +
+        "to remove: you can remove it for them.",
     );
     const { routines } = JSON.parse((await e.call("list_routines", {})).text) as {
       routines: { id: string; state: string }[];

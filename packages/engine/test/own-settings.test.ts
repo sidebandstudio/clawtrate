@@ -390,6 +390,21 @@ describe("#4094: a bot changes its own settings from its chat", () => {
     });
   });
 
+  it("#9522: given a new job, a bot with a longer personality says what it would have replaced and opens it", async () => {
+    const personality = "# Who I am\n\nI look after the garden.\n\n## Voice\nWarm.\n";
+    const e = await engineWith({
+      "Garden instead": [tool("personality", "set_job", { job: "Plans the garden." })],
+    });
+    const { hash } = (await send(e.peer, "read", "bot.file", { botId: e.botId, name: "SOUL.md" }))
+      .value as { hash: string };
+    const written = { botId: e.botId, name: "SOUL.md", text: personality, hash };
+    expect(await send(e.peer, "call", "bot.file.write", written)).toMatchObject({ ok: true });
+    const shown = await e.turn("Garden instead");
+    expect(refusal(shown, "personality")).toContain("a new job would replace all of it");
+    expect(said(shown)).toContain("[Open Personality](clawtrate-setting:");
+    expect(await e.file("SOUL.md")).toBe(personality);
+  });
+
   it("#4094: set_job refuses an empty job and a longer personality, and Undo refuses once the job changed again", async () => {
     const personality = `${"Who I am. ".repeat(100)}\n\n## Voice\nWarm.\n`;
     const e = await engineWith({
@@ -418,7 +433,8 @@ describe("#4094: a bot changes its own settings from its chat", () => {
 
     shown = await e.turn("Garden instead");
     expect(refusal(shown, "personality")).toBe(
-      "Only the person can edit your full personality. Nothing was changed.",
+      "Nothing was changed: your personality is more than a short job, and a new job would replace " +
+        "all of it. The person can edit it.",
     );
     expect(await e.file("SOUL.md")).toBe(personality);
   });

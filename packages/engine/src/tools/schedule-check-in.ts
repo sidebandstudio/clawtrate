@@ -183,7 +183,8 @@ export const scheduleCheckIn = defineTool({
     "report.xlsx, unless its runs come to a bot team's chat. This task shows a line saying what was " +
     "scheduled. Returns the check-in's id and its " +
     `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
-    `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes; one you schedule in a ` +
+    `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes: for one more often, say that ` +
+    "the person can make it on the Routines page. One you schedule in a " +
     "routine's run, or in work that run led to, first runs at least " +
     `${BOT_MIN_EVERY_MS / 60_000} minutes after that run. ` +
     "Runs need Clawtrate running and its computer awake. After sleep, a one-time or repeating " +

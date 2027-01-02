@@ -798,11 +798,28 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     expect(reply).not.toContain("the button is");
   });
 
-  it("#9140: with no newer build, the first answer is enough and no other update tool is called", () => {
+  it("#9522: with no newer build, the first answer is enough and no other update tool is called", () => {
     expect(W.newest("1.4.0", "Studio")).toBe(
-      "No newer build was offered. Clawtrate on Studio is on 1.4.0. That is the whole answer: say " +
+      "There is no newer version yet. Clawtrate on Studio is on 1.4.0. That is the whole answer: say " +
         "it in one sentence and call no other update tool.",
     );
+  });
+
+  it("#9522: an update that failed opens Updates, asked for or only looked for, and is the whole answer: not tried again, and no other update tool called", async () => {
+    const e = await engineWith({ [READ]: update(), [DARK]: update({ download: true }) });
+    await carries(e.app);
+    const end =
+      "Settings › Updates there says why. That is the whole answer: say it in one sentence, don't " +
+      "try again yourself and call no other update tool.";
+    const ends = [
+      [READ, `Something went wrong with the update on Studio. ${end}`],
+      [DARK, `Updating Clawtrate didn't work on Studio. ${end}`],
+    ] as const;
+    for (const [n, [asked, said]] of ends.entries()) {
+      await e.say(asked);
+      await answers(e.app, { update: { state: "failed" } });
+      expect(await e.said(n + 1)).toBe(linked(e, said, "updates"));
+    }
   });
 
   it("#3873: a check only tells the bot what there is, and a ready one is the person's to restart to", async () => {
@@ -819,7 +836,7 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
         "Clawtrate 1.4.0 is ready on Studio. It installs by itself once that Mac is idle. " +
           "The person can also restart sooner in Settings › Updates there.",
       ],
-      [{ state: "failed" }, W.updateFailed(d)],
+      [{ state: "failed" }, linked(e, W.updateFailed(d, false), "updates")],
       [{ state: "busy" }, W.updateBusy(d)],
     ];
     for (const [n, [answer, said]] of ends.entries()) {
