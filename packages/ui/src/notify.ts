@@ -22,7 +22,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
-import { liveRead } from "./TaskModel.tsx";
+import { liveRead } from "./task-model.ts";
 
 /** The host's switches and the system's answer, once read; null before, and where there are none. */
 export function useNotificationsSnapshot(
