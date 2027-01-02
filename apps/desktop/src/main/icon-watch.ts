@@ -95,7 +95,9 @@ export function makeIcon(
   try {
     make();
   } finally {
-    Atomics.store(made, 0, 1);
+    // 0 until one of the two threads settles it: 1, the app goes on, or 2, the thread ends it. Then
+    // nothing goes on here either, as a bot could start, unless the thread gives that up with a 1.
+    if (Atomics.compareExchange(made, 0, 0, 1) === 2) Atomics.wait(made, 0, 2);
     Atomics.notify(made, 0);
   }
 }

@@ -21,10 +21,21 @@ const {
 // Single seconds, not ten at once: a Mac that slept meanwhile has used up one of them.
 let waits = 0;
 while (waits < WAITS && Atomics.wait(made, 0, 0, step) === "timed-out") waits++;
-if (waits === WAITS) {
-  // First the mark: without it the next start would make the icon too, and could stand again.
-  writeFileSync(mark, `stood ${Date.now()}${closed ? " closed" : ""}`, { mode: 0o600 });
+// An icon that comes from here on finds the app's end claimed, and waits for it (`makeIcon`).
+if (waits === WAITS && Atomics.compareExchange(made, 0, 0, 2) === 0) {
+  let opens = false;
+  try {
+    // First the mark: without it the next start would make the icon too, and could stand again.
+    writeFileSync(mark, `stood ${Date.now()}${closed ? " closed" : ""}`, { mode: 0o600 });
+    opens = openAfterQuit(app, process.pid, open);
+  } catch {
+    // Not ended, as nothing would open it again as it should.
+  }
   // The main thread takes no polite end. The engine's process ends with this one, as after a crash,
   // and no bot is at work in it.
-  if (openAfterQuit(app, process.pid, open)) process.kill(process.pid, "SIGKILL");
+  if (opens) process.kill(process.pid, "SIGKILL");
+  else {
+    Atomics.store(made, 0, 1);
+    Atomics.notify(made, 0);
+  }
 }

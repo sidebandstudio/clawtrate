@@ -1,6 +1,6 @@
 // The thread beside the menu bar icon, with a main thread that really stands still: each start here
 // is a process of its own, whose icon is a wait nothing ends.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 /** A start whose icon is `icon`; the thread's ten waits take `step` ms each. */
-function start(icon: string, { step = 20, closed = false, kept = mark } = {}) {
+function start(icon: string, { step = 20, closed = false, kept = mark, app = "/There.app" } = {}) {
   const opened = join(dir, "opened");
   const open = join(dir, "open");
   const pid = join(dir, "pid");
@@ -41,7 +41,7 @@ function start(icon: string, { step = 20, closed = false, kept = mark } = {}) {
     `#!/bin/sh\nif /bin/kill -0 "$(cat '${pid}')" 2>/dev/null; then echo "$1 beside it"; else echo "$1 alone"; fi >> '${opened}'\n`,
     { mode: 0o700 },
   );
-  const watch = JSON.stringify({ app: "/There.app", mark: kept, closed, step, open });
+  const watch = JSON.stringify({ app, mark: kept, closed, step, open });
   const entry = join(dir, "start.mjs");
   // A file, not `-e`: the thread would be given that option too.
   writeFileSync(
@@ -87,6 +87,41 @@ describe("a start that stands still while macOS makes its menu bar icon", () => 
     const app = start(STANDS, { kept: join(dir, "none", "icon-stood") });
     await sleep(1_500);
     expect([app.child.exitCode, app.child.signalCode]).toEqual([null, null]);
+    expect(app.opened()).toBe("");
+  });
+});
+
+describe("an icon that comes just as its start is being ended", () => {
+  // The thread's ten waits are over after 200 ms, and the icon comes after 700.
+  const LATE = `${STANDS.slice(0, -1)}, 700)`;
+  /** The thread stops between its claim and the end, as it writes its mark, until this is read. */
+  const holdsThread = () => execFileSync("mkfifo", [mark]);
+
+  it("#9494: finds the app standing still until it has ended, so no bot starts", async () => {
+    holdsThread();
+    const app = start(LATE);
+    await sleep(2_000);
+    expect([app.child.exitCode, app.child.signalCode, app.said()]).toEqual([null, null, ""]);
+    expect(readFileSync(mark, "utf8")).toMatch(/^stood \d+$/);
+    expect(await app.ended).toBe("SIGKILL");
+    expect(app.said()).toBe("");
+  });
+
+  it("#9494: goes on when nothing could open the app again", async () => {
+    holdsThread();
+    // No program can be started with this name.
+    const app = start(LATE, { app: "/There\0.app" });
+    await sleep(2_000);
+    expect(app.said()).toBe("");
+    readFileSync(mark);
+    expect(await app.ended).toBe("0");
+    expect(app.said()).toBe("made\n");
+  });
+
+  it("#9494: goes on when the next start couldn't be told", async () => {
+    const app = start(LATE, { kept: join(dir, "none", "icon-stood") });
+    expect(await app.ended).toBe("0");
+    expect(app.said()).toBe("made\n");
     expect(app.opened()).toBe("");
   });
 });
