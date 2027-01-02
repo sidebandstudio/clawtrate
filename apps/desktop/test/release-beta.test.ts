@@ -965,7 +965,7 @@ describe("checking an app as it ships", () => {
 async function compiledAsar(
   feeds: string[],
   sender = PUSH_SENDER_URL,
-  chat: readonly string[] = Object.values(CHAT_SERVICE),
+  chat: readonly string[] = [],
 ): Promise<string> {
   const dir = tempDir("clawtrate-asar-");
   mkdirSync(join(dir, "app", "out", "main"), { recursive: true });
@@ -1201,8 +1201,16 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       CLAWTRATE_ENGINE_TEAM_ID: TEAM,
       CLAWTRATE_ENGINE_FEED: join(engine!.out, "engine-feed.json"),
       CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL,
-      ...CHAT_SERVICE,
     });
+  });
+
+  it("#4187: the app's build is given neither chat value, also when the shell has them", async () => {
+    for (const [name, value] of Object.entries(CHAT_SERVICE)) vi.stubEnv(name, value);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const { runner, seen } = tools(builds(place.appDir));
+    await prepare(runner, NOW, place);
+    expect(seen.env).toMatchObject({ CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL });
+    for (const name of Object.keys(CHAT_SERVICE)) expect(seen.env).not.toHaveProperty(name);
   });
 
   it("stages the engine's files and lists them in release.json beside the Mac files", async () => {
@@ -1256,19 +1264,15 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
   });
 
   it.each(Object.keys(CHAT_SERVICE) as (keyof typeof CHAT_SERVICE)[])(
-    "#9306: stages nothing from an app whose own engine is built without %s",
+    "#4187: stages nothing from an app whose own engine is built with %s",
     async (name) => {
-      const missing = CHAT_SERVICE[name];
-      const rest = Object.values(CHAT_SERVICE).filter((value) => value !== missing);
-      for (const chat of [rest, [...rest, `${missing}0`]]) {
-        const feeds = [BETA_FEED_URL, enginePackageText("0.2.0")];
-        const asar = await compiledAsar(feeds, PUSH_SENDER_URL, chat);
-        const text = await stopped(() =>
-          prepare(tools(builds(place.appDir), {}, asar).runner, NOW, place),
-        );
-        expect(text).toMatch(new RegExp(`its own engine is not built with ${name}\\.$`));
-        expect(existsSync(join(place.staging, VERSION))).toBe(false);
-      }
+      const feeds = [BETA_FEED_URL, enginePackageText("0.2.0")];
+      const asar = await compiledAsar(feeds, PUSH_SENDER_URL, [CHAT_SERVICE[name]]);
+      const text = await stopped(() =>
+        prepare(tools(builds(place.appDir), {}, asar).runner, NOW, place),
+      );
+      expect(text).toMatch(new RegExp(`its own engine is built with ${name}\\.$`));
+      expect(existsSync(join(place.staging, VERSION))).toBe(false);
     },
   );
 

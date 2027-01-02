@@ -107,6 +107,7 @@ import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
+import { engineChat } from "./windows-beta.ts";
 import { SCHEMA_VERSION } from "../../../packages/engine/src/schema.ts";
 import type { EnginePackage } from "../src/main/engine-package.ts";
 
@@ -554,7 +555,6 @@ export function buildEnvironment(
           CLAWTRATE_ENGINE_TEAM_ID: engine.team,
           CLAWTRATE_ENGINE_FEED: engine.feed,
           CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL,
-          ...CHAT_SERVICE,
         }
       : {}),
   };
@@ -671,12 +671,12 @@ export function requireCompiledSender(app: string): void {
     stop(`${app}: its own engine is not built with ${PUSH_SENDER_URL}.`);
 }
 
-/** The app's own engine must offer Slack and Discord through the same service as a packaged engine. */
-export function requireCompiledChat(app: string): void {
+/** The app's own engine must offer neither Slack nor Discord, as a packaged engine doesn't. */
+export function requireNoCompiledChat(app: string): void {
   const scripts = appScripts(join(app, "Contents/Resources/app.asar"));
   for (const [name, value] of Object.entries(CHAT_SERVICE))
-    if (!scripts.some((text) => holdsLiteral(text, value)))
-      stop(`${app}: its own engine is not built with ${name}.`);
+    if (scripts.some((text) => text.includes(value)))
+      stop(`${app}: its own engine is built with ${name}.`);
 }
 
 /** The app's own engine must have apps on or off as `CLAWTRATE_APPS` asks. */
@@ -858,16 +858,19 @@ export type PackEngine = (
 
 export const packEngine: PackEngine = async (runner, version, out, session, given) => {
   const base = ENGINE_DEPS(given);
-  const deps = {
-    ...base,
-    runner,
-    env: { ...base.env, CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL, ...CHAT_SERVICE },
-  };
+  const env: NodeJS.ProcessEnv = { ...base.env, CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL };
+  // Releases leave Slack and Discord off, whatever the shell that runs them has set.
+  for (const name of Object.keys(CHAT_SERVICE)) delete env[name];
+  const deps = { ...base, runner, env };
   await packageEngine(
     { version, targets: [...ENGINE_TARGETS], out, unsigned: false },
     deps,
     session,
   );
+  // All four packages carry the same engine, and the Windows beta takes what this one holds.
+  const read = (name: string) => readFileSync(join(out, name));
+  const chat = engineChat(version, read(ENGINE_FEED_FILE), read(tarballName(version, "linux-x64")));
+  if (chat.chat || chat.discord) stop("The packaged engine is built with Slack and Discord.");
   return { team: pinnedTeam(deps.root) };
 };
 
@@ -1503,7 +1506,7 @@ async function prepareLocked(
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
       requireCompiledSender(app);
-      requireCompiledChat(app);
+      requireNoCompiledChat(app);
       requireCompiledApps(app, given.CLAWTRATE_APPS);
       requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)
