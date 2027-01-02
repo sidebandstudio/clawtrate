@@ -126,9 +126,12 @@ it("#9545: a question isn't called an approval", () => {
   expect(row(chat([question])).says()).toBe(DONE);
 });
 
-const others = (running: number, status: Task["status"] = "running") => ({
+const others = (running: number, more: Partial<Task> = {}) => ({
   tasksByBot: {
-    ada: Array.from({ length: running }, (_, n) => ({ key: `other-${n}`, status }) as Task),
+    ada: Array.from(
+      { length: running },
+      (_, n) => ({ key: `other-${n}`, status: "running", ...more }) as Task,
+    ),
   },
 });
 
@@ -141,7 +144,10 @@ it("#9545: a message waits for its turn only while other chats take every place"
   expect(waiting.says()).toBe(DONE);
   // A new chat's first message too. A chat that waits for a person takes no place.
   expect(row(chat([]), others(PLACES)).says()).toBe("Waiting for its turn");
-  expect(row(chat([]), others(PLACES, "waiting")).says()).toBe(DONE);
+  expect(row(chat([]), others(PLACES, { status: "waiting" })).says()).toBe(DONE);
+  // Nor does one that waits for somebody else, which the engine tells this person as running.
+  const theirs = row(chat([]), others(PLACES, { waitsForOthers: true }));
+  expect(theirs.says()).toBe(DONE);
   // Behind this chat's own run it isn't the places that hold it; nor does it count itself.
   expect(row(chat([run({ state: "running" })]), others(PLACES)).says()).toBe(DONE);
   const own = others(PLACES);

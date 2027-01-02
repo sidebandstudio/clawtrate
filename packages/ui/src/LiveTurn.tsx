@@ -22,7 +22,7 @@ import {
 import { canChangeBots } from "./bots/line-words.ts";
 import { cantStart, ENGINE_AGENT_NAMES, refusedModelReason } from "./bots/words.ts";
 import { useRetryUpdate } from "./bots/retry-update.tsx";
-import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
+import { retryPlace, retryTarget, shouldRetryAsRun, stillAsItRan } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { NoPlan } from "./bots/NoPlan.tsx";
@@ -1430,9 +1430,8 @@ function RunEndingCard({
       if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain(pastWeek);
     };
     const retries = ready || there !== undefined;
-    // Only where a press goes there again: its bot may work elsewhere since. A Member isn't told
-    // where it works, and the engine runs theirs only where it ran (`shouldRetryAsRun`).
-    const goesThere = programs.workMachines === undefined ? asRan : bot.worksOn === there;
+    // Only where a press goes there again: its bot may be on another computer or plan since.
+    const goesThere = stillAsItRan(bot, binding, programs.workMachines, run);
     const putRightThere =
       there !== undefined && goesThere && !unpaid && resend !== null && !refusing
         ? (missing ? FR.installThenTry : FR.signInThenTry)(name, where)

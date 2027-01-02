@@ -29,11 +29,15 @@ function waitsForYes(transcript: Transcript): boolean {
 
 const sameKeys = (a: string[], b: string[]) => a.join("\n") === b.join("\n");
 
-/** The chats at work that this person sees, once they are enough to take every place; else none. */
+/**
+ * The chats at work that this person sees, once they are enough to take every place; else none. One
+ * that waits for somebody else is told as running (`Task.waitsForOthers`), and takes no place either.
+ */
 function chatsAtWork({ tasksByBot }: Pick<ClawtrateState, "tasksByBot">): string[] {
   const keys: string[] = [];
   for (const botId in tasksByBot)
-    for (const { key, status } of tasksByBot[botId]!) if (status === "running") keys.push(key);
+    for (const { key, status, waitsForOthers } of tasksByBot[botId]!)
+      if (status === "running" && !waitsForOthers) keys.push(key);
   return keys.length < PLACES ? [] : keys;
 }
 

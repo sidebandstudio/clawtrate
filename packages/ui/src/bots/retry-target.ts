@@ -27,6 +27,21 @@ export function retryTarget(
   return subscription ? { subscription, worksOn: bot.worksOn ?? null } : undefined;
 }
 
+/**
+ * Whether the bot is still on the plan and computer the failed run ran on, as far as this app is
+ * told: a Member isn't told of computers. The engine checks both (`runsAsItRan`).
+ */
+export const stillAsItRan = (
+  bot: Pick<Bot, "worksOn">,
+  binding: BotBinding | undefined,
+  machines: readonly WorkMachine[] | undefined,
+  run: Run,
+): boolean =>
+  run.error?.subscription !== undefined &&
+  binding !== undefined &&
+  binding.account === `${binding.provider}:${run.error.subscription}` &&
+  (machines === undefined || bot.worksOn === (run.failedOn ?? run.error.worksOn));
+
 /** Whether a retry must ask for the failed run's original plan and computer. */
 export function shouldRetryAsRun(
   connection: ConnectionState,
@@ -47,10 +62,7 @@ export function shouldRetryAsRun(
   return (
     (connection.sendsAsRun === true || signIn) &&
     run.state === "failed" &&
-    run.error?.subscription !== undefined &&
-    binding !== undefined &&
-    binding.account === `${binding.provider}:${run.error.subscription}` &&
-    (machines === undefined || bot.worksOn === (run.failedOn ?? run.error.worksOn))
+    stillAsItRan(bot, binding, machines, run)
   );
 }
 

@@ -440,7 +440,7 @@ test.describe("on an agent that can steer", () => {
   });
 });
 
-test("#3735: on an agent that can't steer, a correction waits on the shelf as Sends when it's done with Edit and Cancel, never in the reply, and runs once after it; Stop, the quote and the draft stay", async ({
+test("#3735: on an agent that can't steer, a correction waits on the shelf as Waiting for your approval with Edit and Cancel, never in the reply, and runs once after it; Stop, the quote and the draft stay", async ({
   page,
 }) => {
   await newBot(page, URL, "Angelica");
@@ -458,7 +458,7 @@ test("#3735: on an agent that can't steer, a correction waits on the shelf as Se
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
   const row = shelf(page).filter({ hasText: CORRECTION });
-  await expect(row.locator("b")).toHaveText("Sends when it's done");
+  await expect(row.locator("b")).toHaveText("Waiting for your approval");
   await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(said(page, CORRECTION)).toHaveCount(0);
   await expect(transcript(page).locator(".msg-caption")).toHaveCount(0);
@@ -479,7 +479,7 @@ test("#3735: on an agent that can't steer, a correction waits on the shelf as Se
   await leftAsTheyWere(page, null);
 });
 
-test("#3904: on an agent that can't steer, a thread reply sent mid-reply waits as Sends when it's done with Cancel and no Tell it now, as in the composer", async ({
+test("#3904: on an agent that can't steer, a thread reply sent mid-reply waits as Waiting for your approval with Cancel and no Tell it now, as in the composer", async ({
   page,
 }) => {
   await newBot(page, URL, "Restharrow");
@@ -498,6 +498,6 @@ test("#3904: on an agent that can't steer, a thread reply sent mid-reply waits a
   await thread.getByTestId("thread-input").fill(CORRECTION);
   await thread.getByTestId("thread-input").press("Enter");
   const row = thread.getByTestId("shelf-row").filter({ hasText: CORRECTION });
-  await expect(row.locator("b")).toHaveText("Sends when it's done");
+  await expect(row.locator("b")).toHaveText("Waiting for your approval");
   await expect(row.getByRole("button")).toHaveText(["Cancel"]);
 });
