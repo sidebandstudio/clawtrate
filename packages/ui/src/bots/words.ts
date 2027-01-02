@@ -1016,7 +1016,14 @@ export function engineWaitLine(
     return where.startsWith("this ")
       ? "Reconnecting. This carries on by itself."
       : `Reconnecting to ${where}. This carries on by itself.`;
+  // As Settings › Computers names this computer. A phone, or a system not told, is a device.
   const device =
-    platform === "macOS" ? "This Mac" : platform === "Windows" ? "This PC" : "This device";
+    platform === "macOS"
+      ? "This Mac"
+      : platform === "Windows"
+        ? "This PC"
+        : platform === "Linux"
+          ? "This computer"
+          : "This device";
   return `${device} can't make bots on ${where}. To change that, add it again there with a new setup code.`;
 }

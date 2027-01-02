@@ -159,7 +159,7 @@ describe("a wait for a yes, in words", () => {
       });
     const nobody = { kind: "not-let-in", ended: "nobody" } as const;
     // Never that the code is used up: it isn't.
-    expect(connectProblem(nobody, "this Mac", undefined, null, "127.0.0.1")).toEqual({
+    expect(connectProblem(nobody, "this Mac", undefined, null, "127.0.0.1", "darwin")).toEqual({
       line: `${here.title}.`,
       reason: here.line,
     });

@@ -420,7 +420,8 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   if (offer === "let-in") return row(engine.lists ? W.letInBeside : W.letIn, connect);
   const again: BackgroundButton = { send: "connect", sharing: false, label: W.connectAgain };
   const ended = engine.join?.ended;
-  if (ended === "nobody") return { ...row(null, again), ...JOIN_WORDS.nobody.here };
+  if (ended === "nobody")
+    return { ...row(null, again), ...JOIN_WORDS.nobody.here("this Mac", true) };
   return row(ended === undefined ? (CONNECTS[offer] ?? null) : JOIN_WORDS.ended[ended], again);
 }
 

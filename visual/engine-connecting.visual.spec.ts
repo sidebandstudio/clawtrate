@@ -1,6 +1,7 @@
 // The connection screen on the engine, each of its states its own picture, dark, at 1440: this
 // Mac's engine starting, this Mac's engine that didn't start, another machine the host gave up
-// on, another machine that let this Mac go (panel 8), and versions that differ.
+// on, another machine that let this Mac go (panel 8), and versions that differ. And this computer's
+// engine starting on Linux, at 1440 and at phone width.
 // None asks for an address or a token, and none says "gateway". The host is the desktop app on
 // its engine from its start (`?engine=on`).
 import { test, type Page } from "@playwright/test";
@@ -245,6 +246,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+/** Chromium's user agent on Linux, as the Linux app's window and a browser there send it. */
+const LINUX_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`This computer's engine starting on Linux at ${size.name}`, () => {
+    test.use({ ...contextFor(size), userAgent: LINUX_AGENT });
+
+    test("#6985: the Linux app's first screen says Starting Clawtrate on this computer, as a browser there does", async ({
+      page,
+    }) => {
+      // The Linux app: its host says its system, and its engine hasn't named its computer yet.
+      await openFixture(page, "scene=connecting&engine=on&platform=linux");
+      const starting = page.getByTestId("engine-starting");
+      await expect(starting).toHaveText("Starting Clawtrate on this computer…");
+      await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+      await noGateway(page);
+      await picture(page, `engine-connect-starting-linux-dark-${size.name}.png`);
+      // A browser on Linux, whose host says no system, goes by its user agent.
+      await openFixture(page, "scene=connecting&engine=on");
+      await expect(starting).toHaveText("Starting Clawtrate on this computer…");
+    });
+  });
 
 for (const theme of THEMES)
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {

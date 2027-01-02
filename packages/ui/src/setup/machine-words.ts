@@ -25,10 +25,15 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const awake = (here: string, inApp: boolean) =>
   `${inApp ? "Clawtrate is open and " : ""}${here} is awake`;
 
-// The app asking for a code can't tell whether the other computer has a team.
+// The app asking for a code can't tell whether the other computer has a team, or its system.
+// `here` is the computer the person sits at. Linux's app has no tray or menu bar entry for it
+// (`deviceMenus` in the desktop app), so "this computer" leads to Settings, which every system has.
 export const whereToMakeCode = (here: string) =>
-  `On that computer, click Clawtrate in the ${here === "this PC" ? "tray" : "menu bar"}, then Connect a device. ` +
-  "For a team, an Owner can choose that computer in Settings › Computers and click Make a code.";
+  here === "this computer"
+    ? "On that computer, open Clawtrate, choose that computer in Settings › Computers and click Make a code. " +
+      "For a team, an Owner can do this."
+    : `On that computer, click Clawtrate in the ${here === "this PC" ? "tray" : "menu bar"}, then Connect a device. ` +
+      "For a team, an Owner can choose that computer in Settings › Computers and click Make a code.";
 
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",

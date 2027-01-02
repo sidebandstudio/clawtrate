@@ -265,7 +265,7 @@ describe("what a round passes on", () => {
     const W = BACKGROUND_WORDS;
     const titles = [
       ...[W.loading, W.noAnswer, W.stopped, W.held, W.tooOld, W.tooNew, W.gone, W.offer],
-      ...[JOIN_WORDS.waiting, JOIN_WORDS.nobody.here.title, LET_IN_WORDS.title],
+      ...[JOIN_WORDS.waiting, JOIN_WORDS.nobody.here("this Mac", true).title, LET_IN_WORDS.title],
     ];
     for (const title of titles) {
       const screen = readScreen(`AXHeading\t\t${title}\n`);

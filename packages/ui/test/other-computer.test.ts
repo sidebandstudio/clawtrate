@@ -253,6 +253,18 @@ describe("Connect to another computer", () => {
     );
   });
 
+  it("#6985: from a Linux computer, Where to get the code leads to Settings › Computers, not a menu bar", () => {
+    const settings =
+      "On that computer, open Clawtrate, choose that computer in Settings › Computers and click Make a code. For a team, an Owner can do this.";
+    for (const page of [
+      sheet(null, true, "", () => {}, false, "this computer"),
+      sheet(null, false, "", () => {}, true, "this computer"),
+    ]) {
+      expect(page).toContain(settings);
+      expect(page).not.toContain("menu bar");
+    }
+  });
+
   it("#5715: Add a computer where nothing names another one says where to get the code, then SSH under Other ways, and no command", () => {
     const add = sheet(null, false, "", () => {}, true);
     const parts = [

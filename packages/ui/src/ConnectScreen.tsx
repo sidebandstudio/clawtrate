@@ -7,6 +7,7 @@ import { Creature } from "./Avatar.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
+import { hereOf } from "./format.ts";
 import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { GetHelpButton } from "./help-context.tsx";
@@ -142,13 +143,20 @@ function Ensemble() {
   );
 }
 
-/** This computer, as the engine's screens say it before its engine has said it itself. */
-function hereOf(connection: ConnectionState): string {
-  const said = connection.otherComputer?.here ?? connection.computer;
-  if (said !== undefined && said !== "this computer") return said;
-  return typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent)
-    ? "this PC"
-    : "this Mac";
+/**
+ * The system a browser's user agent names, as a host's `process.platform` says it, for a host that
+ * doesn't say its own (the web preview). None for any other system: that is "this computer".
+ */
+const agentPlatform = (agent: string): string | undefined =>
+  /Windows/.test(agent) ? "win32" : /Macintosh/.test(agent) ? "darwin" : undefined;
+
+/**
+ * This computer, as the engine's screens say it before its engine has said it itself: by the
+ * host's platform, else by the browser's. "this Mac", "this PC", or "this computer" on Linux.
+ */
+function hereFor(connection: ConnectionState, platform: string | undefined): string {
+  const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  return hereOf(connection, platform ?? agentPlatform(agent));
 }
 
 /**
@@ -164,9 +172,9 @@ export function EngineConnect({
   connection: ConnectionState;
   mismatch: ConnectionError | null;
 }) {
-  const send = useCommand();
   const bridge = useBridge();
-  const here = hereOf(connection);
+  const send = useCommand();
+  const here = hereFor(connection, bridge.info.setup?.platform);
   const other = connection.otherComputer?.current === true ? connection.otherComputer : null;
   const failed =
     connection.status === "error" ||

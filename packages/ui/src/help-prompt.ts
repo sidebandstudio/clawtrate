@@ -117,15 +117,18 @@ export type HelpPromptFacts = {
   help: HelpState;
 };
 
-/** The system this runs on, from the browser's own platform name, in fixed words only. */
+/**
+ * The system this runs on, from the browser's own platform name, in fixed words only. Android is
+ * also told by the user agent: Firefox there names only Linux as its platform.
+ */
 export function systemName(
-  nav: { platform?: string; userAgentData?: { platform?: string } } | undefined,
+  nav: { platform?: string; userAgent?: string; userAgentData?: { platform?: string } } | undefined,
 ): string | null {
   const platform = nav?.userAgentData?.platform || nav?.platform || "";
   if (/iPhone|iPad|iPod/i.test(platform)) return "iOS";
   if (/Mac/i.test(platform)) return "macOS";
   if (/Win/i.test(platform)) return "Windows";
-  if (/Android/i.test(platform)) return "Android";
+  if (/Android/i.test(platform) || /Android/i.test(nav?.userAgent ?? "")) return "Android";
   if (/Linux|X11|CrOS/i.test(platform)) return "Linux";
   return null;
 }

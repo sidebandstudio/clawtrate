@@ -388,7 +388,8 @@ const isConnected = (answer: OtherComputerAnswer): answer is Connected =>
 
 /**
  * What a refused Connect says. `again`: the computer whose page the code was for; `busy`: what runs
- * meanwhile, when another window's setup does; `name`: what the sheet calls the link's computer.
+ * meanwhile, when another window's setup does; `name`: what the sheet calls the link's computer;
+ * `platform`: the host's, for an engine at this computer's own address.
  */
 export function connectProblem(
   answer: Exclude<OtherComputerAnswer, Connected | { kind: "cancelled" }>,
@@ -396,6 +397,7 @@ export function connectProblem(
   again?: ConnectAgain,
   busy: string | null = null,
   name = again?.name ?? "",
+  platform?: string,
 ): SheetProblem {
   switch (answer.kind) {
     case "busy":
@@ -408,9 +410,12 @@ export function connectProblem(
           line: JOIN_WORDS.ended[answer.ended],
           reason: `${JOIN_WORDS.codeUsed} ${whereToMakeCode(here)}`,
         };
-      const { title, line } =
-        again?.thisMac || isOwnAddress(name)
-          ? JOIN_WORDS.nobody.here
+      // This Mac's background engine, or an engine at this computer's own address, on any system.
+      // Only a Mac's engine lets an administrator's account in (`markAdministrator` in the engine).
+      const { title, line } = again?.thisMac
+        ? JOIN_WORDS.nobody.here("this Mac", true)
+        : isOwnAddress(name)
+          ? JOIN_WORDS.nobody.here(here, platform === "darwin")
           : JOIN_WORDS.nobody.there(name, "connect again");
       return { line: `${title}.`, reason: line };
     }
@@ -1493,7 +1498,14 @@ export function OtherComputerSheetProvider({
           done(
             isConnected(answer) || answer.kind === "cancelled"
               ? null
-              : connectProblem(answer, here, again, null, again?.name ?? name),
+              : connectProblem(
+                  answer,
+                  here,
+                  again,
+                  null,
+                  again?.name ?? name,
+                  bridge.info.setup?.platform,
+                ),
             answer.kind === "not-let-in",
           ),
         () => done({ line: OTHER_WORDS.failed(name) }),
@@ -1717,7 +1729,14 @@ export function ConnectOtherSheet({
         if (answer.kind === "cancelled" || (link && !isConnected(answer))) return setText(link);
         if (!isConnected(answer))
           return setProblem(
-            connectProblem(answer, here, again, why.current, again?.name ?? mine.name),
+            connectProblem(
+              answer,
+              here,
+              again,
+              why.current,
+              again?.name ?? mine.name,
+              bridge.info.setup?.platform,
+            ),
           );
         onConnected?.(answer);
         onClose();
@@ -2630,7 +2649,7 @@ export function OtherPhone({
                     : KEY_WORDS.there[noKey.why](other.name)
                   : stop === null
                     ? OTHER_WORDS.problems.phone
-                    : problemLine(stop, hereOf(connection))}
+                    : problemLine(stop, hereOf(connection, bridge.info.setup?.platform))}
             </p>
             {unreadable && (
               <button
@@ -2649,7 +2668,7 @@ export function OtherPhone({
       {sharingOff}
       {askingKey && (
         <MakeNewKey
-          here={hereOf(connection)}
+          here={hereOf(connection, bridge.info.setup?.platform)}
           after={main}
           onMade={make}
           onClose={() => setAskingKey(false)}

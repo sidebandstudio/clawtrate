@@ -712,7 +712,13 @@ describe("each changed line, on the engine and on a gateway", () => {
 
 /** The engine's screens as drawn: none says "gateway". */
 describe("no engine screen says gateway", () => {
-  const info: HostInfo = { kind: "desktop", version: "test", engine: true };
+  // The Mac app: the first screen names this computer by its host's system.
+  const info: HostInfo = {
+    kind: "desktop",
+    version: "test",
+    engine: true,
+    setup: { platform: "darwin" },
+  };
   const bridgeOf = (connection: ConnectionState) =>
     ({
       info,
