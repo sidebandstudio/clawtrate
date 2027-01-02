@@ -153,6 +153,24 @@ describe("F-721: the desktop's approval card on the engine", () => {
     expect(view.title).toBe("Ada asks for approval");
     expect(view.summary).toMatchObject({ lead: "rm -rf ~/Downloads/old-receipts", code: null });
   });
+
+  it("#9590: once a change of files is over, its line names the file as its card did, the whole path in Details", () => {
+    const over = (paths: string[], change: Partial<ApprovalCard>) => {
+      const settled = { ...card("Tidy the plan", { kind: "file_change", paths }), ...change };
+      const view = approvalView(settled, [], ada, "this Mac");
+      return { line: approvalLine(settled, view), exact: view.exact?.text };
+    };
+    const note = "/srv/a folder with a long name/engine/bots/ada/note.txt";
+    for (const status of ["denied", "allowed", "expired", "cancelled", "closed"] as const)
+      expect(over([note], { status }), status).toEqual({ line: "Change note.txt", exact: note });
+    const two = ["/work/a.md", "/work/b.md"];
+    expect(over(two, { status: "denied" })).toEqual({
+      line: "Change 2 files",
+      exact: two.join("\n"),
+    });
+    // One that names no file keeps the request's own words.
+    expect(over([], { status: "denied" }).line).toBe("Tidy the plan");
+  });
 });
 
 describe("#4168: an engine tool's card opens on its whole text", () => {

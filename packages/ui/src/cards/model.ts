@@ -408,7 +408,14 @@ export function approvalView(
 
   return {
     title,
-    line: does && (does.unclear ? `${does.says}: ${summary.code}` : does.says),
+    line: does
+      ? does.unclear
+        ? `${does.says}: ${summary.code}`
+        : does.says
+      : // A file by its name, as on the card that waited: its whole path is in Details.
+        headline && card.action?.paths?.length
+        ? headline.words
+        : null,
     summary,
     asked: command
       ? { text: commandStart(command), address: false, command: true }
