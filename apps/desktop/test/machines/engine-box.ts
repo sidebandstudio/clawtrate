@@ -370,6 +370,8 @@ export async function engineBox(
     try {
       await engine.close();
       await hold.held();
+      // Gone for its owner too: what waits for "connected" next means the engine that comes back.
+      await until(owner.store, (state) => state.connection.status !== "connected");
       await (typeof away === "function" ? away() : away);
       hold.giveBack();
       // A free one, while the test still holds its own.

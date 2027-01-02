@@ -3,6 +3,7 @@
 import { Server as HttpServer } from "node:http";
 import { connect, createServer, Server } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
 import { engineBox, until } from "./engine-box.ts";
 
 /** A server on `port` that ends each connection, or undefined when another program has it. */
@@ -36,6 +37,26 @@ it("#4964: a restarting engine keeps its port from another program that tries fo
   expect(taker).toBeUndefined();
   expect(box.engine.port).toBe(port);
   await until(box.owner.store, (state) => state.connection.status === "connected");
+});
+
+it("#9415: an engine that restarted has gone for its owner too, who hears of it late", async () => {
+  const box = await engineBox();
+  const { emit } = WebSocket.prototype;
+  // As on a busy computer: the connection is over before its owner is told.
+  const late = vi.spyOn(WebSocket.prototype, "emit").mockImplementation(function (
+    this: WebSocket,
+    ...of
+  ) {
+    // Only the one that dialled has an address: the engine hears of its own end at once.
+    if (of[0] !== "close" || !this.url) return emit.apply(this, of);
+    setTimeout(() => emit.apply(this, of), 200);
+    return true;
+  });
+  onTestFinished(() => late.mockRestore());
+  await box.restart();
+  await until(box.owner.store, (state) => state.connection.status === "connected");
+  // A call never waits for the next connection.
+  await expect(box.owner.call("key.renew", {})).resolves.toHaveProperty("key");
 });
 
 it("#4964: a restart still fails on any other error listening on its port", async () => {
