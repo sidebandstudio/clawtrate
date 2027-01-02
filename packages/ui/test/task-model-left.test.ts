@@ -151,6 +151,24 @@ it("#1383: a refused change is said in its chat once Details is closed or anothe
   expect(behind.select().props.disabled).toBe(false);
 });
 
+it("#1383: a change the engine took is said aloud only while its Details is in view", async () => {
+  const open = await changing("said");
+  await open.take();
+  expect(open.announced).toEqual(["Model changed for this task"]);
+
+  const closed = await changing("quiet");
+  await closed.close();
+  await closed.take();
+  expect(closed.lines()).toEqual(["Model changed to clay · from the next turn"]);
+  expect(closed.announced).toEqual([]);
+
+  const behind = await changing("quiet-behind");
+  await behind.show(taskOf("quiet-behind"), false);
+  await behind.take();
+  expect(behind.lines()).toEqual(["Model changed to clay · from the next turn"]);
+  expect(behind.announced).toEqual([]);
+});
+
 it("#1383: a change whose answer never came says that it isn't known, not that it was refused", async () => {
   const d = await changing("unknown");
   await d.close();

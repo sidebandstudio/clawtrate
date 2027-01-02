@@ -48,7 +48,14 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
 import {
   BOT_MODEL_NOTE,
@@ -68,6 +75,7 @@ import {
   modelChangeFailed,
   modelChangeWords,
   rowAfter,
+  shows,
   unconfirmed,
 } from "../../../../packages/ui/src/task-model.ts";
 import { refusalWords } from "../presentation/composer.ts";
@@ -92,20 +100,64 @@ type CatalogRead = TaskModels | { status: "error"; reason: string };
 const withCost = (line: string | null): string =>
   line ? `${line}. ${FAST_MODE_COST}` : FAST_MODE_COST;
 
-export function TaskModel({
-  task,
-  bot,
-  opened,
-  connection,
-  waiting,
-  onSaved,
-}: {
+/** A change that didn't go through: `reason` stands by the choices, `words` where there are none. */
+type Failure = { patch: TaskModelPatch; reason: string; words: string };
+
+interface TaskModelProps {
   task: Task;
   bot: Bot;
   opened: GatewayStamp;
   connection: ConnectionState;
   waiting: boolean;
   onSaved: () => void;
+}
+
+/**
+ * The task's Model page. Its choices are one connection's; while `open` is false there are none, and
+ * a change that didn't go through is said in their place.
+ */
+export function TaskModel({ open, ...props }: TaskModelProps & { open: boolean }) {
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const page = useRef(false);
+  useEffect(() => {
+    page.current = true;
+    return () => {
+      page.current = false;
+    };
+  }, []);
+  // The engine can have taken a change whose answer was lost: nothing failed once the row has it.
+  const { key, botId, sessionId } = props.task;
+  if (failure && shows(props.task, failure.patch, { key, botId, sessionId })) setFailure(null);
+  if (open) {
+    const connection = String(props.connection.connectedAt);
+    return <TaskChoices key={connection} {...props} {...{ failure, setFailure, page }} />;
+  }
+  return (
+    failure && (
+      <Page>
+        <Section>
+          <Words>{failure.words}</Words>
+        </Section>
+      </Page>
+    )
+  );
+}
+
+function TaskChoices({
+  task,
+  bot,
+  opened,
+  connection,
+  waiting,
+  onSaved,
+  failure,
+  setFailure,
+  page,
+}: TaskModelProps & {
+  failure: Failure | null;
+  setFailure: (failure: Failure | null) => void;
+  /** Whether the page is still open, these choices or not. */
+  page: RefObject<boolean>;
 }) {
   const runtime = useRuntime();
   const { client, send, redact, redactExcerpt = redact } = runtime;
@@ -115,7 +167,6 @@ export function TaskModel({
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<CatalogRead | null>(null);
   const [saving, setSaving] = useState<{ status: string; patch: TaskModelPatch } | null>(null);
-  const [failure, setFailure] = useState<{ patch: TaskModelPatch; reason: string } | null>(null);
   const pressing = useRef(false);
   const shown = useRef(false);
 
@@ -222,20 +273,16 @@ export function TaskModel({
       }
     } catch (error) {
       const reason = refusalWords(error, redactExcerpt);
-      // Nobody sees this page now: the chat, whose messages keep the old model, says it.
+      const words = modelChangeFailed(patch, error, reason);
+      setFailure({ patch, reason, words });
+      // Nobody sees these choices now: the chat, whose messages keep the old model, says it.
       if (!shown.current || !here()) {
         const at = afterLast(client.store.get(), target);
-        const receipt = { at, patch, previousEffort: null };
-        rememberModelChange(
-          runtime,
-          target,
-          opened,
-          receipt,
-          modelChangeFailed(patch, error, reason),
-        );
+        rememberModelChange(runtime, target, opened, { at, patch, previousEffort: null }, words);
+        if (page.current)
+          AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
         return;
       }
-      setFailure({ patch, reason });
       if (!fast) AccessibilityInfo.announceForAccessibilityWithOptions(reason, { queue: true });
     } finally {
       pressing.current = false;

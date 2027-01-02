@@ -1463,24 +1463,22 @@ export function TaskInfo({
                   onSaved={() => setPickingModel(false)}
                 />
               ) : (
-                canChooseModel && (
-                  <TaskModel
-                    key={JSON.stringify([
-                      opened.target,
-                      opened.gatewayId,
-                      state.connection.connectedAt,
-                      task.botId,
-                      task.key,
-                      task.sessionId,
-                    ])}
-                    task={task}
-                    bot={bot}
-                    opened={opened}
-                    connection={state.connection}
-                    waiting={task.status === "running" || task.status === "waiting"}
-                    onSaved={() => setPickingModel(false)}
-                  />
-                )
+                <TaskModel
+                  key={JSON.stringify([
+                    opened.target,
+                    opened.gatewayId,
+                    task.botId,
+                    task.key,
+                    task.sessionId,
+                  ])}
+                  open={canChooseModel}
+                  task={task}
+                  bot={bot}
+                  opened={opened}
+                  connection={state.connection}
+                  waiting={task.status === "running" || task.status === "waiting"}
+                  onSaved={() => setPickingModel(false)}
+                />
               )}
             </View>
           </ScreenFrame>

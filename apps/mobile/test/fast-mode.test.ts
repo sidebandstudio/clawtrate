@@ -106,6 +106,7 @@ async function taskView(row: Task, supportsFast = true, own: FastMode | null = n
   function Screen() {
     const { tasksByBot, connection } = useSyncExternalStore(store.subscribe, store.get);
     return createElement(TaskModel, {
+      open: true,
       task: tasksByBot[bot.id]![0]!,
       bot,
       opened: stamp,
