@@ -1749,8 +1749,9 @@ export function Shell({
   // a machine set up over SSH its path is typed instead. A folder refused or without bots says so
   // under Choose folder until another one is chosen.
   const [folderNote, setFolderNote] = useState<ChosenNote | null>(null);
-  const lookIn = async (path: string, picked = false) => {
-    const chosen = await chooseHome(path);
+  const lookIn = async (path: string, signal?: AbortSignal, picked = false) => {
+    const chosen = await chooseHome(path, signal);
+    if (signal?.aborted) return null;
     if (chosen === null) {
       const live = bridge.getState();
       if (picked && !onSavedMachine(live) && live.connection.scopes.includes("owner"))
@@ -1763,9 +1764,9 @@ export function Shell({
   const pickFolder = bridge.chooseFolder?.bind(bridge);
   const chooseFolder =
     pickFolder && !onMachine && state.connection.scopes.includes("owner")
-      ? async () => {
+      ? async (signal?: AbortSignal) => {
           const path = await pickFolder().catch(() => null);
-          return path === null ? null : lookIn(path, true);
+          return path === null || signal?.aborted ? null : lookIn(path, signal, true);
         }
       : undefined;
   const typeFolder = onMachine && state.connection.scopes.includes("manage") ? lookIn : undefined;

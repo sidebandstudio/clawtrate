@@ -208,9 +208,9 @@ function Sources({
   onChoose: (home: FoundHome) => void;
   onAgain: () => void;
   /** Choose folder, on this Mac's engine only. */
-  onChooseFolder: (() => void) | undefined;
+  onChooseFolder: ((signal: AbortSignal) => Promise<string | null>) | undefined;
   /** The folder's path typed, on a machine's engine: the home found there, or null. */
-  onTypeFolder: ((path: string) => Promise<string | null>) | undefined;
+  onTypeFolder: ((path: string, signal: AbortSignal) => Promise<string | null>) | undefined;
   /** Opens the home found at the path typed. */
   onFolderHome: (home: string) => void;
   /** What the last folder chosen brought instead of bots. */
@@ -225,6 +225,15 @@ function Sources({
   // the path typed, so a late one for an earlier path neither shows nor opens.
   const [asked, setAsked] = useState<{ path: string; checking: boolean } | null>(null);
   const checking = asked?.checking === true;
+  // A look belongs to this visit to Sources. Opening a listed source can leave these
+  // rows mounted while it refreshes, so end the look on the press as well as on leaving.
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => pending.current?.abort(), []);
+  const begin = () => {
+    pending.current?.abort();
+    pending.current = new AbortController();
+    return pending.current.signal;
+  };
   return (
     <>
       <p className="bring-lede" data-testid={removed ? "bring-removed" : undefined}>
@@ -266,7 +275,12 @@ function Sources({
               home={home}
               where={where}
               looking={looking}
-              onPress={() => (home.bots === null ? onAgain() : onChoose(home))}
+              onPress={() => {
+                pending.current?.abort();
+                setAsked(null);
+                if (home.bots === null) onAgain();
+                else onChoose(home);
+              }}
             />
           ))}
         </ul>
@@ -285,7 +299,9 @@ function Sources({
                     if (checking || typed === "") return;
                     const looked = typed;
                     setAsked({ path: looked, checking: true });
-                    void onTypeFolder(looked).then((home) => {
+                    const signal = begin();
+                    void onTypeFolder(looked, signal).then((home) => {
+                      if (signal.aborted) return;
                       setAsked({ path: looked, checking: false });
                       if (home !== null && typedNow.current === looked) onFolderHome(home);
                     });
@@ -324,7 +340,12 @@ function Sources({
                 className="button"
                 data-size="sm"
                 disabled={looking}
-                onClick={onChooseFolder}
+                onClick={() => {
+                  const signal = begin();
+                  void onChooseFolder(signal).then((home) => {
+                    if (!signal.aborted && home !== null) onFolderHome(home);
+                  });
+                }}
               >
                 {W.chooseFolder}
               </button>
@@ -1361,9 +1382,9 @@ export function BringBotsOver({
    * Choose folder, only on this Mac's engine: the home in the folder the person chose, by its id,
    * or null when none was chosen or the engine refused it.
    */
-  onChooseFolder?: (() => Promise<string | null>) | undefined;
+  onChooseFolder?: ((signal: AbortSignal) => Promise<string | null>) | undefined;
   /** On a machine's engine instead: the home in the folder at the typed path, as above. */
-  onTypeFolder?: ((path: string) => Promise<string | null>) | undefined;
+  onTypeFolder?: ((path: string, signal: AbortSignal) => Promise<string | null>) | undefined;
   /** What the last folder chosen brought instead of bots. */
   folderNote?: ChosenNote | null;
   /** The choices in a home when the person left for setup, kept for their return. */
@@ -1633,13 +1654,7 @@ export function BringBotsOver({
         }}
         onAgain={onAgain}
         folderNote={folderNote}
-        onChooseFolder={
-          onChooseFolder &&
-          (() =>
-            void onChooseFolder().then((home) => {
-              if (home !== null) showHome(home);
-            }))
-        }
+        onChooseFolder={onChooseFolder}
         onTypeFolder={onTypeFolder}
         onFolderHome={showHome}
       />

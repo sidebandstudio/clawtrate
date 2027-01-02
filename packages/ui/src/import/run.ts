@@ -409,8 +409,8 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   /** The engine last read whole; null after a read that failed or a home that didn't answer. */
   const readOn = useRef<string | null>(null);
   const read = useCallback(
-    async (on: string) => {
-      const moved = () => connectedEngine(bridge.getState().connection) !== on;
+    async (on: string, extra?: string, signal?: AbortSignal) => {
+      const moved = () => signal?.aborted || connectedEngine(bridge.getState().connection) !== on;
       if (moved()) return;
       const at = ++reads.current;
       readOn.current = null;
@@ -440,7 +440,9 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
         );
         return;
       }
-      for (const path of chosen.current) {
+      // Keep a pending folder out of other reads until this visit has accepted it.
+      const paths = extra === undefined ? chosen.current : [...chosen.current, extra];
+      for (const path of paths) {
         if (moved()) return;
         try {
           const [home] = await inTime(bridge.invoke({ type: "importHomes", path }));
@@ -467,13 +469,17 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
    * The home in a folder the person chose, read with the rest, by its id; "refused", "link" or
    * "missing" when the engine refuses the folder, "empty" when it has no bots, "failed" when it
    * couldn't be asked, "windows" for a folder on Windows, which the engine is never asked about,
-   * and null when the app moved to another engine. None of these folders is kept.
+   * and null when the app moved to another engine or the person left Sources.
    */
   const choose = useCallback(
-    async (path: string): Promise<{ home: string } | Exclude<ChosenNote, "interrupted"> | null> => {
+    async (
+      path: string,
+      signal?: AbortSignal,
+    ): Promise<{ home: string } | Exclude<ChosenNote, "interrupted"> | null> => {
       // The picker answers whenever the person closes it, and the bridge reads on whichever engine
       // is connected by then: a folder chosen on one engine is never read on another (#2381).
-      const moved = () => connectedEngine(bridge.getState().connection) !== engine;
+      const moved = () =>
+        signal?.aborted || connectedEngine(bridge.getState().connection) !== engine;
       if (engine === null || moved()) return null;
       if (WINDOWS_PATH.test(path)) return "windows";
       let home: ImportHome | undefined;
@@ -488,13 +494,10 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
       const { bots } = await previewed(bridge, home, path);
       if (moved()) return null;
       if (bots?.length === 0) return "empty";
-      const added = !chosen.current.includes(path);
-      if (added) chosen.current = [...chosen.current, path];
-      await read(engine);
-      if (!moved()) return { home: home.id };
-      if (added && shownOn.current === engine)
-        chosen.current = chosen.current.filter((folder) => folder !== path);
-      return null;
+      await read(engine, chosen.current.includes(path) ? undefined : path, signal);
+      if (moved()) return null;
+      if (!chosen.current.includes(path)) chosen.current = [...chosen.current, path];
+      return { home: home.id };
     },
     [bridge, read, engine],
   );

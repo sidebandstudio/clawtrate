@@ -230,6 +230,104 @@ it("#6691: Try again waits for a new look, ticks that bot alone and keeps its wa
   expect(chosen.map((each) => [each.name, each.agent])).toEqual([["Scout", "claude"]]);
 });
 
+it.each([
+  { where: "choosing", held: 1 },
+  { where: "back at Sources", held: 1 },
+  { where: "back at Sources", held: 2 },
+  { where: "closed", held: 1 },
+])(
+  "#7141: ignoring folder preview $held after leaving Sources ($where)",
+  async ({ where, held }) => {
+    const reply = Promise.withResolvers<{ bots: ImportBotPreview[] }>();
+    const folder = "openclaw-2222222222222222";
+    const state = {
+      connection: { engine: true, status: "connected", gatewayId: "e-1", target: "t", hello: 1 },
+      engineAgents: [CLAUDE],
+      accounts: { models: [], bindings: [] },
+    };
+    const preview = vi.fn(() => reply.promise);
+    // A chosen folder is checked once, then again alongside the other sources.
+    if (held === 2) preview.mockResolvedValueOnce({ bots: [bot("Willow")] });
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: async ({ type, path }: { type: string; path?: string }) => {
+        if (type === "importPreview") return path ? preview() : { bots: [PEBBLE, SCOUT] };
+        return [
+          {
+            id: path ? folder : HOME,
+            product: "openclaw",
+            name: path ?? ".openclaw",
+            readable: true,
+          },
+        ];
+      },
+    } as unknown as ClawtrateBridge;
+    const start = vi.fn<BringOver["start"]>();
+    const Sheet = () => {
+      const { found, again, choose } = useFound(bridge, true, "e-1#t");
+      return createElement(BringBotsOver, {
+        ...{ found, onAgain: again, onOpen: () => {}, onClose: () => {} },
+        onTypeFolder: async (path: string, signal?: AbortSignal) => {
+          const answer = await choose(path, signal);
+          return answer && typeof answer === "object" ? answer.home : null;
+        },
+        over: { run: null, starts: [], start } as unknown as BringOver,
+        ...{ agents: [CLAUDE], running: undefined, bots: [], where: "studio" },
+      });
+    };
+    await act(async () => {
+      tree = create(createElement(BridgeProvider, { bridge, children: createElement(Sheet) }), {
+        createNodeMock,
+      });
+    });
+    const all = (kind: string) => tree!.root.findAll((node) => node.type === kind);
+    const press = (node: Instance) => act(async () => (node.props.onClick as () => void)());
+    await act(() => {
+      (all("input")[0]!.props.onChange as (event: unknown) => void)({
+        target: { value: "/srv/other" },
+      });
+    });
+    await act(async () => {
+      (all("form")[0]!.props.onSubmit as (event: unknown) => void)({ preventDefault() {} });
+    });
+    expect(preview).toHaveBeenCalledTimes(held);
+    if (where === "closed") {
+      await act(() => tree!.unmount());
+      tree = undefined;
+      await act(async () => {
+        reply.resolve({ bots: [bot("Willow")] });
+      });
+      expect(preview).toHaveBeenCalledOnce();
+      return;
+    }
+    await press(all("button").find((node) => text(node) === "Bring over")!);
+    await act(() => {
+      (
+        all("input").find((node) => node.props["aria-label"] === "Scout")!.props
+          .onChange as () => void
+      )();
+    });
+    if (where === "back at Sources")
+      await press(all("button").find((node) => node.props["aria-label"] === "Back")!);
+    await act(async () => {
+      reply.resolve({ bots: [bot("Willow")] });
+    });
+    if (where === "back at Sources") {
+      expect(all("button").filter((node) => text(node) === "Bring over")).toHaveLength(1);
+    } else {
+      expect(all("input").map((node) => [node.props["aria-label"], node.props.checked])).toEqual([
+        ["Pebble", true],
+        ["Scout", false],
+      ]);
+      await press(all("button").find((node) => text(node) === "Bring 1 bot over")!);
+      expect(start.mock.calls[0]?.[0]).toBe(HOME);
+      expect(start.mock.calls[0]?.[2].map((each) => each.source)).toEqual([PEBBLE.source]);
+    }
+    expect(preview).toHaveBeenCalledTimes(held);
+  },
+);
+
 it("#6691: Try again never shows the list from before the import when the new look fails", async () => {
   let bots = [PEBBLE, SCOUT];
   let answers = true;
