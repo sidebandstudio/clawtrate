@@ -130,8 +130,9 @@ export function TaskFileThumb({
       // A version that can't be read or drawn leaves no earlier version's picture behind: the
       // row goes back to its icon.
       .then((made) => {
+        if (!live) return;
         if (made) keepThumb(bridge, key, made);
-        if (live) setUrl(made);
+        setUrl(made);
       })
       .catch(() => {
         if (live) setUrl(null);
@@ -165,8 +166,17 @@ type Face = string | WordFace;
 /** Pictures and covers made, per connection, by task, path and version: at most `MAX_MADE`. */
 const MAX_MADE = 64;
 const madeOn = new WeakMap<ClawtrateBridge, Map<string, Face>>();
-const madeKey = (taskKey: string, path: string, version: number | null) =>
-  `${taskKey}\n${path}\n${version ?? ""}`;
+const madeKey = (taskKey: string, path: string, version: number | null, sent = false) =>
+  `${sent ? "sent" : "task"}:${taskKey}\n${path}\n${version ?? ""}`;
+
+/** An explicit Refresh checks the files on disk even if this task's event times
+ * haven't moved. Sent copies are immutable and have separate keys. */
+export function forgetTaskThumbs(bridge: ClawtrateBridge, taskKey: string) {
+  const made = madeOn.get(bridge);
+  if (!made) return;
+  const prefix = `task:${taskKey}\n`;
+  for (const key of made.keys()) if (key.startsWith(prefix)) made.delete(key);
+}
 
 /** A picture or cover already made for this file's version, or null. */
 function madeThumb(bridge: ClawtrateBridge, key: string): Face | null {
@@ -294,7 +304,7 @@ export function TaskPdfCover({
   /** The file's bytes, when they aren't the task's file at `path` (a file sent in chat). */
   read?: () => Promise<Uint8Array | undefined>;
 }) {
-  const key = madeKey(taskKey, path, version);
+  const key = madeKey(taskKey, path, version, read !== undefined);
   const reader = useRef(read);
   reader.current = read;
   const [url, setUrl] = useState<Face | null>(null);

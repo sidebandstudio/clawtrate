@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { onFolderStart } from "../bots/BotRules.tsx";
+import { forgetTaskThumbs } from "./Thumb.tsx";
 
 /** How long after the last file-tool result the list is fetched again. */
 export const REFETCH_AFTER_MS = 600;
@@ -47,7 +48,9 @@ export function useTaskFiles({
   connectedAt: number | null;
   /** On the engine, the task row's `filesRev`: it moves whenever the task's list does. */
   filesRev?: number | undefined;
-}): ListState & { refresh: () => void } {
+}): ListState & { refreshed: number; refresh: () => void } {
+  const refreshFor = useRef<string | null>(null);
+  const [refreshed, setRefreshed] = useState(0);
   const [state, setState] = useState<ListState & { key: string | null }>({
     key: null,
     list: null,
@@ -66,8 +69,14 @@ export function useTaskFiles({
     );
     bridge.invoke({ type: "listTaskFiles", key: taskKey }).then(
       (list) => {
-        if (mine === generation.current)
-          setState({ key: taskKey, list, loading: false, error: null });
+        if (mine !== generation.current) return;
+        // Wait for the new sizes and missing flags before asking for any cover bytes.
+        if (refreshFor.current === taskKey) {
+          refreshFor.current = null;
+          forgetTaskThumbs(bridge, taskKey);
+          setRefreshed(mine);
+        }
+        setState({ key: taskKey, list, loading: false, error: null });
       },
       (error: unknown) => {
         if (mine === generation.current)
@@ -122,7 +131,11 @@ export function useTaskFiles({
     list: current.list,
     loading: current.loading,
     error: current.error,
-    refresh: fetchList,
+    refreshed,
+    refresh: () => {
+      if (bridge.getState().connection.engine) refreshFor.current = taskKey;
+      fetchList();
+    },
   };
 }
 

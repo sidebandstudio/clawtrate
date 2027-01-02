@@ -684,6 +684,7 @@ export function FilesTab({
                 bridge={bridge}
                 taskKey={taskKey}
                 path={file.path}
+                key={`${files.refreshed}:${file.updatedAt}`}
                 version={file.updatedAt}
                 fallback={icon}
               />
@@ -694,6 +695,7 @@ export function FilesTab({
                   bridge={bridge}
                   taskKey={taskKey}
                   path={file.path}
+                  key={`${files.refreshed}:${file.updatedAt}`}
                   version={file.updatedAt}
                   fallback={icon}
                 />
@@ -703,11 +705,12 @@ export function FilesTab({
                   bridge={bridge}
                   taskKey={taskKey}
                   path={file.path}
+                  key={`${files.refreshed}:${file.updatedAt}`}
                   version={file.updatedAt}
                   fallback={icon}
                 />
               ),
-    [bridge, taskKey, engine],
+    [bridge, taskKey, engine, files.refreshed],
   );
   // A document's cover: the first page of its PDF, else of its Word file, when it has one.
   const documentCover = useCallback(
