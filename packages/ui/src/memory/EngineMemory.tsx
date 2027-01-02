@@ -326,9 +326,15 @@ export function useMemoryItems({
     if (next?.isConnected && was.group.isConnected) next.focus();
     else title?.current?.focus();
   });
+  // Undo re-creates the row. Match the lasting entry id on the next list, never a later refresh.
+  const shareFocus = useRef<ShareFocus | null>(null);
+  // The one that waited when the shown list was asked for: a list asked for before the change can
+  // come in with its answer, and isn't the next list (#9506).
+  const [listedFor, setListedFor] = useState<ShareFocus | null>(null);
   useEffect(() => {
     if (!online || !visible || missingFolder) return;
     let active = true;
+    const waiting = shareFocus.current;
     const read =
       botId === null
         ? bridge.invoke({ type: "listProfileItems" })
@@ -336,6 +342,7 @@ export function useMemoryItems({
     read.then(
       (list) => {
         if (!active) return;
+        setListedFor(waiting);
         setItems(list.items);
         setCanImport(list.importNotes === true);
         setShareTeams(list.shareTeams ?? []);
@@ -346,6 +353,7 @@ export function useMemoryItems({
       },
       (error: unknown) => {
         if (!active) return;
+        setListedFor(waiting);
         setLoadError(errorText(error));
         // The profile may be refused where it was shown before: nothing of it stays.
         if (botId === null) setItems(null);
@@ -380,14 +388,13 @@ export function useMemoryItems({
     [bridge, botId, online, revision, changes, visible, connection.connectedAt, missingFolder],
   );
 
-  // Undo re-creates the row. Match the lasting entry id on the next list, never a later refresh.
-  const shareFocus = useRef<ShareFocus | null>(null);
   useEffect(() => {
-    // Sharing may have stopped while the note was missing. Undo still restored the note.
     const pending = shareFocus.current;
+    if (!pending || (visible && pending !== listedFor)) return;
     shareFocus.current = null;
-    if (pending && !pending.teamId && visible && !loadError) announce("Memory saved");
-  }, [items, loadError, visible, announce]);
+    // Sharing may have stopped while the note was missing. Undo still restored the note.
+    if (!pending.teamId && visible && !loadError) announce("Memory saved");
+  }, [items, listedFor, loadError, visible, announce]);
 
   /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
   async function write(
