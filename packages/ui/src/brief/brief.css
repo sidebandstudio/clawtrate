@@ -600,6 +600,12 @@
   cursor: default;
 }
 
+.rrepeat-no-phone {
+  align-self: center;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .rrepeat-days {
   display: flex;
   flex-wrap: wrap;

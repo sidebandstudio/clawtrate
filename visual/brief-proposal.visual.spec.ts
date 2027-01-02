@@ -54,9 +54,9 @@ async function run(page: Page, ms: number) {
 }
 
 /** Marlow's chat, its history loaded by the page clock. */
-async function load(page: Page, theme: Theme) {
+async function load(page: Page, theme: Theme, extra = "") {
   await holdClock(page);
-  await page.goto(`/?${SCENE}&theme=${theme}`);
+  await page.goto(`/?${SCENE}&theme=${theme}${extra}`);
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await run(page, 400);
@@ -64,8 +64,8 @@ async function load(page: Page, theme: Theme) {
 }
 
 /** Marlow's chat with the person's ask and the bot's proposal after its last brief, as `state` has. */
-async function open(page: Page, theme: Theme, state: State) {
-  await load(page, theme);
+async function open(page: Page, theme: Theme, state: State, extra = "") {
+  await load(page, theme, extra);
   await put(page, state);
   if (state === "editing") await edit(page);
   // Turned on with a brief already in the chat: the engine refuses it.
@@ -409,6 +409,27 @@ test.describe("#3807: a brief proposed in chat", () => {
       "From Marlow to this chat and your phone.",
     );
   });
+
+  for (const size of SIZES)
+    test(`#9613: with no iPhone connected a proposed brief goes to the chat alone, and says so, at ${size.name}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await open(page, "dark", "preview", "&paired=none");
+      const card = page.getByTestId("proposal").getByTestId("repeat-card");
+      const phone = card.getByRole("button", { name: "Phone notification" });
+      await expect(phone).toHaveAttribute("aria-pressed", "false");
+      await expect(phone).toHaveAccessibleDescription("No iPhone is connected yet.");
+      await expect(card.getByText("No iPhone is connected yet.")).toBeVisible();
+      await expect(card.getByTestId("repeat-first")).toHaveText("From Marlow to this chat.");
+      // It stays the person's choice.
+      await phone.click();
+      await expect(phone).toHaveAttribute("aria-pressed", "true");
+      await expect(card.getByTestId("repeat-first")).toHaveText(
+        "From Marlow to this chat and your phone.",
+      );
+      expect(await card.evaluate((each) => each.scrollWidth - each.clientWidth)).toBe(0);
+    });
 
   test("#3807: while a new brief stands proposed, the offer to repeat the brief above it stands aside, and is back once it is cancelled", async ({
     page,

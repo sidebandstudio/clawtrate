@@ -126,7 +126,7 @@ function ProposalHere({
     <Wrap>
       <RepeatCard
         env={env}
-        start={card.start}
+        start={{ ...card.start, phone: card.phone }}
         editing={routine}
         bots={env.bots}
         routines={routines}
