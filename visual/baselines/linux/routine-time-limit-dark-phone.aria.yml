@@ -1,0 +1,6 @@
+- listitem:
+  - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, stopped at the time limit":
+    - time: 8:00 AM
+    - text: Morning digest Marlow · Weekdays · Last run stopped at the time limit
+  - switch "Morning digest, Marlow, runs on schedule" [checked]
+  - button "More for Morning digest, Marlow"

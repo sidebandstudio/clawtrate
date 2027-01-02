@@ -238,6 +238,7 @@ function RowLine({
       {runningNow(routine) && ` · ${wait ?? "Running now"}`}
       {told && lastCutOff(routine) && " · Last run disconnected"}
       {told && routine.lastTurn === "no-brief" && " · Last run posted no brief"}
+      {told && routine.lastTurn === "time-limit" && " · Last run stopped at the time limit"}
       {told && lastFailed(routine) && (
         <>
           {" · "}

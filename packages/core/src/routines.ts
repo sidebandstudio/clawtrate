@@ -206,8 +206,9 @@ export type Routine = {
   /**
    * On the engine: how the turn its last run started went, while that turn is kept. A failed one is
    * `lastStatus: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
+   * `time-limit`: the time limit stopped it.
    */
-  lastTurn?: "running" | "done" | "no-brief" | "stopped";
+  lastTurn?: "running" | "done" | "no-brief" | "stopped" | "time-limit";
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
   /** On the engine, while that turn hasn't begun: what it waits for, and its chat's title. */
@@ -375,8 +376,9 @@ export type RoutineRun = {
   /**
    * On the engine: how the turn this run started went, while that turn is kept. A failed one is
    * `status: "error"` with the engine's sentence. `no-brief`: a brief's finished with none posted.
+   * `time-limit`: the time limit stopped it.
    */
-  turn?: "running" | "done" | "no-brief" | "stopped";
+  turn?: "running" | "done" | "no-brief" | "stopped" | "time-limit";
   waiting?: true;
   /** The helper's chat when it holds the decision. The run's own conversation stays in sessionKey. */
   waitingSessionKey?: string;

@@ -129,6 +129,8 @@ export interface CheckIn {
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = {
   state: "running" | "done" | "failed" | "stopped";
+  /** `limit` of a stopped one: the time limit did; absent from an engine before it said so. */
+  stopReason?: string;
   /** The engine's kind for a failed turn (`FailureKind`). */
   failureKind?: string;
   failureMessage?: string;
@@ -277,10 +279,12 @@ export function withDue(
 }
 
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
-const turnOf = (turn: Turn) =>
-  turn === null || turn.state === "failed"
-    ? {}
-    : { state: turn.noBrief ? ("no-brief" as const) : turn.state };
+const turnOf = (turn: Turn) => {
+  if (turn === null || turn.state === "failed") return {};
+  if (turn.noBrief) return { state: "no-brief" as const };
+  const limited = turn.state === "stopped" && turn.stopReason === "limit";
+  return { state: limited ? ("time-limit" as const) : turn.state };
+};
 /** The computer a run that hasn't begun waits for, as a routine or a run says it. */
 const waitOf = (turn: Turn): Pick<RoutineRun, "waitsFor" | "waitsOn"> => ({
   ...(turn?.waitsFor === undefined ? {} : { waitsFor: turn.waitsFor }),

@@ -1280,6 +1280,22 @@ describe("the Routines page on the engine", () => {
     expect(last({ lastStatus: "error", lastError: "It ran out." })).toBe("failed");
   });
 
+  it("#9533: a run the time limit stopped says so in the runs and on its row; one a person stopped only that it stopped", () => {
+    answer([run({ runId: "a", turn: "time-limit" }), run({ runId: "b", turn: "stopped" })]);
+    const runs = view(stateOf(LISTED), { routine: "r1" });
+    expect([...runs.matchAll(/class="r-run-how"[^>]*>([^<]+)</g)].map(([, text]) => text)).toEqual([
+      "Stopped at the time limit",
+      "Stopped",
+    ]);
+    const row = (lastTurn: Routine["lastTurn"]) => {
+      const ran = { ...LISTED[0]!, lastRunAt: Date.now() - 60_000, lastStatus: "ok" as const };
+      return view(stateOf([{ ...ran, lastTurn: lastTurn! }]));
+    };
+    expect(row("time-limit")).toContain("Last run stopped at the time limit");
+    expect(row("time-limit")).toMatch(/aria-label="Morning check[^"]*, stopped at the time limit"/);
+    expect(row("stopped")).not.toContain("time limit");
+  });
+
   it("says a routine its bot made was made by it, on its row and its page; a person's says nothing", () => {
     const made = { ...LISTED[0]!, madeBy: "bot" as const };
     const list = view(stateOf([made, LISTED[1]!]));

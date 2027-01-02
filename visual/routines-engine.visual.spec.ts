@@ -13,6 +13,7 @@ const view = (page: Page) => page.getByTestId("routines-view");
 type RunScene =
   | "spring"
   | "no-brief"
+  | "time-limit"
   | "confirm"
   | "unread"
   | "helper"
@@ -209,6 +210,9 @@ async function onEngine(page: Page, scene?: RunScene) {
                     lastTurn: "no-brief" as const,
                   }
                 : {}),
+              ...(!paused && scene === "time-limit"
+                ? { lastStatus: "ok" as const, lastTurn: "time-limit" as const }
+                : {}),
               ...(!paused && scene === "held" ? { lastStatus: "skipped" as const } : {}),
               ...(!paused &&
                 scene === "helper" && {
@@ -355,6 +359,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" });
       await expect(row.getByText(/Last run posted no brief/)).toBeVisible();
       await expect(row).toHaveScreenshot(`routine-no-brief-dark-${size.name}.png`);
+    });
+
+    test("#9533: the routine row says when the time limit stopped its last run", async ({
+      page,
+    }) => {
+      await routines(page, phone, "time-limit");
+      const row = view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" });
+      await expect(row.getByText(/Last run stopped at the time limit/)).toBeVisible();
+      await expect(row).toHaveScreenshot(`routine-time-limit-dark-${size.name}.png`);
     });
 
     test("#6496: a held routine shows the chat and lead before the person keeps using the team", async ({
