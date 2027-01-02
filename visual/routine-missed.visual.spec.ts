@@ -284,6 +284,49 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
     });
   });
 
+// A file of the check is gone, and a one-time run found its bot's computer away.
+for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
+  test.describe(`#9532: a routine that couldn't run, ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), timezoneId: "UTC" });
+    test("#9532: the chat says why in the engine's words, and runs the one-time one on a press", async ({
+      page,
+    }) => {
+      const gone =
+        "“Shelf count” didn't run: Delivery.xlsx is missing. Choose it again in Routines.";
+      const name = "Nightly backup check";
+      const text = `“${name}” didn't run: Studio wasn't connected.`;
+      const item = missed(20, name, "routine-backup");
+      item.blocks = [{ kind: "text", text }];
+      item.missedRun = { ...item.missedRun!, kind: "routine-away" };
+      const lost: TranscriptItem = { ...earlier, blocks: [{ kind: "text", text: gone }] };
+      await open(page, "dark", "this Mac", [lost, item], "&routines=on");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          routines: {
+            ...state.routines,
+            routines: state.routines.routines.map((each) =>
+              each.id === "routine-backup"
+                ? {
+                    ...each,
+                    ...{ enabled: true, lastStatus: "skipped", lastSkip: "away" },
+                    lastError: "Studio wasn't connected.",
+                  }
+                : each,
+            ),
+          },
+        }));
+      });
+      await expect(page.getByText(gone, { exact: true })).toBeVisible();
+      const run = await backupReview(page, name);
+      await expect(page.getByTestId("engine-line").or(run)).toHaveText([text, "Run now"]);
+      await expect(page.getByTestId("transcript")).toHaveScreenshot(
+        `routine-not-started-dark-${size.name}.png`,
+      );
+    });
+  });
+
 // Otto's plan, used up when the check came due: one line, and Run now once its reset has passed.
 for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((each) => each.phone)!])
   test.describe(`#5276: a routine whose bot's plan was used up, ${size.name}`, () => {

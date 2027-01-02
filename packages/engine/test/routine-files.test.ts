@@ -33,6 +33,7 @@ const SECOND = "second sheet, 250 in all";
 const HOURLY = { kind: "every", ms: HOUR, anchor: 0 };
 const TEXT = `Ask Fern to count ${NAME} and report the total.`;
 const MISSING = `${NAME} is missing. Choose it again.`;
+const LINE = `“Daily stock” didn't run: ${NAME} is missing. Choose it again in Routines.`;
 const GONE = "A file chosen for this routine isn't here any more. Remove it and add it again.";
 
 let ids = 0;
@@ -266,7 +267,7 @@ describe("a routine's own files", () => {
     e.clock.advance(HOUR);
     await vi.waitFor(async () =>
       expect(await runs(peer, scheduled)).toMatchObject([
-        { status: "failed", reason: MISSING, taskId: null, turnId: null },
+        { status: "failed", reason: MISSING, taskId: expect.any(String), turnId: null },
       ]),
     );
     for (const id of [manual, scheduled])
@@ -293,12 +294,23 @@ describe("a routine's own files", () => {
     e.clock.advance(HOUR);
     await vi.waitFor(async () => expect(await runs(peer, id)).toHaveLength(1));
     expect((await runs(peer, id))[0]).toMatchObject({
-      ...{ status: "failed", reason: MISSING, taskId: null, turnId: null },
+      ...{ status: "failed", reason: MISSING, turnId: null },
     });
+    // The chat says so once (#9532).
+    const chat = (await runs(peer, id))[0]!.taskId!;
+    const said = async () => {
+      const reading = await owner(e.first.started.port);
+      reading.send({ t: "follow", stream: "task", taskId: chat });
+      let frame = await reading.next();
+      while (frame.t !== "task.snapshot") frame = await reading.next();
+      return (frame.messages as { text: string }[]).map(({ text }) => text);
+    };
+    expect(await said()).toEqual([LINE]);
     // The times after it pass without another prompt, and Run now says the same.
     e.clock.advance(HOUR);
     await vi.waitFor(async () => expect((await routine(peer, id)).nextRunAt).toBe(3 * HOUR));
     expect(await runs(peer, id)).toHaveLength(1);
+    expect(await said()).toEqual([LINE]);
     expect(await ask(peer, "command", "checkin.run", { checkInId: id })).toMatchObject({
       ...{ ok: false, reason: MISSING },
     });

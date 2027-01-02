@@ -780,7 +780,8 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
       ? { id: plan.id, name: plan.name, until: plan.until }
       : undefined;
-  if (!isId(name) || (kind !== "routine-missed" && !(out && isCount(out.until)))) return null;
+  const known = kind === "routine-missed" || kind === "routine-away";
+  if (!isId(name) || (!known && !(out && isCount(out.until)))) return null;
   const date = (at: unknown) =>
     isCount(at) && Number.isFinite(new Date(at).getTime()) ? at : null;
   return {

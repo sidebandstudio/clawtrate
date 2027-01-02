@@ -740,12 +740,17 @@ describe("every write that would start a turn for a bot this engine can't run", 
     expect(ran.run).toMatchObject({
       status: "failed",
       reason: NOT_OFFERED_LINE,
-      taskId: null,
+      taskId: expect.any(String),
       turnId: null,
     });
     expect(ran.fields.nextRunAt).toBeGreaterThan(due);
-    expect(fired.events.map((event) => event.kind)).toEqual(["checkin.ran"]);
-    expect(counts()).toEqual(before);
+    // Its chat says why (#9532), and no turn is made.
+    expect(fired.events.map((event) => event.kind)).toEqual([
+      "task.created",
+      "message.sent",
+      "checkin.ran",
+    ]);
+    expect(counts()).toEqual([before[0]! + 1, before[1]! + 1, before[2]!]);
   });
 
   /** A turn of `taskId` that has ended, with an open question and an open approval on it. */

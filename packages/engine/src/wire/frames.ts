@@ -212,8 +212,11 @@ export interface Message {
   line: TaskLine | null;
   /** A missed run of `checkInId`. Separate from `line` so apps that hide unknown lines show `text`. */
   missedRun?: {
-    /** `routine-plan-out`: its bot's plan was used up; an app that doesn't know it shows `text`. */
-    kind: "routine-missed" | "routine-plan-out";
+    /**
+     * `routine-plan-out`: its bot's plan was used up. `routine-away`: a one-time one whose bot's
+     * machine wasn't connected, which `text` names. An app that doesn't know either shows `text`.
+     */
+    kind: "routine-missed" | "routine-plan-out" | "routine-away";
     name: string;
     dueAt: number;
     timeZone: string;

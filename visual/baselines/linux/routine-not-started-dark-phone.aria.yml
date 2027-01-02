@@ -1,0 +1,13 @@
+- region "Transcript":
+  - heading "Disk almost full on the media box" [level=1]
+  - paragraph: "Context: 18,432 of 128,000 tokens"
+  - text: Today 2:00 AM
+  - paragraph: "“Shelf count” didn't run: Delivery.xlsx is missing. Choose it again in Routines."
+  - paragraph: "“Nightly backup check” didn't run: Studio wasn't connected."
+  - 'group "What Run now runs: Nightly backup check"':
+    - paragraph: Nightly backup check
+    - paragraph: Check last night's backup finished and that its size is in line with the week before.
+    - paragraph: Runs in a new chat with Otto
+    - paragraph: Runs the saved routine once and leaves its schedule as it is.
+    - 'button "Run now: Nightly backup check"': Run now
+  - status

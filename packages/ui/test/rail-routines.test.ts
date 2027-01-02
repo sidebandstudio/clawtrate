@@ -189,6 +189,16 @@ describe("#3011: a routine's row", () => {
     expect(row.props["data-state"]).toBe(state);
   });
 
+  it("#9532: a run that couldn't start, whose new chat has only why, still marks its routine's row", async () => {
+    const { tree } = await list(
+      [run("a", HOUR)],
+      [routine({ lastStatus: "error", lastFailure: "not-started" })],
+    );
+    const row = routineRow(tree);
+    expect(row.props["aria-label"]).toBe("Morning watering, routine, 1 run, last run failed");
+    expect(row.props["data-state"]).toBe("failed");
+  });
+
   it("#7400: a one-time routine isn't called paused once its time has passed, and is while it's to come", async () => {
     const once = (at: number) =>
       routine({

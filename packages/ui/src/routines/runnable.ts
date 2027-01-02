@@ -129,7 +129,9 @@ export function runsMissed(
   // Its last run is still one of those, of either kind: a run skipped for a used-up plan after a
   // missed one leaves no line of its own. Not one skipped at a limit after it ran.
   if (routine?.lastStatus !== "skipped") return null;
-  if (routine.lastSkip !== "missed" && routine.lastSkip !== "plan-out") return null;
+  if (line.kind === "routine-away") {
+    if (routine.lastSkip !== "away") return null;
+  } else if (routine.lastSkip !== "missed" && routine.lastSkip !== "plan-out") return null;
   const newest = items.findLast((item) => item.missedRun?.routineId === line.routineId);
   if (newest?.missedRun !== line) return null;
   // A chat one of its later runs made holds the later line, if that was missed too.
