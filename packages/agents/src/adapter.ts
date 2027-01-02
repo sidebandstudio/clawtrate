@@ -420,7 +420,8 @@ export type AgentLook =
   | { readonly found: true; readonly couldNotLook: true; readonly brokenCopy?: string }
   /**
    * `plan` is the plan's short name, only when the program reports a known one; `noPlanNamed` when it
-   * named no paid one for the account it is signed in with. `models` is the
+   * named no paid one for the account it is signed in with; `byKeyHelper` when it is signed in
+   * with a key that a command in the person's settings of it gives. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
@@ -442,6 +443,7 @@ export type AgentLook =
       readonly onlyFree?: true;
       readonly plan?: string;
       readonly noPlanNamed?: true;
+      readonly byKeyHelper?: true;
       readonly models?: readonly AgentModel[];
       /** Only when `readLimits` said to ask and the program answered. */
       readonly limits?: AgentLimits;
@@ -933,10 +935,14 @@ export type TurnFailure =
       readonly choice?: "seven_day_opus" | "seven_day_sonnet";
       readonly message?: string;
     }
-  /** `not_found`: the agent's program is not on this computer. */
+  /**
+   * `not_found`: the agent's program is not on this computer. `withoutSettings`, with
+   * `not_signed_in`: the session ran without the person's own settings, which can bring a sign-in.
+   */
   | {
       readonly kind: "not_found" | "not_signed_in" | "busy";
       readonly message?: string;
+      readonly withoutSettings?: true;
     }
   /**
    * `tooOld`: the program ended before it said anything, and its version is older than any its bots

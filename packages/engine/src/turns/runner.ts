@@ -197,6 +197,7 @@ import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import { withoutAsks } from "../chat/reading.ts";
 import {
   CANT_ONLY_ANSWER,
+  CANT_USE_SIGN_IN,
   CANT_WORK,
   noteBlockedFile,
   ONLY_ANSWERS_HERE,
@@ -522,7 +523,7 @@ export interface TurnRunnerOptions {
    * for which no paid plan was named is looked at again after a run on it failed.
    */
   signIns?: Pick<AgentWork, "isSignedIn" | "lookAt"> &
-    Partial<Pick<AgentWork, "lookAtUnpaid" | "ran">>;
+    Partial<Pick<AgentWork, "lookAtUnpaid" | "ran" | "signsInByKeyHelper">>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
    * (`createBotResolver`): a setup it resolved is held to the record's settings for the bot now
@@ -3538,6 +3539,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         if (event.outcome === "failed" && isFolderChanged(event.failure)) {
           return finish(turn, "failed", event.failure, folderChangedLine(canSendAgain(turn)));
+        }
+        // Its key comes from the settings this run left out: no sign-out, so it isn't counted as one.
+        if (
+          event.outcome === "failed" &&
+          event.failure.kind === "not_signed_in" &&
+          event.failure.withoutSettings === true &&
+          options.signIns?.signsInByKeyHelper?.(held.subscription) === true
+        ) {
+          return finish(turn, "failed", { kind: "other" }, CANT_USE_SIGN_IN);
         }
         return finish(
           turn,

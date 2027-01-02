@@ -367,6 +367,12 @@ describe("a session that answers from what it is given alone", () => {
     expect(ended).not.toMatchObject({ failure: { notLimited: true } });
   });
 
+  it("#9306: one refused for its sign-in says that it ran without the person's settings", async () => {
+    const failed = { is_error: true, api_error_status: 401, result: "Please run /login" };
+    const { ended } = await turnOf([init(), result(failed)]);
+    expect(ended).toMatchObject({ failure: { kind: "not_signed_in", withoutSettings: true } });
+  });
+
   it.each(["2.1.336", "2.0.400", "2.1.337-beta.1", "unknown"])(
     "#4187: it isn't opened on Claude Code %s, which wasn't shown to hold to it",
     async (version) => {

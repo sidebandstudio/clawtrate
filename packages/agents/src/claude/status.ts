@@ -42,6 +42,8 @@ export interface ClaudeStatus {
    * plan this build doesn't know, nor from a version that says nothing of plans.
    */
   readonly noPlanNamed?: true;
+  /** Signed in with the key that `apiKeyHelper` in its settings gives. */
+  readonly byKeyHelper?: true;
   /**
    * With `signedIn` false, only on macOS: this session's keychain list has no login keychain, so
    * the program cannot reach the sign-in it keeps there, and the person may be signed in at the
@@ -130,12 +132,14 @@ export function loginKeychainUnreachable(list: ClaudeCommandResult): boolean {
 }
 
 /**
- * Signed in, with a known plan, or that it named no paid one, when through claude.ai; false when the
- * program says it is signed out, whatever its exit; null for any other answer. Nothing else is read.
+ * Signed in, with a known plan, or that it named no paid one, when through claude.ai, or by the
+ * `apiKeyHelper` of its settings; false when the program says it is signed out, whatever its exit;
+ * null for any other answer. Nothing else is read. What `authMethod` can be is in
+ * https://code.claude.com/docs/en/cli-reference.
  */
 function signedInAs(
   status: ClaudeCommandResult,
-): Pick<ClaudeStatus, "plan" | "noPlanNamed"> | false | null {
+): Pick<ClaudeStatus, "plan" | "noPlanNamed" | "byKeyHelper"> | false | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(status.stdout);
@@ -147,7 +151,9 @@ function signedInAs(
   if (loggedIn === false) return false;
   if (loggedIn !== true || status.exitCode !== 0) return null;
   const plan: unknown = Reflect.get(parsed, "subscriptionType");
-  if (Reflect.get(parsed, "authMethod") !== "claude.ai") return {};
+  const method: unknown = Reflect.get(parsed, "authMethod");
+  if (method === "api_key_helper") return { byKeyHelper: true };
+  if (method !== "claude.ai") return {};
   if (NO_PLAN.includes(plan)) return { noPlanNamed: true };
   return typeof plan === "string" && CLAUDE_PLANS.includes(plan) ? { plan } : {};
 }

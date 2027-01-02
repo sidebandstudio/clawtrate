@@ -666,6 +666,11 @@ export interface AgentWork {
    * its own found it, in the folder it has now, not yet looked at, or anything else.
    */
   isSignedIn(id: string): boolean | "unchecked";
+  /**
+   * Whether the last look found exactly the subscription `id` signed in with a key that a command in
+   * the person's settings of its program gives.
+   */
+  signsInByKeyHelper(id: string): boolean;
   /** Looks at that one subscription, as no app asked for; settles once that look is over. */
   lookAt(id: string): Promise<void>;
   /**
@@ -767,6 +772,8 @@ interface Looked {
   plan?: string;
   /** With `ready`: its program named no paid plan (`AgentLook.noPlanNamed`). */
   noPlanNamed?: true;
+  /** With `ready`: by a key its settings bring (`AgentLook.byKeyHelper`). */
+  byKeyHelper?: true;
   signedOutBecause?: "unreachable";
   /** With `not-found` (`ShellAgent.launcherRefused`). */
   launcherRefused?: true;
@@ -909,6 +916,7 @@ const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
           state: "ready",
           ...(look.plan === undefined ? {} : { plan: look.plan }),
           ...(look.noPlanNamed && { noPlanNamed: true }),
+          ...(look.byKeyHelper && { byKeyHelper: true }),
         }
       : look.signedIn === false
         ? {
@@ -1617,6 +1625,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return {
         state: kept.state,
         ...(kept.noPlanNamed && { noPlanNamed: true }),
+        ...(kept.byKeyHelper && { byKeyHelper: true }),
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
         ...(kept.launcherRefused && { launcherRefused: true }),
@@ -3145,6 +3154,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         found?.home === null ||
         (found?.homeChanged === false && named.get(id)?.identity === found.homeIdentity);
       return (state === "ready" || state === "needs-plan") && own;
+    },
+    signsInByKeyHelper(id) {
+      return (named.get(id) ?? defaults.get(id as BotAgent))?.byKeyHelper === true;
     },
     lookAt,
     async lookAtUnpaid(id) {

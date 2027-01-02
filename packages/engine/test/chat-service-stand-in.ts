@@ -702,6 +702,7 @@ export async function chatEngine(
     can = () => ({}),
     program,
     opening,
+    look,
     serial,
   }: {
     home?: string;
@@ -721,6 +722,8 @@ export async function chatEngine(
     program?: Pick<AgentAdapter, "openSession">;
     /** What a session waits for before it opens. */
     opening?: (input: OpenSessionInput) => Promise<void> | undefined;
+    /** What a look at its agent's program finds. */
+    look?: AgentAdapter["look"];
     /** The serial number of the Mac it is on, by which a copied home is found. */
     serial?: string;
   } = {},
@@ -733,6 +736,7 @@ export async function chatEngine(
       answersOnly: true as const,
       ...can(),
     }),
+    ...(look !== undefined && { look }),
     async openSession(input) {
       opened.push(input);
       await opening?.(input);
