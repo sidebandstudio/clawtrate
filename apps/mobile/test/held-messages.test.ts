@@ -175,6 +175,8 @@ type Screen = {
   task?: Task;
   dark?: boolean;
   covered?: boolean;
+  /** The chat's clock. */
+  now?: number;
   /** The app runs on an engine (`Runtime.engine`); only the first screen drawn sets it. */
   engine?: true;
   state?: (state: ClawtrateState) => ClawtrateState;
@@ -336,14 +338,14 @@ async function drawEngine(
     redactExcerpt: secrets.excerpt,
     drafts,
   } as never);
-  function Live({ task, covered = false, state: shape }: Screen) {
+  function Live({ task, covered = false, state: shape, now = 0 }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape ? shape(live) : live,
       bot: chat.bot(),
       ...(screen.onOpenTask && { onOpenTask: screen.onOpenTask }),
       task: task ?? live.tasksByBot[chat.botId]!.find((each) => each.key === chat.key)!,
-      now: 0,
+      now,
       onBack: () => {},
       onRead: () => {},
       covered,
@@ -1780,6 +1782,19 @@ describe("#5961: making a routine from your own message on iPhone", () => {
     expect(field(drawn).props.value).toBe("Half a thought");
     expect(drawn.commands.filter(({ type }) => type.includes("Routine"))).toEqual([]);
     expect(await routinesOn(chat)).toEqual([]);
+  });
+
+  it("#9444: its form left open names the next run still to come", async () => {
+    const chat = await onEngine({ you: ASK });
+    const drawn = await drawEngine(chat, { now: Date.parse("2026-11-16T12:00Z") });
+    await hold(drawn, yours(drawn));
+    await choose("Make Routine");
+    await act(async () => one(drawn, "routine-when").props.onSelectionChange("daily"));
+    const next = () => /Next: \w+ \w+ \d+/.exec(textOf(one(drawn, "routine-preview")))?.[0];
+    const first = next();
+    expect(first).toMatch(/Nov 1[67]$/);
+    await drawn.update({ now: Date.parse("2026-11-18T12:00Z") });
+    expect(next()).toMatch(/Nov 1[89]$/);
   });
 
   it("#5961: Create makes exactly one routine for the chat's bot and runs nothing", async () => {

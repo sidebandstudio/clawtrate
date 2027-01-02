@@ -102,6 +102,7 @@ import {
   viewerZone,
   zoneCity,
 } from "../../../../packages/ui/src/routines/schedule.ts";
+import { PAUSED } from "../../../../packages/ui/src/routines/words.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
 import { keyboardNow } from "../keyboard-now.ts";
@@ -665,11 +666,15 @@ export function RoutineEditor({
     edit && !errors.when && !errors.cron
       ? skipPreview(edit, scheduleOf(draft), openedNow ?? now, !!guard)
       : null;
+  const coming =
+    !draft.locked && !errors.when && !errors.cron
+      ? schedulePreview(draft, openedNow ?? now, on, engine, edit)
+      : null;
+  // A paused routine stays paused when it is saved, so it is promised no run.
   const preview =
     skip?.next ??
-    (!draft.locked && !errors.when && !errors.cron
-      ? schedulePreview(draft, now, on, engine, edit).text
-      : null);
+    (coming?.hasNext && edit && !edit.current.enabled ? PAUSED : coming?.text) ??
+    null;
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 
