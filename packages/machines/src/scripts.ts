@@ -37,10 +37,13 @@ export const INSTALL_LOCK_STALE_MINUTES = 30;
  * `readlink`, `rm`, `mv`, `ln`. It trusts no tool's output but what it asked for with a fixed
  * argument list, and signals nothing.
  * 1. Refuses root, and runs only in the look's home.
- * 2. Makes `~/.clawtrate-engine/program` (0700, as `umask 077` makes everything it creates).
+ * 2. Makes `~/.clawtrate-engine/program` (0700, as `umask 077` makes everything it creates). Where
+ *    it, the lock or the temporary folder can't be made because `mkdir` or `mktemp`, in the C
+ *    locale, says "No space left on device", the install fails at `space` (`cant`).
  * 3. One install at a time: makes the folder `program/.install-lock` with `mkdir`, which only one
  *    run can do; a second run answers `busy`. A lock older than `INSTALL_LOCK_STALE_MINUTES`
  *    (`find -mmin`) was left by a run that is gone, and is taken over the same way, by one run only.
+ *    A lock that can't be made with no younger one there is `folder`: no wait would help.
  *    The lock is removed on every way out, a signal's included.
  * 4. Refuses a `current` that is there but is not a link (`current`): it is never moved into.
  * 5. Makes a temporary folder in `program/` with `mktemp -d`, removed on every way out. Every name
@@ -92,11 +95,14 @@ export const INSTALL_SCRIPT = [
   `whole() { for x in "" /bin /lib /bin/clawtrate-engine /lib/node /lib/engine.mjs; do if [ -L "$1$x" ]; then return 1; fi; done; if [ -d "$1/bin" ] && [ -d "$1/lib" ]; then :; else return 1; fi; for x in bin/clawtrate-engine lib/node lib/engine.mjs; do if [ -f "$1/$x" ]; then :; else return 1; fi; done; return 0; }`,
   `p="$h/.clawtrate-engine/program"`,
   `if [ -L "$h/.clawtrate-engine" ] || [ -L "$p" ]; then fin install-failed folder; fi`,
-  `mkdir -p "$p" || fin install-failed folder`,
+  `cant() { case $why in *": No space left on device") fin install-failed space;; esac; fin install-failed "$1"; }`,
+  `why=$(LC_ALL=C mkdir -p "$p" 2>&1) || cant folder`,
   `l="$p/.install-lock"`,
-  `if mkdir "$l" 2>/dev/null; then locked=$l; elif [ -n "$(find "$l" -maxdepth 0 -type d -mmin +${INSTALL_LOCK_STALE_MINUTES} 2>/dev/null)" ] && rmdir "$l" 2>/dev/null && mkdir "$l" 2>/dev/null; then locked=$l; else fin install-failed busy; fi`,
+  `held() { find "$l" -maxdepth 0 -type d "$@" 2>/dev/null; }`,
+  `if why=$(LC_ALL=C mkdir "$l" 2>&1); then locked=$l; elif [ -n "$(held -mmin +${INSTALL_LOCK_STALE_MINUTES})" ] && rmdir "$l" 2>/dev/null && mkdir "$l" 2>/dev/null; then locked=$l; elif [ -n "$(held)" ] && [ -z "$(held -mmin +${INSTALL_LOCK_STALE_MINUTES})" ]; then fin install-failed busy; fi`,
+  `if [ -z "$locked" ]; then cant folder; fi`,
   `if [ -L "$p/current" ]; then :; elif [ -e "$p/current" ]; then fin install-failed current; fi`,
-  `tmp=$(mktemp -d "$p/.install-XXXXXX") || fin install-failed temp`,
+  `if why=$(LC_ALL=C mktemp -d "$p/.install-XXXXXX" 2>&1); then tmp=$why; else cant temp; fi`,
   `f="$tmp/package.tar.gz"`,
   `if command -v curl >/dev/null 2>&1; then dl=curl; elif command -v wget >/dev/null 2>&1; then dl=wget; else fin no-download; fi`,
   `fetch() { if [ "$dl" = curl ]; then curl --proto =https --proto-redir =https --location --max-redirs 5 --fail --silent --max-time 900 -- "$u" 2>/dev/null; else wget --quiet --max-redirect=5 --timeout=60 --tries=1 -O - -- "$u" 2>/dev/null; fi; echo "$?" > "$tmp/code"; }`,
