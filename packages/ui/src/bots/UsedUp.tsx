@@ -338,6 +338,19 @@ export function UsedUp({
       {W.tryAtIfAwake(untilWords(again.at, now), computer)}
     </button>
   );
+  // Only the chat's last can wait for the reset, and that not for everyone (`notAtReset`). Any other
+  // says when its own Try again comes, which the card past the reset has.
+  const againFrom =
+    retry !== null &&
+    !retry.refusing &&
+    !canRetry &&
+    !runNow &&
+    atReset === null &&
+    connection.canOperate &&
+    movedTo === undefined &&
+    !changed
+      ? used.until
+      : null;
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
       <p className="fr-name">{line}</p>
@@ -353,6 +366,11 @@ export function UsedUp({
       {notTried && (
         <p className="fr-line" data-testid="not-tried-at-reset">
           {notTried}
+        </p>
+      )}
+      {againFrom !== null && (
+        <p className="fr-line" data-testid="again-from">
+          {W.againFrom(untilWords(againFrom, now))}
         </p>
       )}
       {outlasts.words && (

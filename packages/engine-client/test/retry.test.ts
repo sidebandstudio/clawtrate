@@ -942,6 +942,34 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(read.atReset).toEqual({ at, state: "sent" });
   });
 
+  it("#9546: after the reset, an earlier stopped message goes again alone, and once, pressed on two devices", async () => {
+    const resetsAt = new Date(1_000_000 + HOUR).toISOString();
+    const failure = { kind: "usage_limit" as const, message: "Used up.", resetsAt };
+    const out: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    // An hour on, its program starts anew, and with it this list: what it answers then is set below.
+    const turns = [out, out];
+    const { address, clock } = await engine(turns);
+    const [me, other] = [await peer(address), await peer(address)];
+    const { key } = await me.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    for (const each of [me, other]) await each.apply({ type: "openSession", key });
+    const failed = (of: typeof me) =>
+      of.client.state.transcripts[key]?.runs.filter((run) => run.state === "failed").length;
+    for (const [n, text] of ["Water the beds", "Then the pots"].entries()) {
+      await me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+      for (const each of [me, other]) await until(each.client, () => failed(each) === n + 1);
+    }
+    turns.fill(ANSWER);
+    clock.advance(HOUR);
+    const messageId = persons(me, key)[0]!.id;
+    await Promise.all([me, other].map((each) => each.apply({ type: "sendAgain", key, messageId })));
+    await answered(me, key);
+    expect(persons(me, key).map(({ text }) => text)).toEqual([
+      "Water the beds",
+      "Then the pots",
+      "Water the beds",
+    ]);
+  });
+
   it("#7387: goes late once the computer is awake again, once, and says when on every device", async () => {
     const { address, clock, me, key, runId, run } = await stopped();
     const other = await peer(address);

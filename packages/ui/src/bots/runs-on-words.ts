@@ -143,6 +143,8 @@ export const RUNS_ON_WORDS = {
   tryAtIfAwake: (time: string, computer: string) => `Try again at ${time}, if ${computer} is awake`,
   tryingAtIfAwake: (time: string, computer: string) =>
     `Trying again at ${time}, if ${computer} is awake`,
+  /** On a card that has no press until then: nothing goes there by itself. */
+  againFrom: (time: string) => `You can try this one again at ${time}.`,
   /** Under the first of the two messages that then say the same. */
   triedAt: (time: string) => `Tried again at ${time}`,
   /** "Tried at 8:12 AM. Clawtrate wasn't running at 3:00 AM.": it went late, and why. */
