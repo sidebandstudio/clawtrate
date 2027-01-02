@@ -26,6 +26,20 @@ it("#2195: a computer is added from a Windows PC with one code, made once the wa
   expect(await kept()).toMatchObject({ name: "box", key: box.owner.engineKey });
 });
 
+it("#9544: a Windows PC works with an older engine that runs and has no key, and installs nothing over it", async () => {
+  // As in showingNoKey, the engine has no /key page.
+  const { throughStream } = sockets;
+  const hidden = vi.spyOn(sockets, "throughStream");
+  hidden.mockImplementation((dial, url, limit, opened) =>
+    throughStream(dial, url.endsWith("/key") ? `${url}-none` : url, limit, opened),
+  );
+  onTestFinished(() => hidden.mockRestore());
+  const there = { version: "0.2.195", running: true };
+  const { fake, runtime } = await added({ there, key: undefined });
+  expect(fake.calls).not.toContain("install");
+  expect(runtime.client.state.connection.status).toBe("connected");
+});
+
 it("#2195: the app's own transport carries an Add and a new connection, by a stand-in `ssh -W` for each", async () => {
   const program = fakes(undefined, true);
   const { box, fake, connected } = await added(undefined, {

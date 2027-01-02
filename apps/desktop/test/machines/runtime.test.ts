@@ -8,6 +8,7 @@ import {
   RESTART_WAIT_MS,
   shownKeyOf,
   type ClawtrateState,
+  type DesktopUpdateSnapshot,
   type MachineRun,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
@@ -16,6 +17,8 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import type { EngineSocket } from "@clawtrate/engine-client";
+import { engineCard } from "../../../../packages/ui/src/engine-update.ts";
+import { engineBehind } from "../../../../packages/ui/src/update-reading.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
 import {
@@ -673,6 +676,51 @@ describe("a machine reached over SSH", () => {
     // The bridge shows nothing but the package's words: no `ssh` text came through.
     expect(JSON.stringify(runtime.client.state.connection.machine)).not.toMatch(
       /Permission|refused|verification/,
+    );
+  });
+
+  it.each([
+    ["a newer one that runs", { version: "1.5.0", running: true }, false],
+    ["a newer one that is stopped", { version: "1.5.0", running: false }, false],
+    ["an older one that runs", { version: "1.3.0", running: true }, false],
+    ["an older one that doesn't say whether it runs", { version: "1.3.0" }, false],
+    ["an older one that is stopped", { version: "1.3.0", running: false }, true],
+  ])(
+    "#9544: an Add to a computer that has Clawtrate installs over nothing but an older version that is stopped: %s",
+    async (_case, there, installs) => {
+      const { fake, runtime } = await added({ there });
+      runtime.add("box");
+      const run = await ended(runtime);
+      expect(run.status).toBe("done");
+      expect(fake.calls.includes("install")).toBe(installs);
+      expect(run.results.install).toEqual({
+        state: "installed",
+        version: installs ? "1.4.0" : there.version,
+      });
+    },
+  );
+
+  it("#9544: an older version that an Add left running is offered its update at once, by the app that added it", async () => {
+    const version = "1.3.0";
+    const open = heldSockets({ version: () => version });
+    const { fake, runtime } = await added(
+      { there: { version, running: true } },
+      20,
+      undefined,
+      open,
+    );
+    runtime.add("box");
+    expect((await ended(runtime)).status).toBe("done");
+    expect(fake.calls).not.toContain("install");
+    const state = await onMachine(runtime);
+    const snapshot = {
+      runningVersion: "1.4.0",
+      state: { kind: "idle" },
+    } as unknown as DesktopUpdateSnapshot;
+    const behind = engineBehind(state.connection, snapshot, { kind: "desktop", version: "1.4.0" });
+    expect(behind).toEqual({ computer: "box", version, app: "1.4.0" });
+    expect(engineCard(behind, state)?.title).toBe(
+      "Clawtrate 1.3.0 on box is older than this app (1.4.0)",
     );
   });
 
