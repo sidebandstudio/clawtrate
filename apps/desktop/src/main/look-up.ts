@@ -1,7 +1,7 @@
-// How the app's main process looks up a name before it connects. Node's own lookup can't be stopped
-// once it runs, and the app's process can't end before it does: a quit would wait for a name that
-// nobody answers, half a minute on a network whose name service is silent. Electron asks the same
-// system, beside the quit.
+// How updates look up a name, the server's or a proxy's, before they connect. Node's own lookup
+// can't be stopped once it runs, and the app's process can't end before it does: a quit would wait
+// for a name that nobody answers, half a minute on a network whose name service is silent. Electron
+// asks the same system, beside the quit.
 
 import type { ResolvedHost, ResolveHostOptions } from "electron";
 import dns from "node:dns";
@@ -23,7 +23,7 @@ export const lookUpBy =
     const fail = () =>
       done(Object.assign(new Error(`${host} was not found`), { code: "ENOTFOUND" }), "");
     const wanted = Number(String(family ?? 0).replace("IPv", ""));
-    // The system alone, as Node asks it, and anew each time: a computer can have moved.
+    // The system alone, as Node asks it, and anew each time: a server can have moved.
     resolve(host, {
       source: "system",
       cacheUsage: "disallowed",

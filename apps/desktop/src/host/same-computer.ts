@@ -7,7 +7,6 @@ import { loopbackHost } from "@clawtrate/core";
 import { askControlWithin } from "@clawtrate/engine/control";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { lstatSync } from "node:fs";
-import type { LookupFunction } from "node:net";
 import { WebSocket } from "ws";
 import { isHeldBack } from "./held-back.ts";
 import { keyedSocket, keyUrl, pinnedSocket } from "./key-way.ts";
@@ -145,17 +144,9 @@ function checkedSocket(
   return socket;
 }
 
-/**
- * Opens a socket to a `url`; `host`: the `Host` it says, when that may not be the address dialled.
- * `ws` hands `lookup` on to the connection, which its types don't say.
- */
-const socketBy =
-  (lookup?: LookupFunction) =>
-  (url: string, host?: string): EngineSocket =>
-    new WebSocket(url, {
-      ...(host !== undefined && { headers: { host } }),
-      ...(lookup && { lookup }),
-    }) as unknown as EngineSocket;
+/** A socket to `url`; `host`: the `Host` it says, when that may not be the address dialled. */
+const openSocket = (url: string, host?: string): EngineSocket =>
+  new WebSocket(url, host === undefined ? {} : { headers: { host } }) as unknown as EngineSocket;
 
 /**
  * Dials engines for `withOtherComputer`. `home`: the folder of this computer's own background
@@ -163,25 +154,17 @@ const socketBy =
  * An engine at any other address first shows its key, the code's or else the one kept, where there
  * is one. One paired on the local network (`lan`) shows it by the connection itself, to `openPinned`,
  * and only there is the certificate left to that check. This computer's own is known by its control
- * socket. `lookup`: how the name of another computer is looked up, for the app, whose quit may not
- * wait for one.
+ * socket.
  */
 export function dialSameComputer(options: {
   home: string;
-  lookup?: LookupFunction;
   open?: (url: string, host?: string) => EngineSocket;
   openPinned?: typeof pinnedSocket;
   heldBack?: (failed: { address: string; code: string | undefined; afterMs: number }) => boolean;
   platform?: NodeJS.Platform;
   lookMs?: number;
 }): Dial {
-  const {
-    home,
-    lookup,
-    open = socketBy(lookup),
-    platform = process.platform,
-    lookMs = LOOK_MS,
-  } = options;
+  const { home, open = openSocket, platform = process.platform, lookMs = LOOK_MS } = options;
   const { openPinned = pinnedSocket } = options;
   const { heldBack = (failed) => isHeldBack(failed, platform) } = options;
   return (url, kept, key, found) => {
@@ -197,7 +180,6 @@ export function dialSameComputer(options: {
             const afterMs = performance.now() - since;
             if (heldBack({ address: hostname, code, afterMs })) found?.("held-back");
           },
-          lookup,
         );
       }
       const its = key ?? kept?.key;

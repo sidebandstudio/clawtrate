@@ -1225,7 +1225,7 @@ const keyboard = heldKeyboard(
 
 /** The signed helpers beside the app, on a Mac. */
 const helpers = () => join(process.resourcesPath, "..", "Helpers");
-/** How a name is looked up for every connection of this process: a quit waits for a local one at most. */
+/** How updates look up a name: a quit waits for a local one at most. */
 const lookup = lookUpBy((host, options) => net.resolveHost(host, options));
 /** `false`: a look, never macOS's own question. */
 const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
@@ -1285,7 +1285,7 @@ async function startOnEngine(): Promise<boolean> {
   const home = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
   // This computer's background engine, which `open` asks before it dials this computer's own address.
   const background = backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home"));
-  const open = dialSameComputer({ home: background, lookup });
+  const open = dialSameComputer({ home: background });
   // Where this app runs, for every engine it reaches: whether or not the app looks for its own.
   const runsHere = runsBeside({ home: background });
   // Looked for and joined only by a person's own launch, and by none while `JOINS_THIS_MAC` is off.

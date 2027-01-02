@@ -40,7 +40,6 @@ import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
-import { engineLink } from "../packages/engine-client/src/link.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
 import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
@@ -1707,34 +1706,6 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
       mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "call-")),
     );
     await withCopy(dir, [...flags], () => {}, check);
-  }
-});
-
-test("#9361: a computer's name outside the local network is looked up beside the app, so a quit never waits for it", async () => {
-  const dir = realpathSync.native(
-    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "name-")),
-  );
-  const server = createServer((socket) => socket.destroy());
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  const reached = new Promise<void>((resolve) => server.once("connection", () => resolve()));
-  try {
-    await withCopy(
-      dir,
-      // Only Electron's own lookup knows this name. Node's, which a quit waits for, finds nothing.
-      ["--host-resolver-rules=MAP studio.test 127.0.0.1"],
-      () => {},
-      async (shown) => {
-        const text = engineLink(`studio.test:${port}`, "ABCDEFGHIJKLMNOPQRST");
-        void send({ type: "otherComputerConnect", text }, shown).catch(() => {});
-        await expect(
-          Promise.race([reached.then(() => "reached"), sleep(10_000)]),
-          "the name leads to this test's server",
-        ).resolves.toBe("reached");
-      },
-    );
-  } finally {
-    server.close();
   }
 });
 

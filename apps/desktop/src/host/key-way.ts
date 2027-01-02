@@ -4,7 +4,6 @@
 import type { KeyFound } from "@clawtrate/core";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import * as check from "@clawtrate/engine/key-check";
-import type { LookupFunction } from "node:net";
 import type { WebSocket } from "ws";
 
 export { keyUrl } from "@clawtrate/engine/key-check";
@@ -30,9 +29,8 @@ export const pinnedSocket = (
   pin: string,
   other?: () => void,
   failed?: (code: string | undefined) => void,
-  lookup?: LookupFunction,
 ): EngineSocket =>
-  check.pinnedSocket(url, pin, other, undefined, failed, lookup) as unknown as EngineSocket;
+  check.pinnedSocket(url, pin, other, undefined, failed) as unknown as EngineSocket;
 
 /** Whether `socket`, one of those, opens: the engine there shows its key. It is closed again. */
 export const showsKey = (socket: EngineSocket): Promise<boolean> =>
