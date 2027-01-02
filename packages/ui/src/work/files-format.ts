@@ -74,7 +74,7 @@ export const wholeFileSentence = (bot: string, computer: string) =>
 
 /** On the engine: a changed file outside the bot's folder, which is never read. */
 export const outsideSentence = (name: string, bot: string) =>
-  `${name} is outside ${bot}'s workspace, so it isn't shown here.`;
+  `${name} is outside ${bot}'s workspace, so it isn't shown here. Ask ${bot} to send it.`;
 
 /**
  * On the engine: a file `bot` changed on another computer, `file.worksOn`, which can't be opened

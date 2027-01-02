@@ -645,7 +645,7 @@ describe("a file opened from the Files tab on the engine", () => {
     }
   });
 
-  it("says a changed file outside the bot's folder isn't shown, without reading it", () => {
+  it("#9550: a changed file outside the bot's folder isn't read, and its words say how to get it", () => {
     const html = reading({
       kind: "task",
       key: TASK,
@@ -654,7 +654,7 @@ describe("a file opened from the Files tab on the engine", () => {
       folder: null,
     });
     expect(html).toContain(
-      "notes.txt is outside Ada&#x27;s workspace, so it isn&#x27;t shown here.",
+      "notes.txt is outside Ada&#x27;s workspace, so it isn&#x27;t shown here. Ask Ada to send it.",
     );
     expect(html).toContain(
       '<dt>Folder</dt><dd title="Outside the workspace">Outside the workspace</dd>',
