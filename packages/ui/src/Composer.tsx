@@ -128,6 +128,7 @@ import { toldApartFiles } from "./same-name-files.ts";
 import { sameShown, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { collectPieces } from "./reduced-picture.ts";
 import { collectBytes } from "./work/content.ts";
+import { sentDocument } from "./work/file-kind.ts";
 import {
   carry,
   draftAnew,
@@ -1089,16 +1090,27 @@ function writeDraftList(key: string, values: string[]): boolean {
   }
 }
 
-/** Only a sent picture can be read back into the box. Use its original, never its thumbnail. */
-async function recalledPicture(
+/**
+ * A sent file as it goes back into the box, still unsent: a picture's original, never its thumbnail,
+ * or the stored copy `fileId` of another file. Null where it can't be read back.
+ */
+async function recalledFile(
   bridge: ClawtrateBridge,
   key: string,
   messageKey: string,
   index: number,
   chip: Attached,
   shown: ShownStamp,
+  fileId: string | null,
 ): Promise<Attached | null> {
   const stamp = await screenStamp(bridge, shown);
+  if (fileId !== null) {
+    const read = await bridge.invoke({ type: "readChatFile", key, artifactId: fileId, stamp });
+    if (read.status === "failed" && read.gone) return { ...chip, missing: "gone" };
+    if (read.status !== "content") return null;
+    const bytes = await collectBytes(bridge, read.transfer, read.bytes);
+    return bytes instanceof Uint8Array ? unsent(bytes, chip, chip.mimeType) : null;
+  }
   const read = (offset: number) =>
     bridge.invoke({ type: "readSentPicture", key, messageKey, index, stamp, offset });
   const first = await read(0);
@@ -1107,8 +1119,12 @@ async function recalledPicture(
     first.status === "piece"
       ? await collectPieces(first, read)
       : await collectBytes(bridge, first.transfer, first.bytes);
-  if (!(bytes instanceof Uint8Array)) return null;
-  const file = new File([new Uint8Array(bytes)], chip.name, { type: first.mimeType });
+  return bytes instanceof Uint8Array ? unsent(bytes, chip, first.mimeType) : null;
+}
+
+/** A new file of these bytes in the place of the sent one. */
+function unsent(bytes: Uint8Array, chip: Attached, type: string): Attached {
+  const file = new File([new Uint8Array(bytes)], chip.name, { type });
   const restored = attachedOf([file], !!chip.besideSecret)[0]!;
   // The message carries no original modification date.
   delete restored.changed;
@@ -4802,14 +4818,17 @@ export function Composer({
             const shown = shownStamp(connection);
             const restore = async () => {
               for (const [index, chip] of chips.entries()) {
-                if (chip.besideSecret || !isDrawnPictureSize(chip.mimeType, chip.bytes)) continue;
-                const picture = await recalledPicture(
+                const fileId = sentDocument(sent[index]!)?.artifactId ?? null;
+                const isPicture = isDrawnPictureSize(chip.mimeType, chip.bytes);
+                if (chip.besideSecret || (!isPicture && fileId === null)) continue;
+                const file = await recalledFile(
                   bridge,
                   taskKey,
                   messageKey,
                   index,
                   chip,
                   shown,
+                  isPicture ? null : fileId,
                 ).catch(() => null);
                 if (
                   !here.current ||
@@ -4820,9 +4839,9 @@ export function Composer({
                 // One the person took off, where that couldn't be saved, never comes back to go.
                 const isRefused = refusedFilesOf(draftKey).some(({ id }) => id === chip.key);
                 // A replacement of the same name is a new chip, even if the names repeat.
-                if (picture && !isRefused)
+                if (file && !isRefused)
                   setFiles((current) =>
-                    current.map((file) => (file.key === chip.key ? picture : file)),
+                    current.map((each) => (each.key === chip.key ? file : each)),
                   );
               }
             };
