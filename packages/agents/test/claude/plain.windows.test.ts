@@ -483,6 +483,32 @@ describe("what a bot that asks first works with", () => {
     expect(folderSkillName(name, []) === name).toBe(true);
   });
 
+  it("#9524: a skill's name in its header is read with and without quotes", async () => {
+    const long = " ".repeat(3_200);
+    const headers: Record<string, string> = {
+      "week plans": "---\nname: week plans\n---\n",
+      " week  plans ": "---\nname:\t' week  plans ' \n---\n",
+      "one-quote": '---\nname: "one-quote\n---\n',
+      "end.quote": "---\nname: end.quote'\n---\n",
+      windows: "\uFEFF---\r\ndescription: d\r\nname: windows\r\n---\r\n",
+      second: "---\nname: no/name\nname:\nname: second\n---\n",
+      "far off": `---\nname:${long}"far off"${long}\n---\n`,
+      // The folder's own, where the header has none.
+      a7: "---\ndescription: d\n---\nname: below\n",
+      a8: "name: above\n",
+      a9: `---\nname:${long}!\n---\n`,
+    };
+    const { folder, env } = bot({
+      [SHARED]: '{"env":{}}',
+      ...Object.fromEntries(
+        Object.values(headers).map((text, i) => [SKILL.replace("menus", `a${i}`), text]),
+      ),
+    });
+    const { skills } = await heldFolder(folder, env);
+    const named = skills.filter(({ path }) => /^a\d$/u.test(basename(path)));
+    expect(named.map(({ names }) => names.at(-1)!.slice(3))).toEqual(Object.keys(headers));
+  });
+
   it("#5080: its instructions are given, from further up to its own", async () => {
     const { home, folder, env } = bot({
       [SHARED]: '{"env":{}}',
@@ -511,6 +537,14 @@ describe("what a bot that asks first works with", () => {
     const local = (await heldFolder(folder, env)).instructions;
     expect(local).toContain("Mine.");
     expect(local).not.toContain("Be brief.");
+  });
+
+  it("#9524: an AGENTS.md named very many times in a CLAUDE.md is read at once", async () => {
+    const { folder, env } = bot({ [SHARED]: '{"env":{}}' });
+    put(folder, { "AGENTS.md": "B", "CLAUDE.md": "@AGENTS.md @./AGENTS.md\n".repeat(40_000) });
+    const text = (await heldFolder(folder, env)).instructions;
+    expect(text.match(/B(?=\s|$)/gu)).toHaveLength(80_000);
+    expect(text).not.toContain("AGENTS.md");
   });
 
   it("#5080: an AGENTS.md counts alone where there is no CLAUDE.md, and a long text is named", async () => {
