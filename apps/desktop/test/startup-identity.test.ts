@@ -2164,7 +2164,7 @@ describe("Mac computer use at launch", () => {
         "-fobjc-arc",
         "-Wno-unused-function",
         "-mmacosx-version-min=12.0",
-        ...["AppKit", "ApplicationServices", "ScreenCaptureKit"].flatMap((each) => [
+        ...["AppKit", "ApplicationServices", "ScreenCaptureKit", "IOKit"].flatMap((each) => [
           "-framework",
           each,
         ]),

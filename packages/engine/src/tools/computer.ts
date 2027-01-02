@@ -41,6 +41,8 @@ const ASK_PERSON_MS = 1000;
 const PERSON_MS = 2 * 60_000;
 /** How long the Mac has to say that the bot's input ended, once someone takes control. */
 const HALT_MS = 3000;
+/** How many looks in a row a Mac may leave unanswered, each about 5 seconds, before a card that waits for it ends. */
+const SILENT_LOOKS = 6;
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
@@ -610,14 +612,19 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (!card.open()) return refuse(stopped);
       run.needs = permission;
       session.tell();
-      while (state.status === permission) {
+      let silent = 0;
+      while (state.status === permission || (silent > 0 && silent < SILENT_LOOKS)) {
         await sleep(750, undefined, { signal }).catch(() => undefined);
         if (signal.aborted || !host) return refuse(stopped);
-        const action: ComputerAction = pending.open
+        const opens = pending.open;
+        const action: ComputerAction = opens
           ? { action: "settings", permission }
           : { action: "check" };
         pending.open = false;
         state = await askMac(() => host.perform(action, signal));
+        silent = state.status === "check-timeout" ? silent + 1 : 0;
+        // The page hasn't opened then, so the press still counts.
+        if (opens && silent > 0) pending.open = true;
       }
       return state;
     } finally {
@@ -938,6 +945,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           return { text: LOOK_FIRST, forPerson: macInputLine(action.action, "setup") };
         }
         start();
+        let granted = false;
+        let silent = 0;
         // Only the active app can confirm the grant and take the discarded setup frame.
         if (missing && !signal.aborted && allowed())
           result = await askMac(() => host.perform({ action: "check" }, signal));
@@ -1061,9 +1070,18 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             result = await askMac(() => host.perform({ action: "check" }, signal));
             continue;
           }
+          // macOS can be slow for a moment after it was turned on, while System Settings offers to
+          // reopen the app. Nothing was done on the Mac yet, so a few silent looks are no answer.
+          if (granted && result.status === "check-timeout" && ++silent < SILENT_LOOKS) {
+            await sleep(750, undefined, { signal }).catch(() => undefined);
+            if (signal.aborted) break;
+            result = await askMac(() => host.perform({ action: "check" }, signal));
+            continue;
+          }
           if (result.status !== "accessibility" && result.status !== "recording") break;
           missing = result.status;
           result = await waitForGrant(context, run, missing, signal);
+          granted = result.status === "ready";
         }
         // Losing an app that never opened ends the run too, but nobody pressed Stop.
         if (result.status === "unopened" && !context.signal.aborted) {

@@ -1848,6 +1848,38 @@ if (process.argv[2] === "serve") {
     expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
   });
 
+  it("#7040: a Mac slow to answer once neither ends the card that waits for a permission nor loses a press on it", async () => {
+    let status: "recording" | "check-timeout" | "ready" = "recording";
+    let slow = 1;
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+      if (action === "settings" && slow-- > 0) return { status: "check-timeout" };
+      if (action === "settings") status = "ready";
+      if (status === "ready" && action === "screenshot")
+        return { status: "picture", width: 100, height: 100, png: PNG.toString("base64") };
+      return { status };
+    });
+    const e = await engine({ computerHost: { perform, close: vi.fn() } });
+    const peer = await owner(e.server.port);
+    const { token, taskId } = await e.working();
+    const { call } = await e.client(token);
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const asked = until(
+      e.record,
+      (ev) => ev.kind === "request.changed" && ev.payload.status === "open",
+    );
+    const pending = call("computer", { action: "screenshot" });
+    const { turnId, requestId } = (await asked).payload;
+    status = "check-timeout";
+    const before = perform.mock.calls.length;
+    await vi.waitFor(() => expect(perform.mock.calls.length).toBeGreaterThan(before + 1), 4000);
+    expect(e.record.view((s) => s.openRequests(taskId))).toHaveLength(1);
+    peer.send({ t: "call", id: "open", kind: "computer.settings", payload: { turnId, requestId } });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect((await pending).error).toBe(false);
+    expect(perform.mock.calls.filter(([each]) => each.action === "settings")).toHaveLength(2);
+    expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
+  });
+
   it("#7267: a view says that the bot looks while it takes a picture and for a second after, and never while it types or only writes", async () => {
     vi.useFakeTimers({ toFake: ["performance"] });
     onTestFinished(() => void vi.useRealTimers());

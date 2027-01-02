@@ -173,10 +173,69 @@ it("#8694: a timeout while checking an earlier denial dismisses the old request 
   expect(card.action).toMatchObject({ computer: "recording" });
   answer.resolve({ status: "check-timeout" });
   expect(await s.said()).toBe("This Mac didn't answer in time. Try again.");
-  expect(perform.mock.calls.map(([call]) => call.action)).toEqual(["screenshot", "check"]);
+  expect(perform.mock.calls.map(([call]) => call.action)).toEqual([
+    "screenshot",
+    ...Array<string>(6).fill("check"),
+  ]);
   expect(await s.requests()).toMatchObject([{ id: card.id, status: "closed" }]);
   expect(await s.shellTask()).not.toHaveProperty("asking");
 });
+
+it("#7040: a Mac that stays silent after a press closes the card too, and an answer in between starts the count again", async () => {
+  const answer = Promise.withResolvers<ComputerResult>();
+  let looks = 0;
+  const perform = vi.fn<ComputerHost["perform"]>(async () => {
+    looks += 1;
+    if (looks === 6) return answer.promise;
+    return { status: looks === 1 ? "recording" : "check-timeout" };
+  });
+  const s = await studio({ perform, close: vi.fn() }, true);
+  await s.begin();
+  const { id: requestId, turnId } = await s.waiting(1);
+  await vi.waitFor(() => expect(perform).toHaveBeenCalledTimes(6), 8000);
+  expect(await send(s.me, "call", "computer.settings", { turnId, requestId })).toMatchObject({
+    ok: true,
+  });
+  answer.resolve({ status: "recording" });
+  expect(await s.said()).toBe("This Mac didn't answer in time. Try again.");
+  // Four silent looks, the answer, then the press, tried each time, until six more were silent.
+  expect(perform.mock.calls.map(([call]) => call.action)).toEqual([
+    "screenshot",
+    ...Array<string>(5).fill("check"),
+    ...Array<string>(6).fill("settings"),
+  ]);
+  expect(await s.requests()).toMatchObject([{ id: requestId, status: "closed" }]);
+}, 20_000);
+
+it.each([
+  ["goes on once the Mac answers", 2, undefined],
+  ["ends once the Mac stays silent", Infinity, "This Mac didn't answer in time. Try again."],
+] as const)(
+  "#7040: right after a permission is turned on, a run %s",
+  async (_what, slow, ends) => {
+    const calls: string[] = [];
+    let looks = 0;
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+      calls.push(action);
+      if (calls.length === 1) return { status: "recording" };
+      if (calls.length === 2) return { status: "ready" };
+      if (++looks <= slow) return { status: "check-timeout" };
+      return action === "screenshot" ? PICTURE : { status: "ready" };
+    });
+    const s = await studio({ perform, close: vi.fn() }, true);
+    await s.begin();
+    const said = await s.said();
+    if (ends) expect(said).toBe(ends);
+    else expect(said).not.toContain("didn't answer in time");
+    expect(calls).toEqual(
+      ends
+        ? ["screenshot", "check", "screenshot", ...Array<string>(5).fill("check")]
+        : ["screenshot", "check", "screenshot", "check", "check", "screenshot"],
+    );
+    expect(await s.requests()).toMatchObject([{ status: "answered" }]);
+  },
+  20_000,
+);
 
 const AGAIN = { optionId: "check_again" };
 const ALLOW = { optionId: "allow_once" };
