@@ -104,7 +104,7 @@ test("#8363: a bot on another computer replies, asks for approval, stops and run
 
     await say(page, "Point at row 4");
     const waiting = page.getByTestId("shelf-row");
-    await expect(waiting).toContainText("Waiting for Spare laptop");
+    await expect(waiting).toContainText("Sends when Spare laptop is back");
     await expect(waiting).toContainText("Point at row 4");
     const statuses = () => turns().map(({ status }) => status);
     const previous = ["finished", "finished", "stopped", "failed"];

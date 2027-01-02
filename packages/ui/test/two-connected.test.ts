@@ -17,6 +17,7 @@ import {
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  sendsOnceBack,
   waitingComputer,
   waitingLine,
   waitingMachine,
@@ -196,6 +197,15 @@ describe("a computer two have connected as", () => {
         removed: false,
       });
     expect(waitingComputer([one], "m-1", true)).toBeUndefined();
+  });
+
+  it("#9564: a message for a computer that isn't connected says it goes once that is back, and not while two are connected as it", () => {
+    const away = { ...one, connected: false };
+    expect(sendsOnceBack([away], "m-1")).toBe("Sends when Studio is back");
+    for (const machine of BOTH) expect(sendsOnceBack([machine], "m-1")).toBeUndefined();
+    expect(sendsOnceBack([one], "m-1")).toBeUndefined();
+    expect(sendsOnceBack([away], "other")).toBeUndefined();
+    expect(sendsOnceBack(undefined, "m-1")).toBeUndefined();
   });
 
   it("#2531: Works on and Runs on say so, and the sheet that moves a bot there offers no subscription", () => {

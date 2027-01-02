@@ -100,7 +100,7 @@ import {
   type HandTo,
 } from "./hand-to.ts";
 import { modalOver } from "./bots/on-top.ts";
-import { askedWhere, botOfChat, waitingComputer } from "./bots/works-on-words.ts";
+import { askedWhere, botOfChat, sendsOnceBack, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
@@ -6723,6 +6723,7 @@ export function ShelfRow({
   const recovery = useRef<HTMLButtonElement>(null);
   const canEdit = takesBack && (engine ? !message.replyToId : message.status === "held");
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
+  const onceBack = sendsOnceBack(machines, message.waitsFor);
   // Nothing can be told on a computer that isn't connected, nor while it asks where to go.
   const meantFor = message.onItsWay ? undefined : message.meantFor;
   const waits = wait !== undefined || meantFor !== undefined || teamWait !== null;
@@ -6857,7 +6858,7 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (teamWait ?? wait?.label ?? waitsFor ?? queuedWords(runsHeld));
+        : (teamWait ?? onceBack ?? wait?.label ?? waitsFor ?? queuedWords(runsHeld));
   const explained = meantFor !== undefined || wait?.removed === true || teamWait !== null;
   const edit = (
     <button
@@ -6892,7 +6893,8 @@ export function ShelfRow({
             {meantFor ? <AskedWhere meantFor={meantFor} taskKey={taskKey} /> : label}
           </b>
         ) : (
-          <b>{label}</b>
+          // A computer's name can be long: the line wraps, so its end is never cut off.
+          <b data-wrap={onceBack !== undefined && label === onceBack ? "" : undefined}>{label}</b>
         )}{" "}
         {noRoom && <span>{`${NO_ROOM} `}</span>}
         <span>

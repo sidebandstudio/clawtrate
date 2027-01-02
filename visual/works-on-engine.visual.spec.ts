@@ -565,7 +565,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(strip).toContainText("Spare laptop isn't connected");
       await expect(strip).toContainText("last seen 5:31 PM");
       await expect(strip.getByRole("button")).toHaveCount(0);
-      await expect(page.getByTestId("shelf-row")).toContainText("Waiting for Spare laptop");
+      await expect(page.getByTestId("shelf-row")).toContainText("Sends when Spare laptop is back");
       await expect(page.getByTestId("cut-off-note")).toHaveText(
         "Spare laptop disconnected. We couldn't confirm how this run ended. Check what Otto did before you send it again.",
       );
@@ -598,6 +598,33 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
       await edit.blur();
       await picture(page, `works-on-removed-chat-dark-${size.name}.png`);
+    });
+
+    test("#9564: a message that waits for a computer with a long name says in full that it goes once that is back", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=run-queued&${OTTO_DISK}&panel=closed`);
+      await onEngine(page, { worksOn: "m-pro" });
+      await waitsFor(page, "m-pro");
+      const name = "The spare laptop in the garden room upstairs";
+      await machinesNow(page, [{ ...MACHINES[2]!, name }]);
+      const says = page.getByTestId("shelf-row").locator("b");
+      await expect(says).toHaveText(`Sends when ${name} is back`);
+      await settle(page);
+      expect(
+        await says.evaluate((each) => {
+          const line = document.createRange();
+          line.selectNodeContents(each);
+          const end = [...line.getClientRects()].at(-1)!;
+          const box = each.closest(".shelf-text")!.getBoundingClientRect();
+          return end.right <= box.right && end.bottom <= box.bottom;
+        }),
+        "its end is in sight",
+      ).toBe(true);
+      await expect(page.getByTestId("shelf-row").getByRole("button")).toHaveText([
+        "Edit",
+        "Cancel",
+      ]);
     });
 
     test("#2531: a chat whose bot works on a computer two have connected as says so and where to choose one, and its message waits", async ({
