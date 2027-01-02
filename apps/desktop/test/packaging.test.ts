@@ -106,8 +106,17 @@ describe("packaging configuration", () => {
         "      ${endif}",
       ].join("\n"),
     );
-    expect(install.match(/DeleteRegKey/g)).toHaveLength(1);
-    expect(script.match(/DeleteRegKey HKCU/g)).toHaveLength(1);
+    // Beside it only the entry of an install in the same folder goes (#8783, two-installs.test.ts).
+    const removed = [
+      'DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"',
+      'DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"',
+      'DeleteRegKey HKCU "Software\\Classes\\clawtrate"',
+    ];
+    expect(install.match(/DeleteRegKey.*/g)).toEqual(removed);
+    expect(install).toMatch(
+      /\$\{if\} \$installMode == "all"\s+\$\{andIf\} \$clawtratePerUserDir == \$INSTDIR\s+DeleteRegKey[^\n]*\s+DeleteRegKey[^\n]*\s+\$\{endIf\}/,
+    );
+    expect(script.match(/DeleteRegKey HKCU.*/g)).toEqual(removed);
   });
 
   it("validates an output override before packaging on either platform", () => {

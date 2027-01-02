@@ -36,6 +36,13 @@
   WriteRegStr SHELL_CONTEXT "Software\Classes\clawtrate" "" "URL:Clawtrate link"
   WriteRegStr SHELL_CONTEXT "Software\Classes\clawtrate" "URL Protocol" ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\clawtrate\shell\open\command" "" '"$appExe" -- "%1"'
+  ; One folder registered for both, where this account's uninstaller was already gone (#8783): its
+  ; entry would now remove the copy for every user.
+  ${if} $installMode == "all"
+  ${andIf} $clawtratePerUserDir == $INSTDIR
+    DeleteRegKey HKCU "${UNINSTALL_REGISTRY_KEY}"
+    DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"
+  ${endIf}
   ${if} $installMode == "all"
   ${andIf} $clawtratePerUserDir != ""
     ${if} $clawtratePerUserDir == $INSTDIR
@@ -213,6 +220,9 @@
     Pop $0
   FunctionEnd
 
+  ; The folder where a running Clawtrate was last looked for.
+  Var clawtrateLookedIn
+
   !macro CLAWTRATE_DELETE NAME
     Push "${NAME}"
     Call un.clawtrateDelete
@@ -233,6 +243,65 @@
     Call un.clawtrateRemoveFolder
   !macroend
 !endif
+
+; The uninstaller's list is right only for the folder it was installed in, and a PC can have two
+; copies of Clawtrate, for every user and for one (#8783). The template can settle on the other
+; copy's folder. So the folder's own uninstaller has to be this same file, or nothing is removed.
+; $EXEPATH is a copy of it in a temporary folder. A folder that is gone holds nothing to protect, and
+; its shortcuts and registration still go. The hook is only a place where the plugin is known.
+!macro customHeader
+  !ifdef BUILD_UNINSTALLER
+    Function un.clawtrateOwnCopy
+      Push ""
+      Call un.clawtrateLook
+      Pop $0
+      ${if} $0 != "nothing"
+        ; A virus scanner can hold a file for a moment. Anything but a whole hash is one that wasn't read.
+        ${for} $R1 1 20
+          ${StdUtils.HashFile} $0 "SHA2-512" "$EXEPATH"
+          ${StdUtils.HashFile} $1 "SHA2-512" "$INSTDIR\${CLAWTRATE_UNINSTALLER}"
+          StrLen $2 "$0$1"
+          ${if} $2 = 256
+            ${exitFor}
+          ${endIf}
+          Sleep 250
+        ${next}
+        ${if} $2 <> 256
+          ; Nobody can tell. With no other copy registered there is none to mix it up with, so it goes
+          ; on. An uninstaller that isn't there at all is not this one.
+          ReadRegStr $1 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+          ${if} $installMode != "all"
+            ReadRegStr $1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+          ${endIf}
+          Push "${CLAWTRATE_UNINSTALLER}"
+          Call un.clawtrateLook
+          Pop $0
+          ${if} $0 == "nothing"
+          ${orIf} $1 != ""
+            MessageBox MB_OK|MB_ICONEXCLAMATION "Clawtrate's uninstaller is missing from this folder, or Windows can't read it:$\r$\n$INSTDIR$\r$\n$\r$\nNothing was removed. Try again. If you see this again, install Clawtrate again, then uninstall it." /SD IDOK
+            SetErrorLevel 2
+            Quit
+          ${endIf}
+        ${elseIf} $0 != $1
+          MessageBox MB_OK|MB_ICONEXCLAMATION "This uninstaller is not the one for the Clawtrate in this folder:$\r$\n$INSTDIR$\r$\n$\r$\nNothing was removed. To remove that copy, uninstall it in Windows Settings." /SD IDOK
+          SetErrorLevel 2
+          Quit
+        ${endIf}
+      ${endIf}
+    FunctionEnd
+  !endif
+!macroend
+
+; A silent uninstall is asked to look for a running Clawtrate before the template settles on a folder.
+; Here the folder is certain, so it looks there unless it already has.
+!macro customUnInit
+  ${if} ${Silent}
+    Call un.clawtrateOwnCopy
+    ${if} $INSTDIR != $clawtrateLookedIn
+      Call un.checkAppRunning
+    ${endIf}
+  ${endIf}
+!macroend
 
 ; In place of the template's removal. An update moves every file away first, as the template does.
 ; When one can't be moved, all go back and the old version stays whole.
@@ -439,7 +508,31 @@ Var pid
 !macroend
 
 ; Copied from the template's _CHECK_APP_RUNNING, with the two steps above in place of its own.
+; Before that, the uninstaller makes sure of its folder, so that it closes nothing it won't remove
+; (#8783). After the wizard's pages the folder is certain. A silent uninstall isn't there yet. When it
+; will settle on this account's copy from another folder, it looks later, in customUnInit. When it
+; wasn't told which of two copies to remove, it stops. Only names are compared here, so it also stops
+; for this account's own uninstaller when that was started through another spelling of its folder.
 !macro customCheckAppRunning
+  !ifdef BUILD_UNINSTALLER
+    ${if} ${Silent}
+      ReadRegStr $0 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+      ReadRegStr $1 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+      ${if} $1 != ""
+      ${andIf} $1 != $INSTDIR
+      ${andIfNot} ${isForAllUsers}
+        ${if} $0 != ""
+        ${andIfNot} ${isForCurrentUser}
+          SetErrorLevel 2
+          Quit
+        ${endIf}
+        Return
+      ${endIf}
+      StrCpy $clawtrateLookedIn $INSTDIR
+    ${else}
+      Call un.clawtrateOwnCopy
+    ${endIf}
+  !endif
   !insertmacro IS_POWERSHELL_AVAILABLE
   ${GetProcessInfo} 0 $pid $1 $2 $3 $4
   ${if} $3 != "${APP_EXECUTABLE_FILENAME}"
@@ -498,6 +591,40 @@ Var pid
         ${endIf}
       not_running:
     ${endIf}
+  ${endIf}
+!macroend
+
+; An install for every user removes the old copy for every user, then this account's. The template
+; copies both uninstallers to one temporary name, so where the second is gone, the first would run
+; again, in the second copy's folder (#8783). This is the template's own answer to the first removal
+; (handleUninstallResult in installUtil.nsh), without its log lines, which nothing shows. Then the
+; first uninstaller goes.
+!macro customUnInstallCheck
+  ${if} ${Errors}
+    StrCpy $R0 0
+  ${endIf}
+  ${if} $R0 == 0
+  ${andIf} $installMode == "all"
+    ReadRegStr $R5 HKCU "${UNINSTALL_REGISTRY_KEY}" UninstallString
+    ${if} $R5 != ""
+      ; A program that only looks at new files, as a virus scanner does, can hold it for a moment.
+      ${for} $R5 1 20
+        ${if} ${FileExists} "$PLUGINSDIR\old-uninstaller.exe"
+          Delete "$PLUGINSDIR\old-uninstaller.exe"
+          Sleep 250
+        ${endIf}
+      ${next}
+      ${if} ${FileExists} "$PLUGINSDIR\old-uninstaller.exe"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $PLUGINSDIR\old-uninstaller.exe" /SD IDOK
+        SetErrorLevel 2
+        Quit
+      ${endIf}
+    ${endIf}
+  ${endIf}
+  ${if} $R0 != 0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"
+    SetErrorLevel 2
+    Quit
   ${endIf}
 !macroend
 
