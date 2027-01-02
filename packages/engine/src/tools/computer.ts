@@ -41,6 +41,8 @@ const ASK_PERSON_MS = 1000;
 const PERSON_MS = 2 * 60_000;
 /** How long the Mac has to say that the bot's input ended, once someone takes control. */
 const HALT_MS = 3000;
+/** How many looks in a row a Mac may leave unanswered, each about 5 seconds, before a card that waits for it ends. */
+const SILENT_LOOKS = 6;
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
@@ -610,8 +612,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (!card.open()) return refuse(stopped);
       run.needs = permission;
       session.tell();
-      // A Mac too slow to say so once is no answer: the person may still be in System Settings.
-      while (state.status === permission || state.status === "check-timeout") {
+      let silent = 0;
+      while (state.status === permission || (silent > 0 && silent < SILENT_LOOKS)) {
         await sleep(750, undefined, { signal }).catch(() => undefined);
         if (signal.aborted || !host) return refuse(stopped);
         const opens = pending.open;
@@ -620,8 +622,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           : { action: "check" };
         pending.open = false;
         state = await askMac(() => host.perform(action, signal));
+        silent = state.status === "check-timeout" ? silent + 1 : 0;
         // The page hasn't opened then, so the press still counts.
-        if (opens && state.status === "check-timeout") pending.open = true;
+        if (opens && silent > 0) pending.open = true;
       }
       return state;
     } finally {
