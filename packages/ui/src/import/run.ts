@@ -85,7 +85,7 @@ export type Found = {
 };
 
 /** The agents' order, as the screens list them. */
-const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode", "kiro", "copilot"];
+const ORDER: readonly EngineAgentKind[] = ["claude", "codex", "opencode", "kiro", "copilot", "pi"];
 /** The ones a bot starts on when nobody chose, the first that is signed in. */
 const UNASKED: readonly EngineAgentKind[] = ["claude", "codex", "opencode"];
 

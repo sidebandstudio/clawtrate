@@ -144,7 +144,7 @@ describe("#4320: what a bot can be asked about first", () => {
       shellAndWeb: "needs-update-there",
     });
     expect(offer("opencode", null, {}, undefined, true)).toEqual({ without: T3, connected: false });
-    for (const agent of ["kiro", "copilot"])
+    for (const agent of ["kiro", "copilot", "pi"])
       expect(offer(agent)).toEqual({ without: ASK_FIRST_TOOLS, connected: false });
   });
 

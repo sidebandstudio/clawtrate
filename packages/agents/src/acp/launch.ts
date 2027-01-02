@@ -20,7 +20,7 @@ import {
 } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { AskedFor, QuestionForm } from "./asks.ts";
-import type { SettingName } from "./config.ts";
+import type { Setting, SettingName } from "./config.ts";
 import type { PrintedSignIn } from "./device-sign-in.ts";
 import type { LocalAccess, OwnFile } from "./local-access.ts";
 import type { OpenCodeRule } from "./opencode-rules.ts";
@@ -286,10 +286,14 @@ export interface AcpAgent {
    * For an agent with no `modelList`: how a look reads its models from a session it opens with no
    * model, from what its model setting lists and names as current; undefined when that is nothing
    * usable. The same session tells a sign-in it needs: it is refused with the protocol's own code.
+   * The look itself gives the current model the levels of the session's effort setting, `effort`
+   * (`withEfforts`); a reader gives a model levels only where it knows the agent offers the same
+   * levels on it, and those stand.
    */
   readonly sessionModels?: (
     values: readonly string[],
     current: string | undefined,
+    effort?: Pick<Setting, "current" | "values">,
   ) => readonly AgentModel[] | undefined;
   /**
    * How long a session that opened with no model setting waits for one in a later

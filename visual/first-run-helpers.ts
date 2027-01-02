@@ -12,6 +12,7 @@ export const COMMANDS = {
   opencode: "curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6",
   kiro: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
   copilot: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
+  pi: "curl -fsSL https://pi.dev/install.sh | sh",
 };
 
 export const row = (

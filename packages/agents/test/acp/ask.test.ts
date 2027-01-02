@@ -12,7 +12,7 @@ import type { AcpAgent } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
 import { ACP_ERRORS } from "../../src/acp/protocol.ts";
 import { askPrompt } from "../../src/ask.ts";
-import { ManualClock, ScriptedAcp, SESSION, type Call } from "./scripted.ts";
+import { CONFIG, ManualClock, ScriptedAcp, SESSION, type Call } from "./scripted.ts";
 
 /** An agent that can be asked: started with what holds it to no tools. */
 const HELD: AcpAgent = {
@@ -108,6 +108,67 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     await expect(asked).resolves.toEqual({ answer: '{"accent":"#d08a2c"}' });
     await expect.poll(() => acp.sentOf("session/delete")).toHaveLength(1);
     await expect.poll(() => acp.stops).toBeGreaterThan(0);
+  });
+
+  /** A program whose sessions offer a thinking level, low or high, each setting taken as set. */
+  function thinking(): ScriptedAcp {
+    const level = {
+      id: "thinking",
+      name: "Thinking",
+      category: "thought_level",
+      type: "select",
+      currentValue: "low",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "high", name: "High" },
+      ],
+    };
+    let settings = [...CONFIG, level];
+    return new ScriptedAcp(CAPABILITIES)
+      .on("session/new", (call) => call.answer({ sessionId: SESSION, configOptions: settings }))
+      .on("session/set_config_option", (call) => {
+        const { configId, value } = call.params;
+        settings = settings.map((option) =>
+          option.id === configId ? { ...option, currentValue: String(value) } : option,
+        );
+        call.answer({ configOptions: settings });
+      });
+  }
+
+  it("#6989: is asked at the effort chosen, set on its session after the model and before the prompt", async () => {
+    const { asking, acp } = adapter(HELD, thinking());
+    const asked = asking.askOnce!({ ...input, effort: "high" });
+    const prompt = await prompted(acp);
+    expect(acp.sentOf("session/set_config_option").map(({ params }) => params)).toEqual([
+      { sessionId: SESSION, configId: "model", value: "local/large" },
+      { sessionId: SESSION, configId: "thinking", value: "high" },
+    ]);
+    acp.say("Amber.");
+    prompt.answer({ stopReason: "end_turn" });
+    await expect(asked).resolves.toEqual({ answer: "Amber." });
+  });
+
+  it.each([
+    ["offers no thinking level", () => new ScriptedAcp(CAPABILITIES), "high"],
+    ["doesn't list the level", thinking, "max"],
+  ])(
+    "#6989: an effort is refused as one, and nothing is asked, when its session %s",
+    async (_, program, effort) => {
+      const { asking, acp } = adapter(HELD, program());
+      expect(await asking.askOnce!({ ...input, effort })).toEqual({
+        failure: { kind: "effort_refused" },
+      });
+      expect(acp.sentOf("session/prompt")).toEqual([]);
+    },
+  );
+
+  it("#6989: a model its session doesn't list is refused as the model, though an effort is asked too", async () => {
+    const { asking, acp } = adapter(HELD, thinking());
+    expect(await asking.askOnce!({ ...input, model: "local/huge", effort: "high" })).toEqual({
+      failure: { kind: "model_refused" },
+    });
+    expect(acp.sentOf("session/set_config_option")).toEqual([]);
+    expect(acp.sentOf("session/prompt")).toEqual([]);
   });
 
   it("#5467: gets a start of its own, as any session does", async () => {

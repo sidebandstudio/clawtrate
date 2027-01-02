@@ -2,7 +2,8 @@
 // Each is its maker's mark, taken from Rune Icons (Runeicons/runeicons, `public/brand-logos/`),
 // for OpenClaw from OpenClaw's own repository (`ui/public/favicon.svg`, at rest), for OpenCode
 // from Simple Icons (`icons/opencode.svg`), as Providers draws it, and for Kiro and GitHub Copilot
-// from Lobe Icons (`@lobehub/icons-static-svg`, `icons/kiro.svg` and `icons/githubcopilot.svg`).
+// from Lobe Icons (`@lobehub/icons-static-svg`, `icons/kiro.svg` and `icons/githubcopilot.svg`),
+// and for pi from pi's own repository (`apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg`).
 // Only the shapes are kept: paths and circles with their fill and stroke, and the viewBox. Where each came from, and its licence, is in
 // `tools/credits/manual.json`.
 
@@ -14,6 +15,7 @@ export type AgentLogoKey =
   | "opencode"
   | "kiro"
   | "copilot"
+  | "pi"
   | "openclaw"
   | "hermes"
   | "tailscale"
@@ -56,6 +58,7 @@ export const ENGINE_AGENT_LOGOS: Readonly<Record<EngineAgentKind, AgentLogoKey>>
   opencode: "opencode",
   kiro: "kiro",
   copilot: "copilot",
+  pi: "pi",
 };
 
 /** The logo of the engine's agent a record names (a bot's agent, an account's provider); else null. */
@@ -120,6 +123,16 @@ export const AGENT_LOGOS: Readonly<Record<AgentLogoKey, AgentLogo>> = {
         fill: "currentColor",
         fillRule: "evenodd",
       },
+    ],
+  },
+  // pi's three blocks keep their own colours.
+  pi: {
+    viewBox: "0 0 560 560",
+    oneColour: false,
+    shapes: [
+      { type: "path", d: "M560 560H420V280H560V560Z", fill: "#f1be58" },
+      { type: "path", d: "M420 0V280H280V140H0V0H420Z", fill: "#f08f88" },
+      { type: "path", d: "M140 560H0V140H140V280H280V420H140V560Z", fill: "#4d9abf" },
     ],
   },
   openclaw: {

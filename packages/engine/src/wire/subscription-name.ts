@@ -12,6 +12,7 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   opencode: "OpenCode",
   kiro: "Kiro",
   copilot: "GitHub Copilot",
+  pi: "pi",
 };
 
 /**

@@ -150,6 +150,8 @@ export { COPILOT, COPILOT_SIGN_IN } from "./acp/copilot.ts";
 export { commandsSent } from "./acp/launch.ts";
 export { ownCommandIn } from "./acp/session.ts";
 export { ACP_ASK } from "./acp/asks.ts";
+export { PI_KIND, PI_MODELS_MAX, PiAdapter, type PiAdapterOptions } from "./pi/adapter.ts";
+export { PI_HOME_VARIABLE, PI_NAME, PI_PROGRAM } from "./pi/launch.ts";
 export {
   CLAUDE_PLANS,
   KEYCHAIN_LIST_MAX_CHARS,

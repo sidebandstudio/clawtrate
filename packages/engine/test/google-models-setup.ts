@@ -79,7 +79,7 @@ export async function setup(options: { path?: string } = {}) {
   });
   const adapter: AgentAdapter = agent;
   const agents = new Map(
-    ["opencode", "kiro", "copilot", "codex", "claude"].map((kind) => [kind, adapter]),
+    ["opencode", "kiro", "copilot", "pi", "codex", "claude"].map((kind) => [kind, adapter]),
   );
   const folder = tempDir("otto-");
   const resolveBot = async (botId: string): Promise<BotSetup | undefined> => {

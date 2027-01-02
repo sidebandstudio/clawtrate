@@ -84,6 +84,11 @@ export const OWN_SETTINGS_FOLDERS: readonly (readonly string[])[] = [
  *   instructions, settings, hooks, agents, skills and tool servers, and parts of `.claude/` and
  *   `.agents/`.
  * - OpenCode: nothing, as it is started with its folder's setup off (`OPENCODE_NO_FOLDER_SETUP`).
+ * - pi: nothing but where it keeps its conversations (`sessionDir` in `.pi/settings.json`), as its
+ *   adapter starts it with its folder's own settings off (`--no-approve`) and reading no
+ *   `AGENTS.md` (`--no-context-files`). A pi started otherwise also loads `AGENTS.override.md`,
+ *   `AGENTS.md` and `CLAUDE.md`, `.pi/`, its settings, tool servers,
+ *   extensions, skills, prompts and system prompt, and `.agents/skills`, so they are listed too.
  */
 export const LOADED_FILES: readonly string[] = [
   "AGENTS.md",
@@ -99,13 +104,17 @@ export const LOADED_FOLDERS: readonly string[] = [
   ".agents",
   ".kiro",
   ".github",
+  ".pi",
 ];
 /** The instructions a program also reads from a folder further down once it works on a file there. */
 export const LOADED_BELOW: readonly string[] = ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"];
 
-/** Settings, hooks and tool servers in those folders, and the commands Codex's rules allow. */
+/**
+ * Settings, hooks and tool servers in those folders, the commands Codex's rules allow, and pi's
+ * extensions, which run as part of it.
+ */
 const LOADED_SETTINGS =
-  /^\.mcp\.json$|^\.[^/]+\/(?:.*\/)?(?:settings(?:\.local)?\.json|config\.toml|mcp\.json|hooks\.json)$|^\.[^/]+\/hooks\/|^\.codex\/rules\/|^\.kiro\/settings\/|^\.github\/copilot\//i;
+  /^\.mcp\.json$|^\.[^/]+\/(?:.*\/)?(?:settings(?:\.local)?\.json|config\.toml|mcp\.json|hooks\.json)$|^\.[^/]+\/hooks\/|^\.codex\/rules\/|^\.kiro\/settings\/|^\.github\/copilot\/|^\.pi\/extensions\//i;
 const LOADED_SKILL = /^\.[^/]+\/skills\/([^/]+)(?:\/|$)/;
 
 /**

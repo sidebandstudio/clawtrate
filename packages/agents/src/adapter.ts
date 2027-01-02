@@ -1001,8 +1001,11 @@ export type TurnFailure =
       readonly message?: string;
       readonly withoutPlugins?: true;
     }
-  /** The program would not run the turn's model, effort or speed; `message`, its own words. */
-  | { readonly kind: "model_refused"; readonly message?: string }
+  /**
+   * The program would not run the turn's model, effort or speed; `message`, its own words.
+   * `effort`: it was the effort, where the adapter can tell; a question says so (`effort_refused`).
+   */
+  | { readonly kind: "model_refused"; readonly message?: string; readonly effort?: true }
   /** The agent did not answer this step of the protocol in time. */
   | { readonly kind: "no_answer"; readonly step: string; readonly message?: string };
 

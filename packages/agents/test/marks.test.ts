@@ -26,6 +26,7 @@ const NOT_MARKS = new Set([
   "name",
   "folder",
   "n",
+  "provider",
   // The model Claude Code names on a message it made itself.
   "synthetic",
 ]);
