@@ -51,7 +51,8 @@ export function useContinue(run: Run, bot: Bot, taskKey: string, cut: boolean) {
   const may = useClawtrateSelector((state) => cut && mayContinue(state, bot, taskKey, run));
   const behind = useClawtrateSelector(
     ({ connection, transcripts }) =>
-      connection.status !== "connected" || !transcriptInSync(connection, transcripts[taskKey]),
+      cut &&
+      (connection.status !== "connected" || !transcriptInSync(connection, transcripts[taskKey])),
   );
   // Two presses in one frame come before the state says the first.
   const busy = useRef(false);
