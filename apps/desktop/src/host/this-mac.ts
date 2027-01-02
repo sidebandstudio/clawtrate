@@ -1966,6 +1966,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       // The session is given with each connect: there may be none yet.
       device: { id: "", token: "" },
       open: (url) => open(url, held!),
+      beside: (url) => open(url, held!),
       here: true,
       reconnect: false,
       shownComputer: computer,

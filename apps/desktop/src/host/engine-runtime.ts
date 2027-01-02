@@ -118,6 +118,7 @@ export async function startEngineRuntime(
   const client = createEngineClient({
     credential: listening.ownerSecret,
     open: (url) => new WebSocket(url),
+    beside: (url) => new WebSocket(url),
     // The host brings it back to an engine of its own process: it never dials the old address.
     reconnect: attached === null,
     // The composer checks a message against the limits its store below holds files to.

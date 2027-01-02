@@ -1716,6 +1716,15 @@ export async function withOtherComputer(
           missed: found,
         });
       },
+      // Only whether its engine answers: what it finds says nothing of the connection in use.
+      beside: (url) => {
+        const { host, lan } = remote.kept;
+        if (lan === undefined) return open(url, remote.kept);
+        return lanSocket({
+          hosts: [host, ...lan.hosts],
+          open: (each) => open(engineUrl(each), remote.kept),
+        });
+      },
       here: (engineId) => runsHere(engineId, engineUrl(remote.kept.host)),
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),

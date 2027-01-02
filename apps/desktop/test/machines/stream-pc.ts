@@ -29,6 +29,8 @@ export async function pc(
     store?: { path: string; box: SecretBox; cancelled?: MachineStore["cancelled"] };
     remote?: Awaited<ReturnType<typeof engineBox>>;
     forward?: Transport["forward"];
+    /** Dials an engine through a forward's socket (`throughSocket`). */
+    open?: Parameters<typeof withMachines>[0]["open"];
     /** How that computer's engine is started. */
     boxed?: Parameters<typeof engineBox>[0];
     /** The time its clients for that computer go by. */
@@ -68,6 +70,7 @@ export async function pc(
     retryFirstMs: 20,
     quietRetryMs: 50,
     ...(more.joinWaitMs !== undefined && { joinWaitMs: more.joinWaitMs }),
+    ...(more.open && { open: more.open }),
     ...(more.clock && { clock: more.clock }),
   });
   onTestFinished(() => runtime.close());

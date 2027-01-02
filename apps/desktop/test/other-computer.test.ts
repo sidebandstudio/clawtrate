@@ -6,7 +6,9 @@ import {
   createEngineSession,
   createStartRecovery,
   engineLink,
+  ASK_MS,
   BACK,
+  BESIDE_MS,
   RETRY_FIRST_MS,
   START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
@@ -2074,6 +2076,23 @@ async function silentlyGone({ people, key: shows }: { people?: boolean; key?: st
     },
   };
 }
+
+it("#5870: a message pressed on a dead connection to a computer joined by a code arrives once, a few seconds later", async () => {
+  const at = await silentlyGone();
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+  await settle();
+  const waits = heldWaits(ASK_MS, BESIDE_MS);
+  at.silence();
+  const { outcome } = await at.send("Prune the hedge");
+  waits.pass(ASK_MS);
+  // The second connection opens, and says nothing.
+  await settle();
+  expect(at.runtime.client.state.connection.status).toBe("connected");
+  waits.pass(BESIDE_MS);
+  expect(await outcome).toBe("sent");
+  expect(await at.holds("Prune the hedge")).toBe(1);
+  expect(await at.other.devices()).toHaveLength(1);
+});
 
 describe("a computer added again while its connection was already gone", () => {
   it("#4401: a message that never reached it comes back as one that couldn't be sent, and is never sent", async () => {

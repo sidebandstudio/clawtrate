@@ -255,6 +255,7 @@ import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/ot
 import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { engineLauncher } from "../host/engine-launcher.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
+import { askEngines } from "./ask-engines.ts";
 import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
@@ -1428,6 +1429,7 @@ async function startOnEngine(): Promise<boolean> {
     pairedLook = (id) =>
       backgroundTailscaleLook(paired, id, engine?.client.state.connection.gatewayId);
   }
+  askEngines({ power: powerMonitor, engines: () => engine?.homeClients().values() ?? [] });
   // A window that turns to another computer ends a Google sign-in on this one.
   engine.client.store.subscribe(google.check);
   // A change to the person's computers a bot asked an engine for, carried out by this app itself.

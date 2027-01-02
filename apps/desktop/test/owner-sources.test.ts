@@ -43,6 +43,8 @@ const ALLOWED: Record<string, string> = {
     "at most one entry for each kind of change (TURN_OF), out again once it has ended",
   "apps/desktop/src/host/home-clients.ts:onEachHome>attached":
     "one entry for each engine client the app holds, gone with that client",
+  "apps/desktop/src/main/ask-engines.ts:<anonymous>>waiting":
+    "the engines still to be asked after one wake or change of network, gone once they are",
   // What the app keeps of its own settings a bot changes (#3873).
   "apps/desktop/src/host/app-settings.ts:carryOn>kept":
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
@@ -512,6 +514,8 @@ const ALLOWED: Record<string, string> = {
     "static, the four failures Connect again answers by starting Clawtrate there first",
   "apps/desktop/src/host/machines.ts:withMachines>dials":
     "weak, one way in per client, gone with that client",
+  "apps/desktop/src/host/machines.ts:withMachines>asks":
+    "weak, one way to ask per client, gone with that client",
   "apps/desktop/src/host/machines.ts:withMachines>machines":
     "one per machine the person added and kept; a removal or Forget takes its entry out",
   "apps/desktop/src/host/machines.ts:withMachines>places":

@@ -42,6 +42,7 @@ import {
   type MachineModels,
   type Message,
   type Payload,
+  type ServerFrame,
   type ServiceLink,
   type ShellBot,
   type ShellSubscription,
@@ -50,6 +51,8 @@ import {
 } from "@clawtrate/engine/wire";
 import {
   monotonic,
+  ASK_MS,
+  BESIDE_MS,
   PING_AFTER_MS,
   RESTART_RETRY_MS,
   RESUME_MS,
@@ -381,6 +384,12 @@ export type EngineClientOptions = {
    */
   liveness?: boolean;
   /**
+   * With `liveness`: opens a second connection to the engine at `url`, only to learn whether it
+   * answers there (`askNow`). Nothing is ever said on it, and it is closed at once. Without it
+   * nothing is asked ahead of `PING_AFTER_MS`.
+   */
+  beside?(url: string): EngineSocket;
+  /**
    * Whether this device runs on the engine's own computer, as its host knows it, never by the
    * address: said in the hello it gives a code in, else with `device.here` after each welcome. A
    * function is asked with the engine's id after each welcome, for a host that knows it only by
@@ -437,6 +446,18 @@ export interface EngineClient extends HostClient {
    */
   idle(): Promise<void>;
   retry(): void;
+  /**
+   * Asks the engine now whether it is still there (#5870): for a host whose computer woke or changed
+   * its network, and with each message sent. With no answer in `ASK_MS` a second connection is
+   * opened beside the first (`beside`). Only when the engine answers there, and still not on the
+   * first within `BESIDE_MS`, is the first gone and made again. One that answers on neither may be
+   * busy, or there is no network: the first is kept, for as long as `liveness` or `afterWake` keeps
+   * it. So is one that may only be slow: nothing is judged while something large sent on it has no
+   * answer, or while anything still comes in. One question at a time: asked again before the second
+   * connection is opened it changes nothing, and after that it starts anew. Nothing without a
+   * welcomed connection.
+   */
+  askNow(): void;
   disconnect(): void;
   /** Settles once this client is stopped. */
   readonly stopped: Promise<null>;
@@ -751,6 +772,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     holdsQueued = false,
     readsBack = false,
     liveness = false,
+    beside,
     here,
     waits,
     cacheClosedTasks = 0,
@@ -907,9 +929,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Stops the silence watch on the socket in use (`liveness`). */
   let unwatch: (() => void) | null = null;
   /** Tells that watch a frame came after the welcome, which starts its count of silence again. */
-  let heard: (() => void) | null = null;
+  let heard: ((kind: ServerFrame["t"]) => void) | null = null;
   /** Tells it a piece of a long frame came: the engine is there, the frame isn't whole yet. */
   let arriving: (() => void) | null = null;
+  /** Has it ask the engine now (`askNow`). */
+  let ask: ((anew: boolean) => void) | null = null;
+  /** Tells it that the engine sends long frames in pieces on this connection. */
+  let sendsPieces: (() => void) | null = null;
   /** Tells it this computer woke, which has it ask at once (`afterWake`). */
   let woke: (() => void) | null = null;
   /**
@@ -1225,7 +1251,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return receive(whole, on, long);
     }
     // Only once welcomed does a frame count as the engine answering: the welcome starts that.
-    if (ready) heard?.();
+    if (ready) heard?.(frame.t);
     switch (frame.t) {
       case "welcome": {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
@@ -1384,6 +1410,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             (frame.value as { settledPrompts?: unknown } | null)?.settledPrompts === true;
         if (frame.t === "answer" && frame.id === UNSEEN_CALL_ID) {
           if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
+          return;
+        }
+        if (frame.t === "answer" && frame.id === KINDS_CALL_ID && frame.ok) {
+          if ((frame.value as { parts?: unknown } | null)?.parts === true) sendsPieces?.();
           return;
         }
         // A refusal can quote what it was sent, this device's own credential too.
@@ -1796,18 +1826,85 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       next();
       return true;
     };
-    heard = () => {
+    /** Ends the question under way (`askNow`), and closes what was opened for it. */
+    let endAsk: (() => void) | null = null;
+    /** The second connection is being opened, or is open. */
+    let looking = false;
+    let pieces = false;
+    sendsPieces = () => (pieces = true);
+    /** The bytes that had come in as the wait for the answer began. */
+    let hadAsking = 0;
+    /**
+     * Whether the answer may only be behind something long on a slow connection: what this app sent,
+     * what is still coming in, or, from an engine that sends no pieces, a chat or a read that comes
+     * whole.
+     */
+    const mayBeSlow = () =>
+      requests.carriesLarge() ||
+      (on.received?.() ?? 0) > hadAsking ||
+      (!pieces && (unanswered.size > 0 || requests.reads()));
+    /** Waits for the answer from now, and with none looks whether the engine answers `beside`. */
+    const awaitAnswer = (): void => {
+      endAsk?.();
+      hadAsking = on.received?.() ?? 0;
+      const cancelWait = clock.after(ASK_MS, () => {
+        endAsk = null;
+        if (on !== socket || address === null) return;
+        if (mayBeSlow()) return awaitAnswer();
+        const other = beside!(address);
+        looking = true;
+        let cancelLast = () => {};
+        endAsk = () => {
+          endAsk = null;
+          looking = false;
+          cancelLast();
+          other.onopen = other.onclose = null;
+          other.close();
+        };
+        // A socket that fails says so before it closes, also once nothing waits for it.
+        other.onerror = () => {};
+        other.onopen = () => {
+          cancelLast = clock.after(BESIDE_MS, () => {
+            if (on !== socket) return;
+            if (mayBeSlow()) awaitAnswer();
+            else dropped(on, "silent");
+          });
+        };
+        // It says nothing of the first one: with no network, neither gets anywhere.
+        other.onclose = () => endAsk?.();
+      });
+      endAsk = () => {
+        endAsk = null;
+        cancelWait();
+      };
+    };
+    ask = (anew) => {
+      if (beside === undefined || !ready) return;
+      // One dialled before the network changed may never get anywhere: it is dialled again.
+      if (endAsk !== null && !(anew && looking)) return;
+      send({ t: "ping" });
+      awaitAnswer();
+    };
+    heard = (kind) => {
       const at = elapsed();
       had = on.received?.() ?? 0;
       deadline = at + SILENT_MS;
       nextPing = at + PING_AFTER_MS;
       extended = false;
+      // Anything else may have been on its way before the connection died: its time runs again.
+      if (kind === "pong") endAsk?.();
+      else if (endAsk !== null) awaitAnswer();
     };
     // A piece keeps the socket and takes no ping back: the engine hears from this app meanwhile too.
     arriving = () => {
       had = on.received?.() ?? 0;
       deadline = elapsed() + SILENT_MS;
       extended = false;
+      if (endAsk !== null) awaitAnswer();
+    };
+    unwatch = () => {
+      cancel();
+      endAsk?.();
     };
     woke = () => {
       // A dial has its own time, as one that waits for Tailscale's check does.
@@ -1822,13 +1919,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       send({ t: "ping" });
       next();
     };
-    unwatch = () => cancel();
   }
   function stopWatching() {
     unwatch?.();
     unwatch = null;
     heard = null;
     arriving = null;
+    ask = null;
+    sendsPieces = null;
     woke = null;
     stillWatched = null;
   }
@@ -2202,6 +2300,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       let refused: unknown;
       try {
         const asked = requests.addMessage(kind, payload, sent.went, sender());
+        // A connection that died is noticed by its message, not only by the next silence.
+        ask?.(false);
         return (await Promise.race([asked, sent.over])) as Committed;
       } catch (error) {
         // Given up on meanwhile: it ends with why, not with the lost answer.
@@ -2322,6 +2422,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       connection({ status: "connecting", retryAt: null });
       openSocket();
     },
+    askNow: () => ask?.(true),
     disconnect() {
       forgetSignIns(client);
       updates.forget();
