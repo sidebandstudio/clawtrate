@@ -22,11 +22,7 @@
   - heading "Your first task" [level=2]
   - list:
     - listitem: Open Clawtrate from the Start menu.
-    - listitem:
-      - text: Choose a provider. Sign in to
-      - link "a provider":
-        - /url: ../../integrations/#platforms
-      - text: on the PC your bots will use.
+    - listitem: Set up Claude Code or Codex. Clawtrate shows the command that installs it, then you sign in.
     - listitem:
       - text: Give your bot a job. Start with a new bot or
       - link "import one":

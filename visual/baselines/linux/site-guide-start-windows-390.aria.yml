@@ -1,0 +1,35 @@
+- region "Start on WindowsLink to Start on Windows":
+  - heading "Start on WindowsLink to Start on Windows" [level=3]:
+    - text: Start on Windows
+    - link "Link to Start on Windows":
+      - /url: "#start-windows"
+      - text: "#"
+  - paragraph:
+    - text: Get the early Windows beta for 64-bit Windows 10 and 11 on
+    - link "the Windows download page":
+      - /url: ../download/windows/
+    - text: . It isn't signed yet. The page explains the warning Windows may show when you open the installer.
+  - paragraph: Open Clawtrate from the Start menu. Under What your bots run on, choose the program you want to use.
+  - heading "Claude Code or Codex" [level=4]
+  - paragraph: If the program isn’t on this PC, Clawtrate shows a command that installs it. If it is, go to step 5.
+  - list:
+    - listitem: Choose Claude Code or Codex. If you don’t see the command, choose Set up.
+    - listitem: Choose Copy.
+    - listitem: Open PowerShell from the Start menu, paste the command and press Enter.
+    - listitem: When it’s done, go back to Clawtrate and choose Check again.
+    - listitem: Choose Sign in. The program opens its sign-in page in your browser.
+  - paragraph: Claude Code needs a paid Claude plan.
+  - paragraph: Clawtrate doesn’t use the Claude or ChatGPT desktop app. If Clawtrate still doesn’t find the program, quit Clawtrate and open it again.
+  - heading "OpenCode" [level=4]
+  - paragraph:
+    - text: Open More agents if you don’t see it. OpenCode needs Node.js, so install that from
+    - link "nodejs.org":
+      - /url: https://nodejs.org
+    - text: first. Then run the command Clawtrate shows in PowerShell, choose Check again, then Set up, then Use free models. You don’t need a plan for these. The companies behind them may use your chats to improve them, so don’t send anything private.
+  - heading "When it’s ready" [level=4]
+  - paragraph: Once a program says Ready, you can use it for a bot.
+  - paragraph: On Windows, closing the window quits Clawtrate, and the bots under This PC stop too. To keep them working, minimize the window instead. If one of them is still working or waiting for approval, Clawtrate asks first. Choose Quit and stop to quit anyway, or Cancel to go back.
+  - paragraph:
+    - text: Uninstalling Clawtrate on Windows leaves your local bots and chats on this PC. They reappear when you reinstall. If you want to erase them, including each bot's memory and files, open
+    - code: "%APPDATA%\\Clawtrate"
+    - text: in File Explorer after uninstalling and delete only the engine folder. Bots on other computers stay where they are.

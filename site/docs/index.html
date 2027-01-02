@@ -242,6 +242,9 @@
               <ol class="rail-tasks">
                 <li><a href="#start-local">Start on a Mac</a></li>
                 <li><a href="#install-the-mac-beta">Install from Terminal</a></li>
+                <!-- windows-installer -->
+                <li><a href="#start-windows">Start on Windows</a></li>
+                <!-- /windows-installer -->
                 <li><a href="#make-a-bot">Make your first bot</a></li>
                 <li><a href="#import-bot-file">Import a bot file</a></li>
                 <li><a href="#import-bots">Import from OpenClaw or Hermes</a></li>
@@ -1199,20 +1202,6 @@
               If this Mac can’t keep a draft or an app entry, Clawtrate warns you before you quit.
               Choose <b>Cancel</b> to go back.
             </p>
-            <!-- windows-installer -->
-            <p>
-              Get the early Windows beta for 64-bit Windows 10 and 11 on
-              <a href="../download/windows/">the Windows download page</a>. It isn't signed yet. The
-              page explains the warning Windows may show when you open the installer. On Windows,
-              closing the window quits Clawtrate for now, so minimize it instead.
-            </p>
-            <p>
-              Uninstalling Clawtrate on Windows leaves your local bots and chats on this PC. They
-              reappear when you reinstall. If you want to erase them, including each bot's memory
-              and files, open <code>%APPDATA%\Clawtrate</code> in File Explorer after uninstalling
-              and delete only the <b>engine</b> folder. Bots on other computers stay where they are.
-            </p>
-            <!-- /windows-installer -->
           </section>
           <section
             class="sec"
@@ -1249,6 +1238,68 @@
               <button class="copy" type="button" data-copy>Copy</button>
             </div>
           </section>
+          <!-- windows-installer -->
+          <section class="sec" id="start-windows" aria-labelledby="start-windows-title">
+            <h3 id="start-windows-title">
+              Start on Windows<a
+                class="mark"
+                href="#start-windows"
+                aria-label="Link to Start on Windows"
+                >#</a
+              >
+            </h3>
+            <p>
+              Get the early Windows beta for 64-bit Windows 10 and 11 on
+              <a href="../download/windows/">the Windows download page</a>. It isn't signed yet. The
+              page explains the warning Windows may show when you open the installer.
+            </p>
+            <p>
+              Open Clawtrate from the Start menu. Under <b>What your bots run on</b>, choose the
+              program you want to use.
+            </p>
+            <h4>Claude Code or Codex</h4>
+            <p>
+              If the program isn’t on this PC, Clawtrate shows a command that installs it. If it is,
+              go to step 5.
+            </p>
+            <ol>
+              <li>
+                Choose Claude Code or Codex. If you don’t see the command, choose <b>Set up</b>.
+              </li>
+              <li>Choose <b>Copy</b>.</li>
+              <li>Open PowerShell from the Start menu, paste the command and press Enter.</li>
+              <li>When it’s done, go back to Clawtrate and choose <b>Check again</b>.</li>
+              <li>Choose <b>Sign in</b>. The program opens its sign-in page in your browser.</li>
+            </ol>
+            <p>Claude Code needs a paid Claude plan.</p>
+            <p>
+              Clawtrate doesn’t use the Claude or ChatGPT desktop app. If Clawtrate still doesn’t
+              find the program, quit Clawtrate and open it again.
+            </p>
+            <h4>OpenCode</h4>
+            <p>
+              Open <b>More agents</b> if you don’t see it. OpenCode needs Node.js, so install that
+              from <a href="https://nodejs.org">nodejs.org</a> first. Then run the command Clawtrate
+              shows in PowerShell, choose <b>Check again</b>, then <b>Set up</b>, then
+              <b>Use free models</b>. You don’t need a plan for these. The companies behind them may
+              use your chats to improve them, so don’t send anything private.
+            </p>
+            <h4>When it’s ready</h4>
+            <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
+            <p>
+              On Windows, closing the window quits Clawtrate, and the bots under <b>This PC</b> stop
+              too. To keep them working, minimize the window instead. If one of them is still
+              working or waiting for approval, Clawtrate asks first. Choose <b>Quit and stop</b> to
+              quit anyway, or <b>Cancel</b> to go back.
+            </p>
+            <p>
+              Uninstalling Clawtrate on Windows leaves your local bots and chats on this PC. They
+              reappear when you reinstall. If you want to erase them, including each bot's memory
+              and files, open <code>%APPDATA%\Clawtrate</code> in File Explorer after uninstalling
+              and delete only the <b>engine</b> folder. Bots on other computers stay where they are.
+            </p>
+          </section>
+          <!-- /windows-installer -->
           <section class="sec" id="make-a-bot" aria-labelledby="make-a-bot-title">
             <h3 id="make-a-bot-title">
               Make your first bot<a
@@ -1999,6 +2050,13 @@
               minutes. <b>Update now</b> doesn’t wait. The restart stops runs that haven’t finished.
               If the update doesn’t go through, <b>Updates</b> says why.
             </p>
+            <!-- windows-installer -->
+            <p>
+              On a PC where Clawtrate is installed for everyone, <b>Updates</b> doesn’t install a
+              new version. Choose <b>Open download page</b>, download the new installer, quit
+              Clawtrate, then run it. Do the same if your proxy asks for a name and password.
+            </p>
+            <!-- /windows-installer -->
           </section>
           <section class="sec" id="update-agents" aria-labelledby="update-agents-title">
             <h3 id="update-agents-title">
@@ -2076,6 +2134,70 @@
               If the first list says <code>claude-code@latest</code>, paste
               <code>brew upgrade claude-code@latest</code> instead.
             </p>
+            <!-- windows-installer -->
+            <h4>Claude Code on Windows</h4>
+            <p>
+              On Windows, open PowerShell from the Start menu. Paste the line that fits, then press
+              Enter. If Clawtrate says the program needs an update and shows a command, use that
+              one.
+            </p>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">How you installed it</th>
+                    <th scope="col">Paste this</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Its own installer, or the command Clawtrate showed</td>
+                    <td><code>&amp; "$env:USERPROFILE\.local\bin\claude.exe" update</code></td>
+                  </tr>
+                  <tr>
+                    <td>WinGet</td>
+                    <td><code>winget upgrade Anthropic.ClaudeCode</code></td>
+                  </tr>
+                  <tr>
+                    <td>npm</td>
+                    <td>
+                      <code
+                        >npm.cmd install -g --prefix "$env:APPDATA\npm"
+                        --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2</code
+                      >
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <h4>Codex on Windows</h4>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">How you installed it</th>
+                    <th scope="col">Paste this</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Its own installer, or the command Clawtrate showed</td>
+                    <td><code>irm https://chatgpt.com/codex/install.ps1 | iex</code></td>
+                  </tr>
+                  <tr>
+                    <td>npm</td>
+                    <td>
+                      <code>npm.cmd install -g --prefix "$env:APPDATA\npm" @openai/codex@0</code>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              If you use nvm, or npm keeps its programs in another folder, leave out
+              <code>--prefix "$env:APPDATA\npm"</code> from the npm line.
+            </p>
+            <!-- /windows-installer -->
           </section>
         </article>
         <article
@@ -4001,6 +4123,59 @@
                       <b>Make a code</b> beside the way you want to use.
                     </td>
                   </tr>
+                  <!-- windows-installer -->
+                  <tr>
+                    <td>“Clawtrate can’t install it on this PC.”</td>
+                    <td>
+                      Copy the command under it, run it in PowerShell, then choose
+                      <b>Check again</b>. For Kiro, open <b>Other ways</b> first.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>“Clawtrate found Claude Code on this PC but can’t start this copy.”</td>
+                    <td>
+                      Copy the command under it, run it in PowerShell, then choose
+                      <b>Check again</b>.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>“Claude Code is installed, but it doesn’t start.”</td>
+                    <td>
+                      Run the command Clawtrate shows in PowerShell to install it again, then choose
+                      <b>Check again</b>. If it still doesn’t start, choose <b>Get help</b>.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>“Claude Code on this PC needs an update.”</td>
+                    <td>
+                      Run the command Clawtrate shows in PowerShell, then choose <b>Check again</b>.
+                      If it shows no command, update the program the way you installed it.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>“Clawtrate still finds the old copy first.”</td>
+                    <td>
+                      Update the old copy the way you installed it, or remove it. Then choose
+                      <b>Check again</b>.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>“The proxy on this PC asks for a sign-in, which Clawtrate can’t do.”</td>
+                    <td>
+                      Choose <b>Open download page</b>, download the new installer, quit Clawtrate,
+                      then run it.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>PowerShell says that your company blocks scripts</td>
+                    <td>
+                      Install Claude Code with WinGet instead:
+                      <code>winget install Anthropic.ClaudeCode</code>. Then choose
+                      <b>Check again</b>. For Codex, or if that’s blocked too, ask the person who
+                      manages your PC.
+                    </td>
+                  </tr>
+                  <!-- /windows-installer -->
                 </tbody>
               </table>
             </div>

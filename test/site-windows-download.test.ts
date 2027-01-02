@@ -104,6 +104,36 @@ describe("the ways to the Windows page", () => {
     expect(waiting.includes('href="#iphone-beta"')).toBe(true);
   });
 
+  it("#8991: the guide says how to start, update and fix things on Windows only when there is an installer", () => {
+    const guide = read("docs/index.html");
+    const available = fillWindowsPage(guide, BETA);
+    const text = words(available);
+    for (const said of [
+      "Start on Windows",
+      "Open PowerShell from the Start menu, paste the command and press Enter.",
+      "Do the same if your proxy asks for a name and password.",
+      "winget upgrade Anthropic.ClaudeCode",
+      "PowerShell says that your company blocks scripts",
+    ]) {
+      expect(text, said).toContain(said);
+      expect(words(fillWindowsPage(guide, null)), said).not.toContain(said);
+    }
+    // Either way the chapters list has each section the page has, and no link goes nowhere.
+    for (const page of [available, fillWindowsPage(guide, null)]) {
+      const ids = new Set([...page.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]!));
+      const inside = [...page.matchAll(/\shref="#([^"]+)"/g)].map((match) => match[1]!);
+      expect(inside.filter((id) => !ids.has(id))).toEqual([]);
+      const rail = /<nav\b[^>]*\bid="rail"[\s\S]*?<\/nav>/.exec(page)![0];
+      expect(rail.includes('href="#start-windows"')).toBe(page === available);
+    }
+  });
+
+  it("#8991: the Windows page says that Claude Code or Codex is set up before the first task", () => {
+    expect(words(TEMPLATE)).toContain(
+      "Set up Claude Code or Codex. Clawtrate shows the command that installs it, then you sign in.",
+    );
+  });
+
   /** Where /download/ sends a browser reporting `userAgent`. */
   function sent(userAgent: string): string {
     const html = read("download/index.html");
