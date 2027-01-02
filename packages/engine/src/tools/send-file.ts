@@ -5,7 +5,7 @@ import { hashText } from "../bots/files.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
 import { NotTakenError, type OfferedFile } from "../offer.ts";
-import { keysReviewed } from "./key-review.ts";
+import { hidesPaths, keysReviewed } from "./key-review.ts";
 import {
   botFile,
   defineTool,
@@ -90,6 +90,12 @@ export const sendFile = defineTool({
         "Only when this file is one format of a document you also send in another format: the " +
           "document's name, such as Trail report. Give every format of it the same name.",
       ),
+  },
+  // The person is told which file didn't come (#9603).
+  failedTitle({ path }, record) {
+    return record.view((state) => hidesPaths(state, [path]))
+      ? undefined
+      : shownName(path.split(/[\\/]/).at(-1)!);
   },
   outgoing({ path }, context) {
     // One on another computer is known by what that computer offers: nothing is asked for yet.

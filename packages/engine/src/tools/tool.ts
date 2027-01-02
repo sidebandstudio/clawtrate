@@ -632,7 +632,7 @@ export function botFile(
  * A tool can return its text with a started task or a private PNG preview, and the title of the
  * record it acted on, as the record had it at this call: a task's name, a published page's or a
  * sent file's name, a check-in's or a made bot's; for a saved Gmail draft, who it is to. Never an
- * argument of a call that is known not to have done its work.
+ * argument of a call that is known not to have done its work, but for `Tool.failedTitle`.
  */
 export type ToolResult =
   | string
@@ -661,6 +661,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * Clawtrate's own, or the record's, that the input picks, never the input's.
    */
   title?(input: z.infer<z.ZodObject<Shape>>, record: EngineRecord): string | undefined;
+  /**
+   * A title for the card of a call that failed, when the input is all there is to say what it was
+   * about. Not for one the person declined: its card says it.
+   */
+  failedTitle?(input: z.infer<z.ZodObject<Shape>>, record: EngineRecord): string | undefined;
   run(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): Promise<ToolResult> | ToolResult;
   /**
    * For a tool that asks first: why a call would be refused now, so it is refused before anyone is

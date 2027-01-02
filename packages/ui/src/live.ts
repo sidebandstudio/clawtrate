@@ -56,6 +56,7 @@ import {
   type OutgoingMessage,
   type QuestionCard,
   type Run,
+  type Step,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -456,7 +457,13 @@ export function clawtrateToolRow(
   };
   if (!titled || title === null) return { action, running, done: said(done), title: null };
   const [now, then] = titled;
-  return { action, running: `${now} “${title}”`, done: `${said(then)} “${title}”`, title };
+  return {
+    action,
+    running: `${now} “${title}”`,
+    done: `${said(then)} “${title}”`,
+    ...(code === "send_file" && { failed: `Couldn't send “${title}”` }),
+    title,
+  };
 }
 
 /**
@@ -516,6 +523,20 @@ export function failedCallEndedOn(
   const detail = lineOf(callFromStep(last, run), ctx).detail.trim();
   const reasonShown = detail !== "" && detail === run.error?.message.trim();
   return { callId: last.toolCallId!, reasonShown };
+}
+
+/**
+ * The calls of a finished run whose files never went (#9603), which stay in view so the person
+ * knows of each. The record names the file of each call that failed, but not of one the person
+ * said no to: its card says so. A file that went when the bot tried it again is not one of them.
+ */
+export function unsentFileCalls(run: Run, engine: boolean): string[] {
+  if (!engine || !isTerminal(run.state)) return [];
+  const last = new Map<string, Step>();
+  for (const step of run.steps)
+    if (step.engineTool === "send_file" && step.engineTitle && step.toolCallId)
+      last.set(step.engineTitle, step);
+  return [...last.values()].flatMap((step) => (step.status === "failed" ? [step.toolCallId!] : []));
 }
 
 /** What a Clawtrate tool acts on, as the bold line of an opened tool row names it with no title. */

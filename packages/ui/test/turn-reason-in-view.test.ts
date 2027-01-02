@@ -4,7 +4,7 @@
 // text is invented.
 import { newRun, type Run, type Step } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { failedCallKept } from "../src/live.ts";
+import { failedCallKept, unsentFileCalls } from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
 const WHY = "The page didn't load: a script on it threw an error.";
@@ -87,5 +87,37 @@ describe("a failed call kept in view, and its reason", () => {
     const shell = step("Bash", { status: "failed", result: said(WHY) });
     expect(failedCallKept(run([shell]), {}, true)).toBeNull();
     expect(failedCallKept(run([READ, failedRender(WHY)]), {}, false)).toBeNull();
+  });
+});
+
+describe("the files a bot couldn't send", () => {
+  const send = (id: string, name: string | null, status: Step["status"] = "failed") =>
+    step(id, {
+      toolName: "mcp__clawtrate__send_file",
+      engineTool: "send_file",
+      ...(name !== null && { engineTitle: name }),
+      status,
+      result: said(status === "failed" ? "No such file." : "Sent."),
+    });
+
+  it("#9603: each file that never went stays in view, whatever the run did after it", () => {
+    const sends = [send("a", "ferry.csv"), send("b", "tides.csv"), send("c", "map.csv")];
+    expect(unsentFileCalls(run([...sends, READ], "completed"), true)).toEqual(["a", "b", "c"]);
+    expect(unsentFileCalls(run([READ], "completed"), true)).toEqual([]);
+  });
+
+  it("#9603: a file that went on another try isn't one of them, and one tried twice is named once", () => {
+    const again = [send("a", "ferry.csv"), send("b", "ferry.csv", "done")];
+    expect(unsentFileCalls(run(again, "completed"), true)).toEqual([]);
+    const twice = [send("a", "ferry.csv"), send("b", "ferry.csv")];
+    expect(unsentFileCalls(run(twice, "completed"), true)).toEqual(["b"]);
+  });
+
+  it("#9603: one the person said no to has no name in the record, and isn't one of them", () => {
+    expect(unsentFileCalls(run([send("a", null), READ], "completed"), true)).toEqual([]);
+  });
+
+  it("#9603: none while the run goes on, as the bot may still try again", () => {
+    expect(unsentFileCalls(run([send("a", "ferry.csv")], "running"), true)).toEqual([]);
   });
 });

@@ -273,6 +273,29 @@ test("F-635: Sent in chat lists pictures and other files in engine order and ope
   await callsWithCommands(page, "Wormwood", "Loop reviews sent in chat", 3);
 });
 
+test("#9603: each file the bot couldn't hand over is named in the chat, with one that went between them", async ({
+  page,
+}) => {
+  const botId = await seedBot(HOST, "Maplewort");
+  await seedTask(HOST, botId, "Ferry times");
+  madeByBot(botId, { "out/reviews.txt": NOTE });
+  await openTask(page, HOST, "Maplewort", "Ferry times");
+  await handOver(page, ["out/ferry.csv", "out/reviews.txt", "out/tides.csv", "map.csv"]);
+  const transcript = page.getByTestId("transcript");
+  const calls = transcript.getByTestId("tool-call");
+  const named = [
+    /Couldn't send “ferry\.csv”/,
+    /Couldn't send “tides\.csv”/,
+    /Couldn't send “map\.csv”/,
+  ];
+  await expect(calls).toHaveText(named);
+  await expect(transcript.getByTestId("bot-file").locator(".bot-file-name")).toHaveText([
+    "reviews.txt",
+  ]);
+  await reloadTask(page, "Maplewort", "Ferry times");
+  await expect(calls).toHaveText(named);
+});
+
 test("#1370: a page, JSON and a table the bot hands over: the page drawn in its fence under its message with its script never run, the JSON coloured, each opening in its viewer in the pane", async ({
   page,
 }) => {

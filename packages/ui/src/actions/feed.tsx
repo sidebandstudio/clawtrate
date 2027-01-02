@@ -98,7 +98,13 @@ import {
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
 import { callSelector, type CallRef } from "../work/links.tsx";
-import { appToRetry, callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
+import {
+  appToRetry,
+  callsClawtrateTool,
+  failedCallEndedOn,
+  failedCallKept,
+  unsentFileCalls,
+} from "../live.ts";
 import { WidgetCard } from "../widgets/WidgetCard.tsx";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { OwnChanges } from "../bots/OwnChanges.tsx";
@@ -1015,8 +1021,14 @@ export function ActionScope({
       endedOn.set(run.id, kept.callId);
       if (kept.reasonShown && toolRuns.has(run.id)) reasonsInView.add(run.id);
     }
+    // Each file that never went stays in view too.
+    const unsent = new Map(
+      (quiet ? transcript.runs : []).map((run) => [run.id, unsentFileCalls(run, onEngine)]),
+    );
     const keepCall = (runId: string, callId: string) =>
-      endedOn.get(runId) === callId || (retryApp?.runId === runId && retryApp.callId === callId);
+      endedOn.get(runId) === callId ||
+      unsent.get(runId)?.includes(callId) ||
+      (retryApp?.runId === runId && retryApp.callId === callId);
     const inChat = new Map<FeedEntry<FeedRef>[], Groups>();
     for (const run of transcript.runs) {
       const lists = blocks.has(run.id) ? listsOf.get(run.id) : undefined;

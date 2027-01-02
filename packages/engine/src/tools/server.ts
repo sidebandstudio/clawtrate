@@ -1181,9 +1181,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
+          if (!(error instanceof NotAllowed)) title = tool.failedTitle?.(input as never, record);
           if (error instanceof ToolRefusal) {
             text = error.message;
-            title = error.title;
+            title = error.title ?? title;
             placed = error.placed;
             forPerson = error.forPerson;
             advice = error.setting
@@ -1221,7 +1222,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 },
               ];
         // The title the record had at this call: only for a call that did what it was asked, or that
-        // may have (`ToolRefusal.title`).
+        // may have (`ToolRefusal.title`), or that says what it failed on (`Tool.failedTitle`).
         const titled = {
           ...(title !== undefined && title !== "" ? { title } : {}),
           ...(!isError && existed === true ? { existed } : {}),

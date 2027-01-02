@@ -464,6 +464,12 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it("#9603: a file that couldn't be sent is named", () => {
+    const failed = { isError: true, text: "No such file." };
+    expect(row("send_file", "ferry.csv", failed)?.failed).toBe("Couldn't send “ferry.csv”");
+    expect(row("send_file", undefined, failed)).not.toHaveProperty("failed");
+  });
+
   it("#3190: is left out when the record has none, keeping the verb and object", () => {
     expect(row("render_page")).toMatchObject({
       running: "Rendering an HTML page",
