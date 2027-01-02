@@ -11,12 +11,12 @@
 // field on the next launch in the order they were sent, never sent by themselves, marked as
 // maybe sent already (`returned`). The files in a draft's box, and those of its sends the engine
 // doesn't have yet, are kept with it by reference (`files`; the copies are `attached.ts`'s), and
-// come back to its box. Files the engine has are no longer kept here: words held with them keep
-// how many went, and come back saying so (`lostFiles`), also for a message that was files alone,
-// until a message is sent from it or its field is emptied (also before the kept drafts were
-// read); a send refused, or held when iOS ended the app, brings the line back, and the line moves
-// with the words to another bot's New task and back. Removing a gateway forgets its drafts, and a
-// send still out then brings nothing back.
+// come back to its box. Files the engine has are no longer kept here, and those a full iPhone
+// couldn't keep never were: words held with them keep how many went, and come back saying so
+// (`lostFiles`), also for a message that was files alone, until a message is sent from it or its
+// field is emptied (also before the kept drafts were read); a send refused, or held when iOS ended
+// the app, brings the line back, and the line moves with the words to another bot's New task and
+// back. Removing a gateway forgets its drafts, and a send still out then brings nothing back.
 // A "/" choice or a team recipient chosen with "@" is the draft's chip (`chip`), kept with its words under the
 // same key, across launches too, and only for a gateway that has named itself; a choice changes
 // both in one store change. Words and chip are one draft: past `MAX_DRAFTS`, the oldest draft
@@ -284,7 +284,10 @@ export type DraftNotice = {
 };
 
 type LiveFiles = {
-  boxes: ReadonlyMap<string, readonly { name: string; gone?: true | "sent" | undefined }[]>;
+  boxes: ReadonlyMap<
+    string,
+    readonly { name: string; gone?: true | "sent" | undefined; unkept?: unknown }[]
+  >;
   readonly restored: boolean;
   /** Whether files chosen for the draft are still on their way. */
   picking(key: string): boolean;
@@ -418,8 +421,8 @@ export type Drafts = {
   /** The draft holds words sent before iOS ended the app, not known to have gone. */
   returned(key: string): boolean;
   /**
-   * Files the engine took from this draft went with a message not known to have gone before iOS
-   * ended the app: they are no longer kept here.
+   * Files of this draft that aren't kept here, as the engine took them or the iPhone was full, went
+   * with a message not known to have gone before iOS ended the app.
    */
   lostFiles(key: string): boolean;
   /**
@@ -817,6 +820,8 @@ type Holding = {
   recorded: boolean;
   /** Files sent with the words. */
   files: number;
+  /** Those of them that couldn't be kept with the draft, as on a full iPhone. */
+  unkept: number;
   /** The draft had its line about lost files, and wasn't emptied since. */
   lost: boolean;
   /** Forget or Drop ended the draft they came from: nothing of them comes back. */
@@ -1090,10 +1095,13 @@ export function createDrafts(
                 ]),
               }),
               // How many files went with them once the engine has those: until then the files are
-              // kept with the draft (`files`).
+              // kept with the draft (`files`), but for any that couldn't be. With none kept, they
+              // are counted from the start; with some, the line about lost files is to come.
               held: holding.map((each) => {
-                const count = each.id === null ? 0 : each.files;
-                const { key, text, chip, taskKeys, lost, app } = each;
+                const waiting = each.id === null;
+                const count = waiting && each.unkept < each.files ? 0 : each.files;
+                const { key, text, chip, taskKeys, app } = each;
+                const lost = each.lost || (waiting && each.unkept > 0);
                 if (app) return [key, text, count, chip, taskKeys, lost, app];
                 if (lost) return [key, text, count, chip, taskKeys, true];
                 if (taskKeys.length) return [key, text, count, chip, taskKeys];
@@ -1273,7 +1281,12 @@ export function createDrafts(
     liveFiles?.picking(key) ||
     (!liveFiles?.restored && files.has(key));
   const moveField = (from: string, to: string, merge: boolean) => {
-    if (!hasNew(from)) return false;
+    if (!hasNew(from)) {
+      // Its files went alone and are lost: only the line about them is left to join.
+      if (!merge || !lost.delete(from)) return false;
+      loseFiles(to);
+      return true;
+    }
     const words = merge
       ? [get(to), get(from)]
           .filter(
@@ -1468,7 +1481,7 @@ export function createDrafts(
         if (text !== "" || chip || taskKeys.length > 0)
           back.set(key, [...(back.get(key) ?? []), { text, chip, taskKeys, app, question: null }]);
         // Files alone, which the engine didn't have yet, are back in their box.
-        else if (count === 0 && !line && files.has(key)) returned.add(key);
+        else if (count === 0 && files.has(key)) returned.add(key);
       }
       for (const [key, sends] of back) {
         restore(key, sends);
@@ -1478,8 +1491,8 @@ export function createDrafts(
         returned.add(key);
       }
       // The app may have ended with the bot strip still open.
-      for (const key of new Set([...order, ...files.keys(), ...(liveFiles?.boxes.keys() ?? [])]))
-        if (mergeNew(key)) again = true;
+      const fields = [...order, ...files.keys(), ...(liveFiles?.boxes.keys() ?? []), ...lost];
+      for (const key of new Set(fields)) if (mergeNew(key)) again = true;
       early.clear();
       if (protectAnswers() || again || kept.held.length > 0) void write();
       notify();
@@ -1949,6 +1962,8 @@ export function createDrafts(
         task: null,
         recorded: false,
         files: count,
+        // Still in the box: they leave it after the words (`attached.send`).
+        unkept: count && (liveFiles?.boxes.get(key) ?? []).filter((file) => file.unkept).length,
         lost: lost.delete(key),
         ended: false,
         quote,
