@@ -1,6 +1,6 @@
 - heading "Clawtrate for Mac" [level=1]
 - paragraph: Free and open source for macOS 13 or later. Signed with a Developer ID and notarized by Apple.
-- paragraph: "Your bots run on your own plan: a paid Claude plan, or any ChatGPT plan. OpenCode also has free models that don't need a plan."
+- paragraph: "Your bots run on your own plan: a paid Claude plan, or a ChatGPT plan. OpenCode also has free models that don't need a plan."
 - link "Download for Mac":
   - /url: __CLAWTRATE_ARM64_ZIP__
 - paragraph: Open the zip, then drag Clawtrate to Applications before you open it. From Downloads it can't update itself.
