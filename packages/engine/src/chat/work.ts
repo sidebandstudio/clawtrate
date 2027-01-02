@@ -61,10 +61,19 @@ export const CANT_ONLY_ANSWER =
 /** The same, once the bot works on another computer. */
 export const ONLY_ANSWERS_HERE =
   "This bot works on another computer now, so it doesn't answer messages from Slack or Discord.";
+/**
+ * Why one got no answer while the bot's agent is signed in here by its settings' `apiKeyHelper`: a
+ * run from there leaves the person's own settings out, and with them that key.
+ */
+export const CANT_USE_SIGN_IN =
+  "Claude Code couldn't sign in for this message. In Slack and Discord, a bot can't use a sign-in " +
+  "that comes from Claude Code's own settings file. Add a subscription in Settings › Providers, " +
+  "sign in there and choose it for this bot.";
 /** The lines here that asking again doesn't mend: each says what to change first. */
 export const NOT_AS_IT_IS: ReadonlySet<string | null> = new Set([
   CANT_WORK,
   CANT_ONLY_ANSWER,
+  CANT_USE_SIGN_IN,
   ONLY_ANSWERS_HERE,
 ]);
 

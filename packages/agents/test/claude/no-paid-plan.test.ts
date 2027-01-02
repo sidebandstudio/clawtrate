@@ -52,3 +52,15 @@ it("#7464: signed out, nothing is said of a missing plan", async () => {
   expect(seen).toMatchObject({ found: true, signedIn: false });
   expect(seen).not.toHaveProperty("noPlanNamed");
 });
+
+it.each([
+  ["api_key_helper", true],
+  ["claude.ai", undefined],
+  ["api_key", undefined],
+  ["oauth_token", undefined],
+  ["third_party", undefined],
+])("#9306: signed in by %s, whether its settings' apiKeyHelper does it", async (authMethod, by) => {
+  const seen = await look({ loggedIn: true, authMethod });
+  expect(seen).toMatchObject({ found: true, signedIn: true });
+  expect((seen as { byKeyHelper?: true }).byKeyHelper).toBe(by);
+});

@@ -1538,6 +1538,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         agents,
         signIns: {
           isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
+          signsInByKeyHelper: (id) => programs?.signsInByKeyHelper(id) === true,
           lookAt: async (id) => programs?.lookAt(id),
           lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
           ran: (id, run) => programs?.ran(id, run),

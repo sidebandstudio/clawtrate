@@ -5,7 +5,7 @@ import type { ChatFailed, ChatSend } from "@clawtrate/core/chat-service";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { CANT_ONLY_ANSWER, ONLY_ANSWERS_HERE } from "../src/chat/work.ts";
+import { CANT_ONLY_ANSWER, CANT_USE_SIGN_IN, ONLY_ANSWERS_HERE } from "../src/chat/work.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
 import {
   chatEngine,
@@ -77,6 +77,64 @@ it("#4187: a program that doesn't start as one that only answers is said to need
   const { turns } = await engine.snapshot(engine.tasks()[0]!.id);
   expect(turns).toMatchObject([{ status: "failed", failureMessage: CANT_ONLY_ANSWER }]);
 });
+
+it.each([
+  {
+    what: "a key from apiKeyHelper",
+    by: { byKeyHelper: true },
+    why: "look",
+    kind: "other",
+    line: CANT_USE_SIGN_IN,
+    then: "ready",
+  },
+  // The program goes on calling one that ended signed in.
+  {
+    what: "a claude.ai sign-in that ended",
+    by: { plan: "max" },
+    why: "signed-out",
+    kind: "not-signed-in",
+    line: "canary ",
+    then: "not-signed-in",
+  },
+] as const)(
+  "#9306: a run refused for its sign-in, with the person's settings left out, where its program has $what",
+  async ({ by, why, kind, line, then }) => {
+    const service = await chatService();
+    const engine = await chatEngine(service, {
+      look: async () => ({ found: true, signedIn: true, ...by }),
+      answer: () => fails({ kind: "not_signed_in", withoutSettings: true, message: PRIVATE }),
+    });
+    const linkId = await engine.link();
+    /** What the app shows of it, from a look of its own, which comes some seconds after the last. */
+    const state = async () => {
+      engine.clock.advance(6_000);
+      const { value } = await engine.ask("call", "agents.look");
+      const { agents } = value as { agents: { agent: string; state: string }[] };
+      return agents.find(({ agent }) => agent === "codex")?.state;
+    };
+    expect(await state()).toBe("ready");
+    // Refused again after a look, a sign-in counts as ended.
+    for (const [threadId, after] of [
+      ["100.1", "ready"],
+      ["100.2", then],
+    ] as const) {
+      const told = endings(service.sends).length;
+      service.deliver(linkId, { threadId });
+      await soon(() => expect(endings(service.sends)).toHaveLength(told + 1));
+      expect(await state()).toBe(after);
+    }
+    expect(endings(service.sends)).toEqual([failed(why), failed(why)]);
+    expect(JSON.stringify(service.calls)).not.toContain("canary");
+    const turns = [];
+    for (const { id } of engine.tasks()) turns.push(...(await engine.snapshot(id)).turns);
+    expect(turns).toHaveLength(2);
+    for (const turn of turns)
+      expect(turn).toMatchObject({
+        failureKind: kind,
+        failureMessage: expect.stringContaining(line),
+      });
+  },
+);
 
 it("#4187: a run that fails in a channel is told of the same way", async () => {
   const { said, service } = await asked(

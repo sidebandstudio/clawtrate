@@ -1407,7 +1407,15 @@ export class ClaudeSession implements AgentSession {
       return this.#endTurn(turn, { outcome: "finished" });
     }
     const failure = failureOf(result, this.#translator.lastError, this.#limit, this.#limitBefore);
-    this.#endTurn(turn, { outcome: "failed", failure });
+    const { answersOnly, ownFolderOnly } = this.#input;
+    const withoutSettings = answersOnly === true || ownFolderOnly === true;
+    this.#endTurn(turn, {
+      outcome: "failed",
+      failure:
+        failure.kind === "not_signed_in" && withoutSettings
+          ? { ...failure, withoutSettings }
+          : failure,
+    });
   }
 
   /** Says the conversation's running total, when the turn's result gives one. */
