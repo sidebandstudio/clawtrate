@@ -654,6 +654,22 @@ async function phone(engine: Awaited<ReturnType<typeof chatEngine>>) {
   return { ...device, links };
 }
 
+it("#9534: a device that isn't marked as the owner's is told what it could link once it is", async () => {
+  const service = await chatService();
+  const config = { origin: service.origin, discordKey: discord().key };
+  const engine = await chatEngine(service, { config });
+  await soon(() => expect(engine.links()).toBeDefined());
+  expect(engine.shell()).not.toHaveProperty("servicesOnceMarked");
+  const device = await engine.device();
+  await soon(() =>
+    expect(device.shell()).toMatchObject({ servicesOnceMarked: ["slack", "discord"] }),
+  );
+  expect(device.shell()).not.toHaveProperty("serviceLinks");
+  await device.marked();
+  await soon(() => expect(device.shell()).toHaveProperty("serviceLinks"));
+  expect(device.shell()).not.toHaveProperty("servicesOnceMarked");
+});
+
 it("#6401: Cancel ends the linking it was pressed beside, and none that began since", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

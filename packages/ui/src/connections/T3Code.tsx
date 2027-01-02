@@ -3,14 +3,12 @@
 // shows both as the engine has them, and says why where this device may not turn it.
 
 import type { ClawtrateState, T3CodeLook } from "@clawtrate/core";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { AgentMark } from "../cards/parts.tsx";
-import { hereOf, machineName } from "../format.ts";
-import { OpenSettings } from "../settings-close.ts";
+import { machineName } from "../format.ts";
 import { RowState, SettingsRow, SettingsSwitchRow } from "../settings/parts.tsx";
-import { useMarkOffered } from "../setup/mark-offered.ts";
-import { OWN_MARK_FROM_CONNECTIONS, OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
+import { useMarkAsYours } from "./MarkAsYours.tsx";
 import { changeFailed, T3_WORDS } from "./words.ts";
 
 export function GetT3Code({ onGet }: { onGet?: () => void }) {
@@ -128,36 +126,22 @@ export function useT3CodeRow(
   const bridge = useBridge();
   const { connection } = useClawtrateState();
   const { gatewayId, target, hello } = connection;
-  const openSettings = useContext(OpenSettings);
-  const marks = useMarkOffered(row?.why !== undefined, connection) && openSettings !== null;
+  const mark = useMarkAsYours(row?.why !== undefined);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   if (!row) return { row: null, refused: null };
   const { on, why, computer } = row;
   const title = computer === undefined ? T3_WORDS.name : T3_WORDS.nameOn(computer);
   if (why !== undefined) {
-    const here = hereOf(connection, bridge.info.setup?.platform);
     return {
       row: (
         <SettingsRow
           icon={<AgentMark />}
           tile
           title={title}
-          line={marks ? T3_WORDS.markFirst(why, here) : why}
+          line={mark ? T3_WORDS.markFirst(why, mark.here) : why}
           testId="t3-code"
-          beside={
-            marks && (
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                aria-label={OWN_MARK_WORDS.title(here)}
-                onClick={() => openSettings("gateway", false, OWN_MARK_FROM_CONNECTIONS)}
-              >
-                {OWN_MARK_WORDS.makeCode}
-              </button>
-            )
-          }
+          beside={mark?.button}
         >
           <RowState tone={on ? "ok" : "off"}>{on ? T3_WORDS.on : T3_WORDS.off}</RowState>
         </SettingsRow>

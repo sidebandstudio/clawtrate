@@ -382,6 +382,11 @@ export type ConnectionState = {
   tunnel?: TunnelState;
   /** On the engine: its owner marked this device as theirs. Never on their own app (`scopes`). */
   ownersDevice?: true;
+  /**
+   * On the engine, to a device that isn't marked as its owner's: what could be linked from here once
+   * it is. Never with `serviceLinks`.
+   */
+  servicesOnceMarked?: readonly ChatServiceName[];
   /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
   savedAnswers?: number;
   /** `Bot.filesRev` for the person's profile, for whoever may see it. */

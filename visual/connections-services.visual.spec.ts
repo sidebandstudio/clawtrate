@@ -986,6 +986,20 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(card).not.toContainText(unfinished);
       });
 
+      test("#9534: on a device that isn't marked as yours, the list says how Slack and Discord can be added", async ({
+        page,
+      }) => {
+        await connections(page, "unmarked", theme, { google: false });
+        const row = page.getByTestId("services-once-marked");
+        await expect(row).toContainText(
+          /^Slack and DiscordTo add Slack or Discord, mark this Mac as yours first\./,
+        );
+        await expect(page.getByRole("button", { name: "Add app" })).toHaveCount(0);
+        await picture(page, name("once-marked"));
+        await row.getByRole("button", { name: /as yours$/ }).click();
+        await expect(title(page)).not.toHaveText("Connections");
+      });
+
       test("#9531: one that didn't finish is started again from the list, on the page that says what to press", async ({
         page,
       }) => {

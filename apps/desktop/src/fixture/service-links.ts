@@ -60,6 +60,7 @@ import type {
   ServiceLinkPlace,
   ServiceLinksState,
 } from "@clawtrate/core";
+import { OTHER_HOST, OTHER_NAME } from "./other-computer.ts";
 
 const SCENES = [
   "offered",
@@ -99,6 +100,7 @@ const SCENES = [
   "answers",
   "rooms",
   "elsewhere",
+  "unmarked",
 ] as const;
 export type ServicesScene = (typeof SCENES)[number];
 
@@ -250,7 +252,10 @@ const USED_IN_ROTA: Confirming = {
   laterIgnored: false,
 };
 
-function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): ServiceLinksState {
+function sceneState(
+  scene: Exclude<ServicesScene, "unmarked">,
+  bots: readonly { id: string }[],
+): ServiceLinksState {
   const base: ServiceLinksState = {
     reviewed: 1,
     offered: ["slack", "discord"],
@@ -389,6 +394,17 @@ function identified(state: ServiceLinksState, begins = false): ServiceLinksState
 let offersMore = true;
 export function servicesScene(scene: ServicesScene, state: ClawtrateState): ClawtrateState {
   offersMore = scene !== "answers" && scene !== "rooms";
+  // A paired device that isn't marked as the owner's: the engine shows it no accounts and no links.
+  if (scene === "unmarked") {
+    const { connections: _accounts, serviceLinks: _links, ...rest } = state;
+    const { google: _google, ...connection } = state.connection;
+    const servicesOnceMarked = ["slack", "discord"] as const;
+    const otherComputer = { name: OTHER_NAME, host: OTHER_HOST, current: true, here: "this Mac" };
+    return {
+      ...rest,
+      connection: { ...connection, computer: OTHER_NAME, otherComputer, servicesOnceMarked },
+    };
+  }
   return { ...state, serviceLinks: identified(sceneState(scene, state.bots)) };
 }
 

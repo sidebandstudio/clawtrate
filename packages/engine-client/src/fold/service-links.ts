@@ -42,6 +42,12 @@ export function serviceLinksOf(state: ClawtrateState, shell: Shell): ServiceLink
     : { reviewed: shell.sequence, ...said };
 }
 
+/** What this device could link once it is marked as the owner's; undefined when nothing. */
+export function onceMarkedOf({ servicesOnceMarked = [] }: Shell): ChatServiceName[] | undefined {
+  const all = servicesOnceMarked.filter(known);
+  return all.length > 0 ? all : undefined;
+}
+
 const STANDS: readonly TaskServiceWait["stands"][] = ["start", "post", "posting"];
 const CARD_STANDS: readonly ServiceWaitCard["stands"][] = [
   ...STANDS,

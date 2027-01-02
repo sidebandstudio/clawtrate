@@ -1,0 +1,38 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "Connections":
+  - heading "Connections" [level=3]
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - text: Slack and Discord To add Slack or Discord, mark this Mac as yours first.
+    - button "Mark this Mac as yours": Mark as yours
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
+  - status
+- status

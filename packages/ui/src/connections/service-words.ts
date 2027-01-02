@@ -421,6 +421,24 @@ export function goesLine(
   return by === null ? line : `${line} ${SERVICE_WORDS.onlyTheirs(by)}`;
 }
 
+export const servicesNamed = (services: readonly ChatServiceName[], last: "and" | "or"): string =>
+  listed(
+    services.map((service) => SERVICE_NAMES[service]),
+    last,
+  );
+
+/** Why none can be added on a device that isn't the owner's. `here`: this one, when it can be marked. */
+export const onceMarkedLine = (
+  services: readonly ChatServiceName[],
+  here: string | null,
+  computer: string,
+): string => {
+  const named = servicesNamed(services, "or");
+  return here === null
+    ? `Only the owner can add ${named}. If that's you, use Clawtrate on ${computer}.`
+    : `To add ${named}, mark ${here} as yours first.`;
+};
+
 /** Why no bot can be linked, or null when one can. */
 export function noBotsLine(
   state: ServiceLinksState,

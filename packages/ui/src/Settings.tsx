@@ -314,7 +314,7 @@ export function Settings({
     engine,
     connection.google,
     google?.accounts,
-    serviceLinks?.offered,
+    serviceLinks?.offered ?? connection.servicesOnceMarked,
   );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();
