@@ -14,7 +14,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { connect as connectNet, createServer as createNetServer, type AddressInfo } from "node:net";
+import {
+  connect as connectNet,
+  createServer as createNetServer,
+  type AddressInfo,
+  type Socket,
+} from "node:net";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
@@ -663,6 +668,23 @@ describe("what carries a session", () => {
     expect(done).toBe(false);
     clock.advance(CLOSE_GRACE_MS);
     await Promise.all([closed, cut]);
+  });
+
+  it("#9499: one that breaks and then falls silent holds no closing engine back", async () => {
+    const { server, clock, pin } = await serveKeyed();
+    const phone = await keyConnect(server.port, pin);
+    await says(phone, SECRET);
+    // No WebSocket frame, and then nothing: not even an answer to the engine's close.
+    const { _socket: wire } = phone.carrier as unknown as { _socket: Socket };
+    wire.pause();
+    wire.write(Buffer.alloc(3, 0xff));
+    await later(100);
+    let done = false;
+    const closed = server.close().then(() => (done = true));
+    await later(100);
+    expect(done).toBe(false);
+    clock.advance(CLOSE_GRACE_MS);
+    await closed;
   });
 
   it("#4551: a refusal inside that can't be sent keeps its place, ends in time and with the engine", async () => {

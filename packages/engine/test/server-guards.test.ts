@@ -1,5 +1,7 @@
+import { once } from "node:events";
 import { connect as connectTcp } from "node:net";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
 import {
   CLOSE_GRACE_MS,
   ENGINE_PROTOCOL,
@@ -257,6 +259,16 @@ describe("the engine's server, against what a peer may send", () => {
     await closing;
     quiet.socket.resume();
     await quiet.closed;
+  });
+
+  it("#9499: a test that moves its clock by hand ends with a silent socket too", async () => {
+    let quiet: WebSocket | undefined;
+    // Ends after the server here, so the server's own end finds it silent.
+    onTestFinished(() => quiet?.terminate());
+    const server = await serve(testRecord(), { clock: manualClock() });
+    quiet = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+    await once(quiet, "open");
+    quiet.pause();
   });
 
   it("leaves nothing on the record when it cannot listen", async () => {

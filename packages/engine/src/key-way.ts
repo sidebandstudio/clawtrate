@@ -30,7 +30,10 @@ export interface KeyWay {
   ): void;
   /** The sessions no socket of the engine's has taken yet: each holds a pending place. */
   pending(): number;
+  /** Ends the sessions not taken yet; the others end with the engine's sockets. */
   close(): void;
+  /** Cuts whatever still carries a session: its own close may wait 30 seconds for the other side. */
+  cut(): void;
 }
 
 export function createKeyWay(clock: ServerClock): KeyWay {
@@ -84,6 +87,9 @@ export function createKeyWay(clock: ServerClock): KeyWay {
     pending: () => waiting.size,
     close() {
       for (const { end } of waiting.values()) end();
+    },
+    cut() {
+      for (const carrier of carriers.clients) carrier.terminate();
     },
   };
 }
