@@ -1,5 +1,5 @@
-// What Claude Code's row says of the plan it needs, and of the way without one (#7392, #9555); how
-// long a sign-in waits, and a check that ran out of time (#9555).
+// What Claude Code's row says of the plan it needs, and of the way without one (#7392); how long
+// a sign-in waits, and a check that ran out of time (#9555).
 import { SIGN_IN_LIMIT_MS } from "@clawtrate/engine";
 import { initialState, type ClawtrateBridge, type EngineAgent } from "@clawtrate/core";
 import { createElement } from "react";
@@ -68,23 +68,6 @@ it("#7392: while Claude Code's sign-in waits and once it didn't finish, a line n
   // Nothing has been tried yet; and Codex's own sign-in never says it.
   expect(lines(row("claude"), codex)).not.toContain(INSTEAD);
   expect(lines(row("codex", { signingIn: true }), row("claude"))).not.toContain(INSTEAD);
-});
-
-it("#9555: an account without a paid plan keeps the way without one on its row, until Codex is ready", () => {
-  const claude = row("claude", { state: "needs-plan" });
-  for (const state of ["not-found", "not-signed-in", "unchecked"] as const) {
-    const shown = linesOf([claude, row("codex", { state })], null);
-    expect(shown).toContain("Needs a paid plan");
-    expect(shown.filter((line) => line === INSTEAD)).toHaveLength(1);
-  }
-  const none = [
-    [claude],
-    [claude, row("codex", { state: "ready" })],
-    [claude, row("codex", { state: "not-signed-in", programNeeds: "runs" })],
-    [row("claude", { state: "ready" }), row("codex")],
-    [row("codex", { state: "needs-plan" }), row("claude", { state: "ready" })],
-  ];
-  for (const agents of none) expect(linesOf(agents, null)).not.toContain(INSTEAD);
 });
 
 it("#9555: a sign-in that waits says to finish within the time the engine gives it", () => {

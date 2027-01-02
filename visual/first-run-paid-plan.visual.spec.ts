@@ -12,9 +12,6 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await firstRun(page, [row("claude", "needs-plan"), row("codex", "not-signed-in")]);
       const claude = agentRow(page, "claude");
       await expect(claude).toContainText("Needs a paid plan");
-      await expect(claude).toContainText(
-        "No paid Claude plan? Codex works with any ChatGPT plan, even the free one.",
-      );
       await expect(claude).not.toContainText("Ready");
       await expect(claude.locator(".fr-dot")).toHaveCount(0);
       await picture(page, "paid-plan-needed", size.name);

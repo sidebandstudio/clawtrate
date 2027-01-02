@@ -406,10 +406,7 @@ export function toSetUp(agent: EngineAgentKind, where?: string, refused = false)
 export const stepLine = (agent: EngineAgentKind, n: number): string =>
   `${FIRST_RUN_WORDS.step(n)}${agent === "claude" ? ` · ${AGENT_FACTS.claude.needs}` : ""}`;
 
-/**
- * Under Claude Code's sign-in that waits or didn't finish, and its account without a paid plan,
- * beside Codex's row: the way without one.
- */
+/** Under Claude Code's sign-in that waits or didn't finish, beside Codex's row: the way without one. */
 export const NO_PAID_PLAN = `No paid Claude plan? Codex ${AGENT_FACTS.codex.needs.replace("Works", "works")}.`;
 
 /** Before the code of a sign-in that has one: whose page it goes in. */

@@ -2329,10 +2329,6 @@ export function FirstRun({
     !row.installUnfinished &&
     done[row.agent]?.install === undefined;
 
-  // The way without a paid plan is only beside a Codex a person can use here: this page has its row.
-  const codex = find("codex");
-  const codexHere = codex !== undefined && !isOff(codex);
-
   const openSteps = (row: EngineAgent): ReactNode => {
     const { agent } = row;
     const facts = AGENT_FACTS[agent];
@@ -2440,7 +2436,11 @@ export function FirstRun({
       mine.signIn === "running";
     const stop = stops.of(agent);
     const codeRefused = mine.signIn !== "failed" && row.lastSignIn === "code-refused";
-    const instead = agent === "claude" && codexHere && <p className="fr-line">{NO_PAID_PLAN}</p>;
+    // Only beside a Codex a person can use here: this page has its row.
+    const codex = find("codex");
+    const instead = agent === "claude" && codex !== undefined && !isOff(codex) && (
+      <p className="fr-line">{NO_PAID_PLAN}</p>
+    );
     let second: ReactNode;
     if (row.freeModels !== undefined) {
       const refused = typeof mine.freeModels === "object" && mine.freeModels.line;
@@ -2869,9 +2869,6 @@ export function FirstRun({
           <div className="fr-grow">
             <p className="fr-name">{facts.name}</p>
             <p className="fr-line">{line}</p>
-            {state === "needs-plan" && agent === "claude" && codexHere && !isReady(codex) && (
-              <p className="fr-line">{NO_PAID_PLAN}</p>
-            )}
           </div>
           {end}
         </div>

@@ -89,7 +89,6 @@
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid plan
-      - paragraph: No paid Claude plan? Codex works with any ChatGPT plan, even the free one.
       - button "Check again"
     - listitem:
       - paragraph: Codex
