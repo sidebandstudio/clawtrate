@@ -150,7 +150,11 @@ export class EngineHeldError extends Error {
   readonly why: EngineHeld["why"];
   /** What the engine said of it by its fields, for the app's own words (`heldDetail`). */
   readonly held: Omit<EngineHeld, "type" | "code">;
-  constructor(why: EngineHeld["why"], held: Omit<EngineHeld, "type" | "code" | "why"> = {}) {
+  constructor(
+    why: EngineHeld["why"],
+    held: Omit<EngineHeld, "type" | "code" | "why"> = {},
+    logged = false,
+  ) {
     super(
       why === "failing"
         ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back"}.`
@@ -162,6 +166,8 @@ export class EngineHeldError extends Error {
               ? `The engine is staying closed.${held.reason === undefined ? "" : ` ${held.reason}`}`
               : "The engine could not keep a copy of its record before changing it.",
     );
+    // The reason is in the log already: here it would be said twice, in words made for the box.
+    if (logged) this.message = "The engine is staying closed.";
     this.name = "EngineHeldError";
     this.why = why;
     this.held = { why, ...held };
@@ -397,7 +403,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         const { damaged, reason } = data;
         if (!listened && damaged) first.reject(new EngineDamagedError());
         else if (!listened && reason !== undefined)
-          first.reject(new EngineHeldError("blocked", { reason, record: true }));
+          first.reject(new EngineHeldError("blocked", { reason, record: true }, true));
         // Its process waits for this to end, as for a taken port.
         return port1.postMessage({ type: "stop" });
       }

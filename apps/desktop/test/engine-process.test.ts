@@ -1316,6 +1316,31 @@ describe("what the app says when its engine can't start", () => {
     ]);
   });
 
+  it.each([
+    [{ reason: "Another Clawtrate is still using them." }, "The engine is staying closed."],
+    [{ damaged: true }, "A file of the engine's record is damaged."],
+  ])(
+    "#9571: the app's log gives the engine's own reason, then a line that makes sense by itself (%j)",
+    async (known, line) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      onTestFinished(() => log.mockRestore());
+      const { engine, channels } = supervised();
+      const message = "The engine's own reason.";
+      channels[0]!.port2.postMessage({ type: "failed", code: "ERROR", message, ...known });
+      // The last button: Quit.
+      const { dialog } = fakeDialog([1]);
+      expect(
+        await startSayingWhy(
+          () => engine.ready,
+          dialog,
+          () => false,
+          vi.fn(),
+        ),
+      ).toBeNull();
+      expect(log.mock.calls).toEqual([[`[engine] ${message}`], [`[engine] ${line}`]]);
+    },
+  );
+
   it("#9571: a restart that can't open its files is tried again by itself, as before", async () => {
     quietErrors();
     const { children, channels, move, pending } = supervised();
