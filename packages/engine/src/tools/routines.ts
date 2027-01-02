@@ -5,6 +5,7 @@
 import { ROUTINE_DAYS } from "@clawtrate/agents";
 import { z } from "zod";
 import { clockTime, lineZone } from "../checkins/commands.ts";
+import { lostLine } from "../checkins/files.ts";
 import { BOT_MIN_EVERY_MS, timeOnDays, type Schedule } from "../checkins/schedule.ts";
 import { isOver, type ListedCheckIn, type ShownCheckIn } from "../checkins/state.ts";
 import { listedZone } from "../situation.ts";
@@ -132,10 +133,21 @@ function readBack(context: ToolContext, checkInId: string): ShownCheckIn | undef
   return "refused" in read ? undefined : (read.value as ShownCheckIn);
 }
 
+/** The routine's missing files, by name: its times pass until the person chooses them again. */
+function missingFile(context: ToolContext, checkInId: string): string | undefined {
+  const lost = context.record
+    .view((state) => state.keptFiles(checkInId))
+    .filter((file) => file.lost);
+  return lost.length === 0 ? undefined : within(lostLine(lost));
+}
+
 function foundWords(context: ToolContext, found: ShownCheckIn | undefined): string {
   if (found === undefined) return "it is no longer listed.";
   if (context.record.view((state) => isOver(state, found))) return "it is finished: its time came.";
   if (!found.enabled) return "it is paused.";
+  const missing = missingFile(context, found.id);
+  if (missing !== undefined)
+    return `it is on, but doesn't run: ${missing} Only the person can, on the Routines page.`;
   if (found.nextRunAt === null) return "it is on, with no run left.";
   return `it is on, and its next run is ${scheduledTime(found.nextRunAt, found.schedule)}.`;
 }
@@ -207,7 +219,10 @@ const entryOf = (context: ToolContext, each: ListedCheckIn) => ({
       : "paused",
   runs: runsOf(each.schedule),
   next_run:
-    each.enabled && each.nextRunAt !== null ? scheduledTime(each.nextRunAt, each.schedule) : null,
+    each.enabled && each.nextRunAt !== null && !each.lostFile
+      ? scheduledTime(each.nextRunAt, each.schedule)
+      : null,
+  ...(each.lostFile && { missing_file: missingFile(context, each.id) }),
   // A missed one is noted once the computer is back, so later than it was due.
   ...(each.lastRunAt !== null &&
     each.lastStatus !== null && {
@@ -229,7 +244,9 @@ export const listRoutines = defineTool({
     "Routines page, whoever made them, oldest first. Returns JSON: routines, each one's id, name, " +
     "whether it is on, paused or finished (a one-time one whose time came), when it runs, its " +
     "next run, how its last one went (sent, skipped or failed) and when that was noted, for one " +
-    "sent also its run (queued, running, finished, stopped or failed), and the start of its " +
+    "sent also its run (queued, running, finished, stopped or failed), missing_file where a file it " +
+    "keeps is gone (it doesn't run, on or not, until the person chooses the file again on the " +
+    "Routines page), and the start of its " +
     "message, as many whole ones as fit; left_out, how many more did not; and next, where this part stopped while " +
     "any are left out, else null: call again with it as after for the rest. A routine added or put " +
     "back between two parts comes in the next one, so by the last part you were given every one " +
