@@ -6,11 +6,20 @@ import { ENGINE_VERSION } from "@clawtrate/engine/version";
 import { createEngineClient, type EngineClient } from "@clawtrate/engine-client";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer, type Server } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -20,6 +29,7 @@ import {
   markOpened,
   openedFor,
   ATTEMPT_FILE,
+  HOME_LOCK,
   openForStart,
   readAttempt,
   writeAttempt,
@@ -281,11 +291,71 @@ describe("the engine's process", () => {
       type: "failed",
       code: "ERROR",
       message,
+      reason: "Another Clawtrate is still using them.",
     });
     main.emit("message", { data: { type: "stop" } });
     await expect(closed).rejects.toThrow(SentError);
     first.main.emit("close");
     await first.closed;
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "#9571: names the folder it isn't allowed to change, and its own file it isn't allowed to open",
+    async () => {
+      const where = home();
+      const above = dirname(where);
+      onTestFinished(() => chmodSync(above, 0o700));
+      chmodSync(above, 0o500);
+      const folder = serve({ home: where, secret: secret() });
+      expect(await folder.main.answer()).toMatchObject({
+        code: "ERROR",
+        reason: `Clawtrate isn't allowed to open or change ${where}.`,
+      });
+      folder.main.emit("message", { data: { type: "stop" } });
+      await expect(folder.closed).rejects.toThrow(SentError);
+
+      chmodSync(above, 0o700);
+      mkdirSync(where);
+      writeFileSync(join(where, HOME_LOCK), "", { mode: 0o000 });
+      const file = serve({ home: where, secret: secret() });
+      expect(await file.main.answer()).toMatchObject({
+        code: "ERROR",
+        reason: `Clawtrate isn't allowed to open or change a file in ${where}.`,
+      });
+      file.main.emit("message", { data: { type: "stop" } });
+      await expect(file.closed).rejects.toThrow(SentError);
+    },
+  );
+
+  it("#9571: says that its record is damaged, and leaves the file as it is", async () => {
+    const where = home();
+    mkdirSync(where);
+    const record = join(where, "record.sqlite");
+    const broken = "no database ".repeat(1000);
+    writeFileSync(record, broken);
+    const { main, closed } = serve({ home: where, secret: secret() });
+    expect(await main.answer()).toEqual({
+      type: "failed",
+      code: "ERROR",
+      message: expect.any(String),
+      damaged: true,
+    });
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toThrow(SentError);
+    expect(readFileSync(record, "utf8")).toBe(broken);
+  });
+
+  it("#9571: gives no reason for a failure it has no words for", async () => {
+    const where = home();
+    writeFileSync(where, "");
+    const { main, closed } = serve({ home: where, secret: secret() });
+    expect(await main.answer()).toEqual({
+      type: "failed",
+      code: "ERROR",
+      message: `${where} is not a folder.`,
+    });
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toThrow(SentError);
   });
 
   it("#9305: ends at once on a stop while it waits for another engine to let go of the home", async () => {

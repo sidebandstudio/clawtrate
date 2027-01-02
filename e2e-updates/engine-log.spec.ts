@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { appEnv } from "../e2e-packaged/desktop-driver.ts";
 import { takeHomeLock } from "../packages/engine/src/record-switch.ts";
 
-test("#9301: the app's log says why its engine didn't start, once, and its exit code", async () => {
+test("#9301: the app's log says why its engine didn't start, once, and that it stays closed", async () => {
   const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
   if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
   const desktop = join(import.meta.dirname, "../apps/desktop");
@@ -63,7 +63,7 @@ test("#9301: the app's log says why its engine didn't start, once, and its exit 
   const engineLines = () => output.split(/\r?\n/).filter((line) => line.startsWith("[engine] "));
   const said = [
     `[engine] Another engine is running in ${home}.`,
-    "[engine] The engine stopped before it listened. Its exit code was 1.",
+    "[engine] The engine is staying closed.",
   ];
   await expect.poll(engineLines, { timeout: 60_000 }).toHaveLength(said.length);
   expect(engineLines()).toEqual(said);
