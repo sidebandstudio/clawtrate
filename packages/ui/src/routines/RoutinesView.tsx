@@ -71,6 +71,7 @@ import {
 import { BotFiles } from "../BotFiles.tsx";
 import { editorEntry, nameOf } from "../others-chat-words.ts";
 import { Pictures } from "../Pictures.tsx";
+import { railTaskTitle } from "../rail-task-title.ts";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
@@ -356,7 +357,7 @@ function OneTask({
       data-testid="routine-task"
       onClick={() => onOpenTask(routine.botId, task.key)}
     >
-      Runs in &ldquo;{task.title}&rdquo;
+      Runs in &ldquo;{railTaskTitle(task)}&rdquo;
     </button>
   );
 }
