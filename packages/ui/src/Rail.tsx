@@ -4503,6 +4503,7 @@ export const Rail = memo(function Rail({
           entries={moveEntries(bots.find((b) => b.id === menu.botId)!)}
           onClose={closeMenu}
           trigger={menu.trigger}
+          fitWindow
         />
       )}
       {menu?.kind === "task" &&

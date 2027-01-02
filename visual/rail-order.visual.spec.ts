@@ -549,6 +549,40 @@ test.describe("your order and the bots this device leaves out", () => {
 test.describe("a bot's menu longer than its room", () => {
   test.use(contextFor(WIDE));
 
+  test("#7236: Move to keeps the last section and Remove in reach in a low window", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 600 });
+    await openFixture(page, `gateway=on&scene=rail-synced&${OTTO_DISK}`);
+    // Ten more sections whose bots aren't listed on this device.
+    await page.evaluate(() => {
+      type Section = { name: string; bots: string[] };
+      type State = { sidebar: { prefs: { sections: Section[] } } };
+      type Fixture = { setState(change: (state: State) => State): void };
+      const extra = Array.from({ length: 10 }, (_, i) => ({
+        name: `Group ${i + 1}`,
+        bots: [`other-${i}`],
+      }));
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => {
+        const { sidebar } = state;
+        const { prefs } = sidebar;
+        return {
+          ...state,
+          sidebar: { ...sidebar, prefs: { ...prefs, sections: [...prefs.sections, ...extra] } },
+        };
+      });
+    });
+    await bot(page, "Quartermaster").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Move to…" }).click();
+    const menu = page.getByRole("menu", { name: /^Move Quartermaster/ });
+    await expect(menu.getByRole("menuitem", { name: "Home" })).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole("menuitem", { name: "Group 10" })).toBeInViewport({ ratio: 1 });
+    const remove = menu.getByRole("menuitem", { name: "Remove from Work" });
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await remove.click();
+    await expect(page.getByRole("list", { name: "Work", exact: true })).toHaveCount(0);
+  });
+
   test("F-624: a bot's menu, Move up and Move down included, that would pass the window's foot moves up until it fits, every row in reach", async ({
     page,
   }) => {
