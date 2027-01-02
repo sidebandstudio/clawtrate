@@ -830,7 +830,7 @@ export function useServiceLinks({
   );
   // Without it there is no way to link a channel either. One that is listed has its own way back.
   const direct = group.links.some((each) => each.direct && each.by === null);
-  const linkDirect = !direct && yours.length > 0 && service === "slack" && (
+  const linkDirect = !direct && yours.length > 0 && (
     <button
       type="button"
       className="button"

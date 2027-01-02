@@ -1,6 +1,6 @@
 # The channel service
 
-The channel service stands between Slack or Discord and a person's engine. It lives in [`packages/chat-service`](../../packages/chat-service). It isn't deployed, and nothing connects to it yet. What the two say to each other is in [`chat-service.ts`](../../packages/core/src/chat-service.ts). What may be kept and sent is in [the engine guide](../engine-v2.md#slack-and-discord).
+The channel service stands between Slack or Discord and a person's engine. It lives in [`packages/chat-service`](../../packages/chat-service). A released engine connects to it at `https://chat.clawtrate.dev`, and only while a bot is linked or being linked. What the two say to each other is in [`chat-service.ts`](../../packages/core/src/chat-service.ts). What may be kept and sent is in [the engine guide](../engine-v2.md#slack-and-discord).
 
 It has two kinds of rooms. An engine's room holds its socket, its links, the requests it began, the ids of its sends, those of what runs, those of questions it gave up because the engine's word came too late, and those of presses on Post or Don't post that the engine hasn't taken. An installation's room is one Slack workspace or one person on Discord. It holds which place belongs to which link, and Slack's sign-in, encrypted. On Cloudflare each room is a Durable Object ([`worker.ts`](../../packages/chat-service/src/worker.ts)). In the tests each is an object over one SQLite file ([`node-host.ts`](../../packages/chat-service/test/node-host.ts)).
 
@@ -79,7 +79,7 @@ Discord sends mentions and direct messages only over a connection that stays ope
 
 A line that says a bot works, and the line of an answer that is ready, are kept with a nonce before they are posted, and with the message's id once Discord has said it. When nobody here heard that answer, the same post goes again with the same nonce: Discord then gives the message it already made. It knows a nonce for a few minutes only, so the room's alarm looks for such a line a minute after its post, and nobody asks for it after three. That is one more alarm for a line, also where the id came at once: a direct message costs one more request and six more written rows for it. An offer of a new chat in a direct message is kept the same way. The alarm doesn't look for it, as its words aren't kept: it is asked for as it is settled.
 
-It isn't set up anywhere yet. It needs Linux with systemd and Node 26.
+It needs Linux with systemd and Node 26.
 
 1. Build the one file it runs from:
 

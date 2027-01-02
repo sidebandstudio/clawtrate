@@ -892,6 +892,45 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("rail-notice")).toHaveCount(0);
       });
 
+      test("#9306: the button under a bot's answer opens adding Slack, or Slack's links once it is linked", async ({
+        page,
+      }) => {
+        for (const [services, shown] of [
+          ["offered", page.getByRole("button", { name: "Add to Slack" })],
+          ["linked", page.getByTestId("service-workspace")],
+        ] as const) {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=on&services=${services}`,
+            theme,
+          );
+          await page.evaluate(() => {
+            (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+              ...state,
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => {
+                  const last = transcript.items.findLast((item) => item.role === "assistant");
+                  const link = `clawtrate-setting:place/connections/${state.connection.gatewayId}`;
+                  const text = `Clawtrate can connect Slack. [Open](${link} "slack")`;
+                  const items = transcript.items.map((item) =>
+                    item === last ? { ...item, blocks: [{ kind: "text" as const, text }] } : item,
+                  );
+                  return [key, { ...transcript, items }];
+                }),
+              ),
+            }));
+          });
+          await page
+            .getByTestId("transcript")
+            .getByRole("button", { name: "Open Slack in Connections" })
+            .click();
+          await expect(title(page)).toHaveText("Slack");
+          await expect(title(page)).toBeFocused();
+          await expect(shown).toBeVisible();
+          expect(await sentTypes(page)).toEqual([]);
+        }
+      });
+
       test("#4187: back from Slack in time, the question which bot is in front of the person, and what they were writing is kept", async ({
         page,
       }) => {
@@ -1324,6 +1363,43 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "slack:T0HARBOUR", "Slack");
         await expect(page.getByRole("button", { name: "Allow in Slack" })).toBeVisible();
         await expect(again).toHaveCount(0);
+      });
+
+      test("#9306: with only channels linked, the person's own Discord messages can be linked again, and then a channel", async ({
+        page,
+      }) => {
+        await connections(page, "servers", theme);
+        await service(page, "discord", "Discord");
+        const again = page.getByRole("button", { name: "Link direct messages" });
+        const channel = page.getByRole("button", { name: "Link a channel" });
+        // Every server's links are on this page, so it isn't offered while the messages are linked.
+        await expect(channel).toBeVisible();
+        await expect(again).toHaveCount(0);
+        await page
+          .getByTestId("link-link-discord-direct")
+          .getByRole("button", { name: /^Unlink/ })
+          .click();
+        await page
+          .getByTestId("confirm")
+          .getByRole("button", { name: "Unlink", exact: true })
+          .click();
+        await expect(channel).toHaveCount(0);
+        await again.click();
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("heading")).toHaveText(/ answer you in Discord\?$/);
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        await expect(page.getByTestId("service-links")).toContainText(
+          "Your direct messages with Clawtrate",
+        );
+        await expect(again).toHaveCount(0);
+        await expect(channel).toBeVisible();
+        // The same as Add to Discord under "…".
+        expect(await sentTypes(page)).toEqual([
+          "unlinkService",
+          "startServiceLink",
+          "confirmServiceLink",
+        ]);
       });
 
       test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({

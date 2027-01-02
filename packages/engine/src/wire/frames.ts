@@ -6150,6 +6150,8 @@ export {
   PLACE_LABELS,
   placeAddress,
   parsePlaceAddress,
+  placeLabel,
+  placeLink,
   type PlaceLink,
   type PlaceTarget,
   parseSettingAddress,

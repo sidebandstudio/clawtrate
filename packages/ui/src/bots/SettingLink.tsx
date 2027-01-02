@@ -3,7 +3,7 @@ import { type ContextType, useContext, useLayoutEffect, useRef, useState } from 
 
 import {
   settingAddress,
-  PLACE_LABELS,
+  placeLabel,
   type PlaceLink,
   SETTING_LABELS,
   type SettingLink,
@@ -58,7 +58,7 @@ function Here({
     );
   return (
     <button type="button" className="link-button" onClick={open}>
-      {PLACE_LABELS[link.place]}
+      {placeLabel(link)}
     </button>
   );
 }

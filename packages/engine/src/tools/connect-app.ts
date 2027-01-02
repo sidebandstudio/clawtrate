@@ -4,12 +4,16 @@
 // stops: without this a bot adds another company's tool server to its agent program by itself, or
 // opens a sign-in nobody expected.
 import { z } from "zod";
-import type { ChatServiceName } from "@clawtrate/core/chat-service";
+import { CHAT_SERVICES, type ChatServiceName } from "@clawtrate/core/chat-service";
+import { nameInLine } from "../bots/make.ts";
+import { SERVICE_NAMES } from "../turns/speaker.ts";
 import type { GoogleGroup } from "../wire/frames.ts";
+import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { settingLink } from "./setting-link.ts";
-import { defineTool, type Tool } from "./tool.ts";
+import { defineTool, type Tool, type ToolContext } from "./tool.ts";
 
 const NAME_CHARS = 80;
+const listed = (names: readonly string[]) => new Intl.ListFormat("en").format(names);
 
 /** Every sentence of this tool that a person or a bot reads. */
 export const CONNECT_WORDS = {
@@ -23,6 +27,15 @@ export const CONNECT_WORDS = {
     "they ask for that way themselves.",
   /** Where the person links it: a bot can't. */
   theirs: (app: string) => `Clawtrate can connect ${app}. The person does it under Connections.`,
+  /** Why this bot can't be linked there: its own program, and the ones whose bots can. */
+  program: (own: string, can: string, app: string) =>
+    `I run on ${own}. Only ${can} bots can answer in ${app} for now.`,
+  elsewhere: (computer: string, app: string) =>
+    `I work on another computer. Only bots on ${computer} can answer in ${app} for now.`,
+  /** No program's bots can. */
+  notNow: (app: string) => `I can't answer in ${app} right now.`,
+  /** Another of the person's bots that can. */
+  another: (bot: string) => `${bot} can. The person links it under Connections.`,
   google: "Call connect_google for this: it shows the person the card.",
   googleElsewhere: (computer: string) =>
     `This bot works on another computer, and only bots on ${computer} can use a Google account.`,
@@ -34,7 +47,6 @@ const GOOGLE: Readonly<Record<string, GoogleGroup | "any">> = {
   ...{ calendar: "calendar", "google calendar": "calendar" },
   ...{ mail: "mail", email: "mail", "e-mail": "mail", gmail: "mail", "google mail": "mail" },
 };
-const CHAT: Readonly<Record<string, ChatServiceName>> = { slack: "slack", discord: "discord" };
 /** How a sentence calls one of these; any other app goes by the name the bot gave. */
 const SHOWN: Readonly<Record<string, string>> = {
   ...{ slack: "Slack", discord: "Discord", gmail: "Gmail" },
@@ -49,6 +61,33 @@ const named = (app: string): string =>
     .trim()
     .replace(/^(?:my|the|your)\s+/iu, "")
     .trim();
+
+/** The services a name means, however the person put it: "our Discord server", "Slack workspace". */
+const servicesIn = (name: string): ChatServiceName[] =>
+  CHAT_SERVICES.filter((service) => new RegExp(`\\b${service}`, "iu").test(name));
+
+/** Where a bot asked into Slack or Discord is linked, or why it can't be and which bot can. */
+function linking(services: readonly ChatServiceName[], context: ToolContext): string {
+  const { record, botId, chats } = context;
+  const app = listed(services.map((service) => SERVICE_NAMES[service]));
+  const [only] = services.length === 1 ? services : [];
+  const link = settingLink(record.engineId, botId, {
+    place: "connections",
+    ...(only && { service: only }),
+  });
+  const why = chats?.notLinkable(botId);
+  if (why === undefined) return `${CONNECT_WORDS.theirs(app)} ${link}`;
+  const can = chats!.programs().map((agent) => AGENT_NAMES[agent]);
+  const reason =
+    can.length === 0
+      ? CONNECT_WORDS.notNow(app)
+      : why === "other"
+        ? // One that is asked is ready, so only where it works keeps it from being linked.
+          CONNECT_WORDS.elsewhere(context.computerName?.()?.trim() || "Clawtrate's computer", app)
+        : CONNECT_WORDS.program(AGENT_NAMES[why], listed(can), app);
+  const other = record.view((state) => state.bots().find(({ id }) => chats!.linkable(id)));
+  return other ? `${reason} ${CONNECT_WORDS.another(nameInLine(other.name))} ${link}` : reason;
+}
 
 /**
  * The tool for what this build connects: `google`, the groups its `connect_google` has a card for,
@@ -75,6 +114,8 @@ export const connectApp = (build: {
         ? ""
         : `If you have connect_google, this isn't for ${googles}: call connect_google at once, unless ` +
           "they name one that isn't Google's. ") +
+      "It is also how you get into the person's Slack or Discord yourself, as when they say " +
+      '"put yourself in our Discord". ' +
       "If you already have tools for that app, use those instead. It is not for a phone, a " +
       "computer, T3 Code or a subscription. It changes and opens nothing. Do no more than it " +
       "answers: never add a tool server, a plugin or a connector to your agent program, and never " +
@@ -90,11 +131,8 @@ export const connectApp = (build: {
       const given = named(app) || "that app";
       const key = given.toLowerCase();
       const name = Object.hasOwn(SHOWN, key) ? SHOWN[key]! : given;
-      const service = Object.hasOwn(CHAT, key) ? CHAT[key] : undefined;
-      if (service !== undefined && build.chat.includes(service)) {
-        const link = settingLink(context.record.engineId, context.botId, { place: "connections" });
-        return `${CONNECT_WORDS.theirs(name)} ${link}`;
-      }
+      const services = servicesIn(given).filter((service) => build.chat.includes(service));
+      if (services.length > 0) return linking(services, context);
       const group = Object.hasOwn(GOOGLE, key) ? GOOGLE[key] : undefined;
       const has =
         group === "any"

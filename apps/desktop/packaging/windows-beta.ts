@@ -7,6 +7,7 @@
 //   node apps/desktop/packaging/windows-beta.ts select <tag> <commit> <release.json> <folder>
 //   node apps/desktop/packaging/windows-beta.ts apps <version> <engine-feed.json> <linux-x64 package>
 //   node apps/desktop/packaging/windows-beta.ts sender <version> <app.asar>
+//   node apps/desktop/packaging/windows-beta.ts chat <version> <app.asar> <address> <Discord key>
 //   node apps/desktop/packaging/windows-beta.ts installer <candidate folder> <version> <commit>
 //   node apps/desktop/packaging/windows-beta.ts record <out.json>
 //
@@ -18,9 +19,11 @@
 // unless the tag is a published beta with a three-number version and its Mac files, and each file
 // is the one GitHub's digest names. It prints the build's inputs as `name=value` lines.
 // `apps` takes the beta's Linux engine package, which must be the one the engine feed names, and
-// prints whether that engine has apps, as text it reads from it: nothing in the package is run.
+// prints whether that engine has apps and what it was given of the channel service, as text it
+// reads from it: nothing in the package is run.
 // `sender` refuses a packaged app whose engine doesn't fall back to `PUSH_SENDER_URL` for its
 // notifications, as text it reads from the app's own archive. It needs nothing installed.
+// `chat` refuses one whose engine doesn't hold the channel service's address and key it was to have.
 // `installer` checks the candidate build's installer and its receipt against the version, the
 // commit and the one Beta feed the build may read, and prints the installer's name, size and
 // digests. `record` writes the result record from the run's environment, naming each result by the
@@ -33,9 +36,16 @@ import { APPS_OFF_TEXT } from "../../../packages/engine/src/apps/on.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { parseReleaseDate } from "../src/main/update/feed.ts";
 import { parseVersion } from "../src/main/update/version.ts";
-import { BETA_FEED_URL, checkBetaFiles, PUSH_SENDER_URL, REPOSITORY } from "./beta-files.ts";
+import {
+  BETA_FEED_URL,
+  CHAT_SERVICE,
+  checkBetaFiles,
+  PUSH_SENDER_URL,
+  REPOSITORY,
+} from "./beta-files.ts";
 import { feedFingerprint } from "./candidate-addresses.ts";
 import { readTarGz } from "./engine-tar.ts";
+import { holdsLiteral } from "./literal.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
 import { WINDOWS_BETA_FEED_URL } from "./windows-feed.ts";
 
@@ -178,11 +188,8 @@ export function selectRelease(options: {
   };
 }
 
-/**
- * Whether the beta's engine has apps, from its Linux package: `off` when its built file carries
- * the words only a build without them does. Refuses a package `feed` doesn't name by its digest.
- */
-export function engineApps(version: string, feed: Buffer, archive: Buffer): "on" | "off" {
+/** The beta's built engine, from its Linux package. Refuses one `feed` doesn't name by its digest. */
+function builtEngine(version: string, feed: Buffer, archive: Buffer): Buffer {
   const named = JSON.parse(feed.toString("utf8")) as {
     version?: unknown;
     files?: Record<string, { sha256?: unknown } | undefined>;
@@ -193,7 +200,32 @@ export function engineApps(version: string, feed: Buffer, archive: Buffer): "on"
   const path = `clawtrate-engine-${version}-linux-x64/lib/engine.mjs`;
   const engine = readTarGz(archive).find((entry) => entry.path === path);
   if (!engine) throw new Error(`The Linux engine package has no ${path}.`);
-  return engine.data.includes(APPS_OFF_TEXT) ? "off" : "on";
+  return Buffer.from(engine.data);
+}
+
+/**
+ * Whether the beta's engine has apps: `off` when its built file carries the words only a build
+ * without them does.
+ */
+export const engineApps = (version: string, feed: Buffer, archive: Buffer): "on" | "off" =>
+  builtEngine(version, feed, archive).includes(APPS_OFF_TEXT) ? "off" : "on";
+
+/**
+ * What the beta's engine was given of the channel service: both values, or neither in a beta from
+ * before releases had them, whose Windows app then offers Slack and Discord no more than its Mac one.
+ */
+export function engineChat(
+  version: string,
+  feed: Buffer,
+  archive: Buffer,
+): { chat: string; discord: string } {
+  const engine = builtEngine(version, feed, archive).toString("utf8");
+  const [chat, discord] = Object.values(CHAT_SERVICE).map((value) =>
+    holdsLiteral(engine, value) ? value : "",
+  ) as [string, string];
+  if (!chat !== !discord)
+    throw new Error(`The Linux engine package of ${version} has only one of the chat values.`);
+  return { chat, discord };
 }
 
 interface AsarEntry {
@@ -274,6 +306,14 @@ export function requireSender(version: string, archive: Buffer): void {
     refuse(
       `has an engine built to notify through ${built ?? "no address"}, not ${PUSH_SENDER_URL}`,
     );
+}
+
+/** The app's own engine must hold what its build was `given` of the channel service. */
+export function requireChat(version: string, archive: Buffer, given: readonly string[]): void {
+  const engine = engineScripts(mainScripts(archive));
+  for (const value of given.filter(Boolean))
+    if (!engine.some((text) => holdsLiteral(text, value)))
+      throw new Error(`The Windows app of ${version} has an engine built without ${value}.`);
 }
 
 export interface InstallerFacts {
@@ -533,13 +573,24 @@ export function main(argv: readonly string[], env: NodeJS.ProcessEnv): number {
     return 0;
   }
   if (command === "apps" && args.length === 3) {
-    const [version, feed, archive] = args as [string, string, string];
-    output(lines({ apps: engineApps(version, readFileSync(feed), readFileSync(archive)) }));
+    const [version, ...paths] = args as [string, string, string];
+    const [feed, archive] = paths.map((path) => readFileSync(path)) as [Buffer, Buffer];
+    output(
+      lines({
+        apps: engineApps(version, feed, archive),
+        ...engineChat(version, feed, archive),
+      }),
+    );
     return 0;
   }
   if (command === "sender" && args.length === 2) {
     requireSender(args[0]!, readFileSync(args[1]!));
     console.log(`The app's engine falls back to ${PUSH_SENDER_URL} for its notifications.`);
+    return 0;
+  }
+  if (command === "chat" && args.length === 4) {
+    const [version, archive, ...given] = args as [string, string, string, string];
+    requireChat(version, readFileSync(archive), given);
     return 0;
   }
   if (command === "installer" && args.length === 3) {

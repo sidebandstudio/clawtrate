@@ -41,6 +41,8 @@ jobs:
       team: ${{ steps.select.outputs.team }}
       push: ${{ steps.select.outputs.push }}
       apps: ${{ steps.apps.outputs.apps }}
+      chat: ${{ steps.apps.outputs.chat }}
+      discord: ${{ steps.apps.outputs.discord }}
       attempt: ${{ steps.select.outputs.version && github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
@@ -82,7 +84,7 @@ jobs:
           node apps/desktop/packaging/windows-beta.ts select "$TAG" "$(cat "$RUNNER_TEMP/commit")" \
             "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/beta"
       # After `select` checked the feed's signature: the package must be the one the feed names.
-      - name: Read whether the beta's engine has apps
+      - name: Read whether the beta's engine has apps and offers Slack and Discord
         id: apps
         env:
           GH_TOKEN: ${{ github.token }}
@@ -127,6 +129,9 @@ jobs:
       CLAWTRATE_ENGINE_TEAM_ID: ${{ needs.select.outputs.team }}
       # Where the app's own engine sends its notifications, as in the Mac beta.
       CLAWTRATE_ENGINE_PUSH_URL: ${{ needs.select.outputs.push }}
+      # What its Mac beta's engine has of Slack and Discord; empty for one from before they came.
+      CLAWTRATE_ENGINE_CHAT_URL: ${{ needs.select.outputs.chat }}
+      CLAWTRATE_ENGINE_DISCORD_KEY: ${{ needs.select.outputs.discord }}
       CLAWTRATE_APPS: ${{ needs.select.outputs.apps }}
     steps:
       - run: git config --global core.autocrlf false
@@ -169,6 +174,9 @@ jobs:
       - name: Check the packaged engine can send notifications
         shell: bash
         run: node .workflow/apps/desktop/packaging/windows-beta.ts sender "$VERSION" apps/desktop/dist/win-unpacked/resources/app.asar
+      - name: Check the packaged engine offers Slack and Discord as the Mac beta does
+        shell: bash
+        run: node .workflow/apps/desktop/packaging/windows-beta.ts chat "$VERSION" apps/desktop/dist/win-unpacked/resources/app.asar "$CLAWTRATE_ENGINE_CHAT_URL" "$CLAWTRATE_ENGINE_DISCORD_KEY"
       - id: installer
         shell: bash
         run: node .workflow/apps/desktop/packaging/windows-beta.ts installer candidate "$VERSION" "$COMMIT"

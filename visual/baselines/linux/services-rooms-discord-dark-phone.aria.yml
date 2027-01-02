@@ -5,6 +5,7 @@
   - button "Manage Discord"
   - group "Links":
     - heading "Links" [level=4]
+    - button "Link direct messages"
     - text: Channel you linked on Dec 22 at 9:02 AM
     - link "Open in Discord, Channel you linked on Dec 22 at 9:02 AM":
       - /url: https://discord.com/channels/880000000000000001/880000000000000002

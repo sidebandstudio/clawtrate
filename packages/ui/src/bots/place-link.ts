@@ -14,6 +14,7 @@ import { MARKED_DEVICES } from "../setup/own-mark-words.ts";
 import { INVITE_ROW } from "../settings/people-words.ts";
 import { phoneOffered } from "../ThisMacPhone.tsx";
 import { runsBots } from "../whose.ts";
+import { servicePageRow } from "../connections/service-words.ts";
 import { isAgentsOwn, subscriptionGroups } from "./runs-on-words.ts";
 
 type Destination =
@@ -128,7 +129,10 @@ export function placeDestination(
       return { section: "accounts" };
     case "connections":
       // Listed there for whoever can link a bot; the engine tells nobody else of the services.
-      return state.serviceLinks?.offered.length ? { section: "access" } : owner;
+      if (!state.serviceLinks?.offered.length) return owner;
+      return link.service && state.serviceLinks.offered.includes(link.service)
+        ? { section: "access", row: servicePageRow(link.service) }
+        : { section: "access" };
     case "deleted-bots":
       return connection.canManage ? { section: "general", row: "deleted-bots" } : owner;
   }

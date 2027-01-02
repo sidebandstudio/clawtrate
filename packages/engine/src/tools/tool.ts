@@ -8,6 +8,7 @@ import type { AskingBot } from "../bots/can-ask.ts";
 import type { OwnSkills } from "../bots/own-skills.ts";
 import { readBotBytes } from "../bots/index.ts";
 import type { AppRequests } from "../app-settings.ts";
+import type { Chat } from "../chat/chat.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import type { EngineRecord } from "../record.ts";
@@ -80,6 +81,8 @@ export interface ToolContext {
   computerName?(): string | undefined;
   /** Whether other people can be invited here. */
   readonly people?: boolean;
+  /** Which bots can be linked to Slack or Discord; absent until the engine serves them. */
+  readonly chats?: Pick<Chat, "linkable" | "notLinkable" | "programs"> | undefined;
   /** What a bot can be made to ask about before each use, as its Rules page offers it. */
   canAsk?(): (bot: AskingBot) => CanAsk;
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */

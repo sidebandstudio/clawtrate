@@ -28,6 +28,15 @@ export const BETA_LATEST_MAC_URL = `https://clawtrate.dev/${BETA_FOLDER}/latest-
  * engines too (docs/development/push-sender.md). Only a release's build is given it.
  */
 export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
+/**
+ * What a released engine is given of the channel service (docs/development/chat-service.md): its
+ * address, and the public key Discord signs the app's commands with. With both it offers Slack and
+ * Discord. Only a release's build is given them.
+ */
+export const CHAT_SERVICE = {
+  CLAWTRATE_ENGINE_CHAT_URL: "https://chat.clawtrate.dev",
+  CLAWTRATE_ENGINE_DISCORD_KEY: "f0eb453acb3219becf081e6f1961e90d41fa2edde040f7ccc4fd4b1406c72dfb",
+} as const;
 /** Where betas published before the new folder read their feed. */
 export const LEGACY_BETA_FEED_URL = `https://clawtrate.dev/${LEGACY_BETA_FOLDER}/feed.json`;
 /**
