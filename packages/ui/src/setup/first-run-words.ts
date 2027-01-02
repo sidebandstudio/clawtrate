@@ -364,6 +364,9 @@ export const FIRST_RUN_WORDS = {
   cantAnswer: (bot: string) => `${bot} can't answer yet`,
   notSignedInOn: (name: string, where: string) => `${name} isn't signed in on ${where}.`,
   notOn: (name: string, where: string) => `${name} isn't on ${where}.`,
+  // On another computer nothing here sets it up: what helps there.
+  signInThenTry: (name: string, where: string) => `Sign in to ${name} on ${where}, then try again.`,
+  installThenTry: (name: string, where: string) => `Install ${name} on ${where}, then try again.`,
   cantStartOn: (name: string, where: string) => `Clawtrate can't start ${name} on ${where}.`,
   // Its agent ready since: the turn can go again.
   readyOn: (name: string, where: string) => `${name} is ready on ${where}.`,

@@ -110,6 +110,8 @@ async function appOf(
       });
     },
     offered: () => tries().length > 0,
+    /** Whether Try again is the press the card leads with. */
+    leads: () => tries()[0]!.props["data-variant"] === "primary",
     /** Presses Try again, then waits until the card says why not, or the new turn `came`. */
     press: (came: (status: string) => boolean = (it) => it !== "queued" && it !== "running") =>
       act(async () => {
@@ -334,6 +336,32 @@ it("#7962: after Claude recovers, both windows and a reopened chat still offer t
   const sent = codex.started[0]!;
   expect(sent.text).toContain(QUESTION);
   expect(sent.files.map(({ name, path }) => [name, readFileSync(path, "utf8")])).toEqual(NOTES);
+});
+
+it.each([
+  ["not_signed_in", false, "Sign in to Codex on Old mill, then try again."],
+  ["not_found", false, "Install Codex on Old mill, then try again."],
+  // A Member isn't told the names of the owner's computers.
+  ["not_signed_in", true, "Sign in to Codex on the other computer, then try again."],
+] as const)(
+  "#9545: a run that failed on another computer (%s, a Member: %s) says what helps there, before Try again",
+  async (why, member, line) => {
+    const { app, move } = await failed(why, "there", { member });
+    expect(app.text()).toContain(line);
+    if (member) expect(app.text()).not.toContain("Old mill");
+    expect([app.offered(), app.leads()]).toEqual([true, false]);
+    // Its bot works elsewhere since: that computer no longer matters to it. A Member isn't told of
+    // the move, and the engine refuses their press (#7395).
+    if (member) return;
+    await move("the engine's computer, on its default");
+    expect(app.text()).not.toContain("then try again");
+  },
+);
+
+it("#9545: a run that failed on the engine's own computer and can go again still leads with Try again", async () => {
+  const { app } = await failed("not_signed_in", "here");
+  expect(app.leads()).toBe(true);
+  expect(app.text()).not.toContain("then try again");
 });
 
 it.each(["here", "there"] as const)(

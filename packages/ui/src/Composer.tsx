@@ -287,6 +287,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { useWaitsFor } from "./queued-on.ts";
 import {
   TEAM_BOX_WORDS,
   teamAtRows,
@@ -1675,6 +1676,7 @@ export function Composer({
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
+  const waitsFor = useWaitsFor(transcript, !connected || team !== null);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -4036,7 +4038,8 @@ export function Composer({
           open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce(teamWait ?? queuedWords(runsHeld));
+        else if (how === "queue" || view.stopping)
+          onAnnounce(teamWait ?? waitsFor ?? queuedWords(runsHeld));
       } catch (error) {
         // The engine took it, and its message is in the conversation or on its way there: it isn't
         // given back to be sent twice. A new task's says so here, since none of it shows in this one.
@@ -4162,6 +4165,7 @@ export function Composer({
       stop,
       runId,
       runsHeld,
+      waitsFor,
     ],
   );
 
@@ -5164,6 +5168,7 @@ export function Composer({
         by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
         runsHeld={runsHeld}
+        waitsFor={waitsFor}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -6651,6 +6656,7 @@ export function ShelfRow({
   by = null,
   machines,
   runsHeld = false,
+  waitsFor = null,
   taskKey,
   stopping,
   asking,
@@ -6671,6 +6677,8 @@ export function ShelfRow({
   machines?: readonly WorkMachine[] | undefined;
   /** The engine runs nothing until its update is over (`ClawtrateState.runsHeld`). */
   runsHeld?: boolean;
+  /** What it waits for, where nothing else holds it (`useWaitsFor`). */
+  waitsFor?: string | null;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -6841,7 +6849,7 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (teamWait ?? wait?.label ?? queuedWords(runsHeld));
+        : (teamWait ?? wait?.label ?? waitsFor ?? queuedWords(runsHeld));
   const explained = meantFor !== undefined || wait?.removed === true || teamWait !== null;
   const edit = (
     <button

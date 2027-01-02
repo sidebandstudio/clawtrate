@@ -80,6 +80,7 @@ import {
   type MarkReturn,
 } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
+import { useWaitsFor } from "./queued-on.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
@@ -1737,6 +1738,7 @@ export function ThreadView({
     following.current = kept || (distance < 1 && down);
     followTop.current = following.current ? element.scrollTop : null;
   };
+  const waitsFor = useWaitsFor(env?.transcript, !env?.connected || !!env.task?.teamChat);
   if (!env) return null;
   const transcript = env.transcript;
   const root = messageOf(transcript, messageId);
@@ -1897,6 +1899,7 @@ export function ThreadView({
                 closed={!env.canOperate}
                 machines={workMachines}
                 runsHeld={runsHeld}
+                waitsFor={waitsFor}
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}

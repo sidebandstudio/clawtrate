@@ -1661,6 +1661,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "data-account",
         "claude:claude",
       );
+      await expect(card.getByTestId("used-up-retry")).toHaveText("Try again");
       await picture(page, `used-up-for-now-dark-${size.name}.png`);
     });
 
@@ -1677,6 +1678,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card.getByRole("button")).toHaveText([
           ...(forNow ? [] : ["Try again at 7:20 PM, if this Mac is awake"]),
           "Use Claude Code instead",
+          ...(forNow ? ["Try again"] : []),
           "View in Providers",
           "Get help",
         ]);

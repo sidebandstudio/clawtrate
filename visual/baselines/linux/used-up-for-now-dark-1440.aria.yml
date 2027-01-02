@@ -127,6 +127,7 @@
     - paragraph: Claude Code is used up for now.
     - paragraph: If you move, your next message in this chat uses Claude Code · Work. The conversation so far goes along.
     - button "Move to Claude Code · Work"
+    - button "Try again"
     - button "View in Providers"
     - button "Get help"
     - status

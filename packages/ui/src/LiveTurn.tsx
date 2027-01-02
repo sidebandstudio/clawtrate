@@ -1430,6 +1430,13 @@ function RunEndingCard({
       if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain(pastWeek);
     };
     const retries = ready || there !== undefined;
+    // Only where a press goes there again: its bot may work elsewhere since. A Member isn't told
+    // where it works, and the engine runs theirs only where it ran (`shouldRetryAsRun`).
+    const goesThere = programs.workMachines === undefined ? asRan : bot.worksOn === there;
+    const putRightThere =
+      there !== undefined && goesThere && !unpaid && resend !== null && !refusing
+        ? (missing ? FR.installThenTry : FR.signInThenTry)(name, where)
+        : null;
     // An account that named no paid plan may have one: its message can go again beside the check.
     const goesAgain = retries || unpaid !== undefined;
     const unpaidAgain = unpaid && resend && !refusing && runNow === undefined && (
@@ -1458,6 +1465,7 @@ function RunEndingCard({
                 : FR.notSignedInOn(name, where)}
           </p>
         )}
+        {putRightThere && <p className="fr-line">{putRightThere}</p>}
         {askThere && <p className="fr-line">{askThere}</p>}
         {goesAgain && retryError && (
           <p className="fr-line" role="alert">
@@ -1476,7 +1484,8 @@ function RunEndingCard({
                 type="button"
                 className="button"
                 data-size="sm"
-                data-variant="primary"
+                // On another computer it would fail again until someone was there.
+                {...(there === undefined && { "data-variant": "primary" })}
                 disabled={retries && (retrying || behind)}
                 onClick={
                   retries ? () => tryHere() : missing ? () => requestAgentsPage(agent) : checkAgain

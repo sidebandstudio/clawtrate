@@ -141,9 +141,9 @@ test("F-061: Send when it's done holds a message on the shelf and runs it once t
   await newBot(page, "Lovage");
   const card = await approvalTurn(page);
   await send(page, "And then the roses", "Alt+Enter");
-  await expect(page.getByTestId("announcer")).toHaveText("Sends when it's done");
+  await expect(page.getByTestId("announcer")).toHaveText("Waiting for your approval");
   const row = shelf(page).filter({ hasText: "And then the roses" });
-  await expect(row).toContainText("Sends when it's done");
+  await expect(row).toContainText("Waiting for your approval");
   await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   // Not sent while the turn goes on: it is not in the conversation.
   await expect(said(page, "And then the roses")).toHaveCount(0);
@@ -217,7 +217,7 @@ test("F-106: Enter while the turn runs, on an agent that cannot steer, queues a 
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
   const row = shelf(page).filter({ hasText: "Only the north bed." });
-  await expect(row).toContainText("Sends when it's done");
+  await expect(row).toContainText("Waiting for your approval");
   // The approval it was sent beside is still waiting: the message closed nothing.
   await expect(card.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
   await expect(said(page, "Only the north bed.")).toHaveCount(0);
@@ -548,7 +548,7 @@ test("F-468: a queued message cancelled never runs", async ({ page }) => {
   const card = await approvalTurn(page);
   await send(page, "Water the tomatoes too.", "Alt+Enter");
   const row = shelf(page).filter({ hasText: "Water the tomatoes too." });
-  await expect(row).toContainText("Sends when it's done");
+  await expect(row).toContainText("Waiting for your approval");
   await row.getByRole("button", { name: "Cancel" }).click();
   await expect(row).toHaveCount(0);
   await allow(card);

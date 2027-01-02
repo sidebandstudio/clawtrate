@@ -233,6 +233,16 @@ export function UsedUp({
     retry !== null &&
     ((live && (movedTo !== undefined || offFree)) ||
       (changed && connection.status === "connected" && connection.canOperate && !atReset?.waiting));
+  // With no time it resets, nobody can say that it would stop again: a press finds out.
+  const mayTry =
+    retry !== null &&
+    !canRetry &&
+    movedTo === undefined &&
+    used.until === null &&
+    (used.account.out?.until ?? null) === null &&
+    connection.status === "connected" &&
+    connection.canOperate;
+  const tries = canRetry || mayTry;
   const other =
     live && movedTo === undefined && !changed
       ? carryOnWith(used.account, accounts.accounts, now)
@@ -310,7 +320,7 @@ export function UsedUp({
   const runs = (movedTo !== undefined || changed) && runNow?.button;
   const resetError =
     canRetry && (movedTo !== undefined || changed) ? null : (atReset?.error ?? null);
-  const refused = error ?? (canRetry ? retry.error : null) ?? resetError;
+  const refused = error ?? (tries ? retry.error : null) ?? resetError;
   const again =
     movedTo === undefined && !changed && atReset !== null && !atReset.waiting ? atReset : null;
   const atButton = again && (
@@ -370,16 +380,14 @@ export function UsedUp({
       {retryUpdate && (movedTo !== undefined || offFree) && (
         <p className="fr-line">{retryUpdate}</p>
       )}
-      {((canRetry && !retry.refusing) || again) && (
-        <SendsAll count={sendsAll} className="fr-line" />
-      )}
-      {canRetry && retry.atLimit}
+      {((tries && !retry.refusing) || again) && <SendsAll count={sendsAll} className="fr-line" />}
+      {tries && retry.atLimit}
       {runNow?.under}
       {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
         <div className="fr-acts">
           {runs}
           {/* Refused at the bot's weekly limit, the refusal's own buttons are there instead. */}
-          {!(canRetry && retry.refusing) && outlasts.button}
+          {!(tries && retry.refusing) && outlasts.button}
           {!canRetry && atButton}
           {canRetry && !retry.refusing ? (
             <button
@@ -425,6 +433,19 @@ export function UsedUp({
             )
           )}
           {canRetry && atButton}
+          {mayTry && !retry.refusing && (
+            <button
+              ref={retry.button}
+              type="button"
+              className="button"
+              data-size="sm"
+              data-testid="used-up-retry"
+              disabled={retry.busy || retry.held === true}
+              onClick={retry.send}
+            >
+              {retry.word}
+            </button>
+          )}
           {movedTo === undefined && (
             <button
               type="button"

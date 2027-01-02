@@ -1538,7 +1538,7 @@ describe("a bot whose subscription is used up", () => {
       expect(reads(window)()).toBe("claude:claude");
   });
 
-  const retry = { word: "Try again", send: () => {}, busy: false, error: null };
+  const retry = { word: "Try again", send: () => {}, busy: false, error: null as string | null };
   const card = (
     state: ClawtrateState,
     {
@@ -1596,6 +1596,36 @@ describe("a bot whose subscription is used up", () => {
     const html = card(recordWith({ work: null }), { run: failed("usage-limit") });
     expect(title(html)).toBe("Claude Code\u00a0·\u00a0Work is used up for now.");
     expect(buttons(html)).toEqual(["Move to Claude Code"]);
+  });
+
+  const every = (html: string) =>
+    [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((each) => each[1]);
+
+  it("#9545: with no reset time, Try again stands beside the rest, and with one it doesn't", () => {
+    const open = { run: failed("usage-limit") };
+    const state = recordWith({ work: null });
+    expect(every(card(state, open))).toEqual([
+      "Move to Claude Code",
+      "Try again",
+      "View in Providers",
+    ]);
+    expect(every(card(recordWith({ work: UNTIL })))).not.toContain("Try again");
+    // Another run on that plan was told when it resets, so it would only stop again.
+    expect(every(card(recordWith({ work: UNTIL }), open))).not.toContain("Try again");
+    // Nothing of it can be sent again; someone who can't send; and off the connection.
+    expect(every(card(state, { ...open, retryOf: null }))).not.toContain("Try again");
+    const reads = { ...connection, canOperate: false };
+    expect(every(card(state, { ...open, on: reads }))).not.toContain("Try again");
+    const lost = { ...connection, status: "disconnected" as const };
+    expect(every(card(state, { ...open, on: lost }))).not.toContain("Try again");
+  });
+
+  it("#9545: refused or failed, the card with no reset time says why", () => {
+    const html = card(recordWith({ work: null }), {
+      run: failed("usage-limit"),
+      retryOf: { ...retry, error: "The engine didn't answer." },
+    });
+    expect(html).toContain("The engine didn");
   });
 
   it("off the connection, no Move to and no Try again", () => {
