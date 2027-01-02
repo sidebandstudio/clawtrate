@@ -3196,6 +3196,7 @@ export function Composer({
         ],
       },
       ceilings,
+      bot.worksOn !== undefined,
     );
   const wholeRefused = wholeRefusal(files);
   // A file that couldn't be removed never goes. One that could go holds Send until the person has

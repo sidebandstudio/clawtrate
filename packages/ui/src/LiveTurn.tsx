@@ -6,6 +6,7 @@
 
 import { AppTag } from "./apps/AppChat.tsx";
 import { runsComputer } from "./access.ts";
+import { OVER_ELSEWHERE } from "./file-limits.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
@@ -1112,8 +1113,10 @@ function RunEndingCard({
   // what the engine holds: what this device still holds of it doesn't matter there. Once the copy
   // is in the chat, it isn't offered again (`Run.sentAgain`).
   const again = connection?.engine === true ? persons : null;
+  // The same files are over the limit again while the bot works on another computer.
+  const overElsewhere = bot.worksOn !== undefined && run.error?.message === OVER_ELSEWHERE;
   const available: Resend | null =
-    askThere || elses || runNow || run.sentAgain
+    askThere || elses || runNow || run.sentAgain || overElsewhere
       ? null
       : again === null
         ? planned.resend
