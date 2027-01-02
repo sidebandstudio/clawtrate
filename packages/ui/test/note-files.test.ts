@@ -52,3 +52,8 @@ it("#8113: text lists strip one bullet or number before checking for duplicates"
     null,
   ]);
 });
+
+it("#9524: a file with very many comments that never end is read at once", () => {
+  const notes = notesIn("Trips.md", `Pack boots. ${"<!--".repeat(300_000)}`);
+  expect(notes[0]?.text).toBe("Pack boots.");
+});

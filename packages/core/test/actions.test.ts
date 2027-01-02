@@ -17,7 +17,9 @@ import {
   phraseCall,
   projectArgs,
   projectDetails,
+  quietOutput,
   readableOf,
+  readText,
   runLineOf,
   scheduleWords,
   MAX_ACTION_FACTS_CHARS,
@@ -2136,5 +2138,22 @@ describe("#6494: why a brief was refused", () => {
     expect(lineOf(refused(rule)).detail).toBe(rule);
     const other = `The message ${ID} was not handed to this run.`;
     expect(lineOf(refused(other, false, "start_brief")).detail).toBe(other);
+  });
+});
+
+describe("a text with a very long gap", () => {
+  const gap = `first${"\n".repeat(300_000)}last`;
+
+  it.each([
+    ["line breaks", gap],
+    ["notices that never end", "[Read output capped at ".repeat(100_000)],
+  ])("#9524: a file's text with very many %s is read at once", (_, text) => {
+    const read = readText(text);
+    expect(read.capped).toBe(false);
+    expect(read.body === text).toBe(true);
+  });
+
+  it("#9524: a command's output with very many line breaks is read at once", () => {
+    expect(quietOutput(gap) === gap).toBe(true);
   });
 });

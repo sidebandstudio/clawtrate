@@ -137,4 +137,13 @@ describe("memory items", () => {
     expect(addMemoryItem("Plant beans.", "Prefer maps.")).toBe("Plant beans.\n\n- Prefer maps.\n");
     expect(texts(addMemoryItem(OLDER, "Prefer short replies."))).toEqual(["Prefer short replies."]);
   });
+
+  // Looking through the rest of the text again at each mark takes minutes here.
+  it.each([
+    ["comments", "<!--", 300_000],
+    ["links", "[](", 200_000],
+  ])("#9524: a note with very many %s that never end is read at once", (_, mark, times) => {
+    const note = `Plant beans. ${mark.repeat(times)}`;
+    expect(texts(note)[0] === note).toBe(true);
+  });
 });

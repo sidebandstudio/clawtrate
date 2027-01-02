@@ -1,4 +1,4 @@
-import { memoryItems, memoryItemSource } from "@clawtrate/engine/memory-items";
+import { memoryItems, memoryItemSource, withoutComments } from "@clawtrate/engine/memory-items";
 
 export type Note = { name: string; text: string; words: string };
 
@@ -27,7 +27,7 @@ export function notesIn(name: string, content: string): Note[] {
     ? text.split("\n").map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])[ \t]+/, ""))
     : memoryItems(text).map((item) => {
         const raw = memoryItemSource(text, item);
-        return /^\s*(?:```|~~~)/.test(raw) ? item.text : raw.replace(/<!--[\s\S]*?-->/g, "");
+        return /^\s*(?:```|~~~)/.test(raw) ? item.text : withoutComments(raw);
       });
   return parts
     .flatMap((part) => splitLong(oneLine(part)))

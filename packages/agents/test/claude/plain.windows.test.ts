@@ -478,6 +478,11 @@ describe("what a bot that asks first works with", () => {
     expect(folderSkillName("menus:menus", [])).toBe("menus:menus");
   });
 
+  it("#9524: a skill's name with a very long gap is read at once", () => {
+    const name = `${" ".repeat(300_000)}menus`;
+    expect(folderSkillName(name, []) === name).toBe(true);
+  });
+
   it("#5080: its instructions are given, from further up to its own", async () => {
     const { home, folder, env } = bot({
       [SHARED]: '{"env":{}}',

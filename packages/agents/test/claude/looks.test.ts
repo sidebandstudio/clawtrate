@@ -312,6 +312,10 @@ describe("a command that only looks", () => {
     expect(onlyLooks(command, shared, shared)).toBe(false);
   });
 
+  it("#9524: a command with a very long gap is turned away at once", () => {
+    expect(programsOf(`ls ${" ".repeat(200_000)}-l`).size).toBe(0);
+  });
+
   it("is one only from inside the bot's folder, and none without a folder of its own", () => {
     const at = folder();
     expect(onlyLooks("ls", at, join(at, "sub"))).toBe(true);

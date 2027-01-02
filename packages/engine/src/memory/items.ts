@@ -130,6 +130,38 @@ const TEMPLATE = new Set(
   USER_TEMPLATES.flatMap((template) => blocks(template).map((block) => raw(template, block))),
 );
 
+/** `text` without its comments. One with no end is no comment, and then none after it is either. */
+export function withoutComments(text: string): string {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = text.indexOf("<!--", at);
+    const end = start === -1 ? -1 : text.indexOf("-->", start + 4);
+    if (end === -1) return out + text.slice(at);
+    out += text.slice(at, start);
+    at = end + 3;
+  }
+}
+
+/** `text` with each link and picture as its words alone, `[words](address)`. */
+function linkWords(text: string): string {
+  let out = "";
+  let at = 0;
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf("[", from);
+    const close = open === -1 ? -1 : text.indexOf("]", open);
+    if (close === -1) return out + text.slice(at);
+    from = close + 1;
+    if (text[from] !== "(") continue;
+    const end = text.indexOf(")", from);
+    if (end === -1) return out + text.slice(at);
+    const start = open > at && text[open - 1] === "!" ? open - 1 : open;
+    out += text.slice(at, start) + text.slice(open + 1, close);
+    at = from = end + 1;
+  }
+}
+
 /** A block's words without Markdown's marks: list mark, heading marks, fences, backticks, links. */
 function plain(text: string, kind: Block["kind"]): string {
   let lines = text.split(/\r?\n/);
@@ -137,11 +169,8 @@ function plain(text: string, kind: Block["kind"]): string {
     const closed = lines.length > 1 && /^\s*(?:`{3,}|~{3,})\s*$/.test(lines.at(-1) ?? "");
     lines = lines.slice(1, closed ? -1 : undefined);
   }
-  return lines
-    .join("\n")
-    .replace(LIST, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+  const words = lines.join("\n").replace(LIST, "");
+  return linkWords(withoutComments(words))
     .replace(/`+/g, "")
     .replace(/\*\*|__/g, "")
     .split("\n")

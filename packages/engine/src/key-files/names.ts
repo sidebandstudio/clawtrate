@@ -13,9 +13,12 @@ export type KeyKind = "private-key" | "sign-ins" | "secret" | "unreadable";
  */
 export type NameSays = KeyKind | "hint" | "plain";
 
-/** What a copy, a backup or a wrapping adds behind a name. */
+/**
+ * What a copy, a backup or a wrapping adds behind a name, read back from where the name ends
+ * (`lastIndex`). The one that can take the most comes first.
+ */
 const COPY_END =
-  /(?:\.(?:txt|text|bak\d*|backup|old|orig|save|sav|copy|tmp|temp|swp|prev|new|gz|zst|b64|base64|enc|\d{1,14})|~|\s*\(\d+\)|[-_ .]+(?:copy|kopie|backup|bak|old|orig)(?:[-_ ]?\d+)?)$/;
+  /(?<=([-_ .]+(?:copy|kopie|backup|bak|old|orig)(?:[-_ ]?\d+)?|\.(?:txt|text|bak\d*|backup|old|orig|save|sav|copy|tmp|temp|swp|prev|new|gz|zst|b64|base64|enc|\d{1,14})|~|\s*\(\d+\)))/y;
 
 /** Files that are nothing but a key or a keystore, by their ending. */
 const KEY_ENDS = new Set(
@@ -150,16 +153,24 @@ export function namesKey(name: string): "bare" | "whose" | undefined {
 
 export const endOf = (name: string): string => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
 
+/** Where the first `end` letters of `name` end without one addition; never at its start. */
+function withoutCopyEnd(name: string, end: number): number {
+  COPY_END.lastIndex = end;
+  return end - (COPY_END.exec(name)?.[1]!.length ?? 0) || end;
+}
+
 /** The name with what a copy added taken off, also where it stands before the ending. */
 export function ownName(name: string): string {
-  let own = name.toLowerCase();
-  for (let before = ""; before !== own;) {
-    before = own;
-    own = own.replace(COPY_END, "") || own;
+  const whole = name.toLowerCase();
+  let length = whole.length;
+  for (let before = -1; before !== length;) {
+    before = length;
+    length = withoutCopyEnd(whole, length);
   }
+  const own = whole.slice(0, length);
   const end = endOf(own);
   const stem = end === "" ? own : own.slice(0, -end.length - 1);
-  const bare = stem.replace(COPY_END, "") || stem;
+  const bare = stem.slice(0, withoutCopyEnd(stem, stem.length));
   return end === "" ? bare : `${bare}.${end}`;
 }
 
@@ -181,8 +192,9 @@ export function fileNameSays(name: string): NameSays {
     NAME_PAIRS.test(joined);
   if (speaks) return words.some((word) => ABOUT.has(word)) ? "hint" : "secret";
   if (/\bservice\s?account\b/.test(joined)) return "hint";
+  // Up to the first dot of its last line.
   return /^(?:auth|login|logins|sessions?|private)$|(?:^|[-_ ])keys?$/.test(
-    plain.replace(/\..*$/, ""),
+    plain.replace(/(?<!\.[^.\n\r\u2028\u2029]*)\..*$/, ""),
   )
     ? "hint"
     : "plain";

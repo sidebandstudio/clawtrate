@@ -769,7 +769,8 @@ export const unusedSkills = async (
 
 /** The name in the bot's folder of a skill that Claude Code calls `name`, given as `skills` say. */
 export function folderSkillName(name: unknown, skills: readonly GivenSkill[]): unknown {
-  const plugin = typeof name === "string" ? /^\s*\/?([^:]+):/u.exec(name)?.[1] : undefined;
+  const plugin =
+    typeof name === "string" ? /^(?=[^:]*:)\s*\/?([^:]+):/u.exec(name)?.[1] : undefined;
   return skills.some(({ path }) => basename(path) === plugin) ? plugin : name;
 }
 

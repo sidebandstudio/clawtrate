@@ -34,6 +34,14 @@ describe("a key file, by its name", () => {
     }
   });
 
+  it.each([
+    ["a very long gap", `token${" ".repeat(100_000)}list`, "secret"],
+    ["very many marks of a copy", `id_rsa${"~".repeat(300_000)}`, "private-key"],
+    ["very many dots and a line break", `notes${".".repeat(200_000)}\n`, undefined],
+  ])("#9524: is known at once in a name with %s", (_, name, kind) => {
+    expect(keyKindByName([name])).toBe(kind);
+  });
+
   it("#2112: is every file in a folder for sign-ins, whatever the file is", async () => {
     const folders = "secrets credentials creds passwords secret credential password .ssh .aws";
     const files =

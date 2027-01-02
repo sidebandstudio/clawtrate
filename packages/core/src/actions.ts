@@ -986,12 +986,15 @@ export function readText(text: unknown, tail?: string): ReadText {
   let capped = false;
   let page = false;
   let shown: string | null = null;
+  // A notice ends the text and has no "]" within, so it is looked for after the last one before.
+  const end = all.trimEnd();
+  const from = end.endsWith("]") ? end.lastIndexOf("]", end.length - 2) + 1 : end.length;
   const notice =
-    /\n*\[(Read output capped at [^\]]*|Showing (lines (\d+)-(\d+) of (\d+)|part of line \d+)[^\]]*|\d+ more lines? in file\. Use offset=\d+ to continue\.)\]\s*$/.exec(
-      all,
+    /(?<!\n)\n*\[(Read output capped at [^\]]*|Showing (lines (\d+)-(\d+) of (\d+)|part of line \d+)[^\]]*|\d+ more lines? in file\. Use offset=\d+ to continue\.)\]$/.exec(
+      end.slice(from),
     );
   if (notice) {
-    all = all.slice(0, notice.index);
+    all = all.slice(0, from + notice.index);
     if (/^\d+ more lines?/.test(notice[1]!)) page = true;
     else {
       capped = true;
@@ -2373,7 +2376,7 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
 export function quietOutput(text: string): string {
   const denied = /^(Exec denied \([^)]*\)):[\s\S]*$/.exec(text);
   if (denied) return denied[1]!;
-  return text.replace(/\n*\(Command exited with code -?\d+\)\s*$/, "");
+  return text.replace(/(?<!\n)\n*\(Command exited with code -?\d+\)\s*$/, "");
 }
 
 /** What an opened card says about an outcome short of Done, if anything (8.1, "Opened"). */

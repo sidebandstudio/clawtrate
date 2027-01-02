@@ -28,7 +28,7 @@ const NOWHERE = /^(?:[12]?> ?\/dev\/null|2>&1)(?=[\s;|]|$)/u;
 /** The parts of `command`, or undefined when some of it isn't read here. */
 export function readParts(command: string): Part[] | undefined {
   // Only what a shell takes off as well: any other space at an end belongs to a name.
-  const given = command.replaceAll(/^[ \t\n]+|[ \t\n]+$/gu, "");
+  const given = command.replaceAll(/^[ \t\n]+|(?<![ \t\n])[ \t\n]+$/gu, "");
   if (given === "" || given.length > COMMAND_MAX_CHARS) return undefined;
   // Characters that show as nothing, or that only some shells take as a space.
   if (/[^\P{C}\t]|[^\P{Z} ]/u.test(given)) return undefined;
