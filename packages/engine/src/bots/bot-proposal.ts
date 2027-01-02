@@ -27,20 +27,21 @@ export function botProposed(
   return { kind: "message.sent", taskId: task.id, payload };
 }
 
-/** Whether a bot was suggested in the turn, or in one it tries again. */
-export function suggestedIn(state: StateView, turn: Turn): boolean {
+/** The bot suggested in the turn, or in one it tries again, as its card's line is now. */
+export function suggestedIn(state: StateView, turn: Turn): Proposed | undefined {
   const before = turn.retryOf === undefined ? undefined : state.turn(turn.retryOf);
-  if (before !== undefined && suggestedIn(state, before)) return true;
+  const earlier = before && suggestedIn(state, before);
+  if (earlier !== undefined) return earlier;
   const { startedAt, endedAt } = turn;
-  return state
-    .messages(turn.taskId)
-    .some(
-      ({ line, createdAt }) =>
-        line?.kind === "bot-proposed" &&
-        startedAt !== null &&
-        createdAt >= startedAt &&
-        (endedAt === null || createdAt <= endedAt),
-    );
+  for (const { line, createdAt } of state.messages(turn.taskId))
+    if (
+      line?.kind === "bot-proposed" &&
+      startedAt !== null &&
+      createdAt >= startedAt &&
+      (endedAt === null || createdAt <= endedAt)
+    )
+      return line;
+  return undefined;
 }
 
 /** Why a `bot.create` can't answer the suggestion it names; undefined when it can, or names none. */

@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ONE_SUGGESTED } from "../src/bots/make.ts";
 import { botEffectHandlers, checkBots, MAX_UNUSED_MADE } from "../src/index.ts";
+import { makeBot } from "../src/tools/make-bot.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
 import type { Message, TaskLine } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 
@@ -236,6 +238,41 @@ describe("a new bot a bot suggests", () => {
     const retry = String(again.payload.turnId);
     s.ok("turn.begin", { turnId: retry, canSteer: false, subscriptionId: "codex" });
     expect(s.refused("bot.make", s.make())).toBe(ONE_SUGGESTED);
+    expect(s.cards()).toHaveLength(1);
+  });
+
+  it("#9502: a bot that suggests again in one run, or as it is tried again, is told whether the person made the first", async () => {
+    const s = await setUp();
+    const card = s.suggested();
+    const again = () =>
+      makeBot.run({ name: "Fern", job: JOB }, {
+        ...{ botId: "ada", taskId: s.main, record: s.record },
+        commit: (kind: string, payload: Given) => s.tried(kind, payload),
+      } as unknown as ToolContext);
+    const one = "You have already suggested a bot in this turn; one turn suggests at most one.";
+    const waits = { text: `${one} Its card is in this chat.`, existed: true };
+    const made = { text: `${one} The person has already made it, as Willow.`, existed: true };
+    expect(await again()).toEqual(waits);
+    // One whose folder couldn't be made leaves the card to be used again.
+    s.disk.full = true;
+    s.ok("bot.create", s.create(card));
+    await s.worker.drain();
+    expect(await again()).toEqual(waits);
+    s.disk.full = false;
+    s.ok("bot.create", s.create(card, { name: "Willow" }));
+    await s.worker.drain();
+    expect(await again()).toEqual(made);
+    const turnId = s.record.snapshot(s.main).turns.at(-1)!.id;
+    s.ok("turn.end", {
+      ...{ turnId, status: "failed", failureKind: "usage-limit", failureMessage: "Try later." },
+      resetsAt: 50_000,
+    });
+    s.ok("turn.retry.schedule", { turnId });
+    const retry = s.ok("turn.retry", { turnId }).events.find(({ kind }) => kind === "turn.queued")!;
+    s.ok("turn.begin", {
+      ...{ turnId: String(retry.payload.turnId), canSteer: false, subscriptionId: "codex" },
+    });
+    expect(await again()).toEqual(made);
     expect(s.cards()).toHaveLength(1);
   });
 
