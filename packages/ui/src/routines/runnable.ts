@@ -116,6 +116,36 @@ export function failedRunOffer(
   return ranSince ? null : routine;
 }
 
+/** The skips a routine's Run now makes up for. Not one at a limit after it ran. */
+const MADE_UP: ReadonlySet<Routine["lastSkip"]> = new Set(["missed", "away", "plan-out"]);
+
+/**
+ * The routine, when its last run didn't happen and it may be run from here now: what its line in
+ * the chat and its row in Routines offer.
+ */
+export function missedOffer(
+  routineId: string,
+  routines: readonly Routine[],
+  connection: ConnectionState,
+): Routine | null {
+  const routine = runnable(routineId, routines, connection);
+  return routine?.lastStatus === "skipped" && MADE_UP.has(routine.lastSkip) ? routine : null;
+}
+
+/**
+ * Until when the engine skips the routines of `botId` for a used-up plan: a run would only fail, and
+ * the reset brings Run now. The plan of a bot that works on another computer is that computer's.
+ */
+export function planOutUntil(
+  botId: string | undefined,
+  { accounts, bots }: Pick<ClawtrateState, "accounts" | "bots">,
+): number | null {
+  if (bots.find((each) => each.id === botId)?.worksOn !== undefined) return null;
+  const binding = accounts.bindings.find((each) => each.botId === botId);
+  const out = accounts.accounts.find((each) => each.id === binding?.account)?.out;
+  return out?.skips ? out.until : null;
+}
+
 /** The routine `line` offers to run, or null: gone, another person's, run since, or a later line. */
 export function runsMissed(
   line: MissedRun,
@@ -125,13 +155,10 @@ export function runsMissed(
   tasks: readonly Task[],
   connection: ConnectionState,
 ): Routine | null {
-  const routine = runnable(line.routineId, routines, connection);
+  const routine = missedOffer(line.routineId, routines, connection);
   // Its last run is still one of those, of either kind: a run skipped for a used-up plan after a
-  // missed one leaves no line of its own. Not one skipped at a limit after it ran.
-  if (routine?.lastStatus !== "skipped") return null;
-  if (line.kind === "routine-away") {
-    if (routine.lastSkip !== "away") return null;
-  } else if (routine.lastSkip !== "missed" && routine.lastSkip !== "plan-out") return null;
+  // missed one leaves no line of its own.
+  if (!routine || (line.kind === "routine-away") !== (routine.lastSkip === "away")) return null;
   const newest = items.findLast((item) => item.missedRun?.routineId === line.routineId);
   if (newest?.missedRun !== line) return null;
   // A chat one of its later runs made holds the later line, if that was missed too.

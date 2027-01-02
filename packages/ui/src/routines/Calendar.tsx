@@ -21,7 +21,8 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
-import { STARTED_BY_HAND, outcomeOf, useAway, useHere } from "./History.tsx";
+import { useAway } from "./away.ts";
+import { STARTED_BY_HAND, outcomeOf, useHere } from "./History.tsx";
 import { runRevision, runTask, TURN_ENDED } from "./runHistory.ts";
 import { useKeyedRead } from "./read.ts";
 import {

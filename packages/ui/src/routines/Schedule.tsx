@@ -5,6 +5,7 @@
 import { CLOCK_HOURS, type Bot, type Routine, type WorkMachine } from "@clawtrate/core";
 import type { MouseEvent, ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { useClawtrateSelector } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
 import { mouseWasLast } from "../kept-focus.ts";
 import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
@@ -19,6 +20,8 @@ import {
 } from "./Actions.tsx";
 import { timePassed } from "./recovery-words.ts";
 import { runNoteWords } from "./refusals.ts";
+import { missedOffer, planOutUntil } from "./runnable.ts";
+import { useAway, type Away } from "./away.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import {
   daysFromToday,
@@ -252,7 +255,7 @@ function RowLine({
 /**
  * The row's name for a screen reader: the time, zone, cadence and status. `since`: when it
  * was due, for one that waits for its bot's folder (`waitingSince`). `wait`: the computer its run
- * waits for (`awayWait`).
+ * waits for (`awayWait`). `away`: why nothing ran a missed one (`useAway`).
  */
 export function rowLabel(
   routine: Routine,
@@ -261,9 +264,10 @@ export function rowLabel(
   since: string | null = null,
   wait?: string,
   clock = rowClock(routine, now),
+  away?: Away,
 ): string {
   const waiting = routine.waitingSessionKey ? ", waiting for you" : "";
-  const missed = missedWords(routine, now);
+  const missed = missedWords(routine, now, away);
   const made = routine.madeBy === "bot" ? `, made by ${bot}` : "";
   const skip = skippingTime(routine, now);
   const pending = skip ? `, skipping ${skip}` : "";
@@ -368,6 +372,39 @@ function RowRun({
   );
 }
 
+/** Run now on the row of a routine whose last run was missed, where its line in the chat has it. */
+function MissedRunNow({
+  routine,
+  bot,
+  now,
+  actions,
+}: {
+  routine: Routine;
+  bot: string;
+  now: number;
+  actions: RoutineActions;
+}) {
+  const offered = useClawtrateSelector(
+    (state) =>
+      now >= (planOutUntil(routine.botId, state) ?? 0) &&
+      missedOffer(routine.id, [routine], state.connection) !== null,
+  );
+  if (!offered) return null;
+  const run = routine.enabled ? "Run now" : "Run once now";
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      aria-label={`${run}: ${routine.name}, ${bot}`}
+      disabled={actions.runs[routine.id]?.status === "starting"}
+      onClick={() => void actions.runNow(routine)}
+    >
+      {run}
+    </button>
+  );
+}
+
 /** The control that had the keyboard as its row went, for the same routine's row under its new day. */
 let focusLeaving: { routine: string; control: string } | null = null;
 
@@ -438,6 +475,7 @@ export function ScheduleList({
     groups.set(heading, [...(groups.get(heading) ?? []), routine]);
   }
   const named = bot === null ? null : ownerOf(bot);
+  const away = useAway();
   return (
     <div className="r-schedule">
       {[...groups].map(([heading, rows]) => (
@@ -457,7 +495,7 @@ export function ScheduleList({
               const since = waitingSince(routine, owner, now);
               const hold = teamHold(routine);
               const wait = awayWait(machines, routine);
-              const missed = missedWords(routine, now);
+              const missed = missedWords(routine, now, away);
               return (
                 <li key={routine.id} ref={keepFocus(routine.id)} data-testid="routine-row">
                   <div
@@ -468,7 +506,7 @@ export function ScheduleList({
                     <button
                       type="button"
                       className="r-row-main"
-                      aria-label={rowLabel(routine, owner.name, now, since, wait, clock)}
+                      aria-label={rowLabel(routine, owner.name, now, since, wait, clock, away)}
                       title={routine.name}
                       onClick={() => onOpen(routine.id)}
                       onContextMenu={(event: MouseEvent) => {
@@ -558,6 +596,12 @@ export function ScheduleList({
                   {missed && (
                     <div className="r-row-note r-run-status r-missed" data-testid="routine-missed">
                       <span>{missed}</span>
+                      <MissedRunNow
+                        routine={routine}
+                        bot={owner.name}
+                        now={now}
+                        actions={actions}
+                      />
                       <button
                         type="button"
                         className="button"

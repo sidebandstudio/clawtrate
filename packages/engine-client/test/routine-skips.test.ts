@@ -1,6 +1,6 @@
 // Why the engine skipped a routine's run, as the routines the app lists and their runs carry it: the
 // engine keeps each run's kind of skip, and the app tells them apart. And whose words a routine has.
-import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import { MISSED_REASONS, PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import type { EngineClient } from "../src/index.ts";
 import { ROUTINE_COMMANDS, routineOf, runOf } from "../src/commands/routines.ts";
@@ -73,6 +73,21 @@ describe("#6700: a run that waits to begin", () => {
     expect(await ask("readRoutine")).not.toHaveProperty("waitsOn");
     expect(await ask("readRoutine")).not.toHaveProperty("waitsIn");
   });
+});
+
+it("#9580: a missed routine says why as its run does, and nothing where the engine didn't know", () => {
+  for (const why of ["asleep", "closed"] as const) {
+    const skipped = { lastStatus: "skipped-missed", lastError: MISSED_REASONS[why] };
+    expect(routineOf({ ...checkIn, ...skipped })).toMatchObject({
+      ...{ lastStatus: "skipped", lastSkip: "missed", lastMissed: why },
+    });
+    const missed = { ...run, status: "skipped-missed", reason: MISSED_REASONS[why] };
+    expect(runOf(missed as never)).toMatchObject({ skip: "missed", missed: why });
+  }
+  const unknown = { lastStatus: "skipped-missed", lastError: "Its time was missed." };
+  expect(routineOf({ ...checkIn, ...unknown })).not.toHaveProperty("lastMissed");
+  const busy = { lastStatus: "skipped-busy", lastError: MISSED_REASONS.asleep };
+  expect(routineOf({ ...checkIn, ...busy })).not.toHaveProperty("lastMissed");
 });
 
 describe("how a run that was stopped ended", () => {
