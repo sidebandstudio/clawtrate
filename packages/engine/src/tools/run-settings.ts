@@ -286,9 +286,14 @@ async function quicker(context: ToolContext): Promise<string> {
     await changeSetting(context, "fast-mode", context.botId, true, "", true);
   } catch (error) {
     if (!(error instanceof ToolRefusal)) throw error;
-    return lowered === undefined
-      ? refuse(error.message)
-      : `${lowered}, from your next run.${shown} Fast mode was offered on a card and stays off. ${SAY_SHORT}`;
+    if (lowered === undefined) return refuse(error.message);
+    // True however it ended: not every end is a no, some had no card, and the person can have
+    // turned it on in the settings meanwhile.
+    const on = context.record.view((state) => state.bot(context.botId)?.fast);
+    return (
+      `${lowered}, from your next run.${shown} Fast mode ${on ? "is on" : "stays off"}, and no ` +
+      `card for it is open here. Don't offer it again now. ${SAY_SHORT}`
+    );
   }
   return (
     (lowered === undefined ? "Fast mode is on" : `${lowered}, and fast mode is on`) +

@@ -950,6 +950,10 @@ describe("#9107: a bot turns on its fast mode", () => {
     refused:
       "You can change this only when the person asks you to in the chat. Nothing was changed.",
   };
+  /** What the bot reads once its effort is down and fast mode wasn't turned on by the card. */
+  const lowerWith = (fast: "is on" | "stays off") =>
+    "Your effort went down from High to Medium, from your next run. The task shows it with Undo. " +
+    `Fast mode ${fast}, and no card for it is open here. Don't offer it again now. ${SHORT}`;
 
   it("#9107: asked for fast mode by name, a bot whose plan pays for it turns it on at once with what it costs, and Undo turns it off", async () => {
     // Its switch asks nothing either, so neither does a bot that asks before changes.
@@ -1023,10 +1027,7 @@ describe("#9107: a bot turns on its fast mode", () => {
       s.answers.push(DECLINE, ALLOW);
       // The effort is down before the card is answered.
       s.meanwhile.push(() => expect(ada(s)).toMatchObject({ effort: "medium", fast: false }));
-      expect(await faster(s)).toBe(
-        "Your effort went down from High to Medium, from your next run. The task shows it with " +
-          `Undo. Fast mode was offered on a card and stays off. ${SHORT}`,
-      );
+      expect(await faster(s)).toBe(lowerWith("stays off"));
       expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
       expect(s.lines()).toEqual([]);
       expect(await faster(s)).toBe(
@@ -1043,6 +1044,51 @@ describe("#9107: a bot turns on its fast mode", () => {
         ),
       );
     }
+  });
+
+  it("#9500: once the card for fast mode is over, or none came, the bot is told that none is open and whether it is on", async () => {
+    type Given = ReturnType<typeof setting>;
+    const stop = (s: Given) =>
+      s.ok("turn.stop", { turnId: s.record.view((state) => state.runningTurn(s.taskId())!.id) });
+    const turnOn = (s: Given) => s.ok("bot.update", { botId: "ada", fast: true });
+    for (const [way, answer, meanwhile, now] of [
+      ["Don't allow", DECLINE, () => {}, "stays off"],
+      ["no answer", undefined, () => {}, "stays off"],
+      ["the run was stopped", undefined, stop, "stays off"],
+      [
+        "Allow, but what it costs changed",
+        ALLOW,
+        (s: Given) => s.write("UPDATE subscription_state SET limits_json = NULL"),
+        "stays off",
+      ],
+      [
+        "Allow, but the bot was removed, so the change failed",
+        ALLOW,
+        (s: Given) => s.write("UPDATE bots SET status = 'removed' WHERE id = 'ada'"),
+        "stays off",
+      ],
+      ["turned on in the settings, then Don't allow", DECLINE, turnOn, "is on"],
+      ["turned on in the settings, then no answer", undefined, turnOn, "is on"],
+    ] as const) {
+      const s = fast({ more: LEVELS });
+      s.asked();
+      s.answers.push(answer);
+      s.meanwhile.push(() => meanwhile(s));
+      expect(await faster(s), way).toBe(lowerWith(now));
+      expect(ada(s), way).toMatchObject({ effort: "medium", fast: now === "is on" });
+      expect(s.cards, way).toHaveLength(1);
+      expect(
+        s.requests().filter(({ status }) => status === "open"),
+        way,
+      ).toEqual([]);
+    }
+    // With a team only the owner's words get the card: a Manager's lower the effort alone.
+    const s = fast({ more: LEVELS });
+    s.write("INSERT INTO people (id, name, role, added_at) VALUES ('kit', 'kit', 'manager', 0)");
+    s.asked({ allowed: "manage", owner: false, person: "kit" });
+    expect(await faster(s)).toBe(lowerWith("stays off"));
+    expect(ada(s)).toMatchObject({ effort: "medium", fast: false });
+    expect(s.cards).toEqual([]);
   });
 
   it("#9107: a routine or another bot's message never makes a bot faster, and no card offers it", async () => {
