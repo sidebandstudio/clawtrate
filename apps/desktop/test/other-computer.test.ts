@@ -36,6 +36,7 @@ import {
 } from "../src/host/other-computer.ts";
 import { followEngine, startNotifications } from "../src/main/notifications.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
+import { availableScreen } from "../../../packages/ui/src/format.ts";
 import { heldWaits } from "./machines/engine-box.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
@@ -605,6 +606,135 @@ describe("bots on another computer", () => {
     await until(runtime.client.store, (state) => state.bots.length === 2);
     expect(await other.devices()).toHaveLength(1);
     session.dispose();
+  });
+
+  it("#6592: with a bot on another Mac shown, the app is never its owner nor calls it this Mac, also when a view's answer comes after a switch", async () => {
+    /** A Mac that lacks Screen Recording: a stand-in that answers when it is let. */
+    const mac = async (host: string, name: string) => {
+      let answers = Promise.resolve();
+      const preview = vi.fn(async () => {
+        await answers;
+        return { status: "recording" as const };
+      });
+      const engine = await startEngine({
+        home: join(tempDir("mac-"), "home"),
+        ownerSecret: SECRET,
+        agents: agents(),
+        env: {},
+        computer: { host, os: "macOS 26.1", arch: "arm64" },
+        control: { platform: "darwin" },
+        computerHost: { perform: vi.fn(), close: vi.fn(), preview },
+      });
+      onTestFinished(() => engine.close());
+      const runtime = await startHostRuntime({
+        kind: "desktop",
+        displayName: "Clawtrate Desktop",
+        version: "0.2.0",
+        engine: {
+          port: engine.port,
+          ownerSecret: SECRET,
+          engineId: engine.engineId,
+          dropped: () => {},
+        },
+      });
+      onTestFinished(() => runtime.stop());
+      const session = runtime.session({});
+      const { botId } = await session.apply({
+        type: "createBot",
+        name,
+        avatar: null,
+        account: null,
+        provider: "codex",
+        model: "",
+        effort: null,
+        job: "",
+        stamp: stampOf(runtime.client.state),
+      });
+      await until(runtime.client.store, (state) => state.bots.length === 1);
+      await session.apply({ type: "createTask", botId, text: "Look around", label: null });
+      session.dispose();
+      const hold = () => {
+        const held = Promise.withResolvers<void>();
+        answers = held.promise;
+        return held.resolve;
+      };
+      return { engine, runtime, preview, hold };
+    };
+    const here = await mac("laptop", "Mia");
+    const there = await mac("studio", "Ada");
+    // Its own engine's client, as its owner: a host is typed with less of it.
+    const owner = there.runtime.client as typeof there.runtime.client & Pick<EngineClient, "call">;
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+    const sockets: EngineSocket[] = [];
+    const { runtime } = await app(
+      here.runtime,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      undefined,
+      (url) => {
+        const socket = new WebSocket(url) as unknown as EngineSocket;
+        sockets.push(socket);
+        return socket;
+      },
+    );
+    /** What the Computer tab goes by, for each state the app showed. */
+    const seen: { there: boolean; owner: boolean; screens: (string | undefined)[] }[] = [];
+    const look = () => {
+      const { connection, bots } = runtime.client.state;
+      seen.push({
+        there: connection.otherComputer?.current === true,
+        owner: connection.scopes.includes("owner"),
+        screens: bots.map((bot) => availableScreen(connection, bot)),
+      });
+    };
+    onTestFinished(runtime.client.store.subscribe(look));
+    look();
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    const view = async () => {
+      const state = await until(
+        runtime.client.store,
+        (now) => Object.values(now.tasksByBot).flat().length > 0 && now,
+      );
+      const { gatewayId, target, hello } = state.connection;
+      const stamp = { gatewayId, target, hello };
+      const { key } = Object.values(state.tasksByBot).flat()[0]!;
+      await session.apply({ type: "openSession", key });
+      return { stamp, answer: session.apply({ type: "viewMac", key, full: false, stamp }) };
+    };
+    const needs = { status: "recording", control: false };
+
+    // Asked on this Mac, answered once the other Mac's bots show.
+    const lateHere = here.hold();
+    const onThis = await view();
+    await vi.waitFor(() => expect(here.preview).toHaveBeenCalledTimes(1));
+    const link = engineLink(`localhost:${there.engine.port}`, code);
+    expect(await runtime.connect(link)).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    lateHere();
+    expect(await onThis.answer).toMatchObject(needs);
+    // Dropped and welcomed again, it is still the other Mac's.
+    const { hello } = runtime.client.state.connection;
+    sockets.at(-1)!.close();
+    await until(
+      runtime.client.store,
+      ({ connection }) => connection.status === "connected" && connection.hello > hello,
+    );
+    // And the other way round, back to this Mac.
+    const lateThere = there.hold();
+    const onOther = await view();
+    await vi.waitFor(() => expect(there.preview).toHaveBeenCalledTimes(1));
+    await runtime.use("this");
+    lateThere();
+    expect(await onOther.answer).toMatchObject(needs);
+    // The view is kept per connection, so an answer to the one never lands in the other.
+    expect(onThis.stamp.gatewayId).not.toBe(onOther.stamp.gatewayId);
+
+    const away = seen.filter((state) => state.there);
+    const own = seen.filter((state) => !state.there);
+    expect(away.filter((state) => state.owner || state.screens.includes("this Mac"))).toEqual([]);
+    expect(away.flatMap((state) => state.screens)).toContain("studio");
+    expect(own.flatMap((state) => state.screens)).toContain("this Mac");
+    expect(own.filter((state) => !state.owner)).toEqual([]);
   });
 
   it("#4325 #4730 #4176 #5153: tells the other computer's engine it lists the files a bot asks to send, reads the mark on its notes and shows an email's files and a draft, as it pairs and once it is kept", async () => {
