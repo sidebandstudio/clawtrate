@@ -1,5 +1,6 @@
-// The keys that open the Windows window's menu. The main process watches them before its page
-// does (main/index.ts), and the fixture watches them the same way for the visual tests.
+// The keys that open the window's menu on Windows and Linux, which show no menu bar
+// (title-row.ts). The main process watches them before its page does (main/index.ts), and the
+// fixture watches them the same way for the visual tests.
 
 import type { Input } from "electron";
 

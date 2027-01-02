@@ -916,7 +916,7 @@ textarea {
   position: fixed;
   z-index: 30;
   width: 232px;
-  /* A long list scrolls between the two margins, below the Windows title row. */
+  /* A long list scrolls between the two margins, below the Windows and Linux title row. */
   max-height: calc(100vh - var(--titlebar-height, 0px) - 16px);
   overflow-y: auto;
 }

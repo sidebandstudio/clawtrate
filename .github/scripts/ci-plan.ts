@@ -124,6 +124,7 @@ export const DESKTOP_PACKAGE_PATHS = [
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/**",
+  "apps/desktop/src/title-row.ts",
   "apps/desktop/src/window-keys.ts",
   "apps/desktop/src/page-edits.ts",
   "apps/desktop/src/preload/**",

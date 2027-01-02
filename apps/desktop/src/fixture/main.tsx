@@ -80,6 +80,7 @@ import { isMacScene, macScene } from "./mac-view.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
+import { drawsOwnTitleRow, OWN_TITLE_ROW } from "../title-row.ts";
 import { menuKeys } from "../window-keys.ts";
 
 const params = new URLSearchParams(location.search);
@@ -138,33 +139,59 @@ if (params.get("host") === "mac") {
   document.documentElement.dataset.platform = "darwin";
   document.documentElement.style.setProperty("--window-zoom", params.get("zoom") ?? "1");
 }
-// The Windows app's title row at the zoom `zoom` names: its caption buttons, 137 × 40 DIP at the
-// right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them; `caption=left`
-// for a window laid out right to left, which has them at the left, and `caption=system` for a
-// window whose env() is left to say. `fullScreen=true` opens in full screen, where Windows still
-// gives the buttons' place, and `windowFullScreen` enters and leaves it, as the main process
-// tells the page. Each request for the window's menu is kept in `windowMenus`. The window's own
-// watch on F10 and Alt, before the page (main/index.ts), is the first listener here, and opens the
-// menu where the window does: under the brand, or at the row's foot where no brand is shown. The
-// caption buttons' colour is named in the theme-color meta tag, as the app names it.
+// The Windows app's title row (`host=windows`) at the zoom `zoom` names: its caption buttons,
+// 137 × 40 DIP at the right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them;
+// `caption=left` for a window laid out right to left, which has them at the left, and
+// `caption=system` for a window whose env() is left to say. The Linux app's (`host=linux`) is the
+// same row, with the minimize, maximize and close buttons Electron draws for GTK's default layout:
+// 113 × 40 DIP at the right, as Chromium reported them for a window under Xvfb. There
+// `caption=left` stands for a desktop that puts them at the left. `fullScreen=true` opens in full
+// screen, where Windows still gives the buttons' place and Linux gives none, so env() is left to
+// say there. `windowFullScreen` enters and leaves it, as the main process tells the page. Each
+// request for the window's menu is kept in `windowMenus`. The window's own watch on F10 and Alt,
+// before the page (main/index.ts), is the first listener here, and opens the menu where the window
+// does: under the brand, or at the row's foot where no brand is shown. The caption buttons' colour
+// is named in the theme-color meta tag, as the app names it.
 const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
 const windowMenu = {
   open: (at: (typeof windowMenus)[number]) => void windowMenus.push(at),
 };
-const windowFullScreen = (full: boolean) =>
+let captionPlace = (_full: boolean) => {};
+const windowFullScreen = (full: boolean) => {
   document.documentElement.toggleAttribute("data-full-screen", full);
-const onWindows = params.get("host") === "windows";
-if (onWindows) {
+  captionPlace(full);
+};
+const host = params.get("host");
+const ownRowPlatform = host === "windows" ? "win32" : host === "linux" ? "linux" : null;
+const ownRow = ownRowPlatform !== null && drawsOwnTitleRow(ownRowPlatform);
+if (ownRow) {
   const zoom = Number(params.get("zoom") ?? "1");
   const caption = params.get("caption");
+  const width = host === "linux" ? 113 : 137;
   const root = document.documentElement;
   root.dataset.host = "desktop";
-  root.dataset.platform = "win32";
+  root.dataset.platform = ownRowPlatform;
+  root.toggleAttribute(OWN_TITLE_ROW, true);
+  root.style.setProperty("--window-zoom", String(zoom));
   keepCaptionColor();
   if (caption !== "system") {
-    root.style.setProperty("--titlebar-area-x", `${caption === "left" ? 137 / zoom : 0}px`);
-    root.style.setProperty("--titlebar-area-width", `calc(100vw - ${137 / zoom}px)`);
+    root.style.setProperty("--titlebar-area-x", `${caption === "left" ? width / zoom : 0}px`);
+    root.style.setProperty("--titlebar-area-width", `calc(100vw - ${width / zoom}px)`);
     root.style.setProperty("--titlebar-area-height", `${40 / zoom}px`);
+  }
+  if (host === "linux") {
+    // The place as it is on entering full screen, given back on leaving.
+    const names = ["--titlebar-area-x", "--titlebar-area-width", "--titlebar-area-height"];
+    let kept: [string, string][] | null = null;
+    captionPlace = (full) => {
+      if (full && !kept) {
+        kept = names.map((name) => [name, root.style.getPropertyValue(name)]);
+        for (const name of names) root.style.removeProperty(name);
+      } else if (!full && kept) {
+        for (const [name, value] of kept) if (value) root.style.setProperty(name, value);
+        kept = null;
+      }
+    };
   }
   windowFullScreen(params.get("fullScreen") === "true");
   let computerKeys = false;
@@ -436,7 +463,7 @@ createRoot(document.getElementById("root")!).render(
             <App
               info={bridge.info}
               onUnreadCount={(count) => (bridge.badge = count)}
-              windowMenu={onWindows ? windowMenu : undefined}
+              windowMenu={ownRow ? windowMenu : undefined}
             />
           </DraftReturn.Provider>
         </SendAskOffered>

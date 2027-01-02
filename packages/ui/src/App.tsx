@@ -182,7 +182,9 @@ export function App({
   onRestartWarning?: ((warning: string) => () => void) | undefined;
   /** The host's dock or taskbar badge: called with the number of waiting or unread tasks. */
   onUnreadCount?: ((count: number) => void) | undefined;
-  /** The host's window menu, where it shows no menu bar (Windows): the title row opens it. */
+  /**
+   * The host's window menu, where it shows no menu bar (Windows and Linux): the title row opens it.
+   */
   windowMenu?: WindowMenu | undefined;
 }) {
   const state = useClawtrateState();

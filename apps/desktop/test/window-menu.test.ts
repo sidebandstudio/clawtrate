@@ -1,5 +1,5 @@
-// The keys that open the Windows window's menu, as the window gets them before its page does: F10,
-// and Alt pressed and let go alone.
+// The keys that open the window's menu on Windows and Linux, as the window gets them before its
+// page does: F10, and Alt pressed and let go alone.
 import { describe, expect, it } from "vitest";
 import { menuKeys, type WindowKey } from "../src/window-keys.ts";
 
@@ -72,6 +72,14 @@ describe("the window's menu keys", () => {
     const altGr = { control: true, alt: true };
     expect(
       opening(down("Control"), down("AltGraph", altGr), up("AltGraph", altGr), up("Control")),
+    ).toEqual([]);
+  });
+
+  it("#6985: AltGr on Linux, which comes alone as AltGraph, opens nothing", () => {
+    expect(opening(down("AltGraph"), up("AltGraph"))).toEqual([]);
+    // Pressed while Alt is held, it is not Alt alone.
+    expect(
+      opening(down("Alt"), down("AltGraph", { alt: true }), up("AltGraph"), up("Alt")),
     ).toEqual([]);
   });
 
