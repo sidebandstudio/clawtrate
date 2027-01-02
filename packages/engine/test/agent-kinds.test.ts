@@ -751,6 +751,10 @@ describe("every write that would start a turn for a bot this engine can't run", 
       "checkin.ran",
     ]);
     expect(counts()).toEqual([before[0]! + 1, before[1]! + 1, before[2]!]);
+    expect(fired.events[1]!.payload).toMatchObject({
+      role: "system",
+      text: `“Morning” didn't run: ${NOT_OFFERED_LINE}`,
+    });
   });
 
   /** A turn of `taskId` that has ended, with an open question and an open approval on it. */

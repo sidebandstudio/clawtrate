@@ -25,6 +25,7 @@ import {
   MISSED_REASONS,
   NOT_OFFERED_LINE,
   PLAN_SKIPPED,
+  SLASH_COMMAND_LINES,
   TEAM_UNCONFIRMED,
   type ChatService,
   type MissedWhy,
@@ -440,11 +441,13 @@ function run(
     // No turn is made for it, and no message of the routine's.
     status = "failed";
     reason = unrunnable;
-    const { name } = state.bot(checkIn.botId)!;
+    const { name, agent } = state.bot(checkIn.botId)!;
     sayWhy(
       unrunnable === CHOICE_NEEDED_LINE
         ? `${name} has no model chosen. Choose one in ${name}'s settings.`
-        : unrunnable,
+        : unrunnable === SLASH_COMMAND_LINES[agent]
+          ? `Its message starts with a slash command, which ${name} doesn't take. Change it in Routines to start with a word.`
+          : unrunnable,
     );
   } else if (pastLimit !== undefined) {
     // Skipped, never kept for later: only the bot's chat and the routine's row say so.

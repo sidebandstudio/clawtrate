@@ -493,8 +493,21 @@ describe("a slash command sent to a Copilot bot by another bot or a routine", ()
     const ran = fired.events.find((event) => event.kind === "checkin.ran")?.payload as {
       run: { status: string; reason: string; taskId: string | null; turnId: string | null };
     };
-    expect(ran.run).toMatchObject({ status: "failed", reason: LINE, taskId: null, turnId: null });
-    expect(counts()).toEqual(before);
+    const { taskId } = ran.run;
+    expect(ran.run).toMatchObject({ status: "failed", reason: LINE, turnId: null });
+    // No turn, and nothing of the routine's message: a chat with the one line that says why (#9532).
+    expect(fired.events.map((event) => event.kind)).toEqual([
+      "task.created",
+      "message.sent",
+      "checkin.ran",
+    ]);
+    expect(counts()).toEqual([before[0]! + 1, before[1]! + 1, before[2]!]);
+    expect(r.snapshot(taskId!).messages.map(({ role, text }) => [role, text])).toEqual([
+      [
+        "system",
+        "“Morning” didn't run: Its message starts with a slash command, which Cora doesn't take. Change it in Routines to start with a word.",
+      ],
+    ]);
   });
 
   it("names only Copilot", () => {
