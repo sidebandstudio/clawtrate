@@ -23,7 +23,7 @@ import {
 import { canChangeBots } from "./bots/line-words.ts";
 import { cantStart, ENGINE_AGENT_NAMES, refusedModelReason } from "./bots/words.ts";
 import { useRetryUpdate } from "./bots/retry-update.tsx";
-import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
+import { retryPlace, retryTarget, shouldRetryAsRun, stillAsItRan } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
 import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { NoPlan } from "./bots/NoPlan.tsx";
@@ -1433,6 +1433,12 @@ function RunEndingCard({
       if (!plan || canRetry(bridge.getState(), plan, check)) tryAgain(pastWeek);
     };
     const retries = ready || there !== undefined;
+    // Only where a press goes there again: its bot may be on another computer or plan since.
+    const goesThere = stillAsItRan(bot, binding, programs.workMachines, run);
+    const putRightThere =
+      there !== undefined && goesThere && !unpaid && resend !== null && !refusing
+        ? (missing ? FR.installThenTry : FR.signInThenTry)(name, where)
+        : null;
     // An account that named no paid plan may have one: its message can go again beside the check.
     const goesAgain = retries || unpaid !== undefined;
     const unpaidAgain = unpaid && resend && !refusing && runNow === undefined && (
@@ -1461,6 +1467,7 @@ function RunEndingCard({
                 : FR.notSignedInOn(name, where)}
           </p>
         )}
+        {putRightThere && <p className="fr-line">{putRightThere}</p>}
         {askThere && <p className="fr-line">{askThere}</p>}
         {goesAgain && retryError && (
           <p className="fr-line" role="alert">
@@ -1479,7 +1486,8 @@ function RunEndingCard({
                 type="button"
                 className="button"
                 data-size="sm"
-                data-variant="primary"
+                // On another computer it would fail again until someone was there.
+                {...(there === undefined && { "data-variant": "primary" })}
                 disabled={retries && (retrying || behind)}
                 onClick={
                   retries ? () => tryHere() : missing ? () => requestAgentsPage(agent) : checkAgain

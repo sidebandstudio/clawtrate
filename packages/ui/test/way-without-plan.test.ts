@@ -207,6 +207,15 @@ describe("who sees the way on without a paid plan", () => {
     expect(at.buttons()).not.toContain("Use Codex instead");
   });
 
+  it("#9545: a run signed out on another computer says to sign in there only while its bot is on that plan", async () => {
+    const at = await card({ bot: { worksOn: "air" }, run: { failedOn: "air" } });
+    expect(at.text()).toContain("Sign in to Claude Code on the other computer, then try again.");
+    // On Codex there since: a sign-in to Claude Code helps nothing, and the engine refuses the press.
+    await at.becomes({ on: "codex:codex", others: [[account("codex"), agent("codex")]] });
+    expect(at.text()).toContain("Claude Code isn't signed in on the other computer.");
+    expect(at.text()).not.toContain("then try again");
+  });
+
   it("#7464: without an alternative, the card explains the missing plan and offers Check again and Try again", async () => {
     for (const state of ["needs-plan", "ready"] as const) {
       const at = await card({ others: [], look: { state } });

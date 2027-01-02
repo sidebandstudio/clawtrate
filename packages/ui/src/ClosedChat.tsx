@@ -1,4 +1,4 @@
-import type { BridgeCommand, OutgoingMessage } from "@clawtrate/core";
+import type { BridgeCommand, OutgoingMessage, Transcript } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import {
@@ -19,6 +19,7 @@ import { NO_ROOM_TO_SETTLE } from "./edit-waiting.ts";
 import { draftBelow, holdsDraft, useEditing } from "./editing.ts";
 import { EyeIcon } from "./icons.tsx";
 import { menuInSight } from "./Menu.tsx";
+import { useWaitsFor } from "./queued-on.ts";
 import type { QuotePlace } from "./quotes.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
 import { CANT_ASK_WORDS, namedAfter, TAKEN_BACK_WORDS } from "./whose.ts";
@@ -32,6 +33,8 @@ export type StopThere = {
 /** What waits to be sent there, and where a message taken back keeps its words. */
 export type WaitingThere = {
   messages: readonly OutgoingMessage[];
+  /** The chat itself, to say what they wait for; none in a bot team's. */
+  transcript?: Transcript | undefined;
   /** Whose draft it goes to: the engine and the chat (`draftScopeOf`). */
   scope: string | null;
   place: QuotePlace;
@@ -90,6 +93,7 @@ export function ChatBar({
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
+  const waitsFor = useWaitsFor(waiting.transcript, waiting.offline);
   const { notice, dismiss, hold, run, tell } = runner;
   const bar = useRef<HTMLElement>(null);
   // A pressed button goes as its press works: the keyboard stays on the bar.
@@ -148,6 +152,7 @@ export function ChatBar({
                 by={namedAfter(message, messages[index - 1])}
                 machines={workMachines}
                 runsHeld={runsHeld}
+                waitsFor={waitsFor}
                 taskKey={place.taskKey}
                 stopping={false}
                 asking={false}

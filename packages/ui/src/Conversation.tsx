@@ -4113,6 +4113,7 @@ export function Conversation({
       stop: stopsThere(),
       waiting: {
         messages: shelfMessages(transcript),
+        transcript: team ? undefined : transcript,
         scope: draftScope,
         place: {
           gatewayId: connection.gatewayId,
