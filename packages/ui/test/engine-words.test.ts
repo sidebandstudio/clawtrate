@@ -187,6 +187,29 @@ describe("F-102: a failed turn's card on the engine words what its record says",
   });
 
   it.each([
+    "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+    "API Error: Unable to connect to API (EAI_AGAIN)",
+    "connect ENETUNREACH 203.0.113.7:443",
+    "Connection failed: error sending request",
+  ])("#9540: a run that never reached the provider says to check the internet: %s", (words) => {
+    const line = "Couldn't reach the model's provider. Check the internet connection on studio.";
+    const connection = { engine: true as const, computer: "studio" };
+    expect(reason("other", words, connection)).toBe(line);
+    // What the engine's record says by its kind comes first, and a gateway's words stay.
+    expect(reason("busy", words, connection)).toBe("Try again in a moment.");
+    expect(reason("other", words, null)).not.toBe(line);
+  });
+
+  it("#9540: a connection that was answered, or words about one, aren't taken for no internet", () => {
+    for (const words of [
+      "connect ECONNREFUSED 127.0.0.1:4000",
+      "read ECONNRESET",
+      "The check said: Connection failed: no such table",
+    ])
+      expect(reason("other", words), words).toBe("The reason is under Details.");
+  });
+
+  it.each([
     "This conversation got too long for Codex. Your next message carries on from what was said so far.",
     "This conversation is too long for Codex to go on. Start a new task; this one stays as it is.",
   ])(

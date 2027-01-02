@@ -103,11 +103,13 @@ export function folderExplains(words: FolderWords | undefined, message: string |
 
 /**
  * The status line while the gateway retries the model request by itself (F-082). Only a rate
- * limit is called one; any other reason the gateway names is not put into words it did not
- * give: the retry is said plainly, with its attempt.
+ * limit is called one, and only the engine's `connection`, a request with no answer, a connection's
+ * problem; any other reason is not put into words it did not give: the retry is said plainly, with
+ * its attempt.
  */
 export function retryPhrase(retry: NonNullable<Run["retry"]>): string {
   const attempt = `Retrying, attempt ${retry.attempt} of ${retry.of}`;
+  if (retry.reason === "connection") return `Connection problem. ${attempt}`;
   return retry.reason === "rate_limit" ? `Rate limited. ${attempt}` : attempt;
 }
 
@@ -1913,6 +1915,14 @@ const saysWhatToDo = (run: Pick<Run, "error">): boolean =>
   (run.error?.kind === "other" || run.error?.kind === "process-ended") &&
   run.error.detail !== undefined;
 
+/**
+ * The words of a program that never reached its model's provider: a system's code for a name not
+ * found or a network with no way there (Claude Code: "Can't reach the API server … (ENOTFOUND)"),
+ * or Codex's own "Connection failed: …". A connection refused or reset was answered, and is neither.
+ */
+const NOT_REACHED =
+  /\b(?:ENOTFOUND|EAI_AGAIN|ENETDOWN|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT)\b|^Connection failed:/;
+
 /** Why a usage-limited run stopped, where no used-up card says it: its free models, for now. */
 export const usageLimitReason = ({ free, resetsAt, message }: NonNullable<Run["error"]>): string =>
   free && resetsAt === undefined ? message : RUNS_ON_WORDS.turnUsageLimit;
@@ -1940,6 +1950,9 @@ export function failedTurnReason(
         return `The agent program isn't signed in on ${machineName(connection)}.`;
       case "auth-required":
         return "This model needs a sign-in with its provider.";
+      case "other":
+        if (NOT_REACHED.test(reason))
+          return `Couldn't reach the model's provider. Check the internet connection on ${machineName(connection)}.`;
     }
   }
   const known = run.error?.reason ?? reasonFromWords(reason);

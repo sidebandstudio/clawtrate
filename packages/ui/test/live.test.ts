@@ -1156,6 +1156,15 @@ describe("the status line while the gateway retries (F-082)", () => {
   });
 });
 
+describe("the status line while the agent's program has no connection", () => {
+  it("#9540: a request that got no answer is called a connection problem, with its attempt", () => {
+    const retrying = run({ retry: { attempt: 4, of: 10, reason: "connection" } });
+    expect(statusLineFor(retrying, transcript([retrying]), live).phrase).toBe(
+      "Connection problem. Retrying, attempt 4 of 10",
+    );
+  });
+});
+
 describe("a stop whose outcome is not known (F-468)", () => {
   it("F-468: a run Stop was asked of whose end nothing established says only that the stop was asked for", () => {
     expect(endingOf(run({ state: "stopped", stopRequestedAt: 1, outcomeKnown: false }))).toEqual({

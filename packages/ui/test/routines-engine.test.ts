@@ -812,6 +812,34 @@ describe("the Routines page on the engine", () => {
     }
   });
 
+  it("#9540: a run that failed without internet says so on its page and in the runs, naming the computer it ran on", () => {
+    const { connection } = stateOf([]);
+    const said = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+    const line = (where: string) =>
+      `Couldn't reach the model's provider. Check the internet connection on ${where}.`;
+    const failed = (more: Partial<RoutineRun>) =>
+      run({ status: "error", failure: "other", error: said, ...more });
+    const machines = [{ id: "laptop", name: "Spare laptop" }];
+    for (const [more, where] of [
+      [{ elsewhere: false }, "this Mac"],
+      [{ elsewhere: true, ranOn: "laptop" }, "Spare laptop"],
+      [{}, "the computer this bot worked on"],
+    ] as const)
+      expect(runFailure(failed(more), connection, machines)).toEqual({
+        reason: line(where),
+        details: said,
+      });
+    const state = stateOf([LISTED[0]!]);
+    const here = failed({ elsewhere: false });
+    answer([here]);
+    const shown = line("this Mac").replaceAll("'", "&#x27;");
+    expect(view(state, { routine: "r1", run: here })).toContain(
+      `<p data-testid="run-summary">${shown}</p>`,
+    );
+    answer([{ ...here, name: "Morning check", botId: "otto" } as RoutineHistoryRun]);
+    expect(view(state, { mode: "history" })).toContain(`Failed: ${shown}`);
+  });
+
   it("#7147: the engine's own guidance stands in front beside Run now, however long, never under Details", () => {
     const { connection } = stateOf([]);
     const name = "The very long name of a bot that looks after the garden ".repeat(3).trim();
