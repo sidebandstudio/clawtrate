@@ -21,7 +21,7 @@ import {
 import { timePassed } from "./recovery-words.ts";
 import { runNoteWords } from "./refusals.ts";
 import { missedOffer, planOutUntil } from "./runnable.ts";
-import { useAway, type Away } from "./away.ts";
+import { useAway } from "./away.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import {
   daysFromToday,
@@ -46,6 +46,7 @@ import {
   TEAM_HOLD,
   teamHold,
   waitingSince,
+  type Away,
 } from "./words.ts";
 
 /** "Today", "Tomorrow", "Yesterday", else "Wed, Dec 16", in the viewer's zone. */

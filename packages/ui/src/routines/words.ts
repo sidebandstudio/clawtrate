@@ -1,4 +1,11 @@
-import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
+import type {
+  Bot,
+  ConnectionState,
+  MissedWhy,
+  Routine,
+  RoutineChatFile,
+  RoutineFile,
+} from "@clawtrate/core";
 import {
   fullWhen,
   offsetAt,
@@ -14,7 +21,9 @@ import {
 } from "./schedule.ts";
 import { sizeWords } from "../bots/file-words.ts";
 import { atStart } from "../format.ts";
-import type { Away } from "./away.ts";
+
+/** Why nothing ran on the computer in use, by what is known of it (`useAway`). */
+export type Away = Record<MissedWhy | "unknown", string>;
 
 /** A routine in a notice or a question, with its bot: two bots can have one of the same name. */
 export const ofBot = (name: string, bot: string) => `“${name}” for ${bot}`;

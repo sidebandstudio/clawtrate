@@ -3,8 +3,7 @@ import type { Routine } from "@clawtrate/core";
 import { RUN_LIMIT_DIDNT_RUN } from "../bots/run-limit-words.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { ENGINE_RUN, viewerZone } from "./schedule.ts";
-import type { Away } from "./away.ts";
-import { missedWords, whenAt } from "./words.ts";
+import { missedWords, whenAt, type Away } from "./words.ts";
 
 /** How a one-time routine whose time has passed went (`isOver`), for its page. `wait` as `awayWait`. */
 export function overWords(routine: Routine, now: number, wait?: string, away?: Away): string {
