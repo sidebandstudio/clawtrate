@@ -46,6 +46,7 @@ import {
   RulesNotHeldError,
   unenforced,
 } from "../rules.ts";
+import { withEfforts, type Setting } from "./config.ts";
 import { startPrintedSignIn } from "./device-sign-in.ts";
 import { lacksKeyStore } from "./key-store.ts";
 import { acpLaunch, findAcpProgram, shortRunEnv, type AcpAgent } from "./launch.ts";
@@ -129,6 +130,15 @@ function takesOf(
 /** What a look says of the program's version (`AgentLook`): too old, too new, or not heard. */
 type VersionLook = Pick<Extract<AgentLook, { needs?: unknown }>, "needs" | "tooOld" | "untried">;
 const UNHEARD: VersionLook = { needs: "version" };
+
+/**
+ * What a session opened with no model says of the model the program runs on then: its `id`, and
+ * the session's effort setting, which is of that model.
+ */
+interface OwnModel {
+  readonly id?: string;
+  readonly effort?: Setting;
+}
 
 /** A version the program said, and of which file (`fileOf`); none when that could not be read. */
 interface SaidVersion {
@@ -488,8 +498,8 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * One question in a session of its own: the program started as `ask` holds it, with no tool
-   * server, no instructions and no question form, one prompt on the chosen model, then the
-   * conversation removed where the agent offers that and the program ended. A tool call or a
+   * server, no instructions and no question form, one prompt on the chosen model and effort, then
+   * the conversation removed where the agent offers that and the program ended. A tool call or a
    * request the agent begins fails the question and ends the program at once: nothing it said is
    * an answer. Errors name only the agent and what went wrong.
    */
@@ -510,6 +520,8 @@ export class AcpAdapter implements AgentAdapter {
         instructions: "",
         env: { ...input.env, ...ask.env, ...binding },
         ...(input.home === undefined ? {} : { home: input.home }),
+        // Set before the prompt and confirmed, as a turn's is; none leaves the program's own.
+        ...(input.effort === undefined ? {} : { effort: input.effort }),
       };
       const scripted = this.#options.start !== undefined;
       const program = scripted
@@ -579,10 +591,11 @@ export class AcpAdapter implements AgentAdapter {
   /**
    * Whether the program a session would start is there; whether it is signed in, from one short
    * run of it (`signInList`); and, when `readModels` says so, the models it lists (`modelList`),
-   * with its own default as a session it opens with no model names it. Nothing it gives is read
-   * but what those say. Its version comes first (`#lookVersion`): on one not tried here, nothing
-   * else of it runs. A program that is there and could not list its models, or a look stopped
-   * first, could not be looked at; one whose sign-in can't be read says nothing of it.
+   * with its own default as a session it opens with no model names it, and the levels of that
+   * session's effort setting on that default (`withEfforts`). Nothing it gives is read but what
+   * those say. Its version comes first (`#lookVersion`): on one not tried here, nothing else of it
+   * runs. A program that is there and could not list its models, or a look stopped first, could
+   * not be looked at; one whose sign-in can't be read says nothing of it.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const { agent } = this.#options;
@@ -686,21 +699,22 @@ export class AcpAdapter implements AgentAdapter {
         // Its own model can come from the person's state folder.
         const env = (await leavesInstall()) ? shortRunEnv(agent, input.env) : input.env;
         const own = await this.#ownModel(program, { ...input, env }, host, runOf, asked).catch(
-          () => undefined,
+          (): OwnModel => ({}),
         );
+        const listed = models.map((model) => {
+          const said = isFree?.get(model.id);
+          return {
+            ...model,
+            isDefault: model.id === own.id,
+            ...(said === undefined ? {} : { free: said }),
+          };
+        });
         return {
           found: true,
           ...known,
           ...needed(),
           ...free,
-          models: models.map((model) => {
-            const said = isFree?.get(model.id);
-            return {
-              ...model,
-              isDefault: model.id === own,
-              ...(said === undefined ? {} : { free: said }),
-            };
-          }),
+          models: withEfforts(listed, own.id, own.effort),
         };
       } catch {
         return COULD_NOT_LOOK;
@@ -754,8 +768,9 @@ export class AcpAdapter implements AgentAdapter {
   /**
    * The rest of a look at an agent whose models are a session's (`sessionModels`): signed in as
    * its own run said, else as a session it opens says, refused for want of a sign-in or not; then,
-   * when `readModels` says so, the models that session lists, its current one marked as its own.
-   * A session that could not open, or listed nothing usable, could not be looked at.
+   * when `readModels` says so, the models that session lists, its current one marked as its own
+   * and given the levels of its effort setting. A session that could not open, or listed nothing
+   * usable, could not be looked at.
    */
   async #lookInSession(
     program: string,
@@ -800,10 +815,11 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   /**
-   * The models a session lists, read by the agent's `sessionModels`: one opened with no model,
-   * given no instructions or tools, sent no prompt, then deleted where the agent offers that and
-   * closed. `signed-out` when the agent refused it for want of a sign-in, by the protocol's own
-   * code; undefined when it could not open, or listed nothing usable.
+   * The models a session lists, read by the agent's `sessionModels`, its current one given the
+   * levels of its effort setting (`withEfforts`): one opened with no model, given no instructions
+   * or tools, sent no prompt, then deleted where the agent offers that and closed. `signed-out`
+   * when the agent refused it for want of a sign-in, by the protocol's own code; undefined when it
+   * could not open, or listed nothing usable.
    */
   async #sessionModels(
     program: string,
@@ -822,8 +838,9 @@ export class AcpAdapter implements AgentAdapter {
       return signedOut ? "signed-out" : undefined;
     }
     try {
-      const setting = session.settings.model;
-      return setting === undefined ? undefined : read(setting.values, setting.current);
+      const { model, effort } = session.settings;
+      const models = model === undefined ? undefined : read(model.values, model.current, effort);
+      return models && withEfforts(models, model?.current, effort);
     } finally {
       // Out of the person's list of conversations, where the agent offers that.
       await session.remove().catch(() => undefined);
@@ -833,9 +850,10 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * The model the program runs on when none is chosen, as a session it opens with no model names
-   * it; undefined when it names none. That session is given no instructions or tools, sends no
-   * prompt and is closed at once, then removed with the program's own command where it has one
-   * (`removeConversation`), so the person's list of conversations doesn't keep it.
+   * it, and that session's effort setting, which is of that model; each left out when the session
+   * has none. That session is given no instructions or tools, sends no prompt and is closed at
+   * once, then removed with the program's own command where it has one (`removeConversation`), so
+   * the person's list of conversations doesn't keep it.
    */
   async #ownModel(
     program: string,
@@ -843,8 +861,8 @@ export class AcpAdapter implements AgentAdapter {
     host: LaunchHost,
     runOf: (args: readonly string[]) => Promise<string | undefined>,
     version: string | undefined,
-  ): Promise<string | undefined> {
-    if (input.signal.aborted) return undefined;
+  ): Promise<OwnModel> {
+    if (input.signal.aborted) return {};
     const { agent } = this.#options;
     const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
     const launch = launchWith(agent, program, asked, host);
@@ -853,7 +871,11 @@ export class AcpAdapter implements AgentAdapter {
     const session = await opening;
     const conversation = session.conversationId;
     try {
-      return session.settings.model?.current;
+      const { model, effort } = session.settings;
+      return {
+        ...(model?.current === undefined ? {} : { id: model.current }),
+        ...(effort && { effort }),
+      };
     } finally {
       await session.close();
       const remove =
@@ -929,7 +951,7 @@ function failureOf(failure: TurnFailure): AskOnceAnswer | undefined {
     case "auth_required":
       return { failure: { kind: "not_signed_in" } };
     case "model_refused":
-      return { failure: { kind: "model_refused" } };
+      return { failure: { kind: failure.effort ? "effort_refused" : "model_refused" } };
     case "other":
       return failure.requestLimit ? { failure: { kind: "program_limit" } } : undefined;
     default:
