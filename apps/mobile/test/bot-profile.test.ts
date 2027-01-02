@@ -2268,7 +2268,7 @@ async function knowledge(manage = true, computer?: string) {
   }));
   const list: BotReferences = { files: [trip], memory: [], steps: [] };
   const references = vi.fn(async () => list);
-  const memoryReads = vi.fn(async () => ({ items: [] }));
+  const memoryReads = vi.fn(async () => ({ items: [], unread: [] }));
   const read = vi.fn(async () => ({ name: trip.name, text: "Pack" }));
   const write = vi.fn(async (_command: BridgeCommand) => {});
   const send = async (command: BridgeCommand) => {
@@ -2935,7 +2935,7 @@ async function memoryPreview(read: () => Promise<TurnContext>) {
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token: "sample-secret" }));
   const send = vi.fn(async (command: BridgeCommand) => {
-    if (command.type === "listMemoryItems") return { items: [] };
+    if (command.type === "listMemoryItems") return { items: [], unread: [] };
     if (command.type === "listMemory") return { files: [] };
     if (command.type === "readBotJob")
       return { job: null, stamp: gatewayStamp(client.state.connection) };

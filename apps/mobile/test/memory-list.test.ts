@@ -58,6 +58,7 @@ const list = (
       usesProfile: true,
       missingFolder,
       files,
+      unread: [],
       preview: () => {},
       open,
     },

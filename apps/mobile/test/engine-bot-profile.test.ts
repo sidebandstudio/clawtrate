@@ -1016,6 +1016,37 @@ describe("a bot's profile on the engine", () => {
     }
   });
 
+  it("#9460: a memory the engine can't read says so with Try again, never that nothing is saved", async () => {
+    const chosen = await pip();
+    const memory = join(chosen.home, "bots", chosen.botId, "MEMORY.md");
+    writeFileSync(memory, "- Water at dawn.\n".repeat(70_000));
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    expect(tree(view)).toContain("Couldn't read this.");
+    expect(tree(view)).not.toContain("Nothing saved yet.");
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-add-bot"));
+    const list = () =>
+      JSON.stringify(
+        view.root
+          .findByProps({ testID: "memory-list" })
+          .findAll((node) => node.type === ("Text" as never))
+          .map((node) => node.props.children as unknown),
+      );
+    expect(list()).toMatch(/Couldn't read this\. The file is too large\./);
+    // About you is empty and says so.
+    expect(list().split("Nothing saved yet.")).toHaveLength(2);
+    writeFileSync(memory, "- Water at dawn.\n");
+    // A press while the page's first read is still out joins that one: press until it reads again.
+    await vi.waitFor(async () => {
+      await act(async () =>
+        view.root.findAllByProps({ label: "Try again" })[0]?.props.onPress({ nativeEvent: {} }),
+      );
+      expect(list()).toContain("Water at dawn.");
+    });
+    expect(list()).not.toContain("Couldn't read this.");
+  });
+
   it("#4600: adding a rule keeps the rule and file limit received before the phone redraws", async () => {
     const chosen = await pip();
     const { botId } = chosen;
