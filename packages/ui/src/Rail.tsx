@@ -517,11 +517,11 @@ function RoutineRunsRow({
   );
 }
 
-/** Whether the routine's last run, after those in its row, failed before it made a task. */
+/** Whether the routine's last run failed before it sent anything: its chat, if any, has only why. */
 const failedUnlisted = (row: RoutineGroup, routine: Routine | undefined): boolean =>
   routine?.lastFailure === "not-started" &&
   routine.lastRunAt !== null &&
-  routine.lastRunAt > row.runs[0]!.routine!.at;
+  routine.lastRunAt >= row.runs[0]!.routine!.at;
 
 /**
  * A row's menu as a control of its own, for touch, where there is no right-click

@@ -1287,8 +1287,11 @@ export type SentThreadLink = {
 
 /** The due time of a routine, alongside the original text for readers that use it. */
 export type MissedRun = {
-  /** `routine-plan-out`: not run because its bot's plan was used up, which `plan` tells of. */
-  kind: "routine-missed" | "routine-plan-out";
+  /**
+   * `routine-plan-out`: not run because its bot's plan was used up, which `plan` tells of.
+   * `routine-away`: a one-time one whose bot's computer wasn't connected, as the line's text says.
+   */
+  kind: "routine-missed" | "routine-plan-out" | "routine-away";
   routineId: string;
   name: string;
   dueAt: number | null;

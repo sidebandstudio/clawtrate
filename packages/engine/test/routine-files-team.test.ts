@@ -227,6 +227,21 @@ it("#6571: a held team is said first, and neither way back undoes the other or r
   expect(e.ran(checkInId)).toEqual([]);
 });
 
+it("#9532: a time that finds a team's file gone says once in its chat to remove it", () => {
+  const e = held();
+  const { id: checkInId } = e;
+  e.due(checkInId);
+  e.ok("checkin.confirmTeam", { checkInId, proof: e.proof(checkInId) });
+  for (const lost of [[e.fileId], []]) expect(e.due(checkInId, lost)).toBe(0);
+  const said = e.db.prepare("SELECT task_id, text FROM messages WHERE check_in_id = ?");
+  expect(said.all(checkInId).map((row) => ({ ...row }))).toEqual([
+    {
+      task_id: e.taskId,
+      text: `“Count” didn't run: ${NAME} is missing. Remove it in Routines.`,
+    },
+  ]);
+});
+
 it.each(["bytes", "id", "lost"])(
   "#6571: a file's changed %s makes a reviewed team stale, and turns nothing on",
   (what) => {

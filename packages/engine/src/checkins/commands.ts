@@ -3,6 +3,7 @@ import { canPause, helperRemovalMark } from "./helper.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamHold, teamTargetRefusal } from "./team-target.ts";
 import { verifyTeamCreate } from "./team-create.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
+import { whyNotReady } from "../bots/record.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
 import { planOutUntil, subscriptionName } from "../subscriptions/record.ts";
@@ -17,12 +18,14 @@ import {
 import { routinePastLimit } from "../turns/run-limit.ts";
 import { personPastWeek, routinePastWeek } from "../turns/week-limit.ts";
 import {
+  CHOICE_NEEDED_LINE,
   isOffered,
   MAX_MESSAGE_FILES,
   MAX_SENT_FILE_BYTES,
   MISSED_REASONS,
   NOT_OFFERED_LINE,
   PLAN_SKIPPED,
+  SLASH_COMMAND_LINES,
   TEAM_UNCONFIRMED,
   type ChatService,
   type MissedWhy,
@@ -313,7 +316,7 @@ function run(
     return (taskId = made);
   };
   /** A line about a run that didn't happen, in the chat its runs go to. */
-  const say = (words: string, missedRun: NonNullable<Message["missedRun"]>): void => {
+  const say = (words: string, missedRun?: NonNullable<Message["missedRun"]>): void => {
     const at = task();
     const ordinal = (state.messages(at).at(-1)?.ordinal ?? 0) + 1;
     const payload = {
@@ -323,7 +326,7 @@ function run(
       ordinal,
       checkInId: checkIn.id,
       text: words,
-      missedRun,
+      ...(missedRun && { missedRun }),
     };
     events.push({ kind: "message.sent", taskId: at, payload });
   };
@@ -342,6 +345,29 @@ function run(
   let reason: string | null = null;
   let turnId: string | null = null;
   const last = state.lastSentRun(checkIn.id);
+  /**
+   * Why a planned run couldn't start, with what puts it right. Each reason is said once, until a
+   * run has started since: a routine that stays so would leave a line at every time it comes due.
+   */
+  const sayWhy = (why: string): void => {
+    if (tickAt === undefined) return;
+    const latest = state.lastRunWithTask(checkIn.id)?.taskId ?? null;
+    const words = `didn't run: ${why}`;
+    const told = (latest === null ? [] : state.messages(latest)).some(
+      (message) =>
+        message.checkInId === checkIn.id &&
+        message.role === "system" &&
+        message.createdAt > (last?.firedAt ?? 0) &&
+        message.text.endsWith(words),
+    );
+    if (told) return;
+    const chat = taskId ?? missedTask ?? openTask(state, checkIn, latest)?.id ?? null;
+    // Under a brief, the app says already why the next one wasn't written.
+    if (checkIn.purpose === "brief" && chat !== null && state.messages(chat).some((m) => m.brief))
+      return;
+    taskId = chat;
+    say(`“${checkIn.name}” ${words}`);
+  };
   const lastTurn = last?.turnId == null ? undefined : state.turn(last.turnId);
   // A run by hand holds up no planned one: in one chat that waits behind it, else both work.
   const holdsUp = tickAt === undefined || state.lastPlannedRun(checkIn.id)?.id === last?.id;
@@ -375,6 +401,15 @@ function run(
     // Nothing is made for it: it would only wait for the machine, and never runs elsewhere.
     status = "skipped-away";
     reason = away;
+    // A one-time routine has no next time, and is off from now on.
+    if (checkIn.schedule.kind === "once") {
+      taskId ??=
+        openTask(state, checkIn, state.lastRunWithTask(checkIn.id)?.taskId ?? null)?.id ?? null;
+      say(`“${checkIn.name}” didn't run: ${away}`, {
+        ...missedFields(checkIn, due),
+        kind: "routine-away",
+      });
+    }
   } else if (
     holdsUp &&
     !givesWay &&
@@ -395,10 +430,25 @@ function run(
   } else if (!ready(state, checkIn.botId)) {
     status = "failed";
     reason = `${state.bot(checkIn.botId)?.name ?? "The bot"} wasn't ready to run it.`;
+    const bot = state.bot(checkIn.botId);
+    if (bot !== undefined && bot.status !== "removed")
+      sayWhy(
+        bot.failure === "missing"
+          ? `${whyNotReady(bot)} Put it back, or remove ${bot.name}.`
+          : whyNotReady(bot),
+      );
   } else if (unrunnable !== undefined) {
-    // Nothing is made for it: no task, message or turn.
+    // No turn is made for it, and no message of the routine's.
     status = "failed";
     reason = unrunnable;
+    const { name, agent } = state.bot(checkIn.botId)!;
+    sayWhy(
+      unrunnable === CHOICE_NEEDED_LINE
+        ? `${name} has no model chosen. Choose one in ${name}'s settings.`
+        : unrunnable === SLASH_COMMAND_LINES[agent]
+          ? `Its message starts with a slash command, which ${name} doesn't take. Change it in Routines to start with a word.`
+          : unrunnable,
+    );
   } else if (pastLimit !== undefined) {
     // Skipped, never kept for later: only the bot's chat and the routine's row say so.
     status = "skipped-run-limit";
@@ -424,10 +474,15 @@ function run(
         plan,
       });
   } else if (lost.length > 0) {
-    // Nothing is made for it, and no other file of that name is taken. Until it is chosen again
-    // the times it comes due pass without a word (`checkin.fire`): this is the one time it is said.
+    // No other file of that name is taken. Until it is chosen again the times it comes due pass
+    // without a word (`checkin.fire`): this is the one time it is said.
     status = "failed";
     reason = lostLine(lost);
+    // A routine in a bot team's chat takes no other file: it can only let this one go.
+    const team =
+      checkIn.target === "one-task" &&
+      state.scheduledTeam(checkIn.id, checkIn.taskId ?? undefined) !== undefined;
+    sayWhy(lostLine(lost, (it) => `${team ? `Remove ${it}` : `Choose ${it} again`} in Routines`));
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};

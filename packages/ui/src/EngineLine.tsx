@@ -119,9 +119,12 @@ const CHANGED_OPENS: Record<BotChangedPart["what"], BotSettingsPart> = {
 
 export function MissedRunLine({
   line,
+  text,
   announce,
 }: {
   line: MissedRun;
+  /** The engine's own words, which name the computer that wasn't connected. */
+  text?: string;
   announce: (text: string) => void;
 }) {
   const { connection } = useCardEnv();
@@ -130,17 +133,20 @@ export function MissedRunLine({
   const { plan } = line;
   const account = plan && accounts.find((each) => each.subscription === plan.id);
   const ahead = useNowUntil([plan?.until]) < (plan?.until ?? 0);
-  const words = missedRunWords(
-    line,
-    now,
-    awayLine(connection, line.why),
-    plan && {
-      plan: account ? providerName(account, accounts) : plan.name,
-      // The clock alone on the day it was due, however much later the line is read.
-      until: untilWords(plan.until, line.dueAt ?? now),
-      still: ahead && account?.out?.skips === true,
-    },
-  );
+  const words =
+    line.kind === "routine-away"
+      ? (text ?? null)
+      : missedRunWords(
+          line,
+          now,
+          awayLine(connection, line.why),
+          plan && {
+            plan: account ? providerName(account, accounts) : plan.name,
+            // The clock alone on the day it was due, however much later the line is read.
+            until: untilWords(plan.until, line.dueAt ?? now),
+            still: ahead && account?.out?.skips === true,
+          },
+        );
   if (words === null) return null;
   return (
     <RunMissed line={line} announce={announce}>

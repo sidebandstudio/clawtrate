@@ -3822,6 +3822,18 @@ describe("a routine's message", () => {
     expect(items[1]?.blocks).toEqual([{ kind: "text", text }]);
   });
 
+  it("#9532: a one-time run skipped as its computer wasn't connected carries its routine, and keeps the engine's words", () => {
+    const text = "“A_B” didn't run: Studio wasn't connected.";
+    const fields = { kind: "routine-away", name: "A_B", dueAt: 5, timeZone: "UTC", wallAt: 5 };
+    const sent = { messageId: "s1", ordinal: 1, role: "system", checkInId: "c1", status: "whole" };
+    const said = event("message.sent", { ...sent, text, missedRun: fields });
+    const [item] = transcriptOf("t1", applyEvents(empty, [said]), 5).items;
+    expect(item).toMatchObject({
+      blocks: [{ kind: "text", text }],
+      missedRun: { ...fields, routineId: "c1" },
+    });
+  });
+
   it("#6703: a line for several missed days carries how many, the first and why, and leaves out what it can't read", () => {
     const row = { role: "system", checkInId: "c1", status: "whole", text: "Missed" };
     const fields = { kind: "routine-missed", name: "A_B", dueAt: 9, timeZone: "UTC", wallAt: 9 };

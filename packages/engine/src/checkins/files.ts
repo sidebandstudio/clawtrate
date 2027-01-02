@@ -257,13 +257,16 @@ const goneBack = (name: string): string =>
 export const sameFiles = (current: readonly RoutineFile[] = [], chosen: readonly Chosen[]) =>
   current.length === chosen.length && chosen.every(({ id }, at) => current[at]!.id === id);
 
-/** Why a routine doesn't run: the files it kept that are gone, by name. */
-export function lostLine(files: readonly RoutineFile[]): string {
+/** Why a routine doesn't run: the files it kept that are gone, by name, and what to do with `it`. */
+export function lostLine(
+  files: readonly RoutineFile[],
+  way = (it: string) => `Choose ${it} again`,
+): string {
   const names = files.map((file) => shownName(file.name));
   const last = names.at(-1)!;
   return names.length === 1
-    ? `${last} is missing. Choose it again.`
-    : `${names.slice(0, -1).join(", ")} and ${last} are missing. Choose them again.`;
+    ? `${last} is missing. ${way("it")}.`
+    : `${names.slice(0, -1).join(", ")} and ${last} are missing. ${way("them")}.`;
 }
 
 /**

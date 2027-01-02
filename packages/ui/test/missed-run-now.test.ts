@@ -64,6 +64,7 @@ async function drawn(
   line = last,
   accounts: Partial<ClawtrateState["accounts"]> = {},
   more: Partial<ClawtrateState> = {},
+  text?: string,
 ) {
   let state = {
     ...initialState,
@@ -107,6 +108,7 @@ async function drawn(
           value: env,
           children: createElement(MissedRunLine, {
             line,
+            ...(text !== undefined && { text }),
             announce: (text: string) => void said.push(text),
           }),
         }),
@@ -286,6 +288,34 @@ describe("Run now on a missed run's line", () => {
     expect(textOf(line.button()!)).toBe("Run once now");
     await line.press();
     expect(line.words()).toContain("Starting a run. It stays paused.");
+  });
+});
+
+describe("Run now on the line of a one-time run whose computer wasn't connected", () => {
+  const line: MissedRun = { ...last, kind: "routine-away" };
+  const once: Routine = {
+    ...routine,
+    ...{ enabled: false, lastSkip: "away" },
+    schedule: { kind: "at", expr: null, tz: null, everyMs: null, at: null, name: null } as never,
+  };
+  const text = "“Morning brief” didn't run: Studio wasn't connected.";
+
+  it("#9532: says it in the engine's words, which name that computer, and runs it on a press", async () => {
+    const drew = await drawn(once, line, {}, {}, text);
+    expect(drew.words()[0]).toBe(text);
+    await drew.press();
+    expect(drew.sent).toMatchObject([{ type: "runRoutineNow", id: "brief" }]);
+  });
+
+  it("#9532: isn't offered once it ran, or for another kind of skip", () => {
+    const items = [{ id: "m", missedRun: line }] as unknown as Transcript["items"];
+    const offered = (held: Routine, on = line) =>
+      runsMissed(on, { taskKey: "chat-1", items }, [held], [], connection);
+    expect(offered(once)).toBe(once);
+    expect(offered({ ...once, lastStatus: "ok" })).toBeNull();
+    expect(offered({ ...once, lastSkip: "missed" })).toBeNull();
+    // Nor does a skip for it bring back the button of an older missed line.
+    expect(runsMissed(last, here, [{ ...routine, lastSkip: "away" }], [], connection)).toBeNull();
   });
 });
 
