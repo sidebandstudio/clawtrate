@@ -51,7 +51,12 @@ import { CHAT_THREADS_MIGRATION, MIGRATIONS, migrateTo, openDatabase } from "../
 import { createLibrary } from "../src/library/library.ts";
 import { createSituation, type Told } from "../src/situation.ts";
 import { createFileStore } from "../src/tools/files.ts";
-import { CANT_ONLY_ANSWER, ONLY_ANSWERS_HERE } from "../src/chat/work.ts";
+import {
+  CANT_ONLY_ANSWER,
+  ONLY_ANSWERS_HERE,
+  otherAgentLine,
+  programCantLine,
+} from "../src/chat/work.ts";
 import type { ToolGrants } from "../src/turns/runner.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { addPerson, recordPath } from "./helpers.ts";
@@ -120,7 +125,8 @@ async function open({
     botsRoot,
     on: true,
     limits: true,
-    tooOld: false,
+    /** Why its program can't be held to only answering, while it can't. */
+    cant: undefined as CantAnswerOnlyError | undefined,
     /** Called at each step's read of what still holds, before the record is read. */
     onStep: () => {},
     /** What each session was opened with and found in its folder, and what its turns were given. */
@@ -160,7 +166,7 @@ async function open({
       ...(f.limits && { answersOnly: true as const }),
     }),
     async openSession(input) {
-      if (f.tooOld) throw new CantAnswerOnlyError();
+      if (f.cant) throw f.cant;
       f.opened.push({ ...input, found: readdirSync(input.cwd) });
       const id = `session-${f.opened.length}`;
       await f.opening();
@@ -1547,8 +1553,21 @@ it("#4187: only a bot here, on an agent that can be held to only answering, is l
 });
 
 for (const [why, change, line] of [
-  ["its agent can't be held to it", (f: Engine) => (f.limits = false), CANT_ONLY_ANSWER],
-  ["its agent's program can't", (f: Engine) => (f.tooOld = true), CANT_ONLY_ANSWER],
+  [
+    "its agent can't be held to it",
+    (f: Engine) => (f.limits = false),
+    otherAgentLine("Maple", "Codex"),
+  ],
+  [
+    "its agent's program can't",
+    (f: Engine) => (f.cant = new CantAnswerOnlyError()),
+    CANT_ONLY_ANSWER,
+  ],
+  [
+    "its agent's program is too old",
+    (f: Engine) => (f.cant = new CantAnswerOnlyError({ needs: "2.1.337" })),
+    programCantLine({ needs: "2.1.337" }, "Maple", "Codex", "this computer"),
+  ],
   [
     "its bot works on another computer now",
     (f: Engine) => f.db.exec("UPDATE bots SET works_on = 'mac-2'"),

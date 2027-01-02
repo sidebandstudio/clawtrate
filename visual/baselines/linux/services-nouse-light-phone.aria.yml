@@ -7,7 +7,7 @@
   - group "Links":
     - heading "Links" [level=4]
     - button "Link a channel"
-    - text: Your direct messages with Clawtrate Goes to Marlow.
+    - text: Your direct messages with Clawtrate Marlow runs on Codex. Only Claude Code bots can answer here for now.
     - button "Change bot, Your direct messages with Clawtrate": Change bot
     - button "Unlink, Your direct messages with Clawtrate": Unlink
     - text: Let Marlow use its tools and accounts Not possible with Codex yet.

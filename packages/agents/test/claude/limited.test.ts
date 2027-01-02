@@ -388,4 +388,20 @@ describe("a session that answers from what it is given alone", () => {
     await expect(adapter.openSession(INPUT)).rejects.toThrow(CantAnswerOnlyError);
     expect(opened).toEqual([]);
   });
+
+  it.each([
+    ["2.1.336", { needs: "2.1.337" }],
+    ["2.1.337-beta.1", undefined],
+    ["2.1.337", { managed: true }],
+  ])(
+    "#9523: one that isn't opened on Claude Code %s says what keeps it from it, where that is known",
+    async (version, why) => {
+      const managed = why && "managed" in why ? claude.path : undefined;
+      const { adapter } = standIn([], version, managed);
+      await expect(adapter.openSession(INPUT)).rejects.toMatchObject({
+        name: "CantAnswerOnlyError",
+        why,
+      });
+    },
+  );
 });

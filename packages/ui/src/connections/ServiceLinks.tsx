@@ -68,6 +68,7 @@ import {
   askUseMeans,
   endedNote,
   filesWords,
+  goesLine,
   movedWords,
   needsWords,
   noBotsLine,
@@ -79,6 +80,7 @@ import {
   SERVICE_WORDS,
   troubleLine,
   whereWords,
+  whyNot,
 } from "./service-words.ts";
 import { ACCESS_WORDS, changeFailed } from "./words.ts";
 import "./services.css";
@@ -609,7 +611,7 @@ export function useServiceLinks({
     <>
       {groups.map((group, at) => {
         const { bots: answering, key, open, where } = places[at]!;
-        const needs = groupNeeds(links, group.links);
+        const needs = groupNeeds(links, group.links, bots);
         const stands = standing(group.service);
         return (
           <ConnectionRow
@@ -695,7 +697,7 @@ export function useServiceLinks({
       // What the service will ask for stays beside the button that opens it.
       line={
         <>
-          {noBotsLine(links, bots) ?? SERVICE_WORDS.permission[service]}
+          {noBotsLine(links, bots, service, state) ?? SERVICE_WORDS.permission[service]}
           {(stands ?? (unlinked === service || null)) && (
             <span className="cx-second">{stands ?? SERVICE_WORDS.unlinked}</span>
           )}
@@ -738,7 +740,7 @@ export function useServiceLinks({
             ? SERVICE_WORDS.outdatedFirst(service, machineName(state.connection))
             : outdated
               ? SERVICE_WORDS.outdatedLine(service, machineName(state.connection))
-              : SERVICE_WORDS.unreachableLine
+              : SERVICE_WORDS.unreachableLine(machineName(state.connection))
         }
         testId="service-unreachable"
       >
@@ -930,9 +932,7 @@ export function useServiceLinks({
     const line =
       trouble !== null
         ? troubleLine({ ...link, trouble }, bot)
-        : link.by === null
-          ? SERVICE_WORDS.goesTo(bot)
-          : SERVICE_WORDS.othersGoesTo(bot, link.by);
+        : goesLine(links, link, { ...face, name: bot }, state);
     const own = link.by === null && trouble !== "cleanup";
     const mine = own && trouble === null;
     const repair =
@@ -1381,12 +1381,24 @@ const answeredBy = (links: readonly ServiceLink[], botId: string) =>
 const outOfReach = ({ reachable }: ServiceLinksState, links: readonly ServiceLink[]) =>
   !reachable && links.some(({ trouble }) => trouble === null);
 
-/** What a workspace's links need, for its row on the list: the first of its own that doesn't answer. */
-export function groupNeeds(state: ServiceLinksState, links: readonly ServiceLink[]) {
+/**
+ * What a workspace's links need, for its row on the list: the first of its own that doesn't answer,
+ * else one whose bot can't until something is changed (`goesLine`).
+ */
+export function groupNeeds(
+  state: ServiceLinksState,
+  links: readonly ServiceLink[],
+  bots: readonly Pick<Bot, "id" | "worksOn">[] = [],
+) {
   if (outOfReach(state, links)) return state.outdated ? "outdated" : "unreachable";
   for (const link of links) {
     const trouble = stoppedBy(link, links);
     if (link.by === null && trouble !== null && trouble !== "cleanup") return trouble;
   }
-  return null;
+  const cannot = ({ botId, by, trouble }: ServiceLink) => {
+    if (by !== null || trouble !== null) return false;
+    const why = whyNot(state, bots.find((each) => each.id === botId) ?? { id: botId });
+    return why?.agent !== undefined || why?.computer !== undefined;
+  };
+  return links.some(cannot) ? "bot" : null;
 }

@@ -1683,6 +1683,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           changed: () => {
             for (const changed of chatsChanged) changed();
           },
+          computerName: names.own,
           ...(log && { log }),
         });
         for (const changed of chatsChanged) changed();

@@ -98,6 +98,21 @@ it("#9167: linking ends here as soon as the person cancels in the browser, and n
   await soon(() => expect(engine.links()?.linking).toMatchObject(chosen));
 });
 
+it("#9523: a bot that can't be linked any more is named, and another is asked for", async () => {
+  const service = await chatService();
+  let can: object = {};
+  const engine = await chatEngine(service, { can: () => can });
+  const linkId = await engine.link();
+  can = { answersOnly: undefined };
+  await expect(engine.call("bot", { linkId, botId: "cedar", was: "maple" })).rejects.toThrow(
+    "Cedar can't be linked any more. Choose another bot.",
+  );
+  await expect(engine.call("bot", { linkId, botId: "gone", was: "maple" })).rejects.toThrow(
+    "That bot can't be linked any more. Choose another bot.",
+  );
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, botId: "maple" }]);
+});
+
 it("#4187: once direct messages in Slack are linked, the card has the app's id where the service gave it, and a channel's has none", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

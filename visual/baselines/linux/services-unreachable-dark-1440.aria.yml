@@ -29,7 +29,7 @@
   - button "Back to Connections": Connections
   - heading "Slack" [level=3]
   - button "Manage Slack"
-  - text: Harbour Press Slack workspace Slack can't reach your bots Clawtrate's server and your computer can't reach each other right now, so your bots can't answer.
+  - text: Harbour Press Slack workspace Slack can't reach your bots Clawtrate's server and Devbox can't reach each other right now, so your bots can't answer. Check the internet connection on Devbox.
   - button "Try again"
   - group "Links":
     - heading "Links" [level=4]
