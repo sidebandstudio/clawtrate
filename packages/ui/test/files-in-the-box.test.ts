@@ -83,6 +83,8 @@ function hostOf(write?: Promise<void>, maxTotalBytes = ENGINE_ATTACHMENTS.maxTot
     store,
     sent,
     picture: async (): Promise<unknown> => ({ status: "gone" }),
+    /** What the engine gives of a document that was sent. */
+    document: async (): Promise<unknown> => ({ status: "failed", message: "It didn't load." }),
     /** How often a file was handed over. */
     handed: 0,
     /** The computer in front, and each file by the one it was handed over on, as the desktop keeps it. */
@@ -107,6 +109,7 @@ function hostOf(write?: Promise<void>, maxTotalBytes = ENGINE_ATTACHMENTS.maxTot
     }
     sent.push(command);
     if (command.type === "readSentPicture") return host.picture();
+    if (command.type === "readChatFile") return host.document();
     if (command.type === "keepAttachments") return store.renew(command.attachmentIds);
     if (command.type === "storeAttachments") {
       if (!write) return null;
@@ -430,6 +433,62 @@ it("#7449: Up restores a picture-only message with its original bytes and sends 
       index: 0,
     }),
   );
+  await at.close();
+});
+
+it("#9587: Up brings a message back with its PDF, which goes again only as the person presses Return", async () => {
+  const host = hostOf();
+  const pdf = { fileName: "beds.pdf", mimeType: "application/pdf", sizeBytes: 3, fileId: "f1" };
+  const transfer = { data: "YWJj", chunks: 1, id: null };
+  host.document = async () => ({ ...{ status: "content", bytes: 3 }, mimeType: "x/y", transfer });
+  host.answer = async () => ({ messageId: "m1" });
+  const at = await box(engineId(), host, { text: "Read this", attachments: [pdf] });
+  await at.add(pdf.fileName, "abc", pdf.mimeType);
+  await at.press();
+  host.store.release(host.holds());
+  await at.press("ArrowUp");
+  await until(() => host.holds().length === 1, "the PDF held again");
+  await settled();
+  expect(host.sent).toContainEqual(
+    expect.objectContaining({ type: "readChatFile", key: "t1", artifactId: "f1" }),
+  );
+  expect(at.chips()).toEqual([expect.not.stringContaining("Already sent")]);
+  expect(host.store.get(host.holds())).toMatchObject([
+    { fileName: pdf.fileName, mimeType: pdf.mimeType, content: "YWJj" },
+  ]);
+  expect(host.messages()).toHaveLength(1);
+  await at.press();
+  expect(host.messages()).toHaveLength(2);
+  const [first, second] = host.messages();
+  expect(second).toMatchObject({ text: "Read this", attachmentIds: host.holds() });
+  expect(second!.sendId).not.toBe(first!.sendId);
+  await at.close();
+});
+
+it.each([
+  {
+    what: "the engine no longer has says that it wasn't kept",
+    read: { status: "failed", message: "", gone: true },
+    said: "Wasn't kept. Add it again.",
+  },
+  {
+    what: "is too large to read back is still to be added again",
+    read: { status: "too-large", limit: 1 },
+    said: "Already sent. Add it again to send it twice.",
+  },
+])("#9587: a sent PDF that $what", async ({ read, said }) => {
+  const host = hostOf();
+  const pdf = { fileName: "beds.pdf", mimeType: "application/pdf", sizeBytes: 3, fileId: "f1" };
+  host.document = async () => read;
+  host.answer = async () => ({ messageId: "m1" });
+  const at = await box(engineId(), host, { text: "Read this", attachments: [pdf] });
+  await at.add(pdf.fileName, "abc", pdf.mimeType);
+  await at.press();
+  await at.press("ArrowUp");
+  await settled();
+  expect(at.chips()).toEqual([expect.stringContaining(said)]);
+  await at.press();
+  expect(host.messages()).toHaveLength(1);
   await at.close();
 });
 
