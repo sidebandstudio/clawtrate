@@ -337,6 +337,17 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     expect(all(renderer, "duplicate")).toHaveLength(0);
   });
 
+  it("#9464: on iPhone, a second Duplicate offers a name no bot has, and makes the copy with it", async () => {
+    const { chat, renderer, opened } = await home();
+    await bot(chat.me, "Otto copy", "Looks after the house.");
+    await settle(() => named(chat, "Otto copy") !== undefined);
+    await choose(renderer, "Duplicate…");
+    expect(one(renderer, "duplicate-name").props.value).toBe("Otto copy 2");
+    await press(one(renderer, "duplicate-send"));
+    await settle(() => opened.length > 0);
+    expect(opened).toEqual([named(chat, "Otto copy 2")!.id]);
+  });
+
   it("on iPhone, Duplicate of a bot that asks, where its agent can't yet, says why and makes nothing", async () => {
     const chat = await engineChat([]);
     const drawn = (permissions: "ask" | "full") =>

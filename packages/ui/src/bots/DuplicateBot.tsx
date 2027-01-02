@@ -75,7 +75,7 @@ export function DuplicateBot({
       ? null
       : sheetKey(connection.gatewayId, bot.id, "duplicate-bot", bot.id),
   );
-  const [first] = useState(() => defaultCopyName(bot.name));
+  const [first] = useState(() => defaultCopyName(bot.name, bots));
   const [name, setName] = useState(() => (keptAs && keptSheet<string>(keptAs)) ?? first);
   const over = useKeptSheet(
     keptAs,
