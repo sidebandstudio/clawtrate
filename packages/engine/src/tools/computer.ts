@@ -945,6 +945,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           return { text: LOOK_FIRST, forPerson: macInputLine(action.action, "setup") };
         }
         start();
+        let granted = false;
+        let silent = 0;
         // Only the active app can confirm the grant and take the discarded setup frame.
         if (missing && !signal.aborted && allowed())
           result = await askMac(() => host.perform({ action: "check" }, signal));
@@ -1068,9 +1070,18 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             result = await askMac(() => host.perform({ action: "check" }, signal));
             continue;
           }
+          // macOS can be slow for a moment after it was turned on, while System Settings offers to
+          // reopen the app. Nothing was done on the Mac yet, so a few silent looks are no answer.
+          if (granted && result.status === "check-timeout" && ++silent < SILENT_LOOKS) {
+            await sleep(750, undefined, { signal }).catch(() => undefined);
+            if (signal.aborted) break;
+            result = await askMac(() => host.perform({ action: "check" }, signal));
+            continue;
+          }
           if (result.status !== "accessibility" && result.status !== "recording") break;
           missing = result.status;
           result = await waitForGrant(context, run, missing, signal);
+          granted = result.status === "ready";
         }
         // Losing an app that never opened ends the run too, but nobody pressed Stop.
         if (result.status === "unopened" && !context.signal.aborted) {

@@ -207,6 +207,36 @@ it("#7040: a Mac that stays silent after a press closes the card too, and an ans
   expect(await s.requests()).toMatchObject([{ id: requestId, status: "closed" }]);
 }, 20_000);
 
+it.each([
+  ["goes on once the Mac answers", 2, undefined],
+  ["ends once the Mac stays silent", Infinity, "This Mac didn't answer in time. Try again."],
+] as const)(
+  "#7040: right after a permission is turned on, a run %s",
+  async (_what, slow, ends) => {
+    const calls: string[] = [];
+    let looks = 0;
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+      calls.push(action);
+      if (calls.length === 1) return { status: "recording" };
+      if (calls.length === 2) return { status: "ready" };
+      if (++looks <= slow) return { status: "check-timeout" };
+      return action === "screenshot" ? PICTURE : { status: "ready" };
+    });
+    const s = await studio({ perform, close: vi.fn() }, true);
+    await s.begin();
+    const said = await s.said();
+    if (ends) expect(said).toBe(ends);
+    else expect(said).not.toContain("didn't answer in time");
+    expect(calls).toEqual(
+      ends
+        ? ["screenshot", "check", "screenshot", ...Array<string>(5).fill("check")]
+        : ["screenshot", "check", "screenshot", "check", "check", "screenshot"],
+    );
+    expect(await s.requests()).toMatchObject([{ status: "answered" }]);
+  },
+  20_000,
+);
+
 const AGAIN = { optionId: "check_again" };
 const ALLOW = { optionId: "allow_once" };
 const NOT_NOW = { optionId: "decline" };
