@@ -26,7 +26,14 @@ import {
   type LoopbackHttpForTests,
   type ReleaseAssets,
 } from "./address.ts";
-import { FILE_EXTENSION, fileKeyFor, parseFeed, type FeedFile, type FileKey } from "./feed.ts";
+import {
+  FILE_EXTENSION,
+  fileKeyFor,
+  isLinuxKey,
+  parseFeed,
+  type FeedFile,
+  type FileKey,
+} from "./feed.ts";
 import {
   FetchRefused,
   open,
@@ -44,8 +51,8 @@ import {
 import { formatVersion, isNewer, parseVersion, type Version } from "./version.ts";
 import {
   MAX_SIGNATURE_BYTES,
-  namesWindowsFields,
-  readWindowsFeed,
+  namesSignedFeedFields,
+  readSignedFeed,
   signatureAddress,
   signedFeedAddress,
   splitSignedFeed,
@@ -155,11 +162,11 @@ export interface UpdateEngineOptions {
   readonly platform: string;
   readonly arch: string;
   /**
-   * The keys a signed Windows feed is checked against (windows-feed.ts). When given, a check
-   * also reads the feed's signature, from one file with the feed where the server has that, and
-   * takes the feed only when one of them signed its exact bytes and it names this product, this
-   * platform and that one file. On Windows its requests then trust the system's certificate store
-   * as well (`trust`).
+   * The keys a signed Windows or Linux feed is checked against (windows-feed.ts). When given, a
+   * check also reads the feed's signature, from one file with the feed where the server has that,
+   * and takes the feed only when one of them signed its exact bytes and it names this product,
+   * this system's platform and this system's file. On Windows and Linux its requests then trust
+   * the system's certificate store as well (`trust`).
    */
   readonly signedFeedKeys?: readonly string[];
   /** The way the system names for an address. Without it every request is direct. */
@@ -308,12 +315,13 @@ export class UpdateEngine {
   }
 
   /**
-   * On Windows the feed is signed and names the file's SHA-512, so TLS only carries bytes that
-   * are checked anyway: the feed, its signature and the file also trust the system's store.
-   * Everywhere else, the Mac included, the feed relies on TLS and Node's bundled list alone.
+   * On Windows and Linux the feed is signed and names the file's SHA-512, so TLS only carries
+   * bytes that are checked anyway: the feed, its signature and the file also trust the system's
+   * store. On the Mac the feed relies on TLS and Node's bundled list alone.
    */
   private get trust(): Trust {
-    return this.options.platform === "win32" && this.options.signedFeedKeys ? "system" : "bundled";
+    const { platform, signedFeedKeys } = this.options;
+    return (platform === "win32" || platform === "linux") && signedFeedKeys ? "system" : "bundled";
   }
 
   private async runCheck(): Promise<UpdateState> {
@@ -350,11 +358,11 @@ export class UpdateEngine {
     let text = body.toString("utf8");
     if (keys) {
       // The signature is checked before anything in the feed is believed.
-      const windows = readWindowsFeed(body, signature, keys);
-      if (!windows.ok) return this.report({ kind: "failed", stage: "check", cause: windows.cause });
-      text = windows.text;
-    } else if (namesWindowsFields(text)) {
-      // A Windows feed is never one to compare versions with here, whatever version it names.
+      const signed = readSignedFeed(body, signature, keys, this.key);
+      if (!signed.ok) return this.report({ kind: "failed", stage: "check", cause: signed.cause });
+      text = signed.text;
+    } else if (namesSignedFeedFields(text)) {
+      // A Windows or Linux feed is never one to compare versions with here, whatever it names.
       return this.report({ kind: "failed", stage: "check", cause: "malformed-feed" });
     }
     this.options.onFeedRead?.();
@@ -374,7 +382,9 @@ export class UpdateEngine {
     if (!file) {
       return this.report({ kind: "failed", stage: "check", cause: "no-file-for-this-system" });
     }
-    if (file.size > this.limits.maxDownloadBytes) {
+    // A Linux build downloads nothing, so its package's size never stops the news of it. A
+    // download still stops at the limit.
+    if (!isLinuxKey(this.key) && file.size > this.limits.maxDownloadBytes) {
       return this.report({ kind: "failed", stage: "check", cause: "too-large" });
     }
     this.found = { version, releaseDate, file, record };

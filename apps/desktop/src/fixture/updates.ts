@@ -141,11 +141,13 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   // can move it to Applications; `place=arrived`: the person did, while it was open.
   // On Windows, all-users needs a new installer. registration-failed lets the person retry.
   // download=registration-failed gives that same answer after a press in the update panel.
+  // `place=linux`: a Linux copy, which only says a new version exists.
   const place = params.get("place");
   let registrationFailed = place === "registration-failed";
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
     if (place === "all-users")
       return { kind: "unavailable-in-this-build", reason: "windows-all-users" };
+    if (place === "linux") return { kind: "unavailable-in-this-build", reason: "linux-package" };
     if (registrationFailed && state.kind === "offered")
       return { kind: "unavailable-in-this-build", reason: "windows-registration-failed" };
     if (place === "hidden" || place === "finder" || place === "arrived")

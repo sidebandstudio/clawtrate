@@ -1,6 +1,7 @@
 // The same main entry, sandboxed preload and renderer as the launch check.
 // Only this temporary build links the service to the test's own feed.
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
@@ -26,8 +27,9 @@ import { printPhases } from "../apps/desktop/test/update/screen-test-phases.ts";
 import { readSteps } from "../apps/desktop/test/update/screen-test-steps.ts";
 import { observeRefusal } from "../apps/desktop/test/update/refusal-observation.ts";
 import { stopElectron } from "../apps/desktop/test/update/stop-electron.ts";
-import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/harness.ts";
-import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
+import { bytes, feedFor, feedServer, json, payload } from "../apps/desktop/test/update/harness.ts";
+import { fileKeyFor, FILE_EXTENSION, LINUX_KEYS } from "../apps/desktop/src/main/update/feed.ts";
+import { signedFeed } from "../apps/desktop/src/main/update/windows-feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
 import { appEnv, debuggingPort, ownWindow } from "../e2e-packaged/desktop-driver.ts";
 import { powershellAsync } from "../e2e-packaged/windows-beta/app.ts";
@@ -94,10 +96,13 @@ const test = base.extend<{
   installer: "unsigned" | "mac" | "mac-unconfirmed" | "manual";
   /** Whether the app's own checks, at launch and every hour, run. */
   quietChecks: boolean;
+  /** A Linux build's own signed feed: the public key it is checked with, or none. */
+  linuxFeedKey: string | null;
 }>({
   installer: ["manual", { option: true }],
   quietChecks: [false, { option: true }],
-  desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
+  linuxFeedKey: [null, { option: true }],
+  desktopApp: async ({ playwright, installer, quietChecks, linuxFeedKey }, use, testInfo) => {
     const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
     if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
     const start = starts(join(builtOut, ".."));
@@ -220,9 +225,14 @@ const test = base.extend<{
           );
         }
       }
+      // The account's alone, as Electron makes it, whatever the umask lets the group do.
       if (quietChecks) {
-        mkdirSync(profile, { recursive: true });
+        mkdirSync(profile, { recursive: true, mode: 0o700 });
         writeFileSync(join(profile, "quiet-checks"), "");
+      }
+      if (linuxFeedKey) {
+        mkdirSync(profile, { recursive: true, mode: 0o700 });
+        writeFileSync(join(profile, "linux-feed-key"), linuxFeedKey);
       }
       const page = await launch("0.1.0").catch((error: unknown) => {
         start.failed(error);
@@ -1388,6 +1398,64 @@ test.describe("saved work across an update's restart", () => {
     await expect(first.locator(".update-result")).toContainText("Clawtrate 1.1.0 is running.");
   });
 });
+
+// A Linux build reads its own feed, signed with the release keys, and only says a newer version
+// exists: the person installs its package from the download page. Here the key is the test's own.
+if (process.platform === "linux")
+  test.describe("a Linux build", () => {
+    const release = generateKeyPairSync("ed25519");
+    test.use({
+      linuxFeedKey: release.publicKey.export({ type: "spki", format: "pem" }).toString(),
+    });
+    test("#6985: a Linux build is offered a new version from its signed feed and shown no Download", async ({
+      desktopApp,
+    }) => {
+      const { page, server, body, manifest } = desktopApp;
+      const { sha512 } = (manifest.files as Record<string, { sha512: string }>)[
+        fileKeyFor(process.platform, process.arch)!
+      ]!;
+      const feed = Buffer.from(
+        JSON.stringify({
+          format: 1,
+          product: "dev.clawtrate.desktop",
+          platform: "linux",
+          track: "nightly",
+          version: "0.2.0",
+          releaseDate: "2026-12-01T00:00:00.000Z",
+          files: Object.fromEntries(
+            LINUX_KEYS.map((key) => [
+              key,
+              { url: `${server.origin}/Clawtrate-0.2.0-${key}.deb`, size: body.length, sha512 },
+            ]),
+          ),
+        }),
+      );
+      const signature = Buffer.from(sign(null, feed, release.privateKey).toString("base64"));
+      server.route("/linux/feed.signed", bytes(signedFeed(feed, signature)));
+      await openUpdates(page);
+      await page.getByRole("button", { name: "Check for updates", exact: true }).click();
+      await expect(page.getByTestId("update-line")).toHaveText(
+        "Clawtrate Beta · 0.2.0 is available.",
+      );
+      await expect(page.getByRole("link", { name: "Open download page" })).toHaveAttribute(
+        "href",
+        "https://clawtrate.dev/download/linux/",
+      );
+      await expect(
+        page.getByText("On Linux, Clawtrate can't install updates itself.", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("switch", { name: /in the background/ })).toHaveCount(0);
+      // The title bar's entry opens Updates, where the download page is, instead of a Download.
+      await expect(
+        page.getByTestId("titlebar").getByRole("button", { name: /^Update available/ }),
+      ).toHaveAccessibleName(/Open Updates$/);
+      // The feed and its signature, in one file. No package is asked for.
+      expect(server.requests.filter((path) => !path.endsWith("/whats-new.json"))).toEqual([
+        "/linux/feed.signed",
+      ]);
+    });
+  });
 
 // The host's side of one press for this Mac's app and engine, through the same bridge its panel uses.
 const thisMac = (page: Page) =>

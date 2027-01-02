@@ -63,6 +63,7 @@ const ALL: Plan = {
   "macos-package": true,
   visual: true,
   engine: true,
+  linux: true,
   windows: true,
   "windows-package": true,
   keychain: false,
@@ -78,6 +79,7 @@ const DOCS_ONLY: Plan = {
   "macos-package": false,
   visual: false,
   engine: false,
+  linux: false,
   windows: false,
   "windows-package": false,
 };
@@ -90,6 +92,7 @@ const UNIT_ONLY: Plan = {
   "macos-package": false,
   visual: false,
   engine: false,
+  linux: false,
   windows: false,
   "windows-package": false,
 };
@@ -124,6 +127,8 @@ describe("the plan", () => {
       // pnpm package:mac bundles the engine.
       macos: true,
       "macos-package": true,
+      // The update tests' app runs the engine.
+      linux: true,
     };
     expect(
       pr([
@@ -162,6 +167,7 @@ describe("the plan", () => {
         "e2e-engine": true,
         macos: true,
         "macos-package": true,
+        linux: true,
         windows: true,
         "windows-package": true,
       });
@@ -266,6 +272,7 @@ describe("the plan", () => {
       "e2e-engine": true,
       macos: true,
       "macos-package": true,
+      linux: true,
     });
     expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({
       ...unitAndWindows,
@@ -273,6 +280,7 @@ describe("the plan", () => {
       "e2e-engine": true,
       macos: true,
       "macos-package": true,
+      linux: true,
     });
     // A desktop unit test the Windows job doesn't run runs only lint, typecheck and unit tests.
     expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
@@ -284,13 +292,18 @@ describe("the plan", () => {
   it("#4005: runs the Windows and macOS jobs for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/windows-trial-native.test.ts"])).toEqual(unitAndWindows);
-    // The update tests, which both desktop jobs run, walk the first window with the probe.
+    // The update tests, which every desktop job runs, walk the first window with the probe.
     for (const file of [
       "e2e-packaged/windows-beta/first-window.ts",
       "e2e-packaged/windows-beta/app.ts",
       "e2e-packaged/real-update/verdict.ts",
     ])
-      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true, macos: true });
+      expect(pr([file]), file).toEqual({
+        ...unitAndWindows,
+        "windows-package": true,
+        macos: true,
+        linux: true,
+      });
     // The probe imports neither the trial nor its unit test, which the unit job runs.
     for (const file of [
       "e2e-packaged/windows-beta/trial.ts",
@@ -415,6 +428,7 @@ describe("the plan", () => {
       code: true,
       macos: true,
       "macos-package": true,
+      linux: true,
       windows: true,
       "windows-package": true,
     });
@@ -423,6 +437,7 @@ describe("the plan", () => {
       code: true,
       macos: true,
       "macos-package": true,
+      linux: true,
       windows: true,
       "windows-package": true,
       engine: true,
@@ -451,6 +466,7 @@ describe("the plan", () => {
       older: true,
       "e2e-engine": true,
       macos: true,
+      linux: true,
       windows: true,
     });
   });
@@ -552,6 +568,7 @@ describe("the plan", () => {
       older: false,
       macos: false,
       "macos-package": false,
+      linux: false,
       windows: false,
       "windows-package": false,
       engine: false,
@@ -561,6 +578,7 @@ describe("the plan", () => {
       older: false,
       macos: false,
       "macos-package": false,
+      linux: false,
       engine: false,
     });
     expect(pr(["pnpm-lock.yaml"])).toEqual(ALL);
@@ -1180,6 +1198,7 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
+      linux: [...tests("linux"), ...updates, ...app],
       // The older records' check reads its record by path, and Kiro's and
       // OpenCode's start their stand-ins so.
       windows: [

@@ -59,7 +59,8 @@ describe("the build's release date", () => {
 it.each([
   ["darwin", false, "build-not-signed"],
   ["darwin", true, "no-verified-download"],
-  ["linux", false, "no-installer-path"],
+  ["linux", false, "linux-package"],
+  ["freebsd", false, "no-installer-path"],
 ] as const)(
   "the production %s host with Mac signing %s reports %s",
   async (platform, signed, reason) => {
@@ -260,6 +261,56 @@ it("#4005: a packaged unsigned Windows x64 build installs, checking its feed wit
     // build checks for nothing.
     expect(keys).toEqual([UPDATE_KEYS]);
     expect(probe).toHaveBeenCalledOnce();
+  } finally {
+    dir.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("#6985: a Linux build checks its feed with the release keys and offers no download", async () => {
+  vi.stubGlobal("__CLAWTRATE_NIGHTLY_UPDATE_FEED__", "https://linux.invalid/feed.json");
+  const { UPDATE_KEYS } = await import("../../../../packages/engine/src/update-keys.ts");
+  const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+  const { UpdateEngine } = await import("../../src/main/update/engine.ts");
+  const keys: unknown[] = [];
+  vi.spyOn(UpdateEngine.prototype, "check").mockImplementation(async function (
+    this: InstanceType<typeof UpdateEngine>,
+  ) {
+    keys.push(
+      (this as unknown as { options: { signedFeedKeys?: unknown } }).options.signedFeedKeys,
+    );
+    return { kind: "available", version: "1.1.0", releaseDate: "2026-12-01T00:00:00.000Z" };
+  });
+  const dir = tempDir();
+  try {
+    for (const arch of ["x64", "arm64"])
+      for (const packaged of [true, false]) {
+        const service = await startDesktopUpdates({
+          version: "1.0.0",
+          packaged,
+          platform: "linux",
+          arch,
+          downloadDir: join(dir.path, `updates-${arch}-${packaged}`),
+          store: { get: async () => null, set: async () => {} },
+          changed() {},
+        });
+        expect(service.get().install).toEqual({
+          kind: "unavailable-in-this-build",
+          reason: "linux-package",
+        });
+        await service.check("nightly", service.get().revision);
+        const { state } = service.get();
+        if (packaged) {
+          expect(state).toMatchObject({ kind: "offered", version: "1.1.0" });
+          if (state.kind === "offered")
+            expect((await service.download(state.offerId)).outcome).toBe("invalid");
+        } else expect(state).toMatchObject({ reason: "development-build" });
+        expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
+        service.shutdown();
+      }
+    // Each packaged build checks the feed's signature with the release keys; a development
+    // build checks for nothing.
+    expect(keys).toEqual([UPDATE_KEYS, UPDATE_KEYS]);
   } finally {
     dir.remove();
     vi.restoreAllMocks();

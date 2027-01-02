@@ -2,13 +2,13 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILE_KEYS, type FileKey } from "../src/main/update/feed.ts";
+import { MAC_WINDOWS_KEYS, type MacWindowsKey } from "../src/main/update/feed.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
 import { macSignatureKind } from "./signing.ts";
 import { artifactFormat } from "./candidate-format.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 
-export function nativeUnsigned(file: string, key: FileKey, run = spawnSync) {
+export function nativeUnsigned(file: string, key: MacWindowsKey, run = spawnSync) {
   if (key === "win-x64") {
     const result = run(
       "powershell.exe",
@@ -45,7 +45,9 @@ export function checkedDigests(dir: string, version: string) {
   requireUnsignedEnvironment(process.env);
   const os = process.platform;
   if (os !== "win32" && os !== "darwin") throw new Error("Native runner required.");
-  const keys = FILE_KEYS.filter((key) => (os === "win32" ? key === "win-x64" : key !== "win-x64"));
+  const keys = MAC_WINDOWS_KEYS.filter((key) =>
+    os === "win32" ? key === "win-x64" : key !== "win-x64",
+  );
   const allowed = keys.flatMap((key) => [key + ".json", artifactName(version, key)]);
   const entries = readdirSync(dir, { withFileTypes: true });
   if (

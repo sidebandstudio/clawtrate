@@ -475,6 +475,41 @@ it("#5946: an all-users Windows copy opens Updates with the installer page inste
   expect(personal.actions).toEqual(["Download"]);
   expect(personal.html).not.toContain("Open download page");
 });
+it("#6985: a Linux copy offered a new version says so and opens the Linux download page instead of Download", () => {
+  const install = { kind: "unavailable-in-this-build", reason: "linux-package" } as const;
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  const { actions, html, footer } = render(offered, { install, backgroundDownload: true });
+  expect(html).toContain("Clawtrate 1.1.0 is available.");
+  expect(html).toContain("Install the update yourself");
+  expect(html).toContain("To update, download the new package, quit Clawtrate, then install it.");
+  expect(html).toContain(
+    'href="https://clawtrate.dev/download/linux/" target="_blank" rel="noreferrer noopener">Open download page</a>',
+  );
+  expect(html).toContain(
+    `<p class="updates-plain-note">On Linux, Clawtrate can't install updates itself.</p>`,
+  );
+  expect(actions).toEqual(["Check for updates"]);
+  expect(html).not.toMatch(/background-download|Restart to Update|download\/windows/);
+  expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  expect(footer).toBe(true);
+  const shown = { ...snapshot, state: offered, install };
+  expect(updateEntry(shown)?.press).toBe("updates");
+  expect(shownUpdateAction(shown, null)).toBe("Open download page");
+  expect(filledUpdate(shownUpdateAction(shown, null))).toBe("app");
+  // With nothing newer, or before a check, only the plain line says it.
+  for (const state of [{ kind: "nothing-newer" }, { kind: "not-checked" }] as const) {
+    const current = render(state, { install });
+    expect(current.html).toContain("On Linux, Clawtrate can't install updates itself.");
+    expect(current.html).not.toMatch(/Open download page|Install the update yourself/);
+    expect(current.actions).toEqual(["Check for updates"]);
+    expect(shownUpdateAction({ ...snapshot, state, install }, null)).toBe("Check for updates");
+  }
+});
 const failedRegistration = {
   kind: "unavailable-in-this-build",
   reason: "windows-registration-failed",
@@ -1256,6 +1291,7 @@ it("F-231: offers background downloads only where Download itself is offered", (
     "build-not-signed",
     "windows-install-pending-trial",
     "no-installer-path",
+    "linux-package",
   ] as const)
     expect(
       render({ kind: "nothing-newer" }, { install: { kind: "unavailable-in-this-build", reason } })

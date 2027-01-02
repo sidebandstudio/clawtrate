@@ -12,7 +12,12 @@ import {
 import { join } from "node:path";
 
 import { MAX_DOWNLOAD_BYTES, MAX_FEED_BYTES } from "../src/main/update/engine.ts";
-import { FEED_FORMAT, FILE_KEYS, parseFeed, parseReleaseDate } from "../src/main/update/feed.ts";
+import {
+  FEED_FORMAT,
+  MAC_WINDOWS_KEYS,
+  parseFeed,
+  parseReleaseDate,
+} from "../src/main/update/feed.ts";
 import { isNewer, parseVersion, versionTrack } from "../src/main/update/version.ts";
 import { artifactName, makeFeed, sha512Base64 } from "./feed.ts";
 
@@ -109,10 +114,11 @@ export function plan(candidate: Candidate) {
   if (feed.sourceCommit !== commit) issues.push("Feed source commit differs.");
   if (feed.releaseDate !== buildDate) issues.push("Feed build date differs.");
   const entries = object(feed.files);
-  if (Object.keys(entries).some((key) => !FILE_KEYS.some((expected) => expected === key)))
+  // A Linux package too: a released build refuses a feed that names one.
+  if (Object.keys(entries).some((key) => !MAC_WINDOWS_KEYS.some((expected) => expected === key)))
     issues.push("Feed contains an unexpected system.");
 
-  for (const key of FILE_KEYS) {
+  for (const key of MAC_WINDOWS_KEYS) {
     const receiptName = key + ".json";
     allowed.add(receiptName);
     const receipt = json(join(dir, receiptName));
@@ -202,7 +208,7 @@ export function assemble(candidate: Candidate) {
     !feedAddresses(candidate.track, feedUrl, candidate.otherFeedUrl)
   )
     return;
-  for (const key of FILE_KEYS) {
+  for (const key of MAC_WINDOWS_KEYS) {
     const stat = lstatSync(join(dir, artifactName(version, key)), { throwIfNoEntry: false });
     if (stat && (!stat.isFile() || !stat.size || stat.size > MAX_DOWNLOAD_BYTES)) return;
   }

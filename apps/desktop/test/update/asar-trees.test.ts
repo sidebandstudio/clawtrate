@@ -2,8 +2,8 @@
 // Electron's fs reads app.asar as a folder, so a recursive remove of the inspection's checked
 // copy failed there, and every signed Mac build refused every update, while these modules
 // passed under plain Node. asar-trees.electron.ts runs them in the development Electron binary
-// with ELECTRON_RUN_AS_NODE=1. The binary is skipped where it isn't installed, as on the Linux
-// check job, unless CLAWTRATE_ELECTRON_FS_TESTS=1 requires it, as the macOS job does.
+// with ELECTRON_RUN_AS_NODE=1. The binary is skipped where it isn't installed, as in the unit
+// test job, unless CLAWTRATE_ELECTRON_FS_TESTS=1 requires it, as the macos and linux jobs do.
 
 import { createPackage } from "@electron/asar";
 import { execFileSync } from "node:child_process";
@@ -55,7 +55,10 @@ describe.skipIf(!electron || process.platform === "win32")(
 
     function run(kind: string): Record<string, unknown> {
       const work = join(dir.path, kind);
-      mkdirSync(work);
+      // The account's alone, as an update folder's parents must be. Under a umask that lets the
+      // group write, as Ubuntu's is, a plain mkdir makes it group-writable, and the guard refuses
+      // an update folder inside it.
+      mkdirSync(work, { mode: 0o700 });
       const out = execFileSync(
         electron!,
         [join(import.meta.dirname, "asar-trees.electron.ts"), kind, app, work],

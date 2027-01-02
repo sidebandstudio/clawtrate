@@ -18,7 +18,7 @@ import { assemble, plan, runPlan, type Candidate } from "../packaging/release-pl
 import { buildTrack, feedAddresses, compiledAddresses } from "../packaging/candidate-addresses.ts";
 import { artifactName, sha512Base64 } from "../packaging/feed.ts";
 import { macReadback } from "../packaging/candidate-build.ts";
-import { FILE_KEYS } from "../src/main/update/feed.ts";
+import { MAC_WINDOWS_KEYS } from "../src/main/update/feed.ts";
 import { MAX_DOWNLOAD_BYTES } from "../src/main/update/engine.ts";
 import { parseVersion } from "../src/main/update/version.ts";
 
@@ -103,7 +103,7 @@ beforeEach(() => {
     buildDate: "2026-11-19T00:00:00.000Z",
     feedUrl: "https://example.org/stable/feed.json",
   };
-  for (const key of FILE_KEYS) {
+  for (const key of MAC_WINDOWS_KEYS) {
     const name = artifactName(c.version, key);
     writeFileSync(path(name), samples[key]);
     write(key + ".json", {
@@ -187,6 +187,25 @@ it("checks feed format, track, source, date, version, system set, folder, size a
     ]),
   );
 });
+it("#6985: a Linux package never joins a candidate's feed, which a released build would refuse", () => {
+  // Beside the Mac and Windows artifacts, assembly leaves it out of the feed it writes.
+  rmSync(path("update-feed.json"));
+  writeFileSync(path(artifactName(c.version, "linux-x64")), "deb");
+  assemble(c);
+  expect(Object.keys(read("update-feed.json").files).sort()).toEqual([
+    "mac-arm64",
+    "mac-x64",
+    "win-x64",
+  ]);
+  // And a feed that names one is refused, as is the package in the candidate's folder.
+  const feed = read("update-feed.json");
+  feed.files["linux-x64"] = { ...feed.files[mac] };
+  write("update-feed.json", feed);
+  expect(plan(c).issues).toEqual([
+    "Feed contains an unexpected system.",
+    "The candidate folder contains unexpected entries.",
+  ]);
+});
 it("binds the build receipt to its name, source, date, compiled feed address and bytes", () => {
   write(mac + ".json", {
     ...read(mac + ".json"),
@@ -248,7 +267,7 @@ it.each(["zero command size", "truncated entry", "slash-marked symlink", "case-f
   },
 );
 it("labels signing as unchecked whatever the build record says", () => {
-  for (const key of FILE_KEYS)
+  for (const key of MAC_WINDOWS_KEYS)
     write(key + ".json", { ...read(key + ".json"), signing: "arbitrary personal data" });
   const result = plan(c);
   expect(result.verdict).toBe("complete and consistent");
@@ -271,7 +290,7 @@ it("rechecks the saved candidate from the command line and preserves the feed on
       lines.push(line),
     );
   expect(check()).toBe(0);
-  for (const key of FILE_KEYS)
+  for (const key of MAC_WINDOWS_KEYS)
     write(key + ".json", {
       ...read(key + ".json"),
       signing: key === "win-x64" ? "unsigned" : "ad hoc",

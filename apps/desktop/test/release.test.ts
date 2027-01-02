@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkPackage, type ReleasePackage } from "@clawtrate/machines";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WINDOWS_BETA_FEED_URL } from "../packaging/beta-files.ts";
+import { LINUX_BETA_FEED_URL, WINDOWS_BETA_FEED_URL } from "../packaging/beta-files.ts";
 import { artifactName, makeFeed } from "../packaging/feed.ts";
 import {
   checkMacSignature,
@@ -359,6 +359,18 @@ describe("the constants the build writes for the update engine", () => {
     expect(() =>
       updateDefines({ ...beta, CLAWTRATE_UPDATE_FEED_URL: "https://updates.example/stable" }, now),
     ).toThrow(/CLAWTRATE_UPDATE_FEED_URL/);
+  });
+
+  it("#6985: a Linux beta build refuses a Stable feed beside the Linux Beta feed", () => {
+    expect(LINUX_BETA_FEED_URL).toBe("https://clawtrate.dev/updates/channel/beta/linux/feed.json");
+    const beta = { CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: LINUX_BETA_FEED_URL };
+    expect(updateDefines(beta, now)).toMatchObject({
+      __CLAWTRATE_UPDATE_FEED__: "null",
+      __CLAWTRATE_NIGHTLY_UPDATE_FEED__: JSON.stringify(LINUX_BETA_FEED_URL),
+    });
+    expect(() =>
+      updateDefines({ ...beta, CLAWTRATE_UPDATE_FEED_URL: "https://updates.example/stable" }, now),
+    ).toThrow(`A Linux beta reads ${LINUX_BETA_FEED_URL} alone.`);
   });
 
   it("takes the feed address and SOURCE_DATE_EPOCH from the build's environment", () => {

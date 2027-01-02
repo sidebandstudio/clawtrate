@@ -55,7 +55,7 @@ export interface UpdateServiceOptions {
   installer?: UpdateInstaller;
   /** Only a packaged Windows build reads the installer's machine registration. */
   windowsRegistration?: (signal: AbortSignal) => Promise<"all" | "absent" | null>;
-  /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
+  /** The keys a Windows or Linux build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
   /** The way the system names for an address: a proxy, or `DIRECT`. */
   findProxy?: FindProxy;
@@ -117,6 +117,15 @@ function withRoom(install: Restartable): Restartable {
 
 function failed(reason: DesktopUpdateFailure): DesktopUpdateState {
   return { kind: "failed", stage: "check", reason };
+}
+
+/**
+ * A Linux build downloads nothing, so it has no update folder to clear, and its checks don't wait
+ * on one. On Debian, Ubuntu and Fedora `~/.config` is group-writable, and the folder's guard
+ * refuses anything inside it.
+ */
+function keepsNoDownloads(options: UpdateServiceOptions): boolean {
+  return options.installer?.unavailable === "linux-package";
 }
 
 function unavailable(
@@ -249,7 +258,8 @@ export class DesktopUpdateService {
     }
     try {
       // Until the first check knows which copy this is, leave any earlier download alone.
-      if (!options.windowsRegistration) await clearUpdateDirectory(options.downloadDir);
+      if (!options.windowsRegistration && !keepsNoDownloads(options))
+        await clearUpdateDirectory(options.downloadDir);
     } catch {
       preferenceIssue ??= "update-folder-unavailable";
     }
@@ -601,7 +611,7 @@ export class DesktopUpdateService {
   }
 
   private clearDownloads() {
-    if (this.windowsRegistration) return;
+    if (this.windowsRegistration || keepsNoDownloads(this.options)) return;
     return clearUpdateDirectory(this.options.downloadDir);
   }
 
@@ -1068,7 +1078,10 @@ export class DesktopUpdateService {
     const { state } = this.snapshot;
     const engine = this.engine;
     if (this.closed) return this.reply("invalid");
-    if (this.options.installer?.unavailable === "windows-all-users") return this.reply("invalid");
+    const unavailable = this.options.installer?.unavailable;
+    // Neither can use what it would download: the person installs the update themselves.
+    if (unavailable === "windows-all-users" || unavailable === "linux-package")
+      return this.reply("invalid");
     if (this.restarting || this.switching) return this.reply("busy");
     if (this.quietClear && !background) {
       // The offer already shows, so the press counts: it waits for the clearing, then starts

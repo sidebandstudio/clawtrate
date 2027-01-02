@@ -130,6 +130,20 @@ beforeAll(async () => {
     Buffer.from(sign(null, Buffer.from(windows), privateKey).toString("base64") + "\n"),
   );
   routes.set("/Clawtrate-0.3.0-win-x64.exe", installer.body);
+  const linux = JSON.stringify({
+    format: 1,
+    product: "dev.clawtrate.desktop",
+    platform: "linux",
+    track: "nightly",
+    version: "0.3.0",
+    releaseDate: "2026-12-01T00:00:00.000Z",
+    files: { "linux-x64": { url: `${origin}/Clawtrate-0.3.0-linux-x64.deb`, ...sized } },
+  });
+  routes.set("/linux/feed.json", Buffer.from(linux));
+  routes.set(
+    "/linux/feed.json.sig",
+    Buffer.from(sign(null, Buffer.from(linux), privateKey).toString("base64") + "\n"),
+  );
   routes.set("/mac/feed.json", Buffer.from(JSON.stringify(feedFor(origin, "0.3.0", sized))));
   routes.set("/windows/whats-new.json", Buffer.from(JSON.stringify({ format: 1, builds: [] })));
 });
@@ -190,6 +204,25 @@ it("#4005: on Windows, a request whose answer is not checked against a signature
   expect(await engine({}).check()).toEqual(unreachable);
   // The builds' lists beside the feed are never signed.
   expect(await readWhatsNew(new URL(`${origin}/windows/feed.json`), "Clawtrate/0.2.0")).toBeNull();
+  expect(requests).toEqual([]);
+});
+
+it("#6985: a Linux check of its signed feed accepts a server whose authority is only in the system's store", async () => {
+  const linux = { feedAddress: `${origin}/linux/feed.json`, platform: "linux", arch: "x64" };
+  store.system = [];
+  expect(await engine({ ...linux, signedFeedKeys: [releaseKey] }).check()).toEqual(unreachable);
+  expect(requests).toEqual([]);
+
+  store.system = [authority];
+  expect(await engine({ ...linux, signedFeedKeys: [releaseKey] }).check()).toEqual({
+    kind: "available",
+    version: "0.3.0",
+    releaseDate: "2026-12-01T00:00:00.000Z",
+  });
+  expect(requests).toEqual(["/linux/feed.signed", "/linux/feed.json", "/linux/feed.json.sig"]);
+  // Without the release keys, its requests trust Node's own list alone.
+  requests.length = 0;
+  expect(await engine(linux).check()).toEqual(unreachable);
   expect(requests).toEqual([]);
 });
 

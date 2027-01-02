@@ -52,6 +52,8 @@ export type UpdateInstallRefusal =
   | "mac-translocated"
   | "mac-translocated-finder"
   | "mac-in-applications"
+  /** Linux: the app only says a newer version exists. The person installs its package. */
+  | "linux-package"
   | "artifact-changed"
   | "mac-designated-requirement"
   | "inspection-failed"

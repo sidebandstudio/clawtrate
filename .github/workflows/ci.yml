@@ -65,6 +65,7 @@ jobs:
       visual-light: ${{ steps.plan.outputs.visual-light }}
       visual-shards: ${{ steps.plan.outputs.visual-shards }}
       engine: ${{ steps.plan.outputs.engine }}
+      linux: ${{ steps.plan.outputs.linux }}
       windows: ${{ steps.plan.outputs.windows }}
       windows-package: ${{ steps.plan.outputs.windows-package }}
       keychain: ${{ steps.plan.outputs.keychain }}
@@ -493,6 +494,66 @@ jobs:
           echo "$error"
           grep -Fq "libatomic.so.1: cannot open shared object file" <<< "$error"
 
+  # What needs Linux and Electron: the update folders under Electron's own fs, and the desktop
+  # update tests, which find a new version in the Linux build's own signed feed.
+  linux:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      - run: node -e "require('electron')"
+        working-directory: apps/desktop
+      # Ubuntu 24.04 keeps user namespaces from programs without a profile of their own, so
+      # Electron's sandbox runs through its helper. The helper must be root's and setuid, as a
+      # package installs it. The sandbox stays on.
+      - name: Make Electron's sandbox helper root's and setuid, as a package installs it
+        working-directory: apps/desktop
+        run: |
+          helper="$(dirname "$(node -p "require('electron')")")/chrome-sandbox"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+      # The update folders under Electron's own fs, which reads app.asar as a folder (#383). A run
+      # that skips a case passes, so the count is checked: each of the 3 must run and pass.
+      - name: Check the update folders under Electron's own fs on Linux
+        run: |
+          pnpm exec vitest run apps/desktop/test/update/asar-trees.test.ts --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/asar-trees.json"
+          node -e '
+            const ran = require(process.argv[1]);
+            if (ran.numTotalTests !== 3 || ran.numPassedTests !== 3) {
+              console.error("Expected the 3 cases of the update folders under Electron fs to pass on Linux. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/asar-trees.json"
+        env:
+          CLAWTRATE_ELECTRON_FS_TESTS: "1"
+      # The update tests, on a virtual display. A run that skips a case passes, so the count is read
+      # from Playwright's report: each of the 29 that run on Linux must run and pass. A case added to
+      # e2e-updates changes it. They take about two minutes. A stuck app should cost minutes, not
+      # the job's whole limit.
+      - name: Check the desktop updates on Linux
+        run: |
+          xvfb-run -a pnpm test:desktop-updates --reporter=list,json
+          node -e '
+            const { stats } = require(process.argv[1]);
+            if (stats.expected !== 29 || stats.unexpected || stats.flaky || stats.skipped) {
+              console.error("Expected the 29 desktop update cases to pass on Linux. %s passed, %s failed, %s passed only on a retry and %s did not run.", stats.expected, stats.unexpected, stats.flaky, stats.skipped);
+              process.exit(1);
+            }
+          ' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/desktop-updates.json
+        timeout-minutes: 10
+
   windows:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
@@ -873,6 +934,7 @@ jobs:
         macos-package-pr,
         visual-linux,
         engine-package,
+        linux,
         windows,
         windows-engine,
         windows-probe,

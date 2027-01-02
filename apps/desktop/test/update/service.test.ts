@@ -659,15 +659,19 @@ it("refuses a check for a selection another caller has changed", async () => {
 });
 
 it("reports check eligibility at launch and stops unsupported checks before transport", async () => {
-  for (const version of ["0.1.0", "1.1.0"]) {
-    const service = await start({ version, platform: "linux" });
-    expect(service.get().state).toMatchObject({ reason: "unsupported-system" });
-    expect((await service.check(service.get().selectedTrack, service.get().revision)).outcome).toBe(
-      "invalid",
-    );
-    await service.chooseTrack("nightly");
-    expect(service.get().state).toMatchObject({ reason: "unsupported-system" });
-  }
+  for (const [platform, arch] of [
+    ["linux", "ia32"],
+    ["freebsd", "x64"],
+  ] as const)
+    for (const version of ["0.1.0", "1.1.0"]) {
+      const service = await start({ version, platform, arch });
+      expect(service.get().state).toMatchObject({ reason: "unsupported-system" });
+      expect(
+        (await service.check(service.get().selectedTrack, service.get().revision)).outcome,
+      ).toBe("invalid");
+      await service.chooseTrack("nightly");
+      expect(service.get().state).toMatchObject({ reason: "unsupported-system" });
+    }
   const empty = await start({ feeds: { stable: null, nightly: null } });
   for (const track of ["stable", "nightly", undefined])
     expect(await empty.check(track, empty.get().revision)).toEqual({

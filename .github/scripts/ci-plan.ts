@@ -29,6 +29,7 @@ export const SWITCHES = {
   "macos-package-pr": "macos-package",
   "visual-linux": "visual",
   "engine-package": "engine",
+  linux: "linux",
   windows: "windows",
   "windows-engine": "windows",
   "windows-probe": "windows",
@@ -209,6 +210,10 @@ export const MACOS_PATHS = [
   ...IPHONE_SWIFT_INPUTS,
   "packages/engine/test/lan-certificate.test.ts",
 ];
+
+// The Linux job runs the update tests and the update folders under Electron's fs. The gate test
+// walks what they load.
+export const LINUX_PATHS = [...DESKTOP_PACKAGE_PATHS, ...DESKTOP_TEST_PATHS];
 
 // Windows diagnostics load the launch configuration and its setup. Only
 // the installer job launches the packaged app and runs the launch specs.
@@ -633,6 +638,7 @@ const jobInputs = (globs: readonly string[]) => {
 
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
+const inLinux = jobInputs(LINUX_PATHS);
 const windowsInput = jobInputs(WINDOWS_PATHS);
 /** The Windows jobs run every test file with this name, whole. Adding one changes no list. */
 const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
@@ -1015,6 +1021,7 @@ export function plan(run: Run): Decision {
       (file) => !inMobile(file) && (!inNoE2eEngine(file) || E2E_ENGINE_SHARED_PATHS.includes(file)),
     ),
   );
+  set("linux", code.find(inLinux));
   set("windows", code.find(inWindows));
   set("windows-package", code.find(inWindowsPackage));
   set("visual", code.find(needsVisual));

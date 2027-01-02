@@ -8,6 +8,7 @@ export const NATIVE_JOBS = {
   "macos-package": ["macos-package"],
   windows: ["windows", "windows-engine", "windows-probe"],
   "windows-package": ["windows-package"],
+  linux: ["linux"],
   engine: [
     "engine-package (linux-x64, ubuntu-24.04)",
     "engine-package (linux-arm64, ubuntu-24.04-arm)",
