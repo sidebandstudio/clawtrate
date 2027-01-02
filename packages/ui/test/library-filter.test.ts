@@ -47,6 +47,14 @@ describe("F-771: the Library's filter", () => {
     expect(shownFiles(saved, { ...NO_FILTER, query: "R\u00e9sum\u00e9" }, byName)).toEqual(saved);
   });
 
+  it("#9465: finds a name with or without its accents", () => {
+    const saved = [{ ...files[0]!, name: "Zürich résumé.pdf" }];
+    const found = (query: string) => shownFiles(saved, { ...NO_FILTER, query }, byName);
+    expect(found("zurich resume")).toEqual(saved);
+    expect(found("Zürich")).toEqual(saved);
+    expect(found("zurick")).toEqual([]);
+  });
+
   it("keeps only the chosen kind, and a query and a kind both hold", () => {
     expect(names(shownFiles(files, { ...NO_FILTER, kind: "pdf" }, byName))).toEqual(["Report.PDF"]);
     expect(names(shownFiles(files, { ...NO_FILTER, kind: "word" }, byName))).toEqual([

@@ -114,6 +114,13 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     expect(matches({ ...chat, name: "Mom's trip" }, "mom’s")).toBe(true);
   });
 
+  it("#9465: matches a name with or without its accents", () => {
+    const chat: MenuRow = { ...otto, kind: "thread", name: "São Paulo trip" };
+    expect(matches(chat, "sao paulo")).toBe(true);
+    expect(matches(chat, "são")).toBe(true);
+    expect(matches({ ...chat, name: "Sao Paulo trip" }, "São Paulo")).toBe(true);
+  });
+
   it("leaves a mention where it was typed with the caret after it, and takes a chip's trigger out", () => {
     expect(chosenText("ask @ot  later", menuAt("ask @ot", false)!, 7, otto)).toEqual({
       text: "ask @Otto later",

@@ -3,6 +3,7 @@
 // level above with its scroll and the row that was opened focused.
 
 import {
+  fold,
   commandsSince,
   endedCommandRuns,
   fileMarks,
@@ -59,7 +60,6 @@ import {
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
-import { folded } from "../menu-rows.ts";
 import { comparisonKind, kindOf } from "./artifact.ts";
 import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
@@ -1528,7 +1528,7 @@ function FolderLevel({
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const [filter, setFilter] = useState(filtered);
-  const query = folded(filter.trim());
+  const query = fold(filter.trim());
   const sorted = useMemo(
     () =>
       [...folder.entries].sort((a, b) => {
@@ -1540,7 +1540,7 @@ function FolderLevel({
     [folder.entries, sort],
   );
   const shown = useMemo(
-    () => (query ? sorted.filter((entry) => folded(entry.name).includes(query)) : sorted),
+    () => (query ? sorted.filter((entry) => fold(entry.name).includes(query)) : sorted),
     [sorted, query],
   );
   // Drawn again only when they change, not on every word of the chat behind them.

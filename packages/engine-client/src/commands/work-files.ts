@@ -7,9 +7,9 @@ import {
   CHANGED_WHILE_CHOOSING,
   MAX_INSERT_CHARS,
   MAX_TRANSFER_BYTES,
+  fold,
   sameStamp,
   sha256Hex,
-  typedMarks,
   utf8Strict,
   type FileFacts,
   type FileKind,
@@ -583,15 +583,14 @@ export async function fileMentionRows(
   room: number,
 ): Promise<{ rows: MenuRow[]; partial: boolean }> {
   const hold = holdHere(client);
-  const folded = (text: string) => typedMarks(text).normalize("NFC").toLowerCase();
-  const needle = folded(query);
+  const needle = fold(query);
   const rows: MenuRow[] = [];
   const offered = new Set<string>();
   const offer = (path: string) => {
     if (rows.length >= room || offered.has(path) || !insertable(path)) return;
     const at = path.lastIndexOf("/");
     const name = path.slice(at + 1);
-    if (!folded(name).includes(needle)) return;
+    if (!fold(name).includes(needle)) return;
     offered.add(path);
     rows.push({ kind: "file", name, description: at < 0 ? null : path.slice(0, at), insert: path });
   };

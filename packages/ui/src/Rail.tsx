@@ -10,6 +10,7 @@ import type {
   Task,
 } from "@clawtrate/core";
 import {
+  fold as folded,
   ACTIVE_RUN_MESSAGE,
   activityOf,
   avatarFor,
@@ -87,7 +88,6 @@ import { homeInside, homeName, namesHomes } from "./computer-title.ts";
 import { haptic } from "./haptics.ts";
 import { inPlace, useAtList, useHeldRows } from "./held-order.ts";
 import { mouseWasLast } from "./kept-focus.ts";
-import { folded } from "./menu-rows.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
 import {
