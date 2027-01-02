@@ -706,7 +706,11 @@ export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskL
         ...(row.missed_id != null
           ? { preview: String(row.last_said), previewPlain: true as const }
           : {
-              preview: row.last_said === null ? "" : cutLine(row.last_said, PREVIEW_MAX_CHARS),
+              preview: cutLine(
+                // On one line the app can't tell a list's mark from a dash in the words.
+                String(row.last_said ?? "").replace(/^[ \t]*(?:[-+*>][ \t]+)+/gm, ""),
+                PREVIEW_MAX_CHARS,
+              ),
             }),
         changedFiles: Number(row.changed_files),
         filesRev: Number(row.files_rev),

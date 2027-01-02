@@ -16,7 +16,7 @@ export function spokenReply(run: Run, items: TranscriptItem[]): string | null {
   const text = run.text || (last && itemText(last));
   if (!text) return null;
   const said = text.slice(0, READ_CHARS).replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)/gu, " code ");
-  // `plainPreview` takes out marks that are words too, such as `my_file` or `5 > 3`: it is only for
+  // `plainPreview` takes out marks that are words too, such as in `*.txt` or `_drafts`: it is only for
   // what the parser finds no words in, or can't read.
   const words =
     drawnWords(said, false, " · ")
