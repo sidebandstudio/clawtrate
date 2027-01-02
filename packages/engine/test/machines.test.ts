@@ -8,6 +8,7 @@ import {
   readFileSync,
   statSync,
   utimesSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:https";
@@ -993,6 +994,24 @@ describe("either side ends it", () => {
     expect(readWork(work).home?.address).toBe(first.address);
   });
 
+  /**
+   * Until the system tells of each change in `folder`, and of all that was changed before. It can set
+   * a watch up a moment after it was opened, and then never tells of a change made in between.
+   */
+  async function tellsOfChanges(folder: string): Promise<void> {
+    const heard = new Set<string | null>();
+    const watcher = watch(folder, (_, name) => void heard.add(name));
+    onTestFinished(() => watcher.close());
+    const hears = (check: () => void) => vi.waitFor(check, { timeout: 50_000, interval: 100 });
+    await hears(() => {
+      writeFileSync(join(folder, "first.txt"), "");
+      expect(heard.size).toBeGreaterThan(0);
+    });
+    // They come in order: with this one, every earlier one has come.
+    writeFileSync(join(folder, "last.txt"), "");
+    await hears(() => expect(heard).toContain("last.txt"));
+  }
+
   it("#2531: a change in its folder makes the machine dial at once, and only a wait it waited out makes the next one longer", async () => {
     const first = await home();
     const work = await joined(first);
@@ -1013,12 +1032,15 @@ describe("either side ends it", () => {
       },
     });
     await connected(first.me);
+    await tellsOfChanges(work);
     await first.server.close();
     await scheduled.promise;
     for (let changes = 1; changes <= 4; changes += 1) {
       const before = dials;
       scheduled = Promise.withResolvers<number>();
-      writeFileSync(join(work, "note.txt"), String(changes));
+      // The system is waited for once. The others are what its notice calls.
+      if (changes === 1) writeFileSync(join(work, "note.txt"), "");
+      else running.refresh();
       await scheduled.promise;
       expect(dials).toBeGreaterThan(before);
     }
