@@ -1281,6 +1281,7 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList | File[]) => void;
+export type PickFiles = () => void;
 
 /** Whether the composer holds a message: words, or a file, chip, quote or task with none. */
 export const holdsContent = (draft: {
@@ -1606,6 +1607,7 @@ export function Composer({
   focusRef,
   addDraft,
   attachFiles,
+  pickFiles,
   chatOver = false,
   onLateFiles,
   pageRequest,
@@ -1641,6 +1643,8 @@ export function Composer({
   addDraft?: React.RefObject<AddDraft | null>;
   /** Attaches files through the same checks as "+" and paste: nothing is sent. */
   attachFiles?: React.RefObject<AttachFiles | null>;
+  /** Opens the file picker as "+" does; nothing while "+" is off. */
+  pickFiles?: React.RefObject<PickFiles | null>;
   /** Another chat is held over the conversation, and let go it is linked here. */
   chatOver?: boolean;
   /** Told what became of files picked once this box was gone. */
@@ -4874,6 +4878,12 @@ export function Composer({
     setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
   const pickerOpens = () => void (secretSincePick.current = secretNow.current !== null);
+  const openPicker = () => {
+    if (press) return;
+    pickerOpens();
+    fileInput.current?.click();
+  };
+  useImperativeHandle(pickFiles, () => openPicker);
   const addFiles = useCallback(
     (list: FileList | File[], asked = false, insteadOf?: string) => {
       if (press) return;
@@ -6187,10 +6197,7 @@ export function Composer({
               aria-label="Attach files"
               disabled={!!press}
               title="Attach files"
-              onClick={() => {
-                pickerOpens();
-                fileInput.current?.click();
-              }}
+              onClick={openPicker}
             >
               <PlusIcon />
             </button>

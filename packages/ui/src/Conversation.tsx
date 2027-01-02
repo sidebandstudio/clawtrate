@@ -169,6 +169,7 @@ import {
   type AttachFiles,
   type NeedsYou,
   type Notice,
+  type PickFiles,
   SHORT_WINDOW,
 } from "./Composer.tsx";
 import { endWhy, sayWhy } from "./draft-why.ts";
@@ -3146,6 +3147,7 @@ export function Conversation({
   }, [beside?.over]);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
+  const pickFiles = useRef<PickFiles>(null);
   const pageRequest = useRef<PageRequest>(null);
   // A file or another chat held over the conversation, while it has a composer to take it (F-074).
   const [over, setOver] = useState<"file" | "chat" | null>(null);
@@ -3998,11 +4000,12 @@ export function Conversation({
       transcript.status === "ready" ? (
         <FirstSuggestions
           key={`suggestions-${messageId}`}
-          choose={(words) => {
+          choose={(words, withFile) => {
             if (words) {
               if (!addDraft.current) return;
               addDraft.current(words, []);
               onAnnounce("Example added to your draft.");
+              if (withFile) pickFiles.current?.();
             }
             setDismissing(messageId);
             void send({
@@ -4425,6 +4428,7 @@ export function Conversation({
               focusRef={fieldRef}
               addDraft={addDraft}
               attachFiles={attachFiles}
+              pickFiles={pickFiles}
               chatOver={over === "chat"}
               onLateFiles={onLateFiles}
               pageRequest={pageRequest}

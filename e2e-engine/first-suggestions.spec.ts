@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type FileChooser, type Page } from "@playwright/test";
 import { startRecordingEngine } from "./recording-engine.ts";
 import { seedBot } from "./seed.ts";
 
@@ -97,6 +97,51 @@ for (const action of [...choices, "Dismiss", "Third message"] as const) {
       expect(own.turns).toEqual(
         action === "Third message" ? ["Hello", "Another", "Last"] : ["Hello"],
       );
+    } finally {
+      await own.stop();
+    }
+  });
+}
+
+for (const [label, words] of choices.slice(1)) {
+  const opens = label === "Work with a file";
+  const name = opens
+    ? "Work with a file opens the file picker, and its words stay when no file is chosen"
+    : `${label} opens no file picker`;
+  test(`#9554: ${name}`, async ({ page }) => {
+    const own = await startRecordingEngine();
+    try {
+      const pickers: FileChooser[] = [];
+      page.on("filechooser", (picker) => pickers.push(picker));
+      await seedBot(own.url, "Fern");
+      await page.goto(own.url);
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Fern(,|$)/ })
+        .click();
+      const field = page.getByTestId("composer-input");
+      const files = page.locator(".composer .attachments .chip");
+      const row = page.getByRole("group", { name: "Things to try" });
+      await field.fill("Hello");
+      await field.press("Enter");
+      await row.getByRole("button", { name: label }).click();
+      await expect(field).toHaveValue(words);
+      await expect(row).toHaveCount(0);
+      await expect.poll(() => pickers.length).toBe(opens ? 1 : 0);
+      await expect(files).toHaveCount(0);
+      if (opens) {
+        await pickers[0]!.setFiles({
+          name: "plan.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("Paint the fence.\n"),
+        });
+        await expect(files).toHaveCount(1);
+        await expect(files).toContainText("plan.txt");
+        await expect(field).toHaveValue(words);
+        await expect(row).toHaveCount(0);
+      }
+      expect(pickers).toHaveLength(opens ? 1 : 0);
+      expect(own.turns).toEqual(["Hello"]);
     } finally {
       await own.stop();
     }
