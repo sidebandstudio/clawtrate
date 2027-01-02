@@ -287,6 +287,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { PRESS_UNANSWERED, pressUnanswered } from "./press-unanswered.ts";
 import {
   TEAM_BOX_WORDS,
   teamAtRows,
@@ -6639,6 +6640,15 @@ function SendWith({
   );
 }
 
+/** What a press on a waiting message says when it wasn't done, before why. */
+const NOT_DONE = {
+  retryMessage: "Couldn't send this message.",
+  deleteMessage: "Couldn't delete this message.",
+  cancelQueued: "Couldn't cancel this message.",
+  sendQueuedNow: "Couldn't tell it now.",
+} as const;
+const NOT_TAKEN_BACK = "Couldn't take this message back.";
+
 /**
  * One unsent message on the shelf, in the same words and with the same recovery wherever it
  * shows: "Not sent" (Send, Remove), "Couldn't start" (Try again, Delete), "Held until you answer"
@@ -6718,9 +6728,22 @@ export function ShelfRow({
     }
   }, [waits]);
   const writes = (type: string) => type !== "deleteMessage";
-  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
+  /** A press on the row: refused, it says why; never answered, that it may have been done (#7252). */
+  const press = (type: keyof typeof NOT_DONE, title: string = NOT_DONE[type]) =>
+    act(async () => {
+      try {
+        await bridge.send({ type, key: taskKey, messageId: message.id });
+      } catch (error) {
+        onNotice(
+          pressUnanswered(error)
+            ? PRESS_UNANSWERED
+            : { title, reason: error instanceof Error ? error.message : String(error) },
+        );
+      }
+    });
+  const send = (type: keyof typeof NOT_DONE) => {
     if (offline && writes(type)) return;
-    act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
+    press(type);
   };
   /** A write control while nothing is written: shown, not pressable. */
   const writing = offline ? { "aria-disabled": true as const } : {};
@@ -6816,7 +6839,7 @@ export function ShelfRow({
       if ((unsureSend(error) || error instanceof HostReplyLost) && kept?.leaves()) return;
       kept?.settled();
       return onNotice({
-        title: "Couldn't take this message back.",
+        title: NOT_TAKEN_BACK,
         reason: error instanceof Error ? error.message : String(error),
       });
     }
@@ -6921,9 +6944,7 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
-          onClick={() =>
-            act(() => bridge.send({ type: "cancelQueued", key: taskKey, messageId: message.id }))
-          }
+          onClick={() => press("cancelQueued", NOT_TAKEN_BACK)}
         >
           Take back
         </button>

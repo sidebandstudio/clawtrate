@@ -109,6 +109,7 @@ import {
   STILL_SENDING_MS,
   type Resend,
 } from "./live.ts";
+import { PRESS_UNANSWERED, pressUnanswered } from "./press-unanswered.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
 import { draftHome } from "./Composer.tsx";
 import { beforeAgain } from "./edit-waiting.ts";
@@ -160,18 +161,27 @@ export function OutgoingBubble({
   connected: boolean;
 }) {
   const bridge = useBridge();
-  const retry = () =>
-    void bridge.send({ type: "retryMessage", key: taskKey, messageId: message.id });
-  const remove = () =>
-    void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
+  /** Why the last press wasn't done, until the message goes on. */
+  const [refused, setRefused] = useState<{ status: string; words: string } | null>(null);
+  const press = async (type: "retryMessage" | "deleteMessage" | "cancelQueued", title: string) => {
+    setRefused(null);
+    try {
+      await bridge.send({ type, key: taskKey, messageId: message.id });
+    } catch (error) {
+      const said = pressUnanswered(error)
+        ? PRESS_UNANSWERED
+        : { title, reason: error instanceof Error ? error.message : String(error) };
+      setRefused({ status: message.status, words: `${said.title} ${said.reason}` });
+    }
+  };
+  const retry = () => void press("retryMessage", "Couldn't send this message.");
+  const remove = () => void press("deleteMessage", "Couldn't delete this message.");
   // It goes back to the composer, whatever became of the connection.
   const takeBack = (
     <button
       type="button"
       className="link-button"
-      onClick={() =>
-        void bridge.send({ type: "cancelQueued", key: taskKey, messageId: message.id })
-      }
+      onClick={() => void press("cancelQueued", "Couldn't take this message back.")}
     >
       Take back
     </button>
@@ -294,6 +304,11 @@ export function OutgoingBubble({
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
+        </div>
+      )}
+      {refused?.status === message.status && (
+        <div className="msg-caption" data-tone="danger" role="alert">
+          {refused.words}
         </div>
       )}
       {noRoom && (
