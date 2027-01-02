@@ -325,6 +325,94 @@ const tree = (view: ReactTestRenderer) =>
     key === "refreshControl" || (key === "label" && typeof value === "object") ? undefined : value,
   );
 
+describe("About you on a bot's profile (#9452)", () => {
+  const LISBON = "I was born in Lisbon.";
+  const field = (view: ReactTestRenderer, id: string) =>
+    view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const open = async (view: ReactTestRenderer, ...pages: string[]) => {
+    for (const id of pages) {
+      await waitFor(() => ids(view).includes(id));
+      await pressButton(view, id);
+    }
+  };
+  const remember = async (view: ReactTestRenderer, scope: "personal" | "bot") => {
+    await open(view, "profile-knowledge", "knowledge-give", "knowledge-use-memory");
+    await pressButton(view, `knowledge-scope-${scope}`);
+    await act(async () => field(view, "knowledge-text").props.onChangeText(LISBON));
+  };
+  const added = ({ sent }: Awaited<ReturnType<typeof pip>>) =>
+    sent.flatMap((each) =>
+      each.type === "addMemoryItem" ? [{ scope: each.scope, text: each.text }] : [],
+    );
+  const switchOff = async (chosen: Awaited<ReturnType<typeof pip>>) => {
+    const { botId, client, session } = chosen;
+    const stamp = gatewayStamp(client.state.connection);
+    await act(() => session.apply({ type: "setBotUsesProfile", botId, on: false, stamp }));
+  };
+  const held = (view: ReactTestRenderer) => field(view, "knowledge-save").props.disabled;
+
+  it.each(["while its form is open", "between two visits"])(
+    "#9452: text typed for About you waits for a choice once the bot stops using the profile %s",
+    async (when) => {
+      const chosen = await pip();
+      let view = await profile(chosen);
+      await remember(view, "personal");
+      expect(held(view)).toBeFalsy();
+      if (when === "between two visits") {
+        await act(async () => view.unmount());
+        await switchOff(chosen);
+        view = await profile(chosen);
+        await open(view, "profile-knowledge", "knowledge-give");
+      } else await switchOff(chosen);
+      await waitFor(() => ids(view).includes("knowledge-waits"));
+      expect(tree(view)).toContain("Your text stays here until you choose where to keep it.");
+      expect(field(view, "knowledge-text").props.value).toBe(LISBON);
+      expect(held(view)).toBe(true);
+      await pressButton(view, "knowledge-scope-bot");
+      expect(ids(view)).not.toContain("knowledge-waits");
+      await pressButton(view, "knowledge-save");
+      await waitFor(() => added(chosen).length > 0);
+      expect(added(chosen)).toEqual([{ scope: "bot", text: LISBON }]);
+    },
+  );
+
+  it("#9452: text typed for About you and kept as a file leaves nothing waiting", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await remember(view, "personal");
+    await switchOff(chosen);
+    await waitFor(() => ids(view).includes("knowledge-waits"));
+    await pressButton(view, "knowledge-use-file");
+    await act(async () => field(view, "knowledge-fileName").props.onChangeText("born.md"));
+    await pressButton(view, "knowledge-save");
+    await waitFor(() => !ids(view).includes("knowledge-text"));
+    await open(view, "knowledge-give", "knowledge-use-memory");
+    expect(ids(view)).not.toContain("knowledge-waits");
+    expect(held(view)).toBe(false);
+  });
+
+  it.each([
+    ["bot", "Saved to Pip's memory."],
+    ["personal", "Saved to About you for every bot that uses your profile."],
+  ] as const)("#9452: saving says where it went (%s)", async (scope, line) => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await remember(view, scope);
+    await pressButton(view, "knowledge-save");
+    await waitFor(() => !ids(view).includes("knowledge-text"));
+    expect(added(chosen)).toEqual([{ scope, text: LISBON }]);
+    expect(tree(view)).toContain(line);
+  });
+
+  it("#9452: the line under Uses your profile says when the bot doesn't get About you", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => tree(view).includes("Pip gets what you've shared in About you."));
+    await switchOff(chosen);
+    await waitFor(() => tree(view).includes("Pip doesn't get what you've shared in About you."));
+  });
+});
+
 describe("a bot's profile on the engine", () => {
   it("#4479: the open profile follows the bot's job and instructions and Undo without losing a draft", async () => {
     const changed = "Tends the orchard.";
