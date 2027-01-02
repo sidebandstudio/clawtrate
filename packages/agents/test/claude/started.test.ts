@@ -30,6 +30,8 @@ async function opened(
     version = ASKS_EVERY_TIME_FROM,
     answers = true,
     startProgram = saysVersion(() => version) as StartProgram,
+    /** What closing one does: ends it, only refuses its start request, or nothing yet. */
+    closes = "ends" as "ends" | "refuses" | "nothing",
   } = {},
 ) {
   const programs: {
@@ -37,23 +39,31 @@ async function opened(
     says(frame: object): void;
     /** Its output ends; its answer to the start request may still come. */
     goesQuiet(stderr: string): void;
+    /** Its start request fails; its output doesn't end. */
+    refuses(stderr?: string): void;
     ends(stderr?: string): void;
+    closed: boolean;
     resume: unknown;
   }[] = [];
-  const waits: { ms: number; over: () => void }[] = [];
+  const waits: { ms: number; over: () => void; signal?: AbortSignal | undefined }[] = [];
   const run: RunQuery = ({ options }) => {
     const { stderr, resume } = options as Options;
     const out = new AsyncQueue<SDKMessage>();
     const start = Promise.withResolvers<object>();
     start.promise.catch(() => {});
-    const ends = (words = "") => {
+    const refuses = (words = "") => {
       stderr?.(words);
       start.reject(new Error("Claude Code process exited with code 1"));
+    };
+    const ends = (words = "") => {
+      refuses(words);
       out.end();
     };
-    programs.push({
+    const program: (typeof programs)[number] = {
       resume,
+      closed: false,
       ends,
+      refuses,
       answer: () => start.resolve({ commands: [] }),
       says: (frame) =>
         out.push({ session_id: "s1", uuid: "u1", ...frame } as unknown as SDKMessage),
@@ -61,7 +71,8 @@ async function opened(
         stderr?.(words);
         out.end();
       },
-    });
+    };
+    programs.push(program);
     return {
       [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](),
       interrupt: async () => undefined,
@@ -69,13 +80,16 @@ async function opened(
       applyFlagSettings: async () => {},
       supportedModels: async () => [],
       ...(answers && { initializationResult: () => start.promise }),
-      close: () => ends(),
+      close: () => {
+        program.closed = true;
+        ({ ends, refuses, nothing: () => {} })[closes]();
+      },
     } as unknown as ReturnType<RunQuery>;
   };
   const adapter = new ClaudeAdapter({
     run,
     log: () => {},
-    clock: { sleep: (ms) => new Promise((over) => waits.push({ ms, over })) },
+    clock: { sleep: (ms, signal) => new Promise((over) => waits.push({ ms, over, signal })) },
     startProgram,
   });
   const watched = new Watched(
@@ -89,7 +103,9 @@ async function opened(
   void session.started!().then(() => (at.started = true));
   await settled();
   const last = () => watched.events.at(-1);
-  return { at, last, programs, session, waits, watched };
+  /** The timers for an answer to the start request that still run. */
+  const timers = () => waits.filter((w) => w.ms === START_ANSWER_MS && !w.signal?.aborted).length;
+  return { at, last, programs, session, timers, waits, watched };
 }
 
 const CLOSED = { type: "session", status: "closed" };
@@ -174,6 +190,116 @@ describe("a session says that its Claude Code started", () => {
     expect(e.last()).not.toMatchObject(CLOSED);
   });
 
+  it("#8789: and keeps one timer for that while a start is open, and none after it", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    void e.session.started!();
+    await settled();
+    // The same start has one time to answer, however often it is asked for.
+    expect(e.timers()).toBe(1);
+    e.programs[0]!.ends(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    await settled();
+    expect(e.timers()).toBe(1);
+    expect(e.session.starting!()).toBe(true);
+    e.programs[1]!.answer();
+    await settled();
+    expect(e.timers()).toBe(0);
+    expect(e.session.starting!()).toBe(false);
+    for (const over of [
+      (one: typeof e) => one.programs[0]!.ends(),
+      (one: typeof e) => one.session.close(),
+    ]) {
+      const one = await opened();
+      expect(one.timers()).toBe(1);
+      await over(one);
+      await settled();
+      expect(one.timers()).toBe(0);
+      expect(one.session.starting!()).toBe(false);
+    }
+  });
+
+  it.each(["refuses", "nothing"] as const)(
+    "#8789: and no longer waits once it is closed, though its output never ends (%s)",
+    async (closes) => {
+      const e = await opened({}, { closes });
+      expect(e.at.started).toBe(false);
+      await e.session.close();
+      await settled();
+      expect(e.last()).toEqual(CLOSED);
+      expect(e.timers()).toBe(0);
+      expect(e.at.started).toBe(true);
+    },
+  );
+
+  it("#8789: and by its next start, though the output of the one before never ends", async () => {
+    const e = await opened(
+      { resumeSessionId: "s1", beforeActing: () => {} },
+      { closes: "refuses" },
+    );
+    e.programs[0]!.refuses(NOT_FOUND);
+    await settled();
+    expect(e.programs).toHaveLength(2);
+    expect(e.at.started).toBe(false);
+    e.programs[1]!.answer();
+    await settled();
+    expect(e.session.starting!()).toBe(false);
+    expect(e.at.started).toBe(true);
+  });
+
+  it("#8789: and one that says its conversation is gone before a turn came is closed and started again right then", async () => {
+    const e = await opened({ resumeSessionId: "s1" }, { closes: "nothing" });
+    e.programs[0]!.answer();
+    e.programs[0]!.says({
+      type: "result",
+      subtype: "error_during_execution",
+      errors: [NOT_FOUND],
+    });
+    await settled();
+    expect(e.programs.map(({ resume, closed }) => [resume, closed])).toEqual([
+      ["s1", true],
+      [undefined, false],
+    ]);
+    expect(e.session.starting!()).toBe(true);
+  });
+
+  it("#8789: and that next start has as long as the first had, from its own begin", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    e.programs[0]!.ends(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    await settled();
+    const [first, second] = e.waits.filter(({ ms }) => ms === START_ANSWER_MS);
+    first!.over();
+    await settled();
+    expect(e.at.started).toBe(false);
+    second!.over();
+    await settled();
+    expect(e.at.started).toBe(true);
+    expect(e.last()).not.toMatchObject(CLOSED);
+  });
+
+  it("#8789: and not while no Claude Code runs between the two, though the first one's time is over", async () => {
+    const version = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
+    const says = saysVersion(() => ASKS_EVERY_TIME_FROM);
+    let held = false;
+    const startProgram: StartProgram = (...given) =>
+      held ? { ended: version.promise, stop() {} } : says(...given);
+    const more = { resumeSessionId: "s1", permissionMode: "ask" } as const;
+    const e = await opened(more, { startProgram });
+    held = true;
+    e.programs[0]!.ends(NOT_FOUND);
+    await settled();
+    expect(e.programs).toHaveLength(1);
+    for (const wait of e.waits) if (wait.ms === START_ANSWER_MS) wait.over();
+    await settled();
+    expect(e.at.started).toBe(false);
+    expect(e.session.starting!()).toBe(true);
+    version.resolve({ code: 0, stdout: `${ASKS_EVERY_TIME_FROM} (Claude Code)`, stderr: "" });
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    e.programs[1]!.answer();
+    await settled();
+    expect(e.at.started).toBe(true);
+  });
+
   it("#6186: and asked again after its next start, not before that one answered", async () => {
     const e = await opened({ resumeSessionId: "s1" });
     e.programs[0]!.answer();
@@ -243,6 +369,7 @@ describe("a session says that its Claude Code started", () => {
     e.programs[0]!.ends();
     await settled();
     expect(e.at.started).toBe(true);
+    expect(e.session.starting!()).toBe(false);
     await e.session.startTurn({ turnId: "t1", text: "Hello", files: [] });
     expect(await e.watched.ended("t1")).toMatchObject({
       failure: { kind: "process_ended", tooOld: true },

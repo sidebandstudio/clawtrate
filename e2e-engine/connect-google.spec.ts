@@ -32,7 +32,7 @@ const DESK = "desk@example.com";
 /** A bot at work: something new in the record every tenth of a second, for a minute. */
 const working = () =>
   new ScriptedAgent({
-    clock: { sleep },
+    clock: { sleep: (ms) => sleep(ms) },
     turns: [
       Array.from({ length: 600 }, (_, at): ScriptStep[] => [
         { type: "say", pieces: [`Shelf ${at + 1} is sorted.`] },

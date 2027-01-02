@@ -4546,6 +4546,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         canStart,
       );
       if (opened === undefined) return finish(turn, "stopped");
+      // Its program may have ended, or be started again, since it showed that it started. On this
+      // computer nothing is waited for between this and the commit that says the turn was given.
+      const { signal } = turn.opening;
+      while (!signal.aborted && opened.session.starting?.() === true)
+        await onceStarted(opened, signal);
       const held = (turn.session = opened);
       // A turn can override the session without reopening it. Its old report no longer applies.
       if (choice.model !== held.choice.model) delete held.report;

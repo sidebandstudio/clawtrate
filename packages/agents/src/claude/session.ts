@@ -279,8 +279,14 @@ export class ClaudeSession implements AgentSession {
   #answered = false;
   /** Claude Code says of each message when it takes it. */
   #saysTaken = false;
+  /**
+   * The time this start has to answer: `over` once it had it, given up once it isn't needed. `late`
+   * resolves on either, so who waits for it looks again at how things are.
+   */
+  #startWait: { stop: AbortController; over: boolean; late: Promise<void> } | undefined;
   /** Why the program ended when it had said nothing, while and once it is asked its version. */
   #early: Promise<TurnFailure> | undefined;
+  #earlyKnown = false;
   /** What the bot's folder sets up, as last looked at, and as it was when the program started. */
   #setup: FolderSetup;
   #started: FolderSetup = NOTHING_SET;
@@ -389,28 +395,48 @@ export class ClaudeSession implements AgentSession {
     return () => this.#listeners.delete(listener);
   }
 
+  /**
+   * Resolves once a start of the program has answered the start request or had `START_ANSWER_MS` to,
+   * or none is to come. One in a new conversation, its old one gone, has that time of its own.
+   */
   async started(): Promise<void> {
-    if (this.#query !== null && this.#answered) return;
-    await Promise.race([this.#up(), this.#deps.clock.sleep(START_ANSWER_MS)]);
-    // It ended just before: the session is closed once it is known why, `VERSION_READ_MS` at most.
-    await this.#early;
-  }
-
-  /** Resolves once a start of the program has answered the start request, or none is to come. */
-  async #up(): Promise<void> {
     while (this.#state.status !== "closed") {
       const query = this.#query;
       if (query === null) {
+        // It ended: closed once it is known why, `VERSION_READ_MS` at most, or started again.
         if (this.#restarting === undefined) return void (await this.#early);
         await this.#restarting;
         continue;
       }
+      if (!this.starting()) return;
       const ended = this.#queryEnded;
-      await Promise.race([this.#initialized, ended]);
-      if (this.#query === query && this.#answered) return;
+      const late = this.#answerTime();
+      await Promise.race([this.#initialized, ended, late]);
+      if (this.#query === query && !this.starting()) return;
       // A start request that failed is the program's end, which its output tells next.
-      await ended;
+      await Promise.race([ended, late]);
     }
+  }
+
+  starting(): boolean {
+    if (this.#state.status === "closed") return false;
+    if (this.#query !== null) return !this.#answered && this.#startWait?.over !== true;
+    return this.#restarting !== undefined || (this.#early !== undefined && !this.#earlyKnown);
+  }
+
+  /** This start's time to answer, counted once however often it is asked for. */
+  #answerTime(): Promise<void> {
+    if (this.#startWait === undefined) {
+      const stop = new AbortController();
+      const late = this.#deps.clock.sleep(START_ANSWER_MS, stop.signal);
+      const givenUp = new Promise<void>((resolve) =>
+        stop.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      const over = late.then(() => void (wait.over = true));
+      const wait = { stop, over: false, late: Promise.race([over, givenUp]) };
+      this.#startWait = wait;
+    }
+    return this.#startWait.late;
   }
 
   async startTurn(input: TurnInput): Promise<void> {
@@ -909,6 +935,8 @@ export class ClaudeSession implements AgentSession {
     this.#stderr = "";
     this.#heard = false;
     this.#early = undefined;
+    this.#startWait?.stop.abort();
+    this.#startWait = undefined;
     // What a program runs ends with it; a new one says what it runs from its start.
     this.#tasks.clear();
     this.#theirs.clear();
@@ -925,6 +953,7 @@ export class ClaudeSession implements AgentSession {
       (result) => {
         if (this.#query !== query) return;
         this.#answered = true;
+        this.#startWait?.stop.abort();
         this.#address = result?.account?.email?.trim() || undefined;
         if (this.#offers.changed) return;
         if (!Array.isArray(result?.commands)) return;
@@ -1364,6 +1393,11 @@ export class ClaudeSession implements AgentSession {
     if (this.#resuming && isNotFound(result)) {
       // Claude Code ends this query; `#ended` starts a fresh one.
       this.#missing = true;
+      // With no turn yet it is over now: until its output ends it would still count as started.
+      if (this.#turn === null) {
+        this.#query?.close();
+        this.#ended();
+      }
       return;
     }
     const answering = this.#answering;
@@ -1428,6 +1462,7 @@ export class ClaudeSession implements AgentSession {
   /** The query ended: Claude Code's program is gone. */
   #ended() {
     this.#query = null;
+    this.#startWait?.stop.abort();
     const turn = this.#turn;
     // A fresh conversation only while the program may still act: otherwise it ends as any end does.
     const missing = this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND));
@@ -1511,7 +1546,9 @@ export class ClaudeSession implements AgentSession {
     if (this.#version !== undefined) return this.#over(ended(this.#version.said));
     const early = this.#deps.readVersion().then(ended);
     this.#early = early;
+    this.#earlyKnown = false;
     void early.then((failure) => {
+      if (this.#early === early) this.#earlyKnown = true;
       // Too old with no turn yet: the next one says so.
       const waits = this.#turn === null && "tooOld" in failure;
       if (this.#early === early && !waits) this.#over(failure);
@@ -1754,6 +1791,7 @@ export class ClaudeSession implements AgentSession {
     const event = this.#secrets.value(raw);
     this.#open.track(event);
     if (event.type === "session") this.#state = event;
+    if (this.#state.status === "closed") this.#startWait?.stop.abort();
     if (event.type === "notice" && this.#listeners.size === 0) {
       if (this.#unheard.length < UNHEARD_NOTICES) this.#unheard.push(event);
       return;
