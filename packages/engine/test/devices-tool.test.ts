@@ -589,8 +589,9 @@ describe("#3873: a bot's tools for the paired devices and sharing", () => {
     const { device } = await e.pair("Laptop", true);
     const said = String(await e.told(OFF, device));
     expect(said).toContain(
-      "A bot can't turn off sharing on Studio. Nothing was changed. It can remove each paired phone " +
-        "and app, one at a time.",
+      "Clawtrate runs in the background on Studio, and the app can't turn sharing off there. Nothing " +
+        "was changed. You can remove each paired phone and app instead. Each then needs a new setup " +
+        "code to come back.",
     );
     expect(said).toContain(OPENS_DEVICES);
     expect(said).not.toMatch(/Terminal|clawtrate-engine/);

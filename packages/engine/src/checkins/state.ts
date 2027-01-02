@@ -29,8 +29,8 @@ export const REMOVED_KEEP_MS = 60 * 60 * 1000;
 /** A bot holds at most this many check-ins it scheduled itself, not counting those over (`isOver`). */
 export const MAX_BOT_CHECKINS = 10;
 export const BOT_CHECKINS_FULL =
-  `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
-  "The person can remove one.";
+  `You already have ${MAX_BOT_CHECKINS} routines you set up, the most you can have. ` +
+  "Ask the person which of them to remove: you can remove it for them.";
 export type PauseReason = "person" | "imported" | "bot-removed" | "team" | "team-lost";
 /**
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.

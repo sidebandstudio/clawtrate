@@ -97,7 +97,7 @@ export const APP_SETTINGS_TOOL_WORDS = {
   staysBeta: (version: string, device: string | undefined) =>
     `Clawtrate ${version} keeps running on ${at(device)} until a newer Stable build is out.`,
   newest: (version: string | undefined, device: string | undefined) =>
-    `No newer build was offered. ${on(device)} is on ${version}. That is the whole answer: say it in ` +
+    `There is no newer version yet. ${on(device)} is on ${version}. That is the whole answer: say it in ` +
     "one sentence and call no other update tool.",
   offered: (version: string | undefined, device: string | undefined) =>
     `Clawtrate ${version} is out for ${at(device)}. Nothing was downloaded. When the person asks ` +
@@ -116,8 +116,10 @@ export const APP_SETTINGS_TOOL_WORDS = {
     byItself
       ? `Clawtrate ${version} is ready on ${at(device)}. It ${installs}`
       : `Clawtrate ${version} was downloaded on ${at(device)}. ` + manualRestart,
-  updateFailed: (device: string | undefined) =>
-    `That didn't work on ${at(device)}. ${APP_UPDATES_PLACE} there says why.`,
+  /** The app doesn't say what failed: the look, or an update it has and can't install. */
+  updateFailed: (device: string | undefined, download: boolean) =>
+    (download ? "Updating Clawtrate didn't work" : "Something went wrong with the update") +
+    ` on ${at(device)}. ${APP_UPDATES_PLACE} there says why.`,
   updateBusy: (device: string | undefined) =>
     `${on(device)} is busy with its updates. Try again in a moment.`,
   updateGone: (device: string | undefined) =>
@@ -446,7 +448,9 @@ export const checkAppUpdate = defineTool({
         case "ready":
           return W.ready(version, device.name, byItself);
         case "failed":
-          return refuse(W.updateFailed(device.name));
+          return refuse(
+            settingRefusal(W.updateFailed(device.name, download), { place: "updates", app }),
+          );
         case "busy":
           return refuse(W.updateBusy(device.name));
         case "downloading":

@@ -43,8 +43,7 @@ import { manualClock, serve, type Frame } from "./socket.ts";
 const NOT_YOUR_ROUTINE =
   "That routine isn't one of yours. list_routines lists yours, with their ids.";
 const CAME_OVER =
-  "That routine came over with you, and it stays off until the person turns it on, on the " +
-  "Routines page. Nothing was changed.";
+  "That routine came over with you turned off. Only the person can turn it on. Nothing was changed.";
 const NOT_OPEN = "That question is no longer open.";
 const HANDED_OFF = "This turn handed off its work.";
 const MOST_TASKS = `This turn has already started or sent to ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;

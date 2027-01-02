@@ -3,6 +3,8 @@
 // `.update` or `.remove`), so it makes that same write; the line goes in the bot's task in the
 // same commit. Undo is decided by the command that reverses it (`checkin.enable`, `.disable`,
 // `.update` or `.restore`), guarded by the change it undoes, and marks the line in the same commit.
+import { MACHINE_SOURCE } from "../bots/record.ts";
+import { PRODUCTS } from "../moved-writer.ts";
 import { settingRefusal } from "../setting-refusal.ts";
 import { routinePerson } from "../devices/writes.ts";
 import { personBegan } from "../turns/run-limit.ts";
@@ -45,10 +47,25 @@ export const SOMEONE_ELSES =
   "That routine is someone else's, so you can't change what it says here. Say so in your reply.";
 export const ALREADY_PAUSED = "That routine is already paused.";
 export const ALREADY_ON = "That routine is already on.";
-/** One an import brought over with its bot stays off until a person has looked at it. */
-export const CAME_OVER =
-  "That routine came over with you, and it stays off until the person turns it on, on the " +
-  "Routines page. Nothing was changed.";
+/**
+ * One that came over with its bot stays off until a person has looked at it, for the reason its own
+ * page on the Routines page gives: it may still run in the product it came from, or it came from
+ * another computer turned off.
+ */
+function cameOver({ sourceId }: CheckIn): string {
+  const from = sourceId?.split(":")[0];
+  if (from === "openclaw" || from === "hermes")
+    return (
+      `That routine came over from ${PRODUCTS[from]} and may still run there, so it could run twice. ` +
+      `The person can turn it on here once it's off in ${PRODUCTS[from]}. Nothing was changed.`
+    );
+  if (sourceId?.startsWith(MACHINE_SOURCE))
+    return (
+      "That routine came here turned off with you, from another computer. The person can turn it on " +
+      "once they have checked its chat. Nothing was changed."
+    );
+  return "That routine came over with you turned off. Only the person can turn it on. Nothing was changed.";
+}
 export const SAME_SCHEDULE = "That routine already runs then.";
 export const SAME_MESSAGE = "That routine's message is already that.";
 export const NOTHING_TO_UNDO = "The routine has changed since, so there is nothing to undo.";
@@ -221,20 +238,22 @@ function changeIdOf(events: readonly NewEvent[]): string | undefined {
 
 /**
  * The payload the Routines command for `change` takes, with what the change replaces for its Undo;
- * or why the change is refused before it is sent.
+ * or why the change is refused before it is sent, and whether the person's way on is the routine.
  */
 function changeOf(
   checkIn: CheckIn,
   change: RoutineChange,
   given: Payload,
-): { payload: Payload; before?: KeptUndo["before"] } | { refused: string } {
+): { payload: Payload; before?: KeptUndo["before"] } | { refused: string; opens?: true } {
   const payload: Payload = { checkInId: checkIn.id };
   switch (change) {
     case "paused":
       return canPause(checkIn) ? { payload } : { refused: ALREADY_PAUSED };
     case "resumed":
       if (checkIn.enabled) return { refused: ALREADY_ON };
-      return checkIn.pausedReason === "imported" ? { refused: CAME_OVER } : { payload };
+      return checkIn.pausedReason === "imported"
+        ? { refused: cameOver(checkIn), opens: true }
+        : { payload };
     case "schedule":
       if (sameSchedule(checkIn.schedule, given.schedule)) return { refused: SAME_SCHEDULE };
       return {
@@ -300,8 +319,7 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     if (checkIn === undefined || checkIn.botId !== bot.id) return { refused: NOT_YOUR_ROUTINE };
     const asked = changeOf(checkIn, change, command.payload);
     const open = () => ({ part: "routine" as const, botId: bot.id, routineId: checkIn.id });
-    if ("refused" in asked)
-      return asked.refused === CAME_OVER ? settingRefusal(asked.refused, open()) : asked;
+    if ("refused" in asked) return asked.opens ? settingRefusal(asked.refused, open()) : asked;
     // One that is over takes none of the bot's places until it is given a new time.
     if (
       change === "schedule" &&

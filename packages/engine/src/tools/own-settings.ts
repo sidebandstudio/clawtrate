@@ -193,7 +193,7 @@ export const setJob = defineTool({
     if (isJobDocument(current)) {
       return refuse(
         settingRefusal(
-          `Only the person can edit ${of.other === undefined ? "your" : of.your} full personality. Nothing was changed.`,
+          `Nothing was changed: ${of.other === undefined ? "your" : of.your} personality is more than a short job, and a new job would replace all of it. The person can edit it.`,
           { part: "personality", ...(of.other && { botId: of.botId }) },
         ),
       );

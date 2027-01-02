@@ -4419,7 +4419,10 @@ if (process.argv[2] === "serve") {
       expect(answer.error).toBe(true);
       return answer.text;
     };
-    const tooOften = `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`;
+    const most = BOT_MIN_EVERY_MS / 60_000;
+    const tooOften =
+      `You can't set up a routine that runs more often than every ${most} minutes. The person can ` +
+      `make one on the Routines page that runs every 5, or you can set up one for every ${most}.`;
     expect(await refused({ every_minutes: 5 })).toBe(tooOften);
     expect(await refused({ cron: "*/5 * * * *", time_zone: "UTC" })).toBe(tooOften);
     // A minute apart at the turn of each hour from 10 to 23, though never in the next ten runs.
@@ -4479,7 +4482,8 @@ if (process.argv[2] === "serve") {
       ).toBe(false);
     }
     expect(await refused({ every_minutes: 60 })).toBe(
-      `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. The person can remove one.`,
+      `You already have ${MAX_BOT_CHECKINS} routines you set up, the most you can have. Ask the ` +
+        "person which of them to remove: you can remove it for them.",
     );
   });
 
