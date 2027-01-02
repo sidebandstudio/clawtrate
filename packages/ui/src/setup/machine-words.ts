@@ -194,6 +194,11 @@ export const MACHINE_WORDS = {
     `The download on ${name} wasn't the right file, so Clawtrate didn't install it.`,
   checksumInfo: "Nothing was kept. A network that changes downloads can cause this.",
   installFailed: (name: string) => `Couldn't install Clawtrate on ${name}.`,
+  installFull: (name: string) => `The disk is full on ${name}.`,
+  installFullLine: (name: string) => `Make room on ${name}, then press Try again.`,
+  installBusy: (name: string) => `Another install or update is already running on ${name}.`,
+  /** The package's `INSTALL_LOCK_STALE_MINUTES`: from then on, Try again installs over one that broke off. */
+  installBusyLine: "It can take up to 30 minutes. Then press Try again.",
   noPackage: "This build of Clawtrate can't set up other computers.",
   keepRunningFailed: (name: string) =>
     `Clawtrate is on ${name} but won't start again by itself after a restart.`,
@@ -497,6 +502,10 @@ export function stopWords(
         ...tryAgain,
       };
     case "install-failed":
+      if (atOf(result) === "space")
+        return { title: W.installFull(name), line: [W.installFullLine(name)], ...tryAgain };
+      if (atOf(result) === "busy")
+        return { title: W.installBusy(name), line: [W.installBusyLine], ...tryAgain };
       return {
         title: W.installFailed(name),
         line: [W.pressTryAgain],

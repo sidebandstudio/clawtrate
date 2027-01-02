@@ -285,6 +285,16 @@ const STOPS: [string, Record<string, unknown>, string][] = [
     "Couldn't install Clawtrate on homelab.",
   ],
   [
+    "install-disk-full",
+    { reach: REACHED, look: LOOKED, install: { state: "install-failed", at: "space" } },
+    "The disk is full on homelab.",
+  ],
+  [
+    "install-running",
+    { reach: REACHED, look: LOOKED, install: { state: "install-failed", at: "busy" } },
+    "Another install or update is already running on homelab.",
+  ],
+  [
     "no-package",
     { reach: REACHED, look: LOOKED, install: { state: "no-package" } },
     "This build of Clawtrate can't set up other computers.",

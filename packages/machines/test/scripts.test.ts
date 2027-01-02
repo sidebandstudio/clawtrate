@@ -19,7 +19,7 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROGRAM, readLines } from "../src/look.ts";
 import {
@@ -393,6 +393,56 @@ describe("the install script's own safety", () => {
     utimesSync(lock, stale, stale);
     expect(installFrom(s, "1.2.3", pkg)?.get("result")).toBe("installed");
     expect(leftovers(s)).toEqual([]);
+  });
+});
+
+describe("an install lock that can't be made", () => {
+  it("#9543: is busy only for a lock that is there and not a gone run's, and folder where the program folder can't be written to", () => {
+    const s = scratch();
+    const pkg = makePackage(s.root, "1.2.3");
+    downloader(s, pkg.file);
+    const lock = join(program(s), ".install-lock");
+    mkdirSync(program(s), { recursive: true });
+    onTestFinished(() => chmodSync(program(s), 0o700));
+    const at = () => {
+      chmodSync(program(s), 0o500);
+      const said = installFrom(s, "1.2.3", pkg);
+      chmodSync(program(s), 0o700);
+      return [said?.get("result"), said?.get("at")];
+    };
+    expect(at()).toEqual(["install-failed", "folder"]);
+    mkdirSync(lock);
+    expect(at()).toEqual(["install-failed", "busy"]);
+    const stale = new Date(Date.now() - (INSTALL_LOCK_STALE_MINUTES + 5) * 60_000);
+    utimesSync(lock, stale, stale);
+    expect(at()).toEqual(["install-failed", "folder"]);
+  });
+
+  it("#9543: is space when the disk has no room for the program folder, the lock or the temporary folder, and busy for a lock there all the same", () => {
+    const pkg = makePackage(tempDir("package-"), "1.2.3");
+    /** What an install says where `tool` fails on a path that ends as `path` does. */
+    const without = (tool: "mkdir" | "mktemp", path: string, why: string, locked = false) => {
+      const s = scratch([tool]);
+      downloader(s, pkg.file);
+      if (locked) mkdirSync(join(program(s), ".install-lock"), { recursive: true });
+      standIn(
+        s.bin,
+        tool,
+        `case "$*" in *${path}) echo "${tool}: $*: ${why}" >&2; exit 1;; esac\nexec '${toolPaths.get(tool)}' "$@"`,
+      );
+      const said = installFrom(s, "1.2.3", pkg);
+      if (!locked) expect(leftovers(s)).toEqual([]);
+      return `${said?.get("result")}:${said?.get("at")}`;
+    };
+    const full = "No space left on device";
+    const other = "Input/output error";
+    expect(without("mkdir", "/program", full)).toBe("install-failed:space");
+    expect(without("mkdir", "/program", other)).toBe("install-failed:folder");
+    expect(without("mkdir", "/.install-lock", full)).toBe("install-failed:space");
+    expect(without("mkdir", "/.install-lock", other)).toBe("install-failed:folder");
+    expect(without("mkdir", "/.install-lock", full, true)).toBe("install-failed:busy");
+    expect(without("mktemp", "/.install-XXXXXX", full)).toBe("install-failed:space");
+    expect(without("mktemp", "/.install-XXXXXX", other)).toBe("install-failed:temp");
   });
 });
 

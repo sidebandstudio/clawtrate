@@ -782,7 +782,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const screen = page.getByTestId("other-screen");
       await expect(screen.getByRole("status")).toHaveText(
-        "Can't reach studio.Check that the computer is online.",
+        "Can't reach studio.Check that studio is awake with Clawtrate open, and online.",
       );
       await expect(screen.getByRole("heading")).toHaveText("Can't reach studio.");
       // One thing to do, which takes no focus; no way back to an empty Mac here.

@@ -537,7 +537,9 @@ describe("an engine at this computer's own address", () => {
       });
     expect(lineText(away("localhost:4790", {}, "this PC")!.line)).toContain("running on this PC.");
     for (const host of ["studio.example.net", "studio.example.net:4790", "localhost.example.net"])
-      expect(away(host)?.line).toEqual(["Check that the computer is online."]);
+      expect(away(host)?.line).toEqual([
+        "Check that studio is awake with Clawtrate open, and online.",
+      ]);
     // Over SSH the address is `ssh`'s own name for a machine, and its words stay.
     const machine = { kept: { name: "localhost", current: true } } as NonNullable<
       ConnectionState["machine"]
@@ -742,7 +744,7 @@ describe("Settings › Machines", () => {
     const gaveUp = { ...long, gaveUp: { why: "unreachable" as const } };
     const unreached = cover(studio({ status: "reconnecting", wait: gaveUp }));
     expect(unreached).toContain(">Can't reach studio.<");
-    expect(unreached).toContain("Check that the computer is online.");
+    expect(unreached).toContain("Check that studio is awake with Clawtrate open, and online.");
     expect(unreached).toContain(">Try again<");
     expect(unreached).not.toContain("Use this Mac instead");
     const tailnet = cover(
@@ -757,7 +759,9 @@ describe("Settings › Machines", () => {
         },
       }),
     );
-    expect(tailnet).toContain("Check that studio is connected to Tailscale.");
+    expect(tailnet).toContain(
+      "Check that studio is awake with Clawtrate open, and connected to Tailscale.",
+    );
     const ended = cover(
       studio({
         status: "error",
@@ -940,7 +944,7 @@ describe("Settings › Machines", () => {
         );
       expect(words({ why: "unreachable" })).toEqual({
         title: "Can't reach studio.",
-        line: ["Check that the computer is online."],
+        line: ["Check that studio is awake with Clawtrate open, and online."],
       });
       // Connect again asks about its key.
       expect(words({ why: "host-unknown" })).toEqual({
@@ -1178,11 +1182,29 @@ describe("Settings › Machines", () => {
         expect(loadingWord(view)).toBeNull();
     });
 
-    it("says to check Tailscale for a Tailscale address, and that the machine is online otherwise", () => {
-      expect(OTHER_WORDS.check("studio", true)).toBe(
-        "Check that studio is connected to Tailscale.",
-      );
-      expect(OTHER_WORDS.check("studio", false)).toBe("Check that the computer is online.");
+    it("#9543: a computer that can't be reached may only have Clawtrate closed, and its card says to open it; over SSH, where it runs with no window, it doesn't", () => {
+      const line = (host: string, over: Partial<ConnectionState> = {}) =>
+        unreachedWords(
+          studio({
+            status: "reconnecting",
+            wait: { since: at, failed: 1, gaveUp: { why: "unreachable" } },
+            otherComputer: { name: "studio", host, current: true, here: "this Mac" },
+            ...over,
+          }),
+        )?.line;
+      // Built from its parts: no tracked file carries a private-range address.
+      const tailnet = [100, 64, 0, 1].join(".");
+      expect(line(tailnet)).toEqual([
+        "Check that studio is awake with Clawtrate open, and connected to Tailscale.",
+      ]);
+      expect(line("studio.example.net")).toEqual([
+        "Check that studio is awake with Clawtrate open, and online.",
+      ]);
+      const machine = { kept: { name: "studio", current: true } } as NonNullable<
+        ConnectionState["machine"]
+      >;
+      expect(line(tailnet, { machine })).toEqual(["Check that studio is connected to Tailscale."]);
+      expect(line("studio", { machine })).toEqual(["Check that the computer is online."]);
     });
   });
 

@@ -15,6 +15,6 @@
 - separator "Sidebar width"
 - status:
   - heading "Can't reach studio." [level=2]
-  - paragraph: Check that the computer is online.
+  - paragraph: Check that studio is awake with Clawtrate open, and online.
 - button "Try again"
 - status
