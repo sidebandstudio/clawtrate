@@ -16,6 +16,7 @@ import {
   DEFAULT_NAME,
   ownPart,
   planWordOf,
+  subscriptionNameKey,
   subscriptionNameOf,
   type NamedSubscription,
   type NamePlace,
@@ -253,7 +254,7 @@ export function namesInLine(names: readonly string[]): string {
 const ENGINE_NAME_IN_USE = "Another subscription of that agent has that name.";
 
 /**
- * Why Add was refused. A name in use, whatever its case, is said with its agent's `program` and the
+ * Why Add was refused. A name in use is said with its agent's `program` and the
  * name as the list has it, from `listed`, the names of that agent's; any other refusal is the
  * engine's own.
  */
@@ -264,8 +265,8 @@ export function addRefusedWords(
   listed: readonly string[],
 ): string {
   if (!said.includes(ENGINE_NAME_IN_USE)) return said;
-  const key = name.trim().toLowerCase();
-  const same = listed.find((each) => each.trim().toLowerCase() === key);
+  const key = subscriptionNameKey(name);
+  const same = listed.find((each) => subscriptionNameKey(each) === key);
   return same === undefined ? said : RUNS_ON_WORDS.nameTaken(titled(program, same));
 }
 
@@ -317,7 +318,7 @@ const asNamed = (account: GatewayAccount): NamedSubscription => ({
 /**
  * A subscription's one name on the Mac, the same at a sentence's start and inside one: its agent's
  * program, then the name a person gave it ("Codex · Work"), never one given for them. Where two
- * would read alike, the name `subscriptionName` gives it.
+ * would read alike, use `subscriptionName`, then the reported plan if they still read alike.
  */
 export function providerName(account: GatewayAccount, accounts: readonly GatewayAccount[]): string {
   const title = (each: GatewayAccount) =>
@@ -325,9 +326,18 @@ export function providerName(account: GatewayAccount, accounts: readonly Gateway
       ? agentName(each)
       : titled(agentName(each), each.label);
   const mine = title(account);
-  return accounts.some((each) => each.id !== account.id && title(each) === mine)
-    ? subscriptionName(account, accounts)
-    : mine;
+  const key = subscriptionNameKey(mine);
+  const others = accounts.filter(
+    (each) => each.id !== account.id && subscriptionNameKey(title(each)) === key,
+  );
+  if (others.length === 0) return mine;
+  const fallback = subscriptionName(account, accounts);
+  const plan = planWord(account);
+  const fallbackKey = subscriptionNameKey(fallback);
+  return plan &&
+    others.some((each) => subscriptionNameKey(subscriptionName(each, accounts)) === fallbackKey)
+    ? titled(fallback, plan)
+    : fallback;
 }
 
 /** "Codex · Work": no-break spaces, so a sentence never breaks a name there. */

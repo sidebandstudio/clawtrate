@@ -16,8 +16,8 @@ export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
 
 /**
  * What the engine's sentences call a subscription, anywhere in one: its agent's program, then the
- * name a person `given` it ("Codex · Work"); the program alone for the agent's own. No two of an
- * agent's have one name, so none read alike. No-break spaces, so a sentence never breaks there.
+ * name a person gave it ("Codex · Work"); the program alone for the agent's own. No-break spaces,
+ * so a sentence never breaks there.
  */
 export const programNameOf = (agent: BotAgent, given: string | null): string =>
   given === null ? AGENT_NAMES[agent] : `${AGENT_NAMES[agent]}\u00a0·\u00a0${given}`;
@@ -47,6 +47,10 @@ export const planWordOf = (plan: string | null | undefined): string | null =>
 
 /** What the agent's own is called beside another of its agent's, with no plan's name to go by. */
 export const DEFAULT_NAME = "Default";
+
+/** Only for comparing names. Keep the spelling and spacing the person chose. */
+export const subscriptionNameKey = (name: string): string =>
+  name.trim().replace(/\s+/gu, " ").normalize("NFC").toLowerCase();
 
 /** What names one: its agent, the name the person gave it, and the plan its agent reported. */
 export interface NamedSubscription {

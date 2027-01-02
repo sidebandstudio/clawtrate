@@ -45,7 +45,7 @@ import {
   type ShellSubscription,
   WHOLE_PLAN,
 } from "../wire/frames.ts";
-import { ownPart, programNameOf } from "../wire/subscription-name.ts";
+import { ownPart, programNameOf, subscriptionNameKey } from "../wire/subscription-name.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
 
 export { SUBSCRIPTION_NAME_MAX_CHARS };
@@ -454,16 +454,16 @@ function nameOf(value: unknown): string {
 /** The refusal of a name in use, which the app says with the plan and the name it shows. */
 export const NAME_IN_USE = "Another subscription of that agent has that name.";
 
-/** Refuses a name another subscription of the agent has, whatever its case. */
+/** Two subscriptions of the same agent must have distinct names. */
 function checkFreeName(
   all: readonly Subscription[],
   agent: BotAgent,
   name: string,
   self?: string,
 ): void {
+  const key = subscriptionNameKey(name);
   const taken = all.some(
-    (each) =>
-      each.agent === agent && each.id !== self && each.name.toLowerCase() === name.toLowerCase(),
+    (each) => each.agent === agent && each.id !== self && subscriptionNameKey(each.name) === key,
   );
   if (taken) throw new Refusal(NAME_IN_USE);
 }

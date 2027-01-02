@@ -27,6 +27,7 @@ import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { foldUsage } from "../../engine-client/src/fold/usage.ts";
 import { NAME_IN_USE, SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { AccountChoices } from "../src/bots/AccountChoices.tsx";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
 import {
   addRefusedWords,
@@ -402,6 +403,76 @@ describe("the sheet a bot moves from", () => {
         onClose: () => {},
       }),
     );
+
+  it("#7945: saved names that read alike show the plan in Providers and both pickers", () => {
+    const state = folded();
+    const work = byId(state, "claude:work");
+    const first = { ...work, label: "Café Oak", title: "Café Oak" };
+    const other = {
+      ...work,
+      id: "claude:other",
+      subscription: "other",
+      label: "Cafe\u0301  Oak",
+      title: "Cafe\u0301  Oak",
+      plan: "max",
+    };
+    const list = [first, other];
+    const accounts = { ...state.accounts, accounts: [byId(state, "claude:claude"), ...list] };
+    const next = { ...state, accounts };
+    const providers = draw(
+      next,
+      createElement(Settings, {
+        connection,
+        info,
+        accounts,
+        bots: BOTS,
+        waitingMessages: "",
+        initialSection: "accounts",
+        updateReading: {} as never,
+        onClose: () => {},
+      }),
+    );
+    const choices = draw(
+      next,
+      createElement(AccountChoices, {
+        label: "Subscription",
+        list,
+        accounts,
+        bots: BOTS,
+        chosen: null,
+        onChoose: () => {},
+        disabled: false,
+        gatewayLine: "",
+        now: NOW,
+        engine: { computer: "this Mac" },
+      }),
+    );
+    const runsOn = sheet(next);
+    for (const [account, plan] of [
+      [first, "Team"],
+      [other, "Max"],
+    ] as const) {
+      const name = `Your Claude plan\u00a0·\u00a0${account.label}\u00a0·\u00a0${plan}`;
+      expect(providers).toContain(`class="b-choice-name">${name}</span>`);
+      expect(providers).toContain(`aria-label="${name},`);
+      expect(choices).toContain(`aria-label="${name}, Claude ${plan}"`);
+      expect(choices).toContain(`title="${name}">${name}</span>`);
+      const row = runsOn.split(`data-account="${account.id}"`)[1]!.split("</button>")[0]!;
+      expect(row).toContain(`class="b-choice-name">${name}</span>`);
+    }
+    expect(addRefusedWords(NAME_IN_USE, "Claude Code", other.label, [first.label])).toBe(
+      "You already have Claude Code\u00a0·\u00a0Café Oak.",
+    );
+  });
+
+  it("#7945: with no reported plan a saved name keeps its spelling and gets no invented suffix", () => {
+    const first = { ...byId(folded(), "claude:work"), label: "Red Oak", plan: "unknown" };
+    const other = { ...first, id: "claude:other", subscription: "other", label: "Red  Oak" };
+    expect(providerName(other, [first, other])).toBe("Your Claude plan\u00a0·\u00a0Red  Oak");
+    expect(providerName(first, [first, { ...other, provider: "codex" }])).toBe(
+      "Claude Code\u00a0·\u00a0Red Oak",
+    );
+  });
 
   it("F-679: the sheet marks the current subscription and says which model a change of agent uses", () => {
     const state = folded();
