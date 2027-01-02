@@ -38,6 +38,7 @@ import {
   Menu,
   MessageChannelMain,
   nativeTheme,
+  net,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -77,6 +78,7 @@ import { pathToFileURL } from "node:url";
 import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { dockCount, type DockCount } from "./dock-count.ts";
+import { lookUpBy } from "./look-up.ts";
 import { lostWords } from "./lost-words.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
@@ -1242,6 +1244,8 @@ const keyboard = heldKeyboard(
 
 /** The signed helpers beside the app, on a Mac. */
 const helpers = () => join(process.resourcesPath, "..", "Helpers");
+/** How updates look up a name: a quit waits for a local one at most. */
+const lookup = lookUpBy((host, options) => net.resolveHost(host, options));
 /** `false`: a look, never macOS's own question. */
 const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
 
@@ -1919,6 +1923,7 @@ async function startInterface(): Promise<void> {
     }),
     // Asked for every request, so a setting changed meanwhile counts at the next check.
     findProxy: (url) => session.defaultSession.resolveProxy(url.href),
+    lookup,
     ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
     ...(place && { misplaced }),
     changed(snapshot) {

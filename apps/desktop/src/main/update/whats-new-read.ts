@@ -1,5 +1,6 @@
 // Reads whats-new.json (F-554) as the feed is read: one bounded GET, no redirect.
 
+import type { LookupFunction } from "node:net";
 import { open, readAll, Transfer, type FindProxy } from "@clawtrate/engine/desktop-transfer";
 import {
   MAX_WHATS_NEW_BYTES,
@@ -18,6 +19,7 @@ export async function readWhatsNew(
   userAgent: string,
   limits: { maxBytes?: number; timeoutMs?: number } = {},
   findProxy?: FindProxy,
+  lookup?: LookupFunction,
 ): Promise<BuildNotes[] | null> {
   const maxBytes = Math.min(limits.maxBytes ?? MAX_WHATS_NEW_BYTES, MAX_WHATS_NEW_BYTES);
   const timeoutMs = Math.min(limits.timeoutMs ?? WHATS_NEW_TIMEOUT_MS, WHATS_NEW_TIMEOUT_MS);
@@ -31,6 +33,7 @@ export async function readWhatsNew(
       undefined,
       "bundled",
       findProxy,
+      lookup,
     );
     const body = await readAll(response, transfer, maxBytes);
     // A file that is not valid UTF-8 is no list: a lenient decode would show its

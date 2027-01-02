@@ -6,7 +6,7 @@
 import { once } from "node:events";
 import { get as httpGet, request as httpRequest, type IncomingMessage } from "node:http";
 import { get as httpsGet, request as httpsRequest } from "node:https";
-import { connect, isIP, type Socket } from "node:net";
+import { connect, isIP, type LookupFunction, type Socket } from "node:net";
 import { getCACertificates, rootCertificates, TLSSocket } from "node:tls";
 
 export const MAX_FEED_BYTES = 64 * 1024;
@@ -124,6 +124,7 @@ async function tunnel(
   transfer: Transfer,
   limitMs: number | undefined,
   ca: string[],
+  lookup: LookupFunction | undefined,
 ): Promise<Socket> {
   const to = `${target.hostname}:${target.port || 443}`;
   const secure = proxy.protocol === "https:";
@@ -135,7 +136,7 @@ async function tunnel(
       : AbortSignal.any([transfer.signal, AbortSignal.timeout(limitMs)]);
   // The connection below the proxy's own TLS. It counts every byte the proxy sent, the handshake
   // too, where the TLS socket counts only what it could read.
-  const below = secure ? connect({ host, port }) : undefined;
+  const below = secure ? connect({ host, port, ...(lookup && { lookup }) }) : undefined;
   const refusal = (socket?: Socket | null): FetchRefused => {
     if (certificateRefused(socket)) return new FetchRefused("certificate-refused");
     const cause = transfer.cause("proxy-unreachable");
@@ -158,6 +159,7 @@ async function tunnel(
     const request = (secure ? httpsRequest : httpRequest)({
       host,
       port,
+      ...(lookup && { lookup }),
       method: "CONNECT",
       path: to,
       headers: { host: to },
@@ -199,6 +201,7 @@ async function throughProxy(
   transfer: Transfer,
   findProxy: FindProxy,
   ca: string[],
+  lookup: LookupFunction | undefined,
 ): Promise<{ socket?: Socket; proxied: boolean }> {
   const { signal } = transfer;
   const stopped = new Promise<never>((_, reject) => {
@@ -220,7 +223,7 @@ async function throughProxy(
     }
     const limit = at < ways.length - 1 ? NEXT_PROXY_MS : undefined;
     try {
-      return { socket: await tunnel(target, proxy, transfer, limit, ca), proxied: true };
+      return { socket: await tunnel(target, proxy, transfer, limit, ca, lookup), proxied: true };
     } catch (error) {
       refused = error as FetchRefused;
       if (signal.aborted || refused.reason !== "proxy-unreachable") break;
@@ -241,6 +244,7 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
  *
  * With `findProxy`, each https address goes the way the system names for it, asked anew each time.
  * TLS runs from here to the server inside the proxy's tunnel, so every check here is the same.
+ * `lookup`: how a name is looked up, for an app whose quit may not wait for Node's own way.
  */
 export function open(
   url: URL,
@@ -250,11 +254,13 @@ export function open(
   follow?: (location: string | undefined) => URL | null,
   trust: Trust = "bundled",
   findProxy?: FindProxy,
+  lookup?: LookupFunction,
 ): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const options = {
       signal: transfer.signal,
       agent: false,
+      ...(lookup && { lookup }),
       headers: { accept: "*/*", "accept-encoding": "identity", "user-agent": userAgent },
     };
     // Only the request now in flight can fail the open: the redirect's own
@@ -302,7 +308,7 @@ export function open(
         });
       };
       if (!findProxy || target.protocol !== "https:") return send({ proxied: false });
-      throughProxy(target, transfer, findProxy, ca).then(send, reject);
+      throughProxy(target, transfer, findProxy, ca, lookup).then(send, reject);
     };
     get(url, follow);
   });
