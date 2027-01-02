@@ -37,6 +37,43 @@ test("#1776: search the docs and jump to a result with the keyboard", async ({ p
   );
 });
 
+test("#9497: a Search result for a smaller heading leads to that heading", async ({ page }) => {
+  await page.goto(docs);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search.getByRole("combobox").fill("codex/install.sh");
+  const first = search.getByRole("option").first();
+  await expect(first).toContainText("CodexGet started · Update Claude Code or Codex");
+  await first.click();
+  await expect(search).toBeHidden();
+  const heading = page.getByRole("heading", { name: "Codex", exact: true, level: 4 });
+  await expect(heading).toBeFocused();
+  await expect(page).toHaveURL(`${docs}#update-agents-codex`);
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  // At the top of the window, clear of the bar.
+  expect((await heading.boundingBox())!.y).toBeLessThan(200);
+});
+
+test("#9497: a Search result for a smaller heading without an id leads to its section", async ({
+  page,
+}) => {
+  await page.goto(docs);
+  await page.evaluate(() =>
+    document
+      .querySelectorAll("#update-agents h4")
+      .forEach((heading) => heading.removeAttribute("id")),
+  );
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search.getByRole("combobox").fill("codex/install.sh");
+  await search.getByRole("option").first().click();
+  await expect(search).toBeHidden();
+  const section = page.getByRole("heading", { name: "Update Claude Code or Codex", level: 3 });
+  await expect(section).toBeFocused();
+  await expect(page).toHaveURL(`${docs}#update-agents`);
+  await expect(section).toBeInViewport({ ratio: 1 });
+});
+
 test("#1776: dismiss the chapters sheet or follow a section on a narrow window", async ({
   page,
 }) => {
