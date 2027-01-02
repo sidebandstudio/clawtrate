@@ -1,6 +1,6 @@
 // What the service is told of a run that ends with no answer in its place (#4187): why, in one of a
 // few words of the engine's own, so the person reads there what they can do. Stand-ins only.
-import type { ScriptStep } from "@clawtrate/agents";
+import { FolderSettingsError, type ScriptStep } from "@clawtrate/agents";
 import type { ChatFailed, ChatSend } from "@clawtrate/core/chat-service";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -133,6 +133,53 @@ it.each([
         failureKind: kind,
         failureMessage: expect.stringContaining(line),
       });
+  },
+);
+
+it("#9542: a run refused for a sign-in it can't use is marked as said in the engine's own words", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, {
+    look: async () => ({ found: true, signedIn: true, byKeyHelper: true }),
+    answer: () => fails({ kind: "not_signed_in", withoutSettings: true, message: PRIVATE }),
+  });
+  await engine.ask("call", "agents.look");
+  service.deliver(await engine.link(), { threadId: "100.1" });
+  await soon(() => expect(endings(service.sends)).toEqual([failed("look")]));
+  const { turns } = await engine.snapshot(engine.tasks()[0]!.id);
+  const own = { failureMessage: CANT_USE_SIGN_IN, failureDetail: CANT_USE_SIGN_IN };
+  expect(turns).toMatchObject([{ failureKind: "other", ...own }]);
+});
+
+const ELSEWHERE = "takes its settings from another computer";
+it.each([
+  { where: "a direct message", place: DIRECT, own: true },
+  { where: "a channel", place: CHANNEL, own: true },
+  { where: "a direct message", place: DIRECT, own: false },
+  { where: "a channel", place: CHANNEL, own: false },
+])(
+  "#9542: in $where, one that fails the same way again is said to need a look in Clawtrate, any other to be asked again, and why stays in Clawtrate (own words: $own)",
+  async ({ place, own }) => {
+    const service = await chatService();
+    const error = own
+      ? new FolderSettingsError("elsewhere")
+      : new Error(`Its folder ${ELSEWHERE}. ${PRIVATE}`);
+    const engine = await chatEngine(service, {
+      can: () => ({ asksEveryTime: true, ownFolderOnly: true }),
+      program: { openSession: () => Promise.reject(error) },
+    });
+    const linkId = await engine.link(place.placeId);
+    if (place === DIRECT) {
+      await engine.call("use", { linkId, on: true });
+      await soon(() => expect(engine.links()?.links[0]?.use).toBe("on"));
+    }
+    service.deliver(linkId, { threadId: "100.1" });
+    await soon(() => expect(endings(service.sends)).toEqual([failed(own ? "look" : "again")]));
+    const { turns } = await engine.snapshot(engine.tasks()[0]!.id);
+    expect(turns).toMatchObject([{ failureMessage: expect.stringContaining(ELSEWHERE) }]);
+    for (const words of [ELSEWHERE, "canary"])
+      expect(JSON.stringify(service.calls)).not.toContain(words);
+    expect(service.texts()).toEqual([]);
+    expect(service.cards()).toEqual([]);
   },
 );
 

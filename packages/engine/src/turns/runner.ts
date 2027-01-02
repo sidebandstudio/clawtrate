@@ -862,6 +862,18 @@ const tooOldFor = (failure: Failure): "runs" | "asks" | undefined => {
 };
 
 /**
+ * Whether the line `failureLine` has for the person who wrote says what to change first: that of an
+ * administrator's settings, and that of a tool they added under a name of the program's own.
+ */
+const saysChange = (failure: Failure | undefined): boolean =>
+  failure?.kind === "other" &&
+  (failure.rulesOverruled === true ||
+    (failure.rulesNotTaken === true &&
+      failure.rulesLeft !== true &&
+      failure.stillLoading !== true &&
+      cleanText(failure.toolTwice ?? "", LINE_TOOL_SERVER_CHARS) !== ""));
+
+/**
  * Name the agent that ran this turn even if the bot later changes subscriptions. `bot`: its name
  * now, for the person who wrote the message. `name`: the same for anyone.
  */
@@ -1198,7 +1210,15 @@ function stillGoes(state: StateView, turn: Running, now: number): boolean {
 }
 
 /** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
-class LineError extends Error {}
+class LineError extends Error {
+  /** Whether it says what to change first (`Turn.failureDetail`). */
+  readonly changeFirst: boolean;
+
+  constructor(line: string, changeFirst = false) {
+    super(line);
+    this.changeFirst = changeFirst;
+  }
+}
 
 /** A turn that did not start because its subscription's folder moved or changed. */
 class HomeChangedError extends LineError {}
@@ -1974,7 +1994,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     record.view((state) => missingFolderLine(state.bot(botId)));
   const checkFolder = (botId: string): void => {
     const missing = missingFolder(botId);
-    if (missing !== undefined) throw new LineError(missing);
+    if (missing !== undefined) throw new LineError(missing, true);
   };
 
   /**
@@ -2568,6 +2588,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         : error instanceof RulesNotTakenError && agent !== undefined
           ? failureLine(agent, failureOf(error), bot)
           : undefined,
+      error instanceof LineError
+        ? error.changeFirst
+        : bot !== undefined && saysChange(failureOf(error)),
     );
   };
 
@@ -3547,7 +3570,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           event.failure.withoutSettings === true &&
           options.signIns?.signsInByKeyHelper?.(held.subscription) === true
         ) {
-          return finish(turn, "failed", { kind: "other" }, CANT_USE_SIGN_IN);
+          return finish(turn, "failed", { kind: "other" }, CANT_USE_SIGN_IN, true);
         }
         return finish(
           turn,
@@ -3561,6 +3584,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 botName(held.botId),
               )
             : undefined,
+          event.outcome === "failed" && canSendAgain(turn) && saysChange(event.failure),
         );
       }
     }
@@ -3943,11 +3967,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (error instanceof AsksNotYetError) {
         const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
         const cant = error.fullNotAllowed ? "limited" : true;
-        throw new LineError(notYetLine(cant, program, botName(task.botId)));
+        throw new LineError(notYetLine(cant, program, botName(task.botId)), cant === "limited");
       }
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
-        throw new LineError(settingsRefusalText(name, error.refusal));
+        const elsewhere = error.refusal === "elsewhere" || error.refusal === "git-elsewhere";
+        throw new LineError(settingsRefusalText(name, error.refusal), elsewhere);
       }
       if (error instanceof ProgramNeedsError) {
         const name = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
@@ -3956,7 +3981,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (error instanceof UntriedVersionError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
         const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
-        throw new LineError(untriedLine(program, error.untried, name));
+        throw new LineError(untriedLine(program, error.untried, name), error.untried.asks);
       }
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
@@ -3970,7 +3995,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (closing) throw new EngineClosingError();
     if (missingOnOpen !== undefined) {
       if (calledOff(turn, task.id)) return undefined;
-      throw new LineError(missingOnOpen);
+      throw new LineError(missingOnOpen, true);
     }
     if (replaced && !gone()) {
       if (reopened) throw new LineError(settingsChangedLine(canSendAgain(turn)));
@@ -4200,11 +4225,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       bot = await resolveBot(botId, task.id, sent);
       if (bot === undefined) {
         const row = record.view((state) => state.bot(botId));
+        const missing = missingFolderLine(row) ?? resolveBot.missing?.(botId);
         const line =
-          missingFolderLine(row) ??
-          resolveBot.missing?.(botId) ??
+          missing ??
           (row?.status === "ready" ? notOpenedLine(row.name) : "This bot no longer exists.");
-        return finish(turn, "failed", { kind: "other" }, line);
+        return finish(turn, "failed", { kind: "other" }, line, missing !== undefined);
       }
       const resolved = bot;
       // Asked here, as nothing waits after this: what a program can be held to goes by its version.
@@ -4351,7 +4376,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const nobody = cant === "limited" || (cant && bot.permissions === "ask");
         const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
         const why = nobody ? notYetLine(cant, program, botName(task.botId)) : CANT_ASK_REFUSED;
-        return finish(turn, "failed", { kind: "other" }, why);
+        return finish(turn, "failed", { kind: "other" }, why, cant === "limited");
       }
       bot = { ...bot, permissions: "ask", forWords: true };
     }

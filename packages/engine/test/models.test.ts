@@ -3,8 +3,12 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
+  AsksNotYetError,
+  FolderSettingsError,
+  ProgramNeedsError,
   RulesNotTakenError,
   ScriptedAgent,
+  UntriedVersionError,
   type AgentModel,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -291,6 +295,105 @@ describe("what a turn runs on", () => {
     e.command("checkin.run", { checkInId: id });
     expect((await ended).payload).toMatchObject({ status: "failed", failureMessage: what });
   });
+
+  it.each<[string, Error, string]>([
+    [
+      "its folder takes its settings from another computer",
+      new FolderSettingsError("elsewhere"),
+      "Bot's folder takes its settings from another computer, so Clawtrate can't check them. Put them in the bot's own folder, then try again.",
+    ],
+    [
+      "its folder has its git data on another computer",
+      new FolderSettingsError("git-elsewhere"),
+      "Bot's folder keeps its git data on another computer, so Clawtrate can't check the settings there. Use a folder with its git data on this computer, then try again.",
+    ],
+    [
+      "an administrator's settings are stronger",
+      new RulesNotTakenError("rulesOverruled", "Not taken."),
+      "An administrator's settings let Codex use a tool without asking, so Ask before changes doesn't work here. Let Bot run on something else.",
+    ],
+    [
+      "it can neither ask nor have full access there",
+      new AsksNotYetError("Not there.", true),
+      "Asking before changes doesn't work with Codex on Windows yet. This computer doesn't allow full access, so choose another agent for Bot.",
+    ],
+    [
+      "its program's version can't ask yet",
+      new UntriedVersionError("Not tried.", { major: 1, asks: true }),
+      "Ask before changes doesn't work with Codex 1 yet. Turn it off for Bot, or let Bot run on something else.",
+    ],
+  ])(
+    "#9542: a run that didn't start because %s is marked as said in the engine's own words",
+    async (_, error, line) => {
+      const agent = new ScriptedAgent({ turns: [] });
+      agent.openSession = () => Promise.reject(error);
+      const e = engine(agent);
+      const own = { failureKind: "other", failureMessage: line, failureDetail: line };
+      expect((await e.turn()).payload).toMatchObject({ status: "failed", ...own });
+      expect(e.record.snapshot(e.taskId).turns[0]).toMatchObject(own);
+    },
+  );
+
+  it("#9542: a run a tool of the person's kept from its rules is marked so too, and no routine's", async () => {
+    const failure = {
+      ...{ kind: "other" as const, message: "Not taken." },
+      ...{ rulesNotTaken: true as const, toolTwice: "bash" },
+    };
+    const kept: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const e = engine(new ScriptedAgent({ turns: [kept, kept] }));
+    const what =
+      "You added a tool named bash to Codex, in place of its own. Bot can't leave it out while it asks before changes, so nothing was sent.";
+    const line = `${what} Rename that tool, or let Bot run on something else.`;
+    expect((await e.turn()).payload).toMatchObject({ failureMessage: line, failureDetail: line });
+    const { events } = e.command("checkin.create", {
+      ...{ botId: "bot-1", name: "Morning", text: "Plan the day." },
+      schedule: { kind: "once", at: 1e12 },
+    });
+    const ended = until(e.record, (event) => event.kind === "turn.ended");
+    e.command("checkin.run", { checkInId: (events[0]!.payload.checkIn as { id: string }).id });
+    const { payload } = await ended;
+    // Nobody is told there what to change.
+    expect(payload).toMatchObject({ status: "failed", failureMessage: what });
+    expect(payload).not.toHaveProperty("failureDetail");
+  });
+
+  const ends = (failure: object) => [{ type: "end", outcome: "failed", failure } as ScriptStep];
+  /** As a program may say it of itself: the same words as the engine's. */
+  const COPIED =
+    "Bot's folder takes its settings from another computer, so Clawtrate can't check them. Put them in the bot's own folder, then try again.";
+  it.each<[string, { ends: ScriptStep[] } | { opens: Error }, string]>([
+    ["words of its program", { ends: ends({ kind: "other", message: COPIED }) }, COPIED],
+    ["words of its program before it started", { opens: new Error(COPIED) }, COPIED],
+    [
+      "a program that didn't take its rules",
+      { opens: new RulesNotTakenError("rulesNotTaken", "Not taken.") },
+      "Codex didn't take the rules for Ask before changes, so nothing was sent. Its hooks may be switched off. Try again, or let Bot run on something else.",
+    ],
+    [
+      "a program that stopped following its rules",
+      { ends: ends({ kind: "other", rulesLeft: true, toolTwice: "bash", message: "Left." }) },
+      "Codex stopped following the rules for Ask before changes, so this run ended. Send your message again, or let Bot run on something else.",
+    ],
+    [
+      "a folder that can't be checked now",
+      { opens: new FolderSettingsError("unchecked") },
+      "Bot's folder can't be checked right now. Try again.",
+    ],
+    [
+      "a version that can't be read",
+      { opens: new ProgramNeedsError("Not read.", "version") },
+      "Couldn't check Codex's version on this computer. Try again.",
+    ],
+  ])(
+    "#9542: a run that failed with %s isn't marked as said in the engine's own words",
+    async (_, how, line) => {
+      const agent = new ScriptedAgent({ turns: "ends" in how ? [how.ends] : [] });
+      if ("opens" in how) agent.openSession = () => Promise.reject(how.opens);
+      const { payload } = await engine(agent).turn();
+      expect(payload).toMatchObject({ failureKind: "other", failureMessage: line });
+      expect(payload).not.toHaveProperty("failureDetail");
+    },
+  );
 
   it("tells a refused model in one plain sentence an app can act on", async () => {
     const refused: ScriptStep[] = [

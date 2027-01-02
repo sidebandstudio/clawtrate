@@ -83,6 +83,8 @@ function checkFirst(turn: Turn | undefined): string | undefined {
   if (turn?.failureMessage === NOT_SAVED_LINE || turn?.failureKind === "machine-away")
     return CHECK_FIRST;
   if (turn?.failureDetail === undefined || !turn.handed) return undefined;
+  // Any other line of the engine's says what to change, such as a missing folder to put back.
+  if (!turn.failureMessage?.endsWith(" before you send it again.")) return undefined;
   const maybe = turn.failureKind === "process-ended" || turn.startedAt === null;
   return maybe ? `${MAYBE_GIVEN} ${CHECK_FIRST}` : undefined;
 }

@@ -4164,6 +4164,7 @@ function requeued(
     (state.task(message.taskId)?.archivedAt !== null ? ARCHIVED : undefined) ??
     whyTaskNotRunnable(state, message, sent) ??
     (leftItsMachine(state, message.turnId, sent) ? LEFT_ITS_MACHINE : undefined);
+  const missing = missingFolderLine(state.bot(state.task(message.taskId)?.botId ?? ""));
   const given = state.given(message.id) || givenBefore;
   const queued = queueTurn(state, message.taskId, message.id, newId, given);
   if (unrunnable === undefined && failed === undefined) {
@@ -4180,6 +4181,7 @@ function requeued(
       status: "failed",
       failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
       failureMessage: unrunnable,
+      ...(unrunnable !== undefined && unrunnable === missing && { failureDetail: missing }),
       ...failed,
       handed: given,
     },

@@ -269,7 +269,7 @@ function failedOf(turn: Turn, now: number, cantRun: boolean): ChatFailed {
       return { why: "look" };
     default:
       // A line that says what to change has a detail beside it. Those of `NOT_AS_IT_IS`, and why a
-      // bot can't run, say it too and have none.
+      // bot can't run, say it too, also where they have none.
       return {
         why:
           failureKind === "other" &&

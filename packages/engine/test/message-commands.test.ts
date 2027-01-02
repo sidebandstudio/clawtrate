@@ -591,6 +591,28 @@ describe("a steered message", () => {
     });
   });
 
+  it("#9542: a steer that gets a turn of its own while its bot's folder is missing says so in the engine's own words", () => {
+    const path = recordPath();
+    const record = testRecord(path, { botsRoot: tempDir("bots-") });
+    let n = 0;
+    const commit = (kind: string, payload: Frame) =>
+      record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
+    const taskId = taskIdOf(createTask(record, "create"));
+    const first = commit("message.send", { taskId, text: "First" });
+    commit("turn.begin", { turnId: first.events[0]?.payload.startsTurn, canSteer: true });
+    const messageId = String(commit("message.send", { taskId, text: "Steered" }).receipt.made[0]);
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE bots SET status = 'failed', failure = 'missing'");
+    db.close();
+    commit("message.requeue", { messageId });
+    const turn = record.view((state) => state.turnOfMessage(messageId));
+    expect(turn).toMatchObject({
+      status: "failed",
+      failureMessage: expect.stringContaining("folder is missing. Put it back at "),
+    });
+    expect(turn?.failureDetail).toBe(turn?.failureMessage);
+  });
+
   it("#2531: a steer or an answer given to a turn on a machine as the process ended is never given again", () => {
     const path = recordPath();
     const record = testRecord(path);
