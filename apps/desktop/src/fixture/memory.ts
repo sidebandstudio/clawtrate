@@ -269,7 +269,9 @@ export function memoryItemCommands(now: number) {
       const [note, other] = typed ? memoryItems(`- ${command.text}\n`) : [];
       if (other) throw new Error("That would become more than one note, so it wasn't saved.");
       if (typed && !note)
-        throw new Error("That can't be saved as a note. Change it and try again.");
+        throw new Error(
+          "Clawtrate couldn't read this as one note. Try one paragraph of plain text without a heading.",
+        );
       const text = note?.text ?? command.text;
       if (items.some((item) => item.botId === at && item.scope === scope && item.text === text))
         return;
@@ -313,7 +315,10 @@ export function memoryItemCommands(now: number) {
     if (command.type === "editMemoryItemSource") {
       const [edited, other] = memoryItems(`- ${command.text}\n`);
       if (other) throw new Error("That would become more than one note, so it wasn't saved.");
-      if (!edited) throw new Error("That can't be saved as a note. Change it and try again.");
+      if (!edited)
+        throw new Error(
+          "Clawtrate couldn't read this as one note. Try one paragraph of plain text without a heading.",
+        );
       const { text } = edited;
       const source = { by: "person" } as const;
       items[at] = kept({ ...item, text, held: command.text, source, updatedAt: now });

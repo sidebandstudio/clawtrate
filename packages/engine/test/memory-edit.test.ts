@@ -127,8 +127,14 @@ describe("#6382: a change that would hide or join another note", () => {
   it.each([
     ["<!-- pending", "That would change another note too, so it wasn't saved."],
     ["```", "That would change another note too, so it wasn't saved."],
-    ["# Tea", "That can't be saved as a note. Change it and try again."],
-    ["<!-- done -->", "That can't be saved as a note. Change it and try again."],
+    [
+      "# Tea",
+      "Clawtrate couldn't read this as one note. Try one paragraph of plain text without a heading.",
+    ],
+    [
+      "<!-- done -->",
+      "Clawtrate couldn't read this as one note. Try one paragraph of plain text without a heading.",
+    ],
   ])("#6382: %s isn't saved, and nothing is written", (text, refused) => {
     const e = setUp("MEMORY.md", THREE);
     const events = e.events();
@@ -188,7 +194,10 @@ describe("#6382: an edit of a note's source", () => {
   it.each([
     ["<!-- pending", "That would change another note too, so it wasn't saved."],
     ["```", "That would change another note too, so it wasn't saved."],
-    ["# Tea", "That can't be saved as a note. Change it and try again."],
+    [
+      "# Tea",
+      "Clawtrate couldn't read this as one note. Try one paragraph of plain text without a heading.",
+    ],
     ["Likes tea.\n\nAnd milk.", "That would become more than one note, so it wasn't saved."],
     ["Likes tea.\n- And milk.", "That would become more than one note, so it wasn't saved."],
     [" \n ", "A memory needs some text."],

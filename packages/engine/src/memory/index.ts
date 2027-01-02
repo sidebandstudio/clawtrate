@@ -2268,7 +2268,7 @@ function cantEdit(place: MemoryPlace, botId: string): BotError {
 const NOT_ONE = {
   several: "That would become more than one note, so it wasn't saved.",
   others: "That would change another note too, so it wasn't saved.",
-  none: "That can't be saved as a note. Change it and try again.",
+  none: "Clawtrate couldn't read this as one note. Try one paragraph of plain text without a heading.",
 };
 /** Of a note that differs from one there only in what the list doesn't show, as a link's address. */
 const SAME_WORDS =

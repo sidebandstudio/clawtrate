@@ -240,7 +240,16 @@ it("#7441: a reference keeps its lines even beside an older one-line address", (
 
 describe("#6451: what can't be one note is refused, and nothing is written", () => {
   const SEVERAL = "That would become more than one note, so it wasn't saved.";
-  const NONE = "That can't be saved as a note. Change it and try again.";
+  const NONE =
+    "Clawtrate couldn't read this as one note. Try one paragraph of plain text without a heading.";
+  it("#7591: a note with a heading can be saved as the suggested plain paragraph", () => {
+    const e = setUp();
+    e.put("bot", "- Likes tea.\n");
+    expect(e.write("bot", "Tulips.\n# Roses")).toEqual({ refused: NONE });
+    expect(e.write("bot", "Tulips and roses.")).toEqual({ value: {} });
+    expect(e.file("bot")).toBe("- Likes tea.\n\n- Tulips and roses.\n");
+  });
+
   it.each([
     ["Tulips.\n\nRoses.", SEVERAL],
     ["Tulips.\n- Roses.", SEVERAL],
