@@ -107,6 +107,8 @@ const CANT_READ = "A bot can't read that channel.";
 const NOT_READING = "Read channel is still off.";
 const SETTLED = "This was already settled.";
 const REWORDED = "The answer has changed. Look at it again.";
+const THEIRS =
+  "Someone else on your team has already linked this channel. Ask them to unlink it, or choose another channel.";
 const NOT_OPENED =
   "Clawtrate couldn't open this bot's settings file, so nothing was posted. Close any program using it, then try again.";
 
@@ -1817,9 +1819,11 @@ export class ChatServices {
     const { attempt, from, personId } = theirs;
     const { place } = chosen;
     const there = this.chat.links().find((link) => same(link, place));
+    // First: the app shows no place of another Owner's, so it can't have said that one is there.
+    if (there !== undefined && there.personId !== personId)
+      return { refused: place.audience === "shared" ? THEIRS : REFUSED };
     if ((there?.id ?? null) !== (replaces ?? null) || (there?.botId ?? null) !== (was ?? null))
       return { refused: CHANGED };
-    if (there !== undefined && there.personId !== personId) return { refused: REFUSED };
     // The service has it for this account: it stays the same link, and its bot answers until this
     // engine has written down which one does now. Another account's there is another link.
     const stands = there?.senderId === place.senderId;

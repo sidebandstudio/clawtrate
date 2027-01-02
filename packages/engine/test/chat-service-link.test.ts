@@ -15,6 +15,7 @@ import {
   DISCORD_APP,
   DISCORD_CHANNEL,
   DISCORD_DIRECT,
+  OTHER_CHANNEL,
   soon,
 } from "./chat-service-stand-in.ts";
 import { addPerson } from "./helpers.ts";
@@ -881,6 +882,42 @@ it("#4187: another Owner sees whose a link is, and can't change or end it", asyn
     "has changed",
   );
   expect(engine.links()?.links).toMatchObject([{ id: linkId, botId: "maple" }]);
+});
+
+it("#9576: a channel another Owner has linked stays theirs, and the answer says that they have to unlink it", async () => {
+  const service = await chatService();
+  const first = await chatEngine(service);
+  const linkId = await first.link(CHANNEL.placeId);
+  await first.close();
+  const db = new DatabaseSync(join(first.home, "record.sqlite"));
+  addPerson(db, "sam", "owner");
+  db.exec("UPDATE chat_links SET person_id = 'sam'");
+  db.exec("UPDATE chat_service_links SET person_id = 'sam'");
+  db.close();
+  const engine = await chatEngine(service, { home: first.home });
+  await soon(() => expect(engine.links()?.links).toMatchObject([{ id: linkId, by: "sam" }]));
+  const theirs =
+    "Someone else on your team has already linked this channel. Ask them to unlink it,";
+  await expect(engine.link(CHANNEL.placeId, "cedar")).rejects.toThrow(theirs);
+  // Also with the link's own id, which an app that lists it could send.
+  const { request } = await start(engine);
+  await engine.call("finish", { request, code: "good" });
+  service.mention(request, CHANNEL);
+  const { placeId } = CHANNEL;
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm", placeId }));
+  const over = { request, placeId, botId: "cedar", replaces: linkId, was: "maple" };
+  await expect(engine.call("confirm", over)).rejects.toThrow(theirs);
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, by: "sam", botId: "maple" }]);
+  expect(service.calls.filter(({ kind }) => kind === "link")).toHaveLength(1);
+
+  // They may go on with another one.
+  const own = await engine.link(OTHER_CHANNEL.placeId, "cedar");
+  await soon(() =>
+    expect(engine.links()?.links).toMatchObject([
+      { id: linkId, by: "sam", botId: "maple" },
+      { id: own, by: null, botId: "cedar" },
+    ]),
+  );
 });
 
 const channel = (engine: Awaited<ReturnType<typeof chatEngine>>, linkId: string) =>
