@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type * as Ws from "ws";
 import { WebSocket, WebSocketServer } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { ENGINE_SEND_LIMITS } from "@clawtrate/engine-client";
+import { ENGINE_ATTACHMENTS, ENGINE_SEND_LIMITS } from "@clawtrate/engine-client";
 import { startHostRuntime, type EngineHostRuntime } from "../src/host/runtime.ts";
 
 // A switch for the runtime's own socket: on, opening one throws.
@@ -182,9 +182,7 @@ describe("startHostRuntime on the engine", () => {
       /^garden\.png is too large\. Files can be up to 32 MB\.$/,
     );
     for (const n of [1, 2, 3]) store.add({ ...picture, fileName: `${n}.png` }, 30 * MB, () => "");
-    expect(() => store.check(picture, 30 * MB)).toThrow(
-      /^Too many files are waiting to be sent\. Send or remove some first\.$/,
-    );
+    expect(() => store.check(picture, 30 * MB)).toThrow(ENGINE_ATTACHMENTS.noRoom);
   });
 
   it("is refused without a home, before anything opens", async () => {

@@ -9,6 +9,7 @@ import {
   isShownPictureType,
   type AttachmentStore,
   FILE_NOT_KEPT,
+  FILES_WAITING_FULL,
   matchesType,
   MAX_PICTURE_BYTES,
   ownPictureRead,
@@ -29,7 +30,6 @@ import {
   MAX_MESSAGE_FILES,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
-  TOO_MUCH_WAITING,
 } from "@clawtrate/engine/wire";
 import type { EngineClient, Outgoing } from "../client.ts";
 import { monotonic } from "../clock.ts";
@@ -73,7 +73,7 @@ const paced = (bytes: number, ms: number) =>
 export const ENGINE_ATTACHMENTS = {
   maxTotalBytes: 128 * MB,
   ceiling: { bytes: MAX_SENT_FILE_BYTES, refusal: fileTooLarge },
-  noRoom: TOO_MUCH_WAITING,
+  noRoom: FILES_WAITING_FULL,
 } satisfies Omit<ConstructorParameters<typeof AttachmentStore>[0], "newId">;
 
 /**
