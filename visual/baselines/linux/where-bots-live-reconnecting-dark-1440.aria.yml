@@ -44,7 +44,8 @@
       - button "Use this Mac"
     - listitem:
       - paragraph: gamebox
-      - paragraph: Clawtrate can't run bots on Windows yet.
+      - paragraph: Needs a setup code from Clawtrate on that computer.
+      - button "Connect with a code to gamebox": Connect with a code
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"
   - button "Skip for now"

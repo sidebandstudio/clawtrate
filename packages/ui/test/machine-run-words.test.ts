@@ -46,6 +46,15 @@ const page = (run: MachineRun, here = "this Mac") => {
   );
 };
 
+it("#8835: a Windows computer added over SSH is said to need a setup code instead", () => {
+  const run = { ...stopped({ look: { state: "windows" } }), name: "gamebox" };
+  const said = stopWords(run, stoppedAt(run)!, "this Mac", false);
+  expect(said).toEqual({
+    title: "gamebox runs Windows, so it needs a setup code instead of SSH.",
+    field: "said",
+  });
+});
+
 describe("a run's results on the page", () => {
   it("#8738: a PC without a key for this computer offers a code and keeps the name editable", () => {
     const reach = { state: "sign-in-failed", why: "keys-only", identity: "none" };

@@ -44,7 +44,7 @@ export const MACHINE_WORDS = {
         : "Found in your SSH settings",
   here: (here: string) => sentence(here),
   hereLine: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
-  windows: "Clawtrate can't run bots on Windows yet.",
+  windows: "Needs a setup code from Clawtrate on that computer.",
   offline: "Not online right now.",
   another: "Another computer",
   anotherLine: "A server or another computer, over SSH or with a setup code",
@@ -64,7 +64,7 @@ export const MACHINE_WORDS = {
   setupCode: "Have a setup code?",
   addFine: "Clawtrate uses your own SSH setup and keeps no keys or passwords.",
   badName: "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
-  runsWindows: (name: string) => `${name} runs Windows. Clawtrate can't run bots on Windows yet.`,
+  runsWindows: (name: string) => `${name} runs Windows, so it needs a setup code instead of SSH.`,
   // Setup, a step at a time.
   step: (n: number) => `Step ${n} of 4`,
   /** Each step's title before it starts, while it runs, and once it is done. */
@@ -100,6 +100,8 @@ export const MACHINE_WORDS = {
   checkAgain: "Check again",
   checkSsh: "Check name and user",
   connectByCode: "Connect with a code",
+  /** The same in a list, where several computers can have it: its name for a screen reader. */
+  connectByCodeTo: (name: string) => `Connect with a code to ${name}`,
   codeRequiresApp: "Clawtrate has to be running on that computer already.",
   checkInTerminal: "To check the sign-in in Terminal, run this command.",
   pressTryAgain: "Press Try again.",
@@ -312,7 +314,7 @@ export type StopWords = {
   button?: "tryAgain" | "checkAgain" | "installAgain" | "connect";
   /**
    * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
-   * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
+   * ssh can't use; `said`, a machine Clawtrate can't set up over SSH, which isn't a wrong name.
    */
   field?: "refused" | "said";
 };

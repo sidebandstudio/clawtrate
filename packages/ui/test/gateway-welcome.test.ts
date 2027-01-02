@@ -43,6 +43,7 @@ function list(before: GatewayBefore | undefined, found: readonly FoundMachine[] 
         onAdd: () => {},
         onThisMac: () => {},
         onAnother: () => {},
+        onSetupCode: () => {},
         onSkip: () => {},
       }),
     }),
@@ -157,7 +158,9 @@ describe("the gateway's machine", () => {
       "This Mac Bots work while Clawtrate is open and this Mac is awake. [Use this Mac]",
     );
     expect(rows.join("\n").match(/\[/g)).toHaveLength(1);
-    expect(rows).toContain("gamebox Clawtrate can't run bots on Windows yet.");
+    expect(rows).toContain(
+      "gamebox Needs a setup code from Clawtrate on that computer. Connect with a code",
+    );
     expect(rows.join("\n")).not.toContain("gateway is here");
   });
 
@@ -190,6 +193,15 @@ describe("the gateway's machine", () => {
 });
 
 describe("a machine's line", () => {
+  it("#8835: each Windows computer's button has its name, for a screen reader", () => {
+    const { html } = list(undefined, [machine("gamebox", true), machine("garden-pc", true)]);
+    const names = [...html.matchAll(/aria-label="([^"]*)"[^>]*>Connect with a code</g)];
+    expect(names.map(([, name]) => name)).toEqual([
+      "Connect with a code to gamebox",
+      "Connect with a code to garden-pc",
+    ]);
+  });
+
   it("offline: Not online right now., its button kept; Windows: its own line", () => {
     const offline = (name: string, windows = false): FoundMachine => ({
       ...machine(name, windows),
@@ -201,7 +213,9 @@ describe("a machine's line", () => {
       offline("garden-pc", true),
     ]);
     expect(rows).toContain("old-mini Not online right now. Use old-mini");
-    expect(rows).toContain("garden-pc Clawtrate can't run bots on Windows yet.");
+    expect(rows).toContain(
+      "garden-pc Needs a setup code from Clawtrate on that computer. Connect with a code",
+    );
     expect(rows).toContain("studio Found on your Tailscale Use studio");
   });
 });

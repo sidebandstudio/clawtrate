@@ -1253,14 +1253,15 @@ export type ConnectAgain = {
  * called with the answer once its code connects, before the sheet closes, for a sheet under it to
  * close too. `again`: the computer its code connects again. `addsOverSsh`: the sheet is Add a
  * computer itself, where nothing names another one: it says where to get a code from the start, and
- * this goes on over SSH instead.
+ * this goes on over SSH instead. `false`: the same sheet for a computer that can't be set up over
+ * SSH, which it then doesn't offer.
  */
 const SheetOpener = createContext<
   (
     link?: string,
     onConnected?: (answer: Connected) => void,
     again?: ConnectAgain,
-    addsOverSsh?: () => void,
+    addsOverSsh?: (() => void) | false,
   ) => void
 >(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
@@ -1449,7 +1450,7 @@ export function OtherComputerSheetProvider({
     at: number;
     onConnected?: ((answer: Connected) => void) | undefined;
     again?: ConnectAgain | undefined;
-    addsOverSsh?: (() => void) | undefined;
+    addsOverSsh?: (() => void) | false | undefined;
   } | null>(null);
   const [chatLink, setChatLink] = useState<Exclude<ChatLinkDelivery, { status: "pair" }> | null>(
     null,
@@ -1607,12 +1608,13 @@ export function OtherComputerSheetProvider({
               missed={open.again || open.link ? null : missed}
               adds={open.addsOverSsh !== undefined}
               onSsh={
-                overSsh &&
-                (() => {
-                  // Closed first: the keyboard is back where it was before the next sheet takes it.
-                  flushSync(close);
-                  overSsh();
-                })
+                overSsh
+                  ? () => {
+                      // Closed first: the keyboard is back where it was before the next sheet takes it.
+                      flushSync(close);
+                      overSsh();
+                    }
+                  : undefined
               }
               onClose={close}
             />

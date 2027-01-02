@@ -1,0 +1,58 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this Mac to work with them.
+  - button "Connect"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work on a computer you choose, with your own plan or free models.
+  - heading "Where your bots live" [level=3]
+  - text: You can add more later.
+  - list:
+    - listitem:
+      - paragraph: studio
+      - paragraph: Found on your Tailscale and in your SSH settings
+      - button "Use studio"
+    - listitem:
+      - paragraph: mac-mini
+      - paragraph: Found in your SSH settings
+      - button "Use mac-mini"
+    - listitem:
+      - paragraph: This Mac
+      - paragraph: Bots work while Clawtrate is open and this Mac is awake.
+      - button "Use this Mac"
+    - listitem:
+      - paragraph: gamebox
+      - paragraph: Needs a setup code from Clawtrate on that computer.
+      - button "Connect with a code to gamebox": Connect with a code
+    - listitem:
+      - button "Another computer A server or another computer, over SSH or with a setup code"
+  - button "Skip for now"
+- status
+- dialog "Add a computer":
+  - heading "Add a computer" [level=2]
+  - button "Close"
+  - paragraph: Paste the setup code or link from the computer your bots run on.
+  - textbox "Setup code"
+  - button "Paste"
+  - status
+  - text: Where to get the code In Clawtrate on the other computer, use Connect a phone or computer to make and copy a code. No Clawtrate there yet? Get it at clawtrate.dev.
+  - button "Connect" [disabled]
