@@ -504,6 +504,7 @@ type TurnView = Pick<
   | "item"
   | "itemInput"
   | "commandInputs"
+  | "failedCalls"
   | "startingCalls"
   | "itemStartedTask"
   | "request"

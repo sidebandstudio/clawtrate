@@ -421,7 +421,7 @@ describe("what the engine gets of the person's computer", () => {
       const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi!"] }]] });
       const open = agent.openSession.bind(agent);
       agent.openSession = (input) => {
-        told.push(input.instructions ?? "");
+        told.push(input?.instructions ?? "");
         return open(input);
       };
       const desktop = startDesktopEngine({
