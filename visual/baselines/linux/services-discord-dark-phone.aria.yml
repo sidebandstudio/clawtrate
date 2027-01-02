@@ -5,6 +5,7 @@
   - button "Manage Discord"
   - group "Links":
     - heading "Links" [level=4]
+    - button "Link direct messages"
     - text: "#rota"
     - 'link "Open in Discord, #rota"':
       - /url: https://discord.com/channels/880000000000000001/880000000000000002

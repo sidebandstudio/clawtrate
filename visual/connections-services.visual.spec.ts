@@ -1365,6 +1365,43 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(again).toHaveCount(0);
       });
 
+      test("#9306: with only channels linked, the person's own Discord messages can be linked again, and then a channel", async ({
+        page,
+      }) => {
+        await connections(page, "servers", theme);
+        await service(page, "discord", "Discord");
+        const again = page.getByRole("button", { name: "Link direct messages" });
+        const channel = page.getByRole("button", { name: "Link a channel" });
+        // Every server's links are on this page, so it isn't offered while the messages are linked.
+        await expect(channel).toBeVisible();
+        await expect(again).toHaveCount(0);
+        await page
+          .getByTestId("link-link-discord-direct")
+          .getByRole("button", { name: /^Unlink/ })
+          .click();
+        await page
+          .getByTestId("confirm")
+          .getByRole("button", { name: "Unlink", exact: true })
+          .click();
+        await expect(channel).toHaveCount(0);
+        await again.click();
+        const confirm = page.getByTestId("link-confirm");
+        await expect(confirm.getByRole("heading")).toHaveText(/ answer you in Discord\?$/);
+        await confirm.getByRole("button", { name: "Link", exact: true }).click();
+        await page.getByTestId("link-done").getByRole("button", { name: "Done" }).click();
+        await expect(page.getByTestId("service-links")).toContainText(
+          "Your direct messages with Clawtrate",
+        );
+        await expect(again).toHaveCount(0);
+        await expect(channel).toBeVisible();
+        // The same as Add to Discord under "…".
+        expect(await sentTypes(page)).toEqual([
+          "unlinkService",
+          "startServiceLink",
+          "confirmServiceLink",
+        ]);
+      });
+
       test("#4187: Choose channel lists the channels only while Read channel is on, and asks before it moves", async ({
         page,
       }) => {
