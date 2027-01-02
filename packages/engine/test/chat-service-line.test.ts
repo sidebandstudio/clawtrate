@@ -301,6 +301,23 @@ it("#4187: a service that says it is another address, or takes the engine for an
   expect(service.calls).toEqual([]);
 });
 
+it.each([
+  ["mill", "mill can't reach Clawtrate's server right now."],
+  [undefined, "This computer can't reach Clawtrate's server right now."],
+])(
+  "#9523: while the service can't be reached, linking says which computer to check: %s",
+  async (computer, said) => {
+    const service = await chatService();
+    const engine = await chatEngine(service, { ...(computer !== undefined && { computer }) });
+    service.away = true;
+    const refused = engine.call("start", { service: "slack" });
+    await soon(() => expect(service.tried).toBeGreaterThan(0));
+    engine.clock.advance(11_000);
+    await expect(refused).rejects.toThrow(`${said} Check its internet connection, then try again.`);
+    expect(engine.links()?.links).toEqual([]);
+  },
+);
+
 it("#5898: the first link keeps the update reason on its own device after the service disconnects", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

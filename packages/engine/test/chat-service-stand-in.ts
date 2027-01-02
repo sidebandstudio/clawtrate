@@ -696,6 +696,7 @@ export async function chatEngine(
     clock = steppedClock(),
     config,
     pushUrl,
+    computer,
     google,
     answer = () => "The light is on.",
     stoppable = true,
@@ -710,6 +711,8 @@ export async function chatEngine(
     /** The service alone, with work from direct messages, when left out. */
     config?: ChatServiceConfig | null;
     pushUrl?: string;
+    /** What the computer it runs on is called. */
+    computer?: string;
     /** A stand-in for Google, for an engine whose bots may use an account. */
     google?: GoogleOptions;
     /** One it has to wait for holds its run until then. */
@@ -768,6 +771,7 @@ export async function chatEngine(
     env: OWN_HOME,
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
+    ...(computer !== undefined && { computer: { host: computer, os: "macOS", arch: "arm64" } }),
     ...(google !== undefined && { google }),
     ...(serial !== undefined && { serial: async () => serial }),
     ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),

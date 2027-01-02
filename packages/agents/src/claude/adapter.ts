@@ -73,6 +73,7 @@ import { readClaudeModels } from "./models.ts";
 import { folderLook, FolderSettingsError, type FolderSetup, heldFolder } from "./plain.ts";
 import { asksBeforeChanges, asksForAll, ClaudeSession, LOOK_MS } from "./session.ts";
 import {
+  ANSWERS_ONLY_FROM,
   answersOnlyOn,
   askingOn,
   asksEveryTimeOn,
@@ -277,8 +278,13 @@ export class ClaudeAdapter implements AgentAdapter {
     if (input.answersOnly === true) {
       input.beforeActing?.();
       // An administrator's tool servers start in every session, whatever it is started with.
-      const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
-      if (managed || !answersOnlyOn(await version())) throw new CantAnswerOnlyError();
+      if (await hasManagedToolServers(this.#options.managedToolServersPath))
+        throw new CantAnswerOnlyError({ managed: true });
+      const seen = await version();
+      if (!answersOnlyOn(seen))
+        throw new CantAnswerOnlyError(
+          goodFor(seen) === undefined ? undefined : { needs: ANSWERS_ONLY_FROM },
+        );
     }
     if (input.ownFolderOnly === true) {
       const held = input.asksEveryTime === true && input.permissionMode === "ask";

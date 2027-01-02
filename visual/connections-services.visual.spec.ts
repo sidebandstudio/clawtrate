@@ -458,7 +458,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         ]);
 
         await connections(page, "nouse", theme);
+        await expect(row(page, "slack:T0HARBOUR")).toContainText("A bot can't answer there");
         await service(page, "slack:T0HARBOUR", "Slack");
+        const direct = page.getByTestId("service-links");
+        await expect(direct).toContainText(
+          "Marlow runs on Codex. Only Claude Code bots can answer here for now.",
+        );
+        await expect(direct.getByRole("button", { name: /^Change bot/ })).toBeVisible();
         await expect(page.getByTestId("service-can-do")).toContainText(SEND_FILES);
         const codex = page.getByRole("switch", {
           name: "Let Marlow use its tools and accounts",
@@ -1447,7 +1453,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const note = page.getByTestId("service-unreachable");
         await expect(note).toContainText("Slack can't reach your bots");
         await expect(note).toContainText(
-          "Clawtrate's server and your computer can't reach each other right now, so your bots can't answer.",
+          "Clawtrate's server and Devbox can't reach each other right now, so your bots can't answer. Check the internet connection on Devbox.",
         );
         await picture(page, name("unreachable"));
         await note.getByRole("button", { name: "Try again" }).click();
@@ -2081,7 +2087,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await service(page, "slack", "Slack");
         const card = page.getByTestId("service-slack");
         await expect(card).toContainText(
-          "This works with Claude Code bots for now. Yours run on Codex.",
+          "This works with Claude Code bots for now. Yours run on Codex. Make a bot on Claude Code, or choose a Claude Code subscription for one in Bot settings › Runs on.",
         );
         await expect(card.getByRole("button", { name: "Add to Slack" })).toBeDisabled();
         await picture(page, name("codex"));

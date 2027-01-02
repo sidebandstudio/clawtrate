@@ -10,7 +10,7 @@
 //   is someone else's words too, and closes nothing: each step it could ask for asks the person.
 // - Its tools are a list of its own, and any other is refused.
 // - Each request leaves one line in its chat: where it came from and what was allowed.
-import { DECLINES, WEB_TOOLS } from "@clawtrate/agents";
+import { DECLINES, WEB_TOOLS, type CantAnswerOnlyError } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { AgentRequest, NewEvent, StateView } from "../types.ts";
 import { ENGINE_RULES } from "../rules.ts";
@@ -54,7 +54,23 @@ export const CANT_WORK =
 export const notOpenedLine = (bot: string): string =>
   `Clawtrate couldn't open ${bot}'s settings file, so it didn't answer this. Close any program using the file, then send it again.`;
 
-/** Why a message from Slack or Discord got no answer: the bot's agent can't be held to only that. */
+/**
+ * Why a message from Slack or Discord got no answer, and what the person can do. Asking again
+ * doesn't mend it: each is the turn's `failureDetail` too. The bot runs on another agent now.
+ */
+export const otherAgentLine = (bot: string, agent: string): string =>
+  `${bot} runs on ${agent} now. Only Claude Code bots answer in Slack and Discord. Choose a Claude Code subscription for it in Bot settings › Runs on, or another bot in Settings › Connections.`;
+/** The same, of its agent's `program` there: too old, or kept from it by an administrator's tools. */
+export const programCantLine = (
+  why: NonNullable<CantAnswerOnlyError["why"]>,
+  bot: string,
+  program: string,
+  computer: string,
+): string =>
+  "needs" in why
+    ? `${program} on ${computer} is too old to answer in Slack and Discord. Update it to version ${why.needs} or later, then send your message again.`
+    : `An administrator added tools to ${program} on ${computer}, so it can't answer in Slack and Discord. You can still write to ${bot} here.`;
+/** The same where no more is known than that its agent can't be held to only answering. */
 export const CANT_ONLY_ANSWER =
   "This bot's agent can't be limited to answering on this computer, so it doesn't answer messages " +
   "from Slack or Discord. Updating it may help.";

@@ -97,12 +97,14 @@ const REVOKED_MS = 24 * 60 * 60_000;
 
 const NOT_YOURS = "Only an Owner can link a bot, on their own device.";
 const NOT_OFFERED = "This engine doesn't offer that service.";
-const UNREACHABLE = "Clawtrate can't reach Slack or Discord right now. Try again in a moment.";
+/** Before its work has begun (`chatCallers`). */
+const STARTING = "Clawtrate is still starting. Try again in a moment.";
 const BUSY = "A bot is being linked right now. Try again in a moment.";
 const OVER = "This can't be finished any more. Start again.";
 const CHANGED = "That link has changed. Look at it again.";
 const REFUSED = "Nothing was linked.";
-const CANT_LINK = "That bot can't be linked.";
+const cantLink = (bot: string | undefined): string =>
+  `${bot ?? "That bot"} can't be linked any more. Choose another bot.`;
 const CANT_READ = "A bot can't read that channel.";
 const NOT_READING = "Read channel is still off.";
 const SETTLED = "This was already settled.";
@@ -179,6 +181,8 @@ export interface ChatServicesOptions {
   /** What an Owner is shown has changed. */
   changed: () => void;
   log?: (line: string) => void;
+  /** The computer the engine runs on, as its sentences name it; none when it wasn't told. */
+  computerName?: () => string | undefined;
   network?: () => string;
 }
 
@@ -208,7 +212,7 @@ export const chatCallers = (
   Object.fromEntries(
     CALLS.map((kind): [string, DirectCall] => [
       kind,
-      async (...given) => services()?.callers[kind](...given) ?? { refused: UNREACHABLE },
+      async (...given) => services()?.callers[kind](...given) ?? { refused: STARTING },
     ]),
   ) as Record<ChatCallKind, DirectCall>;
 
@@ -691,6 +695,12 @@ export class ChatServices {
         }
       });
     }
+  }
+
+  /** The service can't be reached, and where to look: nothing is known of Slack or Discord then. */
+  #unreachable(): string {
+    const computer = this.#options.computerName?.() ?? "This computer";
+    return `${computer} can't reach Clawtrate's server right now. Check its internet connection, then try again.`;
   }
 
   /** `then`: what it was called, where that is kept. */
@@ -1470,7 +1480,7 @@ export class ChatServices {
     this.#readEnded.set(id, other ? "other-account" : readWhy(why));
     this.#give(personId, attempt, why);
     if (why === "expired") return { refused: OVER };
-    return { refused: typeof result === "string" ? UNREACHABLE : NOT_READING };
+    return { refused: typeof result === "string" ? this.#unreachable() : NOT_READING };
   }
 
   /** The person a call is from, when they may link. */
@@ -1611,7 +1621,7 @@ export class ChatServices {
       return this.#start(personId, attempt, signal);
     }
     this.#give(personId, attempt, "refused");
-    return { refused: typeof result === "string" ? UNREACHABLE : REFUSED };
+    return { refused: typeof result === "string" ? this.#unreachable() : REFUSED };
   };
 
   /** Asks for the page the person signs in on, or lets the app read their channel. */
@@ -1645,7 +1655,7 @@ export class ChatServices {
     ) {
       this.#give(personId, attempt, "refused");
       const no = attempt.reads ? NOT_READING : REFUSED;
-      return { refused: typeof result === "string" ? UNREACHABLE : no };
+      return { refused: typeof result === "string" ? this.#unreachable() : no };
     }
     attempt.request = request;
     this.#lasts(personId, attempt, until!);
@@ -1690,7 +1700,7 @@ export class ChatServices {
       const why = whyOf(result);
       this.#give(personId, attempt, why);
       if (why === "expired" || why === "cancelled") return { refused: OVER };
-      return { refused: typeof result === "string" ? UNREACHABLE : REFUSED };
+      return { refused: typeof result === "string" ? this.#unreachable() : REFUSED };
     }
     attempt.workspace = named(done.workspace);
     attempt.person = named(done.person);
@@ -1813,7 +1823,8 @@ export class ChatServices {
     const asked = theirs?.attempt.step;
     if (theirs === undefined || chosen === undefined || asked?.step !== "confirm")
       return { refused: OVER };
-    if (typeof botId !== "string" || !this.chat.linkable(botId)) return { refused: CANT_LINK };
+    if (typeof botId !== "string" || !this.chat.linkable(botId))
+      return { refused: cantLink(this.#state.bot(text(botId))?.name) };
     const { attempt, from, personId } = theirs;
     const { place } = chosen;
     const there = this.chat.links().find((link) => same(link, place));
@@ -1922,7 +1933,7 @@ export class ChatServices {
       const why = unsure ? "unsure" : whyOf(linked);
       this.#give(personId, attempt, why);
       if (why === "expired") return { refused: OVER };
-      return { refused: linked === "unsent" ? UNREACHABLE : REFUSED };
+      return { refused: linked === "unsent" ? this.#unreachable() : REFUSED };
     }
     // What ended in this place before is answered by this link, and so is a sign-in there.
     this.#db
@@ -1970,7 +1981,8 @@ export class ChatServices {
     if (who === undefined) return { refused: NOT_YOURS };
     if (!this.chat.links().some((link) => link.id === linkId && link.botId === was))
       return { refused: CHANGED };
-    if (typeof botId !== "string" || !this.chat.linkable(botId)) return { refused: CANT_LINK };
+    if (typeof botId !== "string" || !this.chat.linkable(botId))
+      return { refused: cantLink(this.#state.bot(text(botId))?.name) };
     if (!this.chat.move(who.from, text(linkId), botId)) return { refused: CHANGED };
     this.#db
       .prepare("UPDATE chat_service_links SET bot_id = ? WHERE id = ?")
