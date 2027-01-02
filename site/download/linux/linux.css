@@ -1,0 +1,34 @@
+/* The Linux download page: the check of each package, set as on the Windows page. Everything
+   else is public.css, as on the Mac page. */
+.release-band h2 + p {
+  margin-top: 20px;
+  color: var(--soft);
+  font-size: var(--lead);
+  letter-spacing: -0.02em;
+}
+.release-band .install {
+  margin: 26px 0 40px;
+}
+.release-band .sha {
+  margin-top: 14px;
+  color: var(--sub);
+  font-size: var(--small);
+  overflow-wrap: anywhere;
+}
+.release-band .sha + .snippet {
+  margin-top: 26px;
+}
+/* The formatter breaks a long command over two lines of this file. The page shows it, and Copy
+   copies it, as one line. */
+.snippet code {
+  white-space: normal;
+}
+/* A command wraps between its words. A package's name breaks only when it alone is wider than
+   the line (rule 25 of the UI standard). */
+.snippet .word {
+  display: inline-block;
+  max-width: 100%;
+}
+.build-other code {
+  white-space: nowrap;
+}

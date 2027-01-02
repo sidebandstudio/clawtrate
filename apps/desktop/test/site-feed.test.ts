@@ -684,6 +684,25 @@ describe("assembling the site", () => {
     expect(readFileSync(join(output, "docs/index.html"), "utf8")).toBe("Guide");
   });
 
+  it("#6985: with no beta carrying a Linux package, the Linux page deploys saying there is none, and names no package", async () => {
+    fixture();
+    mkdirSync(join(source, "download/linux"), { recursive: true });
+    const page = join("download", "linux", "index.html");
+    writeFileSync(
+      join(source, page),
+      readFileSync(new URL(`../../../site/${page}`, import.meta.url), "utf8"),
+    );
+    await assembleSite(source, output, oneBeta, undefined, null);
+    const linux = readFileSync(join(output, page), "utf8");
+    expect(linux).toContain("There's no Linux app yet.");
+    expect(linux).not.toMatch(/__CLAWTRATE_|linux-package|linux-none|\.deb|attestation/);
+    expect(readFileSync(join(output, "sitemap.xml"), "utf8")).toContain(
+      "<loc>https://clawtrate.dev/download/linux/</loc>",
+    );
+    // The source is left a template.
+    expect(readFileSync(join(source, page), "utf8")).toContain("__CLAWTRATE_LINUX_AMD64_DEB__");
+  });
+
   it("refuses, deploying nothing, when there is no site source", async () => {
     await expect(assembleSite(source, output, none, undefined, null)).rejects.toThrow(
       "index.html does not exist: there is no site to deploy.",

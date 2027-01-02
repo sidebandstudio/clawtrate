@@ -1039,6 +1039,19 @@ test("#2761: website edits check links, metadata, notices and installer behavior
   expect(edited.vitest?.filter((file) => file.includes("site-install-command"))).toHaveLength(1);
 });
 
+test("#6985: website edits check the download pages, which read the guide and /download/", async () => {
+  const { put, run } = repository();
+  put("site/docs/index.html");
+  const { vitest } = await run();
+  expect(vitest).toContain("./test/site-linux-download.test.ts");
+  expect(vitest).toContain("./test/site-windows-download.test.ts");
+  const download = repository();
+  download.put("site/download/index.html");
+  const edited = await download.run();
+  expect(edited.vitest).toContain("./test/site-linux-download.test.ts");
+  expect(edited.vitest).toContain("./test/site-windows-download.test.ts");
+});
+
 test("#2761: --direct checks importers and edited tests without recording a full pass", async () => {
   const { put, run } = repository();
   put("packages/sample/src/sample-data.ts", "export const marker = 2;");

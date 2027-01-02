@@ -215,9 +215,11 @@ function sharedReaders(file: string): string[] {
   if (file.startsWith("site/"))
     return [
       "test/site-docs.test.ts",
+      "test/site-linux-download.test.ts",
       "test/site-seo.test.ts",
       "test/site-studio.test.ts",
       "test/site-use-cases.test.ts",
+      "test/site-windows-download.test.ts",
       "tools/brand/test/cards.test.ts",
       "tools/credits/test/credits.test.ts",
       ...(file === "site/index.html" || file === "site/download/mac/index.html"

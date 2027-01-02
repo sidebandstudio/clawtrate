@@ -1,0 +1,22 @@
+- main:
+  - heading "Clawtrate for Linux" [level=1]
+  - paragraph: There's no Linux app yet. Your bots can still live on a Linux computer, and you use them from Clawtrate on a Mac or an iPhone.
+  - link "Bots on a Linux computer":
+    - /url: "#bots-on-linux"
+  - link "Clawtrate for Mac":
+    - /url: ../mac/
+  - link "iPhone on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - img "A mint Claw and its headphones arrive in a flight case."
+  - heading "Bots on a Linux computer" [level=2]
+  - list:
+    - listitem: Add the computer. In Clawtrate on your Mac, open Settings → Computers → Add computer and choose Over SSH. Enter the name you use with ssh, then follow the steps to start the engine there.
+    - listitem:
+      - text: Choose a provider. Sign in to
+      - link "a provider":
+        - /url: ../../integrations/#platforms
+      - text: on the Linux computer. A bot there uses that computer's programs, files and sign-ins.
+    - listitem: Give your bot a job. When you make it, choose the Linux computer under Machine on the Runs on step.
+    - listitem: Use it on your iPhone. This needs Tailscale, signed in on the Linux computer and your iPhone. On the Linux computer's page in Settings → Computers, choose Make a code. Then tap Scan a setup code in Clawtrate on your iPhone.
+  - link "Read the guide":
+    - /url: ../../docs/#other-machines
