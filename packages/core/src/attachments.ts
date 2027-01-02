@@ -101,6 +101,8 @@ type Entry = {
 export const FILE_NOT_KEPT = "A file is no longer available; add it again.";
 /** Why a file is refused when there is no room left for it, unless the store is given its own. */
 const NO_ROOM = "Too many files are waiting to be sent.";
+/** Why a file isn't taken when as much waits in this app as it holds: both limits, in any chat. */
+export const FILES_WAITING_FULL = `Up to ${MAX_PENDING_ATTACHMENTS} files and 128 MB can wait to be sent, in all chats together. Send or remove some first.`;
 
 /** One ceiling for every file, whatever its type, and the words a file over it is refused with. */
 export type AttachmentCeiling = { bytes: number; refusal(fileName: string): string };

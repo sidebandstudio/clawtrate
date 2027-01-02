@@ -9,6 +9,7 @@ import {
   isStopNow,
   jsonTextLength,
   mainTaskKey,
+  FILES_WAITING_FULL,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
@@ -1114,6 +1115,9 @@ async function recalledPicture(
   delete restored.changed;
   return restored;
 }
+
+/** Refused for want of room, by this app or by the engine: it can go once another file is taken off. */
+const isFull = (error: string | null) => error === FILES_WAITING_FULL || error === TOO_MUCH_WAITING;
 
 /** A matching name alone can be a folder, or a file the app still has to read. */
 const replacesFile = (file: Attached) =>
@@ -3253,12 +3257,10 @@ export function Composer({
     );
     if (attachmentIds.length > 0) {
       const released = bridge.send({ type: "releaseAttachments", attachmentIds });
-      if (files.some((file) => file.error === TOO_MUCH_WAITING))
+      if (files.some((file) => isFull(file.error)))
         void released.then(() =>
           setFiles((current) =>
-            current.map((file) =>
-              file.error === TOO_MUCH_WAITING ? { ...file, error: null } : file,
-            ),
+            current.map((file) => (isFull(file.error) ? { ...file, error: null } : file)),
           ),
         );
     }
@@ -4979,7 +4981,7 @@ export function Composer({
   const handing = useRef(new Set<string>());
   useEffect(() => {
     for (const chip of files) {
-      if (chip.error === TOO_MUCH_WAITING) handing.current.delete(chip.key);
+      if (isFull(chip.error)) handing.current.delete(chip.key);
       if (!chip.file || chip.info || chip.error || handing.current.has(chip.key)) continue;
       if (refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, ceilings))
         continue;

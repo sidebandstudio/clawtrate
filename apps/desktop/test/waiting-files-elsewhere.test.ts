@@ -1,6 +1,6 @@
 // What the app holds for its window at most, and what a window says of the files it added, with the
 // computer they were added on in use or another.
-import { TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
+import { FILES_WAITING_FULL } from "@clawtrate/core";
 import { copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -32,10 +32,10 @@ it("#6052: 128 MB wait in all, however long they do, and one let go frees its ro
   const now = Date.now();
   vi.spyOn(Date, "now").mockReturnValue(now + 26 * 60 * 60_000);
   onTestFinished(() => void vi.restoreAllMocks());
-  expect(add).toThrow(TOO_MUCH_WAITING);
+  expect(add).toThrow(FILES_WAITING_FULL);
   files.release([first!]);
   expect(add()).toEqual(expect.any(String));
-  expect(add).toThrow(TOO_MUCH_WAITING);
+  expect(add).toThrow(FILES_WAITING_FULL);
 });
 
 it("#6622: letting a file go takes its copies at once, 30 days take one a draft names, and neither takes one that nothing names", async () => {
