@@ -1071,7 +1071,7 @@ describe("the main process's own part of a quit", () => {
 
   it("#4760: after an update that installed with no window, an app that was in the Dock stays there, with or without bots here", () => {
     expect(part("const next = afterLoginStart(", ");\n")).toMatch(
-      /^const next = afterLoginStart\(\s+openAsked,\s+cameBack === "dock" \|\| /,
+      /^const next = afterLoginStart\(\s+openAsked !== null,\s+cameBack === "dock" \|\| /,
     );
   });
 

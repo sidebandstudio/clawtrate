@@ -1934,48 +1934,195 @@ it("#6109: a page replaced while it waited is told nothing until it asks for its
   ]);
 });
 
-it("#5901: the small window going ends nothing that the app's own page waits for", async () => {
-  const machines = await import("../src/host/machines.ts");
-  const { withMachines } = machines;
-  let leave = vi.fn();
-  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
-    const made = await withMachines(options);
-    leave = vi.spyOn(made.setup, "leave");
-    return made;
-  });
-  onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
-  // At login, where the person opens Clawtrate before its own window is made.
+/** Clawtrate starts at login, and its engine isn't there until `engineReady`. */
+async function startsAtLogin({ before = true, asked = false } = {}) {
   vi.doMock("../src/main/login-item.ts", async (importOriginal) => ({
     ...(await importOriginal<object>()),
     opensWindow: () => false,
   }));
   onTestFinished(() => void vi.doUnmock("../src/main/login-item.ts"));
-  recorded.ranBefore = true;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  recorded.ranBefore = before;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   onTestFinished(() => void vi.useRealTimers());
-  let engineReady!: () => void;
-  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
+  const engine = Promise.withResolvers<void>();
+  recorded.engineReady = engine.promise;
   Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
   recorded.packaged = true;
   recorded.appPath = join(import.meta.dirname, "..");
+  const appReady = Promise.withResolvers<void>();
+  if (asked) recorded.ready = appReady.promise;
   await import("../src/main/index.ts");
-  await turnsUntil(() => recorded.handlers.has("clawtrate:hello") && !recorded.dockVisible);
+  if (asked) {
+    emit("activate");
+    // As long as the Mac takes until the app can make a window.
+    vi.setSystemTime(Date.now() + 2_000);
+    appReady.resolve();
+  }
+  await turnsUntil(
+    () =>
+      recorded.handlers.has("clawtrate:hello") &&
+      (asked ? recorded.windows.length > 0 : !recorded.dockVisible),
+  );
+  /** The start goes on to its end. */
+  const engineReady = async () => {
+    engine.resolve();
+    await turnsUntil(() => recorded.handlers.has("clawtrate:link:take"));
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((next) => setImmediate(next));
+  };
+  return { engineReady, engineFails: engine.reject };
+}
+
+it.each([
+  ["a first start", false, "This Mac is busy. Clawtrate is still opening."],
+  ["a later start", true, "Getting your chats ready"],
+])(
+  "#8804: %s at login, opened meanwhile, brings the app's one window with the logo and then the line",
+  async (_start, before, line) => {
+    const { engineReady } = await startsAtLogin({ before });
+    vi.advanceTimersByTime(20_000);
+    expect(recorded.windows, "nobody opened it").toEqual([]);
+    emit("activate");
+    const [window] = recorded.windows as [(typeof recorded.windows)[0]];
+    expect(recorded.dockVisible).toBe(true);
+    vi.advanceTimersByTime(2_999);
+    expect([window.visible, window.contentView.children.length]).toEqual([false, 0]);
+    vi.advanceTimersByTime(1);
+    expect([window.visible, window.contentView.children.length]).toEqual([true, 1]);
+    vi.advanceTimersByTime(7_000);
+    expect(window.accessibleTitle).toContain(line);
+    recorded.calls.length = 0;
+    emit("activate");
+    emit("second-instance", {}, [], "/");
+    expect(recorded.calls, "the same one comes to the front").toEqual(["show", "show"]);
+    const hello = recorded.handlers.get("clawtrate:hello")!({ sender: window.webContents });
+    await engineReady();
+    await hello;
+    await window.listeners.get("ready-to-show")!();
+    expect([window.visible, window.contentView.children.length]).toEqual([true, 0]);
+    expect(recorded.windows).toEqual([window]);
+    expect(recorded.quits).toBe(0);
+  },
+);
+
+it("#8804: opened before the app can make a window, the time already waited counts", async () => {
+  const { engineReady } = await startsAtLogin({ asked: true });
+  const [window] = recorded.windows as [(typeof recorded.windows)[0]];
+  vi.advanceTimersByTime(999);
+  expect(window.visible).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(window.visible).toBe(true);
+  await engineReady();
+  expect(recorded.windows).toEqual([window]);
+});
+
+it("#8804: the window closed before a start at login is through ends nothing, and opening Clawtrate brings it back", async () => {
+  const { engineReady } = await startsAtLogin();
   emit("activate");
-  vi.advanceTimersByTime(10_000);
+  vi.advanceTimersByTime(3_000);
+  recorded.windows[0]!.close();
+  vi.advanceTimersByTime(20_000);
+  expect([recorded.windows.length, recorded.quits]).toEqual([1, 0]);
+  emit("activate");
+  const again = recorded.windows[1]!;
+  vi.advanceTimersByTime(3_000);
+  expect([again.visible, again.contentView.children.length]).toEqual([true, 1]);
+  await engineReady();
+  // The app's own now: a press brings it forward, and its close only puts it away.
+  again.close();
+  expect([again.closed, again.visible]).toEqual([false, false]);
+  emit("activate");
+  expect([again.visible, recorded.windows.length, recorded.quits]).toEqual([true, 2, 0]);
+});
+
+it("#8804: closed and not opened again, Clawtrate stays in the Dock once it has started, and a press opens it", async () => {
+  const { engineReady } = await startsAtLogin();
+  emit("activate");
+  recorded.windows[0]!.close();
+  await engineReady();
+  expect([recorded.windows.length, recorded.quits, recorded.dockVisible]).toEqual([1, 0, true]);
+  emit("activate");
+  expect(recorded.windows).toHaveLength(2);
+});
+
+it("#8804: a start at login that nobody opens shows nothing but its menu bar icon", async () => {
+  recorded.tasks = { a: [] };
+  const { engineReady } = await startsAtLogin();
+  vi.advanceTimersByTime(60_000);
+  expect([recorded.windows.length, recorded.trayCreated]).toEqual([0, 0]);
+  await engineReady();
+  expect([recorded.windows.length, recorded.dockVisible, recorded.trayCreated]).toEqual([
+    0,
+    false,
+    1,
+  ]);
+  expect(recorded.calls.filter((call) => /^(window|show|focus)/u.test(call))).toEqual([]);
+});
+
+it("#8804: a link opened while Clawtrate starts at login brings one window, which gets the link at the end of the start", async () => {
+  const { engineReady } = await startsAtLogin();
+  const event = { preventDefault: vi.fn() };
+  emit("open-url", event, link("Water"));
+  emit("open-url", event, link("Prune"));
+  emit("activate");
   expect(recorded.windows).toHaveLength(1);
-  const small = recorded.windows[0]!;
-  engineReady();
-  await turnsUntil(() => recorded.windows.length === 2);
-  const window = recorded.windows[1]!;
-  leave.mockClear();
-  commit(small, "data:text/html,");
-  small.webContents.emit("render-process-gone", {}, { reason: "crashed" });
-  small.webContents.emit("destroyed");
-  expect(leave).not.toHaveBeenCalled();
-  commit(window, PAGE);
-  expect(leave).toHaveBeenCalledTimes(1);
+  const [window] = recorded.windows as [(typeof recorded.windows)[0]];
+  await engineReady();
+  expect(recorded.windows).toEqual([window]);
+  expect(fromPage(window)).toMatchObject({ status: "valid", link: { text: "Prune" } });
+});
+
+it.each([
+  ["another program has its port", "port"],
+  ["the disk is full", "no-space"],
+  ["the engine doesn't start", "other"],
+] as const)(
+  "#8804: when %s, a start at login the person opened asks once, with no empty window behind it",
+  async (_why, kind) => {
+    const { engineFails } = await startsAtLogin();
+    const { EngineHeldError, EnginePortTakenError } = await import("../src/engine/process.ts");
+    emit("activate");
+    vi.advanceTimersByTime(3_000);
+    const [window] = recorded.windows as [(typeof recorded.windows)[0]];
+    expect(window.visible).toBe(true);
+    const seen: boolean[] = [];
+    // Quit, in each of the three.
+    recorded.ask.mockImplementation(() => {
+      vi.advanceTimersByTime(60_000);
+      seen.push(window.visible);
+      return 1;
+    });
+    engineFails(
+      kind === "port"
+        ? new EnginePortTakenError(18_790)
+        : kind === "no-space"
+          ? new EngineHeldError("no-space")
+          : new Error("stand-in"),
+    );
+    await turnsUntil(() => recorded.calls.includes("exit 1"));
+    expect(seen).toEqual([false]);
+    expect(recorded.windows).toEqual([window]);
+  },
+);
+
+it("#8804: opened only while a failed start at login asks, the window waits for Try again", async () => {
+  const { engineFails } = await startsAtLogin();
+  const { EnginePortTakenError } = await import("../src/engine/process.ts");
+  const again = Promise.withResolvers<void>();
+  recorded.ask.mockImplementationOnce(() => {
+    emit("activate");
+    vi.advanceTimersByTime(60_000);
+    expect(recorded.windows.map(({ visible }) => visible)).toEqual([false]);
+    recorded.engineReady = again.promise;
+    return 0;
+  });
+  engineFails(new EnginePortTakenError(18_790));
+  await turnsUntil(() => recorded.ask.mock.calls.length === 1);
+  for (let turn = 0; turn < 5; turn += 1) await new Promise((next) => setImmediate(next));
+  vi.advanceTimersByTime(3_000);
+  expect(recorded.windows.map(({ visible }) => visible)).toEqual([true]);
+  again.resolve();
+  await turnsUntil(() => recorded.handlers.has("clawtrate:link:take"));
+  expect(recorded.ask).toHaveBeenCalledOnce();
 });
 
 /** A quit as Electron begins one, and whether the app held it. */

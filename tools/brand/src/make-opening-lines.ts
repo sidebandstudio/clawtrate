@@ -5,7 +5,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STARTING_TEXT, STARTING_TITLE } from "../../../apps/desktop/src/main/starting-window.ts";
 import { decodePng, encodePng } from "./png.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -17,7 +16,10 @@ const LINES = {
   darwin: busy("This Mac"),
   win32: busy("This PC"),
   other: busy("This computer"),
-  chats: [STARTING_TITLE, STARTING_TEXT],
+  chats: [
+    "Getting your chats ready",
+    "This can take a few minutes after an update. Your chats are safe. Please keep Clawtrate open.",
+  ],
 };
 /** `--text-muted` of the dark theme and of the light one (packages/ui/src/styles/tokens.css). */
 const COLORS = { dark: "#b4b6b9", light: "#55575b" };

@@ -1,6 +1,6 @@
 // A small window that says one thing while no window of Clawtrate's own is open: while it moves to
-// Applications (`moving-window.ts`) and while a start takes long (`starting-window.ts`). A page with
-// no script and nothing loaded, where macOS's own dialogs stand.
+// Applications (`moving-window.ts`). A page with no script and nothing loaded, where macOS's own
+// dialogs stand.
 import { readFileSync } from "node:fs";
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 
@@ -33,12 +33,8 @@ export const smallWindowOptions = (
   },
 });
 
-/** The page, with `icon`, a PNG, in it: `title`, and below it what else there is to say. */
-export const smallWindowPage = (
-  icon: Buffer,
-  title: string,
-  text?: string,
-): string => `<!doctype html>
+/** The page, with `icon`, a PNG, in it, and `title`. */
+export const smallWindowPage = (icon: Buffer, title: string): string => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -49,37 +45,34 @@ export const smallWindowPage = (
 body {
   -webkit-app-region: drag;
   height: 100vh; margin: 0; overflow: hidden;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: ${text === undefined ? 28 : 16}px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
   font: 700 13px/16px -apple-system, system-ui, sans-serif; white-space: nowrap;
   cursor: default; user-select: none;
 }
 img { width: 52px; height: 52px; }
 p { margin: 0; }
-p + p { margin: -8px 16px 0; font: 400 11px/14px -apple-system, system-ui, sans-serif; text-align: center; white-space: normal; }
 @media (prefers-color-scheme: dark) { :root { background: ${GROUND.dark}; color: #fff; } }
 </style>
 </head>
-<body><img alt="" src="data:image/png;base64,${icon.toString("base64")}"><p>${title}</p>${text === undefined ? "" : `<p>${text}</p>`}</body>
+<body><img alt="" src="data:image/png;base64,${icon.toString("base64")}"><p>${title}</p></body>
 </html>
 `;
 
 /**
  * Shows `page` in `win`, made with `smallWindowOptions`, and gives what takes it away. Command-W
  * doesn't close it, as what it speaks of would go on unseen; it goes with the app, once that is
- * `ending`. With `inFront`, it takes the keyboard only while that says so: else it stands over the
- * other app's windows, and what the person types goes on there.
+ * `ending`.
  */
 export function showSmallWindow(
   win: BrowserWindow,
   page: (icon: Buffer) => string,
   icon: string,
   ending: () => boolean,
-  inFront: () => boolean = () => true,
 ): () => void {
   win.on("close", (event) => {
     if (!ending()) event.preventDefault();
   });
-  win.once("ready-to-show", () => (inFront() ? win.show() : win.showInactive()));
+  win.once("ready-to-show", () => win.show());
   const encoded = Buffer.from(page(readFileSync(icon))).toString("base64");
   // Taken away before it has loaded, it rejects.
   win.loadURL(`data:text/html;charset=utf-8;base64,${encoded}`).catch(() => {});
