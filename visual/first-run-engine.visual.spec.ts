@@ -361,7 +361,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const codex = agentRow(page, "codex");
       await expect(codex).toContainText("Codex didn't finish installing.");
       await expect(codex.locator(".fr-step[data-at=now] .fr-line").first()).toHaveText(
-        "The download didn't finish.",
+        "The download didn't finish. Check the internet connection on this Mac.",
       );
       await expect(codex.getByRole("button")).toHaveText(["Try again", "Get help"]);
       await expect(codex.locator("code")).toBeHidden();

@@ -17,7 +17,7 @@
           - paragraph: Installed
         - listitem:
           - paragraph: Codex is signing you in
-          - paragraph: Finish there. This turns to Ready when you're signed in.
+          - paragraph: Finish there within 10 minutes. This turns to Ready when you're signed in.
           - status: Waiting for Codex
           - button "Start again"
           - button "Sign in with a code"

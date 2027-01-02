@@ -122,7 +122,9 @@ test("#8546: a second failed install keeps the reason and opens Get help without
   const codex = agentRow(page, "codex");
   await codex.getByRole("button", { name: "Set up Codex" }).click();
   await codex.getByRole("button", { name: "Try again" }).click();
-  await expect(codex.getByText("The download didn't finish.")).toBeVisible();
+  await expect(
+    codex.getByText("The download didn't finish. Check the internet connection on this Mac."),
+  ).toBeVisible();
   await expect(codex.locator("code")).toBeHidden();
   await codex.getByRole("button", { name: "Get help" }).click();
   await expect(page.getByTestId("get-help-panel")).toBeVisible();

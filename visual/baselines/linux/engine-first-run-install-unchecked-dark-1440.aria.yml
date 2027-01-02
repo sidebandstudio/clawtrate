@@ -30,7 +30,7 @@
       - button "Set up Claude Code": Set up
     - listitem:
       - paragraph: Codex
-      - paragraph: Couldn't check Codex.
+      - paragraph: Couldn't check Codex. It took too long to answer.
       - button "Check again"
       - button "Get help"
   - button "Skip for now"

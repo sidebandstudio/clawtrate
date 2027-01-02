@@ -77,7 +77,9 @@ test("#4119: Settings signs in a named subscription from its page, on its own fo
     await card.getByRole("button", { name: "Sign in", exact: true }).click();
 
     await expect(card).toContainText("Codex is signing you in");
-    await expect(card).toContainText("Finish there. This page shows Signed in when you're done.");
+    await expect(card).toContainText(
+      "Finish there within 10 minutes. This page shows Signed in when you're done.",
+    );
     await expect(card.getByRole("status")).toHaveText("Waiting for Codex");
     await expect.poll(() => engine.here.length).toBe(1);
     expect(engine.asked.at(-1)).toEqual({ agent: "codex", home: folder, away: false });

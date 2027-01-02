@@ -19,7 +19,7 @@
       - list:
         - listitem:
           - paragraph: Codex didn't finish installing.
-          - paragraph: The download didn't finish.
+          - paragraph: The download didn't finish. Check the internet connection on this Mac.
           - button "Try again"
           - button "Get help"
           - group:

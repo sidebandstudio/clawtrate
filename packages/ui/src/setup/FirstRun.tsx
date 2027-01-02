@@ -2681,7 +2681,7 @@ export function FirstRun({
     else if (off) line = W.untried(facts.name, row.programUntried!);
     else if (signsIn) line = W.noFreeModels;
     else if (signedOut) line = W.signInThere(facts.name);
-    else if (state === "unchecked") line = W.unchecked(facts.name);
+    else if (state === "unchecked") line = uncheckedLine(row);
     else {
       // Ready, or there with nothing said of its sign-in: usable.
       line = plan(agent);
@@ -2742,6 +2742,11 @@ export function FirstRun({
       </li>
     );
   };
+
+  const uncheckedLine = (row: EngineAgent) =>
+    (row.checkFailed === "timed-out" ? W.uncheckedInTime : W.unchecked)(
+      AGENT_FACTS[row.agent].name,
+    );
 
   /** Under a row that couldn't be checked: two buttons beside its line leave a phone no room for it. */
   const notChecked = ({ agent }: EngineAgent) => (
@@ -2856,7 +2861,7 @@ export function FirstRun({
           {W.checkAgain}
         </Button>
       );
-    } else line = W.unchecked(facts.name);
+    } else line = uncheckedLine(row);
     return (
       <li key={agent} className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
         <div className="fr-row">
