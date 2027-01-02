@@ -52,7 +52,7 @@ describe("a routine of a bot with no subscription chosen here", () => {
     expect(text).toBe(`${WORDS}Choose a subscription`);
     const opened: string[] = [];
     const stop = setBotSettingsOpener((botId) => opened.push(botId));
-    await act(async () => button!.props.onClick());
+    await act(async () => (button!.props.onClick as () => void)());
     stop();
     expect(opened).toEqual(["otto"]);
     // Before its first run there too: none of them can begin.
