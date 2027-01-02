@@ -2388,6 +2388,27 @@ describe("Setting up an agent in New bot", () => {
     }
   });
 
+  it("#6986: signing in to pi on iPhone says to type /login in pi, and installing it keeps the usual line", async () => {
+    const ui = await open([
+      { agent: "pi", state: "not-signed-in", signInCommand: "pi" } as EngineAgent,
+      {
+        ...missing,
+        agent: "opencode",
+        state: "not-found",
+        canInstall: false,
+        installCommand: "curl -fsSL https://opencode.ai/install | bash",
+      },
+    ]);
+    await ui.press("setup-other-ways-pi");
+    expect(ui.text()).toContain(
+      "Run this in Terminal, type /login and choose a provider, then press Check again.",
+    );
+    expect(ui.text()).not.toContain("Run pi's command in Terminal");
+    expect(ui.host("setup-copy-pi").props.accessibilityLabel).toBe("Copy pi");
+    await ui.press("setup-other-ways-opencode");
+    expect(ui.text()).toContain("Run OpenCode's command in Terminal, then press Check again.");
+  });
+
   it("#8657: npm's command for a Windows computer names Node.js and PowerShell, and copies exactly", async () => {
     const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
     const ui = await open([

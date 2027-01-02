@@ -12,6 +12,9 @@
 // - Its model is a setting with the id and category "model", set with
 //   `session/set_config_option`. A new session's answer leaves it out, and an update gives it a
 //   few milliseconds later, as when its model list has not loaded yet.
+// - With FAKE_KIRO_EFFORTS=1 it also offers a thinking level, a setting of category
+//   "thought_level" with three levels and the middle one in force, set the same way; a prompt is
+//   then answered with the level it ran at too.
 // - `session/delete` deletes a conversation.
 // - A prompt whose last line says "shell" asks for permission first with its four options, then
 //   says what it did; one cancelled meanwhile ends with no answer. Any other prompt is answered with
@@ -19,6 +22,7 @@
 import { createInterface } from "node:readline";
 
 const signedOut = process.env.FAKE_KIRO_SIGNED_OUT === "1";
+const thinks = process.env.FAKE_KIRO_EFFORTS === "1";
 const [command, ...rest] = process.argv.slice(2);
 
 if (command === "whoami") {
@@ -42,6 +46,7 @@ const say = (sessionId, text) =>
   });
 
 let model = "auto";
+let effort = "medium";
 const configOptions = () => [
   {
     id: "model",
@@ -54,6 +59,22 @@ const configOptions = () => [
       { value: "claude-sonnet", name: "Claude Sonnet" },
     ],
   },
+  ...(thinks
+    ? [
+        {
+          id: "thinking",
+          name: "Thinking",
+          category: "thought_level",
+          type: "select",
+          currentValue: effort,
+          options: [
+            { value: "low", name: "Low" },
+            { value: "medium", name: "Medium" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ]
+    : []),
 ];
 
 /** The prompt waiting on an answer to its permission request, by that request's id. */
@@ -128,12 +149,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send({ id, result: { configOptions: configOptions() } });
   } else if (method === "session/set_config_option") {
     if (params.configId === "model") model = params.value;
+    if (thinks && params.configId === "thinking") effort = params.value;
     send({ id, result: { configOptions: configOptions() } });
   } else if (method === "session/prompt") {
     const words = params.prompt.map((block) => block.text).join(" ");
     // The engine's own note, before the message, can say it too.
     if (!words.trimEnd().split("\n").at(-1).includes("shell")) {
-      say(params.sessionId, `On ${model}.`);
+      say(params.sessionId, thinks ? `On ${model}, thinking ${effort}.` : `On ${model}.`);
       send({ id, result: { stopReason: "end_turn" } });
       return;
     }

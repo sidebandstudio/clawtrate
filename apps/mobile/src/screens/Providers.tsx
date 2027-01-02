@@ -60,6 +60,12 @@ export const SIGN_IN_ON_COMPUTER = "To sign in, open Subscriptions in Clawtrate 
 /** An agent that signs in only in its own terminal, over the command the engine gave for it. */
 export const signInWith = (name: string, where: string) =>
   `To sign in to ${name}, run this on ${where}.`;
+/**
+ * pi's, whose command opens pi's own screen, where /login signs in to one provider. This page has no
+ * Check again: it refreshes when pulled down.
+ */
+export const piSignInWith = (where: string) =>
+  `To sign in to pi, run this on ${where}, type /login and choose a provider.`;
 
 /** A rename the engine answered with no reason: it may or may not have taken. */
 export const UNCONFIRMED = "Clawtrate couldn't confirm the new name.";
@@ -343,7 +349,11 @@ export function Providers({
             </Txt>
             <OtherWays
               testID={`providers-other-ways-${agent}`}
-              line={signInWith(ENGINE_AGENT_NAMES[agent] ?? agent, computer)}
+              line={
+                agent === "pi"
+                  ? piSignInWith(computer)
+                  : signInWith(ENGINE_AGENT_NAMES[agent] ?? agent, computer)
+              }
             >
               <View style={box}>
                 <Txt

@@ -43,11 +43,15 @@ describe("usage limits on the engine", () => {
       status: "ok",
       updatedAt: null,
       refreshing: false,
-      providers: ["codex", "claude", "opencode", "kiro"].map((agent) => ({
+      providers: ["codex", "claude", "opencode", "kiro", "pi"].map((agent) => ({
         provider: agent,
-        displayName: { codex: "Codex", claude: "Claude Code", opencode: "OpenCode", kiro: "Kiro" }[
-          agent
-        ],
+        displayName: {
+          codex: "Codex",
+          claude: "Claude Code",
+          opencode: "OpenCode",
+          kiro: "Kiro",
+          pi: "pi",
+        }[agent],
         windows: [],
         error: null,
         account: `${agent}:${agent}`,
@@ -118,10 +122,11 @@ describe("usage limits on the engine", () => {
 
   it("gives no time when none is reported and a subscription was never read (#2211)", async () => {
     const { limits } = await reported([]);
-    // Codex was read and reported nothing; Claude Code, OpenCode and Kiro were never read, so no
-    // time covers them all.
+    // Codex was read and reported nothing; Claude Code, OpenCode, Kiro and pi were never read, so
+    // no time covers them all.
     expect(limits.providers).toMatchObject([
       { seenAt: expect.any(Number) },
+      { seenAt: null },
       { seenAt: null },
       { seenAt: null },
       { seenAt: null },

@@ -33,6 +33,9 @@ type InstallSystem = "posix" | "windows";
  * The engine installs one fixed version of these three, `OPENCODE_VERSION`, `KIRO_VERSION` and
  * `COPILOT_VERSION`: the newest that was seen to install and start with no terminal. Kiro's newest can come as a Mac app
  * that its script puts in Applications and opens, and Copilot's as a major its adapter isn't for.
+ *
+ * pi's are its maker's own install script for each system, as pi's quickstart gives them
+ * (pi.dev/docs, "Install pi"). The engine has no steps of its own for it: the line is only shown.
  */
 export const OPENCODE_VERSION = "1.19.6";
 export const KIRO_VERSION = "3.14.0";
@@ -69,6 +72,10 @@ const LINES: Readonly<Record<KnownAgent, Readonly<Record<InstallSystem, string>>
   opencode: OPENCODE_LINES,
   kiro: KIRO_LINES,
   copilot: COPILOT_LINES,
+  pi: {
+    posix: "curl -fsSL https://pi.dev/install.sh | sh",
+    windows: "irm https://pi.dev/install.ps1 | iex",
+  },
 };
 
 /** Who starts a kind's sign-in, and how: see `SIGNED_IN_BY`. */
@@ -79,7 +86,8 @@ type SignedInBy = "engine" | "code" | "person";
  * opens on its computer (`engine`), or only by a page and a short code, on its computer too
  * (`code`); or the person, in a terminal of their own. OpenCode's sign-in asks its questions in the
  * terminal it runs in, which a program the engine starts never has, so the person runs it and then
- * asks the engine to look again.
+ * asks the engine to look again. pi's needs a terminal too, and signs in to one provider of models
+ * at a time.
  */
 const SIGNED_IN_BY: Readonly<Record<KnownAgent, SignedInBy>> = {
   claude: "engine",
@@ -87,16 +95,36 @@ const SIGNED_IN_BY: Readonly<Record<KnownAgent, SignedInBy>> = {
   opencode: "person",
   kiro: "code",
   copilot: "engine",
+  pi: "person",
 };
 
 /** Who starts `agent`'s sign-in, the engine or the person, who then asks it to look again. */
 export const signedInBy = (agent: KnownAgent): SignedInBy => SIGNED_IN_BY[agent];
 
 /**
- * A turn's line when its agent refused it for want of a sign-in.
+ * A turn's line when its agent refused it for want of a sign-in. pi signs in to each provider of
+ * models apart, so it can be ready in Settings with the bot's own provider signed out: its line names
+ * that provider and the whole command for it, as `platform` runs it.
  */
-export const signInNeededLine = (agent: KnownAgent): string =>
-  `${AGENT_NAMES[agent]} isn't signed in.`;
+export const signInNeededLine = (
+  agent: KnownAgent,
+  choice?: string,
+  platform: NodeJS.Platform = process.platform,
+): string => {
+  const provider = agent === "pi" ? providerOf(choice) : undefined;
+  if (provider !== undefined)
+    return `pi isn't signed in to ${provider}. To sign in, run ${providerSignInCommand(provider, platform)} in a terminal.`;
+  return `${AGENT_NAMES[agent]} isn't signed in.`;
+};
+
+/** The provider of a pi model, `provider/id`, when its name is one a command can carry as it is. */
+const providerOf = (choice: string | undefined): string | undefined => {
+  const at = choice?.indexOf("/") ?? -1;
+  const provider = choice?.slice(0, at);
+  return at > 0 && provider !== undefined && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(provider)
+    ? provider
+    : undefined;
+};
 
 /** The same for a turn of `bot` that ran without the person's plugins, which can bring a sign-in. */
 export const signInWithoutPluginsLine = (agent: KnownAgent, bot: string): string =>
@@ -126,19 +154,38 @@ export function installLine(agent: KnownAgent, platform: NodeJS.Platform): strin
  * the `.cmd` or an `.exe`, whichever is there. It would look in the current folder first, which
  * PowerShell never does and which can be a downloaded project's, so it is told not to
  * (`NeedCurrentDirectoryForExePath` in Microsoft's documentation).
+ *
+ * pi's is `pi` alone: its sign-in names a provider, which no one has chosen yet here, and `/login`
+ * in pi's own screen lets the person choose one (`providerSignInCommand` once one is known).
  */
 export const signInCommand = (
   agent: KnownAgent,
   platform: NodeJS.Platform,
   program?: string,
   env: Readonly<Record<string, string>> = {},
+): string => forSystem(SIGN_IN_COMMANDS[agent], agent, platform, program, env);
+
+/** pi's sign-in to `provider`, a name `providerOf` let through, as `platform` runs it. */
+export const providerSignInCommand = (
+  provider: string,
+  platform: NodeJS.Platform,
+  program?: string,
+  env: Readonly<Record<string, string>> = {},
+): string =>
+  forSystem(`${SIGN_IN_COMMANDS.pi} auth login ${provider}`, "pi", platform, program, env);
+
+const forSystem = (
+  command: string,
+  agent: KnownAgent,
+  platform: NodeJS.Platform,
+  program: string | undefined,
+  env: Readonly<Record<string, string>>,
 ): string => {
-  const command = SIGN_IN_COMMANDS[agent];
   if (platform !== "win32" || agent === "kiro") return command;
   if (program === undefined) return `cmd /c "set NoDefaultCurrentDirectoryInExePath=1& ${command}"`;
   const placed = claudeByPlace(program, env);
   if (placed !== undefined) return command.replace(/^claude/u, () => placed);
-  return /[\\/]node_modules[\\/]/iu.test(program) ? command.replace(" ", ".cmd ") : command;
+  return /[\\/]node_modules[\\/]/iu.test(program) ? command.replace(/^\S+/u, "$&.cmd") : command;
 };
 
 /** A variable's value, read the way the system reads its names; blank is none. */

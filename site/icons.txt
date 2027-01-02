@@ -63,6 +63,7 @@ Gmail — https://www.gstatic.com/images/branding/productlogos/gmail_2026/v2/web
 OpenCode — Simple Icons 16.38.1 (CC0) https://simpleicons.org/icons/opencode.svg
 Claude Code, Codex, Kiro and GitHub Copilot — https://github.com/lobehub/lobe-icons
 Kiro and GitHub Copilot use the paths from @lobehub/icons-static-svg 1.106.0 as in Clawtrate’s app.
+pi — https://github.com/earendil-works/pi/blob/d5c6ac060b29/apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg (MIT)
 
 Product marks identify supported software and belong to their owners.
 

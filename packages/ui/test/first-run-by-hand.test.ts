@@ -17,7 +17,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { fullDate } from "../src/format.ts";
 import { HelpProvider } from "../src/help-context.tsx";
 import { firstAnswer } from "../src/setup/first-answer.ts";
-import { FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
+import { DOWNLOADS, FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS as W, toSetUp } from "../src/setup/first-run-words.ts";
 
 const row = (agent: EngineAgent["agent"], state: EngineAgent["state"]): EngineAgent => ({
@@ -610,6 +610,42 @@ describe("Kiro and GitHub Copilot, signed out", () => {
       expect(shown(agent).indexOf("<code>")).toBeGreaterThan(shown(agent).indexOf(W.otherWays));
       expect(shown(agent), agent).not.toContain(`>${W.signIn}<`);
     }
+  });
+});
+
+describe("pi, not there or signed out", () => {
+  const shown = (more: Partial<EngineAgent>) => {
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [{ ...row("pi", "not-found"), canInstall: false, canSignIn: false, ...more }],
+          accounts: [],
+          computer: "this Mac",
+          machine: null,
+          first: false,
+          opened: "pi",
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+    return html.slice(html.indexOf('data-agent="pi"')).replace(/<[^>]+>/gu, "");
+  };
+
+  it("#6986: signed out, pi's command is whole and copied as it is, with the words around it kept apart", () => {
+    const says = shown({ state: "not-signed-in", signInCommand: "pi" });
+    expect(says).toContain(
+      "Run this in Terminal, type /login and choose a provider, then press Check again.piCopy",
+    );
+    expect(says).not.toMatch(/<provider>|&lt;/u);
+  });
+
+  it("#6986: Get pi leads to pi's own download page", () => {
+    expect(shown({ installCommand: "curl -fsSL https://pi.dev/install.sh | sh" })).toContain(
+      "Get pi",
+    );
+    expect(DOWNLOADS.pi).toBe("https://pi.dev/download");
   });
 });
 

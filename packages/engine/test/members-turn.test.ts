@@ -10,6 +10,7 @@ import {
   COPILOT,
   KIRO,
   OPENCODE,
+  PiAdapter,
   ScriptedAgent,
   type AgentAdapter,
   type AgentCapabilities,
@@ -471,12 +472,13 @@ describe("#3617: a Member's turn asks before every change", () => {
       ["opencode", new AcpAdapter({ ...env, agent: OPENCODE })],
       ["kiro", new AcpAdapter({ ...env, agent: KIRO })],
       ["copilot", new AcpAdapter({ ...env, agent: COPILOT })],
+      ["pi", new PiAdapter()],
     ]);
     const kinds = [...agents.keys()];
     // None until its version is known.
     expect(kinds.filter((kind) => canAskEveryTime(agents, kind))).toEqual([]);
     const now = kinds.map((kind) => canAskEveryTimeNow(agents, kind, { env: {}, cwd: "/tmp" }));
-    expect(await Promise.all(now)).toEqual([true, false, false, false, false]);
+    expect(await Promise.all(now)).toEqual([true, false, false, false, false, false]);
     expect(kinds.filter((kind) => canAskEveryTime(agents, kind))).toEqual(["claude"]);
     // What a bot may be set to for everyone else stays.
     expect(kinds.filter((kind) => canAskFirst(agents, kind))).toEqual([

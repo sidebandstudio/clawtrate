@@ -72,10 +72,24 @@ const versionRun = (call: ProgramCall, printed: string | null = "1.19.6\n") =>
       }
     : undefined;
 
+/** A thinking level a session can offer, of the model it is on, with its middle level in force. */
+const THINKING = {
+  id: "variant",
+  name: "Thinking",
+  category: "thought_level",
+  type: "select",
+  currentValue: "medium",
+  options: [
+    { value: "low", name: "Low" },
+    { value: "medium", name: "Medium" },
+    { value: "high", name: "High" },
+  ],
+};
+
 /**
  * An adapter whose look's runs answer as given, by their first argument, keeping each call, and
  * apart from them the one that lists the person's plugins (`listed`), none unless given; the
- * session it opens for its own model names `OWN`.
+ * session it opens for its own model names `OWN`, and offers `THINKING` with `thinks`.
  */
 function looking(
   answers: {
@@ -85,6 +99,7 @@ function looking(
     plugins?: Answer;
     own?: "none" | "fails";
     version?: string | null;
+    thinks?: true;
   } = {},
   programPath?: string,
   host: LaunchHost = { platform: "darwin", exists: () => false },
@@ -103,7 +118,7 @@ function looking(
     ...(programPath !== undefined && { programPath }),
     start: (launch) => {
       launches.push(launch);
-      const config = CONFIG.flatMap((option) =>
+      const config = [...CONFIG, ...(answers.thinks ? [THINKING] : [])].flatMap((option) =>
         option.id !== "model"
           ? [option]
           : answers.own === "none"
@@ -444,6 +459,34 @@ describe("a look at OpenCode", () => {
         false,
         false,
       ]);
+    }
+  });
+
+  it("#6989: gives its own default the levels of the thinking level its session offers, the one in force as that model's own", async () => {
+    const { adapter, programs } = looking({ thinks: true });
+    expect(await adapter.look(lookOf())).toEqual({
+      found: true,
+      signedIn: true,
+      models: [
+        { ...model("opencode/big-pickle"), free: true },
+        { ...model(OWN, true), efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+        // A change of model can change them: another model's aren't known.
+        model("bravo/small"),
+      ],
+    });
+    // Read, never set.
+    expect(programs[0]!.sentOf("session/set_config_option")).toEqual([]);
+  });
+
+  it("#6989: gives no model levels, as before, when its session offers no thinking level, names no model or can't be opened", async () => {
+    for (const answers of [
+      {},
+      { thinks: true, own: "none" },
+      { thinks: true, own: "fails" },
+    ] as const) {
+      const look = await looking(answers).adapter.look(lookOf());
+      const levels = "models" in look ? look.models?.map((each) => each.efforts) : undefined;
+      expect(levels, JSON.stringify(answers)).toEqual([[], [], []]);
     }
   });
 

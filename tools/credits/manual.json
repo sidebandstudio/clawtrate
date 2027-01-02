@@ -665,6 +665,18 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "pi-mark",
+      "name": "pi logo",
+      "sourceUrl": "https://github.com/earendil-works/pi",
+      "sourceDetail": "apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg at d5c6ac060b29, its three paths, colours and viewBox unchanged",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["pi"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 Earendil Inc.",
+      "note": "pi's repository publishes its files under MIT. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "openclaw-mark",
       "name": "OpenClaw logo",
       "sourceUrl": "https://github.com/openclaw/openclaw",

@@ -46,6 +46,7 @@ describe("F-235 on the engine: the Usage screen's read", () => {
             { provider: "claude" },
             { provider: "opencode" },
             { provider: "kiro" },
+            { provider: "pi" },
           ],
         },
       },
