@@ -1511,11 +1511,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 Object.keys(state.tasksByBot).find((id) =>
                   state.tasksByBot[id]!.some((task) => task.key === targetId),
                 );
-              const going = (state: ClawtrateState) =>
-                isGoing(
-                  state.tasksByBot[lister(state) ?? ""]?.find(({ key }) => key === targetId)
-                    ?.status,
-                );
+              const going = (state: ClawtrateState) => {
+                const status = state.tasksByBot[lister(state) ?? ""]?.find(
+                  ({ key }) => key === targetId,
+                )?.status;
+                return status === "queued" ? status : isGoing(status);
+              };
               const botId = messagedBotId ?? lister(after);
               const name = (state: ClawtrateState) =>
                 state.bots.find((bot) => bot.id === botId)?.name;

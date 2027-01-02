@@ -287,6 +287,8 @@ export type Step = {
      * The list doesn't say what a task is at work for: one used again later counts until it is idle.
      */
     going?: true;
+    /** With `going`: that task has not begun, as while the computer it works on is away. */
+    queued?: true;
   };
   /**
    * On the engine, a `start_task` call that started a task of the bot's own: that task, which

@@ -18,26 +18,35 @@ import type { Transcript } from "./types.ts";
 export const NOTHING_NEW_AFTER_MS = 2 * 60_000;
 
 const MINUTE = 60_000;
+/** A timer this late slept with the device: one held back in a hidden window comes sooner. */
+const SLEPT_FROM_MS = 2 * MINUTE;
 
 /** The words the status line adds after its phrase. */
 export const nothingNewWords = (minutes: number) => `nothing new for ${minutes} min`;
 
 /**
  * Whether the run can be called quiet: it is running and waits on no one. A run waiting for an
- * approval or an answer, and a run stopping, never is.
+ * approval or an answer, and a run stopping, never is. Nor is one that waits for another bot while
+ * what it asked there is under way (#7314): that bot's chat says how it goes. While that is only
+ * queued nothing is done, and it may wait for a computer that is away.
  */
 export function canGoQuiet(run: Run, transcript: Pick<Transcript, "questions">): boolean {
   return (
     run.state === "running" &&
     run.pendingCards.length === 0 &&
+    !run.steps.some(
+      ({ status, messaged }) =>
+        status === "running" && messaged?.going === true && messaged.queued !== true,
+    ) &&
     !transcript.questions.some((card) => card.status === "pending" && card.runId === run.id)
   );
 }
 
 /**
  * What this client holds of the run that only something new from it changes: the last `agent`
- * event's number, the reply text, the steps and their states, its text beside calls, its phase,
- * what it waits on, and the task's newest row that is not the person's own.
+ * event's number, the reply text, the steps and their states, how much an open one has said, its
+ * text beside calls, its phase, what it waits on, whether another bot is at what it asked, and
+ * the task's newest row that is not the person's own.
  */
 export function heardOf(run: Run, transcript: Pick<Transcript, "items" | "questions">): string {
   let rows = 0;
@@ -52,7 +61,10 @@ export function heardOf(run: Run, transcript: Pick<Transcript, "items" | "questi
     run.state,
     run.lastSeq,
     run.text.length,
-    run.steps.map((step) => `${step.id}:${step.status}`),
+    run.steps.map(
+      ({ id, status, output, messaged }) =>
+        `${id}:${status}:${status === "running" ? (output?.totalChars ?? 0) : ""}:${messaged?.queued ? "queued" : (messaged?.going ?? "")}`,
+    ),
     run.preambles?.length ?? 0,
     run.phase,
     run.retry?.attempt ?? null,
@@ -64,12 +76,19 @@ export function heardOf(run: Run, transcript: Pick<Transcript, "items" | "questi
 }
 
 /**
- * The newest time a history read gives for a run this client did not follow from its start (it
- * came from a read of the task's history): its start, its steps' starts and ends, and its last
- * row's time. Null for a run this client followed live, and when the read gave none.
+ * The newest time a record gives for a run this client may not have followed from its start: its
+ * start, its steps' starts and ends, its answered cards and, of `items`, when its last reply began.
+ * A gateway's run has it only from a read of the task's history, never one followed live. The
+ * engine's runs, which number no events, have it always, but while a reply or a thought is being
+ * written: nothing says when its last word came. Null then, and when there is no time.
  */
-export function newestHistoryTime(run: Run): number | null {
-  if (run.origin !== "history") return null;
+export function newestHistoryTime(run: Run, items: Transcript["items"] = []): number | null {
+  if (run.origin !== "history") {
+    if (run.origin !== "gateway" || run.lastSeq !== null) return null;
+    const writes = run.text !== "" && !run.textComplete;
+    if (writes || run.steps.some((step) => step.kind === "reasoning" && step.status === "running"))
+      return null;
+  }
   let newest: number | null = null;
   const take = (time: number | null | undefined) => {
     if (typeof time === "number" && Number.isFinite(time) && (newest === null || time > newest))
@@ -81,6 +100,8 @@ export function newestHistoryTime(run: Run): number | null {
     take(step.startedAt);
     take(step.endedAt);
   }
+  for (const card of run.closedCards) take(card.answeredAt);
+  for (const item of items) if (item.runId === run.id && item.role !== "user") take(item.timestamp);
   return newest;
 }
 
@@ -92,7 +113,7 @@ export type NothingNewMark = {
   heard: string;
   /** The run can be called quiet (`canGoQuiet`); otherwise nothing is counted for it. */
   open: boolean;
-  /** For a run first seen here, the newest time its history read gives (`newestHistoryTime`). */
+  /** For a run first seen here, the newest time its record gives (`newestHistoryTime`). */
   from: number | null;
   /** Set once, when the mark is kept: `from` (never later than then), else that time. */
   since: number | null;
@@ -118,7 +139,7 @@ export function nothingNewMark(
     runId: run.id,
     heard,
     open: canGoQuiet(run, transcript),
-    from: same ? null : newestHistoryTime(run),
+    from: same ? null : newestHistoryTime(run, transcript.items),
     since: null,
   };
 }
@@ -160,20 +181,21 @@ export class NothingNewWatch {
     return nothingNewMark(this.#kept, scope, run, transcript);
   }
 
-  keep(mark: NothingNewMark | null, now: number = Date.now()): void {
+  keep(mark: NothingNewMark | null, now: number = Date.now(), live = false): void {
     if (mark === this.#kept && (this.#timer !== null || !mark?.open)) return;
     this.#clear();
-    if (mark && mark.since === null) mark.since = Math.min(now, mark.from ?? now);
+    if (mark && mark.since === null) mark.since = live ? now : Math.min(now, mark.from ?? now);
     this.#kept = mark;
     this.#show(mark, nothingNewMinutes(mark, now));
     if (!mark?.open || mark.since === null) return;
-    this.#timer = setTimeout(
-      () => {
-        this.#timer = null;
-        this.keep(mark);
-      },
-      untilNothingNewChanges(mark.since, now),
-    );
+    const wait = untilNothingNewChanges(mark.since, now);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      // Asleep, the device heard nothing, whatever came: that time isn't the run's quiet.
+      const late = Date.now() - now - wait;
+      if (late >= SLEPT_FROM_MS && mark.since !== null) mark.since += late;
+      this.keep(mark);
+    }, wait);
   }
 
   stop(): void {

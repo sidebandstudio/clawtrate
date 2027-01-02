@@ -15,10 +15,12 @@ import {
   applyAgentEvent,
   applyChatEvent,
   emptyActivity,
+  newRun,
   RawTable,
   runsFromHistory,
   type EngineContext,
   type Run,
+  type Step,
   type TaskActivity,
 } from "../src/runs.ts";
 import type { TranscriptItem } from "../src/types.ts";
@@ -356,5 +358,129 @@ describe("F-642: a run that has sent nothing for two minutes says how long it ha
 
   it("F-642: the two minutes are one bound", () => {
     expect(NOTHING_NEW_AFTER_MS).toBe(120_000);
+  });
+});
+
+describe("#7314: a run of the engine's, which numbers no events", () => {
+  const step = (id: string, change: Partial<Step> = {}): Step =>
+    ({
+      ...{ id, kind: "tool", title: id, toolName: "exec", toolCallId: id, status: "done" },
+      ...{ startedAt: null, endedAt: null, output: null, result: null },
+      ...change,
+    }) as Step;
+  const thought = (text: string, change: Partial<Step> = {}) =>
+    step("reasoning:1", {
+      ...{ kind: "reasoning", status: "running", startedAt: START - 20 * MINUTE },
+      output: { text, totalChars: text.length },
+      ...change,
+    });
+  /** The chat as the engine's client gives it, its run begun 40 minutes ago. */
+  const engine = (change: Partial<Run> = {}, items: TranscriptItem[] = []): View => ({
+    ...emptyActivity,
+    items,
+    runs: [
+      {
+        ...newRun("run-1", { state: "running", origin: "gateway", bound: true }, START),
+        ...{ reportedStartAt: START - 40 * MINUTE, lastSeq: null },
+        ...change,
+      },
+    ],
+  });
+  const reply = (id: string, minutesAgo: number, role: TranscriptItem["role"] = "assistant") => ({
+    ...row(id, role),
+    ...{ timestamp: START - minutesAgo * MINUTE, runId: "run-1" },
+  });
+
+  it("#7314: opened again, it counts from the last thing that came: its start, a step, an answer or a reply", () => {
+    const steps = [step("a", { startedAt: START - 30 * MINUTE, endedAt: START - 12 * MINUTE })];
+    expect(watching().draw(engine())).toBe(40);
+    expect(watching().draw(engine({ steps }))).toBe(12);
+    const answered = { id: "q1", kind: "question", since: START - 11 * MINUTE } as const;
+    const closedCards = [
+      { ...answered, reason: "answered" as const, answeredAt: START - 9 * MINUTE },
+    ];
+    expect(watching().draw(engine({ steps, closedCards }))).toBe(9);
+    expect(watching().draw(engine({ steps }, [reply("a1:1", 7)]))).toBe(7);
+    // What the person sent into it is nothing new from the run, nor is another run's reply.
+    const others = [reply("u2:2", 3, "user"), { ...reply("a2:3", 3), runId: "run-2" }];
+    expect(watching().draw(engine({ steps }, others))).toBe(12);
+    // Something new after that counts from when it came here.
+    const { draw } = watching();
+    draw(engine({ steps }));
+    const more = engine({ steps: [...steps, step("b", { status: "running", startedAt: START })] });
+    expect(draw(more)).toBeNull();
+    vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS);
+    expect(draw(more)).toBe(2);
+  });
+
+  it("#7314: opened again while a reply or a thought is being written, it counts from then: no time says when its last word came", () => {
+    for (const view of [
+      engine({ text: "The backup finished at", textComplete: false }),
+      engine({ steps: [thought("The cache.")] }),
+    ]) {
+      const { draw } = watching();
+      expect(draw(view)).toBeNull();
+      vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS);
+      expect(draw(view)).toBe(2);
+    }
+  });
+
+  it("#7314: a thought that grows is something new, and one that stands still isn't", () => {
+    const { draw } = watching();
+    draw(engine({ steps: [thought("The cache.")] }));
+    vi.advanceTimersByTime(3 * MINUTE);
+    expect(draw(engine({ steps: [thought("The cache.")] }))).toBe(3);
+    const grown = engine({ steps: [thought("The cache. It is full.")] });
+    expect(draw(grown)).toBeNull();
+    vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS);
+    expect(draw(grown)).toBe(2);
+  });
+
+  it("#7314: while what it asked another bot is under way, it is never quiet, and counts from when that is over", () => {
+    const asked = (messaged: Partial<NonNullable<Step["messaged"]>>, change: Partial<Step> = {}) =>
+      engine({
+        steps: [
+          step("ask", {
+            ...{ status: "running", startedAt: START - 30 * MINUTE },
+            messaged: { botId: "wren", taskId: "t9", outcome: "waiting", ...messaged },
+            ...change,
+          }),
+        ],
+      });
+    const { draw } = watching();
+    const works = asked({ going: true });
+    expect(canGoQuiet(works.runs[0]!, works)).toBe(false);
+    expect(draw(works)).toBeNull();
+    vi.advanceTimersByTime(10 * MINUTE);
+    expect(draw(works)).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    // That one ended, and nothing of it came here.
+    const over = asked({});
+    expect(draw(over)).toBeNull();
+    vi.advanceTimersByTime(NOTHING_NEW_AFTER_MS);
+    expect(draw(over)).toBe(2);
+    // While that is only queued the wait is said, and its start is something new.
+    const queued = asked({ going: true, queued: true });
+    expect(draw(queued)).toBeNull();
+    vi.advanceTimersByTime(3 * MINUTE);
+    expect(draw(queued)).toBe(3);
+    expect(draw(works)).toBeNull();
+    // A bot it asked and doesn't wait for says nothing of this run.
+    const sent = asked({ going: true }, { status: "done", endedAt: START - 5 * MINUTE });
+    expect(watching().draw(sent)).toBe(20);
+  });
+
+  it("#7314: time this device was asleep isn't counted", () => {
+    const { draw } = watching();
+    const view = engine({ steps: [step("a", { status: "running", startedAt: START })] });
+    draw(view);
+    vi.advanceTimersByTime(3 * MINUTE + 30_000);
+    expect(draw(view)).toBe(3);
+    // The clock goes on through the sleep, and the timer's wait doesn't.
+    vi.setSystemTime(Date.now() + 480 * MINUTE);
+    vi.advanceTimersByTime(30_000);
+    expect(draw(view)).toBe(4);
+    vi.advanceTimersByTime(MINUTE);
+    expect(draw(view)).toBe(5);
   });
 });

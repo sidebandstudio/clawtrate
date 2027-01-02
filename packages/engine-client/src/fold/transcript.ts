@@ -1040,6 +1040,7 @@ type ListedIndex = {
   ownerByTask: Map<string, string>;
   keysByBot: Map<string, Set<string>>;
   going: Set<string>;
+  queued: Set<string>;
 };
 
 const listedIndexCache = new WeakMap<Listed, ListedIndex>();
@@ -1064,6 +1065,7 @@ function listedIndexOf(tasks: Listed): ListedIndex {
     const ownerByTask = new Map<string, string>();
     const keysByBot = new Map<string, Set<string>>();
     const going = new Set<string>();
+    const queued = new Set<string>();
     for (const id of Object.keys(tasks)) {
       const list = tasks[id]!;
       const keys = new Set<string>();
@@ -1071,11 +1073,12 @@ function listedIndexOf(tasks: Listed): ListedIndex {
         const { key, status } = list[i]!;
         keys.add(key);
         if (isGoing(status)) going.add(key);
+        if (status === "queued") queued.add(key);
         if (!ownerByTask.has(key)) ownerByTask.set(key, id);
       }
       keysByBot.set(id, keys);
     }
-    index = { ownerByTask, keysByBot, going };
+    index = { ownerByTask, keysByBot, going, queued };
     listedIndexCache.set(tasks, index);
   }
   return index;
@@ -1176,6 +1179,7 @@ function messagedOf(
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
     ...(replied ? { replied: true as const } : outcomeOf(item)),
     ...(going && { going: true as const }),
+    ...(going && listedIndex.queued.has(taskId) && { queued: true as const }),
   };
 }
 

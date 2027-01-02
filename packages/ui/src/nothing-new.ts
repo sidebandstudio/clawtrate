@@ -2,7 +2,7 @@
 // mounted conversation, given up when the conversation goes.
 
 import { NothingNewWatch, type NothingNewMark, type Run, type Transcript } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * The whole minutes the open run has sent nothing, once that is long enough to say; null
@@ -22,7 +22,13 @@ export function useNothingNew(
   );
   const mark = watch.mark(scope, run, transcript);
   // Before the frame is drawn: something new clears the line at once.
-  useLayoutEffect(() => watch.keep(mark), [watch, mark]);
+  const readyScope = useRef<string | null>(null);
+  const ready = transcript?.status === "ready" ? scope : null;
+  useLayoutEffect(() => {
+    // A run arriving in an already open chat is new here, even if the engine clock is behind.
+    watch.keep(mark, Date.now(), readyScope.current === scope);
+    readyScope.current = ready;
+  }, [watch, mark, scope, ready]);
   useEffect(() => () => watch.stop(), [watch]);
   // Until the watch has said this mark's minutes, something new has just come: nothing to say.
   return shown.mark === mark ? shown.minutes : null;

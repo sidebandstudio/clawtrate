@@ -657,6 +657,7 @@ export const STEP: Bound = flagged<Step>()({
     outcome: ENUM,
     refusal: text(MAX_FILES_REFUSAL_CHARS),
     going: FLAG,
+    queued: FLAG,
     replied: FLAG,
   }),
   startedTask: ID,
