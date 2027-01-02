@@ -41,6 +41,8 @@ export function createMenuBarItem(
   let quitting = false;
   /** This start makes no usual icon (`icon-watch.ts`); the one with Stop comes all the same. */
   let without = false;
+  /** The usual icon is made a moment later (`ICON_LATER_MS`); the one with Stop comes at once. */
+  let later = false;
   let endPending = false;
 
   function remove() {
@@ -55,7 +57,7 @@ export function createMenuBarItem(
 
   function refresh() {
     if (quitting) return;
-    if (process.platform === "darwin" && dockOrigin !== device?.origin) {
+    if (process.platform === "darwin" && !later && dockOrigin !== device?.origin) {
       try {
         app.dock?.setMenu(Menu.buildFromTemplate(deviceMenus("darwin", device, []).dock));
         dockOrigin = device?.origin;
@@ -66,7 +68,7 @@ export function createMenuBarItem(
     try {
       // A visible window can be showing a different bot or another machine.
       const actor = current && (current.kind === "bot" || !windowVisible()) ? current : null;
-      if (!actor && (without || (!usual && !device))) return remove();
+      if (!actor && (without || later || (!usual && !device))) return remove();
       if (open) return;
       // Two successive sessions can show the same name but have different Stop actions.
       const next = JSON.stringify([usual?.bar, actor, device?.origin]);
@@ -113,6 +115,9 @@ export function createMenuBarItem(
     leaveOut() {
       without = true;
     },
+    wait(on: boolean) {
+      later = on;
+    },
     show(bar: MenuBar | null, actions: Actions, choice: DeviceChoice | null) {
       if (quitting) return;
       device = choice;
@@ -125,8 +130,9 @@ export function createMenuBarItem(
     get active() {
       return current !== null;
     },
+    /** There, or made in a moment: the app needs no Dock icon in its place. */
     get present() {
-      return tray !== undefined;
+      return tray !== undefined || later;
     },
     /** The Mac host's local callback. Never supplied by the renderer. */
     activity(actor: ComputerActivity | null) {

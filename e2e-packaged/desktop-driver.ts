@@ -45,9 +45,8 @@ const WINDOW_MS = 30_000;
 
 /**
  * The app's own window, over its debugging connection: the one page read from the app's files. A
- * start that takes long shows a small window beside it, whose page is its own `data:` address
- * (apps/desktop/src/main/starting-window.ts), and the connection lists the two in either order. An
- * app that has ended, as `exit` reports it, opens none, so that fails at once and says how it ended.
+ * small window beside it has its own `data:` address as its page (apps/desktop/src/main/small-window.ts),
+ * and the connection lists the two in either order. An app that has ended, as `exit` reports it, opens none, so that fails at once and says how it ended.
  */
 export async function ownWindow(
   browser: Pick<Browser, "contexts" | "isConnected">,

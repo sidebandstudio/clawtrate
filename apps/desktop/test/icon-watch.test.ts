@@ -5,10 +5,18 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  bot,
+  engine as scriptedEngine,
+  peer,
+  until,
+} from "../../../packages/engine-client/test/engine.ts";
 import {
   afterIconStood,
+  HOLD_ICON_MS,
   holdForIcon,
+  ICON_LATER_MS,
   iconCanStand,
   REOPEN_ICON_MS,
 } from "../src/main/icon-watch.ts";
@@ -223,43 +231,112 @@ describe("a start's bots and its menu bar icon", () => {
   const yes = () => true;
   const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
-  it("#9494: none starts until the turn that makes the icon is over", async () => {
+  it("#9494: no run starts from the start until the turn that makes the icon is over", async () => {
     const own = engine();
-    expect(await holdForIcon(own, own.read, no, no)).toBe(true);
+    const mayEnd = holdForIcon(own, own.read, no, no);
+    await sleep(50);
+    expect(own.asked).toEqual(["hold", "read"]);
+    expect(await mayEnd()).toBe(true);
     expect(own.asked).toEqual(["hold", "read"]);
     await nextTurn();
     expect(own.asked).toEqual(["hold", "read", "go on"]);
   });
 
-  it("#9494: with one at work the start is never ended, and the others go on", async () => {
+  it("#9494: with one at work already the others go on at once, and the start is never ended", async () => {
     const own = engine();
-    expect(await holdForIcon(own, own.read, yes, no)).toBe(false);
+    const mayEnd = holdForIcon(own, own.read, yes, no);
+    await nextTurn();
+    expect(own.asked).toEqual(["hold", "read", "go on"]);
+    expect(await mayEnd()).toBe(false);
     await nextTurn();
     expect(own.asked).toEqual(["hold", "read", "go on"]);
   });
 
-  it("#9494: with no word from the engine of what they do, the start is left as it is", async () => {
-    const silent = engine();
-    expect(await holdForIcon(silent, async () => false, no, no)).toBe(false);
-    const unsure = engine(false);
-    expect(await holdForIcon(unsure, unsure.read, no, no)).toBe(false);
-    const broken = engine();
-    const fails = () => Promise.reject(new Error("The engine is gone."));
-    await expect(holdForIcon(broken, fails, no, no)).rejects.toThrow("gone");
+  it("#9494: one that is at work by the time of the icon keeps the start from being ended", async () => {
+    const own = engine();
+    let working = false;
+    const mayEnd = holdForIcon(own, own.read, () => working, no);
     await nextTurn();
-    for (const { asked } of [silent, unsure, broken]) expect(asked).toEqual(["hold", "go on"]);
+    working = true;
+    expect(await mayEnd()).toBe(false);
   });
 
-  it("#9494: held by an update or the end of the session, they stay held", async () => {
+  it("#9494: with no word from the engine of what they do, they go on at once and the start is left as it is", async () => {
+    const silent = engine();
+    const unsure = engine(false);
+    const broken = engine();
+    const fails = () => Promise.reject(new Error("The engine is gone."));
+    const holds = [
+      holdForIcon(silent, async () => false, no, no),
+      holdForIcon(unsure, unsure.read, no, no),
+      holdForIcon(broken, fails, no, no),
+    ];
+    await nextTurn();
+    for (const { asked } of [silent, unsure, broken]) expect(asked).toEqual(["hold", "go on"]);
+    for (const mayEnd of holds) expect(await mayEnd()).toBe(false);
+  });
+
+  it("#9494: an engine that never answers holds neither them nor the icon longer than five seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const own = engine();
+    const never = new Promise<boolean>(() => {});
+    const mayEnd = holdForIcon(own, () => never, no, no);
+    let said: boolean | undefined;
+    vi.advanceTimersByTime(ICON_LATER_MS);
+    void mayEnd().then((may) => (said = may));
+    await nextTurn();
+    vi.advanceTimersByTime(HOLD_ICON_MS - ICON_LATER_MS - 1);
+    await nextTurn();
+    expect([said, own.asked]).toEqual([undefined, ["hold"]]);
+    vi.advanceTimersByTime(1);
+    await nextTurn();
+    expect([said, own.asked]).toEqual([false, ["hold", "go on"]]);
+    expect(HOLD_ICON_MS).toBe(5_000);
+  });
+
+  it("#9494: an icon that is later than that finds them at work again, and its start isn't ended", async () => {
+    const own = engine();
+    const mayEnd = holdForIcon(own, own.read, no, no, 20);
+    await vi.waitFor(() => expect(own.asked).toEqual(["hold", "read", "go on"]));
+    expect(await mayEnd()).toBe(false);
+  });
+
+  it("#9494: held by an update, a quit or the end of the session, they stay held", async () => {
     const before = engine();
-    expect(await holdForIcon(before, before.read, no, yes)).toBe(false);
+    expect(await holdForIcon(before, before.read, no, yes)()).toBe(false);
     const meanwhile = engine();
     let held = false;
-    const read = async () => (held = true);
-    expect(await holdForIcon(meanwhile, read, no, () => held)).toBe(false);
+    const mayEnd = holdForIcon(meanwhile, meanwhile.read, no, () => held);
+    await nextTurn();
+    held = true;
+    expect(await mayEnd()).toBe(false);
     await nextTurn();
     expect(before.asked).toEqual([]);
-    expect(meanwhile.asked).toEqual(["hold"]);
+    expect(meanwhile.asked).toEqual(["hold", "read"]);
+  });
+
+  it("#9494: a message sent before the icon is there goes by itself once it is, and only once", async () => {
+    const local = await scriptedEngine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(local.address);
+    const botId = await bot(me, "Ada");
+    const own = {
+      pauseRuns: async (on: boolean, starts?: boolean) => (local.pauseRuns!(on, starts), on),
+    };
+    const mayEnd = holdForIcon(own, async () => true, no, no);
+    await me.apply({ type: "createTask", botId, text: "Hello", label: "Work" });
+    // A round of the engine's work, in which a run could start.
+    const round = () => me.apply({ type: "newTask", botId, label: null });
+    await round();
+    await round();
+    expect(local.agent.started).toEqual([]);
+    expect(await mayEnd()).toBe(true);
+    await until(me.client, (state) =>
+      (state.tasksByBot[botId] ?? []).some((task) => task.status === "done"),
+    );
+    await round();
+    await round();
+    expect(local.agent.started.map(({ text }) => text)).toEqual(["Hello"]);
   });
 });
 

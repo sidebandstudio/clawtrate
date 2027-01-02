@@ -35,7 +35,6 @@ import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
-import { SLOW_START_MS } from "../apps/desktop/src/main/starting-window.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
@@ -1395,7 +1394,8 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
 test("#5901: a long start keeps to the app's one window, then has a chat with every reply in it", async () => {
   test.setTimeout(150_000);
   // An engine that changes its record keeps closed for a while, longer than a start may take unsaid.
-  expect(CLOSED_MS).toBeGreaterThan(SLOW_START_MS);
+  const logo = 3_000;
+  expect(CLOSED_MS).toBeGreaterThan(logo);
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
   );
@@ -1465,7 +1465,7 @@ test("#5901: a long start keeps to the app's one window, then has a chat with ev
       try {
         await expect.poll(titles, { timeout: 20_000 }).toEqual(["Clawtrate"]);
         // The logo comes up in that window. It is no page, and neither is there one beside it.
-        await sleep(SLOW_START_MS + 1_000);
+        await sleep(logo + 1_000);
         expect(await titles()).toEqual(["Clawtrate"]);
       } finally {
         releaseMigration();

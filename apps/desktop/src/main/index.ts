@@ -112,10 +112,15 @@ import {
   type MoveHost,
 } from "./move-to-applications.ts";
 import { openAfterQuit } from "./open-after-quit.ts";
-import { afterIconStood, holdForIcon, iconCanStand, makeIcon } from "./icon-watch.ts";
+import {
+  afterIconStood,
+  holdForIcon,
+  ICON_LATER_MS,
+  iconCanStand,
+  makeIcon,
+} from "./icon-watch.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
 import { onSessionEnd } from "./session-end.ts";
-import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
 import { FIRST_CONTENT, type Opening, openingWindow } from "./opening-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
@@ -364,16 +369,18 @@ let askingToMove = false;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
 /**
- * While Clawtrate starts at login, what says so when it takes long to a person who opens it then;
- * Clawtrate's own window comes after. Any other start has that window from the beginning.
+ * While Clawtrate starts at login, what brings its window to a person who opens it then (#8804). Any
+ * other start has that window from the beginning.
  */
-let slow: SlowStart | null = null;
+let openAtLoginStart: (() => void) | null = null;
+/** The start failed and asks: a window that opens meanwhile stays out of its way. */
+let startAsks = false;
 /** What Clawtrate's own window shows until its page is there. */
 let opening: Opening | null = null;
 /** How long the app itself took to be ready, which the person waited too. */
 let readyAfter = 0;
-/** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
-let openAsked = false;
+/** When the person first opened Clawtrate, or a link, before it had started. */
+let openAsked: number | null = null;
 /**
  * Set as the app begins to quit, and kept: from then on no link is taken in and no window opens
  * or comes forward.
@@ -648,8 +655,15 @@ const invitation = process.platform === "darwin" ? computerInvitation(process.ar
 const background = invitation !== null;
 if (background) app.setActivationPolicy("accessory");
 
-/** `first`: the window of a start, whose page waits for `ready`; `chats` when there are some to open. */
-function createWindow(first?: { ready: Promise<void>; chats: boolean }): BrowserWindow {
+/**
+ * `first`: the window of a start, whose page waits for `ready`; `chats` when there are some to open;
+ * `waited`, how long the person has waited already.
+ */
+function createWindow(first?: {
+  ready: Promise<void>;
+  chats: boolean;
+  waited: number;
+}): BrowserWindow {
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
   // Match the saved ground before the page has supplied its title row colour.
   const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
@@ -763,7 +777,8 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
     win.on("hide", () => atChat?.look());
   }
   win.on("closed", () => {
-    if (window !== win) return;
+    // Closed before the start is through, it isn't the app's yet and takes the same with it.
+    if (window && window !== win) return;
     window = null;
     if (process.platform === "darwin") enableWindowCommands(Menu.getApplicationMenu(), false);
     putAway = false;
@@ -777,7 +792,7 @@ function createWindow(first?: { ready: Promise<void>; chats: boolean }): Browser
   // After a start at login the Dock icon comes with the first window, and stays (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
   const cover = openingWindow(win, {
-    waited: first ? readyAfter : 0,
+    waited: first?.waited ?? 0,
     logo: join(RESOURCES, "icon.png"),
     background: backgroundColor,
     platform: process.platform,
@@ -972,6 +987,10 @@ let sessionAsked = false;
 let restarting = 0;
 /** What the updater holds in the engine now, if anything: the runs, or answers to bots as well. */
 let updateHolds: "runs" | "answers" | undefined;
+/** Holds new runs from the start until the menu bar icon is made. */
+let iconHold: ReturnType<typeof holdForIcon> | undefined;
+/** Ends a pause of the runs. While they wait for the icon too, its hold lets them go. */
+const letRunsGo = async () => (iconHold?.stands() ? undefined : engineProcess?.pauseRuns(false));
 /** How long a restart for an update waits for a connection its question lost. */
 const LINK_BACK_MS = 30_000;
 // An engine starts no run while the Windows session ends: each would only be cut off. A question
@@ -992,7 +1011,7 @@ onSessionEnd(app, {
     // The app quits all the same, so what it holds stays held.
     if (quitting) return;
     // A restart under way may have a pause of its own.
-    if (!restarting || !updateHolds) void engineProcess?.pauseRuns(false);
+    if (!restarting || !updateHolds) void letRunsGo();
   },
 });
 
@@ -1372,10 +1391,12 @@ async function startOnEngine(): Promise<boolean> {
   // A quit while it started stopped it: nothing to say.
   const started = await startSayingWhy(
     async () => {
+      startAsks = false;
       opening?.again();
       try {
-        return await slow!.during(start);
+        return await start();
       } catch (error) {
+        startAsks = true;
         opening?.hold();
         throw error;
       }
@@ -1857,21 +1878,12 @@ async function startInterface(): Promise<void> {
   });
   const ownHome = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
   const chats = existsSync(join(ownHome, "record.sqlite"));
-  slow = slowStart(
-    () => new BrowserWindow(startingOptions(nativeTheme.shouldUseDarkColors)),
-    join(RESOURCES, "icon.png"),
-    () => quitting || endingSession,
-    chats,
-    isInFront,
-  );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
   // with no window until the person opens it, and at login with no Dock icon until then either.
   const iconMark = join(app.getPath("userData"), "icon-stood");
-  const stood =
-    realMac && iconCanStand(process.platform, process.getSystemVersion?.() ?? "")
-      ? afterIconStood(iconMark)
-      : null;
+  const iconLater = iconCanStand(process.platform, process.getSystemVersion?.() ?? "");
+  const stood = realMac && iconLater ? afterIconStood(iconMark) : null;
   if (stood?.reopened) menuItem.leaveOut();
   const cameBack =
     (realMac ? cameBackClosed(closedForUpdatePath()) : null) ?? (stood?.closed ? "dock" : null);
@@ -1880,9 +1892,20 @@ async function startInterface(): Promise<void> {
     realMac && (cameBack !== null || app.getLoginItemSettings().wasOpenedAtLogin),
   );
   if (atLogin && cameBack !== "dock") app.dock?.hide();
-  const firstWindow = atLogin ? null : createWindow({ ready: ready.promise, chats });
-  // At login the person waits only once they open Clawtrate meanwhile.
-  if (!firstWindow && openAsked) slow.opened();
+  const first = { ready: ready.promise, chats };
+  let firstWindow = atLogin ? null : createWindow({ ...first, waited: readyAfter });
+  if (atLogin) {
+    // At login the person waits only once they open Clawtrate. Closed again, the start goes on.
+    const open = (waited: number) => {
+      if (firstWindow) return opening?.front();
+      const win = createWindow({ ...first, waited });
+      if (startAsks) opening?.hold();
+      win.once("closed", () => (firstWindow = null));
+      firstWindow = win;
+    };
+    openAtLoginStart = () => open(0);
+    if (openAsked !== null) open(Date.now() - openAsked);
+  }
   if (!(await starting)) {
     if (atLogin) app.quit();
     return;
@@ -1915,8 +1938,9 @@ async function startInterface(): Promise<void> {
       updateHolds = on ? (holdsAnswers ? "answers" : "runs") : undefined;
       // The end of the Windows session paused them too, until the person keeps it. It holds no answers.
       if (!on && sessionAsked) return heldAnswers ? engineProcess?.pauseRuns(true) : undefined;
+      if (!on) return letRunsGo();
       const pause = async () => engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
-      if (!on || !thisMac || !engine || !(startsOnly || holdsAnswers)) return pause();
+      if (!thisMac || !engine || !(startsOnly || holdsAnswers)) return pause();
       // Include runs which began just before the pause, even while the dialog blocked main, and
       // answers taken just before they were held. Only on a Mac does the question block main.
       const { local } = engine;
@@ -2850,37 +2874,23 @@ async function startInterface(): Promise<void> {
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
-  if (!atLogin) slow.through(firstWindow);
-  const watch =
-    stood?.watch === true &&
-    !hidden &&
-    (await holdForIcon(
-      engineProcess,
-      () => caughtUp([engine!.local]),
-      // A state with no tasks read says nothing of them.
-      () => !menuState()?.discovery.tasksRead || workHold(menuState()) !== null,
-      () => quitting || endingSession || sessionAsked || updateHolds !== undefined,
-    ));
-  // No wait from here to the icon: the bots are held for this turn alone (`holdForIcon`).
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
   dictation?.tell();
   serviceSettings?.tell();
   ready.resolve();
-  // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
-  // working here, it goes. After an update, an app that was in the Dock stays there.
+  // At login: with nothing to keep working here, it goes, unless the person opened it meanwhile.
+  // After an update, an app that was in the Dock stays there.
   if (atLogin) {
     const next = afterLoginStart(
-      openAsked,
+      openAsked !== null,
       cameBack === "dock" || worksWithoutWindow(process.platform, menuState(), menuItem.active),
     );
     if (next === "quit") {
       app.quit();
       return;
     }
-    if (next === "window") window = createWindow();
-    slow.through(window);
   }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac || backgroundEngine?.engine) {
@@ -2922,7 +2932,27 @@ async function startInterface(): Promise<void> {
     batchSnapshots(client.store.subscribe, refresh);
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
-    makeIcon(refresh, watch ? { app: macApp, mark: iconMark, closed: !window } : null);
+    menuItem.wait(iconLater);
+    refresh();
+    iconHold =
+      stood?.watch === true && !hidden
+        ? holdForIcon(
+            engineProcess,
+            () => caughtUp([engine!.local]),
+            // A state with no tasks read says nothing of them.
+            () => !menuState()?.discovery.tasksRead || workHold(menuState()) !== null,
+            () => quitting || endingSession || sessionAsked || updateHolds !== undefined,
+          )
+        : undefined;
+    const makeLater = async () => {
+      const watch = await iconHold?.();
+      // No wait from here to the icon: new runs are held until this turn is over (`holdForIcon`).
+      menuItem.wait(false);
+      const closed = !window || putAway;
+      makeIcon(refresh, watch ? { app: macApp, mark: iconMark, closed } : null);
+    };
+    // The start is through without it: the window, the Dock icon and the chats don't wait for it.
+    if (iconLater) setTimeout(() => void makeLater(), ICON_LATER_MS);
   }
   if (realMac && macApp === APPLICATIONS_PLACE) void mover().clear();
   const openAtLogin = () => app.setLoginItemSettings({ openAtLogin: true });
@@ -3018,18 +3048,18 @@ function promote() {
 app.on("window-all-closed", () => {
   // The move's small window has gone: why it couldn't move comes next.
   if (askingToMove) return;
-  // So has the start's: its own window comes next, or why it couldn't start.
-  if (!started && slow?.shown()) return;
+  // A start at login goes on without the window that was opened meanwhile.
+  if (!started && openAtLoginStart) return;
   const stays = process.platform === "darwin" && (started || menuItem.active);
   if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
 /** The person opened Clawtrate before it had started. */
 function askedToOpen(): void {
-  openAsked = true;
-  // Its own window comes to the front once there is something in it. There is never a second one.
-  if (opening) opening.front();
-  else slow?.opened();
+  openAsked ??= Date.now();
+  // Its window comes to the front once there is something in it. There is never a second one.
+  if (openAtLoginStart) openAtLoginStart();
+  else opening?.front();
 }
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
@@ -3177,7 +3207,7 @@ const windowsOwner = () =>
 function stayOpen(choice: "keep" | "cancel"): void {
   // It may have been an update's, which paused them. On Windows a restart under way lets go of its
   // own pause, and the end of the session keeps its.
-  if (!restarting && !sessionAsked) void engineProcess?.pauseRuns(false);
+  if (!restarting && !sessionAsked) void letRunsGo();
   // Stop can request a quit after the last window has already closed. No close
   // event remains to show local work, and the temporary item has gone.
   if (window && !putAway) return;
