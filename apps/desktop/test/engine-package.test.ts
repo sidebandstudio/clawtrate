@@ -94,7 +94,7 @@ import {
   writeTar,
   type ReadEntry,
 } from "../packaging/engine-tar.ts";
-import { CHAT_SERVICE } from "../packaging/beta-files.ts";
+import { CHAT_SERVICE, PUSH_SENDER_URL } from "../packaging/beta-files.ts";
 import { engineDefines, enginePackage } from "../packaging/update-defines.ts";
 import {
   engineFiles,
@@ -1391,20 +1391,44 @@ describe("a signed package", () => {
     async (name, value) => {
       const given = Object.values(CHAT_SERVICE);
       const w = world({ chat: given.filter((each) => each !== value) });
-      using _ = vi.spyOn(enginePackaging, "DEPS").mockReturnValue(w.deps);
-      const session = {
-        signing: { keychain: "/held/k.keychain-db", identity: "B".repeat(40), teamId: TEAM },
-        folder: tempDir("engine-session-"),
-        submit: vi.fn(async (args: string[]) => w.deps.runner(XCRUN, args)),
-        stopping: new Stopping(w.deps.exit),
-      };
-      const out = outOf(w.root);
-      await expect(packEngine(w.deps.runner, VERSION, out, session, SETTINGS)).rejects.toThrow(
-        `The built engine is not built with ${name}.`,
-      );
-      expect(existsSync(out)).toBe(false);
+      const deps = { ...w.deps, env: { ...w.deps.env, ...CHAT_SERVICE } };
+      await expect(
+        packageEngine(parseOptions(["--version", VERSION], w.root), deps),
+      ).rejects.toThrow(`The built engine is not built with ${name}.`);
+      expect(existsSync(outOf(w.root))).toBe(false);
     },
   );
+
+  /** A release's own packaging of the engine, in the shell `env`; `chat`: what its build then holds. */
+  const packed = async (env: NodeJS.ProcessEnv, chat?: readonly string[]) => {
+    const w = world(chat && { chat });
+    const deps = { ...w.deps, env: { ...w.deps.env, ...env } };
+    using _ = vi.spyOn(enginePackaging, "DEPS").mockReturnValue(deps);
+    const session = {
+      signing: { keychain: "/held/k.keychain-db", identity: "B".repeat(40), teamId: TEAM },
+      folder: tempDir("engine-session-"),
+      submit: vi.fn(async (args: string[]) => w.deps.runner(XCRUN, args)),
+      stopping: new Stopping(w.deps.exit),
+    };
+    await packEngine(w.deps.runner, VERSION, outOf(w.root), session, SETTINGS);
+    return w.calls.find((call) => call.args[0] === "engine:build")!.env!;
+  };
+
+  it("#4187: a release builds its engine with neither chat value, also when the shell has them", async () => {
+    for (const env of [CHAT_SERVICE, { CLAWTRATE_ENGINE_CHAT_URL: "https://chat.example" }]) {
+      const given = await packed(env);
+      expect(given.CLAWTRATE_ENGINE_PUSH_URL).toBe(PUSH_SENDER_URL);
+      for (const name of Object.keys(CHAT_SERVICE)) expect(given).not.toHaveProperty(name);
+    }
+  });
+
+  it("#4187: a packaged engine that holds the chat values ends the release", async () => {
+    await expect(packed({}, Object.values(CHAT_SERVICE))).rejects.toThrow(
+      "The packaged engine is built with Slack and Discord.",
+    );
+    for (const value of Object.values(CHAT_SERVICE))
+      await expect(packed({}, [value])).rejects.toThrow("only one of the chat values");
+  });
 
   it("signs with a release's own lock and keychain when given them, taking neither again", async () => {
     const w = world();
