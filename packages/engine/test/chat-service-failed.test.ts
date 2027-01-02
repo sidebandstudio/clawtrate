@@ -1,6 +1,6 @@
 // What the service is told of a run that ends with no answer in its place (#4187): why, in one of a
 // few words of the engine's own, so the person reads there what they can do. Stand-ins only.
-import type { ScriptStep } from "@clawtrate/agents";
+import { CantAnswerOnlyError, type ScriptStep } from "@clawtrate/agents";
 import type { ChatFailed, ChatSend } from "@clawtrate/core/chat-service";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -144,6 +144,44 @@ it("#4187: a run that fails in a channel is told of the same way", async () => {
   expect(said()).toEqual([failed("signed-out")]);
   expect(service.cards()).toEqual([]);
 });
+
+it.each([
+  {
+    what: "runs on an agent that can't only answer",
+    can: { answersOnly: undefined },
+    line: "Maple runs on Codex now. Only Claude Code bots answer in Slack and Discord. Choose a Claude Code subscription for it in Bot settings › Runs on, or another bot in Settings › Connections.",
+  },
+  {
+    what: "has a program too old to",
+    cant: { needs: "2.1.337" },
+    line: "Codex on mill is too old to answer in Slack and Discord. Update it to version 2.1.337 or later, then send your message again.",
+  },
+  {
+    what: "has a program an administrator added tools to",
+    cant: { managed: true as const },
+    line: "An administrator added tools to Codex on mill, so it can't answer in Slack and Discord. You can still write to Maple here.",
+  },
+])(
+  "#9523: a linked bot that $what says why in its task, with what to do, and there to look in Clawtrate",
+  async ({ can = {}, cant, line }) => {
+    const service = await chatService();
+    let now: object = {};
+    const engine = await chatEngine(service, {
+      computer: "mill",
+      can: () => now,
+      ...(cant !== undefined && {
+        program: { openSession: () => Promise.reject(new CantAnswerOnlyError(cant)) },
+      }),
+    });
+    const linkId = await engine.link();
+    now = can;
+    service.deliver(linkId, { threadId: "100.1" });
+    await soon(() => expect(endings(service.sends)).toEqual([failed("look")]));
+    const { turns } = await engine.snapshot(engine.tasks()[0]!.id);
+    expect(turns).toMatchObject([{ status: "failed", failureMessage: line, failureDetail: line }]);
+    expect(service.texts()).toEqual([]);
+  },
+);
 
 it.each([
   { what: "only answer", work: false, can: { answersOnly: undefined } },

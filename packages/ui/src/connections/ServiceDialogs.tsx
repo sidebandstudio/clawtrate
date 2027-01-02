@@ -26,11 +26,11 @@ import { flushSync } from "react-dom";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { CheckIcon, CloseIcon } from "../icons.tsx";
 import { ServiceMark } from "./service-marks.tsx";
 import { clockTime } from "../format.ts";
 import {
+  cannotWords,
   noBotsLine,
   placeTitle,
   placeWordsBeside,
@@ -126,13 +126,6 @@ function Facts({ rows }: { rows: [name: string, value: ReactNode, id?: string][]
   );
 }
 
-/** Why a bot can't be chosen, under its name; undefined when it can. */
-function cannotWords(state: ServiceLinksState, botId: string): string | undefined {
-  const why = state.cannotLink.find((each) => each.botId === botId)?.why;
-  // Any other reason, one of a newer engine's too, is only that it can't be now.
-  return why && SERVICE_WORDS.cannot(ENGINE_AGENT_NAMES[why]);
-}
-
 /**
  * The bots to choose from, one chosen: the arrow keys move between those that can be chosen, Enter
  * or Space chooses, and one that can't be stays in the list with why under its name.
@@ -152,7 +145,8 @@ function BotChoices({
   note?: (bot: Bot) => string | undefined;
   onChoose: (botId: string) => void;
 }) {
-  const choosable = bots.filter((bot) => !cannotWords(state, bot.id));
+  const computers = useClawtrateState();
+  const choosable = bots.filter((bot) => !cannotWords(state, bot, computers));
   // Where the arrow keys went; Tab comes to it, else to the one chosen, else to the first.
   const [reached, setReached] = useState<string | null>(null);
   const stop = (
@@ -172,7 +166,7 @@ function BotChoices({
   return (
     <div className="cx-choices" role="radiogroup" aria-label={label} onKeyDown={keys}>
       {bots.map((bot) => {
-        const cannot = cannotWords(state, bot.id);
+        const cannot = cannotWords(state, bot, computers);
         const line = cannot ?? note?.(bot) ?? bot.theme;
         const on = bot.id === chosen;
         return (
@@ -297,6 +291,7 @@ export function LinkingDialog({
   onClose: () => void;
 }) {
   const id = useId();
+  const computers = useClawtrateState();
   const { service } = linking;
   if (linking.step === "browser") return null;
 
@@ -423,7 +418,7 @@ export function LinkingDialog({
         title={SERVICE_WORDS.commandTitle[service]}
         line={
           !chosen
-            ? (noBotsLine(state, bots) ?? undefined)
+            ? (noBotsLine(state, bots, service, computers) ?? undefined)
             : service === "slack"
               ? SERVICE_WORDS.mentionLine
               : SERVICE_WORDS.commandLine(name)
@@ -508,7 +503,7 @@ export function LinkingDialog({
         moving
           ? SERVICE_WORDS.moveLine(from!)
           : confirm && !chosen
-            ? (noBotsLine(state, bots) ?? undefined)
+            ? (noBotsLine(state, bots, service, computers) ?? undefined)
             : undefined
       }
       answer={[confirm?.elsewhere && SERVICE_WORDS.elsewhere, answer].filter(Boolean).join(" ")}

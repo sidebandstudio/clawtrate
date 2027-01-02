@@ -98,6 +98,21 @@ it("#9167: linking ends here as soon as the person cancels in the browser, and n
   await soon(() => expect(engine.links()?.linking).toMatchObject(chosen));
 });
 
+it("#9523: a bot that can't be linked any more is named, and another is asked for", async () => {
+  const service = await chatService();
+  let can: object = {};
+  const engine = await chatEngine(service, { can: () => can });
+  const linkId = await engine.link();
+  can = { answersOnly: undefined };
+  await expect(engine.call("bot", { linkId, botId: "cedar", was: "maple" })).rejects.toThrow(
+    "Cedar can't be linked any more. Choose another bot.",
+  );
+  await expect(engine.call("bot", { linkId, botId: "gone", was: "maple" })).rejects.toThrow(
+    "That bot can't be linked any more. Choose another bot.",
+  );
+  expect(engine.links()?.links).toMatchObject([{ id: linkId, botId: "maple" }]);
+});
+
 it("#4187: once direct messages in Slack are linked, the card has the app's id where the service gave it, and a channel's has none", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -811,6 +826,22 @@ it("#4187: a second start on another device ends the first, which says so where 
     expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "cancelled" });
     expect(mine.links()?.linking).toMatchObject({ step: "browser" });
   });
+});
+
+it("#9531: started again where it began, the older try ends and only the new one can be finished", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const first = await start(engine);
+  const second = await start(engine);
+  await soon(() =>
+    expect(service.calls).toContainEqual(
+      expect.objectContaining({ kind: "cancel", request: first.request }),
+    ),
+  );
+  await expect(engine.call("finish", { request: first.request, code: "good" })).rejects.toThrow();
+  expect(engine.links()?.linking).toEqual({ step: "browser", service: "slack" });
+  await engine.call("finish", { request: second.request, code: "good" });
+  await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "confirm" }));
 });
 
 it("#4187: a bot is changed only from the one the person saw there", async () => {

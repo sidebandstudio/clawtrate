@@ -22,6 +22,16 @@ export class SignInNeededError extends Error {
  */
 export class CantAnswerOnlyError extends Error {
   override readonly name = "CantAnswerOnlyError";
+  /**
+   * `managed`: an administrator's tool servers start in its every session. `needs`: its version is
+   * older than this one, the oldest that can be. Undefined when its version isn't known.
+   */
+  readonly why: { managed: true } | { needs: string } | undefined;
+
+  constructor(why?: CantAnswerOnlyError["why"]) {
+    super();
+    this.why = why;
+  }
 }
 
 /**
