@@ -531,7 +531,10 @@ describe("F-774: themes made on this device", () => {
     const undo = store.deleteTheme(id)!;
     expect(here.storage.get("saved-themes")).toBe("[]");
     expect(store.restoreTheme(undo)).toBe(true);
-    expect.soft(JSON.parse(here.storage.get("saved-themes")!)).toEqual([record]);
+    // The built-in Iris still owns its name. Undo keeps every override under the new name.
+    expect
+      .soft(JSON.parse(here.storage.get("saved-themes")!))
+      .toEqual([{ ...record, name: "Iris 2" }]);
     expect(page.style.has("--future")).toBe(false);
     const exported = JSON.parse(themeFileText(store.shownTheme(), "dark"));
     expect(exported.colors.tokens).toEqual({ "--border": "#123456" });

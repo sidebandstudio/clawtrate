@@ -1447,8 +1447,11 @@ export function createAppearanceStore(host: AppearanceHost) {
       if (at.saved.some((theme) => theme.id === undo.theme.id)) return true;
       const full = atCapacity(at, undo.theme.name, "bring back");
       if (full) return full;
+      // Another window can reuse the name while this one still offers Undo.
+      const name = uniqueName(undo.theme.name);
+      const restored = name === undo.theme.name ? undo.theme : { ...undo.theme, name };
       const saved = [...at.saved];
-      saved.splice(Math.min(undo.at, saved.length), 0, undo.theme);
+      saved.splice(Math.min(undo.at, saved.length), 0, restored);
       const back = (side: Mode) =>
         undo.before[side] === undo.theme.id && at[side] === DEFAULT_THEME_ID
           ? undo.theme.id

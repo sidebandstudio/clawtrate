@@ -1109,6 +1109,29 @@ describe("F-786: Delete, then Undo", () => {
       expect(createAppearanceStore(openedHost(here.storage, search)).get().saved).toEqual([theme]);
     });
 
+  it("#7239: Undo gives a theme its own name when another window took the old one", () => {
+    const { here, page, theme, undo } = deletedThenUndone("");
+    const other = here.window();
+    const made = other.store.keepDraft({ ...DRAFT, name: "harbour", dark: LIGHT_SIX });
+    if (!made.ok) throw new Error(made.line);
+
+    // The new save is in storage, but its event hasn't reached the window offering Undo.
+    page.sync();
+    expect(page.store.restoreTheme(undo)).toBe(true);
+    other.deliver();
+    const restored = { ...theme, name: "Harbour 2" };
+    for (const store of [page.store, other.store, openedStore(here.storage)]) {
+      expect(store.get().saved).toEqual([restored, made.theme]);
+      expect(store.shownTheme().id).toBe(made.theme.id);
+    }
+
+    const session = createDesignerSession(heldBridge().bridge);
+    localThemeReply("Harbour 2", page.store, session);
+    expect(page.store.shownTheme().id).toBe(theme.id);
+    localThemeReply("Harbour", page.store, session);
+    expect(page.store.shownTheme().id).toBe(made.theme.id);
+  });
+
   it("brings it back in a second window open beside it", () => {
     const here = device();
     const a = here.window("?theme=dark");

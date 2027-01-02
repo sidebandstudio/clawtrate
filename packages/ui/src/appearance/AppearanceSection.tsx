@@ -217,7 +217,9 @@ function ThemeMenu({
           const result = store.restoreTheme(undo);
           if (typeof result !== "boolean")
             return onNotice({ text: result.refused, refused: true, undo: restore });
-          onNotice(result ? { text: `${theme.name} restored` } : SESSION);
+          const restored = store.get().saved.find((each) => each.id === theme.id)!;
+          const text = `${restored.name} restored`;
+          onNotice(result ? { text } : { session: true, text: `${text}. ${SESSION_LINE}` });
           haptic("return");
           // The keyboard goes back to the theme it brought back.
           requestAnimationFrame(() =>

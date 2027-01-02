@@ -192,6 +192,36 @@ test.describe("F-786: two windows on one device", () => {
     await expect(line.getByRole("status")).toHaveCount(1);
     await expect(page.getByRole("alert").filter({ hasText: "this session" })).toHaveCount(0);
   });
+
+  const act = async (where: Page, name: string, action: string) => {
+    await where.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
+    await where.getByRole("menuitem", { name: action, exact: true }).click();
+  };
+
+  test("#7239: Undo names the restored theme when another window reused its name", async ({
+    page,
+  }) => {
+    await openFixture(page, SCENE);
+    const settings = await appearance(page);
+    await act(page, "Ocean", "Duplicate");
+    await act(page, "Ocean copy", "Delete theme");
+    const removed = settings.locator(".ap-notice").filter({ hasText: "Removed Ocean copy" });
+    await removed.hover();
+
+    const other = await page.context().newPage();
+    await openFixture(other, SCENE);
+    await appearance(other);
+    await act(other, "Ocean", "Duplicate");
+    const copy = settings.getByRole("button", { name: "Use Ocean copy", exact: true });
+    await expect(copy).toHaveAttribute("aria-pressed", "true");
+    await other.close();
+
+    await removed.getByRole("button", { name: "Undo" }).click();
+    await expect(settings.locator(".ap-notice")).toHaveText("Ocean copy 2 restored");
+    await expect(copy).toHaveAttribute("aria-pressed", "true");
+    await expect(settings.getByRole("button", { name: "Use Ocean copy 2" })).toBeVisible();
+  });
+
   test("a full gallery keeps the Studio draft and a blocked Undo through the next deletion", async ({
     page,
   }) => {
@@ -236,10 +266,6 @@ test.describe("F-786: two windows on one device", () => {
     await expect(card.getByRole("alert")).toHaveText(`Couldn't save Midnight Gold: ${limit}`);
     await expect(box).toHaveValue("blue and gold");
     await expect(box).toBeEditable();
-    const act = async (where: Page, name: string, action: string) => {
-      await where.getByRole("button", { name: `Options for ${name}`, exact: true }).click();
-      await where.getByRole("menuitem", { name: action, exact: true }).click();
-    };
     await settings.getByRole("button", { name: "Import theme" }).click();
     const dialog = page.getByRole("dialog", { name: "Import theme" });
     const text = dialog.getByRole("textbox", { name: "Theme JSON" });
