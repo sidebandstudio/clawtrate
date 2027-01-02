@@ -326,6 +326,127 @@ describe("a restart after the engine was killed", () => {
     }, 30_000);
   }
 
+  it.each([
+    ["a question", ["Which quarter?"]],
+    ["a question and then the next one", ["Which quarter?", "Which year?"]],
+  ])(
+    "#9466: work a chat handed to a new task comes back once the person answers %s that a restart left open",
+    async (_, questions) => {
+      const { home, taskId } = await seeded();
+      const asks = (prompt: string): ScriptStep[] => [
+        { type: "ask", id: "q", kind: "question", prompt },
+      ];
+      const hands: ScriptStep = {
+        ...{ type: "tool", id: "start", tool: "start_task" },
+        input: { handoff: "here", message: "Write the report." },
+      };
+      // A session plays its scripts from the first: the chat's, then the new task's.
+      const sessions = [[[hands]], [asks(questions[0]!)]].map((turns) => scripted(turns).agents);
+      const codex = sessions[0]!.get("codex")!;
+      const each: AgentAdapter = {
+        kind: codex.kind,
+        capabilities: () => codex.capabilities(),
+        openSession: (input) => sessions.shift()!.get("codex")!.openSession(input),
+      };
+      let engine = await start(home, new Map([["codex", each]]));
+      let peer = await owner(engine.port);
+      const look = async (id: string) => {
+        peer.send({ t: "follow", stream: "task", taskId: id });
+        const shown = await until(peer, (frame) => frame.t === "task.snapshot");
+        peer.send({ t: "unfollow", stream: "task", taskId: id });
+        return shown as Record<"items" | "messages" | "requests" | "turns", Frame[]>;
+      };
+      await command(peer, "message.send", { taskId, text: "Have a task write the report." });
+      await allEnded(engine, taskId, 1);
+      const child = String((await look(taskId)).items[0]!.startedTaskId);
+
+      const part = (text: string): ScriptStep => ({
+        ...{ type: "say", pieces: [text], responseId: "r" },
+      });
+      const report = [part("Report ready."), part("It has 3 pages.")];
+      for (const [at, prompt] of questions.entries()) {
+        const { turnId, id: requestId } = await vi.waitFor(async () => {
+          const open = (await look(child)).requests.find(({ status }) => status === "open");
+          expect(open).toMatchObject({ prompt });
+          return open!;
+        });
+        await engine.close();
+        const next = questions[at + 1];
+        engine = await start(home, scripted([next ? asks(next) : report]).agents);
+        peer = await owner(engine.port);
+        await command(peer, "request.answer", { turnId, requestId, answer: { text: "The last." } });
+      }
+      await allEnded(engine, child, questions.length + 1);
+
+      const source = await look(taskId);
+      expect(source.turns).toHaveLength(1);
+      expect(source.messages.slice(1)).toMatchObject([
+        { role: "bot", text: "Report ready.\n\nIt has 3 pages.", fromTask: child },
+      ]);
+    },
+    30_000,
+  );
+
+  it("#9466: of two questions a restart left open, only the run of the last answer brings the work back", async () => {
+    const { home, taskId } = await seeded();
+    const hands: ScriptStep = {
+      ...{ type: "tool", id: "start", tool: "start_task" },
+      input: { handoff: "here", message: "Write the report." },
+    };
+    const asks: ScriptStep = { type: "ask", id: "q1", kind: "question", prompt: "Which quarter?" };
+    const sessions = [[[hands]], [[asks]]].map((turns) => scripted(turns).agents.get("codex")!);
+    const codex = sessions[0]!;
+    const each: AgentAdapter = {
+      kind: codex.kind,
+      capabilities: () => codex.capabilities(),
+      openSession: async (input) => {
+        const session = await sessions.shift()!.openSession(input);
+        const subscribe = session.subscribe.bind(session);
+        // A program asks the parts of one question together.
+        session.subscribe = (listener) =>
+          subscribe((event) => {
+            listener(event);
+            if (event.type === "request" && event.status === "open")
+              listener({ ...event, id: "q2", prompt: "Which year?" });
+          });
+        return session;
+      },
+    };
+    let engine = await start(home, new Map([["codex", each]]));
+    let peer = await owner(engine.port);
+    const look = async (id: string) => {
+      peer.send({ t: "follow", stream: "task", taskId: id });
+      const shown = await until(peer, (frame) => frame.t === "task.snapshot");
+      peer.send({ t: "unfollow", stream: "task", taskId: id });
+      return shown as Record<"items" | "messages" | "requests", Frame[]>;
+    };
+    await command(peer, "message.send", { taskId, text: "Have a task write the report." });
+    await allEnded(engine, taskId, 1);
+    const child = String((await look(taskId)).items[0]!.startedTaskId);
+    const open = await vi.waitFor(async () => {
+      const found = (await look(child)).requests.filter(({ status }) => status === "open");
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    await engine.close();
+    const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
+    // The run of the first answer waits until the second is given too.
+    const both = Promise.withResolvers<void>();
+    const answers = scripted([[say("Noted.")], [say("Report ready.")]], () => both.promise);
+    engine = await start(home, answers.agents);
+    peer = await owner(engine.port);
+    await Promise.all(
+      open.map(({ turnId, id: requestId }) =>
+        command(peer, "request.answer", { turnId, requestId, answer: { text: "The last." } }),
+      ),
+    );
+    both.resolve();
+    await allEnded(engine, child, 3);
+    expect((await look(taskId)).messages.slice(1)).toMatchObject([
+      { role: "bot", text: "Report ready.", fromTask: child },
+    ]);
+  }, 30_000);
+
   for (const cut of ["taken", "opening"] as const) {
     it(`with the turn's input never given (${cut}): runs it once, in its place ahead of the next, on the same start`, async () => {
       const { home, taskId } = await seeded();
