@@ -11,7 +11,7 @@ import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
@@ -803,6 +803,27 @@ it("#5276: on a Mac the updater is told whether installing asks for a password",
   // An app nobody can write to: there is none there.
   Object.defineProperty(process, "resourcesPath", { value: "/nowhere/a/b", configurable: true });
   expect(start.mock.calls[0]![0].asksPassword?.()).toBe(true);
+});
+
+it("#9507: on a Mac the updater looks for room to unpack in the folder macOS unpacks an update in", async () => {
+  const { DesktopUpdateService } = await import("../src/main/update/service.ts");
+  const start = vi.spyOn(DesktopUpdateService, "start");
+  const look = vi.spyOn(await import("../src/main/update-room.ts"), "roomToUnpack");
+  onTestFinished(() => {
+    start.mockRestore();
+    look.mockRestore();
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(start).toHaveBeenCalled());
+  const { hasRoom } = start.mock.calls[0]![0];
+  const file = { path: "app.zip", size: 5 } as Parameters<NonNullable<typeof hasRoom>>[0];
+  look.mockResolvedValueOnce(true);
+  expect(await hasRoom!(file)).toBe(true);
+  look.mockResolvedValueOnce(false);
+  expect(await hasRoom!(file)).toBe("full");
+  expect(look).toHaveBeenLastCalledWith(
+    expect.objectContaining({ file, caches: join(userInfo().homedir, "Library", "Caches") }),
+  );
 });
 
 it("#8656: the updater asks the system which proxy an address goes through", async () => {

@@ -127,6 +127,7 @@ import {
   idleInstallQuit,
   restartHeld,
 } from "./update/idle-install.ts";
+import type { VerifiedArtifact } from "./update/install.ts";
 import type { ThisMacUpdater } from "./update/this-mac.ts";
 import { noRoomWords, updateShortfall } from "./update/windows-room.ts";
 import { asksForPassword } from "./mac-install.ts";
@@ -150,7 +151,7 @@ import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import { ServicePages } from "./service-pages.ts";
 import { loadNotices } from "./notices.ts";
-import { loadImportantFree, updateRoom } from "./update-room.ts";
+import { loadImportantFree, roomToUnpack, updateRoom } from "./update-room.ts";
 import {
   electronNotifier,
   followEngine,
@@ -1921,6 +1922,12 @@ async function startInterface(): Promise<void> {
       asksPassword,
       room: (record: number) =>
         updateRoom({ record, running: engineProcess?.schema?.(), home: ownHome, important }),
+      hasRoom: async (file: VerifiedArtifact) =>
+        (await roomToUnpack({
+          file,
+          caches: join(userInfo().homedir, "Library", "Caches"),
+          important,
+        })) || "full",
     }),
     // Asked for every request, so a setting changed meanwhile counts at the next check.
     findProxy: (url) => session.defaultSession.resolveProxy(url.href),

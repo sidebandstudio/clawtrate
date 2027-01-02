@@ -125,7 +125,8 @@ export type UpdateInstallCapability =
       /**
        * Set while the update waits for room: its first start copies the record, and the last look
        * found too little for that. A restart looks again, and goes on once there is enough.
-       * `full`: a write failed on a full disk, whatever a look finds free, and the numbers say nothing.
+       * `full`: a write failed on a full disk, or macOS has no room to unpack the update, and the
+       * numbers say nothing.
        */
       needsRoom?: UpdateRoom & { readonly full?: true };
     };
