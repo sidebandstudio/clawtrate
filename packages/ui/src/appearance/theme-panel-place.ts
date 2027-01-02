@@ -44,9 +44,8 @@ export function clampPlace(place: Place, room: Room): Place {
   return { left: Math.max(EDGE, left), top: Math.max(band, top), width, height };
 }
 
-/** At high zoom the room below the Windows row can be shorter than the usual minimum. */
-export const mostHeight = (top: number, room: Room) =>
-  Math.max(room.titlebarHeight === undefined ? LEAST_SIZE.height : 0, room.height - top - EDGE);
+/** At high zoom the room below the title band can be shorter than the usual minimum. */
+export const mostHeight = (top: number, room: Room) => Math.max(0, room.height - top - EDGE);
 
 /** Where the panel opens in `room`: its top right, below the title band, as tall as it needs. */
 export function openPlace(room: Room): Place {

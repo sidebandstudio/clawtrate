@@ -265,7 +265,8 @@
   right: 0;
   bottom: 0;
   /* As tall as what it holds, never past this much of the screen: the app stays in view above. */
-  max-height: 58vh;
+  --tp-sheet-height: 58vh;
+  max-height: var(--tp-sheet-height);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   transform-origin: bottom center;
   animation-name: tp-up;
@@ -302,6 +303,43 @@
 
 .theme-panel[data-sheet] .ap-fields {
   row-gap: 8px;
+}
+
+/* In a short window the header and footer can take up the entire sheet. Scroll the form
+   as one piece so even the last color and Save can come fully into view. */
+@media (max-height: 480px), (max-width: 340px) {
+  .theme-panel[data-sheet] {
+    --tp-sheet-height: calc(100dvh - var(--titlebar-height, 40px) - 8px);
+  }
+
+  .tp-form {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .tp-form > * {
+    flex: none;
+  }
+
+  .tp-body {
+    overflow: visible;
+  }
+
+  .tp-body .tc-tools {
+    position: static;
+  }
+}
+
+@media (max-width: 340px) {
+  .tp-head,
+  .tp-foot-row {
+    flex-wrap: wrap;
+  }
+
+  .tp-title,
+  .tp-readable {
+    flex-basis: 100%;
+  }
 }
 
 /* At phone width the pill rests on the centre line just above the composer (`bottom` is set from

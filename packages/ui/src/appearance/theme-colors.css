@@ -1,4 +1,4 @@
-/* The same fields and segments as Appearance. The panel body is the only scroller. */
+/* The same fields and segments as Appearance. The panel body scrolls unless the whole form does. */
 .tp-body > * {
   flex: none;
 }
@@ -188,7 +188,7 @@
   accent-color: var(--accent);
 }
 .theme-panel[data-sheet]:has(.tc-groups) {
-  height: 58vh;
+  height: var(--tp-sheet-height);
 }
 .theme-panel[data-sheet] .tc-tools {
   top: -8px;
@@ -213,4 +213,22 @@
 }
 .theme-panel[data-sheet] .tc-simple .ap-fields {
   row-gap: 6px;
+}
+
+/* At the largest zoom, give the field and its label a row each. */
+@media (max-width: 280px) {
+  .theme-panel .ap-name,
+  .theme-panel .ap-sides,
+  .tc-simple .tc-base,
+  .tc-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tc-tools .ap-segments {
+    flex-wrap: wrap;
+  }
+
+  .tc-info {
+    overflow-wrap: anywhere;
+  }
 }

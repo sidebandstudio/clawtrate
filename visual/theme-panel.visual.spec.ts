@@ -362,6 +362,39 @@ test.describe("theme panel behaviour", () => {
     await expect(surprise).toBeEnabled();
   });
 
+  // CSS pixels after zooming a short window, on each side of the sheet breakpoint.
+  for (const viewport of [
+    { width: 180, height: 112 },
+    { width: 300, height: 187 },
+    { width: 720, height: 224 },
+  ]) {
+    test(`#7233: the theme name, colors and Save stay in reach at ${viewport.width} × ${viewport.height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await openFixture(page, SCENE);
+      await shortcut(page);
+      const editor = panel(page);
+      const reach = async (control: Locator) => {
+        await control.scrollIntoViewIfNeeded();
+        await expect(control).toBeInViewport({ ratio: 1 });
+      };
+      const name = editor.getByRole("textbox", { name: "Theme name" });
+      await reach(name);
+      await name.fill("Harbour");
+      const accent = editor.getByLabel("Accent color", { exact: true });
+      await reach(accent);
+      await accent.fill("#e0b040");
+      await editor.getByRole("radio", { name: "Advanced" }).click();
+      await reach(editor.getByRole("searchbox", { name: "Filter colors" }));
+      const save = editor.getByRole("button", { name: "Save theme" });
+      await reach(save);
+      await save.click();
+      await expect(editor).toHaveCount(0);
+      await expect.poll(() => palette(page)).toMatch(/^custom-/);
+    });
+  }
+
   test("#3384: opens from Add theme, Edit theme, Customize a copy and ⇧⌘E", async ({ page }) => {
     await openFixture(page, SCENE);
     const settings = await appearance(page);
