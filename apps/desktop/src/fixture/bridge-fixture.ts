@@ -1929,9 +1929,12 @@ export function createFixtureBridge(
         };
         return read as unknown as BridgeResultFor<C>;
       }
-      // This device's own mark: nothing to offer, unless a scene answers these itself.
+      // This device's own mark: nothing to offer, unless a scene answers these itself or has
+      // something wait for it.
       case "ownMark":
-        return { kind: "none" } as unknown as BridgeResultFor<C>;
+        return (state.connection.servicesOnceMarked
+          ? { kind: "offered", by: "terminal" }
+          : { kind: "none" }) as unknown as BridgeResultFor<C>;
       case "ownMarkCode":
         return { kind: "failed" } as unknown as BridgeResultFor<C>;
       case "pairedDeviceRename":

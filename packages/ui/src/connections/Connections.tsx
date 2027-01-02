@@ -64,6 +64,7 @@ import {
 } from "./ConnectGoogle.tsx";
 import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
+import { ServicesOnceMarked } from "./MarkAsYours.tsx";
 import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
 import { useServiceLinks, type AskedService, type ServiceApp } from "./ServiceLinks.tsx";
@@ -1101,9 +1102,10 @@ export function useConnectionsSection({
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
   // A Member is shown no account, and is told who connects one.
   const member = isMembers(state.connection);
-  // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
-  // nothing for Activity to read.
-  const t3Alone = accounts.length === 0 && !adds && t3.row !== null;
+  const onceMarked = state.connection.servicesOnceMarked;
+  // Only T3 Code is here, which is one switch for every bot, or what this device could add once it
+  // is marked: there is no access to show by bot, and nothing for Activity to read.
+  const rowsAlone = accounts.length === 0 && !adds && (t3.row !== null || onceMarked !== undefined);
   // Other services can be linked, and no Google account can, as the engine tells its owner. Someone
   // it shows no accounts is told nothing of Google.
   const notHere =
@@ -1130,7 +1132,7 @@ export function useConnectionsSection({
     <GetStarted
       onTask={hasJobs ? () => setOver("task") : null}
       onAsk={askBot}
-      foot={t3Alone ? undefined : ACCESS_WORDS.listNote}
+      foot={rowsAlone ? undefined : ACCESS_WORDS.listNote}
     />
   );
   return {
@@ -1175,8 +1177,8 @@ export function useConnectionsSection({
           />
         ) : (
           <div className="cx-by">
-            {!t3Alone && <ByChoice by={by} onChoose={setBy} />}
-            {by === "bot" && !t3Alone ? (
+            {!rowsAlone && <ByChoice by={by} onChoose={setBy} />}
+            {by === "bot" && !rowsAlone ? (
               <ByBot
                 accounts={state.connections?.accounts}
                 loading={loadingAccounts}
@@ -1196,6 +1198,7 @@ export function useConnectionsSection({
                 rows={
                   <>
                     {services.rows}
+                    {onceMarked && <ServicesOnceMarked services={onceMarked} />}
                     {t3.row}
                   </>
                 }
@@ -1206,7 +1209,7 @@ export function useConnectionsSection({
                       ? BACKGROUND_WORDS.googleNotYet
                       : member
                         ? ACCESS_WORDS.askOwner()
-                        : starts || t3Alone
+                        : starts || rowsAlone
                           ? undefined
                           : ACCESS_WORDS.listNote
                 }
@@ -1244,7 +1247,7 @@ export function useConnectionsSection({
           />
         )}
         {signInCard}
-        {services.refused(by === "app" || t3Alone)}
+        {services.refused(by === "app" || rowsAlone)}
         {t3.refused}
         {over === null && services.card}
       </>

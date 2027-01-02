@@ -545,6 +545,7 @@ export interface EngineServerOptions {
   lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off" | "retry">;
   /** Slack and Discord, sent in the shell as each person may see them (`chat/service.ts`). */
   serviceLinks?: {
+    offered: ShellServiceLinks["offered"];
     shown(from: From | undefined): ShellServiceLinks | undefined;
     subscribe(changed: () => void): () => void;
   };
@@ -1674,6 +1675,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // The computer this one joined is named only with the machines.
         ...(ownWork && seesWork(connection) && { work: ownWork.shell(managing) }),
         ...(links && { serviceLinks: links }),
+        ...(options.serviceLinks?.offered.length &&
+          managing &&
+          doesOwners(viewer.standing) &&
+          !viewer.owner && { servicesOnceMarked: options.serviceLinks.offered }),
         ...(managing &&
           joins &&
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),

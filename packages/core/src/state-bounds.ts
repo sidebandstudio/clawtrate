@@ -1921,6 +1921,7 @@ const connection = object<ConnectionState>()({
     ours: FLAG,
   }),
   ownersDevice: FLAG,
+  servicesOnceMarked: list(2, ENUM),
   cantSetTurnLimit: FLAG,
   checksTurnLimit: FLAG,
   cantRunComputer: FLAG,

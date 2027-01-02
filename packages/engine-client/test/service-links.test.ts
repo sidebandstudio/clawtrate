@@ -362,6 +362,27 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     expect(stands()).toBe("over");
   });
 
+  it("#9534: a device that isn't marked as the owner's is told what it could link, until it is marked", async () => {
+    const { e, me } = await linking({ both: true });
+    expect(me.client.state.connection).not.toHaveProperty("servicesOnceMarked");
+    const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+    const device = await peer(e.address, {
+      pair: { code, name: "Laptop" },
+      // A newer engine may offer one this app doesn't know.
+      reshape: (frame) =>
+        Array.isArray(frame.servicesOnceMarked) && frame.servicesOnceMarked.push("letters"),
+    });
+    await connected(device.client);
+    await until(device.client, ({ connection }) => connection.servicesOnceMarked !== undefined);
+    expect(device.client.state.connection.servicesOnceMarked).toEqual(["slack", "discord"]);
+    expect(device.client.state.serviceLinks).toBeUndefined();
+    const [{ id: deviceId }] = (await me.client.read("devices.list", {})) as [{ id: string }];
+    const asked = (await device.client.call("device.owner.ask", {})) as { code: string };
+    await me.client.call("device.owner.set", { deviceId, ownerDevice: true, code: asked.code });
+    await until(device.client, ({ serviceLinks }) => serviceLinks !== undefined);
+    expect(device.client.state.connection).not.toHaveProperty("servicesOnceMarked");
+  });
+
   it("#4187: a service a newer engine offers and this app doesn't know is left out, and the others work", async () => {
     let step: object | null = { step: "browser", service: "teams" };
     const { ada, confirm, links, start } = await linking({

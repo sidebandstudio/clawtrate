@@ -80,6 +80,14 @@ it("#9115: a link to Invite opens it only for someone who may invite", () => {
   expect(pressed(link, member)).toEqual([]);
 });
 
+it("#9534: a link to Connections also opens it where this device has to be marked first", () => {
+  const link = { engine, place: "connections" } as const;
+  const { serviceLinks: _links, ...unmarked } = here();
+  expect(pressed(link, unmarked)).toEqual([]);
+  const connection = { ...unmarked.connection, servicesOnceMarked: ["slack" as const] };
+  expect(pressed(link, { ...unmarked, connection })).toEqual(["access"]);
+});
+
 it("#8570: every app link opens its page or control without starting the action", () => {
   const places: [PlaceTarget, string][] = [
     [{ place: "connect" }, "gateway/connect-device"],

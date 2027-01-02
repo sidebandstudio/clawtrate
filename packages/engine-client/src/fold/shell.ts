@@ -23,7 +23,7 @@ import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
 import { appsOf } from "./apps.ts";
 import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
-import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
+import { onceMarkedOf, serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
 import {
   CHOICE_REQUIRED,
   offeredBy,
@@ -696,6 +696,7 @@ export function foldShell(
   const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const servicesOnceMarked = onceMarkedOf(shell);
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const { profileRev } = shell;
   const makesNone = shell.cantMakeBots === true;
@@ -717,6 +718,7 @@ export function foldShell(
     (didOnlyRead ? state.connection.scopes.includes("manage") : state.connection.canManage);
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
+    String(servicesOnceMarked) === String(state.connection.servicesOnceMarked) &&
     savedAnswers === state.connection.savedAnswers &&
     profileRev === state.connection.profileRev &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
@@ -798,6 +800,7 @@ export function foldShell(
     lan: _gone,
     tunnel: _tunnel,
     ownersDevice: _was,
+    servicesOnceMarked: _onceMarked,
     savedAnswers: _saved,
     profileRev: _profile,
     cantSetTurnLimit: _limit,
@@ -845,6 +848,7 @@ export function foldShell(
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(servicesOnceMarked && { servicesOnceMarked }),
             ...(savedAnswers !== undefined && { savedAnswers }),
             ...(profileRev !== undefined && { profileRev }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),

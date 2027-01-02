@@ -4,14 +4,17 @@
 import {
   CHAT_FILE_MAX_BYTES,
   serviceChannel,
+  type Bot,
   type ChatServiceName,
+  type ClawtrateState,
   type ServiceLink,
   type ServiceLinking,
   type ServiceLinkPlace,
   type ServiceLinksState,
 } from "@clawtrate/core";
 import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
-import { clockTime, daysAgo, listDay, listed } from "../format.ts";
+import { WORKS_ON_WORDS } from "../bots/works-on-words.ts";
+import { clockTime, daysAgo, listDay, listed, machineName } from "../format.ts";
 
 export const SERVICE_NAMES: Record<ChatServiceName, string> = {
   slack: "Slack",
@@ -170,7 +173,6 @@ export const SERVICE_WORDS = {
   moving: "Moving…",
   unlinking: "Unlinking…",
   goesTo: (bot: string) => `Goes to ${bot}.`,
-  othersGoesTo: (bot: string, by: string) => `Goes to ${bot}. Only ${by} can change it.`,
   /** Why a bot no longer answers in a place, in a sentence. */
   trouble: {
     "app-removed": (service: ChatServiceName, bot: string) =>
@@ -208,11 +210,12 @@ export const SERVICE_WORDS = {
     unrevoked: "Remove it in Slack",
     unreachable: "Can't be reached",
     outdated: "Needs an update",
+    bot: "A bot can't answer there",
   },
   needsOther: "Can't answer there",
   unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
-  unreachableLine:
-    "Clawtrate's server and your computer can't reach each other right now, so your bots can't answer.",
+  unreachableLine: (computer: string) =>
+    `Clawtrate's server and ${computer} can't reach each other right now, so your bots can't answer. Check the internet connection on ${computer}.`,
   /** In its place once the engine on that computer (`machineName`) is too old for the service. */
   outdatedLine: (service: ChatServiceName, computer: string) =>
     `Clawtrate on ${computer} needs an update. After that your bots answer in ${SERVICE_NAMES[service]} again.`,
@@ -238,7 +241,7 @@ export const SERVICE_WORDS = {
     cancelled: "Not linked. Nothing changed.",
     expired: `${EXPIRED.title}. ${EXPIRED.line}`,
     admin: "Not linked. Your Slack admin has to approve Clawtrate first.",
-    refused: "Couldn't link. Nothing changed.",
+    refused: "Couldn't link. Nothing changed. You can try again.",
     unsure:
       "Couldn't link. The bot on your other computer may have stopped answering. Link this conversation again.",
   },
@@ -251,21 +254,42 @@ export const SERVICE_WORDS = {
   /** For a way back from the browser that nothing waits for, whether it ran out or was cancelled. */
   lateReturn:
     "That was too late, so nothing new was linked. To link a bot, start again here with Add app.",
-  /** For one that comes once the app started again: the engine still waits, and can't be answered. */
+  /**
+   * For one that comes once the app started again: the engine still waits, and can't be answered.
+   * `startAgain` stands beside it.
+   */
   unfinished: {
-    slack: "Adding Slack didn't finish. Press Cancel, then add Slack again.",
-    discord: "Adding Discord didn't finish. Press Cancel, then add Discord again.",
+    slack: "Adding Slack didn't finish.",
+    discord: "Adding Discord didn't finish.",
   },
   unlinked: "Unlinked. Linking again starts over.",
   adminTitle: ADMIN,
-  adminLine: "No link was made. Once they approve it, press Add to Slack again.",
-  noBots: (agents: string) => `This works with Claude Code bots for now. Yours run on ${agents}.`,
+  adminLine:
+    "No link was made. Once they approve it, open Slack in Settings › Connections and press Add to Slack again.",
+  noBots: (agents: string) =>
+    `This works with Claude Code bots for now. Yours run on ${agents}. Make a bot on Claude Code, or choose a Claude Code subscription for one in Bot settings › Runs on.`,
+  /** Every bot works on another computer than the engine's, `here` (`machineName`). */
+  noBotsHere: (whose: string, here: string, service: ChatServiceName) =>
+    `${whose}. Only bots that work on ${here} can answer in ${SERVICE_NAMES[service]}.`,
+  oneWorksOn: (bot: string, computer: string) => `${bot} works on ${computer}`,
+  allWorkOn: (computer: string | undefined) => `Your bots work on ${computer ?? "other computers"}`,
+  /** Some work on another computer, and the others run on another agent. */
+  noBotsFit: (here: string, service: ChatServiceName) =>
+    `Only Claude Code bots that work on ${here} can answer in ${SERVICE_NAMES[service]} for now.`,
   noBotsNow: "None of your bots can be linked right now.",
   /** Under a bot's name: the agent it runs on, unless something else keeps it from being linked. */
   cannot: (agent: string | undefined) =>
     agent === undefined
       ? "Not available right now."
       : `Runs on ${agent}. Only Claude Code bots can answer here for now.`,
+  cannotHere: (computer: string, here: string) =>
+    `Works on ${computer}. Only bots on ${here} can answer here.`,
+  /** The same of a bot that is linked, in place of `goesTo`. */
+  cannotRuns: (bot: string, agent: string) =>
+    `${bot} runs on ${agent}. Only Claude Code bots can answer here for now.`,
+  cannotWorks: (bot: string, computer: string, here: string) =>
+    `${bot} works on ${computer}. Only bots on ${here} can answer here.`,
+  onlyTheirs: (by: string) => `Only ${by} can change it.`,
   pickLabel: (service: ChatServiceName) => `Which bot answers in ${SERVICE_NAMES[service]}`,
   answersNow: "answers now",
   canUse: (bot: string, direct: boolean) =>
@@ -343,14 +367,102 @@ export function whereWords(links: readonly ServiceLink[], now = Date.now()): str
   return places.length > 2 ? `${places[0]} and ${places.length - 1} more` : places.join(" and ");
 }
 
+/** What the app knows of the engine's computer and of the others its bots work on. */
+type Computers = Pick<ClawtrateState, "connection" | "workMachines">;
+type Linked = Pick<Bot, "id" | "name" | "worksOn">;
+
+/**
+ * Why a bot can't be linked: the name of the agent it runs on, or of the other computer it works
+ * on; neither for any other reason, one of a newer engine's too. Undefined when it can be.
+ */
+export function whyNot(
+  state: ServiceLinksState,
+  bot: Omit<Linked, "name">,
+  { workMachines }: Pick<Computers, "workMachines"> = {},
+): { agent?: string; computer?: string } | undefined {
+  const why = state.cannotLink.find((each) => each.botId === bot.id)?.why;
+  if (why === undefined) return undefined;
+  const agent = ENGINE_AGENT_NAMES[why];
+  if (agent !== undefined) return { agent };
+  if (why !== "other" || bot.worksOn === undefined) return {};
+  const machine = workMachines?.find((each) => each.id === bot.worksOn);
+  return { computer: machine?.name ?? WORKS_ON_WORDS.elsewhere };
+}
+
+/** Why a bot can't be chosen, under its name; undefined when it can. */
+export function cannotWords(state: ServiceLinksState, bot: Linked, computers: Computers) {
+  const why = whyNot(state, bot, computers);
+  return (
+    why &&
+    (why.computer === undefined
+      ? SERVICE_WORDS.cannot(why.agent)
+      : SERVICE_WORDS.cannotHere(why.computer, machineName(computers.connection)))
+  );
+}
+
+/**
+ * Where a link that stands goes, or why its bot can't answer there until something is changed. One
+ * that only isn't ready, as while its folder can't be found, can be again by itself.
+ */
+export function goesLine(
+  state: ServiceLinksState,
+  { botId, by }: Pick<ServiceLink, "botId" | "by">,
+  bot: Omit<Linked, "id">,
+  computers: Computers,
+): string {
+  const why = whyNot(state, { ...bot, id: botId }, computers);
+  const { name } = bot;
+  const line =
+    why?.agent !== undefined
+      ? SERVICE_WORDS.cannotRuns(name, why.agent)
+      : why?.computer !== undefined
+        ? SERVICE_WORDS.cannotWorks(name, why.computer, machineName(computers.connection))
+        : SERVICE_WORDS.goesTo(name);
+  return by === null ? line : `${line} ${SERVICE_WORDS.onlyTheirs(by)}`;
+}
+
+export const servicesNamed = (services: readonly ChatServiceName[], last: "and" | "or"): string =>
+  listed(
+    services.map((service) => SERVICE_NAMES[service]),
+    last,
+  );
+
+/** Why none can be added on a device that isn't the owner's. `here`: this one, when it can be marked. */
+export const onceMarkedLine = (
+  services: readonly ChatServiceName[],
+  here: string | null,
+  computer: string,
+): string => {
+  const named = servicesNamed(services, "or");
+  return here === null
+    ? `Only the owner can add ${named}. If that's you, use Clawtrate on ${computer}.`
+    : `To add ${named}, mark ${here} as yours first.`;
+};
+
 /** Why no bot can be linked, or null when one can. */
-export function noBotsLine(state: ServiceLinksState, bots: readonly { id: string }[]) {
-  const why = bots.map((bot) => state.cannotLink.find((each) => each.botId === bot.id)?.why);
+export function noBotsLine(
+  state: ServiceLinksState,
+  bots: readonly Linked[],
+  service: ChatServiceName,
+  computers: Computers,
+): string | null {
+  const why = bots.map((bot) => whyNot(state, bot, computers));
   if (why.some((each) => each === undefined)) return null;
-  const agents = [...new Set(why.map((each) => ENGINE_AGENT_NAMES[each!]))];
-  return agents.length > 0 && agents.every((each) => each !== undefined)
-    ? SERVICE_WORDS.noBots(listed(agents, "and"))
-    : SERVICE_WORDS.noBotsNow;
+  const agents = new Set(why.flatMap((each) => each?.agent ?? []));
+  const elsewhere = new Set(why.flatMap((each) => each?.computer ?? []));
+  const known = why.every((each) => each?.agent !== undefined || each?.computer !== undefined);
+  if (bots.length === 0 || !known) return SERVICE_WORDS.noBotsNow;
+  const here = machineName(computers.connection);
+  if (elsewhere.size === 0) return SERVICE_WORDS.noBots(listed([...agents], "and"));
+  if (agents.size > 0) return SERVICE_WORDS.noBotsFit(here, service);
+  const [computer] = elsewhere;
+  return SERVICE_WORDS.noBotsHere(
+    bots.length === 1
+      ? SERVICE_WORDS.oneWorksOn(bots[0]!.name, computer!)
+      : SERVICE_WORDS.allWorkOn(elsewhere.size === 1 ? computer : undefined),
+    here,
+    service,
+  );
 }
 
 /** Why a bot no longer answers in a link's place. `cleanup` is the row's own line. */

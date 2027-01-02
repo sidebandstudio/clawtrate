@@ -1,12 +1,19 @@
 // Slack and Discord in Settings › Connections: which links show, and the words a link is named by.
-import type { ServiceLink, ServiceLinking, ServiceLinksState } from "@clawtrate/core";
+import type {
+  ClawtrateState,
+  ServiceLink,
+  ServiceLinking,
+  ServiceLinksState,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { ownLinkAt } from "../src/connections/ServiceDialogs.tsx";
 import { groupNeeds, serviceGroups, stepKey } from "../src/connections/ServiceLinks.tsx";
 import {
   askUseMeans,
+  cannotWords,
   endedNote,
   filesWords,
+  goesLine,
   movedWords,
   needsWords,
   noBotsLine,
@@ -47,6 +54,23 @@ const state = (over: Partial<ServiceLinksState>): ServiceLinksState => ({
   linking: null,
   ...over,
 });
+
+type Bots = { id: string; name?: string; worksOn?: string }[];
+/** The computers of an engine on "mill", with a bot's computer "studio-mac" and one more. */
+const COMPUTERS = {
+  connection: { computer: "mill" },
+  workMachines: [
+    { id: "m1", name: "studio-mac", connected: true, lastSeenAt: 0 },
+    { id: "m2", name: "attic", connected: true, lastSeenAt: 0 },
+  ],
+} as unknown as Pick<ClawtrateState, "connection" | "workMachines">;
+const none = (links: ServiceLinksState, bots: Bots) =>
+  noBotsLine(
+    links,
+    bots.map((bot) => ({ name: bot.id, ...bot })),
+    "slack",
+    COMPUTERS,
+  );
 
 describe("#4187: Slack and Discord in Connections", () => {
   it("#5898: Ask my bot names both links that let a person ask in a channel", () => {
@@ -165,7 +189,7 @@ describe("#4187: Slack and Discord in Connections", () => {
   it("#6414: only a link that took over from another computer and got no answer isn't said to have changed nothing", () => {
     const note = (why: "refused" | "unsure") =>
       endedNote({ step: "ended", service: "slack", why }, "slack");
-    expect(note("refused")).toBe("Couldn't link. Nothing changed.");
+    expect(note("refused")).toBe("Couldn't link. Nothing changed. You can try again.");
     expect(note("unsure")).toBe(
       "Couldn't link. The bot on your other computer may have stopped answering. Link this conversation again.",
     );
@@ -311,46 +335,134 @@ describe("#4187: Slack and Discord in Connections", () => {
   it("#4187: says why no bot can be linked, and nothing while one can", () => {
     const bots = [{ id: "otto" }, { id: "marlow" }];
     const codex = { botId: "marlow", why: "codex" } as const;
-    expect(noBotsLine(state({ cannotLink: [codex] }), bots)).toBeNull();
-    expect(noBotsLine(state({ cannotLink: [codex] }), [{ id: "marlow" }])).toBe(
-      "This works with Claude Code bots for now. Yours run on Codex.",
+    expect(none(state({ cannotLink: [codex] }), bots)).toBeNull();
+    expect(none(state({ cannotLink: [codex] }), [{ id: "marlow" }])).toBe(
+      "This works with Claude Code bots for now. Yours run on Codex. Make a bot on Claude Code, or choose a Claude Code subscription for one in Bot settings › Runs on.",
     );
-    expect(noBotsLine(state({ cannotLink: [codex, { botId: "otto", why: "other" }] }), bots)).toBe(
+    expect(none(state({ cannotLink: [codex, { botId: "otto", why: "other" }] }), bots)).toBe(
       "None of your bots can be linked right now.",
     );
-    expect(noBotsLine(state({}), [])).toBe("None of your bots can be linked right now.");
+    expect(none(state({}), [])).toBe("None of your bots can be linked right now.");
   });
 
   it("#9204: where no bot or not this one can be linked, says that Claude Code bots can for now", () => {
     const codex = state({ cannotLink: [{ botId: "marlow", why: "codex" }] });
-    expect(noBotsLine(codex, [{ id: "marlow" }])).toContain("works with Claude Code bots for now");
+    expect(none(codex, [{ id: "marlow" }])).toContain("works with Claude Code bots for now");
     expect(SERVICE_WORDS.cannot("Codex")).toContain("Only Claude Code bots can answer here");
   });
 
   it("#5851: names each agent that can't answer there, and none for another reason", () => {
     const [codex, kiro, copilot] = ["codex", "kiro", "copilot"].map((why) => ({ botId: why, why }));
     const line = (...cannotLink: { botId: string; why: string }[]) =>
-      noBotsLine(
+      none(
         state({ cannotLink }),
         cannotLink.map(({ botId }) => ({ id: botId })),
       );
-    expect(line(kiro!)).toBe("This works with Claude Code bots for now. Yours run on Kiro.");
-    expect(line(kiro!, { botId: "otto", why: "kiro" }, codex!)).toBe(
-      "This works with Claude Code bots for now. Yours run on Kiro and Codex.",
+    expect(line(kiro!)).toContain("Yours run on Kiro. ");
+    expect(line(kiro!, { botId: "otto", why: "kiro" }, codex!)).toContain(
+      "Yours run on Kiro and Codex. ",
     );
-    expect(line(codex!, kiro!, copilot!)).toBe(
-      "This works with Claude Code bots for now. Yours run on Codex, Kiro, and GitHub Copilot.",
+    expect(line(codex!, kiro!, copilot!)).toContain(
+      "Yours run on Codex, Kiro, and GitHub Copilot. ",
     );
     // A reason of a newer engine's isn't an agent's name.
     expect(line(kiro!, { botId: "otto", why: "resting" })).toBe(
       "None of your bots can be linked right now.",
     );
     const other = { botId: "pip", why: "other" };
-    expect(noBotsLine(state({ cannotLink: [other] }), [{ id: "pip" }, { id: "otto" }])).toBeNull();
+    expect(none(state({ cannotLink: [other] }), [{ id: "pip" }, { id: "otto" }])).toBeNull();
     expect(SERVICE_WORDS.cannot("Kiro")).toBe(
       "Runs on Kiro. Only Claude Code bots can answer here for now.",
     );
     expect(SERVICE_WORDS.cannot(undefined)).toBe("Not available right now.");
+  });
+
+  it("#9523: says which computer keeps a bot from being linked, and on which one it could be", () => {
+    const juniper = { id: "juniper", name: "Juniper", worksOn: "m1" };
+    const pip = { id: "pip", name: "Pip", worksOn: "m2" };
+    const other = (...ids: string[]) =>
+      state({ cannotLink: ids.map((botId) => ({ botId, why: "other" })) });
+    const only = "Only bots that work on mill can answer in Slack.";
+    expect(none(other("juniper"), [juniper])).toBe(`Juniper works on studio-mac. ${only}`);
+    expect(none(other("juniper", "pip"), [juniper, { ...pip, worksOn: "m1" }])).toBe(
+      `Your bots work on studio-mac. ${only}`,
+    );
+    expect(none(other("juniper", "pip"), [juniper, pip])).toBe(
+      `Your bots work on other computers. ${only}`,
+    );
+    expect(cannotWords(other("juniper"), juniper, COMPUTERS)).toBe(
+      "Works on studio-mac. Only bots on mill can answer here.",
+    );
+    expect(cannotWords(other("juniper"), pip, COMPUTERS)).toBeUndefined();
+    // A computer that isn't listed any more has no name here.
+    expect(cannotWords(other("juniper"), { ...juniper, worksOn: "gone" }, COMPUTERS)).toBe(
+      "Works on another computer. Only bots on mill can answer here.",
+    );
+  });
+
+  it("#9523: a link whose bot can't answer there says why, and not that it goes to that bot", () => {
+    const cannotLink = [
+      { botId: "marlow", why: "codex" },
+      { botId: "juniper", why: "other" },
+    ];
+    const links = state({ cannotLink });
+    const juniper = { name: "Juniper", worksOn: "m1" };
+    const row = (over: Partial<ServiceLink>, bot: { name: string; worksOn?: string }) =>
+      goesLine(links, link(over), bot, COMPUTERS);
+    expect(row({ botId: "otto" }, { name: "Otto" })).toBe("Goes to Otto.");
+    expect(row({ botId: "otto", by: "Rae" }, { name: "Otto" })).toBe(
+      "Goes to Otto. Only Rae can change it.",
+    );
+    expect(row({ botId: "marlow" }, { name: "Marlow" })).toBe(
+      "Marlow runs on Codex. Only Claude Code bots can answer here for now.",
+    );
+    expect(row({ botId: "juniper", by: "Rae" }, juniper)).toBe(
+      "Juniper works on studio-mac. Only bots on mill can answer here. Only Rae can change it.",
+    );
+    // The list says it too, of the person's own alone, after what else keeps a place from answering.
+    const marlow = link({ botId: "marlow" });
+    expect(groupNeeds(links, [marlow])).toBe("bot");
+    expect(needsWords("bot")).toBe("A bot can't answer there");
+    expect(groupNeeds(links, [link({ botId: "marlow", by: "Rae" })])).toBeNull();
+    expect(groupNeeds(links, [marlow, link({ trouble: "place-gone" })])).toBe("place-gone");
+  });
+
+  it("#9523: a link whose bot only isn't ready, which can pass by itself, reads as ever", () => {
+    const pip = link({ botId: "pip" });
+    for (const why of ["other", "resting"]) {
+      const links = state({ cannotLink: [{ botId: "pip", why }] });
+      expect(goesLine(links, pip, { name: "Pip" }, COMPUTERS)).toBe("Goes to Pip.");
+      expect(groupNeeds(links, [pip], [{ id: "pip" }])).toBeNull();
+    }
+    const away = state({ cannotLink: [{ botId: "pip", why: "other" }] });
+    expect(groupNeeds(away, [pip], [{ id: "pip", worksOn: "m1" }])).toBe("bot");
+  });
+
+  it("#9523: while no bot can be reached, says which computer's connection to check", () => {
+    expect(SERVICE_WORDS.unreachableLine("mill")).toBe(
+      "Clawtrate's server and mill can't reach each other right now, so your bots can't answer. Check the internet connection on mill.",
+    );
+  });
+
+  it("#9523: with bots kept from it by their agent and by their computer, says what a bot needs", () => {
+    const juniper = { id: "juniper", worksOn: "m1" };
+    const cannotLink = [
+      { botId: "marlow", why: "codex" },
+      { botId: "juniper", why: "other" },
+    ];
+    expect(none(state({ cannotLink }), [{ id: "marlow" }, juniper])).toBe(
+      "Only Claude Code bots that work on mill can answer in Slack for now.",
+    );
+    // One here that only isn't ready yet: waiting can help.
+    const resting = { botId: "otto", why: "other" };
+    const bots = [{ id: "marlow" }, juniper, { id: "otto" }];
+    expect(none(state({ cannotLink: [...cannotLink, resting] }), bots)).toBe(
+      "None of your bots can be linked right now.",
+    );
+    const otto = { id: "otto", name: "Otto" };
+    expect(cannotWords(state({ cannotLink: [resting] }), otto, COMPUTERS)).toBe(
+      "Not available right now.",
+    );
   });
 
   it("#4187: says why a bot can't use its tools there yet, and names Codex only for a bot on it", () => {

@@ -4998,6 +4998,8 @@ export interface Shell {
   connectionReadsAsk?: boolean;
   /** Slack and Discord; absent for anyone who can't link a bot, and from an engine that offers neither. */
   serviceLinks?: ShellServiceLinks;
+  /** To a device that isn't marked as the owner's and could then link a bot: the services offered. */
+  servicesOnceMarked?: ChatService[];
   /** The engine's own settings; absent from an engine before them. */
   settings?: EngineSettings;
   /** Each agent program a bot can run on, as last looked at; absent from an engine that cannot look. */

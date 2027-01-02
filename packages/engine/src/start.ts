@@ -1,7 +1,7 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
 import { endWork } from "./chat/chat.ts";
 import { limitedInput } from "./chat/limited.ts";
-import type { ChatServiceConfig } from "./chat/service-config.ts";
+import { offeredServices, type ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1417,6 +1417,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       updates,
       ...(options.chat && {
         serviceLinks: {
+          offered: offeredServices(options.chat),
           shown: (from) => chats?.shown(from),
           subscribe: (changed) => {
             chatsChanged.add(changed);
@@ -1683,6 +1684,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           changed: () => {
             for (const changed of chatsChanged) changed();
           },
+          computerName: names.own,
           ...(log && { log }),
         });
         for (const changed of chatsChanged) changed();

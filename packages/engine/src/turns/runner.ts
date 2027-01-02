@@ -202,6 +202,8 @@ import {
   noteBlockedFile,
   ONLY_ANSWERS_HERE,
   notOpenedLine,
+  otherAgentLine,
+  programCantLine,
   WORK_OFF,
 } from "../chat/work.ts";
 import type { Live } from "./live.ts";
@@ -1199,6 +1201,9 @@ function stillGoes(state: StateView, turn: Running, now: number): boolean {
 
 /** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
 class LineError extends Error {}
+
+/** One whose line says what to do instead of sending the same again (`Turn.failureDetail`). */
+class WhatToDoError extends LineError {}
 
 /** A turn that did not start because its subscription's folder moved or changed. */
 class HomeChangedError extends LineError {}
@@ -2568,6 +2573,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         : error instanceof RulesNotTakenError && agent !== undefined
           ? failureLine(agent, failureOf(error), bot)
           : undefined,
+      error instanceof WhatToDoError,
     );
   };
 
@@ -3931,7 +3937,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // A refusal from a program the person switched away from no longer applies.
       if (!closing && !calledOff(turn, task.id) && !canStart()) return undefined;
       // Its program changed since it was asked: nothing of it was started for the turn.
-      if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
+      if (error instanceof CantAnswerOnlyError) {
+        if (error.why === undefined) throw new LineError(CANT_ONLY_ANSWER);
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        const name = botName(task.botId);
+        throw new WhatToDoError(programCantLine(error.why, name, program, computerOf(machine)));
+      }
       if (error instanceof CantAskEveryTimeError)
         throw new LineError(
           bot.forWork !== undefined
@@ -4317,9 +4328,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       bot = { ...bot, permissions: "ask", forWork: work.service };
     }
     if (onlyAnswers) {
-      if (adapter.capabilities().answersOnly !== true || options.onlyAnswers === undefined) {
-        return finish(turn, "failed", { kind: "other" }, CANT_ONLY_ANSWER);
+      if (adapter.capabilities().answersOnly !== true) {
+        const line = otherAgentLine(botName(task.botId), agentNames[bot.agent] ?? bot.agent);
+        return finish(turn, "failed", { kind: "other" }, line, true);
       }
+      if (options.onlyAnswers === undefined)
+        return finish(turn, "failed", { kind: "other" }, CANT_ONLY_ANSWER);
       const limited = options.onlyAnswers({
         id: turn.id,
         botId: task.botId,

@@ -5,7 +5,15 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ScriptStep } from "@clawtrate/agents";
 import { expect, it } from "vitest";
-import type { ServiceWaiting, ShellServiceLinks, ShellTask } from "../src/wire/frames.ts";
+import { openRecord } from "../src/index.ts";
+import {
+  ENGINE_PROTOCOL,
+  type Scope,
+  type ServiceWaiting,
+  type ShellServiceLinks,
+  type ShellTask,
+} from "../src/wire/frames.ts";
+import { CALL_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
 import {
   CHANNEL,
   chatEngine,
@@ -15,8 +23,8 @@ import {
   DISCORD_CHANNEL,
   soon,
 } from "./chat-service-stand-in.ts";
-import { addPerson } from "./helpers.ts";
-import { owner } from "./socket.ts";
+import { addDevice, addPerson } from "./helpers.ts";
+import { connect, owner, SECRET } from "./socket.ts";
 
 type Engine = Awaited<ReturnType<typeof chatEngine>>;
 
@@ -30,9 +38,14 @@ const LONG = Array.from({ length: 80 }, (_, i) =>
 ).join("\n\n");
 
 /** An answer for #rota that waits for its person's yes. */
-async function asked(over: Parameters<typeof chatEngine>[1] = {}) {
+async function asked({
+  workspace,
+  place = "#rota",
+  ...over
+}: Parameters<typeof chatEngine>[1] & { workspace?: string; place?: string } = {}) {
   const service = await chatService();
-  service.placeName = "#rota";
+  service.placeName = place;
+  if (workspace !== undefined) service.slack.workspace = workspace;
   const engine = await chatEngine(service, over);
   const linkId = await engine.link(CHANNEL.placeId);
   service.deliver(linkId, { threadId: "100.1" });
@@ -489,6 +502,84 @@ it("#4187: nobody but the person who linked it hears that something waits", asyn
       state: "asking",
     }),
   );
+});
+
+it("#9534: no answer names a link, a workspace, a place or a person there to a device that isn't marked, or to a Manager's or a Member's", async () => {
+  const over = { workspace: "Harbour Press", place: "#harbour-rota" };
+  const { digest, engine: first, linkId, seq, service, taskId } = await asked(over);
+  const named = [...Object.values(over), linkId, "slack:W1", '"W1"', '"C1"', '"U1"'];
+  const ids = { botId: "maple", taskId, linkId, seq, digest, id: taskId, query: "light" };
+  const payload = { ...ids, service: "slack", placeId: "C1", was: "maple", request: "r", on: true };
+  /** All that a connection is sent: its shell, the chat, and what every read and link call says. */
+  const heard = async (engine: Engine, credential: string) => {
+    const peer = await connect(engine.engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    peer.send({ t: "follow", stream: "shell" });
+    peer.send({ t: "follow", stream: "task", taskId });
+    const kinds = [
+      ...Object.keys(READ_SCOPES).map((kind) => ["read", kind]),
+      ...Object.keys(CALL_SCOPES)
+        .filter((kind) => kind.startsWith("serviceLinks."))
+        // Made by the owner, these would change what the others are asked about.
+        .filter((kind) => credential !== SECRET || kind === "serviceLinks.waiting")
+        .map((kind) => ["call", kind]),
+    ];
+    for (const [t, kind] of kinds) peer.send({ t, id: kind, kind, payload });
+    const frames: Record<string, unknown>[] = [];
+    const left = new Set<unknown>(kinds.map(([, kind]) => kind));
+    while (left.size > 0) {
+      const frame = await peer.next();
+      frames.push(frame);
+      left.delete(frame.id);
+    }
+    peer.socket.close();
+    const shell = frames.find(({ t }) => t === "shell");
+    expect(frames.some(({ t }) => t === "task.snapshot")).toBe(true);
+    const all = JSON.stringify(frames);
+    return { shell, names: named.filter((each) => all.includes(each)) };
+  };
+  const again = async () => {
+    const engine = await chatEngine(service, { home: first.home, clock: first.clock });
+    await soon(() => expect(waits(engine)).toMatchObject([{ seq, stands: "post" }]));
+    return engine;
+  };
+  const scopes: Scope[] = ["read", "operate", "manage"];
+  const joins = (...people: (string | null)[]) => {
+    const record = openRecord(join(first.home, "record.sqlite"));
+    const tokens: string[] = [];
+    changed(first.home, (db) => {
+      for (const person of people) {
+        if (person !== null) addPerson(db, person, person);
+        tokens.push(addDevice(record, db, person, scopes));
+      }
+    });
+    record.close();
+    return tokens;
+  };
+
+  await first.close();
+  const [unmarked] = joins(null);
+  const alone = await again();
+  // The owner's own app is told of them, so each of these would be found.
+  expect((await heard(alone, SECRET)).names).toEqual(
+    expect.arrayContaining([...Object.values(over), linkId, '"W1"', '"C1"']),
+  );
+  const told = await heard(alone, unmarked!);
+  expect(told.names).toEqual([]);
+  expect(told.shell).toMatchObject({ servicesOnceMarked: ["slack"] });
+  await alone.close();
+
+  const [manager, member] = joins("manager", "member");
+  const team = await again();
+  for (const token of [manager!, member!, unmarked!]) {
+    const { names, shell } = await heard(team, token);
+    expect(names).toEqual([]);
+    expect(shell).not.toHaveProperty("serviceLinks");
+    expect(shell).not.toHaveProperty("servicesOnceMarked");
+  }
+  // Nothing they sent changed the link or what waits.
+  expect(team.links()?.links).toMatchObject([{ id: linkId, botId: "maple", trouble: null }]);
+  expect(waits(team)).toMatchObject([{ seq, stands: "post" }]);
 });
 
 it("#4187: an answer that goes to its person alone never waits", async () => {

@@ -379,8 +379,8 @@ it("#4187: a way back that came too late says so where nothing waits for it", as
 });
 
 it.each([
-  ["slack", "Adding Slack didn't finish. Press Cancel, then add Slack again."],
-  ["discord", "Adding Discord didn't finish. Press Cancel, then add Discord again."],
+  ["slack", "Adding Slack didn't finish."],
+  ["discord", "Adding Discord didn't finish."],
 ] as const)(
   "#6401: one the engine still waits for says how to start over, until that linking goes on (%s)",
   async (service, unfinished) => {
@@ -402,6 +402,27 @@ it.each([
     await at.says({ linking: asks({ ...DIRECT, service }), linkingId: `${service}-2` });
     expect(titles()[0]).toMatch(/^Let Otto answer/);
     expect(words(tree!.root)).not.toContain(unfinished);
+  },
+);
+
+it.each(["the list", "its page"])(
+  "#9531: one that didn't finish is started again from %s, with one press",
+  async (from) => {
+    const linking: ServiceLinking = { step: "browser", service: "slack" };
+    const at = await shows({ linking, linkingId: "slack-1" }, LATE);
+    if (from === "its page") await at.opens("slack");
+    at.invoke.mockImplementationOnce(async () => {
+      await at.says({ linking, linkingId: "slack-2" });
+    });
+    await press({ "data-again": "" });
+    expect(at.invoke.mock.calls.map(([command]) => command)).toMatchObject([
+      { type: "startServiceLink", service: "slack" },
+    ]);
+    // Its page says what to press in the browser now, beside Cancel alone.
+    expect(alerts()).toEqual([]);
+    expect(words(tree!.root)).toContain(SERVICE_WORDS.waitBrowser.slack);
+    expect(button("Cancel")).toBeDefined();
+    expect(tree!.root.findAllByProps({ "data-again": "" })).toEqual([]);
   },
 );
 
