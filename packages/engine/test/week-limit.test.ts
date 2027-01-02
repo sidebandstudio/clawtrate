@@ -277,6 +277,84 @@ describe("a bot's week", () => {
 });
 
 describe("a bot's weekly limit", () => {
+  it("#9520: asked for a limit in money, a bot says what it used last week, as a limit would have counted it, and asks for a number", async () => {
+    const e = engine();
+    const asks = async (botId = "otto") => {
+      const from = e.asked(botId);
+      const context = { ...e.tools(botId, from), now: () => e.now() } as ToolContext;
+      const said = await setWeekLimit.run({}, context);
+      e.end(from.turnId);
+      return typeof said === "string" ? said : said.text;
+    };
+    const [NONE, NOTHING_MADE] = [
+      "Clawtrate has no limit in money. Say so in one sentence, and that you can have a weekly limit in tokens instead. ",
+      "Name no sum of money and work none out. Nothing was changed.",
+    ];
+    const last = (used: string) =>
+      `${NONE}Then say that last week, Monday to Sunday, you used ${used} tokens, and ask how many you may use in a week. ${NOTHING_MADE}`;
+    const before = weekOf(WEEK.from - 1);
+    const countedFrom = (at: number) =>
+      e.raw((db) =>
+        db.prepare("UPDATE meta SET value = ? WHERE key = 'usage_counted_from'").run(String(at)),
+      );
+    countedFrom(before.from);
+    // Either side of both of that week's edges, and another bot's in it.
+    e.set(before.from - MINUTE);
+    e.ran(9_000_000);
+    e.set(before.from);
+    e.ran(1_000_000);
+    e.ran(5_000_000, "fern");
+    e.set(WEEK.from - MINUTE);
+    e.ran(2_050_000);
+    // A limit that week would have been reached at just what both of its runs used.
+    for (const [tokens, reached] of [
+      [3_050_000, true],
+      [3_050_001, false],
+      // The number the bot says.
+      [3_100_000, false],
+    ] as const) {
+      e.limit({ tokens });
+      expect(e.week(), String(tokens)).toMatchObject({ used: 3_050_000, reached });
+    }
+    e.limit(null);
+    e.set(T0);
+    e.ran(70_000);
+    expect(await asks()).toBe(last("about 3.1 million"));
+    expect(await asks("fern")).toBe(last("about 5 million"));
+    // Counted from inside that week, as for someone who began to use Clawtrate then.
+    countedFrom(before.from + DAY_MS);
+    expect(await asks()).toBe(last("at least 3 million"));
+    // The next week it is this one's, where the run that asked said nothing of what it used.
+    e.set(WEEK.to + HOUR);
+    expect(await asks()).toBe(last("at least 70,000"));
+    // None that week, or less than a limit can be.
+    e.set(weekOf(WEEK.to).to + HOUR);
+    expect(await asks()).toBe(`${NONE}${NOTHING_MADE}`);
+  });
+
+  it("#9520: someone who may not manage the bot is told no number, and a bot with a limit names that", async () => {
+    const e = engine();
+    e.set(WEEK.from - HOUR);
+    e.ran(3_050_000);
+    e.set(T0);
+    const said = async (from: Started) => {
+      const context = { ...e.tools("otto", from), now: () => e.now() } as ToolContext;
+      const text = await setWeekLimit.run({}, context);
+      return typeof text === "string" ? text : text.text;
+    };
+    const { events } = e.send("message.send", { taskId: e.main(), text: "Go" }, MEMBER);
+    const theirs = { taskId: e.main(), turnId: e.begun(events) };
+    e.begin(theirs.turnId);
+    expect(await said(theirs)).toContain("no limit in money");
+    expect(await said(theirs)).not.toContain("last week");
+    e.end(theirs.turnId);
+    const own = e.asked();
+    expect(await said(own)).toContain("last week, Monday to Sunday, you used at least 3 million");
+    e.limit({ tokens: 4_000_000 });
+    expect(await said(own)).toContain("is the nearest: 4,000,000 tokens");
+    expect(await said(own)).not.toContain("last week");
+  });
+
   it("#4659: a person who may manage the bot sets it with bot.update, every week or this week only, Pause or Warn, and removes it", () => {
     const e = engine();
     expect(e.shown()).toBeNull();

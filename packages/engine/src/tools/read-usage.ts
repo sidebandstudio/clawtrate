@@ -6,7 +6,7 @@ import { subscriptionName } from "../subscriptions/record.ts";
 import { ownersTurn, wordsMayManage } from "../turns/speaker.ts";
 import { holding, tokensText, weekOf } from "../turns/week-limit.ts";
 import { isOffered, type LimitWindow, type ShellSubscription } from "../wire/frames.ts";
-import { defineTool, refuse } from "./tool.ts";
+import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 const NOT_THEIRS = "Only a Manager or the owner can see this.";
 /** The bots named; the rest are counted. */
@@ -39,6 +39,14 @@ function left({ limits, out }: Pick<ShellSubscription, "limits" | "out">, zone: 
   return `${windows.join("; ")} (as of ${clockTime(limits.seenAt, zone)})`;
 }
 
+/** Whether what the bots used may be told in this run: only to a person it is for. */
+export const mayReadUse = ({ record, turnId }: ToolContext): boolean =>
+  record.view(
+    (state) =>
+      wordsMayManage(state, turnId) &&
+      (turnId === undefined || state.team() || ownersTurn(state, turnId)),
+  );
+
 export const readUsage = defineTool({
   name: "read_usage",
   description:
@@ -50,13 +58,8 @@ export const readUsage = defineTool({
     "Answer with the numbers that were asked for, in a sentence or two.",
   input: {},
   run(_input, context) {
-    const { record, turnId } = context;
-    const may = record.view(
-      (state) =>
-        wordsMayManage(state, turnId) &&
-        (turnId === undefined || state.team() || ownersTurn(state, turnId)),
-    );
-    if (!may) return refuse(NOT_THEIRS);
+    const { record } = context;
+    if (!mayReadUse(context)) return refuse(NOT_THEIRS);
     const at = (context.now ?? Date.now)();
     const zone = ownZone();
     const plans = record

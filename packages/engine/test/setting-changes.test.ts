@@ -2434,7 +2434,7 @@ describe("#9113: a bot's limits raised or taken off", () => {
   it("#9121: a limit in money changes nothing: the bot says there is none, which is nearest, and names no sum", async () => {
     const s = limited();
     expect(await s.call(setWeekLimit, {})).toBe(
-      "Clawtrate has no limit in money. Say so in one sentence, and that your weekly limit in tokens is the nearest: 1,000,000 tokens this week only, and only warns. Name no sums and work none out. Nothing was changed.",
+      "Clawtrate has no limit in money. Say so in one sentence, and that your weekly limit in tokens is the nearest: 1,000,000 tokens this week only, and only warns. Name no sum of money and work none out. Nothing was changed.",
     );
     expect([s.cards, s.lines()]).toEqual([[], []]);
     expect(s.ada().weekLimit).toEqual(s.kept);

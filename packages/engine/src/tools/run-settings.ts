@@ -17,6 +17,7 @@ import {
   holding,
   isWeekLimitAsked,
   tokensText,
+  weekOf,
   type KeptWeekLimit,
 } from "../turns/week-limit.ts";
 import {
@@ -29,6 +30,7 @@ import {
 } from "../wire/frames.ts";
 import { OTHER_BOT, otherBot } from "./asked-bots.ts";
 import { changeSetting, runAsks } from "./change-setting.ts";
+import { mayReadUse } from "./read-usage.ts";
 import { ofPerson } from "./subscriptions.ts";
 import {
   defineTool,
@@ -421,8 +423,30 @@ export const setRunLimit = defineTool({
   },
 });
 
+/**
+ * What the bot used in the week before the one of `at`, as its weekly limit counts it, to choose one
+ * by; "" when that is less than a limit can be. Rounded up, so a limit of that number would have
+ * held it; down where not every run said what it used.
+ */
+function lastWeek(context: ToolContext, at: number): string {
+  if (!mayReadUse(context)) return "";
+  const now = weekOf(at).from - 1;
+  const read = context.record.readers()["bot.week"]!({ botId: context.botId, now });
+  if ("refused" in read) return "";
+  const { used, unreported, partly, countedFrom } = read.value as unknown as BotWeek;
+  if (used < WEEK_TOKENS_MIN) return "";
+  const whole = unreported + partly === 0 && countedFrom === null;
+  const step = 10 ** (String(used).length - 2);
+  const round = (whole ? Math.ceil : Math.floor)(used / step) * step;
+  const tokens = round < 1e6 ? tokensText(round) : `${tokensText(round / 1e6)} million`;
+  return (
+    `Then say that last week, Monday to Sunday, you used ${whole ? "about" : "at least"} ${tokens} ` +
+    "tokens, and ask how many you may use in a week. "
+  );
+}
+
 /** What the bot says to a limit in money, which there is none of: the nearest one, with its link. */
-function noMoneyLimit(bot: BotRow, now: KeptWeekLimit | undefined): ToolResult {
+function noMoneyLimit(bot: BotRow, now: KeptWeekLimit | undefined, last: string): ToolResult {
   const week = countsTokens(bot.agent);
   const nearest = !week
     ? "you can have a limit on runs a day instead"
@@ -432,7 +456,8 @@ function noMoneyLimit(bot: BotRow, now: KeptWeekLimit | undefined): ToolResult {
   return {
     text:
       `Clawtrate has no limit in money. Say so in one sentence, and that ${nearest}. ` +
-      "Name no sums and work none out. Nothing was changed.",
+      (week && now === undefined ? last : "") +
+      "Name no sum of money and work none out. Nothing was changed.",
     setting: { part: week ? "week-limit" : "run-limit" },
   };
 }
@@ -463,7 +488,7 @@ export const setWeekLimit = defineTool({
     const { bot } = own(context);
     const { botId, turnId } = context;
     const at = (context.now ?? Date.now)();
-    if (tokens === undefined) return noMoneyLimit(bot, holding(bot, at));
+    if (tokens === undefined) return noMoneyLimit(bot, holding(bot, at), lastWeek(context, at));
     const held = holding(bot, at);
     if (held !== undefined && (tokens === 0 || tokens > held.tokens)) {
       const to = tokens === 0 ? null : { ...held, tokens };
