@@ -2170,6 +2170,7 @@ export const Rail = memo(function Rail({
     const stillHere = captureChat();
     void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
+      if (bridge.getState().botHomeId !== botHomeId) return;
       haptic("return");
       goneFromArchive(task);
       setAnnouncement(TASK_SAID.restored(task.title));
