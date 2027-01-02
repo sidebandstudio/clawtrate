@@ -42,9 +42,9 @@ export const HighlightClass = (
   globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
 ).Highlight;
 
-/** Hidden reaction tips, the page loader and a block's Show all are not conversation text. */
+/** Skip screen reader labels, reaction tips, the page loader and a block's Show all. */
 const UNSEEN =
-  '.reaction-tip, .reply-code > .unfold, [data-testid="earlier-loading"], [data-testid="earlier-not-shown"]';
+  '.visually-hidden, .reaction-tip, .reply-code > .unfold, [data-testid="earlier-loading"], [data-testid="earlier-not-shown"]';
 
 /** The nearest ancestor of `node` under `root` that is not laid out inline: its block. */
 function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Element {
@@ -147,7 +147,7 @@ export function findRanges(root: Element, needle: string, skip?: string, fold = 
  * Every match in the chat, in its order. One in the end of a block of code behind Show all has no
  * text to mark yet: it stands as an empty range at the end of the block's `pre`.
  */
-function findInChat(root: Element | null, needle: string): Range[] {
+export function findInChat(root: Element | null, needle: string): Range[] {
   if (!root) return [];
   const ranges = findRanges(root, needle, UNSEEN, foldAccents);
   const folded = [...root.querySelectorAll(".reply-code > pre")].flatMap((pre) => {

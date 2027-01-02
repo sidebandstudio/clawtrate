@@ -8,7 +8,7 @@ import type * as ReactDom from "react-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { messageQuotes } from "../../engine/src/turns/quotes.ts";
-import { findRanges } from "../src/Find.tsx";
+import { findInChat, findRanges } from "../src/Find.tsx";
 import { Markdown } from "../src/Markdown.tsx";
 import { ReplyFiles } from "../src/ReplyFiles.tsx";
 import { passage, QuoteNavigation, SentReplyQuotes } from "../src/ReplyQuotes.tsx";
@@ -341,6 +341,35 @@ describe("a kept quote", () => {
       await act(() => renderer.unmount());
     }
   });
+});
+
+it("#7170: Find ignores the screen reader heading in Main but counts visible titles and messages", () => {
+  const { unit, md } = drawn("Otto checked the beds.");
+  const heading = unit.ownerDocument.createElement("h1");
+  heading.className = "task-line visually-hidden";
+  heading.textContent = "Otto";
+  unit.prepend(heading);
+  // This DOM walks the requested node types but leaves the TreeWalker filter to us.
+  vi.stubGlobal("document", {
+    ...document,
+    createTreeWalker(root: Node, show: number, filter: (node: Node) => number) {
+      const walk = unit.ownerDocument.createTreeWalker(root, show);
+      return {
+        nextNode() {
+          let node = walk.nextNode();
+          while (node && filter(node) === NodeFilter.FILTER_REJECT) node = walk.nextNode();
+          return node;
+        },
+      };
+    },
+  });
+  const matches = findInChat(unit, "Otto");
+  expect(matches).toHaveLength(1);
+  expect(md.contains(matches[0]!.startContainer)).toBe(true);
+  heading.textContent = "Cleo";
+  expect(findInChat(unit, "Cleo")).toHaveLength(0);
+  heading.classList.remove("visually-hidden");
+  expect(findInChat(unit, "Cleo")).toHaveLength(1);
 });
 
 describe("what the count says of a reply", () => {
