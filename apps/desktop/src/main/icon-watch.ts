@@ -66,7 +66,8 @@ export function afterIconStood(
  * start again in the turn after that answer, which makes the icon, whatever became of it. Only a
  * start that stands still never gets there. They are let go sooner when a bot is at work already or
  * the engine doesn't say, and after `most` at the latest: such a start isn't ended. While something
- * else holds them or ends the app (`held`), they are left to that.
+ * else holds them or ends the app (`held`), they are left to that. `stands`: this still holds them,
+ * and lets them go itself, so that the end of another pause leaves them.
  */
 export function holdForIcon(
   engine: Pick<DesktopEngine, "pauseRuns"> | null,
@@ -74,9 +75,10 @@ export function holdForIcon(
   working: () => boolean,
   held: () => boolean,
   most = HOLD_ICON_MS,
-): () => Promise<boolean> {
-  if (held()) return async () => false;
-  let over = false;
+): (() => Promise<boolean>) & { stands: () => boolean } {
+  let over = held();
+  const stands = () => !over;
+  if (over) return Object.assign(async () => false, { stands });
   const letGo = () => {
     if (over) return;
     over = true;
@@ -95,11 +97,12 @@ export function holdForIcon(
       letGo();
       return false;
     });
-  return async () => {
-    const mayEnd = (await Promise.race([none, late.promise])) && !over && !working() && !held();
+  const mayEnd = async () => {
+    const may = (await Promise.race([none, late.promise])) && !over && !working() && !held();
     setImmediate(letGo);
-    return mayEnd;
+    return may;
   };
+  return Object.assign(mayEnd, { stands });
 }
 
 /** Calls `make`, which makes the icon, with the thread beside it when `watch` is given. */

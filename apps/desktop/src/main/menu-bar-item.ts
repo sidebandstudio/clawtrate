@@ -130,8 +130,9 @@ export function createMenuBarItem(
     get active() {
       return current !== null;
     },
+    /** There, or made in a moment: the app needs no Dock icon in its place. */
     get present() {
-      return tray !== undefined;
+      return tray !== undefined || later;
     },
     /** The Mac host's local callback. Never supplied by the renderer. */
     activity(actor: ComputerActivity | null) {

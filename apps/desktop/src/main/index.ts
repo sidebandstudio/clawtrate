@@ -987,6 +987,10 @@ let sessionAsked = false;
 let restarting = 0;
 /** What the updater holds in the engine now, if anything: the runs, or answers to bots as well. */
 let updateHolds: "runs" | "answers" | undefined;
+/** Holds new runs from the start until the menu bar icon is made. */
+let iconHold: ReturnType<typeof holdForIcon> | undefined;
+/** Ends a pause of the runs. While they wait for the icon too, its hold lets them go. */
+const letRunsGo = async () => (iconHold?.stands() ? undefined : engineProcess?.pauseRuns(false));
 /** How long a restart for an update waits for a connection its question lost. */
 const LINK_BACK_MS = 30_000;
 // An engine starts no run while the Windows session ends: each would only be cut off. A question
@@ -1007,7 +1011,7 @@ onSessionEnd(app, {
     // The app quits all the same, so what it holds stays held.
     if (quitting) return;
     // A restart under way may have a pause of its own.
-    if (!restarting || !updateHolds) void engineProcess?.pauseRuns(false);
+    if (!restarting || !updateHolds) void letRunsGo();
   },
 });
 
@@ -1934,8 +1938,9 @@ async function startInterface(): Promise<void> {
       updateHolds = on ? (holdsAnswers ? "answers" : "runs") : undefined;
       // The end of the Windows session paused them too, until the person keeps it. It holds no answers.
       if (!on && sessionAsked) return heldAnswers ? engineProcess?.pauseRuns(true) : undefined;
+      if (!on) return letRunsGo();
       const pause = async () => engineProcess?.pauseRuns(on, startsOnly, holdsAnswers);
-      if (!on || !thisMac || !engine || !(startsOnly || holdsAnswers)) return pause();
+      if (!thisMac || !engine || !(startsOnly || holdsAnswers)) return pause();
       // Include runs which began just before the pause, even while the dialog blocked main, and
       // answers taken just before they were held. Only on a Mac does the question block main.
       const { local } = engine;
@@ -2929,7 +2934,7 @@ async function startInterface(): Promise<void> {
     app.on("browser-window-created", refresh);
     menuItem.wait(iconLater);
     refresh();
-    const mayEnd =
+    iconHold =
       stood?.watch === true && !hidden
         ? holdForIcon(
             engineProcess,
@@ -2938,9 +2943,9 @@ async function startInterface(): Promise<void> {
             () => !menuState()?.discovery.tasksRead || workHold(menuState()) !== null,
             () => quitting || endingSession || sessionAsked || updateHolds !== undefined,
           )
-        : null;
+        : undefined;
     const makeLater = async () => {
-      const watch = await mayEnd?.();
+      const watch = await iconHold?.();
       // No wait from here to the icon: new runs are held until this turn is over (`holdForIcon`).
       menuItem.wait(false);
       const closed = !window || putAway;
@@ -3202,7 +3207,7 @@ const windowsOwner = () =>
 function stayOpen(choice: "keep" | "cancel"): void {
   // It may have been an update's, which paused them. On Windows a restart under way lets go of its
   // own pause, and the end of the session keeps its.
-  if (!restarting && !sessionAsked) void engineProcess?.pauseRuns(false);
+  if (!restarting && !sessionAsked) void letRunsGo();
   // Stop can request a quit after the last window has already closed. No close
   // event remains to show local work, and the temporary item has gone.
   if (window && !putAway) return;

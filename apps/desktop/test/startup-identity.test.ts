@@ -4896,6 +4896,51 @@ describe("#9494: the menu bar icon macOS may never finish", () => {
     expect(recorded.tray!.map(({ label }) => label)).toContain("Open Clawtrate");
   });
 
+  it("#9494: a quit or an update's restart called off before the icon leaves new runs held until it is there", async () => {
+    const info = await import("../src/main/update/build-info.ts");
+    const updating = vi.spyOn(info, "startDesktopUpdates");
+    onTestFinished(() => updating.mockRestore());
+    recorded.ask.mockReturnValue(1);
+    const watch = await ownStart({
+      before: async () => {
+        const { webContents } = recorded.windows[0]!;
+        const sender = { sender: webContents, senderFrame: webContents.mainFrame };
+        const unsent = recorded.handlers.get("clawtrate:unsent")!;
+        unsent(sender, true, ["engine:none|agent:a:main"]);
+        expect(quit()).toBe(true);
+        expect(recorded.ask).toHaveBeenCalledOnce();
+        const { pauseRuns } = updating.mock.calls[0]![0];
+        await pauseRuns!(true);
+        await pauseRuns!(false);
+      },
+    });
+    expect(early).toEqual({ icons: 0, asked: ["engine.pauseRuns true", "engine.pauseRuns true"] });
+    expect(watch).toMatchObject({ app: dataDir });
+    expect([recorded.trayCreated, pauses().slice(2)]).toEqual([1, ["engine.pauseRuns false"]]);
+    // From then on a quit called off lets them go itself.
+    expect(quit()).toBe(true);
+    expect(pauses().slice(3)).toEqual(["engine.pauseRuns false"]);
+  });
+
+  it("#9494: a bot that used the Mac and ended before the icon, after a login nobody opened, leaves no Dock icon", async () => {
+    const make = vi.spyOn(await import("../src/main/menu-bar-item.ts"), "createMenuBarItem");
+    onTestFinished(() => make.mockRestore());
+    let dock: boolean | undefined;
+    await ownStart({
+      atLogin: true,
+      before: async () => {
+        const item = make.mock.results[0]!.value;
+        item.activity({ kind: "bot", name: "Otto", stop: vi.fn() });
+        item.activity(null);
+        await turns();
+        dock = recorded.dockVisible;
+      },
+    });
+    expect([dock, recorded.dockVisible, recorded.quits]).toEqual([false, false, 0]);
+    expect(recorded.trayCreated).toBe(2);
+    expect(recorded.tray!.map(({ label }) => label)).toContain("Open Clawtrate");
+  });
+
   it("#9494: no bot starts again when the person logs out before the icon", async () => {
     await ownStart({ meanwhile: () => emit("shutdown") });
     expect(pauses()).toEqual(["engine.pauseRuns true"]);
