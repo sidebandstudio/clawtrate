@@ -1471,6 +1471,27 @@ export function handedRetryOver(state: StateView, turnId: string, at: number): N
   return targetEnded(state, handed, "failed");
 }
 
+const FILES_LINE = "Files handed over: ";
+const CUT_REPLY = new RegExp(`…(?:\\n\\n${FILES_LINE}[^\\n]*)?$`);
+
+/** Whether `text`, an answer as it came back (`replyGiven`), was cut: `cutAtWord` marks it so. */
+export const isCutReply = (text: string): boolean => CUT_REPLY.test(text);
+
+/**
+ * What a bot that asked is given of an answer: its words, cut to `most` characters if given, then the names of
+ * the files handed over with it. The files stay in the task they were handed over in.
+ */
+export function replyGiven(messages: Message[], most?: number): string {
+  const whole = replyWords(messages);
+  const words = most === undefined ? whole : cutAtWord(whole, most);
+  // A name can hold a line break, and they all stand on one line.
+  const files = new Set(
+    messages.flatMap(({ file }) => (file === null ? [] : [file.name.replace(/\s+/g, " ")])),
+  );
+  const named = files.size > 0 ? `${FILES_LINE}${[...files].join(", ")}` : "";
+  return [words, named].filter(Boolean).join("\n\n");
+}
+
 /** A first turn's own words, before the cut for delivery. */
 export function replyWords(messages: Message[]): string {
   return messages
@@ -1641,7 +1662,7 @@ function keptAnswer(state: StateView, source: Task, turn: Turn): string | undefi
 /**
  * The reply of `turn`, its handoff's first, come back late to the task that started it: a message
  * there from the bot it went to, keeping the task it came from, with no turn of its own. The next
- * turn there gives it to the agent's program. Nothing for a turn with no words, or a task that is
+ * turn there gives it to the agent's program. Nothing for a turn with no words or files, or a task that is
  * gone or archived. `turn` may be a retry of the first: its words are those of the attempt that
  * answered, for a person's message handed to the bot never a file's caption (`messageBotReply`).
  * `unfinished`: the engine's word that it ended without finishing, sent in the reply's place.
@@ -1656,7 +1677,11 @@ export function lateReply(
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return [];
   const said = state.messageBotReply(source.id, turn.taskId);
-  const reply = cutAtWord(replyWords(said), MAX_REPLY_CHARS);
+  // For a person's message handed to the bot, files alone are no answer (`handedTo`).
+  const reply =
+    handoff.tool === "person"
+      ? cutAtWord(replyWords(said), MAX_REPLY_CHARS)
+      : replyGiven(said, MAX_REPLY_CHARS);
   const instead = unfinished ?? (reply === "" ? undefined : keptAnswer(state, source, turn));
   const words = instead ?? reply;
   if (words === "") return [];
@@ -1789,10 +1814,7 @@ export function replyRun(
   if (teamRunRefusal(state, turn.id) !== undefined) return late();
   if (state.bot(source.botId)?.failure === "missing") return late();
   if (whyNotRunnable(state, source) !== undefined) return late();
-  const answer = cutAtWord(
-    replyWords(state.messageBotReply(source.id, turn.taskId)),
-    MAX_REPLY_CHARS,
-  );
+  const answer = replyGiven(state.messageBotReply(source.id, turn.taskId), MAX_REPLY_CHARS);
   const instead = unfinished ?? (answer === "" ? undefined : keptAnswer(state, source, turn));
   const reply = instead ?? answer;
   if (reply === "") return none;

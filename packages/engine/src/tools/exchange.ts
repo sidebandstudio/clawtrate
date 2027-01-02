@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { toMessages } from "../state.ts";
 import { cutForWire } from "../tasks/state.ts";
 import { askedOfCall, keptInput } from "../turns/call-asked.ts";
-import { replyWords } from "../turns/commands.ts";
+import { isCutReply, replyWords } from "../turns/commands.ts";
 import { latestAttempt } from "../turns/state.ts";
 import { answerOf, REPLY_GIVEN } from "../turns/task-result.ts";
 import type { Reader } from "../types.ts";
@@ -87,7 +87,7 @@ export function wordsOf(
         .get(taskId, at);
       const text = String(copy?.text ?? "");
       // `cutAtWord` cut it as it came back, keeping at least half, and says so with its last mark.
-      const cut = text.endsWith("…") && text.length >= MAX_REPLY_CHARS / 2;
+      const cut = isCutReply(text) && text.length >= MAX_REPLY_CHARS / 2;
       return { text, files: [], ...(cut && { cut }) };
     }
     const call = db

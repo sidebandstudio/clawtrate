@@ -111,6 +111,10 @@ export const saidWords = (task: string, turn: string) => `EXISTS (SELECT 1 FROM 
   WHERE m.task_id = ${task} AND m.turn_id = ${turn}
     AND m.role = 'bot' AND trim(m.text, '${REPLY_WHITESPACE}') <> '')`;
 
+/** In SQL, whether the bot handed over a file in the run `turn` of the task `task`. */
+export const sentFile = (task: string, turn: string) => `EXISTS (SELECT 1 FROM messages m
+  WHERE m.task_id = ${task} AND m.turn_id = ${turn} AND m.role = 'bot' AND m.file_json IS NOT NULL)`;
+
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
     'why', why, 'retryTurnId', retry_turn_id, 'week', json(week_json), 'triedAt', (SELECT CAST(value AS INTEGER)
@@ -143,8 +147,7 @@ const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
     ELSE (SELECT CASE WHEN r.status IN ('failed', 'stopped') THEN r.status
       WHEN r.status = 'finished' AND h.reply_back = ${REPLY_GIVEN} THEN 'replied'
       WHEN r.status = 'finished' AND NOT ${saidWords("h.task_id", "r.id")}
-        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = r.id
-          AND m.role = 'bot' AND m.file_json IS NOT NULL) THEN 'no-reply' END
+        AND NOT ${sentFile("h.task_id", "r.id")} THEN 'no-reply' END
       FROM turns r WHERE r.id = h.turn_id) END`;
 
 /**

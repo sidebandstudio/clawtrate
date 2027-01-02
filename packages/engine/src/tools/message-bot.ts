@@ -4,7 +4,6 @@ import { heldForTeam } from "../bots/team-stop.ts";
 import { botCanReceive } from "../bots/index.ts";
 import { neverMade, sameName, whyNotReady } from "../bots/record.ts";
 import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
-import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
 import { keysReviewed } from "./key-review.ts";
@@ -15,6 +14,7 @@ import {
   readOutgoing,
   takeOutgoing,
 } from "./outgoing.ts";
+import { replyGiven } from "../turns/commands.ts";
 import { chatGoing } from "../turns/chat-note.ts";
 import type { StoredEvent } from "../types.ts";
 import {
@@ -388,15 +388,15 @@ export const messageBot = defineTool({
       return naming(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
     }
     const messages = context.record.view((state) => state.messageBotReply(context.taskId, taskId));
-    const reply = messages.map((each) => each.text).join("\n\n");
-    if (reply.trim() === "") return naming(`${started} Its turn finished without a reply.`);
+    const reply = replyGiven(messages);
+    if (reply === "") return naming(`${started} Its turn finished without a reply.`);
     if (keptFromCall(context, [taskId]) !== undefined) {
       // Said in the chat too, as one that comes later is, for the person to see.
       context.commit("handoff.late", { taskId });
       return naming(cantPassOn(target.name));
     }
     context.commit("handoff.replied", { taskId });
-    const preview = cutAtWord(reply, MAX_REPLY_CHARS);
+    const preview = replyGiven(messages, MAX_REPLY_CHARS);
     const first = messages[0];
     const cut = preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS;
     if (caller && first && cut) {
