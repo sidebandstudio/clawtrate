@@ -16,3 +16,15 @@ it("#8651: Slack and Discord keep the reason without a computer, Voice or Update
     }
   }
 });
+
+it("#9306: Slack and Discord keep the reason without a link to their own page in Connections", () => {
+  for (const show of [toSlackText, toDiscordText]) {
+    for (const service of ["slack", "discord"]) {
+      const link = `[Open it in Connections](clawtrate-setting:place/connections/one "${service}")`;
+      expect(show("Clawtrate can connect it. " + link)).toBe(
+        "Clawtrate can connect it. This link is unavailable here.",
+      );
+      expect(show("`" + link + "`")).toBe("`" + link + "`");
+    }
+  }
+});

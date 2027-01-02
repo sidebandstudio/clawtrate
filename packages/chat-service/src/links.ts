@@ -44,7 +44,7 @@ export function namesAnother(name: string, url: string): boolean {
 /** A place in an app has no action in a channel. Leave the bot's explanation intact. */
 export function withoutPlaceLinks(words: string): string {
   return words.replace(
-    /\[[^[\]\n]{1,128}\]\(clawtrate-setting:place\/[a-z-]{1,64}(?:\/[\w-]{1,128}){1,3}\)/g,
+    /\[[^[\]\n]{1,128}\]\(clawtrate-setting:place\/[a-z-]{1,64}(?:\/[\w-]{1,128}){1,3}(?: "[\w-]{1,64}")?\)/g,
     "This link is unavailable here.",
   );
 }
