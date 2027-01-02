@@ -15,7 +15,6 @@ import {
   cleanLine,
   cutText,
   emptyActivity,
-  guessKind,
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
@@ -106,9 +105,7 @@ export const ownDocument = (message: Message, file: TaskFile) =>
   !message.cantChange &&
   message.handed !== false &&
   !isShownPictureType(file.type) &&
-  file.type !== "application/vnd.clawtrate.page" &&
-  (file.type === "application/pdf" ||
-    !["audio", "video", "picture"].includes(guessKind(file.name)));
+  file.type !== "application/vnd.clawtrate.page";
 
 /** The files a person sent with a message, as a screen draws them. */
 const attachmentsOf = (message: Message, delivered: boolean) =>
