@@ -2407,9 +2407,10 @@ export interface WorkItem {
    * With `engineTool`, once the call did what it was asked: the title of the record it acted on, as
    * the record had it at the call (a task's name, a page's, a file's, a check-in's, a made bot's).
    * For a saved Gmail draft, who it is to: the first address and how many others. None on a failed
-   * call, or a tool without such a record, with three exceptions: a sign-in and an install name their
+   * call, or a tool without such a record, with four exceptions: a sign-in and an install name their
    * agent from the start, a list of T3 Code's threads with no project names T3 Code from the start,
-   * and a failed draft that Gmail may have saved all the same keeps who it is to.
+   * a failed draft that Gmail may have saved all the same keeps who it is to, and a file that
+   * couldn't be sent keeps the name the bot asked for.
    */
   engineTitle?: string;
   /**

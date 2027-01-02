@@ -98,7 +98,7 @@ async function run(peer: Peer, botId: string, title: string): Promise<Frame> {
 }
 
 describe("the engine's own calls, with the scripted agent", () => {
-  it("marks each call its handler took with the tool and the record's title, a failed one without a title", async () => {
+  it("marks each call its handler took with the tool and the record's title, and a file that couldn't be sent with its name", async () => {
     const { peer, botId } = await engineWith([
       [
         { type: "tool", id: "read", tool: "read_task", input: {} },
@@ -111,8 +111,8 @@ describe("the engine's own calls, with the scripted agent", () => {
     expect(calls(shown)).toEqual([
       { id: "read", status: "completed", engineTool: "read_task", engineTitle: "Harbour notes" },
       { id: "sent", status: "completed", engineTool: "send_file", engineTitle: "chart.png" },
-      // Answered by the engine, refused: its mark stays, with no title.
-      { id: "missing", status: "failed", engineTool: "send_file" },
+      // Answered by the engine, refused: its mark stays, with the name the bot asked for.
+      { id: "missing", status: "failed", engineTool: "send_file", engineTitle: "none.png" },
     ]);
   });
 
@@ -134,6 +134,40 @@ describe("the engine's own calls, with the scripted agent", () => {
         engineTitle: save.text,
         existed: true,
       },
+    ]);
+  });
+
+  it("#9603: a file that couldn't be sent is named, also where the bot asks before it sends one, and one the person declined is not", async () => {
+    const send = (id: string, path: string): ScriptStep => ({
+      type: "tool",
+      id,
+      tool: "send_file",
+      input: { path },
+    });
+    const { peer, botId } = await engineWith([
+      [send("missing", "out/none.png"), send("declined", "out/chart.png")],
+    ]);
+    const askFirst = { add: ["mcp__clawtrate__send_file"] };
+    const set = await command(peer, "bot.update", { botId, edit: { askFirst } });
+    expect(set).toMatchObject({ ok: true });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Harbour notes" }));
+    await command(peer, "message.send", { taskId, text: "Go" });
+    let asked: Frame | undefined;
+    while (asked === undefined) {
+      peer.send({ t: "follow", stream: "task", taskId });
+      const shown = await until(
+        peer,
+        (each) => each.t === "task.snapshot" && each.taskId === taskId,
+      );
+      peer.send({ t: "unfollow", stream: "task", taskId });
+      asked = (shown.requests as Frame[])[0];
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const { turnId, id: requestId } = asked;
+    await command(peer, "request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+    expect(calls(await ended(peer, taskId))).toEqual([
+      { id: "missing", status: "failed", engineTool: "send_file", engineTitle: "none.png" },
+      { id: "declined", status: "failed", engineTool: "send_file" },
     ]);
   });
 
