@@ -2163,6 +2163,14 @@
   .r-log time {
     font-size: 13px;
   }
+
+  /* How a run went, on two lines before it is cut. */
+  .r-history .r-row-line:not([data-waits]) {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 }
 
 /* On a small phone the skipped date needs the avatar's column too. Keep the
