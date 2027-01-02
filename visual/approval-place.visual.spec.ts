@@ -1,6 +1,7 @@
 // A bot asks to read one file, or to search one folder (#5833): the card names it, with its folder
 // under the title, and Needs you leads with the same words and says where it is, at 1440 and at
-// phone width, dark then light. The cards are the engine client's own fold of made-up requests
+// phone width, dark then light. A change of a file keeps the file's name once it is answered (#9590).
+// The cards are the engine client's own fold of made-up requests
 // (packages/engine-client/src/fold/cards.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Task, Transcript } from "../packages/core/src/index.ts";
@@ -27,7 +28,13 @@ const SEARCHES: RequestAction = {
 };
 
 /** Otto's task with one open card for the request. */
-async function asked(page: Page, prompt: string, action: RequestAction, theme: "dark" | "light") {
+async function asked(
+  page: Page,
+  prompt: string,
+  action: RequestAction,
+  theme: "dark" | "light",
+  over?: Pick<AgentRequest, "status" | "answer">,
+) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   const request: AgentRequest = {
@@ -44,6 +51,7 @@ async function asked(page: Page, prompt: string, action: RequestAction, theme: "
     status: "open",
     answer: null,
     createdAt: NOW.getTime() - 50_000,
+    ...over,
   };
   const card = approvalCard(request, "otto");
   await page.evaluate(
@@ -87,6 +95,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await card.getByText("Details", { exact: true }).click();
         await expect(card.getByText("~/Documents/Invoices", { exact: true })).toBeVisible();
         await picture(card, `approval-place-search-${theme}-${size.name}.png`);
+      });
+
+      test(`#9590: a change that wasn't allowed still names its file, whole in Details, in ${theme}`, async ({
+        page,
+      }) => {
+        const note = "/srv/sam/engine/a folder with quite a long name/bots/otto/drafts/note.txt";
+        const card = await asked(
+          page,
+          "Change note.txt",
+          { kind: "file_change", paths: [note] },
+          theme,
+          { status: "answered", answer: { optionId: "decline" } },
+        );
+        await expect(card.locator(".request-line")).toHaveText("Change note.txt");
+        await picture(card, `approval-file-denied-${theme}-${size.name}.png`);
+        await card.locator("summary").first().click();
+        await expect(card.getByText(note, { exact: true })).toBeVisible();
       });
 
       test(`#5833: Needs you tells two files with one name apart, in ${theme}`, async ({
