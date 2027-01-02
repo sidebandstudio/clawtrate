@@ -53,6 +53,7 @@ function Here({
         settings,
         agent: requestAgentsPage,
         account: requestProvidersPage,
+        system: () => void bridge.invoke({ type: "openFolderSettings" }).catch(() => {}),
       },
       appUpdate,
     );

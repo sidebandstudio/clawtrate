@@ -24,6 +24,7 @@ import { ONLY_THEIRS } from "../src/chat/work.ts";
 import type { GoogleUse } from "../src/connections/accounts.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { computerTool } from "../src/tools/computer.ts";
+import { checkFolder } from "../src/tools/check-folder.ts";
 import { connectApp } from "../src/tools/connect-app.ts";
 import { createFileStore, taskFileReader } from "../src/tools/files.ts";
 import { googleTools } from "../src/tools/google.ts";
@@ -2992,6 +2993,7 @@ describe("#3617: what each role may ask for", () => {
         "connect_google",
         "computer",
         "connect_app",
+        "check_folder",
         // Opens nothing for a Member, and says who can.
         "invite_someone",
       ],
@@ -3002,6 +3004,7 @@ describe("#3617: what each role may ask for", () => {
       ...google,
       computerTool(null).tool,
       connectApp({ google: [], chat: [] }),
+      checkFolder({ desktop: "", documents: "", downloads: "" }),
       setMacAccess,
       setMacLevel,
     ];

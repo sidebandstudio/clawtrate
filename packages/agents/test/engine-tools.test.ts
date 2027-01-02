@@ -472,6 +472,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   refresh_models: { subscription: "claude" },
   list_computers: {},
   check_for_update: {},
+  check_folder: { folder: "desktop" },
   connect_app: { app: "Slack" },
   list_devices: {},
   invite_someone: {},

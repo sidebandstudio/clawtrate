@@ -21,6 +21,7 @@ import type {
   JoinWork,
   LocalWork,
   LocalWorkReply,
+  PersonFolders,
   WorkJoined,
   PauseRuns,
   RunsPaused,
@@ -48,6 +49,8 @@ export interface EngineProcessOptions<Port> {
   agents: EngineAgents;
   /** Whether it reaches the person's own home, the same at every start (`engineReachesHome`). */
   reachesHome?: boolean;
+  /** On a Mac, for one that does: where macOS has the folders it asks the person about. */
+  personFolders?: PersonFolders;
   computerHost?: ComputerHost;
   /** Starts the utility process, with no arguments of ours. */
   fork(): EngineChild<Port>;
@@ -406,6 +409,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         ...(options.computerHost && { useComputer: true as const }),
         ...(options.computerHost?.activity && { computerActivity: true as const }),
         reachesHome: options.reachesHome === true,
+        ...(options.personFolders && { personFolders: options.personFolders }),
       },
       [port2],
     );

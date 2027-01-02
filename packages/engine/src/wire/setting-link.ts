@@ -81,6 +81,7 @@ export const PLACE_LABELS = {
   updates: "Open Updates",
   connections: "Open Connections",
   "deleted-bots": "Open Deleted bots",
+  "folder-access": "Open System Settings",
 } as const;
 
 /** What the button to one service under Connections says: adding it, or its links. */
@@ -110,7 +111,8 @@ export type PlaceTarget =
         | "subscriptions"
         | "add-subscription"
         | "usage"
-        | "deleted-bots";
+        | "deleted-bots"
+        | "folder-access";
     };
 export type PlaceLink = PlaceTarget & { engine: string };
 
@@ -151,6 +153,7 @@ export function isPlaceTarget(value: unknown): value is PlaceTarget {
     case "add-subscription":
     case "usage":
     case "deleted-bots":
+    case "folder-access":
       return fields === 1;
     default:
       return false;

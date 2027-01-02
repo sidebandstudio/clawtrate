@@ -2118,7 +2118,10 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "start_t3_thread",
   ]);
   const accounts = ["connect_app", "connect_google", "read_calendar", "read_gmail", "send_gmail"];
-  expect(ENGINE_INSIDE.filter((name) => !offered.includes(name))).toEqual(accounts);
+  expect(ENGINE_INSIDE.filter((name) => !offered.includes(name))).toEqual([
+    "check_folder",
+    ...accounts,
+  ]);
 });
 
 it("#4187: a message with someone else's words closes the accounts from the start, and none of it is carried to a new chat", async () => {

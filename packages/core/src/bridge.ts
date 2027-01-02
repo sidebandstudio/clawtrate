@@ -416,6 +416,8 @@ export type BridgeCommand =
   | { type: "otherComputerPhoneCode"; retry?: boolean }
   /** On a Mac: opens System Settings where the person lets this app use the local network. */
   | { type: "otherComputerLocalNetwork" }
+  /** On a Mac: opens System Settings where the person lets this app read their folders. */
+  | { type: "openFolderSettings" }
   /**
    * The engine that runs in the background on this Mac (`connection.backgroundEngine`), answered by
    * the desktop host alone, each for the person's press: look at it now; connect to it again
@@ -2584,6 +2586,7 @@ export type BridgeResultByType = {
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
   otherComputerLocalNetwork: void;
+  openFolderSettings: void;
   backgroundEngineCheck: void;
   backgroundEngineCancel: boolean;
   backgroundEngineLook: BackgroundEngineAnswer;
@@ -6306,6 +6309,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "engineKeyRenew":
     case "otherComputerCancel":
     case "otherComputerLocalNetwork":
+    case "openFolderSettings":
       return { type: command.type };
     case "backgroundEngineCheck":
     case "backgroundEngineCancel":

@@ -83,6 +83,7 @@ import { listTasks } from "./list-tasks.ts";
 import { messageTask } from "./message-task.ts";
 import { checkBot, REPAIRS_OVER, type HelpReach } from "./check-bot.ts";
 import { createRunChecks } from "./run-checks.ts";
+import { checkFolder, type PersonFolders } from "./check-folder.ts";
 import { connectApp } from "./connect-app.ts";
 import { offeredServices, type ChatServiceConfig } from "../chat/service-config.ts";
 import { installAgent } from "./install-agent.ts";
@@ -350,6 +351,8 @@ export interface ToolEndpointOptions {
   computerHost?: ComputerHost | null;
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
+  /** On a Mac, in the app: the folders macOS asks the person about (`check-folder.ts`). */
+  personFolders?: PersonFolders | undefined;
   /** Whether other people can be invited here (`PEOPLE`). */
   people?: boolean;
   /** What a bot can be made to ask about before each use (`bots/can-ask.ts`). */
@@ -609,6 +612,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const macTools = computer
     ? [computer.tool, ...(options.computerHost ? [setMacAccess, setMacLevel] : [])]
     : [];
+  const folderTools = options.personFolders ? [checkFolder(options.personFolders)] : [];
   const google = googleTools(options.google);
   const connects = connectApp({
     google: options.google?.groups ?? [],
@@ -888,6 +892,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           ...TOOLS,
           connects,
           ...macTools,
+          ...folderTools,
           ...google,
           ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),
         ];

@@ -504,6 +504,7 @@ type TurnView = Pick<
   | "item"
   | "itemInput"
   | "commandInputs"
+  | "failedCalls"
   | "startingCalls"
   | "itemStartedTask"
   | "request"
@@ -712,6 +713,14 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(JSON.stringify(turnIds))
           .map((row) => [`${row.turn_id}\0${row.id}`, keptInput(row.input_json)] as const),
       ),
+    failedCalls: (turnId) =>
+      db
+        .prepare(
+          `SELECT title, input_json, detail_json FROM items WHERE turn_id = ? AND status = 'failed'
+             AND engine_tool IS NULL AND (kind = 'command' OR title = 'Read')`,
+        )
+        .all(turnId)
+        .map((row) => `${row.title}\n${row.input_json}\n${row.detail_json}`),
     startingCalls: (turnId) =>
       db
         .prepare(

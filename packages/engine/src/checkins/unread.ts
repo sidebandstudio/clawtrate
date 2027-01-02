@@ -51,6 +51,7 @@ export function openedByTheirs(db: DatabaseSync, taskId: string, at: number): vo
 const ENGINE_QUIET = [
   "check_app_update",
   "check_bot",
+  "check_folder",
   "check_for_update",
   "connect_app",
   "forget",

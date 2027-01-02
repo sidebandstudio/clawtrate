@@ -202,6 +202,7 @@ import {
   isOtherComputerCommand,
   pastedSetupCode,
 } from "./other-computer-commands.ts";
+import { openFolderSettings } from "./folder-settings.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import {
   answerPhoneWifiCommand,
@@ -1346,6 +1347,14 @@ async function startOnEngine(): Promise<boolean> {
       agents,
       // Imports from the person's home and installs and signs in there: a person's own launch alone.
       reachesHome: engineReachesHome(SETUP.kind),
+      ...(process.platform === "darwin" &&
+        engineReachesHome(SETUP.kind) && {
+          personFolders: {
+            desktop: app.getPath("desktop"),
+            documents: app.getPath("documents"),
+            downloads: app.getPath("downloads"),
+          },
+        }),
       // The engine's entry, built beside the app's (electron.vite.config.ts).
       fork: () =>
         utilityProcess.fork(join(import.meta.dirname, "engine.js"), [], {
@@ -2198,6 +2207,10 @@ async function startInterface(): Promise<void> {
         engine,
         stillAppPage(event),
         process.platform === "darwin" ? (url) => shell.openExternal(url) : undefined,
+      );
+    if (command.type === "openFolderSettings")
+      return openFolderSettings(process.platform, stillAppPage(event), (url) =>
+        shell.openExternal(url),
       );
     // A machine reached over SSH: what runs there runs only for the app's own page.
     if (isMachineCommand(command))
