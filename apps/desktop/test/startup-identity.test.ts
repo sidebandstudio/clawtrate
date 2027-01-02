@@ -58,6 +58,8 @@ const recorded = vi.hoisted(() => ({
   /** Whether macOS lets the app control the Mac. */
   trusted: false,
   lock: vi.fn<(...args: unknown[]) => boolean>(),
+  /** The app asked Electron to start it again once this process has ended. */
+  relaunch: vi.fn<(options?: { args?: string[] }) => boolean>(),
   computer: undefined as ComputerHost | undefined,
   /** The data folders a refused start under the test runner chose. */
   userData: [] as string[],
@@ -326,6 +328,7 @@ vi.mock("electron", () => {
       return app;
     },
     requestSingleInstanceLock: recorded.lock,
+    relaunch: recorded.relaunch,
     setActivationPolicy(policy: string) {
       calls.push(`policy ${policy}`);
       recorded.dockVisible = policy === "regular";
@@ -572,6 +575,7 @@ let dataDir: string;
 beforeEach(() => {
   recorded.calls.length = 0;
   recorded.lock.mockReset().mockReturnValue(true);
+  recorded.relaunch.mockReset().mockReturnValue(true);
   recorded.computer = undefined;
   recorded.events.clear();
   recorded.handlers.clear();
@@ -4516,5 +4520,153 @@ describe("Clawtrate links and the window once the app quits", () => {
     expect(recorded.windows.map((window) => window.visible)).toEqual([false]);
     end();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
+  });
+});
+
+describe("Clawtrate opened again while it quits on Windows", () => {
+  const EXE = "C:/app/Clawtrate.exe";
+
+  /** The person's own app, or an automated one, with these arguments and no engine but the stand-in. */
+  async function running(
+    args: string[] = [],
+    { automated = false, os = "win32" }: { automated?: boolean; os?: NodeJS.Platform } = {},
+  ) {
+    const updating = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => updating.mockRestore());
+    if (!automated) {
+      const { resolveSetupLaunch } = await import("../src/setup/sandbox.ts");
+      vi.mocked(resolveSetupLaunch).mockReturnValueOnce({ kind: "production" });
+      // Nothing is sealed with the system's own key here.
+      recorded.chromiumSwitches.push("use-mock-keychain");
+    }
+    const window = await startWith(os, args, os === "win32");
+    // The app reads its own arguments again as the quit ends.
+    const argv = process.argv;
+    process.argv = [EXE, ...args];
+    onTestFinished(() => void (process.argv = argv));
+    emit("browser-window-created", {}, window);
+    window.show();
+    await vi.waitFor(() => expect(updating).toHaveBeenCalled());
+    return { window, options: updating.mock.calls[0]![0] };
+  }
+  /** Clawtrate started once more, with a link or none, and what that start hands over. */
+  const startAgain = (raw?: string, data?: object) =>
+    emit("second-instance", {}, raw === undefined ? [EXE] : [EXE, "--", raw], "C:/", data);
+  /** Goes on with a quit under way to its end, as Electron does. */
+  async function toItsEnd() {
+    const asked = recorded.quits;
+    await vi.waitFor(() => expect(recorded.quits).toBeGreaterThan(asked));
+    expect(quit(), "nothing holds the quit any more").toBe(false);
+    emit("will-quit", { preventDefault() {} });
+    emit("quit");
+  }
+
+  it("#6419: a start while the quit waits for the engine opens the app once, only at the quit's end", async () => {
+    const stop = Promise.withResolvers<void>();
+    recorded.engineStop = stop.promise;
+    await running(["--user-data-dir=D:/data"]);
+    recorded.calls.length = 0;
+    expect(quit(), "the quit waits").toBe(true);
+    await vi.waitFor(() => expect(recorded.runtimeUse).toContain("engine.stop"));
+    startAgain();
+    startAgain();
+    expect(recorded.calls, "nothing comes forward").toEqual([]);
+    expect(recorded.relaunch, "the engine still runs").not.toHaveBeenCalled();
+    const asked = recorded.quits;
+    stop.resolve();
+    await vi.waitFor(() => expect(recorded.quits).toBeGreaterThan(asked));
+    expect(quit()).toBe(false);
+    emit("will-quit", { preventDefault() {} });
+    expect(recorded.relaunch, "the quit isn't at its end").not.toHaveBeenCalled();
+    emit("quit");
+    // On the same data folder.
+    expect(recorded.relaunch.mock.calls).toEqual([[{ args: ["--user-data-dir=D:/data"] }]]);
+  });
+
+  it("#6419: the latest link opened while the app quits opens with it, and never the one it was started with", async () => {
+    await running(["--", link("First")]);
+    quit();
+    startAgain(link("Second"));
+    startAgain(link("Third"));
+    startAgain();
+    await toItsEnd();
+    expect(recorded.relaunch.mock.calls).toEqual([[{ args: ["--", link("Third")] }]]);
+  });
+
+  it("#6419: a quit with no start meanwhile stays a quit", async () => {
+    await running();
+    startAgain();
+    quit();
+    await toItsEnd();
+    expect(recorded.relaunch).not.toHaveBeenCalled();
+  });
+
+  it("#6419: a start while a quit asks, which is then cancelled, opens nothing after a later quit", async () => {
+    recorded.tasks = { a: [{ botId: "a", key: "open", status: "running" } as Task] };
+    const answer = Promise.withResolvers<{ response: number }>();
+    recorded.sheet.mockReturnValueOnce(answer.promise);
+    await running();
+    expect(quit(), "the question holds the quit").toBe(true);
+    expect(recorded.sheet).toHaveBeenCalledOnce();
+    startAgain(link("Now"));
+    answer.resolve({ response: 1 });
+    await new Promise((resolve) => setImmediate(resolve));
+    recorded.store!.update((state) => ({ ...state, tasksByBot: {} }));
+    quit();
+    await toItsEnd();
+    expect(recorded.relaunch).not.toHaveBeenCalled();
+  });
+
+  it("#6419: a quit for an update leaves the start to the installer", async () => {
+    const { options } = await running();
+    options.quitAfterLaunch!();
+    quit();
+    startAgain(link("Now"));
+    await toItsEnd();
+    expect(recorded.relaunch).not.toHaveBeenCalled();
+  });
+
+  it.each(["query-session-end", "session-end"])(
+    "#6419: a quit as the Windows session ends opens nothing (%s)",
+    async (event) => {
+      const { window } = await running();
+      quit();
+      startAgain();
+      window.listeners.get(event)!();
+      await toItsEnd();
+      expect(recorded.relaunch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["darwin", "linux"] as const)(
+    "#6419: on %s a start while the app quits is let go, as before",
+    async (os) => {
+      await running([], { os });
+      quit();
+      startAgain(link("Now"));
+      await toItsEnd();
+      expect(recorded.relaunch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#6419: an automated app opens nothing after its quit, and says what it is to a running one", async () => {
+    await running([], { automated: true });
+    expect(recorded.lock).toHaveBeenCalledExactlyOnceWith({ automated: true });
+    quit();
+    startAgain();
+    await toItsEnd();
+    expect(recorded.relaunch).not.toHaveBeenCalled();
+  });
+
+  it("#6419: an automated start never opens a person's app after its quit", async () => {
+    await running();
+    expect(recorded.lock).toHaveBeenCalledExactlyOnceWith(undefined);
+    quit();
+    startAgain(undefined, { automated: true });
+    await toItsEnd();
+    expect(recorded.relaunch).not.toHaveBeenCalled();
   });
 });

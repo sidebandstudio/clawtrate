@@ -40,6 +40,16 @@ export function givesSwitch(argv: readonly string[], name: string): boolean {
   );
 }
 
+/**
+ * The arguments that open this app again: its own switches, which can name its data folder, and
+ * `link` where Windows puts one. The link this launch was started with has been opened already.
+ */
+export function argumentsToOpenAgain(argv: readonly string[], link: string | null): string[] {
+  const end = argv.indexOf("--");
+  const own = argv.slice(1, end === -1 ? undefined : end);
+  return link === null ? own : [...own, "--", link];
+}
+
 /** The one link waiting for the window: a later link replaces it. */
 export class LinkInbox {
   private next = 1;

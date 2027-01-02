@@ -144,7 +144,13 @@ import {
 } from "./window-frame.ts";
 import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
-import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
+import {
+  argumentsToOpenAgain,
+  givesSwitch,
+  LinkInbox,
+  linkArgument,
+  receiveLink,
+} from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import { ServicePages } from "./service-pages.ts";
 import { loadNotices } from "./notices.ts";
@@ -373,6 +379,14 @@ let openAsked = false;
  * or comes forward.
  */
 let quitting = false;
+/**
+ * The person started Clawtrate on Windows while it was quitting, with the latest link they opened
+ * then, if any: it opens again once this copy has gone (#6419). Set only once `quitting` is, so a
+ * quit cancelled at its question leaves nothing here.
+ */
+let openAgain: { link: string | null } | null = null;
+/** This quit is for an update, a restart or a move, which starts Clawtrate itself. */
+let startsItself = false;
 /**
  * On a Mac the window the person closed is only put away, its page kept as it was (#4760): the
  * same chat and the words not yet sent come back with it. Away, it counts as no window open.
@@ -1464,6 +1478,7 @@ const pageEdits = () => pageHere()?.edits ?? { pages: 0, files: 0 };
 
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
 function quitNow(): void {
+  startsItself = true;
   quitting = true;
   goes.abort();
   computer?.close();
@@ -3257,11 +3272,20 @@ function openLink(raw: string): void {
 }
 
 // One app per data folder: a second launch focuses the running window and exits,
-// handing over the link it was started with, if any. Once the app is quitting, a
-// link or a second launch is let go and nothing comes forward.
+// handing over the link it was started with, if any. Once the app is quitting, nothing
+// comes forward: on Windows a second launch opens the app again after the quit, and
+// elsewhere it is let go, as a link is.
 if (background && !computer) {
   app.quit();
-} else if (app.requestSingleInstanceLock(background ? { computerLink: true } : undefined)) {
+} else if (
+  app.requestSingleInstanceLock(
+    background
+      ? { computerLink: true }
+      : SETUP.kind === "production"
+        ? undefined
+        : { automated: true },
+  )
+) {
   if (background) {
     app.on("activate", promote);
     app.on("open-file", promote);
@@ -3283,7 +3307,15 @@ if (background && !computer) {
     if (!started && !quitting) askedToOpen();
   });
   app.on("second-instance", (_event, argv, _cwd, data) => {
-    if (quitting) return;
+    if (quitting) {
+      // Only a person's own start of their own app: an automated one never opens another.
+      const automated =
+        SETUP.kind !== "production" ||
+        (data as { automated?: unknown } | null | undefined)?.automated === true;
+      if (process.platform === "win32" && !automated)
+        openAgain = { link: linkArgument(argv) ?? openAgain?.link ?? null };
+      return;
+    }
     // Electron may add or reorder arguments on the way to the first process.
     if (
       computer &&
@@ -3298,6 +3330,13 @@ if (background && !computer) {
     // With only the menu bar item up there is no window to bring forward: one opens.
     if (link === null) openWindow();
     else openLink(link);
+  });
+  // The end of the quit, which nothing cancels, with the engine stopped. Electron lets go of the
+  // lock after this, and its relauncher starts the app only once this process has ended. Asked for
+  // no earlier, since a relaunch can't be taken back. Not as the Windows session ends.
+  app.on("quit", () => {
+    if (openAgain && !startsItself && !sessionAsked)
+      app.relaunch({ args: argumentsToOpenAgain(process.argv, openAgain.link) });
   });
   // Windows: the link the app was started with.
   const launchLink = linkArgument(process.argv);
