@@ -267,6 +267,21 @@ describe("starting the engine", () => {
     expect(existsSync(folder)).toBe(false);
   });
 
+  it("#9542: a run whose bot's folder is missing is marked as said in the engine's own words", async () => {
+    const home = newHome();
+    const { engine } = await start(home, scripted([]).agents);
+    const peer = await owner(engine.port);
+    const { botId, taskId } = await botAndTask(peer);
+    const folder = join(home, "bots", botId);
+    renameSync(folder, join(home, "away"));
+    await sent(peer, taskId, "Hello");
+    await eventOf(peer, "turn.ended");
+    const line = `Ada's folder is missing. Put it back at ${folder}, or remove Ada.`;
+    expect((await snapshot(peer, taskId)).turns).toMatchObject([
+      { status: "failed", failureKind: "other", failureMessage: line, failureDetail: line },
+    ]);
+  });
+
   it.each(["startup", "instructions"])(
     "F-762: %s reports a missing folder and checking after its return lets the bot run",
     async (when) => {

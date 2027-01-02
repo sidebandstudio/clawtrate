@@ -309,6 +309,29 @@ it.each([
   expect(said).not.toContain(CHECK_FIRST);
 });
 
+it.each([
+  { what: "surely wasn't taken", why: { refused: true }, first: false },
+  { what: "may have been taken", why: { stopped: true }, first: true },
+])(
+  "#9542: with the bot's folder missing, a message given to its run that $what is told as its card tells it",
+  async ({ why, first }) => {
+    const e = bench();
+    const turnId = e.runs("kit", { canSteer: true });
+    e.commit("turn.hand", { turnId, told: [] });
+    e.commit("message.send", { taskId: e.main("kit"), text: "And this." });
+    const messageId = e.record.snapshot(e.main("kit")).messages.at(-1)!.id;
+    e.commit("message.hand", { messageId });
+    e.db.exec("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = 'kit'");
+    e.commit("message.requeue", { messageId, ...why });
+    const own = e.record.view((state) => state.turnOfMessage(messageId));
+    expect(own).toMatchObject({ status: "failed", startedAt: null, handed: true });
+    expect(own?.failureDetail).toBe(own?.failureMessage);
+    const card = own?.failureMessage?.includes("Check what Kit did") === true;
+    const said = (await e.look(e.runs("ada"))).includes(CHECK_FIRST);
+    expect({ card, said }).toEqual({ card: first, said: first });
+  },
+);
+
 it("#1649: a bot that can't start a run at all is told as wrong, by its reason, with no run that failed", async () => {
   const told = async (bots: string) => {
     const e = bench({ bots: `UPDATE bots SET ${bots} WHERE id = 'kit';` });

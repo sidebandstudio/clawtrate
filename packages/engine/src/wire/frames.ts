@@ -2122,7 +2122,8 @@ export interface Turn {
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none. For `other` or `process-ended` it is there only when `failureMessage` is such a line, which says
    * what to do instead of sending the same again: a conversation too long to go on, rules of the
-   * bot's to change, a model to change (`google`), or to check first what the bot did. An app that doesn't read it there shows that line under its Details.
+   * bot's to change, a model to change (`google`), a folder, setting or sign-in to change, or to
+   * check first what the bot did. Never the program's own words alone. An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**

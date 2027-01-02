@@ -334,6 +334,20 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     expect(html).toContain(">Try again</button>");
   });
 
+  it("#9542: a long sentence of the engine's own stands in the chat, and the same from a program stays under Details", () => {
+    const line =
+      "Claude Code couldn't sign in for this message. In Slack and Discord, a bot can't use a " +
+      "sign-in that comes from Claude Code's own settings file. Add a subscription in " +
+      "Settings › Providers, sign in there and choose it for this bot.";
+    const own = card({ message: line, kind: "other", detail: line }, { reportedStartAt: NOW });
+    expect(own.said).toMatchObject({ reason: line, details: null, retryLeads: false });
+    expect(own.html).toContain(shown(line));
+    expect(own.html).not.toContain(">Details<");
+    const program = card({ message: line, kind: "other" }, { reportedStartAt: NOW });
+    expect(program.html).toContain(shown("The reason is under Details."));
+    expect(program.html).toContain(">Details<");
+  });
+
   it("#6093: once the message went again, its card says why and no longer offers Try again", () => {
     const line = "Codex hasn't said whether Otto got this. Check what Otto does.";
     for (const [ending, change] of [
