@@ -10,6 +10,7 @@ import { NOTICES_FILE } from "../../src/main/notices.ts";
 import {
   IMPORTANT_WAIT_MS,
   loadImportantFree,
+  roomToUnpack,
   SCHEMA_REACH,
   updateRoom,
 } from "../../src/main/update-room.ts";
@@ -123,6 +124,72 @@ describe("the look at the room", () => {
     expect(read(135)).toBe(135);
     for (const none of [undefined, null, 0, -135, 135.5, 1e300, "135", [135], { schema: 135 }])
       expect(read(none), JSON.stringify(none)).toBeNull();
+  });
+});
+
+describe("#9507: the room macOS needs to unpack an update", () => {
+  afterEach(() => dir.remove());
+
+  const FILE_BYTES = 400;
+  const SIZES = [30_000, 0, 12_000];
+  const needed = FILE_BYTES + 42_000;
+  /** A ZIP of `FILE_BYTES` that lists files of `SIZES`; what they are packed to isn't read. */
+  const archive = (spoil: (list: Buffer, end: Buffer) => void = () => {}) => {
+    const list = Buffer.concat(
+      SIZES.map((size, n) => {
+        // Names, extra fields and comments of different lengths come after each entry.
+        const entry = Buffer.alloc(46 + 3 * n);
+        entry.writeUInt32LE(0x02014b50, 0);
+        entry.writeUInt32LE(7, 20);
+        entry.writeUInt32LE(size, 24);
+        for (const field of [28, 30, 32]) entry.writeUInt16LE(n, field);
+        return entry;
+      }),
+    );
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt32LE(list.length, 12);
+    end.writeUInt32LE(FILE_BYTES - 22 - list.length, 16);
+    spoil(list, end);
+    const path = join(dir.path, "app.zip");
+    const files = Buffer.alloc(FILE_BYTES - 22 - list.length);
+    writeFileSync(path, Buffer.concat([files, list, end]));
+    return { path, size: FILE_BYTES };
+  };
+  const look = (more: Partial<Parameters<typeof roomToUnpack>[0]> = {}) =>
+    roomToUnpack({
+      file: more.file ?? archive(),
+      caches: "/caches",
+      important: async () => needed - 1,
+      free: () => needed - 1,
+      ...more,
+    });
+
+  it("#9507: is the file once more and all it lists, unpacked, and only less than that is refused", async () => {
+    const free = vi.fn(() => needed - 1);
+    const important = vi.fn(async () => needed - 1);
+    expect(await look({ free, important })).toBe(false);
+    // Only the volume macOS unpacks on counts, whichever one the app is on.
+    expect(free).toHaveBeenCalledExactlyOnceWith("/caches");
+    expect(important).toHaveBeenCalledExactlyOnceWith("/caches");
+    expect(await look({ free: () => needed })).toBe(true);
+    expect(await look({ important: async () => needed })).toBe(true);
+  });
+
+  it("#9507: lets the update go on when the size or macOS's figure can't be known", async () => {
+    const none = { free: () => 0, important: async () => 0 };
+    expect(await look(none)).toBe(false);
+    for (const spoil of [
+      (_: Buffer, end: Buffer) => end.writeUInt32LE(0, 0),
+      (_: Buffer, end: Buffer) => end.writeUInt32LE(1, 16),
+      (_: Buffer, end: Buffer) => end.writeUInt32LE(0xffffffff, 12),
+      (list: Buffer) => list.writeUInt32LE(0, 46),
+      (list: Buffer) => list.writeUInt16LE(0xffff, 28),
+    ])
+      expect(await look({ ...none, file: archive(spoil) }), String(spoil)).toBe(true);
+    expect(await look({ ...none, file: { ...archive(), size: 10 } })).toBe(true);
+    expect(await look({ ...none, important: null })).toBe(true);
+    expect(await look({ ...none, important: async () => undefined })).toBe(true);
   });
 });
 
@@ -376,6 +443,48 @@ describe("the update while there is too little room", () => {
       expect(downloads()).toBe(1);
     },
   );
+
+  it("#9507: without room to unpack the update it stays ready for the next press, and no bot is held", async () => {
+    finds = [null];
+    const made = installer();
+    const pauseRuns = vi.fn(async (_on: boolean) => {});
+    const hasRoom = vi.fn(async (_file: unknown): Promise<"full" | true> => "full");
+    const { service, id } = await ready(made, { pauseRuns, hasRoom });
+    const waits = {
+      state: { kind: "verified", offerId: id },
+      install: { kind: "restart-available", offerId: id, needsRoom: { full: true } },
+    };
+    await service.restart(id, () => "stop");
+    expect(service.get()).toMatchObject(waits);
+    expect(hasRoom).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ size: fixture.body.length }),
+    );
+    expect(made.launch).not.toHaveBeenCalled();
+    expect(await preferences().get("attempt")).toBeNull();
+    expect(pauseRuns).toHaveBeenLastCalledWith(false);
+    // An idle Mac doesn't try it again each minute.
+    await service.installIfIdle(
+      async () => true,
+      () => undefined,
+    );
+    expect(hasRoom).toHaveBeenCalledOnce();
+    expect(service.get()).toMatchObject(waits);
+    hasRoom.mockResolvedValue(true);
+    await service.restart(id, () => "stop");
+    expect(made.launch).toHaveBeenCalledOnce();
+    expect(service.get().install).not.toHaveProperty("needsRoom");
+    expect(downloads()).toBe(1);
+  });
+
+  it("#9507: a look at the room to unpack that fails updates as before", async () => {
+    finds = [null];
+    const made = installer();
+    const { service, id } = await ready(made, {
+      hasRoom: () => Promise.reject(new Error("unread")),
+    });
+    await service.restart(id);
+    expect(made.launch).toHaveBeenCalledOnce();
+  });
 
   it("#8386: with installing by itself off, the words go once there is room, and nothing installs", async () => {
     const made = installer();

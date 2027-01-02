@@ -77,8 +77,11 @@ export interface UpdateServiceOptions {
   ) => Promise<void | boolean>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
-  /** Whether the drives have room for this update. With `false`, the person has been told. */
-  hasRoom?: (file: VerifiedArtifact) => Promise<boolean>;
+  /**
+   * Whether the drives have room for this update. With `false`, the person has been told. `"full"`:
+   * they haven't, and it waits for another try.
+   */
+  hasRoom?: (file: VerifiedArtifact) => Promise<boolean | "full">;
   /**
    * The room an update that keeps its record in schema `record` needs and doesn't have here; null
    * when it has it, needs none, or that can't be known.
@@ -1348,6 +1351,9 @@ export class DesktopUpdateService {
       this.publish(state);
       return this.reply("accepted");
     };
+    /** The checked file is still good: it waits for room, and for a press. */
+    const waitForPress = () =>
+      putBack(undefined, { ...capability, needsRoom: { needed: 0, free: 0, full: true } });
     this.triedAgain();
     this.publish({ kind: "preparing", version, offerId: id });
     const file = await engine.verifiedArtifact(id, selectedTrack, version);
@@ -1372,6 +1378,7 @@ export class DesktopUpdateService {
     }
     const room = await this.options.hasRoom?.(file).catch(() => true);
     if (room === false) return putBack(version);
+    if (room === "full") return waitForPress();
     // Again: the person's answer can take hours, and the room can be gone since.
     if (await this.waitsForRoom(state, capability))
       return putBack(undefined, this.snapshot.install);
@@ -1399,10 +1406,8 @@ export class DesktopUpdateService {
       if (this.closed) return this.reply("superseded");
       if (!["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException).code ?? ""))
         return fail("attempt-not-saved");
-      // Nothing was tried and the checked file is still good: it waits for room, and for a press.
       this.taking = null;
-      const needsRoom = { needed: 0, free: 0, full: true } as const;
-      return putBack(undefined, { ...capability, needsRoom });
+      return waitForPress();
     }
     // A failure before anything reached the system owes no quit: the attempt is kept without
     // that mark, so the next start doesn't report a quit that never had to happen.
