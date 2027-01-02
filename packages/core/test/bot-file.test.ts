@@ -262,6 +262,31 @@ describe("F-049 the file Export writes", () => {
     );
   });
 
+  it.each([
+    "google-vertex-anthropic/claude-opus-4@20250514",
+    "opencode/google-vertex-anthropic/claude-opus-4@20250514",
+    "opencode/google-vertex-anthropic/claude-sonnet-4-6@default",
+    "opencode/cloudflare-workers-ai/@cf/meta/llama-3.1-8b-instruct",
+  ])("#9480: a bot on %s is exported and imported with its model", (model) => {
+    expect(readBotFile(writeBotFile({ ...file, model }))).toEqual({
+      ok: true,
+      file: { ...file, model },
+    });
+  });
+
+  it.each([
+    "openai/gpt-5.5@work",
+    "openai/gpt-5.5@openai:home",
+    "openai/gpt-5.5@openai:team/home",
+    "opencode/openai/gpt-5.5@openai:team/home",
+    "opencode/google-vertex-anthropic/claude-opus-4@20250514@google:home",
+    "opencode/google-vertex-anthropic/claude-opus-4@google:home@20250514",
+    "opencode/google-vertex-anthropic/claude-opus-4@google:home@default",
+    "opencode/google-vertex-anthropic/claude-opus-4@20250514@work",
+  ])("#9480: an account beside a version, %s, is never written", (model) => {
+    expect(() => writeBotFile({ ...file, model })).toThrow(/names an account/);
+  });
+
   it("F-049 is named after the bot, with the format's ending", () => {
     expect(botFileName("Wren of the Garden!")).toBe("wren-of-the-garden.clawtrate-bot.json");
   });
