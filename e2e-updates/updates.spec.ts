@@ -1556,6 +1556,28 @@ const thisMacFlow = () => {
     }
   });
 
+  test("#9443: a person's own quit while the update goes in leaves only the offer, which still works", async ({
+    desktopApp,
+  }) => {
+    test.setTimeout(240_000);
+    desktopApp.resume();
+    const { page, profile, relaunch } = desktopApp;
+    await expect.poll(async () => (await thisMac(page))?.ready?.version).toBe("1.1.0");
+    writeFileSync(join(profile, "hold-launch"), "");
+    await pressUpdate(page);
+    await expect
+      .poll(async () => (await hostReading(page)()).state.kind, longWait(checkWait))
+      .toBe("handing-off");
+    const next = await relaunch("0.1.0");
+    await expect.poll(async () => (await thisMac(next))?.ready?.version).toBe("1.1.0");
+    expect(await thisMac(next)).toMatchObject({ step: { kind: "idle" }, last: null });
+    rmSync(join(profile, "hold-launch"));
+    await pressUpdate(next);
+    await expect
+      .poll(async () => (await hostReading(next)()).state.kind, longWait(checkWait))
+      .toBe("handed-to-system");
+  });
+
   test("#9097: a bot at work finishes first, and the same chat, draft and selection come back", async ({
     desktopApp,
   }) => {

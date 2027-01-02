@@ -99,7 +99,11 @@ export const roomSizes = ({ needed, free }: UpdateRoomSaid) => ({
 });
 
 /** Why a downloaded update of the app waits here. `stays`: the version that goes on. */
-export const updateNeedsRoom = (room: UpdateRoomSaid, stays: string): string => {
+export const updateNeedsRoom = (
+  room: UpdateRoomSaid & { readonly full?: true },
+  stays: string,
+): string => {
+  if (room.full) return `${updateDiskFull("on this device")} ${MAKE_ROOM}`;
   const { needed, free } = roomSizes(room);
   return `This update needs ${needed} free. You have ${free}. Clawtrate stays on ${stays} until then.`;
 };

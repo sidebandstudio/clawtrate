@@ -180,6 +180,7 @@ import {
   menuBarOf,
   pausedAndRead,
   quitAsker,
+  quitButton,
   restartQuestion,
   type PageEdits,
   type QuitDialog,
@@ -3022,20 +3023,23 @@ function openWindow(): void {
 function showQuit(question: QuitDialog, update: boolean): number | Promise<number> {
   if (process.platform === "win32") return showWindowsQuit(question);
   // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
-  if (quitting || endingSession) return 1;
-  const options = { ...question, defaultId: 0, cancelId: question.buttons.indexOf("Cancel") };
+  const quit = quitButton(question.buttons);
+  if (quitting || endingSession) return quit;
+  const cancelId = question.buttons.indexOf("Cancel");
+  // Return stays: Keep working where the question has it, and Cancel otherwise.
+  const options = { ...question, defaultId: quit === 0 ? cancelId : 0, cancelId };
   const open = window && !window.isDestroyed() && !putAway ? window : null;
   const over = open?.isVisible() && !open.isMinimized() ? open : null;
   if (update || !over) return dialog.showMessageBoxSync(options);
   // Quit from the Dock or the menu bar, another app may be in front of it.
   app.focus({ steal: true });
   over.focus();
-  const gone = new Promise<number>((resolve) => over.once("closed", () => resolve(2)));
+  const gone = new Promise<number>((resolve) => over.once("closed", () => resolve(cancelId)));
   const answered = dialog
     .showMessageBox(over, { ...options, signal: goes.signal })
     .then(({ response }) => response);
   // Taken away as this Mac shuts down, its answer is that Clawtrate goes.
-  return Promise.race([answered, gone]).then((answer) => (endingSession ? 1 : answer));
+  return Promise.race([answered, gone]).then((answer) => (endingSession ? quit : answer));
 }
 
 const askQuit = quitAsker({
@@ -3085,7 +3089,7 @@ function confirmQuit(
  */
 async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<number> {
   const cancel = buttons.indexOf("Cancel");
-  const quit = buttons.findIndex((each) => each !== "Cancel" && each !== "Keep working");
+  const quit = quitButton(buttons);
   const owner = windowsOwner();
   if (quitting || !owner) return cancel;
   // The question can stay up, so answers are taken meanwhile. A yes to it looks again.

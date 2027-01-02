@@ -203,6 +203,8 @@ it("#9097: an update that didn't go in says why, and how much room it needs", ()
   expect(line({ at: "engine", reason: "disk-full" })).toBe(
     "There isn't enough free space on this Mac for the update. Make some room, then try again. Clawtrate 0.2.254 still works as before.",
   );
+  const full = { reason: "disk-full", room: { needed: 0, free: 0, full: true } };
+  expect(line({ at: "restart", ...full })).toBe(line({ at: "engine", reason: "disk-full" }));
   expect(line({ at: "engine", reason: "not-connected" })).toBe(
     "The engine couldn't be updated. The engine isn't connected. Clawtrate 0.2.254 still works as before.",
   );

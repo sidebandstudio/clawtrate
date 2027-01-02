@@ -357,7 +357,10 @@ it("#9097: a recording made while the menu asks is named before the restart, and
       ...{ own: null, background: null },
       lost: new Map(recording ? [["recording one", "A recording is waiting in Ada's chat."]] : []),
     }),
-    show: ({ message }) => asked.push(message) - 1,
+    show({ message, buttons }) {
+      asked.push(message);
+      return buttons.indexOf("Cancel");
+    },
     caughtUp: async () => {},
     quit: () => {},
     stayed: () => {},

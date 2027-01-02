@@ -1483,6 +1483,14 @@ it("#8386: needed is rounded up and free down", () => {
   expect(needsRoomLine({ ...waitsForRoom(2, 1), install: RESTART_READY })).toBeNull();
 });
 
+it("#9443: a disk too full to write on is said without figures", () => {
+  const s = waitsForRoom(0, 0);
+  const needsRoom = { needed: 0, free: 0, full: true as const };
+  expect(needsRoomLine({ ...s, install: { ...RESTART_READY, needsRoom } })).toBe(
+    "There isn't enough free space on this device for the update. Make some room, then try again.",
+  );
+});
+
 it("#8386: Settings and the panel say why the update waits, and offer Try again alone", () => {
   const s = waitsForRoom(3_000_000_000, 1_800_000_000);
   const line = "This update needs 3 GB free. You have 1.8 GB. Clawtrate stays on 1.0.0 until then.";

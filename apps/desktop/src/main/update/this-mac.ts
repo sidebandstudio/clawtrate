@@ -504,7 +504,9 @@ export function thisMacUpdate(options: ThisMacOptions) {
       if (waits) continue;
       // The file stays, and the next press looks for room again.
       if (install.kind === "restart-available" && install.needsRoom)
-        return void fail("restart", of.app!, "no-room", { room: install.needsRoom });
+        return void fail("restart", of.app!, install.needsRoom.full ? "disk-full" : "no-room", {
+          room: install.needsRoom,
+        });
       // Settings or the menu asked at the same moment and this was their answer, or the bots'
       // engine didn't say in time that it starts nothing new.
       if (!asked && unasked++ < TRIES) {
@@ -678,7 +680,10 @@ export function thisMacUpdate(options: ThisMacOptions) {
       if (closed) return;
       closed = true;
       const began = run?.at === "engine" && engineState(run.engine!.home)?.phase !== "waiting";
-      if (run && !began && (run.at !== "restart" || updates.get().state.kind === "verified"))
+      // Until macOS has the update no restart can have failed. What takes too long is in the
+      // service's own record (`quitting`).
+      const before = ["verified", "preparing", "handing-off"].includes(updates.get().state.kind);
+      if (run && !began && (run.at !== "restart" || (before && !updates.quitsForUpdate)))
         notes.clearNow();
       wake.resolve();
     },

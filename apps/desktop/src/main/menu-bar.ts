@@ -150,8 +150,14 @@ export function waitingUpdates(state?: Computers | null) {
   });
 }
 
-/** A quit's question as its dialog shows it: the default button first, and the quit next. */
+/**
+ * A quit's question as its dialog shows it. Cancel comes last: macOS 15 gives the button added last
+ * the keyboard, and the space bar presses that one.
+ */
 export type QuitDialog = { message: string; detail?: string; buttons: string[] };
+/** The place of the button that quits, among a question's own. */
+export const quitButton = (buttons: readonly string[]) =>
+  buttons.findIndex((each) => each !== "Cancel" && each !== "Keep working");
 
 /**
  * `stops`: what it says the quit stops (`stoppedRuns`). `keeps`: its sentence of who keeps working,
@@ -198,7 +204,7 @@ export function quitAsk(
     return {
       dialog: {
         message: `Quit and lose ${count}?`,
-        buttons: entries ? ["Keep working", "Quit anyway", "Cancel"] : ["Cancel", "Quit anyway"],
+        buttons: entries ? ["Keep working", "Quit anyway", "Cancel"] : ["Quit anyway", "Cancel"],
       },
       stops: [],
       keeps: "",
@@ -239,7 +245,7 @@ function botsAndWords(
         ? "Some of your words can't be kept. Quit and lose them?"
         : `${recording} Quit and lose it?`,
       ...(detail && { detail }),
-      buttons: ["Cancel", "Quit anyway"],
+      buttons: ["Quit anyway", "Cancel"],
     };
     return { dialog, stops, keeps: "", loses };
   }
@@ -352,7 +358,11 @@ export function quitAsker(app: {
   let quits = 0;
   let before = 0;
   const named = ({ dialog }: QuitAsk, answer: number): "keep" | "stop" | "cancel" =>
-    answer === 1 ? "stop" : dialog.buttons[answer] === "Keep working" ? "keep" : "cancel";
+    answer === quitButton(dialog.buttons)
+      ? "stop"
+      : dialog.buttons[answer] === "Keep working"
+        ? "keep"
+        : "cancel";
   const hold = async (said: QuitAsk, shown: number | Promise<number>) => {
     let answer = named(said, await shown);
     while (answer === "stop") {
@@ -393,7 +403,7 @@ export function quitAsker(app: {
     const warning = updates.map(({ warning }) => warning).join(" ");
     if (!ask)
       return {
-        dialog: { message: `${warning} Quit anyway?`, buttons: ["Cancel", "Quit anyway"] },
+        dialog: { message: `${warning} Quit anyway?`, buttons: ["Quit anyway", "Cancel"] },
         stops: [],
         keeps: "",
         loses,

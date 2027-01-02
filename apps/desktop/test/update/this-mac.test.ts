@@ -538,6 +538,26 @@ it("#9097: without room for the update it says so and restarts nothing, and the 
   expect(s.download).toHaveBeenCalledOnce();
 });
 
+it("#9443: a disk too full to write on says so, and the next press goes on with the same file", async () => {
+  const s = stand();
+  await s.mac.open();
+  s.askRestart.mockImplementationOnce(async () => {
+    const needsRoom = { needed: 0, free: 0, full: true as const };
+    s.set(VERIFIED, { install: { kind: "restart-available", offerId: "a", needsRoom } });
+    return { outcome: "accepted", snapshot: {} as DesktopUpdateSnapshot };
+  });
+  s.mac.update(id);
+  await vi.waitFor(() =>
+    expect(s.mac.get()).toMatchObject({
+      ready: { id, downloaded: true },
+      last: { kind: "failed", at: "restart", reason: "disk-full", again: true },
+    }),
+  );
+  s.mac.update(id);
+  await s.at("restarting");
+  expect(s.download).toHaveBeenCalledOnce();
+});
+
 it("#9097: the new version counts as done only once its engine has answered", async () => {
   const s = stand({ running: "0.2.258" });
   s.connected(false);
@@ -674,6 +694,40 @@ it("#9097: the app killed halfway says so at its next start, and a person's own 
   const quiet = stand({ dir: s.dir });
   await quiet.mac.open();
   expect(quiet.mac.get()).toMatchObject({ step: { kind: "idle" }, last: null });
+});
+
+it.each(["preparing", "handing-off"] as const)(
+  "#9443: the person's own quit during the restart (%s) leaves nothing to report and no restart counted",
+  async (kind) => {
+    const first = await missed("one");
+    const s = stand({ dir: first.dir });
+    await s.mac.open();
+    const asked = Promise.withResolvers<void>();
+    s.askRestart.mockImplementationOnce(() => {
+      s.set({ kind, version: "0.2.258", offerId: "a" });
+      asked.resolve();
+      return new Promise(() => {});
+    });
+    s.mac.update(id);
+    await asked.promise;
+    expect(s.mac.get().step.kind).toBe("restarting");
+    expect(await s.notes.read()).toMatchObject({ at: "restart" });
+    s.mac.close();
+    const next = stand({ dir: first.dir });
+    await next.mac.open();
+    expect(next.mac.get()).toMatchObject({ ready: { id }, step: { kind: "idle" }, last: null });
+    expect(await next.notes.misses()).toMatchObject({ count: 1, time: "one" });
+  },
+);
+
+it("#9443: a quit once macOS has the update keeps the note for the next start", async () => {
+  const s = stand();
+  await s.mac.open();
+  s.mac.update(id);
+  await s.at("restarting");
+  await s.over();
+  s.mac.close();
+  expect(await s.notes.read()).toMatchObject({ at: "restart" });
 });
 
 it("#9097: an update of the engine alone ends with the version that engine says", async () => {

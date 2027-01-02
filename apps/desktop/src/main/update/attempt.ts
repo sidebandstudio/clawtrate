@@ -17,6 +17,8 @@ export interface QuitRecord {
   attempt: string;
   /** From the handoff's request to quit; absent when nothing asked the app to quit for it. */
   ms?: number;
+  /** The person quit while macOS was still taking the update in: no restart for it had begun. */
+  early?: true;
 }
 
 /** What the next start finds: that record, or that it is there and can't be read. */
@@ -27,6 +29,7 @@ export function readQuit(value: unknown): QuitRecord | null {
   const { attempt } = value;
   const ms = "ms" in value ? value.ms : undefined;
   if (typeof attempt !== "string" || attempt.length > 64) return null;
+  if ("early" in value && value.early === true) return { attempt, early: true };
   if (ms === undefined) return { attempt };
   return typeof ms === "number" && Number.isSafeInteger(ms) && ms >= 0 ? { attempt, ms } : null;
 }

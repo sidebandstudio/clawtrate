@@ -334,6 +334,49 @@ describe("the update while there is too little room", () => {
     expect(downloads()).toBe(1);
   });
 
+  it.each(["ENOSPC", "EDQUOT"])(
+    "#9443: a disk too full to write on (%s) keeps the checked update for the next press, without a new download",
+    async (code) => {
+      // The look finds enough, as it does where macOS can't use the last of what is free.
+      finds = [null];
+      const made = installer();
+      const kept = preferences();
+      const { set } = kept;
+      let full = true;
+      vi.spyOn(kept, "set").mockImplementation(async (key, value) => {
+        if (key === "attempt" && full) throw Object.assign(new Error("write"), { code });
+        await set(key, value);
+      });
+      const markQuit = vi.spyOn(kept, "markQuit");
+      const pauseRuns = vi.fn(async (_on: boolean) => {});
+      const { service, id } = await ready(made, { pauseRuns, store: kept });
+      await service.restart(id, () => "stop");
+      const waits = {
+        state: { kind: "verified", offerId: id },
+        install: { kind: "restart-available", offerId: id, needsRoom: { full: true } },
+      };
+      expect(service.get()).toMatchObject(waits);
+      expect(made.launch).not.toHaveBeenCalled();
+      // The bots it paused go on, and a quit now is no part of an update.
+      expect(pauseRuns).toHaveBeenLastCalledWith(false);
+      service.quitting();
+      expect(markQuit).not.toHaveBeenCalled();
+      // An idle Mac doesn't try it again each minute.
+      made.inspect.mockClear();
+      await service.installIfIdle(
+        async () => true,
+        () => undefined,
+      );
+      expect(made.inspect).not.toHaveBeenCalled();
+      expect(service.get()).toMatchObject(waits);
+      full = false;
+      await service.restart(id, () => "stop");
+      expect(made.launch).toHaveBeenCalledOnce();
+      expect(service.get().install).not.toHaveProperty("needsRoom");
+      expect(downloads()).toBe(1);
+    },
+  );
+
   it("#8386: with installing by itself off, the words go once there is room, and nothing installs", async () => {
     const made = installer();
     const { service, id } = await ready(made);

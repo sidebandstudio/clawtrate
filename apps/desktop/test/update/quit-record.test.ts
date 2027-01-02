@@ -1,6 +1,6 @@
 // The record of the quit after an update's handoff, on a file another program holds. The failure
 // is a stand-in: only Windows can lock a file against a reader for real.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type * as FileSystem from "node:fs/promises";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,6 +26,23 @@ let dir: ReturnType<typeof tempDir>;
 const store = () => createUpdatePreferenceStore(join(dir.path, "preferences.json"));
 const record = () => join(dir.path, "preferences.json.quit");
 const failed = (code: string) => Object.assign(Error(code), { code });
+
+/** What a start of the old version says of the update. */
+async function lastResult() {
+  const service = await DesktopUpdateService.start({
+    packaged: true,
+    version: "1.0.0",
+    platform: "darwin",
+    arch: "arm64",
+    downloadDir: join(dir.path, "updates"),
+    releaseDate: null,
+    changed: () => {},
+    feeds: { stable: null, nightly: null },
+    store: store(),
+  });
+  service.shutdown();
+  return service.get();
+}
 
 beforeEach(() => {
   dir = tempDir();
@@ -61,22 +78,31 @@ it("#6315: a start that can't read the record of the quit says so in the update'
   vi.mocked(open).mockImplementation((path, ...rest) =>
     path === record() ? Promise.reject(failed("EBUSY")) : real(path, ...rest),
   );
-  const service = await DesktopUpdateService.start({
-    packaged: true,
-    version: "1.0.0",
-    platform: "darwin",
-    arch: "arm64",
-    downloadDir: join(dir.path, "updates"),
-    releaseDate: null,
-    changed: () => {},
-    feeds: { stable: null, nightly: null },
-    store: store(),
-  });
-  const { lastAttempt, preferenceIssue } = service.get();
-  service.shutdown();
+  const { lastAttempt, preferenceIssue } = await lastResult();
   expect(lastAttempt).toMatchObject({ kind: "old-version-running", quit: "not-read" });
   expect(lastAttempt).not.toHaveProperty("quitMs");
   expect(preferenceIssue).toBeNull();
+});
+
+it.each([
+  [
+    "of this attempt from a version that had no word for an early quit",
+    { attempt: time },
+    "finished",
+  ],
+  ["of an early quit from another attempt", { attempt: "2026-10-01", early: true }, "not-finished"],
+])("#9443: a record %s keeps the result of the restart", async (_, mark, quit) => {
+  await store().set("attempt", JSON.stringify(attempt));
+  writeFileSync(record(), JSON.stringify(mark));
+  expect((await lastResult()).lastAttempt).toMatchObject({ kind: "old-version-running", quit });
+});
+
+it("#9443: the record of an early quit still names its attempt, which is all an older version reads", async () => {
+  store().markQuit({ attempt: time, early: true });
+  const { early, ...older } = JSON.parse(readFileSync(record(), "utf8"));
+  expect([early, older]).toEqual([true, { attempt: time }]);
+  await store().set("attempt", JSON.stringify(attempt));
+  expect((await lastResult()).lastAttempt).toBeNull();
 });
 
 it("#6315: a record of the quit held for a moment is read at a second look", async () => {

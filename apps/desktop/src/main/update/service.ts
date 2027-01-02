@@ -91,6 +91,8 @@ export interface UpdateServiceOptions {
 export const QUIET_CHECK_EVERY_MS = 60 * 60 * 1000;
 /** How often, while a downloaded update waits, a Mac looks whether it is idle enough to install it. */
 export const IDLE_CHECK_EVERY_MS = 60 * 1000;
+/** macOS takes an update in within seconds, and on a slow Mac within half a minute. */
+export const TAKES_MS = 2 * 60 * 1000;
 
 /** A paired device can start an upload while macOS prepares the update. Never hold
  * runs waiting for a device list that may not come back. */
@@ -157,6 +159,8 @@ export class DesktopUpdateService {
   private pausing = false;
   private closed = false;
   private nativeSubmitted = false;
+  /** The attempt macOS is still taking in, by its time. */
+  private taking: string | null = null;
   /** The download under way was started by the app itself (background downloads). */
   private downloadingInBackground = false;
   private quietChecks: ReturnType<typeof setInterval> | null = null;
@@ -234,16 +238,16 @@ export class DesktopUpdateService {
       try {
         const raw = stored ? null : await options.store.get("attempt");
         const attempt = stored?.prefs.attempt ?? (raw ? readAttempt(JSON.parse(raw)) : null);
+        const quit = attempt && ((await options.store.readQuit?.().catch(() => null)) ?? null);
         if (attempt)
-          lastAttempt = attemptOutcome(
-            attempt,
-            version ? formatVersion(version) : null,
-            (await options.store.readQuit?.().catch(() => null)) ?? null,
-          );
+          lastAttempt = attemptOutcome(attempt, version ? formatVersion(version) : null, quit);
+        // The person's own quit before the restart: nothing failed, so the update is offered again.
+        const early = quit !== null && "early" in quit && quit.attempt === attempt?.time;
         // Reported this once; a later start on another version, a downgrade by hand
         // included, is not this attempt's result.
-        if (lastAttempt?.kind === "target-running")
+        if (lastAttempt?.kind === "target-running" || early)
           await options.store.forgetAttempt?.().catch(() => {});
+        if (lastAttempt?.kind !== "target-running" && early) lastAttempt = null;
       } catch {
         preferenceIssue = "attempt-not-read";
       }
@@ -536,6 +540,9 @@ export class DesktopUpdateService {
    * this far, so the next start can tell a quit that finished from one that was stopped.
    */
   quitting(now = Date.now()): void {
+    // One it didn't take in for so long has failed, and the quit only ended the wait for it.
+    if (this.taking !== null && now - Date.parse(this.taking) < TAKES_MS)
+      return this.options.store.markQuit?.({ attempt: this.taking, early: true });
     if (!this.handoff) return;
     const { time, quitAskedAt } = this.handoff;
     // No quit time when nothing asked the app to quit for the update (an unconfirmed handoff).
@@ -962,6 +969,8 @@ export class DesktopUpdateService {
     if (this.closed || this.idleLook || this.restarting || this.switching || this.work) return;
     if (state.kind !== "verified") return;
     if (install.kind !== "restart-available" || install.offerId !== state.offerId) return;
+    // Only another try shows that a full disk has room again.
+    if (install.needsRoom?.full) return;
     if (install.needsRoom ? this.quietRead : !this.installsByItself(at)) return;
     // A look that fails holds the update, as a condition would; the next minute looks again.
     const holds = () => idle().catch(() => false);
@@ -1324,6 +1333,7 @@ export class DesktopUpdateService {
         | "installer-failed"
         | "mac-updater-refused",
     ) => {
+      this.taking = null;
       this.retireFile();
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
       return this.reply("accepted");
@@ -1375,6 +1385,7 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     const time = new Date().toISOString();
     const attempt = { target: version, track: selectedTrack, from: runningVersion, time };
+    if (installer.completesOnQuit) this.taking = time;
     try {
       await this.write(
         "attempt",
@@ -1384,8 +1395,14 @@ export class DesktopUpdateService {
           ...(this.options.store.markQuit && { marksQuit: true }),
         }),
       );
-    } catch {
-      return this.closed ? this.reply("superseded") : fail("attempt-not-saved");
+    } catch (error) {
+      if (this.closed) return this.reply("superseded");
+      if (!["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException).code ?? ""))
+        return fail("attempt-not-saved");
+      // Nothing was tried and the checked file is still good: it waits for room, and for a press.
+      this.taking = null;
+      const needsRoom = { needed: 0, free: 0, full: true } as const;
+      return putBack(undefined, { ...capability, needsRoom });
     }
     // A failure before anything reached the system owes no quit: the attempt is kept without
     // that mark, so the next start doesn't report a quit that never had to happen.
@@ -1445,6 +1462,7 @@ export class DesktopUpdateService {
               (ready !== undefined && !(await stillIdle(ready)));
             if (this.closed) return "defer";
             handed = true;
+            this.taking = null;
             this.handoff = { time, quitAskedAt: defer ? null : Date.now() };
             this.publish({ kind: "handed-to-system", version, offerId: id });
             if (defer) {
@@ -1461,6 +1479,7 @@ export class DesktopUpdateService {
       )
       .catch(() => "installer-failed" as const);
     if (this.closed) return this.reply("superseded");
+    this.taking = null;
     this.retireFile();
     if (handed) return this.reply("accepted");
     if (this.nativeSubmitted) {

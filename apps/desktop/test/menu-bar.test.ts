@@ -431,7 +431,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
       entries: 0,
     };
     const seen: string[] = [];
-    const { ask, shown } = quits(now, [0, 1, 0], { up: () => seen.push("question") });
+    const { ask, shown } = quits(now, [1, 0, 1], { up: () => seen.push("question") });
     const move = () =>
       restartQuestion(
         () => null,
@@ -455,7 +455,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
   it("#8067: Move asks before losing a recording made while Clawtrate copies itself", () => {
     const lost = new Map<string, string>();
     const seen: string[] = [];
-    const { ask, shown } = quits({ own: null, background: null, lost }, [0], {
+    const { ask, shown } = quits({ own: null, background: null, lost }, [1], {
       up: () => seen.push("question"),
     });
     const check = restartQuestion(
@@ -477,7 +477,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
     const key = "recording engine:here|one";
     const lost = new Map([[key, "A recording is waiting in Ada's chat."]]);
     let recording: string | null = "one";
-    const { ask, shown } = quits({ own: null, background: null, lost }, [0, 1, 0]);
+    const { ask, shown } = quits({ own: null, background: null, lost }, [1, 0, 1]);
     const press = () =>
       updateRestartQuestion(
         () => recording,
@@ -507,7 +507,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
       ['sheet ["here",null,"new-team"]', "a bot team"],
       ["recording engine:here|one", "A recording is waiting in Ada's chat."],
     ]);
-    const { ask, shown } = quits({ own: null, background: null, lost }, [1, 0]);
+    const { ask, shown } = quits({ own: null, background: null, lost }, [0, 1]);
     const check = restartQuestion(
       () => null,
       () => ask("move"),
@@ -535,7 +535,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
       engineUpdate: { phase: "waiting" as const },
     };
     const now = { own: null, background: null, computers: { botHomes: [home] } };
-    const { ask, shown } = quits(now, [1, 0]);
+    const { ask, shown } = quits(now, [0, 1]);
     const restart = restartQuestion(
       () => null,
       () => ask(true),
@@ -733,12 +733,12 @@ describe("quitting while bots also run in the background on this Mac", () => {
       connection: { ...initialState.connection, gatewayId: "desk" },
     };
     const lost = lostWords([key], state);
-    const { ask, shown } = quits({ own: null, background: null, lost }, [0]);
+    const { ask, shown } = quits({ own: null, background: null, lost }, [1]);
     expect(ask()).toBe("cancel");
     expect(shown).toEqual([
       {
         message: "A recording is waiting in Otto's chat. Quit and lose it?",
-        buttons: ["Cancel", "Quit anyway"],
+        buttons: ["Quit anyway", "Cancel"],
       },
     ]);
     expect(ask(true)).toBeUndefined();
@@ -763,7 +763,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
     for (const update of [false, true]) {
       // With background bots too: such a quit says nothing of them, as before.
       expect(quitAsk(idle, behind(), update, LOST)?.dialog).toEqual({
-        ...{ message: MESSAGE, detail: place, buttons: ["Cancel", "Quit anyway"] },
+        ...{ message: MESSAGE, detail: place, buttons: ["Quit anyway", "Cancel"] },
       });
       const message = "Otto is still working. Quit and stop it?";
       expect(quitAsk(own, null, update, LOST)?.dialog).toEqual({
@@ -775,7 +775,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
   });
 
   it("#6988: Cancel stays with the window as it is, and Quit anyway quits, asked once", async () => {
-    const { ask, log, shown } = quits({ own: null, background: null, lost: LOST }, [0, 1]);
+    const { ask, log, shown } = quits({ own: null, background: null, lost: LOST }, [1, 0]);
     expect(ask()).toBe("cancel");
     expect(ask()).toBe("cancel");
     expect(log).toEqual([]);
@@ -786,8 +786,7 @@ describe("quitting while bots also run in the background on this Mac", () => {
 
   it("#6988: Restart to Update goes on with the yes itself, and Cancel ends it", async () => {
     for (const own of [null, engine({ Otto: ["running"] })]) {
-      const cancel = own ? 2 : 0;
-      const { ask, log } = quits({ own, background: null, lost: LOST }, [1, cancel]);
+      const { ask, log } = quits({ own, background: null, lost: LOST }, own ? [1, 2] : [0, 1]);
       expect(ask(true)).toBe("stop");
       expect(ask(true)).toBe("cancel");
       await decided();
@@ -1041,8 +1040,8 @@ describe("the main process's own part of a quit", () => {
     expect(confirm).toContain("endingSession) return;");
     expect(part("const askQuit", "\n});")).toContain("show: showQuit,");
     const show = part("function showQuit(", "\n}");
-    expect(show).toContain("if (quitting || endingSession) return 1;");
-    expect(show.indexOf("return 1;")).toBeLessThan(show.indexOf("dialog"));
+    expect(show).toContain("if (quitting || endingSession) return quit;");
+    expect(show.indexOf("return quit;")).toBeLessThan(show.indexOf("dialog"));
   });
 
   it("#5730: the move's small window closing doesn't quit a start that goes on, nor does one of Clawtrate's own come beside it", () => {
@@ -1197,9 +1196,42 @@ it("#7988: Quit names entries, edited pages and unsent attachments together and 
   expect(log).toEqual(["cancel"]);
 });
 
+it.each([
+  ["words", { lost: new Map([["t1", "Ada's main task"]]) }],
+  ["a recording", { lost: new Map([["recording engine:desk|one", "A recording is waiting."]]) }],
+  ["pages and attachments", { edits: { pages: 2, files: 1 } }],
+  ["another computer's update", { computers: { engineUpdate: { phase: "waiting" as const } } }],
+])(
+  "#9443: a quit that would lose %s has Cancel last, and each button gives its own answer",
+  async (_, more) => {
+    const now = { own: null, background: null, ...more };
+    // A question taken away has no button: that is Cancel too.
+    for (const [answer, becomes] of [
+      [0, "quit: stop"],
+      [1, "cancel"],
+      [2, "cancel"],
+      [-1, "cancel"],
+    ] as const) {
+      const log: string[] = [];
+      const shown: string[][] = [];
+      const ask = quitAsker({
+        now: () => now,
+        show: (dialog) => (shown.push(dialog.buttons), Promise.resolve(answer)),
+        caughtUp: async () => {},
+        quit: () => void log.push(`quit: ${ask()}`),
+        stayed: (stays) => void log.push(stays),
+      });
+      expect(ask()).toBe("cancel");
+      await decided();
+      expect(shown).toEqual([["Quit anyway", "Cancel"]]);
+      expect(log).toEqual([becomes]);
+    }
+  },
+);
+
 it("#7988: Restart only asks again for work the window did not name", () => {
   const now = { own: null, background: null, edits: { pages: 1, files: 0 } };
-  const { ask, shown } = quits(now, [1]);
+  const { ask, shown } = quits(now, [0]);
   const restart = restartQuestion(
     () => null,
     (edits) => ask(true, edits),

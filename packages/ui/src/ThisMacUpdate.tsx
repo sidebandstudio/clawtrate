@@ -221,7 +221,7 @@ export function ThisMacButton({
   else if (face === "working")
     foot = (
       <button type="button" className="button this-mac-go" data-variant="primary" aria-disabled>
-        Updating…
+        {step.kind === "next-quit" ? entry.text : "Updating…"}
       </button>
     );
   return (
