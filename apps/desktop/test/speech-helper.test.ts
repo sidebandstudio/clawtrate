@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { builderConfig } from "../packaging/config.ts";
+import { builderConfig, FOLDER_USAGE } from "../packaging/config.ts";
 import {
   APP_ENTITLEMENTS,
   AUDIO_INPUT,
@@ -52,9 +52,23 @@ describe("the speech helper's packaging", () => {
     const why = {
       NSLocalNetworkUsageDescription: "Clawtrate connects to your other computers on this network.",
     };
-    expect(builderConfig({}, "45.3.2").mac!.extendInfo).toEqual({ ...USAGE_STRINGS, ...why });
+    expect(builderConfig({}, "45.3.2").mac!.extendInfo).toEqual({
+      ...USAGE_STRINGS,
+      ...why,
+      ...FOLDER_USAGE,
+    });
     // The helper, whose Info.plist holds `USAGE_STRINGS`, reaches no network.
     expect(USAGE_STRINGS).not.toHaveProperty("NSLocalNetworkUsageDescription");
+  });
+
+  it("#9594: says in the app's Info.plist why macOS asks for the Desktop, Documents and Downloads", () => {
+    const why = "Your bots open and save files here when you ask them to.";
+    for (const env of [{}, { CSC_NAME: "Some Developer (TEAMID)" }])
+      expect(builderConfig(env, "45.3.2").mac!.extendInfo).toMatchObject({
+        NSDesktopFolderUsageDescription: why,
+        NSDocumentsFolderUsageDescription: why,
+        NSDownloadsFolderUsageDescription: why,
+      });
   });
 
   it("gives the app electron-builder's default entitlements and the microphone, and the helper only the microphone", () => {
