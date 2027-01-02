@@ -156,6 +156,34 @@ describe("files on a message, on the engine", () => {
     expect(read.status === "content" && Buffer.from(read.transfer.data, "base64")).toEqual(bytes);
   });
 
+  it("#9549: a video, a recording, an iPhone photo and a drawing you sent are read back whole", async () => {
+    const { me, store, session, key } = await task();
+    const sent = [
+      ["clip.mp4", "video/mp4", "\0\0\0\x18ftypisom"],
+      ["voice.m4a", "audio/mp4", "\0\0\0\x18ftypM4A "],
+      ["IMG_1.heic", "image/heic", "\0\0\0\x18ftypheic"],
+      ["drawing.svg", "image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg"/>'],
+    ].map(([name, type, bytes]) => ({ name: name!, type: type!, bytes: Buffer.from(bytes!) }));
+    await send(
+      session,
+      key,
+      "From the walk",
+      sent.map(({ name, type, bytes }) => hold(store, name, type, bytes)),
+    );
+    const { attachments } = await sentItem(me, key);
+    for (const [at, { name, bytes }] of sent.entries()) {
+      const file = attachments![at]!;
+      expect(file).toMatchObject({ fileName: name, fileId: expect.any(String) });
+      const read = await session.apply({
+        type: "readChatFile",
+        key,
+        artifactId: file.fileId!,
+        stamp: stamp(me.client),
+      });
+      expect(read.status === "content" && Buffer.from(read.transfer.data, "base64")).toEqual(bytes);
+    }
+  });
+
   it("#8423: opens each sent document by its own id even when names and sizes match", async () => {
     const { me, store, session, key, address } = await task();
     const copies = [Buffer.from("East"), Buffer.from("West")];
@@ -228,6 +256,29 @@ describe("files on a message, on the engine", () => {
       state.transcripts[key]?.outbox.find((item) => item.id === messageId),
     );
     expect(queued.attachments[0]).not.toHaveProperty("fileId");
+  });
+
+  it("#9549: a video or a drawing someone else sent in a shared chat can't be opened from their message", async () => {
+    const { owner, sam, key } = await team(true, "manager");
+    const store = new HostStore();
+    const session = createEngineSession(owner.client, { attachments: store });
+    await session.apply({ type: "openSession", key });
+    await sam.apply({ type: "openSession", key });
+    const script = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    await send(session, key, "Now", [
+      hold(store, "clip.mp4", "video/mp4", Buffer.from("\0\0\0\x18ftypisom")),
+      hold(store, "drawing.svg", "image/svg+xml", Buffer.from(script)),
+    ]);
+    const mine = (await sentItem(owner, key)).attachments!;
+    const theirs = (await sentItem(sam, key)).attachments!;
+    for (const at of [0, 1]) {
+      const artifactId = mine[at]!.fileId!;
+      expect(artifactId).toBeTruthy();
+      expect(theirs[at]).not.toHaveProperty("fileId");
+      expect(
+        await sam.apply({ type: "readChatFile", key, artifactId, stamp: stamp(sam.client) }),
+      ).toMatchObject({ status: "failed" });
+    }
   });
 
   it("F-781 reads a picture by the quote's key after the message arrives", async () => {

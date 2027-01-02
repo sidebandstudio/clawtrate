@@ -7,8 +7,12 @@ import type { ClawtrateBridge, SentAttachment } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { ownDocument, transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import { FILE_TYPES } from "../../engine/src/tools/send-file.ts";
 import { WorkLinksContext } from "../src/work/links.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { sentDocument } from "../src/work/file-kind.ts";
 import {
   SENT_PICTURE_LINES,
   SentFiles,
@@ -67,9 +71,8 @@ function render(
 type HTMLLikeResult = { html: string; kinds: string[] };
 
 describe("F-557: your files on your message", () => {
-  it("#8423: only a sent document with a stored copy opens in the Work pane and offers Save", () => {
-    const files = [{ ...report, fileId: "pdf" }, notes, { ...clip, fileId: "movie" }];
-    const html = renderToStaticMarkup(
+  const beside = (files: SentAttachment[]) =>
+    renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: { getState: () => ({ connection: {} }) } as unknown as ClawtrateBridge,
         children: createElement(WorkLinksContext.Provider, {
@@ -78,11 +81,60 @@ describe("F-557: your files on your message", () => {
         }),
       }),
     );
+
+  it("#8423: only a sent document with a stored copy opens in the Work pane and offers Save", () => {
+    const html = beside([{ ...report, fileId: "pdf" }, notes, clip]);
     expect(html).toContain('aria-label="report.pdf, PDF, 3 KB. Open in the Work pane."');
     expect(html).toContain('aria-label="Save report.pdf"');
     expect(html.match(/<button/g)).toHaveLength(2);
     expect(html).toContain("notes.txt");
     expect(html).toContain("clip.mp4");
+  });
+
+  it("#9549: a video, a recording, an iPhone photo and a drawing you sent open and offer Save, a picture drawn in the chat doesn't", () => {
+    const voice = { fileName: "voice.m4a", mimeType: "audio/mp4", sizeBytes: 4_096 };
+    const photo = { fileName: "IMG_1.heic", mimeType: "image/heic", sizeBytes: 4_096 };
+    const files = [clip, voice, photo, drawing];
+    const html = beside([...files, large].map((file, at) => ({ ...file, fileId: `file-${at}` })));
+    for (const [at, words] of ["Video", "Recording", "Picture", "Picture"].entries()) {
+      const { fileName } = files[at]!;
+      expect(html).toMatch(
+        new RegExp(`aria-label="${fileName}, ${words}, [^"]*Open in the Work pane\\."`),
+      );
+      expect(html).toContain(`aria-label="Save ${fileName}"`);
+    }
+    expect(html.match(/aria-label="Save /g)).toHaveLength(files.length);
+    expect(html).toContain('data-testid="sent-picture"');
+  });
+
+  it("#9549: a file you sent has an open button exactly when the app may read it, whatever its type, name and size", () => {
+    const names = ["a.mp4", "a.m4a", "a.heic", "a.svg", "a.png", "a.pdf", "a.html", "a.txt", "a"];
+    const files = [...FILE_TYPES, "video/mp4", "audio/mp4", "image/heic", "image/svg+xml"].flatMap(
+      (type) =>
+        names.flatMap((name) => [10, large.sizeBytes!].map((size) => ({ type, name, size }))),
+    );
+    const held = applyEvents(
+      fromSnapshot({
+        ...{ t: "task.snapshot", taskId: "t1", task: { id: "t1" }, sequence: 0, earlier: false },
+        ...{ messages: [], turns: [], items: [], requests: [] },
+      } as never),
+      [
+        {
+          ...{ sequence: 1, eventId: "e1", commandId: "c1", taskId: "t1", kind: "message.sent" },
+          payload: {
+            ...{ messageId: "m1", role: "person", ordinal: 1, text: "" },
+            files: files.map((file, at) => ({ id: `f${at}`, ...file })),
+          },
+          occurredAt: 1,
+        },
+      ] as never,
+    );
+    const message = held.messages[0]!;
+    const { attachments } = transcriptOf("t1", held, 1).items[0]!;
+    const opens = files.filter((_, at) => sentDocument(attachments![at]!) !== null);
+    expect(opens).toEqual(files.filter((_, at) => ownDocument(message, message.files[at]!)));
+    expect(opens).toContainEqual({ type: "application/octet-stream", name: "a.mp4", size: 10 });
+    expect(opens.filter(({ type }) => type === "image/png")).toEqual([]);
   });
 
   it("F-557: a picture this app may hold is asked for, one over 5 MB too; a file, one over 32 MB and a type not drawn are named with their size, in order", () => {

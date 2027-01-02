@@ -364,6 +364,39 @@ test("#8423: after a reload, a PDF and text you sent open from your message and 
   await expect(reader.locator(".code-line .lc")).toHaveText(notes);
 });
 
+test("#9549: a video and a drawing you sent open from your message, nothing in the drawing runs, and Save keeps its bytes", async ({
+  page,
+}) => {
+  await seedBot(URL, "Linnea");
+  await page.goto(URL);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Linnea(,|$)/ });
+  await bot.click();
+  const drawing = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><script>top.ran = 1</script><rect width="40" height="40" onload="top.ran = 1"/></svg>',
+  );
+  await page.locator('.composer input[type="file"]').setInputFiles([
+    { name: "gate.svg", mimeType: "image/svg+xml", buffer: drawing },
+    { name: "walk.mp4", mimeType: "video/mp4", buffer: Buffer.from("\0\0\0\x18ftypisom\xff") },
+  ]);
+  await expect(page.locator(".composer .attachments .chip:not([aria-busy=true])")).toHaveCount(2);
+  await page.getByTestId("composer-input").fill("The gate we found.");
+  await page.getByTestId("composer-input").press("Enter");
+  const sent = page.getByTestId("transcript-turn").filter({ hasText: "The gate we found." });
+  await sent.getByRole("button", { name: /^walk\.mp4, Video, .*Open in the Work pane\.$/ }).click();
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await expect(reader).toContainText("walk.mp4");
+  await sent
+    .getByRole("button", { name: /^gate\.svg, Picture, .*Open in the Work pane\.$/ })
+    .click();
+  await expect(reader.locator("img")).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Save gate.svg" }).click(),
+  ]);
+  expect(readFileSync(await download.path())).toEqual(drawing);
+  expect(await page.evaluate(() => "ran" in window)).toBe(false);
+});
+
 test("F-557 F-117: a picture you send shows on your message, opens larger, and is read back from the engine after a reload and on another viewer", async ({
   page,
   browser,

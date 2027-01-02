@@ -2,7 +2,7 @@
 // row, the reader and the iPhone's Task info all say it this way. It imports nothing of the
 // reader, so the iPhone app uses it as it is.
 
-import type { ChatFile, SentAttachment } from "@clawtrate/core";
+import { isShownPictureType, type ChatFile, type SentAttachment } from "@clawtrate/core";
 
 export const extensionOf = (name: string) => {
   const dot = name.lastIndexOf(".");
@@ -214,12 +214,12 @@ export function kindOf(name: string, mimeType: string | null): Kind {
   return byType ?? "other";
 }
 
+/** A file you sent, as its row opens it; null for a picture the chat draws, and with no stored copy. */
 export function sentDocument(
   { fileId, fileName, mimeType, sizeBytes }: SentAttachment,
   messageId?: string | null,
 ): ChatFile | null {
-  if (!fileId || ["picture", "svg", "audio", "video"].includes(kindOf(fileName, mimeType)))
-    return null;
+  if (!fileId || isShownPictureType(mimeType)) return null;
   return {
     artifactId: fileId,
     name: fileName,
