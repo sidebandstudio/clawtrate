@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { trashFolder, type TrashPlace } from "../../src/bots/trash.ts";
@@ -23,12 +23,18 @@ import { trashFolder, type TrashPlace } from "../../src/bots/trash.ts";
 const refuse = vi.hoisted(() => ({ code: "", hidden: "" }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
+  const hidden = (path: fs.PathLike) =>
+    refuse.hidden !== "" && String(path).startsWith(`${refuse.hidden}${sep}`);
   const renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
     if (refuse.code !== "") throw Object.assign(new Error(refuse.code), { code: refuse.code });
+    // Windows can rename a folder over a file. Simulate the macOS error when lstat is denied.
+    if (process.platform === "win32" && hidden(to) && original.existsSync(to)) {
+      throw Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
+    }
     original.renameSync(from, to);
   }) as typeof fs.renameSync;
   const lstatSync = ((path: fs.PathLike, ...rest: unknown[]) => {
-    if (refuse.hidden !== "" && String(path).startsWith(`${refuse.hidden}/`)) {
+    if (hidden(path)) {
       throw Object.assign(new Error("EPERM"), { code: "EPERM" });
     }
     return (original.lstatSync as (...args: unknown[]) => fs.Stats)(path, ...rest);
@@ -154,8 +160,8 @@ describe("a folder deleted for good on Linux", () => {
     expect(readdirSync(join(trash, "info"))).toEqual(["notes.trashinfo"]);
     const info = readFileSync(join(trash, "info", "notes.trashinfo"), "utf8");
     expect(info).toBe(`[Trash Info]\nPath=${encoded(folder)}\nDeletionDate=2026-12-10T09:05:03\n`);
-    // The space in the parent's name is percent-encoded; the slashes are kept.
-    expect(info).toContain("/my%20bots%20");
+    // Spaces and backslashes in the test path are percent-encoded. POSIX slashes stay intact.
+    expect(info).toContain(sep === "/" ? "/my%20bots%20" : "%5Cmy%20bots%20");
   });
 
   it("goes to the Trash in XDG_DATA_HOME when that is a full path", () => {
