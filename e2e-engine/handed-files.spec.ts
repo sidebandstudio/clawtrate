@@ -276,10 +276,10 @@ test("F-635: Sent in chat lists pictures and other files in engine order and ope
 test("#9603: each file the bot couldn't hand over is named in the chat, with one that went between them", async ({
   page,
 }) => {
-  const botId = await seedBot(HOST, "Sorrel");
+  const botId = await seedBot(HOST, "Bistort");
   await seedTask(HOST, botId, "Ferry times");
   madeByBot(botId, { "out/reviews.txt": NOTE });
-  await openTask(page, HOST, "Sorrel", "Ferry times");
+  await openTask(page, HOST, "Bistort", "Ferry times");
   await handOver(page, ["out/ferry.csv", "out/reviews.txt", "out/tides.csv", "map.csv"]);
   const transcript = page.getByTestId("transcript");
   const calls = transcript.getByTestId("tool-call");
@@ -292,7 +292,7 @@ test("#9603: each file the bot couldn't hand over is named in the chat, with one
   await expect(transcript.getByTestId("bot-file").locator(".bot-file-name")).toHaveText([
     "reviews.txt",
   ]);
-  await reloadTask(page, "Sorrel", "Ferry times");
+  await reloadTask(page, "Bistort", "Ferry times");
   await expect(calls).toHaveText(named);
 });
 
