@@ -438,6 +438,8 @@ const ALLOWED: Record<string, string> = {
     "static, the calls of an adapter that start its program or look for it",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
+  "apps/desktop/src/engine/utility.ts:KEPT_OUT":
+    "static, the system's four codes for a file that can't be opened or changed",
   "apps/desktop/src/main/update/computer-versions.ts:computerVersions>saved":
     "last known version for offline homes, one per current home plus homes awaiting discovery from the 256 KiB file, removed when a known home goes away",
   "apps/desktop/src/main/update/computer-versions.ts:computerVersions>previous":
