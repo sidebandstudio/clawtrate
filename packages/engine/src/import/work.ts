@@ -46,6 +46,7 @@ import { recheckFolder, type DirectRequest } from "../bots/work.ts";
 import { holdsCorrection, takeIn, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS, type ReviewedStart } from "../wire/frames.ts";
+import { isRefusedWrite } from "../schema.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
 import { EngineClosingError, type EffectHandler, type EffectReport } from "../worker.ts";
 import {
@@ -67,6 +68,7 @@ import {
   type Product,
 } from "./record.ts";
 import { sourcesOf, type Sources } from "./known-homes.ts";
+import { stepNamer, UNNAMED } from "./steps.ts";
 import { isSkillsOwn, readSource, skillFiles, type Read } from "./source.ts";
 
 /** Where the engine looks for other products' homes: the home folder and environment it started with. */
@@ -230,6 +232,8 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   return model === "" ? undefined : model;
 };
 
+/** A chat as it is named to the person: by its title, else by the key it is kept under. */
+const chatName = (chat: OpenClawChat): string => chat.title?.trim() || chat.key;
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -602,7 +606,7 @@ function entriesOf(
       {
         type: "result",
         id: result?.toolCallId || source,
-        title: cut(result?.toolName || "Tool", TITLE_MAX_CHARS),
+        title: cut(result?.toolName || UNNAMED, TITLE_MAX_CHARS),
         text: cut(message.text, RESULT_MAX_CHARS),
         failed: result?.isError === true,
         at,
@@ -621,11 +625,14 @@ function entriesOf(
     entries.push({ type: "message", source: key, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
-    const title = cut(call.name || "Tool", TITLE_MAX_CHARS);
+    const title = cut(call.name || UNNAMED, TITLE_MAX_CHARS);
     entries.push({ type: "call", id: call.id || `${source}#${index}`, title, at });
   });
   return entries;
 }
+
+/** An entry's size, as a page's bytes count it. */
+const sizeOf = (entry: ChatEntry): number => ("text" in entry ? entry.text.length : 0);
 
 /** Thrown at a safe point once a stop has been asked for. */
 class Stopped extends Error {}
@@ -677,6 +684,13 @@ function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held
   const held = { seen: seen ?? { dev: 0n, ino: 0n }, createdAt, written: false, confirm };
   return held;
 }
+
+/** Whether an error in a chat is of more than that chat: a stop, the bot's folder, the engine or its disk. */
+const endsImport = (error: unknown): boolean =>
+  error instanceof Stopped ||
+  error instanceof FolderInDoubt ||
+  error instanceof EngineClosingError ||
+  isRefusedWrite(error);
 
 /** Whether a bot can be given more: it is ready, or only its folder is missing, which is said apart. */
 const isStillHere = (row: BotRow | undefined): boolean =>
@@ -1061,8 +1075,8 @@ export function importEffectHandlers(options: {
         folder: Held,
       ) => {
         const { came } = result;
-        // A chat is named by its title, else by the key it is kept under.
-        const named = chat.title?.trim() || chat.key;
+        const named = chatName(chat);
+        const nameSteps = stepNamer();
         folder.confirm();
         const task = commit("import.task", `task:${hash(source)}`, {
           botId,
@@ -1107,14 +1121,16 @@ export function importEffectHandlers(options: {
         const firstTurn = record.view((state) => state.firstTurn(taskId));
         let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
         let page: ChatEntry[] = [];
-        let first = "";
         let bytes = 0;
-        /** Writes the page; `ends`, for the last page of a chat read to its end, its line. */
-        const flush = (ends?: Payload) => {
+        /** Of `page`, the steps an earlier `flush` kept for later. */
+        let held = { entries: 0, bytes: 0 };
+        let pages = 0;
+        /**
+         * Writes some entries as one page, with `ends` its line. `replyComes`: the next message
+         * after them is the bot's, so it belongs with their last steps.
+         */
+        const writePage = (entries: ChatEntry[], ends?: Payload, replyComes = false) => {
           folder.confirm();
-          const entries = page;
-          page = [];
-          bytes = 0;
           // A page the task already has is not written again.
           const { placed, end } = record.view((state) => newEntries(state, taskId, entries, carry));
           if (placed.length === 0) {
@@ -1122,21 +1138,47 @@ export function importEffectHandlers(options: {
             if (ends !== undefined) commit("import.line", `line:${taskId}`, { taskId, ...ends });
             return;
           }
-          const written = commit("import.messages", hash(`${source}\n${first}`), {
+          const written = commit("import.messages", hash(`${source}\n${++pages}`), {
             taskId,
             entries,
             carry,
             ...(ends === undefined ? {} : { line: ends }),
+            ...(replyComes && { replyComes }),
           });
           wrote();
           const payload = written.events[0]?.payload ?? {};
-          carry = (payload.carry as Carry | undefined) ?? end;
+          const { open: _, ...rest } = end;
+          carry = payload.carry === undefined ? end : { ...rest, ...(payload.carry as Carry) };
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
           add(came, "messages", messages);
           add(came, "workItems", (payload.items as unknown[] | undefined)?.length ?? 0);
           progress.messages.done += messages;
           report();
           checkStop();
+        };
+        /**
+         * Writes the page, but for steps at its end that an earlier import may have left out: they
+         * wait for what comes after them. `ends`, for the last page of a chat read to its end, its
+         * line: nothing comes after them then.
+         */
+        const flush = (ends?: Payload) => {
+          const all = page;
+          const found = record.view((state) => newEntries(state, taskId, all, carry));
+          const until = ends === undefined ? found.held : all.length;
+          page = all.slice(until);
+          bytes = page.reduce((total, entry) => total + sizeOf(entry), 0);
+          held = { entries: page.length, bytes };
+          let ready = all.slice(0, until).filter((_, index) => !found.left.has(index));
+          // Steps that waited may be many pages.
+          while (ready.length > 2 * CHAT_BATCH_MESSAGES) {
+            const now = ready.slice(0, CHAT_BATCH_MESSAGES);
+            ready = ready.slice(CHAT_BATCH_MESSAGES);
+            const next = ready.find((entry) => entry.type === "message");
+            writePage(now, undefined, next?.role === "bot");
+          }
+          writePage(ready, ends);
+          // A result still to come of a step left out stays out with it.
+          if (found.end.out !== undefined) carry = { ...carry, out: found.end.out };
         };
         // A chat whose read fails part way is cut short: what was read is kept, and no closing line
         // is written. The next import finds the same task by the chat's source, reads the chat
@@ -1157,8 +1199,8 @@ export function importEffectHandlers(options: {
             whole = !chat.skipped.some((entry) => entry.interrupted);
             break;
           }
-          const entries = entriesOf(next.value, product, (code, by) =>
-            leave(result, code, named, by),
+          const entries = nameSteps(
+            entriesOf(next.value, product, (code, by) => leave(result, code, named, by)),
           );
           if (entries.length === 0) continue;
           const entry = entries[0];
@@ -1175,13 +1217,13 @@ export function importEffectHandlers(options: {
               entry.source = match.pop()!;
             }
           }
-          if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);
-          bytes += entries.reduce(
-            (total, entry) => total + ("text" in entry ? entry.text.length : 0),
-            0,
-          );
-          if (page.length >= CHAT_BATCH_MESSAGES || bytes >= CHAT_BATCH_BYTES) flush();
+          bytes += entries.reduce((total, entry) => total + sizeOf(entry), 0);
+          if (
+            page.length - held.entries >= CHAT_BATCH_MESSAGES ||
+            bytes - held.bytes >= CHAT_BATCH_BYTES
+          )
+            flush();
         }
         // A chat read to its end closes with a line.
         flush(whole ? { importId, product } : undefined);
@@ -1273,7 +1315,14 @@ export function importEffectHandlers(options: {
           const there = await settled(botId);
           if (!isStillHere(there)) return gone(`bot${upper(there?.status ?? "removed")}`);
           const main = isMain(chat);
-          await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
+          try {
+            await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
+          } catch (error) {
+            if (endsImport(error)) throw error;
+            // Whatever is wrong with this chat: it is named, and the others go on. The next import
+            // adds what is missing of it.
+            leave(result, "chatsFailed", chatName(chat));
+          }
           progress.chats.done += 1;
           report();
           // Everything else of the engine gets a turn between two chats, a Stop among it. Never
