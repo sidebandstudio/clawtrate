@@ -1295,7 +1295,88 @@ describe("what the app says when its engine can't start", () => {
     expect(boxes).toHaveLength(1);
   });
 
-  it.each([0, 1])(
+  it("#9571: says why the engine couldn't open its files at the app's start, with Try again", async () => {
+    quietErrors();
+    const { engine, channels } = supervised();
+    const reason = "Clawtrate isn't allowed to open or change its folder.";
+    channels[0]!.port2.postMessage({ type: "failed", code: "ERROR", message: "EACCES", reason });
+    const held = await engine.ready.catch((error: unknown) => error as EngineHeldError);
+    const { dialog, boxes } = fakeDialog([0]);
+    const start = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(held)
+      .mockResolvedValueOnce("runtime");
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
+    const here = process.platform === "darwin" ? "this Mac" : "this computer";
+    expect(boxes).toMatchObject([
+      {
+        detail: `Clawtrate can't open your chats yet. ${reason} Your chats are safe. Fix that, then try again. If it goes on, restart ${here}.`,
+        buttons: ["Try again", quitWord(process.platform)],
+      },
+    ]);
+  });
+
+  it("#9571: a restart that can't open its files is tried again by itself, as before", async () => {
+    quietErrors();
+    const { children, channels, move, pending } = supervised();
+    children[0]!.listening(4100);
+    children[0]!.emit("exit", 1);
+    await settle();
+    await move(RETRY_FIRST_MS);
+    channels[1]!.port2.postMessage({
+      ...{ type: "failed", code: "ERROR", message: "EACCES", reason: "Not allowed." },
+    });
+    await settle();
+    children[1]!.emit("exit", 1);
+    await settle();
+    expect(pending()).toHaveLength(1);
+  });
+
+  it("#9571: says that the chats' file is damaged, and Get help opens the docs and leaves the box", async () => {
+    quietErrors();
+    const { engine, channels } = supervised();
+    channels[0]!.port2.postMessage({
+      ...{ type: "failed", code: "ERROR", message: "malformed", damaged: true },
+    });
+    const damaged = await engine.ready.catch((error: unknown) => error);
+    const { dialog, boxes, errors } = fakeDialog([0, 1]);
+    const open = vi.fn(async () => {});
+    const start = () => Promise.reject(damaged);
+    const reopen = vi.fn();
+    expect(await startSayingWhy(start, dialog, () => false, reopen, open)).toBeNull();
+    const box = {
+      detail:
+        "A file with your chats is damaged, so Clawtrate can't open them. It hasn't deleted anything. Get help says how to report this.",
+      buttons: ["Get help", quitWord(process.platform)],
+      cancelId: 1,
+    };
+    expect(boxes).toMatchObject([box, box]);
+    expect(open.mock.calls).toEqual([["https://clawtrate.dev/docs/#troubleshooting"]]);
+    expect(reopen).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
+  });
+
+  it("#9571: says that it couldn't find out why, with Reopen and Get help, and gives the docs' address when no browser opens", async () => {
+    quietErrors();
+    const { dialog, boxes, errors } = fakeDialog([1, 0]);
+    const reopen = vi.fn();
+    const open = () => Promise.reject(new Error("no browser"));
+    const start = () => Promise.reject(new Error("stopped"));
+    expect(await startSayingWhy(start, dialog, () => false, reopen, open)).toBeNull();
+    const here = process.platform === "darwin" ? "this Mac" : "this computer";
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toMatchObject({
+      message: "Clawtrate couldn't start",
+      detail: `Clawtrate couldn't find out why. Reopen it. If this comes up again, restart ${here} or choose Get help.`,
+      buttons: ["Reopen Clawtrate", "Get help", quitWord(process.platform)],
+    });
+    expect(errors).toEqual([
+      ["Clawtrate couldn't start", "Find help at https://clawtrate.dev/docs/#troubleshooting"],
+    ]);
+    expect(reopen).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([0, 2])(
     "#8630: only Reopen schedules one fresh launch after an unexpected startup failure (button %i)",
     async (choice) => {
       quietErrors();
@@ -1306,9 +1387,9 @@ describe("what the app says when its engine can't start", () => {
       expect(start).toHaveBeenCalledTimes(1);
       expect(boxes).toHaveLength(1);
       expect(boxes[0]).toMatchObject({
-        buttons: ["Reopen Clawtrate", quitWord(process.platform)],
+        buttons: ["Reopen Clawtrate", "Get help", quitWord(process.platform)],
         defaultId: 0,
-        cancelId: 1,
+        cancelId: 2,
       });
       expect(errors).toEqual([]);
       expect(reopen).toHaveBeenCalledTimes(choice === 0 ? 1 : 0);

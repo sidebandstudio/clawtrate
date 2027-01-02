@@ -12,9 +12,11 @@ import {
 import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
+  blockedBy,
   defaultWorkHome,
   DISK_FULL_LINE,
   FILE_NOT_REMOVED_LINE,
+  HomeInUseError,
   NO_SPACE_LINE,
   ownEnvironment,
   realAgents,
@@ -102,12 +104,16 @@ export interface EngineHeld {
  * Sent back when the engine can't start for any other reason, with its error's message for the app's
  * log. By the port, as on Windows a utility process has no standard error of the app's to write to
  * (Electron's default `stdio` gives it none there). The process then waits for the main process's
- * stop, as for a taken port.
+ * stop, as for a taken port. Where the cause is known, also what the person is told of it.
  */
 export interface EngineNotStarted {
   type: "failed";
   code: "ERROR";
   message: string;
+  /** What keeps it from its files, as a person reads it. */
+  reason?: string;
+  /** A file it keeps its record in is no database any more, or a broken one. */
+  damaged?: true;
 }
 
 /**
@@ -303,6 +309,23 @@ function heldOf(error: unknown): EngineHeld | undefined {
   };
 }
 
+/** The system's codes for a file another program has, or this user may not open or change. */
+const KEPT_OUT: readonly unknown[] = ["EBUSY", "EACCES", "EPERM", "EROFS"];
+
+/**
+ * What a person is told of `error`, which ended a start in `home`, where its cause is known: another
+ * engine that still has the home, a broken record, or a file there that can't be opened or changed.
+ */
+function causeOf(error: unknown, home: string): Pick<EngineNotStarted, "reason" | "damaged"> {
+  if (error instanceof HomeInUseError) return { reason: "Another Clawtrate is still using them." };
+  const { code, errcode, path } = (error ?? {}) as Record<string, unknown>;
+  // SQLite's: a broken database or none at all, then one that is read-only or can't be opened.
+  const sql = typeof errcode === "number" ? errcode & 255 : 0;
+  if (sql === 11 || sql === 26) return { damaged: true };
+  const keptOut = typeof path === "string" && path.startsWith(home) && KEPT_OUT.includes(code);
+  return keptOut || sql === 8 || sql === 14 ? { reason: blockedBy(error, home) } : {};
+}
+
 /** An error the main process was sent for its log (`EngineNotStarted`): it isn't written here too. */
 export class SentError extends Error {}
 
@@ -480,7 +503,8 @@ export function serveEngine(
           if (held === undefined && port === undefined) {
             const message = messageOf(error);
             failed = { error: new SentError(message, { cause: error }) };
-            return main.postMessage({ type: "failed", code: "ERROR", message });
+            const cause = causeOf(error, start.home);
+            return main.postMessage({ type: "failed", code: "ERROR", message, ...cause });
           }
           failed = { error };
           main.postMessage(held ?? { type: "failed", code: "PORT_TAKEN", port: port! });

@@ -168,6 +168,14 @@ export class EngineHeldError extends Error {
   }
 }
 
+/** The engine didn't start: a file it keeps its record in is damaged. */
+export class EngineDamagedError extends Error {
+  constructor() {
+    super("A file of the engine's record is damaged.");
+    this.name = "EngineDamagedError";
+  }
+}
+
 const isHeld = (data: unknown): data is EngineHeld => {
   const failed = data as Partial<EngineHeld> | null;
   const whole = (value: unknown) => value === undefined || Number.isSafeInteger(value);
@@ -202,7 +210,13 @@ const isPortTaken = (data: unknown): data is EnginePortTaken => {
 
 const isNotStarted = (data: unknown): data is EngineNotStarted => {
   const failed = data as Partial<EngineNotStarted> | null;
-  return failed?.type === "failed" && failed.code === "ERROR" && typeof failed.message === "string";
+  return (
+    failed?.type === "failed" &&
+    failed.code === "ERROR" &&
+    typeof failed.message === "string" &&
+    (failed.reason === undefined || typeof failed.reason === "string") &&
+    (failed.damaged === undefined || failed.damaged === true)
+  );
 };
 
 const isReady = (data: unknown): data is EngineReady => {
@@ -379,6 +393,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       }
       if (isNotStarted(data) && child?.process === forked) {
         console.error(`[engine] ${data.message}`);
+        // At the app's own start the person is told why, where that is known.
+        const { damaged, reason } = data;
+        if (!listened && damaged) first.reject(new EngineDamagedError());
+        else if (!listened && reason !== undefined)
+          first.reject(new EngineHeldError("blocked", { reason, record: true }));
         // Its process waits for this to end, as for a taken port.
         return port1.postMessage({ type: "stop" });
       }
@@ -679,6 +698,21 @@ export function heldDetail(
     : `${failed} The last failure: ${clause(held.reason)}. Fix that and try again, or reinstall the version of Clawtrate you had before.`;
 }
 
+/** Opens `page`, or says `otherwise` where the browser couldn't open. */
+async function openOrSay(
+  dialog: StartFailureDialog,
+  page: string,
+  otherwise: string,
+  openExternal?: (url: string) => Promise<void>,
+): Promise<void> {
+  try {
+    if (openExternal) return await openExternal(page);
+  } catch {
+    // Leave an address the person can use.
+  }
+  dialog.showErrorBox(START_FAILED, otherwise);
+}
+
 /**
  * Only "Try again" starts this copy again. If only a newer one can read the chats,
  * wait for the download page to open before the app exits.
@@ -702,15 +736,44 @@ export async function tryAgainWhenHeld(
   if (choice !== 0) return false;
   if (!newer) return true;
   const page = "https://clawtrate.dev/download/";
-  try {
-    if (openExternal) {
-      await openExternal(page);
-      return false;
-    }
-  } catch {
-    // The browser couldn't open. Leave an address the person can use.
+  await openOrSay(dialog, page, `Get the latest version of Clawtrate at ${page}`, openExternal);
+  return false;
+}
+
+const REOPEN = "Reopen Clawtrate";
+const GET_HELP = "Get help";
+/** The docs' part on what goes wrong (`TROUBLESHOOTING_URL` in the interface). */
+const HELP_PAGE = "https://clawtrate.dev/docs/#troubleshooting";
+
+/**
+ * Says that the chats' file is `damaged`, or that nobody knows why Clawtrate didn't start. True for
+ * "Reopen Clawtrate", which a damaged file doesn't offer: it would only be found again. "Get help"
+ * opens the docs, and the box comes back.
+ */
+async function reopenWhenNotStarted(
+  dialog: StartFailureDialog,
+  damaged: boolean,
+  leaving: () => boolean,
+  openExternal?: (url: string) => Promise<void>,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  const here = platform === "darwin" ? "this Mac" : "this computer";
+  const buttons = [...(damaged ? [] : [REOPEN]), GET_HELP, quitWord(platform)];
+  while (!leaving()) {
+    const choice = dialog.showMessageBoxSync({
+      type: "error",
+      title: START_FAILED,
+      message: START_FAILED,
+      detail: damaged
+        ? "A file with your chats is damaged, so Clawtrate can't open them. It hasn't deleted anything. Get help says how to report this."
+        : `Clawtrate couldn't find out why. Reopen it. If this comes up again, restart ${here} or choose Get help.`,
+      buttons,
+      defaultId: 0,
+      cancelId: buttons.length - 1,
+    });
+    if (buttons[choice] !== GET_HELP) return buttons[choice] === REOPEN;
+    await openOrSay(dialog, HELP_PAGE, `Find help at ${HELP_PAGE}`, openExternal);
   }
-  dialog.showErrorBox(START_FAILED, `Get the latest version of Clawtrate at ${page}`);
   return false;
 }
 
@@ -718,7 +781,7 @@ export async function tryAgainWhenHeld(
  * Starts the engine with `start`, and says so when it can't. When another program holds its port,
  * "Try again" starts it again (each start with a secret of its own); the other button, or any
  * other failure after its message, resolves null for the app to leave. Reopen schedules a fresh
- * launch after that exit. Nothing is said once the app is `leaving`.
+ * launch after that exit, and Get help opens the docs. Nothing is said once the app is `leaving`.
  */
 export async function startSayingWhy<T>(
   start: () => Promise<T>,
@@ -739,16 +802,9 @@ export async function startSayingWhy<T>(
         continue;
       }
       if (!(error instanceof EnginePortTakenError)) {
-        const choice = dialog.showMessageBoxSync({
-          type: "error",
-          title: START_FAILED,
-          message: START_FAILED,
-          detail: "The engine couldn't start on this computer.",
-          buttons: ["Reopen Clawtrate", quitWord(process.platform)],
-          defaultId: 0,
-          cancelId: 1,
-        });
-        if (choice === 0 && !leaving()) {
+        const damaged = error instanceof EngineDamagedError;
+        const again = await reopenWhenNotStarted(dialog, damaged, leaving, openExternal);
+        if (again && !leaving()) {
           try {
             reopen();
           } catch {
