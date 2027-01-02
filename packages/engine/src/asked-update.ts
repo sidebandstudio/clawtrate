@@ -92,6 +92,11 @@ function why(
   }
 }
 
+/** After why an update tool got nowhere: an agent went on to the other one, or tried again. */
+export const UPDATE_ENDS_HERE =
+  "That is the whole answer: say it in one sentence, don't try again yourself and call no other " +
+  "update tool.";
+
 export const UPDATE_WORDS = {
   /** The line. `waits`: other bots are at work, and it waits for them. */
   said: (bot: string, computer: string | undefined, to: string, waits: boolean) =>

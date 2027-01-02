@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { askedUpdates, UPDATE_LOOK_MS } from "../src/asked-update.ts";
+import { askedUpdates, UPDATE_ENDS_HERE, UPDATE_LOOK_MS } from "../src/asked-update.ts";
 import { ENGINE_PROTOCOL, SCHEMA_VERSION, startEngine } from "../src/index.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { SETTING_CHANGE_NOTHING_TO_UNDO } from "../src/setting-changes.ts";
@@ -167,7 +167,7 @@ describe("#3873: a bot updates the engine it runs on", () => {
       "Clawtrate on mini-2 is on 1.0.0, the newest version.",
     );
     expect(await s.call(checkForUpdate)).toEqual({
-      refused: "Clawtrate couldn't look for an update. Couldn't reach the update server.",
+      refused: `Clawtrate couldn't look for an update. Couldn't reach the update server. ${UPDATE_ENDS_HERE}`,
     });
     expect(s.said()).toEqual([]);
     expect(s.stand.updates).toEqual([]);
@@ -689,13 +689,24 @@ describe("#3873: a bot's update across the engine's restart", () => {
     expect(texts.filter((text) => String(text).startsWith("Clawtrate on"))).toHaveLength(1);
   });
 
+  it("#9522: an engine's update or a look for one that fails is the whole answer: not tried again, and no other update tool called", async () => {
+    const s = engineRecord();
+    s.asked();
+    const refused =
+      "Clawtrate couldn't look for an update. Couldn't reach the update server. That is the whole " +
+      "answer: say it in one sentence, don't try again yourself and call no other update tool.";
+    s.stand.offers.push('{"refused":"no-feed"}\n', '{"refused":"no-feed"}\n');
+    expect(await s.call(checkForUpdate)).toEqual({ refused });
+    expect(await s.update("idle")).toEqual({ refused });
+    expect(s.stand.updates).toEqual([]);
+  });
+
   it("#8540: an older computer names where to open Clawtrate without a command", async () => {
     const s = engineRecord();
     s.asked();
     s.stand.offers.push('{"refused":"not-available"}\n');
     expect(await s.update("idle")).toEqual({
-      refused:
-        "Clawtrate couldn't look for an update. Clawtrate on mini-2 is too old to update from here. Open it there: it offers the update.",
+      refused: `Clawtrate couldn't look for an update. Clawtrate on mini-2 is too old to update from here. Open it there: it offers the update. ${UPDATE_ENDS_HERE}`,
     });
   });
 
@@ -740,7 +751,7 @@ describe("#3873: a bot's update across the engine's restart", () => {
     ] as const) {
       s.stand.offers.push(`{"refused":"${reason}"}\n`);
       expect(await s.update("idle"), reason).toEqual({
-        refused: `Clawtrate couldn't look for an update. ${says}`,
+        refused: `Clawtrate couldn't look for an update. ${says} ${UPDATE_ENDS_HERE}`,
       });
     }
     expect(s.said()).toEqual([]);

@@ -1316,6 +1316,14 @@ describe("a bot's routines over weeks", () => {
     expect((await e.call("schedule_check_in", { ...often, every_minutes: 10 })).error).toBe(false);
   });
 
+  it("#9522: a bot knows before it asks anything that the person can make a routine for every 5 minutes, and where", () => {
+    const { description } = TOOLS.find(({ name }) => name === "schedule_check_in")!;
+    expect(description).toContain(
+      "none runs more often than every 10 minutes: for one more often, say that the person can make " +
+        "it on the Routines page.",
+    );
+  });
+
   it("#8839: reminders that already ran don't use up the ten routines a bot may hold, and it reads them as finished", async () => {
     const e = await engine();
     for (let n = 1; n <= 10; n++) await reminder(e, `Reminder ${n}.`);

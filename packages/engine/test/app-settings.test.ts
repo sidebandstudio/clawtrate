@@ -805,12 +805,15 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     );
   });
 
-  it("#9522: an update that failed opens Updates, asked for or only looked for", async () => {
+  it("#9522: an update that failed opens Updates, asked for or only looked for, and is the whole answer: not tried again, and no other update tool called", async () => {
     const e = await engineWith({ [READ]: update(), [DARK]: update({ download: true }) });
     await carries(e.app);
+    const end =
+      "Settings › Updates there says why. That is the whole answer: say it in one sentence, don't " +
+      "try again yourself and call no other update tool.";
     const ends = [
-      [READ, "Something went wrong with the update on Studio. Settings › Updates there says why."],
-      [DARK, "Updating Clawtrate didn't work on Studio. Settings › Updates there says why."],
+      [READ, `Something went wrong with the update on Studio. ${end}`],
+      [DARK, `Updating Clawtrate didn't work on Studio. ${end}`],
     ] as const;
     for (const [n, [asked, said]] of ends.entries()) {
       await e.say(asked);

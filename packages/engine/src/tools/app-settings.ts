@@ -22,6 +22,7 @@ import {
   type AppSetting,
   type AppSettingName,
 } from "../app-settings.ts";
+import { UPDATE_ENDS_HERE } from "../asked-update.ts";
 import { settingRefusal } from "../setting-refusal.ts";
 import { sameName } from "../bots/record.ts";
 import { whileAsked } from "./computers.ts";
@@ -119,7 +120,7 @@ export const APP_SETTINGS_TOOL_WORDS = {
   /** The app doesn't say what failed: the look, or an update it has and can't install. */
   updateFailed: (device: string | undefined, download: boolean) =>
     (download ? "Updating Clawtrate didn't work" : "Something went wrong with the update") +
-    ` on ${at(device)}. ${APP_UPDATES_PLACE} there says why.`,
+    ` on ${at(device)}. ${APP_UPDATES_PLACE} there says why. ${UPDATE_ENDS_HERE}`,
   updateBusy: (device: string | undefined) =>
     `${on(device)} is busy with its updates. Try again in a moment.`,
   updateGone: (device: string | undefined) =>
