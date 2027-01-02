@@ -5,6 +5,7 @@
 // changed in the editor, and paused, run, copied and deleted from its row and its page (sections
 // 9 and 10); without it nothing that writes is offered.
 
+import { SetUpButton } from "../setup/SetUpButton.tsx";
 import { SignInButton } from "../setup/SignInButton.tsx";
 import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../help-context.tsx";
@@ -537,6 +538,7 @@ function Page({
             <>
               <span className="glyph" data-state="failed" aria-hidden="true" />
               The last run failed.{whyFailed && ` ${whyFailed}`}
+              {failed && <SetUpButton botId={routine.botId} run={failed} />}
             </>
           ) : over ? (
             overWords(routine, now, awayWait(workMachines, routine), away)
@@ -863,6 +865,7 @@ function RunView({
             run.error !== null && <p data-testid="run-summary">{run.error}</p>
           )}
           {run.signIn && <SignInButton subscription={run.signIn} />}
+          <SetUpButton botId={routine.botId} run={run} />
           {outcome.mark === "failed" ? (
             <RunNow
               routineId={routine.id}
