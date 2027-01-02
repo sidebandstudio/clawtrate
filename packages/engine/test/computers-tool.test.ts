@@ -1212,7 +1212,7 @@ describe("#3873: a bot removes one of the person's computers", () => {
   const GOES_ON = "mini-2 is still being removed. How it ends will show here.";
   const CARD = [
     "Remove Clawtrate from mini-2",
-    "Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on mini-2.",
+    "Clawtrate and its bots stop there, including any bot that's working. They can't be reached from any phone or computer any more. The bots, their files and any accounts you connected stay on mini-2.",
     "This can't be undone, but adding mini-2 again brings its bots back.",
   ];
 
@@ -1303,10 +1303,20 @@ describe("#3873: a bot removes one of the person's computers", () => {
     expect(COMPUTERS_WORDS.removeCard(removal, "Studio").split("\n")).toEqual([
       "Remove Clawtrate from Office",
       "Its own name is mini-2.",
-      "Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on Office.",
+      "Clawtrate and its bots stop there, including any bot that's working. They can't be reached from any phone or computer any more. The bots, their files and any accounts you connected stay on Office.",
       "Clawtrate on Studio is showing Office now, and leaves it.",
       "This can't be undone, but adding Office again brings its bots back.",
     ]);
+  });
+
+  it("#9586: the card says who can't reach the bots any more and what stays on the computer, only where Clawtrate is removed from it", () => {
+    const card = (kind: "ssh" | "code") =>
+      COMPUTERS_WORDS.removeCard({ name: "mini-2", kind }, "Studio");
+    const lost = "They can't be reached from any phone or computer any more.";
+    expect(card("ssh")).toContain(
+      `${lost} The bots, their files and any accounts you connected stay on mini-2.`,
+    );
+    expect(card("code")).not.toContain(lost);
   });
 
   const ONLY = "Take it off my list anyway";

@@ -104,7 +104,7 @@ export const COMPUTERS_WORDS = {
       kind === "ssh" ? `Remove Clawtrate from ${name}` : `Take ${name} off your computers`,
       ...(ownName === undefined ? [] : [`Its own name is ${ownName}.`]),
       kind === "ssh"
-        ? `Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on ${name}.`
+        ? `Clawtrate and its bots stop there, including any bot that's working. They can't be reached from any phone or computer any more. The bots, their files and any accounts you connected stay on ${name}.`
         : `Its bots keep working there. ${On(mac)} no longer shows them.`,
       ...(shown ? [`${On(mac)} is showing ${name} now, and leaves it.`] : []),
       kind === "ssh"
