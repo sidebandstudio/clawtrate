@@ -131,9 +131,28 @@ const SQL_RUNS = `SELECT runs.fired_at, turns.status, people.id AS person, tasks
   WHERE runs.check_in_id = ? AND runs.status = 'sent'
   ORDER BY runs.rowid DESC LIMIT ${MOST_UNREAD}`;
 
+type UnreadStreak = { runs: number; person: string | null; since: number };
+type Counts = Map<string, UnreadStreak | undefined>;
+const saved = new WeakMap<DatabaseSync, { version: string; counts: Counts }>();
+
+// In the reader's transaction, total_changes covers writes here and data_version covers
+// commits on other connections. Only keep what doesn't depend on the time of the read.
+function unreadCountsFor(db: DatabaseSync): Counts {
+  const version = String(
+    db
+      .prepare("SELECT total_changes() || ':' || data_version AS version FROM pragma_data_version")
+      .get()!.version,
+  );
+  const previous = saved.get(db);
+  if (previous?.version === version) return previous.counts;
+  const counts: Counts = new Map();
+  saved.set(db, { version, counts });
+  return counts;
+}
+
 /**
  * The routine's last runs that their person left unread, in a row, and whose their chats are, null
- * for the original owner's; undefined when there is nothing to say at `now`. One opened, put away or
+ * for the original owner's; undefined when there are too few to name. One opened, put away or
  * deleted ends the row, and so does one they wrote in or answered, though the bot said more since.
  * The days count anew from when they last did any of it, whatever anyone else did there. A run that
  * ended with nothing to read, or waits for an answer, counts neither way. A routine that did
@@ -142,10 +161,9 @@ const SQL_RUNS = `SELECT runs.fired_at, turns.status, people.id AS person, tasks
 function leftUnread(
   db: DatabaseSync,
   checkInId: string,
-  now: number,
-): { runs: number; person: string | null } | undefined {
-  const from = Number(readMeta(db, COUNT_FROM + checkInId) ?? 0);
-  const opened = readMeta(db, OPENED_AT + checkInId);
+  from: number,
+  opened: string | undefined,
+): UnreadStreak | undefined {
   let since = Math.max(from, Number(opened ?? 0));
   let [runs, counted] = [0, 0];
   let oldest = 0;
@@ -172,7 +190,7 @@ function leftUnread(
     oldest = at;
   }
   if (person === undefined || counted < UNREAD_RUNS) return undefined;
-  return now - Math.max(since, oldest) >= UNREAD_FOR ? { runs, person } : undefined;
+  return { runs, person, since: Math.max(since, oldest) };
 }
 
 /** A routine nobody opens, as its last change left it: how many runs, and whose its chats are. */
@@ -186,7 +204,7 @@ export type UnreadRoutine = {
 export const UNREAD_ROUTINE_READERS: Record<string, Reader> = {
   /** The routines that are on whose last runs were left unread by `now`, oldest first. */
   "checkins.unread"(db, { now }: Payload) {
-    if (!Number.isSafeInteger(now)) return { refused: "Bad read." };
+    if (typeof now !== "number" || !Number.isSafeInteger(now)) return { refused: "Bad read." };
     const rows = db
       .prepare(
         `SELECT id, change_id FROM check_ins
@@ -194,12 +212,19 @@ export const UNREAD_ROUTINE_READERS: Record<string, Reader> = {
          ORDER BY created_at, id`,
       )
       .all();
+    const counts = unreadCountsFor(db);
     const routines = rows.flatMap((row): UnreadRoutine[] => {
       const checkInId = String(row.id);
-      const left = leftUnread(db, checkInId, now as number);
-      if (left === undefined) return [];
+      if (!counts.has(checkInId)) {
+        const from = Number(readMeta(db, COUNT_FROM + checkInId) ?? 0);
+        const opened = readMeta(db, OPENED_AT + checkInId);
+        if (now - Math.max(from, Number(opened ?? 0)) < UNREAD_FOR) return [];
+        counts.set(checkInId, leftUnread(db, checkInId, from, opened));
+      }
+      const left = counts.get(checkInId);
+      if (left === undefined || !(now - left.since >= UNREAD_FOR)) return [];
       const change = row.change_id === null ? {} : { changeId: String(row.change_id) };
-      return [{ checkInId, ...change, ...left }];
+      return [{ checkInId, ...change, runs: left.runs, person: left.person }];
     });
     return { value: { routines } };
   },

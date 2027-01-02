@@ -1,7 +1,7 @@
 // The routines whose last runs their person never opened (#5463). Each change is committed as the
 // person, the runner or the server commits it, against the engine's record alone.
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { botChanged } from "../src/checkins/index.ts";
 import { UNREAD_FOR, UNREAD_RUNS } from "../src/checkins/unread.ts";
@@ -108,6 +108,48 @@ function daily(e: Engine, run?: Run) {
   const id = e.routine();
   return { id, chats: e.runs(id, 16, T0, DAY, run) };
 }
+
+it("#7500: reopening Routines reuses unchanged runs until a write on either connection, even across the reminder date", () => {
+  const e = engine();
+  const id = e.routine();
+  const chats = e.runs(id, 16, T0 + DAY, 12 * HOUR);
+  const due = T0 + DAY + UNREAD_FOR;
+  let visits = 0;
+  const { iterate } = StatementSync.prototype;
+  onTestFinished(() => {
+    StatementSync.prototype.iterate = iterate;
+  });
+  StatementSync.prototype.iterate = function* (
+    this: StatementSync,
+    ...args: unknown[]
+  ): ReturnType<typeof iterate> {
+    const rows = Reflect.apply(iterate, this, args) as ReturnType<typeof iterate>;
+    for (const row of rows) {
+      if (this.sourceSQL.includes("FROM check_in_runs AS runs")) visits++;
+      yield row;
+    }
+  };
+
+  expect(e.unread(due - 1)).toEqual({});
+  expect(visits).toBe(16);
+  expect(e.unread(due)).toEqual({ [id]: 16 });
+  expect(e.unread(due + DAY)).toEqual({ [id]: 16 });
+  expect(visits).toBe(16);
+
+  e.time.now = due + DAY;
+  e.done("task.mark", { taskId: chats[2]!, unread: false });
+  const again = e.time.now + UNREAD_FOR;
+  expect(e.unread(again - 1)).toEqual({});
+  expect(visits).toBe(16);
+  expect(e.unread(again)).toEqual({ [id]: 13 });
+  expect(visits).toBe(30);
+
+  const other = new DatabaseSync(e.path);
+  onTestFinished(() => other.close());
+  other.prepare("UPDATE tasks SET unread = 0 WHERE id = ?").run(chats[4]!);
+  expect(e.unread(again)).toEqual({ [id]: 11 });
+  expect(visits).toBe(42);
+});
 
 it("#5463: a routine is named from 5 unopened runs over 14 days on, both, with how many runs those are", () => {
   expect([UNREAD_RUNS, UNREAD_FOR]).toEqual([5, 14 * DAY]);
