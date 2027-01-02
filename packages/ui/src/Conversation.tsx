@@ -764,6 +764,9 @@ function drawnBefore(
 /** How long after the reader stops scrolling their place goes to the host. */
 const PLACE_WAIT_MS = 400;
 
+/** Whether a view this far above the end shows the end: less than a pixel is rounding. */
+const showsEnd = (distance: number) => distance < 1;
+
 /**
  * The scrolling transcript of one task. Mounted per task, so opening a task
  * starts at its latest message, or where it was left in this window. New output
@@ -1074,7 +1077,11 @@ const TranscriptView = memo(function TranscriptView({
   const now = useSyncExternalStore(railClock.minutes, startOfDay, startOfDay);
   // What each finished answer offers to open, kept while nothing it depends on changes.
   const [offers] = useState(() => citedAnswers());
-  const newActivity = !atEnd && activity !== seenActivity;
+  // The end can come to the reader, as when a card above it folds. It is not followed from then on
+  // (#3402), but with nothing further down there is nothing to go to (#9609).
+  const [endShown, setEndShown] = useState(false);
+  const away = !atEnd && !endShown;
+  const newActivity = away && activity !== seenActivity;
   // Only a recorded answer of a completed run can change the ordinary button.
   // A first page, including the one that catches up on reconnect, sets the starting point.
   const ended = useMemo(
@@ -1450,7 +1457,7 @@ const TranscriptView = memo(function TranscriptView({
       drawnEnd.current !== null &&
       Math.abs(element.scrollTop - drawnEnd.current) < 1 &&
       !element.querySelector(`[${JUMP_OPENED}]`);
-    const near = kept || reachedPreviousEnd || (distance < 1 && down);
+    const near = kept || reachedPreviousEnd || (showsEnd(distance) && down);
     lastTop.current = element.scrollTop;
     // A newly reached end is followed by the resize observer, which also
     // keeps the line of an opened card visible.
@@ -1464,12 +1471,15 @@ const TranscriptView = memo(function TranscriptView({
     if (!near) sought.current = null;
     setAtEnd(near);
     setFarFromEnd(!near && distance >= element.clientHeight);
-    if (near) setSeenActivity(activity);
+    setEndShown(!near && showsEnd(distance));
+    if (near || showsEnd(distance)) setSeenActivity(activity);
     seeReply();
   }, [activity, toEnd, pinAt, askEarlier, keepPlace, press, seeReply]);
+  const activityNow = useRef(activity);
   useEffect(() => {
     onScrollRef.current = onScroll;
-  }, [onScroll]);
+    activityNow.current = activity;
+  }, [onScroll, activity]);
   // Content that grows or shrinks with no scroll, such as a page preview that finishes drawing,
   // moves the end all the same: a reader reading back gets the way back by the same rule (#3037).
   useEffect(() => {
@@ -1480,6 +1490,10 @@ const TranscriptView = memo(function TranscriptView({
       if (following.current) return;
       const distance = drawnEnd.current - element.scrollTop;
       setFarFromEnd(distance >= NEAR_BOTTOM_PX && distance >= element.clientHeight);
+      // A hidden chat measures zero: its end is not seen.
+      const shown = element.clientHeight > 0 && showsEnd(distance);
+      setEndShown(shown);
+      if (shown) setSeenActivity(activityNow.current);
     });
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
@@ -2110,7 +2124,7 @@ const TranscriptView = memo(function TranscriptView({
                 <span>{teamJump.words}</span>
                 <ArrowDownIcon />
               </button>
-            ) : live.needsYou && !atEnd && !approvalInView ? (
+            ) : live.needsYou && away && !approvalInView ? (
               <button
                 type="button"
                 className="jump-latest"
@@ -2122,7 +2136,7 @@ const TranscriptView = memo(function TranscriptView({
                 <span>Needs you</span>
                 <ArrowDownIcon />
               </button>
-            ) : live.status && !atEnd && !(live.needsYou && approvalInView) ? (
+            ) : live.status && away && !(live.needsYou && approvalInView) ? (
               <button
                 type="button"
                 className="jump-latest"
