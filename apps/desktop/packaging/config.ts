@@ -125,6 +125,15 @@ export const LAN_USAGE = {
   NSLocalNetworkUsageDescription: "Clawtrate connects to your other computers on this network.",
 } as const;
 
+const FOLDERS = "Your bots open and save files here when you ask them to.";
+
+/** What macOS shows as it asks whether the app, and so its bots, may open one of these folders. */
+export const FOLDER_USAGE = {
+  NSDesktopFolderUsageDescription: FOLDERS,
+  NSDocumentsFolderUsageDescription: FOLDERS,
+  NSDownloadsFolderUsageDescription: FOLDERS,
+} as const;
+
 /**
  * Whether this unsigned Windows build uses fast 7z compression instead of maximum level-9
  * compression (used by pull-request CI; signed and main-branch builds keep the default).
@@ -193,6 +202,7 @@ export function builderConfig(
       extendInfo: {
         ...USAGE_STRINGS,
         ...LAN_USAGE,
+        ...FOLDER_USAGE,
         ...(linkTeam(env) && { ClawtrateComputerLink: "1" }),
       },
       notarize: signMac && notarizeWith(env) !== null,
