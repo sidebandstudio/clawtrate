@@ -183,8 +183,9 @@ it("#8694: a timeout while checking an earlier denial dismisses the old request 
 
 it("#7040: a Mac that stays silent after a press closes the card too, and an answer in between starts the count again", async () => {
   const answer = Promise.withResolvers<ComputerResult>();
+  let looks = 0;
   const perform = vi.fn<ComputerHost["perform"]>(async () => {
-    const looks = perform.mock.calls.length;
+    looks += 1;
     if (looks === 6) return answer.promise;
     return { status: looks === 1 ? "recording" : "check-timeout" };
   });
