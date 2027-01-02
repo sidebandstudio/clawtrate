@@ -62,7 +62,7 @@ async function partly() {
   };
   const engineId = client.state.connection.gatewayId!;
   const stop = () => run("turn.end", { turnId: sent!.payload.startsTurn, status: "stopped" }, 900);
-  return { client, apply, run, made, works, away, stop, rest, engineId };
+  return { client, apply, made, works, away, stop, rest, engineId };
 }
 const task = (key: string): Route => ({ name: "task", botId: "bot-1", key });
 /** The engine found no message. */
@@ -100,8 +100,8 @@ it("#8767: a chat of the first part opens and takes a message before the rest ca
   expect(homeWork(back, {}, new Map()).all.some((row) => row.badge)).toBe(false);
 });
 
-it("#8767: a chat still to come is not said to be gone, and a tap on its notification waits for it", async () => {
-  const { client, made, rest, engineId } = await partly();
+it("#8767: notifications, task counts and Search wait for the rest of the chat list", async () => {
+  const { client, apply, made, rest, engineId } = await partly();
   const { state } = client;
   const [old, newest] = [made[5]!, made.at(-1)!];
   expect(tappedRoute({ engineId, botId: "bot-1", taskId: newest }, state)).toMatchObject({
@@ -116,12 +116,37 @@ it("#8767: a chat still to come is not said to be gone, and a tap on its notific
   // What the phone keeps of chats that aren't listed is only looked at once all are.
   expect(listsRead(state)).toBe(false);
   expect(homeThreadList(state, null)).toMatchObject({ read: false, tasks: [] });
+
+  const said = (state: ClawtrateState) => botRow(state, state.bots[0]!, {}, 2000, {}).spoken;
+  const more = (state: ClawtrateState) =>
+    conversationRows(state, state.bots, {}, 2000, null).find((row: ListRow) => "count" in row);
+  expect(said(state)).not.toMatch(/\d+ tasks/);
+  expect(more(state)).toMatchObject({ loading: true });
+  expect(chatMenuRows(40, false, String, true)).toMatchObject([{ title: "Other tasks" }]);
+
+  expect(search(state, "nowhere")).toMatchObject({ pending: true, found: 0 });
+  const group = search(state, "Chat 2").groups.find(({ id }) => id === "tasks");
+  expect(group!.heading).toMatch(/\d\+$/);
+  expect(JSON.stringify(group!.actions)).toContain("See more tasks");
+  expect(unreadTasks(state, null, {}, null)).toBeNull();
+  const found = await apply({ type: "searchMessages", query: "kumquat", botId: null });
+  expect(found).toMatchObject({ hits: [{ sessionKey: made[2] }], archivedExcluded: 0 });
+  const hit = { botId: "bot-1", key: made[2]!, sessionId: made[2]!, wasListed: false };
+  expect(placeLine(state, String, hit)).toBe(TASK_WORDS.stillLoading);
+
   await rest();
   expect(tappedRoute({ engineId, botId: "bot-1", taskId: old }, client.state)).toMatchObject({
     key: old,
   });
   expect(tappedRoute({ engineId, botId: "bot-1", taskId: "deleted" }, client.state)).toEqual(HOME);
   expect(listsRead(client.state)).toBe(true);
+  expect(said(client.state)).toContain(`${COUNT} tasks`);
+  expect(more(client.state)).toMatchObject({ loading: false, count: COUNT });
+  expect(chatMenuRows(40, false, String)).toMatchObject([{ title: "Other tasks (40)" }]);
+  expect(placeLine(client.state, String, hit)).toBeNull();
+  // The routines are read apart.
+  await until(client, (state) => !search(state, "nowhere").pending);
+  expect(search(client.state, "nowhere").status.join()).toContain("No results");
 });
 
 it("#8767: an open older chat stays open when it was stopped elsewhere during a break in the middle", async () => {
@@ -136,39 +161,6 @@ it("#8767: an open older chat stays open when it was stopped elsewhere during a 
   await until(client, (state) => !routeTask(state, task(works))?.running);
   expect(client.state.discovery.partial).toBe(true);
   expect(seen.filter((state) => !routeTask(state, task(works)))).toEqual([]);
-});
-
-it("#8767: no count of a bot's tasks is given before all came", async () => {
-  const { client, rest } = await partly();
-  const said = (state: ClawtrateState) => botRow(state, state.bots[0]!, {}, 2000, {}).spoken;
-  const more = (state: ClawtrateState) =>
-    conversationRows(state, state.bots, {}, 2000, null).find((row: ListRow) => "count" in row);
-  expect(said(client.state)).not.toMatch(/\d+ tasks/);
-  expect(more(client.state)).toMatchObject({ loading: true });
-  expect(chatMenuRows(40, false, String, true)).toMatchObject([{ title: "Other tasks" }]);
-  await rest();
-  expect(said(client.state)).toContain(`${COUNT} tasks`);
-  expect(more(client.state)).toMatchObject({ loading: false, count: COUNT });
-  expect(chatMenuRows(40, false, String)).toMatchObject([{ title: "Other tasks (40)" }]);
-});
-
-it("#8767: Search says that it still looks, never that there is nothing, and finds messages in chats still to come", async () => {
-  const { client, apply, made, rest } = await partly();
-  const { state } = client;
-  expect(search(state, "nowhere")).toMatchObject({ pending: true, found: 0 });
-  const group = search(state, "Chat 2").groups.find(({ id }) => id === "tasks");
-  expect(group!.heading).toMatch(/\d\+$/);
-  expect(JSON.stringify(group!.actions)).toContain("See more tasks");
-  expect(unreadTasks(state, null, {}, null)).toBeNull();
-  const found = await apply({ type: "searchMessages", query: "kumquat", botId: null });
-  expect(found).toMatchObject({ hits: [{ sessionKey: made[2] }], archivedExcluded: 0 });
-  const hit = { botId: "bot-1", key: made[2]!, sessionId: made[2]!, wasListed: false };
-  expect(placeLine(state, String, hit)).toBe(TASK_WORDS.stillLoading);
-  await rest();
-  expect(placeLine(client.state, String, hit)).toBeNull();
-  // The routines are read apart.
-  await until(client, (state) => !search(state, "nowhere").pending);
-  expect(search(client.state, "nowhere").status.join()).toContain("No results");
 });
 
 it("#8767: Search finds a message in a chat that comes while the engine still looks", async () => {
