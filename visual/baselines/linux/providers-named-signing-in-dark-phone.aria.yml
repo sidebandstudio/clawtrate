@@ -6,7 +6,7 @@
   - list:
     - listitem:
       - paragraph: Codex is signing you in
-      - paragraph: Finish there. This page shows Signed in when you're done.
+      - paragraph: Finish there within 10 minutes. This page shows Signed in when you're done.
       - status: Waiting for Codex
       - button "Cancel"
   - button "Name Side project"

@@ -376,6 +376,25 @@ describe("an install on the first-run page", () => {
     expect(page.says()[1]).toBe("Its installer stopped with an error while putting it in place.");
   });
 
+  it("#9555: a download that didn't finish says to check that computer's internet connection, and the installer's own errors don't", async () => {
+    for (const computer of ["this Mac", "studio"]) {
+      const page = await mount(row(), { computer });
+      await page.press(W.setUp);
+      await page.answer(0, { result: "failed", reason: "download-failed" });
+      expect(page.says().slice(0, 2)).toEqual([
+        "Codex didn't finish installing.",
+        `The download didn't finish. Check the internet connection on ${computer}.`,
+      ]);
+      for (const [at, reason] of (["installer-failed", "cannot-start"] as const).entries()) {
+        await page.press(W.tryAgain);
+        await page.answer(at + 1, { result: "failed", reason, during: "download" });
+        expect(page.says()[0]).toBe("Codex didn't finish installing.");
+        expect(page.says()[1]).not.toContain("internet");
+      }
+      await act(() => tree!.unmount());
+    }
+  });
+
   it("#6602: a stalled install says what it waits on, with Try again, and goes on by itself once it is there", async () => {
     const page = await mount();
     await page.press(W.setUp);

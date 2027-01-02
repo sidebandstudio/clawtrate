@@ -119,7 +119,8 @@ export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot
 export const INSTALL_ENDS: Partial<
   Record<Failure, (name: string, where: string, during?: InstallStep) => string>
 > = {
-  "download-failed": () => "The download didn't finish.",
+  "download-failed": (_name, where) =>
+    `The download didn't finish. Check the internet connection on ${where}.`,
   "installer-failed": (_name, _where, during) =>
     `Its installer stopped with an error${
       during === "download"
@@ -148,6 +149,9 @@ export function openCodePrice(models: readonly CatalogModel[]) {
     : "unknown";
 }
 
+/** When the engine ends a sign-in on its own computer that nobody finished (`SIGN_IN_LIMIT_MS`). */
+export const SIGN_IN_MINUTES = 10;
+
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
   lead: "Your bots run on an agent on your computer.",
@@ -172,6 +176,8 @@ export const FIRST_RUN_WORDS = {
   unreachable: (name: string, where: string) =>
     `${atStart(where)} won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
+  /** The same, where the engine says its program ran out of time. */
+  uncheckedInTime: (name: string) => `Couldn't check ${name}. It took too long to answer.`,
   untried: (name: string, version: number) => `${name} ${version} doesn't work with Clawtrate yet.`,
   updateFirst: (name: string, computer: string) => `${name} on ${computer} needs an update.`,
   update: "Update",
@@ -275,9 +281,9 @@ export const FIRST_RUN_WORDS = {
   signInLine: (name: string) =>
     `${name} opens its sign-in page in your browser. Clawtrate never sees your sign-in.`,
   signingIn: (name: string) => `${name} is signing you in`,
-  signingInLine: "Finish there. This turns to Ready when you're signed in.",
+  signingInLine: `Finish there within ${SIGN_IN_MINUTES} minutes. This turns to Ready when you're signed in.`,
   /** On a named subscription's page in Settings, which has no Ready to turn to (#4119). */
-  signingInHereLine: "Finish there. This page shows Signed in when you're done.",
+  signingInHereLine: `Finish there within ${SIGN_IN_MINUTES} minutes. This page shows Signed in when you're done.`,
   /** Above a named subscription's Sign in: the page signs in whichever account the browser has. */
   signInWithAccount: (name: string) => `Sign in with the account for ${name}.`,
   /** Another of the agent's subscriptions is signing in, by the name Settings gives it. */
@@ -400,7 +406,10 @@ export function toSetUp(agent: EngineAgentKind, where?: string, refused = false)
 export const stepLine = (agent: EngineAgentKind, n: number): string =>
   `${FIRST_RUN_WORDS.step(n)}${agent === "claude" ? ` · ${AGENT_FACTS.claude.needs}` : ""}`;
 
-/** Under Claude Code's sign-in that waits or didn't finish, beside Codex's row: the way without one. */
+/**
+ * Under Claude Code's sign-in that waits or didn't finish, and its account without a paid plan,
+ * beside Codex's row: the way without one.
+ */
 export const NO_PAID_PLAN = `No paid Claude plan? Codex ${AGENT_FACTS.codex.needs.replace("Works", "works")}.`;
 
 /** Before the code of a sign-in that has one: whose page it goes in. */

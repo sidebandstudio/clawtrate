@@ -27,7 +27,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }),
       ]);
       await release(page, "installAgent", { result: "installed" });
-      await expect(codex).toContainText("Couldn't check Codex.");
+      await expect(codex).toContainText("Couldn't check Codex. It took too long to answer.");
       await expect(codex.getByRole("button")).toHaveText(["Check again", "Get help"]);
       await picture(page, "install-unchecked", size.name);
       await codex.getByRole("button", { name: "Check again" }).click();

@@ -997,7 +997,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       await expect(card.locator(".fr-title")).toHaveText("Codex is signing you in");
       await expect(card.locator(".fr-line")).toHaveText(
-        "Finish there. This page shows Signed in when you're done.",
+        "Finish there within 10 minutes. This page shows Signed in when you're done.",
       );
       await expect(card.getByRole("status")).toHaveText("Waiting for Codex");
       await picture(page, `providers-named-signing-in-dark-${size.name}.png`);
