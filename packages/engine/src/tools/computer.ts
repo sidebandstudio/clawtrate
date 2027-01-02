@@ -610,14 +610,18 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (!card.open()) return refuse(stopped);
       run.needs = permission;
       session.tell();
-      while (state.status === permission) {
+      // A Mac too slow to say so once is no answer: the person may still be in System Settings.
+      while (state.status === permission || state.status === "check-timeout") {
         await sleep(750, undefined, { signal }).catch(() => undefined);
         if (signal.aborted || !host) return refuse(stopped);
-        const action: ComputerAction = pending.open
+        const opens = pending.open;
+        const action: ComputerAction = opens
           ? { action: "settings", permission }
           : { action: "check" };
         pending.open = false;
         state = await askMac(() => host.perform(action, signal));
+        // The page hasn't opened then, so the press still counts.
+        if (opens && state.status === "check-timeout") pending.open = true;
       }
       return state;
     } finally {

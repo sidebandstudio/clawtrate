@@ -46,6 +46,24 @@ static void prepareCapture(CGDirectDisplayID display) {
     dispatch_main();
 }
 
+// macOS asks in a window of its own. System Settings would cover it, and while it waits there unseen
+// macOS drops the next permission the app asks for, so the app never gets on that page's list. The
+// window's own button opens the same page. Screen Recording is asked for once, and then there is none.
+static BOOL macOSAsks(void) {
+    for (int look = 0; look < 15; look++) {
+        usleep(100000);
+        NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+        for (NSDictionary *window in list) {
+            pid_t owner = [window[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+            if (![bundleOf(owner) isEqualToString:@"com.apple.accessibility.universalAccessAuthWarn"]) continue;
+            // One from before can lie under other windows.
+            [[NSRunningApplication runningApplicationWithProcessIdentifier:owner] activateWithOptions:0];
+            return YES;
+        }
+    }
+    return NO;
+}
+
 static int probe(void) {
     int command;
     while ((command = getchar()) != EOF) {
@@ -70,7 +88,7 @@ static int probe(void) {
                 CGRequestScreenCaptureAccess();
                 pane = @"Privacy_ScreenCapture";
             }
-            if (pane) {
+            if (pane && !macOSAsks()) {
                 NSString *settings = @"x-apple.systempreferences:com.apple.preference.security?";
                 [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[settings stringByAppendingString:pane]]];
             }

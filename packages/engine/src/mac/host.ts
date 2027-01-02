@@ -614,7 +614,8 @@ export async function macPermissions(
 
 /**
  * At a person's press alone: the page in System Settings for one of them. macOS lists an app there
- * only once it has asked, so for one not given the signed helper asks first and opens the page.
+ * only once it has asked, so for one not given the signed helper asks first, and opens the page
+ * unless macOS shows a question of its own, whose button does.
  * One given already, or a helper that can't ask, opens the page as it is.
  */
 export async function openPermission(

@@ -9,6 +9,8 @@ static NSString *focused, *front, *windowSubrole, *sheetRole;
 /** A program that may ask. macOS names no identifier for HELPER, only this path. */
 static NSString *asking, *path;
 static BOOL trusted = YES;
+/** How often macOS was asked for a permission. */
+static int asked;
 /** The process that doesn't answer in time. */
 static pid_t quiet;
 
@@ -23,9 +25,14 @@ static pid_t secure;
 /** Where the control with the keyboard is. Without a size it doesn't say. */
 static CGRect control;
 
+/** What was brought forward, and the page opened in System Settings. */
+static pid_t forward;
+static NSString *opened;
+
 @interface TestApp : NSObject
 @property NSString *bundleIdentifier;
 @property pid_t processIdentifier;
+- (BOOL)activateWithOptions:(NSApplicationActivationOptions)options;
 + (TestApp *)runningApplicationWithProcessIdentifier:(pid_t)pid;
 + (NSArray<TestApp *> *)runningApplicationsWithBundleIdentifier:(NSString *)bundle;
 @end
@@ -37,6 +44,10 @@ static CGRect control;
     return app;
 }
 + (NSArray<TestApp *> *)runningApplicationsWithBundleIdentifier:(NSString *)bundle { return @[]; }
+- (BOOL)activateWithOptions:(NSApplicationActivationOptions)options {
+    forward = self.processIdentifier;
+    return YES;
+}
 @end
 @interface TestWorkspace : NSObject
 @property (class, readonly) TestWorkspace *sharedWorkspace;
@@ -46,7 +57,10 @@ static CGRect control;
 @implementation TestWorkspace
 + (TestWorkspace *)sharedWorkspace { return [TestWorkspace new]; }
 - (TestApp *)menuBarOwningApplication { return nil; }
-- (BOOL)openURL:(NSURL *)url { abort(); }
+- (BOOL)openURL:(NSURL *)url {
+    opened = url.absoluteString;
+    return YES;
+}
 @end
 
 static AXError testAttribute(AXUIElementRef element, CFStringRef name, CFTypeRef *value) {
@@ -96,7 +110,11 @@ static OSStatus testPID(ProcessSerialNumber *app, pid_t *pid) { *pid = focused &
 
 #define GetFrontProcess testFront
 #define GetProcessPID testPID
+#define usleep(time) ((void)0)
 #define AXIsProcessTrusted() trusted
+#define AXIsProcessTrustedWithOptions(options) (asked++, trusted)
+#define CGPreflightScreenCaptureAccess() NO
+#define CGRequestScreenCaptureAccess() (asked++, NO)
 #define CGWindowListCopyWindowInfo testWindows
 #define CGSessionCopyCurrentDictionary testSession
 #define proc_pidpath testPath
@@ -105,7 +123,23 @@ static OSStatus testPID(ProcessSerialNumber *app, pid_t *pid) { *pid = focused &
 #define AXUIElementCopyAttributeValue testAttribute
 #import "../../packaging/mac/permission-probe.h"
 
-const char *unavailable(CGDirectDisplayID display) { return NULL; }
+static BOOL records = YES;
+const char *unavailable(CGDirectDisplayID display) { return records ? NULL : "recording"; }
+
+/** A person's press for one permission, sent as the app sends it, with these windows on the screen. */
+static void press(char command, const OnScreen *windows, size_t count) {
+    int ends[2];
+    if (pipe(ends) || write(ends[1], &command, 1) != 1) abort();
+    close(ends[1]);
+    dup2(ends[0], STDIN_FILENO);
+    close(ends[0]);
+    clearerr(stdin);
+    screen = windows;
+    shown = count;
+    forward = asked = 0;
+    opened = nil;
+    probe();
+}
 
 /** What a bot in the app's own engine and one in the installed app hear with System Settings showing this. */
 static const char *settingsSays(const OnScreen *windows, size_t count, NSString *keyboard, pid_t keeps) {
@@ -122,11 +156,32 @@ static const char *settingsSays(const OnScreen *windows, size_t count, NSString 
     return stops == !strcmp(said, "clear") ? "two answers" : said;
 }
 
+/** macOS's own question stays in front. System Settings opens only where macOS asks nothing. */
+static BOOL pressOpens(char command, NSString *page) {
+    const OnScreen editor = {APP, 0, 0, 0, 900, 700, 1}, question = {AGENT, 0, 400, 300, 461, 177, 1};
+    const OnScreen covered[] = {editor, question};
+    asking = @"com.apple.accessibility.universalAccessAuthWarn";
+    press(command, covered, 2);
+    if (asked != 1 || forward != AGENT || opened) return NO;
+    press(command, covered, 1);
+    if (asked != 1 || forward || ![opened hasSuffix:page]) return NO;
+    // Another program's question is not the one to wait for.
+    asking = @"com.apple.SecurityAgent";
+    press(command, covered, 2);
+    return asked == 1 && !forward && [opened hasSuffix:page];
+}
+
 int main(int argc, char *argv[]) {
     // As measured at Users & Groups > Add User: a window of its own, over the page and without a role.
     const OnScreen page = {APP, 0, 200, 100, 715, 625, 1}, asks = {APP, 0, 427, 255, 260, 315, 1};
     const OnScreen over[] = {asks, page}, under[] = {page, asks};
     if (argc == 2) {
+        if (!strcmp(argv[1], "press")) {
+            records = NO;
+            if (!pressOpens('r', @"?Privacy_ScreenCapture")) return 1;
+            trusted = NO;
+            return !pressOpens('a', @"?Privacy_Accessibility");
+        }
         if (!strcmp(argv[1], "add-user")) return puts(settingsSays(over, 2, @"com.apple.systempreferences", 0)) < 0;
         if (!strcmp(argv[1], "suggestions")) {
             const OnScreen found[] = {{APP, 0, 162, 137, 200, 175, 1}, {APP, 0, 154, 55, 715, 625, 1}};
