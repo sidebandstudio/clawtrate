@@ -66,13 +66,13 @@ import { macAsk } from "./needs-you/words.ts";
 import {
   changesDue,
   changesHere,
+  liveRead,
   recordedRunEffort,
   recordRunEffort,
   runEffortKey,
   useModelChanges,
   useRunEffortsVersion,
 } from "./task-model.ts";
-import { liveRead } from "./TaskModel.tsx";
 import {
   Fragment,
   memo,
