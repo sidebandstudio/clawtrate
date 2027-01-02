@@ -18,6 +18,12 @@ export const DEFAULT_LIMITS: SendLimits = {
   files: 20,
 };
 
+/** The most one message's files can weigh for a bot on another computer (`MAX_CARRY_BYTES`). */
+const ELSEWHERE_BYTES = 64 * MIB;
+/** Why the engine failed a run whose files were over it (`FilesNotSentError`). */
+export const OVER_ELSEWHERE =
+  "These files are over 64 MB together. That's the most you can send at once to a bot on another computer.";
+
 /** "8.2 MB", "640 KB". */
 export function size(bytes: number): string {
   if (bytes >= MIB) return `${(bytes / MIB).toFixed(1)} MB`;
@@ -62,14 +68,18 @@ export function refusalFor(
 /**
  * Why this message cannot go as one request, or null: the engine's own check (`sendRefusal`),
  * over the request exactly as it would be sent, against the gateway's current policy. A file
- * over its own ceiling is said on its chip.
+ * over its own ceiling is said on its chip. `elsewhere`: the bot works on another computer.
  */
 export function messageRefusal(
   shape: SendShape,
   limits: SendLimits = DEFAULT_LIMITS,
+  elsewhere = false,
 ): string | null {
   const refused = sendRefusal(shape, limits);
-  if (!refused) return null;
+  if (!refused)
+    return elsewhere && shape.files.reduce((sum, { bytes }) => sum + bytes, 0) > ELSEWHERE_BYTES
+      ? "A message to a bot on another computer can carry up to 64 MB of files."
+      : null;
   if (refused.kind === "count")
     return `${refused.count} files attached. A message can carry up to ${refused.limit} files.`;
   if (refused.kind === "frame") {
