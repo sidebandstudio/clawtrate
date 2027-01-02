@@ -170,14 +170,12 @@ it("#9545: after its agent program stopped by itself, a message says that it sta
 it("#9545: an update comes first, and what may be old or another bot's says nothing new", () => {
   const held = row(chat([asks], [{ id: "a1" }]), { runsHeld: true });
   expect(held.says()).toBe("Sends after the update");
-  held.set({ runsHeld: false });
+  held.set({ runsHeld: undefined as never });
   expect(held.says()).toBe("Waiting for your approval");
   const away = row(chat([finished]), { away: true, ...others(PLACES) });
   expect(away.says()).toBe(DONE);
   expect(row(chat([asks], [{ id: "a1" }]), { away: true }).says()).toBe(DONE);
-  const gateway = row(chat([finished]), {
-    connection: { ...engine, engine: false },
-    ...others(PLACES),
-  });
+  const { engine: _engine, ...openClaw } = engine;
+  const gateway = row(chat([finished]), { connection: openClaw, ...others(PLACES) });
   expect(gateway.says()).toBe(DONE);
 });
