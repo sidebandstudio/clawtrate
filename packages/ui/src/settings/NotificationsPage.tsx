@@ -8,12 +8,10 @@ import {
   OFF_FOR_A_WHILE,
   type Bot,
   type ConnectionState,
-  type ListedDevice,
   type OffFor,
-  type PairedDevicesRead,
   type QuietHours,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { SystemNotifications } from "../SystemNotifications.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -49,42 +47,9 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "./parts.tsx";
+import { usePairedPhone } from "../paired-phone.ts";
 import { NOTIFICATIONS_PAGE_WORDS } from "./notifications-words.ts";
 import "./NotificationsPage.css";
-
-/**
- * An iPhone, as the engine says, whatever it is called. Where it doesn't say, by its name: a phone
- * pairs by its model's, such as "iPhone 17 Pro" or "iPhone"; a computer by its own.
- */
-const isPhone = ({ iphone, name }: ListedDevice) => iphone === true || /iphone/i.test(name);
-
-/**
- * Whether the engine in use has an iPhone paired, as its paired devices list says, read each time
- * the page opens or the connection changes. Null while it isn't known: not an engine, not allowed
- * to read the list, an older engine, or no answer yet.
- */
-function usePairedPhone(connection: ConnectionState): boolean | null {
-  const bridge = useBridge();
-  const asks =
-    connection.engine === true && connection.status === "connected" && connection.canManage;
-  const bound = asks ? `${connection.gatewayId}:${connection.hello}` : null;
-  const [read, setRead] = useState<{ bound: string; paired: boolean } | null>(null);
-  useEffect(() => {
-    if (bound === null) return;
-    let live = true;
-    bridge.invoke({ type: "pairedDevices" }).then(
-      (answer: PairedDevicesRead) => {
-        if (!live || answer.kind !== "listed") return;
-        setRead({ bound, paired: answer.devices.some(isPhone) });
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [bridge, bound]);
-  return read !== null && read.bound === bound ? read.paired : null;
-}
 
 /** This device among what a time field can be of, the others by their bot's id. */
 const DEVICE = "";

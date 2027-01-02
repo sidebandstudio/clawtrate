@@ -37,6 +37,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { machineName } from "../format.ts";
 import { CloseIcon, RepeatIcon } from "../icons.tsx";
+import { usePairedPhone } from "../paired-phone.ts";
 import { RailNoticeLine, useActionRunner, type RailNotice } from "../RailActions.tsx";
 import { nextRuns, usualZone, zoneOf } from "../routines/draft.ts";
 import { useKeyedRead } from "../routines/read.ts";
@@ -621,7 +622,8 @@ export function RepeatCard({
   proposal,
 }: {
   env: CardEnv;
-  start: Choice;
+  /** Its `phone` is undefined where nobody chose: on, unless no iPhone is paired (#9613). */
+  start: Omit<Choice, "phone"> & { phone: boolean | undefined };
   /** The routine on here, when the card edits it rather than making one. */
   editing: Routine | null;
   bots: Bot[];
@@ -640,7 +642,11 @@ export function RepeatCard({
   onTurnOff: () => void;
   proposal?: CardProposal;
 }) {
-  const [choice, setChoice] = useState(start);
+  const [chosen, setChoice] = useState(start);
+  const paired = usePairedPhone(env.connection);
+  // Settled with the first answer: what the card shows doesn't turn while the person reads it.
+  if (paired !== null && chosen.phone === undefined) setChoice({ ...chosen, phone: paired });
+  const choice: Choice = { ...chosen, phone: chosen.phone ?? true };
   const ids = useId();
   const head = useRef<HTMLHeadingElement>(null);
   // The card opens below the brief's end: all of it comes into view at once, then its title takes
@@ -747,11 +753,17 @@ export function RepeatCard({
             className="rrepeat-chip"
             disabled={held}
             aria-pressed={choice.phone}
+            aria-describedby={paired === false ? `${ids}-no-phone` : undefined}
             data-on={choice.phone || undefined}
             onClick={() => set({ phone: !choice.phone })}
           >
             Phone notification
           </button>
+          {paired === false && (
+            <span className="rrepeat-no-phone" id={`${ids}-no-phone`}>
+              No iPhone is connected yet.
+            </span>
+          )}
         </div>
       </div>
       <div className="rrepeat-field">
@@ -1541,12 +1553,12 @@ function RepeatHere({
   };
 
   const zone = usualZone(routines, bot.id, complete);
-  const start: Choice = {
+  const start = {
     botId: bot.id,
     days: WEEKDAYS,
     time: wallTime(sentAt ?? now, zone ?? viewerZone()),
     tz: zone ?? "auto",
-    phone: true,
+    phone: undefined,
   };
   const tz = routine?.schedule.tz ?? viewerZone();
   // The last run, by the record, since this brief: skipped as missed while the machine was away, or

@@ -469,12 +469,14 @@ export function useProposal(
     setAnswered((count) => count + 1);
   };
 
+  // Who chose: the bot for the person, or the brief as it is. Undefined, nobody did.
+  const phone = line.phone ?? routine?.deliver?.phone;
   const proposedChoice: Choice = {
     botId: line.botId,
     days: line.days,
     time: line.time,
     tz: line.timeZone,
-    phone: line.phone ?? routine?.deliver?.phone ?? true,
+    phone: phone ?? true,
   };
   const reads = routine?.reads?.map((each) => each.kind) ?? [...BRIEF_READS];
 
@@ -482,6 +484,7 @@ export function useProposal(
     now,
     routine,
     start: proposedChoice,
+    phone,
     reads: readsWords(reads),
     title: change ? "Change this brief" : "A brief on a schedule",
     confirm: change ? "Save change" : "Turn on",

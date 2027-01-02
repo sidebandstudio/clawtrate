@@ -1120,6 +1120,35 @@ test.describe("Repeat this brief", () => {
       expect(await writes(page)).toEqual([]);
     });
 
+  test("#9613: with no iPhone connected a brief is turned on for the chat alone, and Edit can add the phone later", async ({
+    page,
+  }) => {
+    await open(page, "dark", SIZES[0], "&paired=none");
+    await change(page, "no-routine");
+    await openCard(page);
+    const phone = card(page).getByRole("button", { name: "Phone notification" });
+    await expect(phone).toHaveAttribute("aria-pressed", "false");
+    await expect(card(page).getByText("No iPhone is connected yet.")).toBeVisible();
+    await expect(card(page).getByTestId("repeat-first")).toHaveText(
+      "First brief tomorrow at 1:40 PM New York, from Marlow to this chat.",
+    );
+    await turnOn(page);
+    expect((await sentOf(page))[0]).toMatchObject({
+      type: "createBriefRoutine",
+      input: { deliver: { chat: true, phone: false } },
+    });
+    await page.getByTestId("repeat-on").getByRole("button", { name: "Edit" }).click();
+    await run(page, 300);
+    await expect(phone).toHaveAttribute("aria-pressed", "false");
+    await phone.click();
+    await card(page).getByRole("button", { name: "Save" }).click();
+    await run(page, 1_000);
+    expect((await sentOf(page)).at(-1)).toMatchObject({
+      type: "updateBriefRoutine",
+      edit: { deliver: { chat: true, phone: true } },
+    });
+  });
+
   test("the offer opens the card filled from this brief, and Turn on reads first and writes once", async ({
     page,
   }) => {
