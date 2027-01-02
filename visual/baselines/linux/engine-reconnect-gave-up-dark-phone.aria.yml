@@ -1,8 +1,8 @@
 - status
 - region "Conversation":
-  - status "Can't reach homelab · Check that the computer is online.":
+  - status "Can't reach homelab · Check that homelab is awake with Clawtrate open, and online.":
     - strong: Can't reach homelab
-    - text: · Check that the computer is online.
+    - text: · Check that homelab is awake with Clawtrate open, and online.
     - button "Try again"
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto

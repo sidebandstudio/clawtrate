@@ -2,6 +2,7 @@
 // has a program for: each of the package's targets, the oldest macOS, and the oldest C library.
 import { GLIBC_OLDEST, MACOS_OLDEST, TARGETS } from "@clawtrate/machines";
 import { expect, it } from "vitest";
+import { INSTALL_LOCK_STALE_MINUTES } from "../../../packages/machines/src/scripts.ts";
 import { MACHINE_WORDS } from "../../../packages/ui/src/setup/machine-words.ts";
 
 /** How the sentence names each target. */
@@ -20,4 +21,8 @@ it("names each target the package has a program for, the oldest macOS and the ol
     `or Intel and macOS ${MACOS_OLDEST.major}.${MACOS_OLDEST.minor} or newer,`,
   );
   expect(sentence).toContain(`with glibc ${GLIBC_OLDEST.major}.${GLIBC_OLDEST.minor} or newer.`);
+});
+
+it("#9543: says of an install that still runs how long it can hold the next one back, as the package does", () => {
+  expect(MACHINE_WORDS.installBusyLine).toContain(`up to ${INSTALL_LOCK_STALE_MINUTES} minutes.`);
 });

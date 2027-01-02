@@ -248,6 +248,21 @@ describe("a run's results on the page", () => {
     }
   });
 
+  it("#9543: an install that stopped says so when the disk there is full, or when another one still runs", () => {
+    const shown = (at: string) =>
+      page(stopped({ install: { state: "install-failed", at, said: FREE } as never }));
+    expect(shown("space")).toContain("The disk is full on homelab.");
+    expect(shown("space")).toContain("Make room on homelab, then press Try again.");
+    expect(shown("busy")).toContain("Another install or update is already running on homelab.");
+    expect(shown("busy")).toContain("It can take up to 30 minutes. Then press Try again.");
+    for (const at of ["space", "busy"]) {
+      expect(shown(at)).toContain(W.tryAgain);
+      expect(shown(at)).not.toContain("Couldn't install");
+      expect(shown(at)).not.toContain(FREE);
+    }
+    expect(shown("unpack")).toContain("Couldn't install Clawtrate on homelab.");
+  });
+
   it("names the machine and the port another program holds there, with Try again", () => {
     const shown = page(
       stopped({ keepRunning: { state: "port-in-use", port: 4790, said: FREE } as never }),

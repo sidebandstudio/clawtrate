@@ -123,6 +123,9 @@ export const OTHER_WORDS = {
   connected: (name: string) => `Connected to ${name}`,
   /** What to check after a long wait, by the kind of address it has. */
   check: (name: string, tailscale: boolean) =>
+    `Check that ${name} is awake with Clawtrate open, and ${tailscale ? "connected to Tailscale" : "online"}.`,
+  /** The same, for one over SSH, where Clawtrate runs with no window. */
+  checkSsh: (name: string, tailscale: boolean) =>
     tailscale
       ? `Check that ${name} is connected to Tailscale.`
       : "Check that the computer is online.",
@@ -553,7 +556,8 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
   if (!other?.current || connection.status === "connected" || connection.wait?.stopped) return null;
   const { name, host, here } = otherInside(other, connection.computer);
   // A machine over SSH is named as `ssh` knows it, whatever that name is.
-  const own = connection.machine?.kept?.current !== true && isOwnAddress(host);
+  const ssh = connection.machine?.kept?.current === true;
+  const own = !ssh && isOwnAddress(host);
   const gaveUp = connection.wait?.gaveUp;
   switch (gaveUp?.why) {
     case "unreachable":
@@ -563,7 +567,11 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
       }
       return {
         title: MACHINE_WORDS.unreachable(name),
-        line: [own ? OTHER_WORDS.checkHere(here) : OTHER_WORDS.check(name, isTailscaleHost(host))],
+        line: [
+          own
+            ? OTHER_WORDS.checkHere(here)
+            : OTHER_WORDS[ssh ? "checkSsh" : "check"](name, isTailscaleHost(host)),
+        ],
       };
     case "host-unknown":
       return {
@@ -598,7 +606,6 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
       return { title, line: line ?? [], key: true, button: MACHINE_WORDS.tryAgain, others };
     }
     case "key": {
-      const ssh = connection.machine?.kept?.current === true;
       const { line, ...words } = KEY_FOUND.words(gaveUp.found, name, ssh, other.name, here);
       return { ...words, line: [line], key: true };
     }
