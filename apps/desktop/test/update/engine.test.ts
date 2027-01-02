@@ -488,9 +488,9 @@ describe("the update engine against a local feed", () => {
 
   it("reports a feed with no file for this system as no-file-for-this-system", async () => {
     server.route("/feed.json", json(feedFor(server.origin, "0.2.0", payloadEntry())));
+    // A Linux build reads only its signed feed, which names its own package (linux-feed.test.ts).
     for (const [platform, arch] of [
       ["win32", "x64"],
-      ["linux", "x64"],
       ["darwin", "x64"],
     ]) {
       const { engine } = engineFor(server, dir.path, { platform: platform!, arch: arch! });

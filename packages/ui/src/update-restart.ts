@@ -14,6 +14,7 @@ import { versionLabel } from "./version-label.ts";
 export {
   downloadBlocked,
   handoffLocked,
+  LINUX_INSTALL_STEPS,
   misplacedLines,
   refusalLine,
   restartCapability,

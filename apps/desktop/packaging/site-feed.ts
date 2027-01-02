@@ -21,7 +21,11 @@
 // is the newest betas' own lists: the "- " lines under "What's new:" on each
 // release's page, as plain text, and the same lists go beside each feed as
 // whats-new.json, which the app reads inside a check (F-554); beside a pinned
-// legacy feed they stop at the pinned beta. With no published beta, a template
+// legacy feed they stop at the pinned beta. It serves a Windows or a Linux
+// beta's signed feed, and fills that system's download page, only once that
+// beta's upgrade trial passed and GitHub says the trial made its record
+// (trial-record.ts), and a Linux one only while LINUX_PUBLISHED is on, which it
+// is not yet. With no published beta, a template
 // token left, another team pinned or a pin it can't serve, it fails, so the
 // workflow deploys nothing and the last deployment stays; it assembles in a
 // temporary folder and copies the result to <output> only once every check has
@@ -72,8 +76,19 @@ import {
   NotReachable,
   proveTrialRecord,
   TRIAL_RECORD_NAME,
+  TRIALS,
   type Prove,
 } from "./trial-record.ts";
+import {
+  checkLinuxFeed,
+  LINUX_ARCHITECTURES,
+  LINUX_FEED_KEYS,
+  LINUX_FEED_NAME,
+  LINUX_FOLDER,
+  LINUX_SIGNATURE_NAME,
+  linuxPackageAddress,
+  linuxPackageName,
+} from "./linux-feed.ts";
 import {
   checkWindowsFeed,
   WINDOWS_FEED_NAME,
@@ -720,7 +735,7 @@ export async function writeWindowsFeed(
       // Last, so that GitHub's silence stops the site only for a beta it would offer.
       const proof = await threeTries(
         `GitHub's proof of the trial record of ${tag}`,
-        () => prove(record, served.sha256),
+        () => prove(record, served.sha256, "windows"),
         wait,
       );
       if (!proof.proven) throw new Error(proof.why);
@@ -742,6 +757,140 @@ export async function writeWindowsFeed(
   return null;
 }
 
+/**
+ * Whether the site offers a Linux beta. Off until it is decided that there is a Linux download:
+ * while it is off, a beta's Linux packages can be signed and tried, and the site still serves no
+ * Linux feed and its Linux page says there is no Linux app yet. Turning it on is a change to this
+ * line, reviewed like any other.
+ */
+export const LINUX_PUBLISHED: boolean = false;
+
+/** A beta's Linux packages, one `.deb` for each processor, as the site serves them. */
+export interface LinuxBeta {
+  tag: string;
+  packages: Record<
+    (typeof LINUX_ARCHITECTURES)[number],
+    { name: string; url: string; size: number; sha256: string }
+  >;
+  /** The trial run that lets the site offer it, and the commit of main that run was at. */
+  trial: { run: string; commit: string };
+}
+
+/**
+ * Writes the Linux feed and its signature, byte for byte, to updates/channel/beta/linux/, and both
+ * in one file, from the newest published beta whose Linux files all check out, and returns that
+ * beta's packages; null, writing nothing, when no beta has them. A beta's Linux files are its feed,
+ * its signature, a package for each of amd64 and arm64 and its trial's record: GitHub's digest of
+ * each, the signature by one of `keys`, the feed as a Linux build takes it, for the release's
+ * version, naming each package's release address and the size and SHA-512 of the bytes it serves,
+ * and the record of a passed Linux trial of those packages (`checkTrialRecord`), which `prove` says
+ * the trial itself made. As for Windows, a beta whose files fall short is passed over for the one
+ * before it, and only no clear answer from GitHub, in three tries, stops the site.
+ */
+export async function writeLinuxFeed(
+  site: string,
+  get: Get,
+  rows: readonly ReleaseRow[],
+  keys: readonly string[] = UPDATE_KEYS,
+  warn: (line: string) => void = console.warn,
+  prove: Prove = proveTrialRecord,
+  wait: (ms: number) => Promise<void> = pause,
+): Promise<LinuxBeta | null> {
+  const betas = rows
+    .map((row) => ({ row, version: publishedBeta(row) }))
+    .filter((each) => each.version?.length === 3)
+    .sort((a, b) =>
+      isNewer(a.version!, b.version!) ? -1 : isNewer(b.version!, a.version!) ? 1 : 0,
+    );
+  for (const { row } of betas) {
+    const tag = row.tag_name;
+    const version = tag.slice(1);
+    const asset = (name: string) => row.assets.find((candidate) => candidate.name === name);
+    const feedAsset = asset(LINUX_FEED_NAME);
+    const signatureAsset = asset(LINUX_SIGNATURE_NAME);
+    const recordAsset = asset(TRIALS.linux.record);
+    const packageAssets = LINUX_ARCHITECTURES.map((arch) => asset(linuxPackageName(version, arch)));
+    if (!feedAsset && !signatureAsset && !recordAsset && packageAssets.every((each) => !each))
+      continue;
+    try {
+      if (!feedAsset || !signatureAsset || packageAssets.some((each) => !each))
+        throw new Error("it does not carry both packages, its Linux feed and the feed's signature");
+      if (recordAsset?.state !== "uploaded" || !recordAsset.digest?.startsWith("sha256:"))
+        throw new Error(`it carries no trial record, ${TRIALS.linux.record}`);
+      for (const [at, arch] of LINUX_ARCHITECTURES.entries()) {
+        const each = packageAssets[at]!;
+        const url = linuxPackageAddress(version, arch);
+        if (
+          each.state !== "uploaded" ||
+          each.browser_download_url !== url ||
+          !each.digest?.startsWith("sha256:")
+        )
+          throw new Error(`it does not hold ${each.name} at ${url}`);
+      }
+      const bytes = async (file: ReleaseRow["assets"][number]) =>
+        digestChecked(
+          await threeTries(`${file.name} on ${tag}`, () => downloaded(get, file), wait),
+          tag,
+          file,
+        );
+      const feed = await bytes(feedAsset);
+      const signature = await bytes(signatureAsset);
+      const checked = checkLinuxFeed({ feed, signature, keys, version });
+      const record = await bytes(recordAsset);
+      checkTrialRecord(record, {
+        platform: "linux",
+        tag,
+        version,
+        packages: LINUX_ARCHITECTURES.map((arch, at) => ({
+          arch,
+          name: packageAssets[at]!.name,
+          size: packageAssets[at]!.size!,
+          sha256: packageAssets[at]!.digest!.slice("sha256:".length),
+        })),
+      });
+      const packages = {} as LinuxBeta["packages"];
+      for (const [at, arch] of LINUX_ARCHITECTURES.entries()) {
+        const each = packageAssets[at]!;
+        const url = linuxPackageAddress(version, arch);
+        const served = await threeTries(
+          `${each.name} on ${tag}`,
+          () => streamedDigests(get, url),
+          wait,
+        );
+        const named = checked.files[LINUX_FEED_KEYS[arch]];
+        if (
+          served.size !== named.size ||
+          served.sha512 !== named.sha512 ||
+          each.size !== named.size ||
+          each.digest !== `sha256:${served.sha256}`
+        )
+          throw new Error(`it serves a ${arch} package other than the one its Linux feed names`);
+        packages[arch] = { name: each.name, url, size: named.size, sha256: served.sha256 };
+      }
+      // Last, so that GitHub's silence stops the site only for a beta it would offer.
+      const proof = await threeTries(
+        `GitHub's proof of the Linux trial record of ${tag}`,
+        () => prove(record, packages.amd64.sha256, "linux"),
+        wait,
+      );
+      if (!proof.proven) throw new Error(proof.why);
+      const folder = join(site, LINUX_FOLDER);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "feed.json"), feed);
+      writeFileSync(join(folder, "feed.json.sig"), signature);
+      writeFileSync(join(folder, SIGNED_FEED), signedFeed(feed, signature));
+      // What the betas add, as beside the Mac feed, for the app to read inside a check (F-554).
+      const notes = join(site, BETA_FOLDER, WHATS_NEW_FILE);
+      if (existsSync(notes)) cpSync(notes, join(folder, WHATS_NEW_FILE));
+      return { tag, packages, trial: { run: proof.run, commit: proof.commit } };
+    } catch (error) {
+      if (error instanceof NotReachable) throw error;
+      warn(`The Linux files of ${tag} are passed over: ${(error as Error).message}.`);
+    }
+  }
+  return null;
+}
+
 /** The site's public origin, used when generating sitemap.xml. */
 export const SITE_ORIGIN = "https://clawtrate.dev";
 /** The generated sitemap file, which a site source may not hold. */
@@ -750,6 +899,15 @@ export const SITEMAP_FILE = "sitemap.xml";
 export const DOWNLOAD_PAGE = join("download", "mac", "index.html");
 /** The Windows download page, a template the assembly fills from the Windows beta it serves. */
 export const WINDOWS_DOWNLOAD_PAGE = join("download", "windows", "index.html");
+/** The Linux download page, a template the assembly fills from the Linux beta it serves. */
+export const LINUX_DOWNLOAD_PAGE = join("download", "linux", "index.html");
+
+/** `text` without each part between `<!-- name -->` and `<!-- /name -->`, nor their lines. */
+const drop = (name: string, text: string) =>
+  text.replace(new RegExp(`[ \\t]*<!-- ${name} -->[\\s\\S]*?<!-- /${name} -->\\n?`, "g"), "");
+/** `text` with each part between `<!-- name -->` and `<!-- /name -->` kept, without the two. */
+const keep = (name: string, text: string) =>
+  text.replace(new RegExp(`[ \\t]*<!-- /?${name} -->\\n?`, "g"), "");
 
 /**
  * Fill the download page and install guide with the installer the Windows feed names. Each part
@@ -759,10 +917,6 @@ export const WINDOWS_DOWNLOAD_PAGE = join("download", "windows", "index.html");
  * Windows beta still deploys, with a page that says so.
  */
 export function fillWindowsPage(html: string, windows: WindowsBeta | null): string {
-  const drop = (name: string, text: string) =>
-    text.replace(new RegExp(`[ \\t]*<!-- ${name} -->[\\s\\S]*?<!-- /${name} -->\\n?`, "g"), "");
-  const keep = (name: string, text: string) =>
-    text.replace(new RegExp(`[ \\t]*<!-- /?${name} -->\\n?`, "g"), "");
   if (!windows) return keep("windows-none", drop("windows-installer", html));
   return keep("windows-installer", drop("windows-none", html))
     .replaceAll("__CLAWTRATE_WINDOWS_VERSION__", windows.tag.slice(1))
@@ -774,6 +928,67 @@ export function fillWindowsPage(html: string, windows: WindowsBeta | null): stri
     .replaceAll("__CLAWTRATE_WINDOWS_SHA256__", windows.sha256)
     .replaceAll("__CLAWTRATE_WINDOWS_SIZE__", String(Math.round(windows.size / 1e6)));
 }
+
+/**
+ * The names a Linux package may have: letters, digits, dots, plus signs, hyphens and underscores,
+ * starting with a letter, digit or underscore and ending in `.deb`. The page puts a name unquoted into the lines a
+ * person copies into Terminal, so a space, a quote or `$` there could run something else.
+ */
+const LINUX_PACKAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._+-]*\.deb$/;
+
+/**
+ * Why a beta's Linux packages can't go on the page, or null when they can: each name must be plain
+ * (`LINUX_PACKAGE_NAME`), each address the release's own download of that name, each digest 64
+ * lowercase hex digits and each size a whole number of bytes.
+ */
+function linuxBetaProblem(linux: Omit<LinuxBeta, "trial">): string | null {
+  if (!/^v/.test(linux.tag) || !parseVersion(linux.tag.slice(1)))
+    return `${JSON.stringify(linux.tag)} is not a beta's tag`;
+  for (const architecture of LINUX_ARCHITECTURES) {
+    const { name, url, size, sha256 } = linux.packages[architecture];
+    if (!LINUX_PACKAGE_NAME.test(name))
+      return `the ${architecture} package's name ${JSON.stringify(name)} is not plain`;
+    if (url !== `${releaseFolder(linux.tag)}${name}`)
+      return `the ${architecture} package is not at ${releaseFolder(linux.tag)}${name}`;
+    if (!/^[0-9a-f]{64}$/.test(sha256))
+      return `the ${architecture} package's SHA-256 is not 64 lowercase hex digits`;
+    if (!Number.isSafeInteger(size) || size <= 0)
+      return `the ${architecture} package's size is not a number of bytes`;
+  }
+  return null;
+}
+
+/**
+ * Fill the Linux download page with a beta's packages, as `fillWindowsPage` fills the Windows one.
+ * Each part between `<!-- linux-package -->` and `<!-- /linux-package -->` names a package and
+ * stays only when there is one; each part between `<!-- linux-none -->` and `<!-- /linux-none -->`
+ * says there is no Linux build and what to use meanwhile, and stays only when there is none. It
+ * refuses a beta `linuxBetaProblem` names a problem with. The assembly passes the Linux beta
+ * `writeLinuxFeed` serves, or null.
+ */
+export function fillLinuxPage(html: string, linux: Omit<LinuxBeta, "trial"> | null): string {
+  if (!linux) return keep("linux-none", drop("linux-package", html));
+  const problem = linuxBetaProblem(linux);
+  if (problem) throw new Error(`The Linux page can't offer ${linux.tag}: ${problem}.`);
+  let page = keep("linux-package", drop("linux-none", html));
+  // A value goes in as text: escaped, and by a function, since in a replacement string "$&" is a
+  // pattern.
+  const fill = (token: string, value: string) => {
+    page = page.replaceAll(`__CLAWTRATE_LINUX_${token}__`, () => escapeHtml(value));
+  };
+  fill("VERSION", linux.tag.slice(1));
+  fill("RELEASE_PAGE", `https://github.com/${REPOSITORY}/releases/tag/${linux.tag}`);
+  for (const architecture of LINUX_ARCHITECTURES) {
+    const { name, url, size, sha256 } = linux.packages[architecture];
+    const key = architecture.toUpperCase();
+    fill(`${key}_DEB`, url);
+    fill(`${key}_FILE`, name);
+    fill(`${key}_SHA256`, sha256);
+    fill(`${key}_SIZE`, String(Math.round(size / 1e6)));
+  }
+  return page;
+}
+
 /** The install script, whose pinned team must be the beta's. */
 export const INSTALL_SCRIPT = "install.sh";
 /** What the install script holds until the owner pins the real team. */
@@ -833,12 +1048,14 @@ export function sitemapXml(dir: string, lastmod: string, origin = SITE_ORIGIN): 
 
 /**
  * Copies the site source into `output`, adds the Beta feed, fills the Mac
- * download page from the same beta, and writes `sitemap.xml`. Refuses, so
+ * download page from the same beta, the Windows and Linux pages from the
+ * Windows and Linux betas it serves, and writes `sitemap.xml`. It looks for a
+ * Linux beta only when `linuxPublished` (`LINUX_PUBLISHED`) is on. Refuses, so
  * nothing deploys, a missing source, a source with either feed folder, the
  * engine feed folder or a hand-written `sitemap.xml`, an output that is not
  * empty, no beta to fill the page from, a template token left anywhere, an
  * install script whose pinned team is the placeholder or not the beta's, and a
- * Windows beta GitHub gives no clear answer about.
+ * Windows or Linux beta GitHub gives no clear answer about.
  */
 export async function assembleSite(
   source: string,
@@ -850,7 +1067,13 @@ export async function assembleSite(
   now: Date = new Date(),
   prove: Prove = proveTrialRecord,
   wait: (ms: number) => Promise<void> = pause,
-): Promise<{ tag: string; engine: string | null; windows: WindowsBeta | null }> {
+  linuxPublished: boolean = LINUX_PUBLISHED,
+): Promise<{
+  tag: string;
+  engine: string | null;
+  windows: WindowsBeta | null;
+  linux: LinuxBeta | null;
+}> {
   if (!existsSync(join(source, "index.html")))
     throw new Error(`${source}/index.html does not exist: there is no site to deploy.`);
   for (const name of FEED_FOLDERS)
@@ -877,6 +1100,9 @@ export async function assembleSite(
       throw new Error("No published beta: the download page cannot be filled, so nothing deploys.");
     const engine = await writeEngineFeed(work, get, rows, keys);
     const windows = await writeWindowsFeed(work, get, rows, keys, console.warn, prove, wait);
+    const linux = linuxPublished
+      ? await writeLinuxFeed(work, get, rows, keys, console.warn, prove, wait)
+      : null;
     const latest = JSON.parse(
       readFileSync(join(work, BETA_FOLDER, LATEST_MAC_NAME), "utf8"),
     ) as LatestMac;
@@ -899,6 +1125,9 @@ export async function assembleSite(
       if (existsSync(file))
         writeFileSync(file, fillWindowsPage(readFileSync(file, "utf8"), windows));
     }
+    const linuxPage = join(work, LINUX_DOWNLOAD_PAGE);
+    if (existsSync(linuxPage))
+      writeFileSync(linuxPage, fillLinuxPage(readFileSync(linuxPage, "utf8"), linux));
     writeFileSync(join(work, SITEMAP_FILE), sitemapXml(work, now.toISOString().slice(0, 10)));
     for (const file of filesUnder(work)) {
       const left = TEMPLATE_TOKEN.exec(readFileSync(join(work, file), "latin1"));
@@ -925,7 +1154,7 @@ export async function assembleSite(
       );
     mkdirSync(output, { recursive: true });
     cpSync(work, output, { recursive: true });
-    return { tag, engine, windows };
+    return { tag, engine, windows, linux };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -943,13 +1172,19 @@ export async function main(
     console.error("usage: node apps/desktop/packaging/site-feed.ts <site source> <output folder>");
     return 2;
   }
-  const { tag, engine, windows } = await assembleSite(source, output, get, env.GITHUB_TOKEN, pin);
+  const { tag, engine, windows, linux } = await assembleSite(
+    source,
+    output,
+    get,
+    env.GITHUB_TOKEN,
+    pin,
+  );
   const pinned = pin === null ? "" : `v${pin}`;
   // The deploy job checks every beta served is still published before deploying them.
   if (env.GITHUB_OUTPUT)
     appendFileSync(
       env.GITHUB_OUTPUT,
-      `tag=${tag}\npinned=${pinned}\nengine=${engine ?? ""}\nwindows=${windows?.tag ?? ""}\n`,
+      `tag=${tag}\npinned=${pinned}\nengine=${engine ?? ""}\nwindows=${windows?.tag ?? ""}\nlinux=${linux?.tag ?? ""}\n`,
     );
   console.log(
     pinned
@@ -963,6 +1198,13 @@ export async function main(
     windows
       ? `The Windows feed is from ${windows.tag}. Its trial is ${windows.trial.run}, at commit ${windows.trial.commit}.`
       : "No beta carries checked Windows files: no Windows feed.",
+  );
+  console.log(
+    linux
+      ? `The Linux feed is from ${linux.tag}. Its trial is ${linux.trial.run}, at commit ${linux.trial.commit}.`
+      : LINUX_PUBLISHED
+        ? "No beta carries checked Linux files: no Linux feed."
+        : "The site offers no Linux beta yet (LINUX_PUBLISHED): no Linux feed.",
   );
   return 0;
 }

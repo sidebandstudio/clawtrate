@@ -4,7 +4,7 @@
 // serves them. docs/development/releases.md describes them.
 
 import { GITHUB_RELEASE_ASSETS } from "../src/main/update/address.ts";
-import { parseFeed, type FileKey } from "../src/main/update/feed.ts";
+import { parseFeed, type FileKey, type MacWindowsKey } from "../src/main/update/feed.ts";
 import { parseVersion } from "../src/main/update/version.ts";
 import { artifactName } from "./feed.ts";
 
@@ -21,6 +21,8 @@ export const LEGACY_BETA_FOLDER = "updates/beta";
 export const BETA_FEED_URL = `https://clawtrate.dev/${BETA_FOLDER}/feed.json`;
 /** Where the Windows beta reads its signed feed (src/main/update/windows-feed.ts). */
 export const WINDOWS_BETA_FEED_URL = `https://clawtrate.dev/${BETA_FOLDER}/windows/feed.json`;
+/** Where the Linux beta reads its signed feed, which names its packages (the same reader). */
+export const LINUX_BETA_FEED_URL = `https://clawtrate.dev/${BETA_FOLDER}/linux/feed.json`;
 /** Where the website's install script reads the newest Mac build. */
 export const BETA_LATEST_MAC_URL = `https://clawtrate.dev/${BETA_FOLDER}/latest-mac.json`;
 /**
@@ -79,10 +81,10 @@ export function releaseFolder(tag: string): string {
 export function makeLatestMac(
   version: string,
   teamId: string,
-  files: Record<FileKey, { url: string; sha256: string } | undefined>,
+  files: Record<MacWindowsKey, { url: string; sha256: string } | undefined>,
 ): LatestMac {
   if (!TEAM_ID.test(teamId)) throw new Error("The team identifier is not ten letters or digits.");
-  const entry = (key: FileKey) => {
+  const entry = (key: MacWindowsKey) => {
     const file = files[key];
     if (!file || !SHA256_HEX.test(file.sha256)) throw new Error(`No ${key} file to name.`);
     return { version, url: file.url, sha256: file.sha256 };

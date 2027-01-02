@@ -63,8 +63,10 @@ const ALL: Plan = {
   "macos-package": true,
   visual: true,
   engine: true,
+  linux: true,
   windows: true,
   "windows-package": true,
+  "linux-package": true,
   keychain: false,
 };
 const DOCS_ONLY: Plan = {
@@ -78,8 +80,10 @@ const DOCS_ONLY: Plan = {
   "macos-package": false,
   visual: false,
   engine: false,
+  linux: false,
   windows: false,
   "windows-package": false,
+  "linux-package": false,
 };
 const UNIT_ONLY: Plan = {
   ...ALL,
@@ -90,8 +94,10 @@ const UNIT_ONLY: Plan = {
   "macos-package": false,
   visual: false,
   engine: false,
+  linux: false,
   windows: false,
   "windows-package": false,
+  "linux-package": false,
 };
 const pr = (files: string[], rest: Partial<Run> = {}) =>
   plan({ event: "pull_request", files, ...rest }).plan;
@@ -121,9 +127,12 @@ describe("the plan", () => {
       engine: true,
       windows: true,
       "windows-package": true,
-      // pnpm package:mac bundles the engine.
+      // pnpm package:mac and pnpm package:linux bundle the engine.
       macos: true,
       "macos-package": true,
+      // The update tests' app runs the engine.
+      linux: true,
+      "linux-package": true,
     };
     expect(
       pr([
@@ -162,8 +171,10 @@ describe("the plan", () => {
         "e2e-engine": true,
         macos: true,
         "macos-package": true,
+        linux: true,
         windows: true,
         "windows-package": true,
+        "linux-package": true,
       });
       expect(pr(["apps/desktop/src/web-host/" + file])).toEqual({
         ...UNIT_ONLY,
@@ -259,13 +270,15 @@ describe("the plan", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(unitAndWindows);
     expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(unitAndWindows);
-    // Both installers bundle the engine. The web host runs it too.
+    // Every installer bundles the engine. The web host runs it too.
     expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({
       ...unitAndWindows,
       "windows-package": true,
       "e2e-engine": true,
       macos: true,
       "macos-package": true,
+      linux: true,
+      "linux-package": true,
     });
     expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({
       ...unitAndWindows,
@@ -273,6 +286,8 @@ describe("the plan", () => {
       "e2e-engine": true,
       macos: true,
       "macos-package": true,
+      linux: true,
+      "linux-package": true,
     });
     // A desktop unit test the Windows job doesn't run runs only lint, typecheck and unit tests.
     expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
@@ -284,13 +299,18 @@ describe("the plan", () => {
   it("#4005: runs the Windows and macOS jobs for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
     const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
     expect(pr(["apps/desktop/test/windows-trial-native.test.ts"])).toEqual(unitAndWindows);
-    // The update tests, which both desktop jobs run, walk the first window with the probe.
+    // The update tests, which every desktop job runs, walk the first window with the probe.
     for (const file of [
       "e2e-packaged/windows-beta/first-window.ts",
       "e2e-packaged/windows-beta/app.ts",
       "e2e-packaged/real-update/verdict.ts",
     ])
-      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true, macos: true });
+      expect(pr([file]), file).toEqual({
+        ...unitAndWindows,
+        "windows-package": true,
+        macos: true,
+        linux: true,
+      });
     // The probe imports neither the trial nor its unit test, which the unit job runs.
     for (const file of [
       "e2e-packaged/windows-beta/trial.ts",
@@ -415,16 +435,20 @@ describe("the plan", () => {
       code: true,
       macos: true,
       "macos-package": true,
+      linux: true,
       windows: true,
       "windows-package": true,
+      "linux-package": true,
     });
     expect(pr(["apps/desktop/packaging/build.ts"])).toEqual({
       ...UNIT_ONLY,
       code: true,
       macos: true,
       "macos-package": true,
+      linux: true,
       windows: true,
       "windows-package": true,
+      "linux-package": true,
       engine: true,
     });
     expect(pr(["packages/chat-service/src/handler.ts"])).toEqual({
@@ -451,6 +475,7 @@ describe("the plan", () => {
       older: true,
       "e2e-engine": true,
       macos: true,
+      linux: true,
       windows: true,
     });
   });
@@ -552,8 +577,10 @@ describe("the plan", () => {
       older: false,
       macos: false,
       "macos-package": false,
+      linux: false,
       windows: false,
       "windows-package": false,
+      "linux-package": false,
       engine: false,
     });
     expect(pr(["packages/ui/src/notify.ts"])).toEqual({
@@ -561,6 +588,8 @@ describe("the plan", () => {
       older: false,
       macos: false,
       "macos-package": false,
+      linux: false,
+      "linux-package": false,
       engine: false,
     });
     expect(pr(["pnpm-lock.yaml"])).toEqual(ALL);
@@ -1180,6 +1209,7 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
+      linux: [...tests("linux"), ...updates, ...app],
       // The older records' check reads its record by path, and Kiro's and
       // OpenCode's start their stand-ins so.
       windows: [
@@ -1193,6 +1223,7 @@ describe("what the skipped jobs run", () => {
         ...app,
       ],
       "windows-package": ["playwright.packaged.config.ts", ...tracked("e2e-packaged/*.ts"), ...app],
+      "linux-package": app,
       engine: [...tracked("packages/engine/scripts/*.ts"), "packages/engine/src/bin.ts", ...app],
       "e2e-engine": e2eEngineEntries,
       visual: visualEntries,
@@ -1342,7 +1373,9 @@ describe("ci.yml", () => {
       });
       // The Mac jobs come in pairs, one of them for pull requests (test/ci-macos-gate.test.ts).
       if (output === "macos" || output === "macos-package") continue;
-      expect(workflow.jobs[job]!.needs, job).toBe("changes");
+      // The Linux packages are built once, then each is installed on its own architecture.
+      const needs = job === "linux-package-install" ? ["changes", "linux-package"] : "changes";
+      expect(workflow.jobs[job]!.needs, job).toEqual(needs);
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
   });

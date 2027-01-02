@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { FileKey } from "../src/main/update/feed.ts";
+import type { MacWindowsKey } from "../src/main/update/feed.ts";
 
-export function artifactFormat(key: FileKey, path: string) {
+/** A Mac or Windows candidate's format; a Linux package is never a candidate's. */
+export function artifactFormat(key: MacWindowsKey, path: string) {
   const script = fileURLToPath(new URL("./inspect-candidate.py", import.meta.url));
   const result = spawnSync(
     process.platform === "win32" ? "python" : "python3",

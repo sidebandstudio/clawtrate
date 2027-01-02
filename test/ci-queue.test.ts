@@ -20,7 +20,9 @@ const engineJobs = [
   "macos-package",
   "windows",
   "windows-package",
+  "linux",
   "engine",
+  "linux-package",
   "older",
   "test",
   "e2e-engine",
@@ -67,6 +69,7 @@ it("#2761: main distinguishes full and filtered visual suites from single specs"
   expect(candidates(["e2e-updates/updates.spec.ts"])).toEqual([
     "macos",
     "windows",
+    "linux",
     "repository",
     "lint",
     "typecheck",

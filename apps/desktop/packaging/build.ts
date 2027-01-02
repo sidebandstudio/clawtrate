@@ -3,6 +3,7 @@
 //
 //   node packaging/build.ts mac   # Clawtrate.app, a .dmg and a .zip for arm64 and x64
 //   node packaging/build.ts win   # an NSIS installer for x64; run it on Windows
+//   node packaging/build.ts linux # a Debian package for x64 and one for arm64; run it on Linux
 //   node packaging/build.ts mac --check <absolute folder>
 //                                 # for `pnpm check:packaged`: an ad hoc signed app for this
 //                                 # Mac's architecture, under a fresh check bundle id
@@ -26,10 +27,12 @@ import { appsProblem } from "./app-scripts.ts";
 import {
   APP_ID,
   builderConfig,
+  LINUX,
   macHostOnlyRequested,
   PRODUCT_NAME,
   winFastCompressionRequested,
 } from "./config.ts";
+import { checkDeb, debName } from "./deb-check.ts";
 import { checkLinkModule, LINK_MODULE } from "./computer-link.ts";
 import {
   checkDesktopTrial,
@@ -83,7 +86,7 @@ export async function packageComputerDesktop(env: NodeJS.ProcessEnv) {
  * which only the step that compiles them gets, and no tool started here.
  */
 export async function packageDesktop(
-  target: "mac" | "win",
+  target: "mac" | "win" | "linux",
   proof?: ComputerProof,
   given = takeConnections(process.env),
 ) {
@@ -93,6 +96,10 @@ export async function packageDesktop(
   }
   if (target === "win" && process.platform !== "win32") {
     console.error("The Windows installer is packaged on Windows.");
+    process.exit(1);
+  }
+  if (target === "linux" && process.platform !== "linux") {
+    console.error("The Linux packages are built on Linux.");
     process.exit(1);
   }
 
@@ -111,19 +118,21 @@ export async function packageDesktop(
 
   // Signing runs only with the owner's identities in the environment; a partial
   // set stops here, before anything is built, naming the variables only.
-  const problems = signingProblems(process.env, target);
+  const problems = target === "linux" ? [] : signingProblems(process.env, target);
   if (problems.length > 0) {
     for (const problem of problems) console.error(`Signing variables: ${problem}.`);
     process.exit(1);
   }
   const plan = signingPlan(process.env);
-  console.log(signingSummary(plan, target));
+  if (target === "linux") console.log("Signing plan: none. The Debian packages are not signed.");
+  else console.log(signingSummary(plan, target));
 
   // The exact Electron the app is developed and tested with.
   const require = createRequire(join(APP_DIR, "package.json"));
   const electronVersion = (require("electron/package.json") as { version: string }).version;
 
-  const platform = target === "mac" ? Platform.MAC : Platform.WINDOWS;
+  const platform =
+    target === "mac" ? Platform.MAC : target === "win" ? Platform.WINDOWS : Platform.LINUX;
   // A check build carries an identifier of its own, so the preferences macOS keeps
   // by bundle id are never those of a Clawtrate someone uses.
   const check = !proof && target === "mac" && process.argv[3] === "--check";
@@ -141,6 +150,13 @@ export async function packageDesktop(
     process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL == null
   ) {
     process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL = "1";
+  }
+  if (target === "linux") {
+    // fpm keeps each file's own mode, and a checkout made under umask 002 has group-writable
+    // files: GNU tar, which fpm runs, takes this from the environment. fpm dates the changelog it
+    // writes in the computer's own time zone, which the package has no need to tell.
+    process.env.TAR_OPTIONS = "--mode=go-w";
+    process.env.TZ = "UTC";
   }
   const config = builderConfig(env, electronVersion, proof);
   const artifacts = await build({
@@ -166,6 +182,20 @@ export async function packageDesktop(
       join(output.path, "win-unpacked", "resources", "app.asar"),
       `${output.label}/win-unpacked`,
     );
+  }
+
+  // Each Debian package, read back: what it installs, where, and for which processor.
+  if (target === "linux") {
+    const output = packageOutput(env, APP_DIR);
+    for (const folder of ["linux-unpacked", "linux-arm64-unpacked"])
+      requireApps(join(output.path, folder, "resources", "app.asar"), `${output.label}/${folder}`);
+    for (const arch of LINUX.architectures) {
+      const name = debName(arch);
+      const problems = checkDeb(readFileSync(join(output.path, name)), arch);
+      for (const problem of problems) console.error(`${output.label}/${name}: ${problem}`);
+      if (problems.length) process.exitCode = 1;
+      else console.log(`${output.label}/${name} installs what it should, for ${arch}.`);
+    }
   }
 
   // What the macOS apps' signatures are, read back from the bundles. electron-builder
@@ -214,8 +244,8 @@ export async function packageDesktop(
 if (import.meta.main) {
   requireOrdinaryBuild(process.env);
   const target = process.argv[2];
-  if (target !== "mac" && target !== "win") {
-    console.error("usage: node packaging/build.ts mac|win");
+  if (target !== "mac" && target !== "win" && target !== "linux") {
+    console.error("usage: node packaging/build.ts mac|win|linux");
     process.exit(2);
   }
   await packageDesktop(target);

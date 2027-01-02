@@ -67,7 +67,7 @@ interface ReleaseAsset {
  * GitHub's release row. Its display title, `name`, is cosmetic and never read: the tag, the
  * published state, the commit and the release's own files decide.
  */
-interface ReleaseRow {
+export interface ReleaseRow {
   tag_name: string;
   name?: string | null;
   draft: boolean;
@@ -88,11 +88,16 @@ export interface Selected {
 
 const COMMIT = /^[0-9a-f]{40}$/;
 
+/** The system a beta is built for, as the refusals name it. linux-beta.ts takes these checks too. */
+export type BetaSystem = "Windows" | "Linux";
+
 /** The version a three-number beta tag names, or a refusal before anything is asked about it. */
-export function tagVersion(tag: string): string {
+export function tagVersion(tag: string, system: BetaSystem = "Windows"): string {
   const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
   if (!version || parseVersion(version)?.length !== 3)
-    throw new Error(`${tag} is not a three-number beta tag, so no Windows beta is built from it.`);
+    throw new Error(
+      `${tag} is not a three-number beta tag, so no ${system} beta is built from it.`,
+    );
   return version;
 }
 
@@ -110,9 +115,10 @@ export function tagCommit(
   tag: string,
   ref: { ref?: string; object?: GitObject },
   tagObjects: ReadonlyArray<{ tag?: string; sha?: string; object?: GitObject }> = [],
+  system: BetaSystem = "Windows",
 ): string {
   const refuse = (why: string): never => {
-    throw new Error(`${tag} ${why}, so no Windows beta is built from it.`);
+    throw new Error(`${tag} ${why}, so no ${system} beta is built from it.`);
   };
   if (ref.ref !== `refs/tags/${tag}`) refuse(`is not a tag ref (${ref.ref ?? "none"})`);
   let object = ref.object;
@@ -132,12 +138,13 @@ export function selectRelease(options: {
   release: ReleaseRow;
   files: Record<(typeof SELECT_FILES)[number], Buffer>;
   keys?: readonly string[];
+  system?: BetaSystem;
 }): Selected {
-  const { tag, commit, release, files } = options;
+  const { tag, commit, release, files, system = "Windows" } = options;
   const refuse = (why: string): never => {
-    throw new Error(`${tag} ${why}, so no Windows beta is built from it.`);
+    throw new Error(`${tag} ${why}, so no ${system} beta is built from it.`);
   };
-  const version = tagVersion(tag);
+  const version = tagVersion(tag, system);
   if (release.tag_name !== tag) refuse(`is not the release's tag (${release.tag_name})`);
   if (release.draft || !release.prerelease) refuse("is not a published prerelease");
   if (!COMMIT.test(commit)) refuse("does not name a full commit");
@@ -255,10 +262,14 @@ const PUSH_SETTING =
  * The address anywhere else, such as in a link or another setting, isn't enough, and code this
  * doesn't recognise is refused. It is read as text: nothing in the app is run.
  */
-export function requireSender(version: string, archive: Buffer): void {
+export function requireSender(
+  version: string,
+  archive: Buffer,
+  system: BetaSystem = "Windows",
+): void {
   const refuse = (why: string): never => {
     throw new Error(
-      `The Windows app of ${version} ${why}, so it may not notify an iPhone. ` +
+      `The ${system} app of ${version} ${why}, so it may not notify an iPhone. ` +
         "A beta before 0.2.254 can't be built any more: its code doesn't take the address.",
     );
   };

@@ -29,10 +29,13 @@ export const SWITCHES = {
   "macos-package-pr": "macos-package",
   "visual-linux": "visual",
   "engine-package": "engine",
+  linux: "linux",
   windows: "windows",
   "windows-engine": "windows",
   "windows-probe": "windows",
   "windows-package": "windows-package",
+  "linux-package": "linux-package",
+  "linux-package-install": "linux-package",
   keychain: "keychain",
 } as const;
 
@@ -115,7 +118,7 @@ export const ENGINE_PACKAGE_PATHS = [
   "packages/machines/**",
 ];
 
-// Both desktop installers include the engine. The updater tests build their own app.
+// Every desktop package includes the engine. The updater tests build their own app.
 export const DESKTOP_PACKAGE_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
@@ -142,6 +145,12 @@ export const DESKTOP_PACKAGE_PATHS = [
   "packages/ui/src/styles/tokens.css",
   ...ENGINE_PACKAGE_PATHS,
 ];
+
+// The Linux package job builds both Debian packages, which hold what the other installers do, and
+// reads each back with packaging/deb-check.ts. Its install job checks each with the scripts in
+// apps/desktop/packaging/linux. test/ci-linux-package-gate.test.ts checks the list against what the
+// build reaches. deb-check.ts checks the menu entry against the link scheme in chat-link.ts.
+export const LINUX_PACKAGE_PATHS = [...DESKTOP_PACKAGE_PATHS, "packages/core/src/chat-link.ts"];
 
 // The Mac's package job also runs the launch check. The gate test follows what that loads.
 export const MACOS_PACKAGE_PATHS = [
@@ -209,6 +218,10 @@ export const MACOS_PATHS = [
   ...IPHONE_SWIFT_INPUTS,
   "packages/engine/test/lan-certificate.test.ts",
 ];
+
+// The Linux job runs the update tests and the update folders under Electron's fs. The gate test
+// walks what they load.
+export const LINUX_PATHS = [...DESKTOP_PACKAGE_PATHS, ...DESKTOP_TEST_PATHS];
 
 // Windows diagnostics load the launch configuration and its setup. Only
 // the installer job launches the packaged app and runs the launch specs.
@@ -633,10 +646,12 @@ const jobInputs = (globs: readonly string[]) => {
 
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
+const inLinux = jobInputs(LINUX_PATHS);
 const windowsInput = jobInputs(WINDOWS_PATHS);
 /** The Windows jobs run every test file with this name, whole. Adding one changes no list. */
 const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
+const inLinuxPackage = jobInputs(LINUX_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
 const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
@@ -1015,8 +1030,10 @@ export function plan(run: Run): Decision {
       (file) => !inMobile(file) && (!inNoE2eEngine(file) || E2E_ENGINE_SHARED_PATHS.includes(file)),
     ),
   );
+  set("linux", code.find(inLinux));
   set("windows", code.find(inWindows));
   set("windows-package", code.find(inWindowsPackage));
+  set("linux-package", code.find(inLinuxPackage));
   set("visual", code.find(needsVisual));
   return decided;
 }

@@ -42,6 +42,7 @@ import {
   needsRoomLine,
   restartCapability,
   refusalLine,
+  LINUX_INSTALL_STEPS,
   WINDOWS_INSTALL_STEPS,
   WINDOWS_NO_ROOM_STEPS,
   attemptLine,
@@ -101,6 +102,7 @@ const MERELY_UNAVAILABLE: readonly string[] = [
   "windows-install-pending-trial",
   "no-installer-path",
   "windows-folder-quote",
+  "linux-package",
 ];
 export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.pendingTrack) {
   if (!s || pending || !sourceFor(s)) return false;
@@ -156,16 +158,22 @@ function unverified(s: DesktopUpdateSnapshot, pending: UpdateTrack | null) {
   );
 }
 
-/** Why the page offers the Windows installer to run by hand; null where it doesn't. */
-function windowsInstaller(s: DesktopUpdateSnapshot, pending: UpdateTrack | null, windows: boolean) {
+/**
+ * Why the page sends the person to the download page; null where it doesn't. A Linux copy with an
+ * update offered installs the new package itself; the rest run the Windows installer by hand.
+ */
+function installYourself(s: DesktopUpdateSnapshot, pending: UpdateTrack | null, windows: boolean) {
   if (unverified(s, pending)) return null;
-  if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "windows-all-users")
+  const { install, state } = s;
+  if (install.kind === "unavailable-in-this-build" && install.reason === "linux-package")
+    return !pending && state.kind === "offered" ? "linux" : null;
+  if (install.kind === "unavailable-in-this-build" && install.reason === "windows-all-users")
     return "everyone";
   // Another download may well end the same way, so there is a way on without it.
-  if (windows && !pending && updateTryFailed(s.state)) return "failed";
-  if (windows && !pending && s.state.kind === "failed" && BROWSER_MAY.includes(s.state.reason))
+  if (windows && !pending && updateTryFailed(state)) return "failed";
+  if (windows && !pending && state.kind === "failed" && BROWSER_MAY.includes(state.reason))
     return "failed";
-  if (!pending && s.state.kind === "offered" && registrationFailed(s)) return "retry";
+  if (!pending && state.kind === "offered" && registrationFailed(s)) return "retry";
   return failedBefore(s, pending) ? "failed" : null;
 }
 
@@ -179,7 +187,7 @@ export function shownUpdateAction(
   windows = false,
 ): UpdateAction | null {
   if (!s) return null;
-  if (windowsInstaller(s, pending, windows) && s.state.kind !== "nothing-newer")
+  if (installYourself(s, pending, windows) && s.state.kind !== "nothing-newer")
     return "Open download page";
   const move = misplacedLines(s.install)?.button;
   if (move) return move;
@@ -838,7 +846,7 @@ export function Updates({
       </div>
     );
 
-  const installer = windowsInstaller(s, pending, device === "Windows");
+  const installer = installYourself(s, pending, device === "Windows");
   // A failed check doesn't know of a new version.
   const newer = !!installer && s.state.kind === "failed" && s.state.stage === "download";
   const { line, action, checkFailed } = updateRow(s, pending, device, newer);
@@ -1058,15 +1066,17 @@ export function Updates({
                   : "Install the update yourself"}
               </span>
               <small className="sp-line">
-                {"version" in state && state.version === s.lastFailure?.noRoom
-                  ? WINDOWS_NO_ROOM_STEPS
-                  : WINDOWS_INSTALL_STEPS}
+                {installer === "linux"
+                  ? LINUX_INSTALL_STEPS
+                  : "version" in state && state.version === s.lastFailure?.noRoom
+                    ? WINDOWS_NO_ROOM_STEPS
+                    : WINDOWS_INSTALL_STEPS}
               </small>
             </span>
             <a
               className="button"
               data-variant={state.kind === "nothing-newer" ? undefined : "primary"}
-              href="https://clawtrate.dev/download/windows/"
+              href={`https://clawtrate.dev/download/${installer === "linux" ? "linux" : "windows"}/`}
               target="_blank"
               rel="noreferrer noopener"
             >

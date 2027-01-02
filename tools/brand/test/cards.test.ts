@@ -9,6 +9,7 @@ const PAGES = [
   "site/index.html",
   "site/download/mac/index.html",
   "site/download/windows/index.html",
+  "site/download/linux/index.html",
   "site/integrations/index.html",
   "site/pricing/index.html",
   "site/docs/index.html",

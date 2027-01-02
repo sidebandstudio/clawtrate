@@ -120,7 +120,7 @@ describe("GitHub's proof of a trial record", () => {
 
   it("#5499: takes only the trial workflow on main, on GitHub's runner, for the record's exact bytes", async () => {
     const { run, calls, dirs } = stand();
-    expect(await proveTrialRecord(STORED, INSTALLER, run)).toEqual({
+    expect(await proveTrialRecord(STORED, INSTALLER, "windows", run)).toEqual({
       proven: true,
       run: RUN,
       commit: COMMIT,
@@ -172,7 +172,7 @@ describe("GitHub's proof of a trial record", () => {
   it("#5499: a record nobody attested is a no only after GitHub said it holds a proof of the installer", async () => {
     for (const download of [NONE, EMPTY]) {
       const { run, calls } = stand({ download });
-      expect(await proveTrialRecord(STORED, INSTALLER, run)).toEqual({
+      expect(await proveTrialRecord(STORED, INSTALLER, "windows", run)).toEqual({
         proven: false,
         why: "GitHub holds no proof that the trial made its record",
       });
@@ -187,7 +187,7 @@ describe("GitHub's proof of a trial record", () => {
     }
     // A record with a proof needs no such question.
     const { run, calls } = stand();
-    await proveTrialRecord(STORED, INSTALLER, run);
+    await proveTrialRecord(STORED, INSTALLER, "windows", run);
     expect(calls.map((args) => args[0])).not.toContain("api");
   });
 
@@ -220,7 +220,7 @@ describe("GitHub's proof of a trial record", () => {
       "not the trial's own on main",
     ],
   ])("#5499: there is no proof when %s", async (_name, change, why) => {
-    const proof = await proveTrialRecord(STORED, INSTALLER, stand(change).run);
+    const proof = await proveTrialRecord(STORED, INSTALLER, "windows", stand(change).run);
     expect(proof).toEqual({ proven: false, why: expect.stringContaining(why) as string });
   });
 
@@ -275,7 +275,7 @@ describe("GitHub's proof of a trial record", () => {
     ["a pass can't be read", { verify: said(0, "[]") }],
   ])("#5499: it can't be told, which is no answer, when %s", async (_name, change) => {
     const { run, dirs } = stand(change);
-    await expect(proveTrialRecord(STORED, INSTALLER, run)).rejects.toThrow(NotReachable);
+    await expect(proveTrialRecord(STORED, INSTALLER, "windows", run)).rejects.toThrow(NotReachable);
     expect(existsSync(dirs[0]!)).toBe(false);
   });
 

@@ -293,6 +293,8 @@ export function caseResults(
 export interface TrialRecord {
   format: typeof TRIAL_RECORD_FORMAT;
   workflow: typeof TRIAL_WORKFLOW;
+  /** The platform tried. A record written before this field names none (trial-record.ts). */
+  platform: "windows";
   repository: string;
   run: { id: number; attempt: number; url: string };
   candidate: Candidate;
@@ -319,7 +321,10 @@ export interface TrialRecord {
 }
 
 export function trialRecord(
-  input: Omit<TrialRecord, "format" | "workflow" | "outcomes" | "verdict" | "oneFeedFile">,
+  input: Omit<
+    TrialRecord,
+    "format" | "workflow" | "platform" | "outcomes" | "verdict" | "oneFeedFile"
+  >,
 ): TrialRecord {
   if (!isNewer(parseVersion(input.candidate.version)!, parseVersion(input.predecessor.version)!))
     throw new Error("The trial record's candidate is not newer than its predecessor.");
@@ -341,6 +346,7 @@ export function trialRecord(
   return {
     format: TRIAL_RECORD_FORMAT,
     workflow: TRIAL_WORKFLOW,
+    platform: "windows",
     ...input,
     outcomes,
     verdict: passed ? "passed" : "failed",

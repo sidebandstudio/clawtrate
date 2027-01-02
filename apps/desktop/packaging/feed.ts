@@ -6,14 +6,21 @@
 // The feed names each artifact of this version that exists in dist (the macOS
 // zips and the Windows installer) at the given folder, with its size and
 // SHA-512, and the release date from SOURCE_DATE_EPOCH or now. Give the build
-// the same SOURCE_DATE_EPOCH. docs/decisions.md, "Updates and release
-// signing", has the format.
+// the same SOURCE_DATE_EPOCH. A Linux package never joins them: only the Linux
+// feed names one. docs/decisions.md, "Updates and release signing", has the
+// format.
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildAddressProblem } from "../src/main/update/address.ts";
-import { FEED_FORMAT, FILE_EXTENSION, FILE_KEYS, type FileKey } from "../src/main/update/feed.ts";
+import {
+  FEED_FORMAT,
+  FILE_EXTENSION,
+  MAC_WINDOWS_KEYS,
+  type FileKey,
+  type MacWindowsKey,
+} from "../src/main/update/feed.ts";
 import { formatVersion, parseVersion, versionTrack } from "../src/main/update/version.ts";
 import type { UpdateTrack } from "@clawtrate/core";
 // Not from config.ts: the site assembly imports this file and installs no packages.
@@ -25,7 +32,7 @@ export interface FeedDocument {
   track: UpdateTrack;
   version: string;
   releaseDate: string;
-  files: Partial<Record<FileKey, { url: string; size: number; sha512: string }>>;
+  files: Partial<Record<MacWindowsKey, { url: string; size: number; sha512: string }>>;
 }
 
 /** The artifact's file name, as `artifactName` in config.ts makes it. */
@@ -40,9 +47,11 @@ export function sha512Base64(path: string): string {
 }
 
 /**
- * The feed for the artifacts of `version` found in `dir`, served from `folder`.
- * Its track is `track`, or the one the version's shape names: three numbers
- * don't name Beta, so a three-numbered beta passes it.
+ * The feed for the Mac and Windows artifacts of `version` found in `dir`, served
+ * from `folder`. Its track is `track`, or the one the version's shape names:
+ * three numbers don't name Beta, so a three-numbered beta passes it. A released
+ * build refuses a feed that names a Linux package (src/main/update/feed.ts), so
+ * one in `dir` is left out.
  */
 export function makeFeed(options: {
   version: string;
@@ -58,7 +67,7 @@ export function makeFeed(options: {
   base.hash = "";
   if (!base.pathname.endsWith("/")) base.pathname += "/";
   const files: FeedDocument["files"] = {};
-  for (const key of FILE_KEYS) {
+  for (const key of MAC_WINDOWS_KEYS) {
     const name = artifactName(options.version, key);
     const path = join(options.dir, name);
     if (!existsSync(path)) continue;

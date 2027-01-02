@@ -34,6 +34,10 @@ curl -fsSL https://clawtrate.dev/install.sh | sh
 
 Check the [Windows download page](https://clawtrate.dev/download/windows/) for beta availability on 64-bit Windows 10 and 11. The installer is unsigned, so Windows may warn you when you open it.
 
+## On Linux
+
+There is no Linux app yet. Your bots can live on a Linux computer that the Mac app adds over SSH, and you use them from the Mac or the iPhone. The [Linux download page](https://clawtrate.dev/download/linux/) has the steps.
+
 ## Install on iPhone
 
 Open the [iPhone beta in TestFlight](https://testflight.apple.com/join/eHGeScRV) on your iPhone, then [connect to your Mac](https://clawtrate.dev/docs/#iphone-beta).

@@ -18,8 +18,12 @@ export async function startDesktopUpdates(
   const profile = dirname(options.downloadDir);
   const mode = process.env.UPDATE_SCREEN_TEST_INSTALLER;
   const refusal = join(profile, "inspect-refusal");
+  // A Linux build as the release makes it (#6985), where a test asks with this file: it reads its
+  // own Beta feed alone, signed by the public key the file holds, and installs nothing.
+  const linuxKey = join(profile, "linux-feed-key");
+  const linux = existsSync(linuxKey) ? readFileSync(linuxKey, "utf8") : null;
   const installer: UpdateInstaller = {
-    unavailable: mode === "unsigned" ? "build-not-signed" : null,
+    unavailable: linux ? "linux-package" : mode === "unsigned" ? "build-not-signed" : null,
     ...(mode === "mac" || mode === "mac-unconfirmed" ? { completesOnQuit: true } : {}),
     // Timed, since a refusal comes from here after the read-backs and the watch (#577).
     inspect: () =>
@@ -78,10 +82,13 @@ export async function startDesktopUpdates(
     },
     packaged: true,
     // A beta build has only the Beta feed; a test asks for that with this file.
-    feeds: {
-      stable: existsSync(join(profile, "beta-feed-only")) ? null : origin + "/stable",
-      nightly: origin + "/nightly",
-    },
+    feeds: linux
+      ? { stable: null, nightly: origin + "/linux/feed.json" }
+      : {
+          stable: existsSync(join(profile, "beta-feed-only")) ? null : origin + "/stable",
+          nightly: origin + "/nightly",
+        },
+    ...(linux && { signedFeedKeys: [linux] }),
     releaseDate: null,
     loopbackHttpForTests: { port },
   });

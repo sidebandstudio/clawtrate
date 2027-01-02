@@ -116,7 +116,7 @@ describe("the ways to the Windows page", () => {
     return to;
   }
 
-  it("#4005: /download/ sends a visitor on Windows to the Windows page and others to the Mac page", () => {
+  it("#4005: /download/ sends a visitor on Windows to the Windows page, and one on a Mac or an iPhone to the Mac page", () => {
     expect(sent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")).toBe("windows/");
     expect(sent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")).toBe(
       "mac/",

@@ -65,8 +65,10 @@ jobs:
       visual-light: ${{ steps.plan.outputs.visual-light }}
       visual-shards: ${{ steps.plan.outputs.visual-shards }}
       engine: ${{ steps.plan.outputs.engine }}
+      linux: ${{ steps.plan.outputs.linux }}
       windows: ${{ steps.plan.outputs.windows }}
       windows-package: ${{ steps.plan.outputs.windows-package }}
+      linux-package: ${{ steps.plan.outputs.linux-package }}
       keychain: ${{ steps.plan.outputs.keychain }}
     steps:
       # A PR checks out its merge commit. Two levels include the base we
@@ -493,6 +495,157 @@ jobs:
           echo "$error"
           grep -Fq "libatomic.so.1: cannot open shared object file" <<< "$error"
 
+  # What needs Linux and Electron: the update folders under Electron's own fs, and the desktop
+  # update tests, which find a new version in the Linux build's own signed feed.
+  linux:
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      - run: node -e "require('electron')"
+        working-directory: apps/desktop
+      # Ubuntu 24.04 keeps user namespaces from programs without a profile of their own, so
+      # Electron's sandbox runs through its helper. The helper must be root's and setuid, as a
+      # package installs it. The sandbox stays on.
+      - name: Make Electron's sandbox helper root's and setuid, as a package installs it
+        working-directory: apps/desktop
+        run: |
+          helper="$(dirname "$(node -p "require('electron')")")/chrome-sandbox"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+      # The update folders under Electron's own fs, which reads app.asar as a folder (#383). A run
+      # that skips a case passes, so the count is checked: each of the 3 must run and pass.
+      - name: Check the update folders under Electron's own fs on Linux
+        run: |
+          pnpm exec vitest run apps/desktop/test/update/asar-trees.test.ts --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/asar-trees.json"
+          node -e '
+            const ran = require(process.argv[1]);
+            if (ran.numTotalTests !== 3 || ran.numPassedTests !== 3) {
+              console.error("Expected the 3 cases of the update folders under Electron fs to pass on Linux. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/asar-trees.json"
+        env:
+          CLAWTRATE_ELECTRON_FS_TESTS: "1"
+      # The update tests, on a virtual display. A run that skips a case passes, so the count is read
+      # from Playwright's report: each of the 29 that run on Linux must run and pass. A case added to
+      # e2e-updates changes it. They take about two minutes. A stuck app should cost minutes, not
+      # the job's whole limit.
+      - name: Check the desktop updates on Linux
+        run: |
+          xvfb-run -a pnpm test:desktop-updates --reporter=list,json
+          node -e '
+            const { stats } = require(process.argv[1]);
+            if (stats.expected !== 29 || stats.unexpected || stats.flaky || stats.skipped) {
+              console.error("Expected the 29 desktop update cases to pass on Linux. %s passed, %s failed, %s passed only on a retry and %s did not run.", stats.expected, stats.unexpected, stats.flaky, stats.skipped);
+              process.exit(1);
+            }
+          ' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/desktop-updates.json
+        timeout-minutes: 10
+
+  # `pnpm package:linux`: the Debian packages for x64 and arm64, both built here and each read back
+  # by packaging/deb-check.ts. linux-package-install installs each on its own architecture.
+  linux-package:
+    needs: changes
+    if: needs.changes.outputs.linux-package == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      # Electron for both architectures, and the fpm electron-builder runs.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: linux-package-${{ runner.os }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json', 'node_modules/.pnpm/app-builder-lib@*/node_modules/app-builder-lib/package.json') }}
+      - run: pnpm package:linux
+      # For the install job, and for inspection: unsigned, and never a release.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-packages
+          path: apps/desktop/dist/clawtrate_*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  # Each Debian package on its own architecture, with the scripts in apps/desktop/packaging/linux.
+  # First apt-get installs it in plain Ubuntu 22.04, Ubuntu 24.04 and Debian 12 containers, with
+  # only what it depends on, and purges it. Then it is installed on the runner, where AppArmor
+  # restricts unprivileged user namespaces as on Ubuntu 24.04 out of the box. There the app starts
+  # on Xvfb with a home of its own, under its AppArmor profile, with every page in Chromium's
+  # sandbox, and xdg-open hands it clawtrate: links through its menu entry, closed and open. A
+  # purge must leave nothing behind.
+  linux-package-install:
+    name: linux-package-install (${{ matrix.target }})
+    needs: [changes, linux-package]
+    if: needs.changes.outputs.linux-package == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: amd64
+            runner: ubuntu-24.04
+          - target: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: apps/desktop/packaging/linux
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-packages
+          path: debs
+      - name: Install, check and purge the package in plain Ubuntu and Debian containers
+        run: |
+          deb=$(basename debs/clawtrate_*_"$TARGET".deb)
+          for image in ubuntu:22.04 ubuntu:24.04 debian:12; do
+            echo "::group::$image"
+            # Fetched first, in three tries: Docker's server sometimes answers with an error of its own.
+            for wait in 10 30 0; do docker pull --quiet "$image" && break; sleep "$wait"; done
+            docker run --rm -v "$PWD/debs:/debs:ro" -v "$PWD/apps/desktop/packaging/linux:/checks:ro" \
+              "$image" /checks/container-check.sh "/debs/$deb"
+            echo "::endgroup::"
+          done
+      - name: Install the package on this runner, where AppArmor restricts user namespaces
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get update -qq
+          # The desktop database, as a desktop has it, and the display the start check uses.
+          sudo apt-get install -y -qq --no-install-recommends desktop-file-utils xvfb xauth x11-utils dbus \
+            xdg-utils python3
+          deb=$(echo debs/clawtrate_*_"$TARGET".deb)
+          sudo apt-get install -y -qq --no-install-recommends "./$deb"
+          sudo apps/desktop/packaging/linux/installed-check.sh --apparmor
+      - name: Start the app on Xvfb, with every page in Chromium's sandbox
+        run: apps/desktop/packaging/linux/start-check.sh --apparmor
+      - name: Open clawtrate links through the menu entry, with the app closed and with it open
+        run: apps/desktop/packaging/linux/link-check.sh
+      - name: Purge the package and check that nothing is left
+        run: |
+          sudo apt-get purge -y -qq clawtrate
+          sudo apps/desktop/packaging/linux/removed-check.sh
+
   windows:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
@@ -873,10 +1026,13 @@ jobs:
         macos-package-pr,
         visual-linux,
         engine-package,
+        linux,
         windows,
         windows-engine,
         windows-probe,
         windows-package,
+        linux-package,
+        linux-package-install,
         keychain,
       ]
     if: always()

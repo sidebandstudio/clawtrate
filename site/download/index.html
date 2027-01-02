@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- /download/ sends a visitor on Windows to the Windows page and everyone else to the Mac one. -->
+<!-- /download/ sends a visitor on Windows to the Windows page, one on Linux, but not on Android,
+     to the Linux page, and everyone else to the Mac one. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -7,14 +8,22 @@
     <title>Download Clawtrate</title>
     <link rel="canonical" href="https://clawtrate.dev/download/mac/" />
     <script>
-      location.replace(/\bWindows\b/.test(navigator.userAgent) ? "windows/" : "mac/");
+      const agent = navigator.userAgent;
+      location.replace(
+        /\bWindows\b/.test(agent)
+          ? "windows/"
+          : /\bLinux\b/.test(agent) && !/\bAndroid\b/.test(agent)
+            ? "linux/"
+            : "mac/",
+      );
     </script>
     <noscript><meta http-equiv="refresh" content="0; url=mac/" /></noscript>
   </head>
   <body>
     <p>
       <a href="mac/">Download Clawtrate for Mac</a> ·
-      <a href="windows/">Download the Windows beta</a>
+      <a href="windows/">Download the Windows beta</a> ·
+      <a href="linux/">Clawtrate for Linux</a>
     </p>
   </body>
 </html>

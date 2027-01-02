@@ -1,21 +1,27 @@
-// The Windows feed: the update feed's format with the product and the platform added, served with
-// an Ed25519 signature over its exact bytes beside it and both in one file, as the engine's feed is. The Windows
-// installer carries no publisher signature, so the app installs only what a feed signed by one of
-// its keys names. docs/decisions.md, "Updates and release signing", has the rules.
+// The signed feeds: the update feed's format with the product and the platform added, served with
+// an Ed25519 signature over its exact bytes beside it and both in one file, as the engine's feed is.
+// Windows and Linux builds read one each. The Windows installer carries no publisher signature, so
+// the app installs only what a feed signed by one of its keys names. A Linux build installs nothing:
+// its feed only tells it a newer version exists. docs/decisions.md, "Updates and release signing"
+// and "Updates on Linux", has the rules.
 //
-// readWindowsFeed is the one check of a Windows feed's bytes. The app reads its feed with it, and
+// readSignedFeed is the one check of a signed feed's bytes. The app reads its feed with it, and
 // the site's build imports it, so the site never serves a feed the app would refuse.
 
 import { createPublicKey, verify } from "node:crypto";
 // The Site and Windows beta workflows run this reader without installing packages.
 import { MAX_FEED_BYTES } from "../../../../../packages/engine/src/desktop-transfer.ts";
 import { APP_ID } from "../identity.ts";
+import { isLinuxKey, type FileKey } from "./feed.ts";
 
 /** The only file a Windows feed names. */
 export const WINDOWS_FEED_PLATFORM = "win-x64";
+/** The platform a Linux feed names, with a package for each processor a Linux build is made for. */
+export const LINUX_FEED_PLATFORM = "linux";
+export type SignedFeedPlatform = typeof WINDOWS_FEED_PLATFORM | typeof LINUX_FEED_PLATFORM;
 /** A signature file holds one base64 Ed25519 signature, 88 characters, and may end in a newline. */
 export const MAX_SIGNATURE_BYTES = 128;
-/** Every field a Windows feed has, and no other. */
+/** Every field a signed feed has, and no other. */
 const ROOT_FIELDS = ["format", "product", "platform", "track", "version", "releaseDate", "files"];
 const FILE_FIELDS = ["url", "size", "sha512"];
 
@@ -68,7 +74,7 @@ export function feedSignatureValid(
   });
 }
 
-export type WindowsFeedRead =
+export type SignedFeedRead =
   | { readonly ok: true; readonly text: string }
   | {
       readonly ok: false;
@@ -76,20 +82,35 @@ export type WindowsFeedRead =
     };
 
 /**
- * The whole check of a Windows feed's bytes and its signature: at most the app's feed limit,
- * signed by one of `keys`, UTF-8 without a byte order mark, and exactly the Windows feed's fields:
- * this product, this platform and one file, this platform's. The values of the shared fields are
- * the shared parser's to check (feed.ts, parseFeed), after this.
+ * The signed feed a system reads, by its file's key, and so the feed that may name that file: none
+ * for a Mac, which reads the unsigned one.
  */
-export function readWindowsFeed(
+export function signedFeedPlatform(key: string | null): SignedFeedPlatform | null {
+  if (key === WINDOWS_FEED_PLATFORM) return WINDOWS_FEED_PLATFORM;
+  return isLinuxKey(key) ? LINUX_FEED_PLATFORM : null;
+}
+
+/**
+ * The whole check of a signed feed's bytes and its signature, for the system whose file `key`
+ * names: at most the app's feed limit, signed by one of `keys`, UTF-8 without a byte order mark,
+ * and exactly a signed feed's fields: this product, the platform of this system's feed, and only
+ * that platform's files, each with exactly its address, size and
+ * SHA-512. A Windows feed names its one file. A Linux feed names a package for one processor or
+ * both. The values of the shared fields are the shared parser's to check (feed.ts, parseFeed),
+ * after this.
+ */
+export function readSignedFeed(
   feed: Buffer,
   signature: Buffer,
   keys: readonly string[],
-): WindowsFeedRead {
+  key: FileKey | null,
+): SignedFeedRead {
   if (feed.length > MAX_FEED_BYTES) return { ok: false, cause: "too-large" };
   if (!feedSignatureValid(feed, signature, keys))
     return { ok: false, cause: "feed-signature-refused" };
   const malformed = { ok: false, cause: "malformed-feed" } as const;
+  const platform = signedFeedPlatform(key);
+  if (!platform || !key) return malformed;
   let text: string;
   let raw: unknown;
   try {
@@ -100,24 +121,42 @@ export function readWindowsFeed(
     return malformed;
   }
   if (!exactly(raw, ROOT_FIELDS)) return malformed;
-  if (raw.product !== APP_ID || raw.platform !== WINDOWS_FEED_PLATFORM) return malformed;
-  if (!exactly(raw.files, [WINDOWS_FEED_PLATFORM])) return malformed;
-  if (!exactly(raw.files[WINDOWS_FEED_PLATFORM], FILE_FIELDS)) return malformed;
+  if (raw.product !== APP_ID || raw.platform !== platform) return malformed;
+  const files = raw.files;
+  // A Windows feed names its one file. A Linux feed names at least one package, and may lack this
+  // processor's, which then reads as up to date or as no file for this system (parseFeed).
+  if (!isObject(files) || Object.keys(files).length === 0) return malformed;
+  if (platform === WINDOWS_FEED_PLATFORM && !Object.hasOwn(files, key)) return malformed;
+  for (const [name, file] of Object.entries(files))
+    if (signedFeedPlatform(name) !== platform || !exactly(file, FILE_FIELDS)) return malformed;
   return { ok: true, text };
+}
+
+/** The Windows feed's check: readSignedFeed for the one Windows file. */
+export function readWindowsFeed(
+  feed: Buffer,
+  signature: Buffer,
+  keys: readonly string[],
+): SignedFeedRead {
+  return readSignedFeed(feed, signature, keys, WINDOWS_FEED_PLATFORM);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Whether `value` is a plain object with exactly the fields `names`. */
 function exactly(value: unknown, names: readonly string[]): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (!isObject(value)) return false;
   const keys = Object.keys(value);
   return keys.length === names.length && names.every((name) => Object.hasOwn(value, name));
 }
 
 /**
- * Whether a feed's text carries a field only a Windows feed has. A reader without the Windows
- * keys refuses such a feed before it compares versions.
+ * Whether a feed's text carries a field only a signed feed has. A reader without the release keys
+ * refuses such a feed before it compares versions.
  */
-export function namesWindowsFields(text: string): boolean {
+export function namesSignedFeedFields(text: string): boolean {
   let raw: unknown;
   try {
     raw = JSON.parse(text);

@@ -303,6 +303,74 @@ The Linux tests run the first-window reading against made-up looks and check the
 
 The first Windows beta has no public predecessor. Its trial starts from a private build of an earlier published beta, made by `windows-beta.yml` like any other and never attached to a release. Both builds must come from tags that already carry the Windows updater's signed-feed install and its trust in the system's store for signed answers. Only builds from v0.2.245 on prove `feed.signed`, so the trial of a build the site is to offer needs a predecessor from v0.2.245 on. The site passes over a beta whose trial did not prove it.
 
+### The Linux beta build
+
+`.github/workflows/linux-beta.yml` builds the Linux packages of a beta that is already published for the Mac: one `.deb` for amd64 and one for arm64. It runs only by hand, on GitHub-hosted runners, and publishes nothing:
+
+```sh
+gh workflow run linux-beta.yml -f tag=v0.3.0
+```
+
+The first job checks the tag and the release as the Windows beta build does, with `apps/desktop/packaging/linux-beta.ts`. It also reads `apps/desktop/package.json` at the tag's commit. A commit with no `package:linux` script has no Linux packaging, so the job refuses its beta and asks for one made from a commit that has it.
+
+The build job checks out that commit on `ubuntu-24.04` and runs its `package:linux` script once, for both architectures. It builds with the beta's version, the Mac beta's release date, the engine's version, team and feed, and the Linux Beta feed, `https://clawtrate.dev/updates/channel/beta/linux/feed.json`, as the only feed (`CLAWTRATE_NIGHTLY_UPDATE_FEED_URL`, with `CLAWTRATE_UPDATE_FEED_URL` unset). As the Windows build does, it gives the app's own engine `PUSH_SENDER_URL` from the workflow's own commit as the address its notifications go through. Then `linux-beta.ts packages`, taken from the workflow's own commit, requires exactly one package for each architecture, named `clawtrate_<version>_<arch>.deb`. Each must be the `clawtrate` package at the beta's version, and its app archive must hold the Linux Beta feed's address. The engine in that archive must fall back to the notification address, read as `requireSender` in `windows-beta.ts` reads the Windows app. Where the commit has `apps/desktop/packaging/deb-check.ts`, `linux-beta-deb-check.ts` runs that check's `checkDeb` on each package with its architecture, and any problem stops the build. Where the commit has none, the job says so. The build job runs the beta's own code, so it holds no permission to attest anything.
+
+Two jobs, on `ubuntu-24.04` and `ubuntu-24.04-arm`, each download the packages by their artifact ID and check their own package's size and SHA-256 against the build's. Each installs its package with apt, as a person does. It reads the package's menu entry, `clawtrate.desktop`, which must start `/opt/Clawtrate/clawtrate` with no switch that turns a sandbox off, and starts the app with that entry's words, a data folder of its own and a debugging port, under Xvfb (`e2e-packaged/linux-beta/installed.ts`). What the app said is kept as the `linux-installed-<arch>-<attempt>` artifact, also when the check fails. A start with a debugging port is automated, so its engine runs the scripted agent and no agent program runs. dpkg must list the package for that architecture. The app must say it runs that version on Beta, reading the Linux Beta feed's host alone, built from the tag's commit, with its engine at the same version. dpkg must list the program and the menu entry among the package's files. Read from outside the app, the kernel must show each of its renderers under a seccomp filter in a PID namespace of its own, and no process of the app may run with `--no-sandbox`. The check refuses to run anywhere but a GitHub-hosted Linux runner, which is discarded afterwards. Only then does a separate job download the packages by their ID again, check their bytes, and record build provenance for the two `.deb` files with `actions/attest-build-provenance`. That job runs no code from the repository.
+
+Each attempt names its artifacts after itself (`linux-packages-<version>-<attempt>`) and leaves its own result record, the `linux-beta-result-<attempt>` artifact. As the Windows record does, it names the tag and its commit, the run and attempt, each job with the attempt that produced its result, and the packages' artifact with its ID and digest. It also holds each package's name, size, SHA-256 and SHA-512, whether the beta's deb-check `passed` or its commit has none (`absent`), what each installed app said, and the attestation. Its `verdict` is `passed` only when every job succeeded and both installed apps checked out, and `failed` otherwise. The site offers the packages only once [their upgrade trial](#the-linux-upgrade-trial) has passed.
+
+### The Linux feed
+
+A Linux beta build reads its feed at `https://clawtrate.dev/updates/channel/beta/linux/feed.json`, with its signature beside it at `feed.json.sig` and both in one file at `feed.signed`. The app reads the one file and only says that a new version exists: the person installs the new package from the download page ([Updates on Linux](../decisions.md#updates-on-linux)). The feed names a `.deb` for each of amd64 and arm64 (`linux-x64` and `linux-arm64`), with its product, the `linux` platform, track, version and each package's address, length and SHA-512. It is signed as the Windows feed is, by a key in `packages/engine/src/update-keys.ts`. A beta that ships for Linux carries five more files: the packages `clawtrate_<version>_amd64.deb` and `clawtrate_<version>_arm64.deb`, `linux-feed.json`, `linux-feed.json.sig` and its upgrade trial's record, `linux-beta-trial-result.json`. `apps/desktop/packaging/linux-feed.ts` writes the feed for the two packages, signs it with a key file, and checks a feed and its signature as a Linux build would:
+
+```sh
+node apps/desktop/packaging/linux-feed.ts write clawtrate_0.3.1_amd64.deb clawtrate_0.3.1_arm64.deb 0.3.1 > linux-feed.json
+# The release service signs linux-feed.json into linux-feed.json.sig with linux-feed.ts sign and the
+# release key, away from GitHub.
+node apps/desktop/packaging/linux-feed.ts check linux-feed.json linux-feed.json.sig --version 0.3.1 \
+  --package clawtrate_0.3.1_amd64.deb --package clawtrate_0.3.1_arm64.deb
+```
+
+Take the packages from the Linux beta run whose trial passed, as its record names them, never from a build of your own. The site offers no Linux beta yet: `LINUX_PUBLISHED` in `apps/desktop/packaging/site-feed.ts` is off, so the Site workflow serves no Linux feed and the download page for Linux says there is no Linux app, whatever the releases carry. A beta's Linux packages can still be built, signed, tried and uploaded. Once it is decided that there will be a Linux download, a reviewed change turns `LINUX_PUBLISHED` on. From then on, the Site workflow serves the Linux files of the newest published beta whose files all check out, as it does the Windows ones: GitHub's digest of each, the signature, the feed for that release's version, each package's release address, size and SHA-512 against the bytes it serves, and the trial's record. The record must say that a Linux trial passed and name that release's version and its two packages by name, size and SHA-256, and GitHub's provenance must say that `linux-beta-trial.yml` made exactly those bytes, on `main`, on a GitHub-hosted runner (`apps/desktop/packaging/trial-record.ts`). A beta whose Linux files fall short is passed over for the one before it, and with no such beta the site has no Linux feed. The download page for Linux names the served beta's packages, or says there is no Linux app (`fillLinuxPage` in `apps/desktop/packaging/site-feed.ts`). No clear answer from GitHub stops the deploy, as for Windows. To take back a Linux beta alone, delete its record or its other Linux files from the release and run the Site workflow.
+
+After a trial passed, put the packages, the feed, its signature and the record on the beta's release, and deploy the site. `<run>` is the trial's run and `<attempt>` the attempt that wrote the record. Do it within 90 days, while GitHub keeps the artifact:
+
+```sh
+gh run download <run> -n linux-beta-trial-result-<attempt>
+gh release upload v0.3.1 clawtrate_0.3.1_amd64.deb clawtrate_0.3.1_arm64.deb linux-feed.json linux-feed.json.sig linux-beta-trial-result.json
+gh workflow run site.yml --ref main
+```
+
+The release candidate workflow has no Linux job yet.
+
+### The Linux upgrade trial
+
+`.github/workflows/linux-beta-trial.yml` tries the two packages a Linux beta run built, installed, checked and attested, before the site offers them. It runs only by hand, on GitHub-hosted runners, and publishes nothing. It takes the build run and attempt, the predecessor's tag and, for a predecessor that no release carries, its own build run, and the staging feeds:
+
+```sh
+node apps/desktop/packaging/linux-trial.ts feeds signed \
+  --candidate clawtrate_0.3.1_amd64.deb --candidate clawtrate_0.3.1_arm64.deb --candidate-version 0.3.1 \
+  --predecessor clawtrate_0.3.0_amd64.deb --predecessor clawtrate_0.3.0_arm64.deb --predecessor-version 0.3.0 \
+  --release-date 2026-12-21T00:00:00.000Z
+# The release service signs signed/candidate.json and signed/older-version.json into <name>.json.sig
+# with linux-feed.ts sign and the release key, away from GitHub.
+gh workflow run linux-beta-trial.yml -f build-run=<run> -f build-attempt=<attempt> -f predecessor=v0.3.0 \
+  [-f predecessor-run=<run> -f predecessor-attempt=<attempt>] \
+  -f feeds="$(node apps/desktop/packaging/linux-trial.ts bundle signed)"
+```
+
+The first job checks the inputs before any request names them. It takes the candidate from the build run's record, which must be a passed run of `linux-beta.yml` on `main` (`.github/scripts/linux-trial-build.sh`). It downloads the packages by their artifact ID, checks them against the record's digests and GitHub's, and verifies each package's provenance with `gh attestation verify`, requiring that workflow on `main` and a GitHub-hosted runner. The predecessor must be a published beta. Its packages come from its release, or from its own build run, checked the same way. The staging feeds must be signed by a release key, readable by a Linux build from the feed's address, and must name their staging folders under `/linux-trial/`, their versions and those packages' sizes and SHA-512s. A candidate that is not newer than its predecessor is refused.
+
+Six jobs then each run one case on a runner of their own, each case on `ubuntu-24.04` for amd64 and `ubuntu-24.04-arm` for arm64, with `e2e-packaged/linux-beta/trial.ts` under Xvfb. The trial runs the real public bytes, and the app gets no test key, no trial address and no switch. On each discarded runner, `/etc/hosts` sends the Linux Beta feed's host name to a local HTTPS server, and a throwaway root added with `update-ca-certificates` signs that server's certificate, which the app trusts through the system's store. As the site does, the server has the feed with its signature beside it and both in `feed.signed`, and the app must read `feed.signed` alone. Before it changes anything, the trial requires a GitHub-hosted Linux runner of the processor named, with its folders inside the runner's temporary folder and no Clawtrate package, program or trial data folder. The trial starts the app with a data folder of its own and a debugging port, so its engine runs the scripted agent and no agent program runs. It stops only the process group of the app it started, by its ID. Each case makes a bot with its main task and a second task, each with a message answered.
+
+- `upgrade`: apt installs the predecessor. It is offered the candidate from its signed feed and offers no download and no restart. Once it has quit, `apt-get install` installs the candidate over it, as a person does from the download page. The app must then start as the candidate on Beta with its engine at the same version, with the same bot, tasks and messages, and still answer.
+- `bad-signature-refused`: the predecessor is offered the candidate's feed with a byte its signature does not cover, and must refuse it.
+- `older-version-refused`: the installed candidate is offered the predecessor and must offer nothing.
+
+After each refusal, the installed package must be unchanged and the app must start again with its data and answer a message. Each case leaves its own artifact, `linux-trial-<case>-<arch>-<attempt>`. The `record` job writes `linux-beta-trial-result-<attempt>`, which names the platform, the candidate's build run and attempt, its packages and their artifact, the predecessor and its source, the staging feeds' digests, and each case's outcome on each processor from its newest attempt. Its `verdict` is `passed` only when the builds and feeds checked out and all six passed. Then the last job, `attest`, which runs only for a passed record and runs no code from the repository, records GitHub's provenance for it. The site serves the beta only with that record on its release ([The Linux feed](#the-linux-feed)).
+
+The first Linux beta has no public predecessor, so its trial starts from the Linux build of an earlier published beta, made by `linux-beta.yml` like any other and never attached to a release. Both must come from commits whose Linux build reads its signed feed. The unit tests check the feed tooling, the staging feeds, the build and result records and the workflow's shape. The trial itself runs only on GitHub's runners.
+
 ### What's new on the download page
 
 The site writes the lists to `whats-new.json` beside each Beta feed. It leaves off the closing pull request numbers in that file and keeps the links on the download page. When someone checks for an update, Settings → Updates reads the file to show what the offered build and any skipped ones add.

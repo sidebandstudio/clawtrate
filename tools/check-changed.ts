@@ -60,6 +60,8 @@ const WORKFLOW_TESTS = new Map([
       "test/ci-plan.test.ts",
       "test/ci-keychain.test.ts",
       "test/ci-engine-gate.test.ts",
+      "test/ci-linux-gate.test.ts",
+      "test/ci-linux-package-gate.test.ts",
       "test/ci-macos-gate.test.ts",
       "test/ci-windows-gate.test.ts",
       "packages/engine/test/older-releases.test.ts",
@@ -146,6 +148,8 @@ export const RULE_TESTS = [
   "test/addresses.test.ts",
   "test/ci-engine-gate.test.ts",
   "test/ci-ios-gate.test.ts",
+  "test/ci-linux-gate.test.ts",
+  "test/ci-linux-package-gate.test.ts",
   "test/ci-macos-gate.test.ts",
   "test/ci-plan.test.ts",
   "test/ci-windows-gate.test.ts",
@@ -215,9 +219,11 @@ function sharedReaders(file: string): string[] {
   if (file.startsWith("site/"))
     return [
       "test/site-docs.test.ts",
+      "test/site-linux-download.test.ts",
       "test/site-seo.test.ts",
       "test/site-studio.test.ts",
       "test/site-use-cases.test.ts",
+      "test/site-windows-download.test.ts",
       "tools/brand/test/cards.test.ts",
       "tools/credits/test/credits.test.ts",
       ...(file === "site/index.html" || file === "site/download/mac/index.html"

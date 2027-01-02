@@ -446,15 +446,18 @@ const ALLOWED: Record<string, string> = {
     "to avoid repeat calls on reconnect, one entry per engine start asked since the last desktop feed read, cleared on the next read or close",
   "apps/desktop/src/main/update/computers.ts:startUpdateList>seen":
     "to join dropped routes and date disconnects, the last live start and version per current home, pruned at every observation",
-  "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
+  "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the five artifacts a feed names",
+  "apps/desktop/src/main/update/feed.ts:MAC_WINDOWS_KEYS":
+    "static, the two Mac zips and the Windows installer",
+  "apps/desktop/src/main/update/feed.ts:LINUX_KEYS": "static, the two Linux packages",
   "apps/desktop/src/main/update/this-mac-note.ts:STEPS":
     "static, the steps of an update from the chat its note may name",
   "apps/desktop/src/main/update/this-mac.ts:thisMacUpdate>refusals":
     "one count per engine version refused since this start, kept only until the app quits",
   "apps/desktop/src/main/update/windows-feed.ts:ROOT_FIELDS":
-    "static, the fields a Windows feed has",
+    "static, the fields a signed feed has",
   "apps/desktop/src/main/update/windows-feed.ts:FILE_FIELDS":
-    "static, the fields of a Windows feed's file",
+    "static, the fields of a signed feed's file",
   "apps/desktop/src/main/windows-install.ts:WINDOWS_INSTALLER_ARGUMENTS":
     "static, the three arguments the Windows installer is started with",
   "apps/desktop/src/main/computer-inbox.ts:computerInbox>seen":

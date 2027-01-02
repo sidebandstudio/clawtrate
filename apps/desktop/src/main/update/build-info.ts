@@ -64,6 +64,9 @@ function buildInstaller(
       unavailable = "windows-install-pending-trial";
     // The unsigned beta: it installs only what a signed Windows feed names (startDesktopUpdates).
     else return windowsInstaller();
+  } else if (platform === "linux") {
+    // A Linux build only says a newer version exists: the person installs its package.
+    unavailable = "linux-package";
   }
   return { unavailable, inspect: async () => unavailable, launch: async () => unavailable };
 }
@@ -126,8 +129,8 @@ export function startDesktopUpdates(
       (BUILD_FEED_ADDRESS || BUILD_NIGHTLY_FEED_ADDRESS) && {
         windowsRegistration: machineRegistration,
       }),
-    // Every Windows build takes only a feed signed with the release keys (windows-feed.ts).
-    ...(platform === "win32" && { signedFeedKeys: UPDATE_KEYS }),
+    // Every Windows and Linux build takes only a feed signed with the release keys (windows-feed.ts).
+    ...((platform === "win32" || platform === "linux") && { signedFeedKeys: UPDATE_KEYS }),
     feeds: { stable: BUILD_FEED_ADDRESS, nightly: BUILD_NIGHTLY_FEED_ADDRESS },
     releaseDate: BUILD_RELEASE_DATE,
     commit: BUILD_COMMIT,
