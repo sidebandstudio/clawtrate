@@ -10,6 +10,7 @@ import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { canOperate } from "./access.ts";
+import { useContinue } from "./continue-run.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import {
   agentName,
@@ -96,7 +97,6 @@ import {
   goesUnsaid,
   ON_ITS_WAY_WORDS,
   replyCutOff,
-  GO_ON,
   restartNoteOf,
   steersMayRun,
   handoffLines,
@@ -808,6 +808,8 @@ function RunEndingCard({
     moved.current = true;
     setDismissed(next);
   };
+  const cut = restartNoteOf(run, bot.name)?.goesOn === true;
+  const goingOn = useContinue(run, bot, taskKey, cut);
   const ending = endingOf(run, transcript);
   // Its row on the Mac says "Stopped" for a moment, in this line's place.
   const saysStopped = useStoppedWord(run.id);
@@ -910,6 +912,20 @@ function RunEndingCard({
                 </button>
               </>
             )}
+            {goingOn.offered && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={goingOn.disabled}
+                  onClick={() => void goingOn.press()}
+                >
+                  Continue
+                </button>
+              </>
+            )}
             {again && !notGiven && runNow?.plain && <> {runNow.plain}</>}
           </p>
           {messageId && !refusing && (
@@ -923,7 +939,11 @@ function RunEndingCard({
               {line}
             </p>
           ))}
-          {restart?.goesOn && writes && <p data-testid="restart-line">{GO_ON}</p>}
+          {goingOn.error && (
+            <p role="alert" data-testid="continue-error">
+              Couldn't send it: {goingOn.error}
+            </p>
+          )}
           {/* Review work only where it has somewhere to go. */}
           {restart?.review && reviewable && (
             <p>

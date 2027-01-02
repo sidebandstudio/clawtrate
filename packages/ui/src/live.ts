@@ -2225,7 +2225,7 @@ export type RestartNote = {
   sendAgain: boolean;
   /** Review work, which takes the person to the last affected action or partial answer. */
   review: boolean;
-  /** `GO_ON` stands under it for whoever can write there: it began, and nothing sends it again. */
+  /** Continue, for whoever can write there (`useContinue`): it began, and nothing sends it again. */
   goesOn?: true;
 };
 
@@ -2262,7 +2262,7 @@ export function restartNoteOf(run: Run, bot: string): RestartNote | undefined {
       const reason = recoveryReasonLine(recovery.reasons, false);
       return {
         kind: "unknown",
-        title: `${bot} couldn't continue after the engine restarted.`,
+        title: `${bot} stopped when Clawtrate restarted.`,
         lines: [
           ...(recovery.action === true ? ["Check whether the last action finished."] : []),
           ...(reason === undefined ? [] : [reason]),

@@ -9,6 +9,7 @@ import { stopChild } from "../e2e/global-setup.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { answeredAs } from "./answers.ts";
 import { seedBot } from "./seed.ts";
+import { CONTINUE_TEXT, continueId } from "../packages/ui/src/continue-id.ts";
 import { openMain, openViewer, sendFrom, type Viewer } from "./viewer.ts";
 
 const SHARED = process.env.CLAWTRATE_E2E_URL!;
@@ -280,7 +281,7 @@ test("F-323: a page closed while a turn waits, and opened again, shows the turn 
   await expect(botRow(again, "Eyebright")).not.toHaveAccessibleName(/working|waiting/);
 });
 
-test("F-054 F-073: the host restarted under an open page: a finished turn once, the turn in flight said once to have been unable to continue, with Review work, and the draft still there", async ({
+test("F-054 F-073: the host restarted under an open page: a finished turn once, the turn in flight said once to have stopped, with Continue and Review work, and the draft still there", async ({
   page,
   context,
 }) => {
@@ -310,14 +311,12 @@ test("F-054 F-073: the host restarted under an open page: a finished turn once, 
     ]);
 
     // The turn in flight had its message and was answering: what it did is not known, so it says
-    // once that it couldn't continue, with Review work and never Try again.
-    const restarted = transcript(page).getByText(
-      "Feverfew couldn't continue after the engine restarted.",
-    );
+    // once that it stopped, with Continue and Review work and never Try again.
+    const restarted = transcript(page).getByText("Feverfew stopped when Clawtrate restarted.");
     await expect(restarted).toHaveCount(1, { timeout: 30_000 });
-    await expect(
-      transcript(page).getByText(/stopped when Clawtrate restarted|no local Stop/),
-    ).toHaveCount(0);
+    await expect(transcript(page).getByText("no local Stop")).toHaveCount(0);
+    const goOn = transcript(page).getByRole("button", { name: "Continue" });
+    await expect(goOn).toHaveCount(1);
     await expect(transcript(page).getByRole("button", { name: "Review work" })).toHaveCount(1);
     await expect(transcript(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Stop Feverfew" })).toHaveCount(0);
@@ -330,7 +329,60 @@ test("F-054 F-073: the host restarted under an open page: a finished turn once, 
     await send(page, "Say hello again");
     await expect(said(page, HELLO)).toHaveCount(2);
     await expect(userRows(page)).toHaveText(["Say hello", "Please wait", "Say hello again"]);
+    // Any message goes on: nothing offers to any more.
+    await expect(goOn).toHaveCount(0);
   } finally {
+    if (host) await stopChild(host.child);
+    cleanUpEngine(record);
+  }
+});
+
+test("#9527: Continue on a run the restart cut off, pressed in two windows, sends one message, and the bot answers it once", async ({
+  page,
+  context,
+}) => {
+  const record = engineRecord();
+  const staticDir = process.env.CLAWTRATE_E2E_STATIC!;
+  let host: Awaited<ReturnType<typeof startEngineHost>> | null = null;
+  let other: Viewer | null = null;
+  try {
+    host = await startEngineHost(record, staticDir);
+    const botId = await seedBot(host.url, "Tansy");
+    await openBot(page, "Tansy", host.url);
+    await send(page, "Please wait");
+    await expect(said(page, "Working on it.")).toBeVisible();
+    await stopChild(host.child);
+    host = null;
+    host = await startEngineHost(record, staticDir);
+    await context.clearCookies();
+    await openBot(page, "Tansy", host.url);
+    const goOn = transcript(page).getByRole("button", { name: "Continue" });
+    await expect(goOn).toBeEnabled({ timeout: 30_000 });
+    // Nothing goes on by itself.
+    await expect(userRows(page)).toHaveText(["Please wait"]);
+    await expect(page.getByRole("button", { name: "Stop Tansy" })).toHaveCount(0);
+
+    // The other window has its button too: both are pressed at once.
+    other = await openViewer(host.url);
+    const key = await openMain(other, botId);
+    await expect.poll(() => held(other!, key)?.runs.length).toBe(1);
+    const sendId = continueId(held(other, key)!.runs[0]!.id, 1);
+    // Held, as the other press may take it away before this one lands: then that one was first.
+    const button = (await goOn.elementHandle())!;
+    const press = button.evaluate((each) => (each as HTMLElement).click());
+    // Both windows share the host's one client, which gives the answer to one of them: what each
+    // shows is the chat's own.
+    const theirs = { type: "sendMessage", key, text: CONTINUE_TEXT, mode: "auto", sendId };
+    void other.call({ ...theirs, attachmentIds: [] }).catch(() => {});
+    await press;
+    await expect(said(page, HELLO)).toHaveCount(1);
+    await expect(userRows(page)).toHaveText(["Please wait", CONTINUE_TEXT]);
+    await expect(goOn).toHaveCount(0);
+    await expect.poll(() => held(other!, key)?.runs.length).toBe(2);
+    expect(held(other, key)!.items.filter(({ role }) => role === "user")).toHaveLength(2);
+    expect(held(other, key)!.outbox).toEqual([]);
+  } finally {
+    other?.close();
     if (host) await stopChild(host.child);
     cleanUpEngine(record);
   }

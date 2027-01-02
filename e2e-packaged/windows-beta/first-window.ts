@@ -65,10 +65,10 @@ export function row(name: string): RegExp {
 }
 
 /**
- * What a task shows of a run that was going when the app restarted, once the restart ended it: it
- * couldn't continue, or it stopped (packages/ui/src/live.ts, `restartNoteOf`, and the line an
- * earlier engine's restart stop draws). Not the run's own last words, which were there before the
- * update.
+ * What a task shows of a run that was going when the app restarted, once the restart ended it: that
+ * it stopped (packages/ui/src/live.ts, `restartNoteOf`, and the line an earlier engine's restart
+ * stop draws), or, in an app from before #9527, that it couldn't continue. Not
+ * the run's own last words, which were there before the update.
  */
 export const restartEndings = (bot: string): string[] => [
   `${bot} couldn't continue after the engine restarted.`,

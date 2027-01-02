@@ -406,18 +406,16 @@ for (const { size, theme } of SHOTS) {
       await shoot(page, name("stopped-early"));
     });
 
-    test(`work whose outcome is unknown: couldn't continue, the line to check an open action, and Review work where its reply is drawn, ${theme}`, async ({
+    test(`work whose outcome is unknown: Continue, the line to check an open action, and Review work where its reply is drawn, ${theme}`, async ({
       page,
     }) => {
       await onScene(page, "unknown-action", theme);
       const note = page.getByTestId("transcript").getByTestId("stop-note");
-      await expect(note.locator("p b")).toHaveText(
-        "Otto couldn't continue after the engine restarted.",
-      );
+      await expect(note.locator("p b")).toHaveText("Otto stopped when Clawtrate restarted.");
       await expect(note.getByTestId("restart-line")).toHaveText([
         "Check whether the last action finished.",
-        "Send a message to pick up where it left off.",
       ]);
+      await expect(note.getByRole("button", { name: "Continue" })).toBeEnabled();
       // Its step is drawn only with Show commands on, so there is nowhere to review (#3888).
       await expect(note.getByRole("button", { name: "Review work" })).toHaveCount(0);
       await expect(note.getByRole("button", { name: "Try again" })).toHaveCount(0);
@@ -425,12 +423,9 @@ for (const { size, theme } of SHOTS) {
 
       await onScene(page, "unknown-reply", theme);
       const plain = page.getByTestId("transcript").getByTestId("stop-note");
-      await expect(plain.locator("p b")).toHaveText(
-        "Otto couldn't continue after the engine restarted.",
-      );
-      await expect(plain.getByTestId("restart-line")).toHaveText([
-        "Send a message to pick up where it left off.",
-      ]);
+      await expect(plain.locator("p b")).toHaveText("Otto stopped when Clawtrate restarted.");
+      await expect(plain.getByTestId("restart-line")).toHaveCount(0);
+      await expect(plain.getByRole("button", { name: "Continue" })).toBeEnabled();
       await expect(plain.getByRole("button", { name: "Review work" })).toBeVisible();
       await shoot(page, name("unknown-reply"));
     });
@@ -548,12 +543,9 @@ test.describe("What a restart did to a run, in the page", () => {
   }) => {
     await onScene(page, "unknown-action", "dark");
     const note = page.getByTestId("transcript").getByTestId("stop-note");
-    await expect(note.locator("p b")).toHaveText(
-      "Otto couldn't continue after the engine restarted.",
-    );
+    await expect(note.locator("p b")).toHaveText("Otto stopped when Clawtrate restarted.");
     await expect(note.getByTestId("restart-line")).toHaveText([
       "Check whether the last action finished.",
-      "Send a message to pick up where it left off.",
     ]);
     await expect(page.getByRole("button", { name: "Review work" })).toHaveCount(0);
   });

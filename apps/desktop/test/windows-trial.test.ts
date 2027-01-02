@@ -991,7 +991,10 @@ describe("the first window after the installer reopens the app", () => {
   it("#4005: takes the restart's endings from the lines the interface draws", () => {
     const title = (outcome: string) =>
       restartNoteOf({ recovery: { outcome } } as never, "Fern")!.title;
-    expect(restartEndings("Fern")).toEqual([title("unknown"), title("not-resumed")]);
+    // An app from before #9527 had its own line for a run that was cut off part way.
+    const before = "Fern couldn't continue after the engine restarted.";
+    expect(title("unknown")).toBe(title("not-resumed"));
+    expect(restartEndings("Fern")).toEqual([before, title("unknown")]);
     const states = restartStates("Fern");
     expect(states.test(title("unknown"))).toBe(true);
     expect(states.test(title("not-resumed"))).toBe(true);
@@ -999,7 +1002,7 @@ describe("the first window after the installer reopens the app", () => {
     expect(states.test("Working on it.")).toBe(false);
     expect(states.test("Ferny couldn't continue")).toBe(false);
     // The trial's own start reads the task's text the same way.
-    expect(runState(`Say hello\n${title("unknown")}`, "Fern")).toBe("unable-to-continue");
+    expect(runState(`Say hello\n${before}`, "Fern")).toBe("unable-to-continue");
     expect(runState(`Working on it.\n${title("not-resumed")}`, "Fern")).toBe("stopped");
     expect(runState(`Working on it.\n${title("resumed")}`, "Fern")).toBe("resumed");
     expect(runState("Please wait\nWorking on it.", "Fern")).toBe("none");
