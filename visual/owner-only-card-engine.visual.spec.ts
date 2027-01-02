@@ -22,7 +22,7 @@ const REMOVES = {
   ssh: [
     "Remove Clawtrate from Office",
     "Its own name is mini-2.",
-    "Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on Office.",
+    "Clawtrate and its bots stop there, including any bot that's working. They can't be reached from any phone or computer any more. The bots, their files and any accounts you connected stay on Office.",
     "Clawtrate on Studio is showing Office now, and leaves it.",
     "This can't be undone, but adding Office again brings its bots back.",
   ],

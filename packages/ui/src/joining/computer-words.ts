@@ -42,7 +42,7 @@ export const COMPUTER_ASK_WORDS = {
     return [
       ...(ask.ownName === undefined ? [] : [`Its own name is ${ask.ownName}.`]),
       ssh
-        ? `Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on ${name}.`
+        ? `Clawtrate and its bots stop there, including any bot that's working. They can't be reached from any phone or computer any more. The bots, their files and any accounts you connected stay on ${name}.`
         : "Its bots keep working there. Clawtrate no longer shows them.",
       ...(ask.asker ? ["The bot that asks works there, so it stops too."] : []),
       ...(ask.shown ? [`Clawtrate is showing ${name} now, and leaves it.`] : []),

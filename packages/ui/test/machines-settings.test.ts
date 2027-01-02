@@ -1161,6 +1161,12 @@ describe("#4082: removing any computer", () => {
       }),
     ).replaceAll("&#x27;", "'");
 
+  it("#9586: before Clawtrate is removed from a computer, the question says who can't reach its bots any more and what stays there", () => {
+    expect(sheet(null)).toContain(
+      "They can't be reached from this Mac, a phone or another computer any more. Your bots, their files and any accounts you connected stay on homelab.",
+    );
+  });
+
   it("#3873: the page says Clawtrate may still be on it once a Remove got no answer, also after one that couldn't reach it", () => {
     const about = (removal: object) =>
       /Clawtrate (?:stays|may still be) on homelab\. Add it again to remove it from there\./u.exec(

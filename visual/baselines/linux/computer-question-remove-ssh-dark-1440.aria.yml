@@ -139,7 +139,7 @@
   - heading "Remove Clawtrate from pi?" [level=2]
   - button "Close"
   - paragraph: A bot on mini-2 asks for this. If you didn't ask it to, don't allow it.
-  - paragraph: Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on pi.
+  - paragraph: Clawtrate and its bots stop there, including any bot that's working. They can't be reached from any phone or computer any more. The bots, their files and any accounts you connected stay on pi.
   - paragraph: This can't be undone, but adding pi again brings its bots back.
   - button "Don't allow"
   - button "Remove"

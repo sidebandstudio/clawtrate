@@ -8,7 +8,7 @@
   - button "Remove Clawtrate from mac-mini…"
   - alertdialog "Remove Clawtrate from mac-mini?":
     - heading "Remove Clawtrate from mac-mini?" [level=2]
-    - paragraph: Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.
+    - paragraph: Clawtrate and its bots stop there, including any bot that's working. They can't be reached from this Mac, a phone or another computer any more. Your bots, their files and any accounts you connected stay on mac-mini. Install again to bring them back.
     - button "Cancel"
     - button "Remove"
   - status

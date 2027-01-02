@@ -108,7 +108,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         SSH,
         "Remove Clawtrate from pi?",
         [
-          "Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on pi.",
+          "Clawtrate and its bots stop there, including any bot that's working. They can't be reached from any phone or computer any more. The bots, their files and any accounts you connected stay on pi.",
           "This can't be undone, but adding pi again brings its bots back.",
         ],
         "Remove",
