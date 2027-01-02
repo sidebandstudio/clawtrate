@@ -87,6 +87,7 @@ import {
   sourceShown,
   THIS_CONVERSATION,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { PREVIEW_CONTEXT } from "../../../../packages/ui/src/memory/context-preview.ts";
 import { findSource, type SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
 import type { FolderWords } from "../../../../packages/ui/src/live.ts";
@@ -426,6 +427,19 @@ export function MemoryList({
   const close = () => set({ draft: null, failure: null });
   const changed =
     draft && "item" in draft && items && !items.some((item) => sameItem(item, draft.item));
+  // A Save whose answer was lost: what is saved now is what was typed, so nothing is left to save.
+  // Only its source tells: the list shows a note without its Markdown.
+  const again =
+    !busy && changed && draft.text !== draft.source && draft.item.entryId !== undefined
+      ? items.find(({ entryId }) => entryId === draft.item.entryId)
+      : undefined;
+  const [now] = useKeyedRead(again ? JSON.stringify([again.id, again.revision]) : null, () =>
+    edits.edit(again!),
+  );
+  const settled = now.status === "ready" && now.value.source.trim() === draft?.text.trim();
+  useLayoutEffect(() => {
+    if (settled) store.update((was) => ({ ...was, draft: null, failure: null }));
+  }, [settled, store]);
   // Stands at the top in a place of its own: a List only reveals the first line of a focused row,
   // not again for a taller keyboard, and a field that moves as the connection drops loses its cursor.
   const editor = draft && (

@@ -1729,6 +1729,92 @@ describe("a bot's profile on the engine", () => {
     expect(ids(view)).not.toContain("skill-text");
   });
 
+  /** Lets the engine do the next `kind`, then drops the connection before its answer arrives. */
+  const loseAnswer = (chosen: Awaited<ReturnType<typeof pip>>, kind: string) => {
+    const call = chosen.engine.call.bind(chosen.engine);
+    const spy = vi.spyOn(chosen.engine, "call").mockImplementation(async (each, ...rest) => {
+      const answer = await call(each, ...rest);
+      if (each !== kind) return answer;
+      spy.mockRestore();
+      chosen.drop();
+      throw new Error("The connection dropped.");
+    });
+  };
+
+  it("#9461: a skill saved as the connection dropped shows as saved, never as changed since", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await openOwn(view);
+    await pressButton(view, "skill-edit");
+    await typeSkill(view, "text", "Cut in winter.");
+    const { connectedAt } = chosen.client.state.connection;
+    loseAnswer(chosen, "bot.file.write");
+    await pressButton(view, "skill-save");
+    await waitFor(() => tree(view).includes("The connection dropped."));
+    await waitFor(() => chosen.client.state.connection.connectedAt !== connectedAt);
+    await waitFor(() => tree(view).includes("Cut in winter.\\n"));
+    await act(() => sleep(100));
+    expect(tree(view)).not.toContain("This skill changed since you began.");
+    expect(tree(view)).not.toContain("The connection dropped.");
+    expect(ids(view)).not.toContain("skill-text");
+    expect(control(view, "profile-document").children).toBe("Cut in winter.\n");
+    await backFromSkill(view);
+    await waitFor(() => ids(view).includes("skill-add"));
+    expect(ids(view)).not.toContain("skill-resume-prune");
+  });
+
+  it("#9461: a memory saved as the connection dropped shows as saved, never as changed meanwhile", async () => {
+    const chosen = await pip();
+    const { botId, stamp } = chosen;
+    const memory = join(chosen.home, "bots", botId, "MEMORY.md");
+    writeFileSync(memory, "- Water at dawn.\n");
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await pressButton(view, "profile-memories");
+    const edit = async (from: string, to: string) => {
+      const row = () =>
+        view.root.findAll(
+          (node) =>
+            node.type === ("Button" as never) &&
+            String(modifierOf(node.props, "accessibilityLabel")).startsWith(from),
+        )[0];
+      await waitFor(() => row() !== undefined);
+      await act(async () => row()!.props.onPress({ nativeEvent: {} }));
+      await waitFor(() => ids(view).includes("memory-text"));
+      await act(async () =>
+        view.root.findByProps({ testID: "memory-text" }).props.onTextChange(to),
+      );
+    };
+    await edit("Water at dawn.", "Water at **dusk**.");
+    const { connectedAt } = chosen.client.state.connection;
+    loseAnswer(chosen, "bot.memory.edit");
+    await pressButton(view, "memory-save");
+    await waitFor(() => chosen.client.state.connection.connectedAt !== connectedAt);
+    await waitFor(() => tree(view).includes("Water at dusk."));
+    await act(() => sleep(100));
+    expect(tree(view)).not.toContain("This changed while you were editing.");
+    expect(tree(view)).not.toContain("The connection dropped.");
+    expect(ids(view)).not.toContain("memory-text");
+
+    // Another device's words aren't the draft: it stays, and says so.
+    await edit("Water at dusk.", "Water at noon.");
+    const { items } = (await chosen.session.apply({
+      type: "listMemoryItems",
+      botId,
+    })) as MemoryItems;
+    const { id, revision, entryId } = items[0]!;
+    await act(() =>
+      chosen.session.apply({
+        ...{ type: "editMemoryItemSource", botId, id, revision: revision!, stamp },
+        ...(entryId !== undefined && { entryId }),
+        text: "Water at night.",
+      }),
+    );
+    chosen.clock.advance(1_000);
+    await waitFor(() => tree(view).includes("This changed while you were editing."));
+    expect(ids(view)).toContain("memory-text");
+  });
+
   it("#8206: a removed skill leaves the draft to copy and no way to save over it", async () => {
     const chosen = await pip();
     const { session, botId, stamp } = chosen;

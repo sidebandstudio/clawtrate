@@ -351,6 +351,22 @@ export function SkillEditor({
     skill?.made !== undefined && draft?.base?.made !== undefined && skill.made !== draft.base.made;
   const changed =
     skill && draft?.base && (skill.made !== draft.base.made || skill.hash !== draft.base.hash);
+  // A Save whose answer was lost: the skill says what was typed, so there is nothing left to save.
+  // The engine trims around both as it writes them.
+  const settled =
+    !changes.busy &&
+    changed &&
+    !another &&
+    dirty &&
+    skill.description.trim() === draft.description.trim() &&
+    skill.text.trimEnd() === draft.text.trimEnd();
+  const { clear } = changes;
+  useLayoutEffect(() => {
+    if (!settled) return;
+    setDraft(null);
+    clear();
+    AccessibilityInfo.announceForAccessibility("Skill saved");
+  }, [settled, clear]);
   const when = skill?.description || (changed ? "" : description);
   const problem = gone
     ? W.gone(clean(name))
