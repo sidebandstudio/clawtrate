@@ -111,7 +111,7 @@ import {
   type MoveHost,
 } from "./move-to-applications.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
-import { onSessionEnd } from "./session-end.ts";
+import { onSessionEnd, savesAtSessionEnd } from "./session-end.ts";
 import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
 import { FIRST_CONTENT, type Opening, openingWindow } from "./opening-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
@@ -1620,6 +1620,8 @@ async function startInterface(): Promise<void> {
     words.now();
   };
   app.on("before-quit", ending);
+  // Windows ends the app with its session, with no quit before.
+  savesAtSessionEnd(app, ending);
   if (process.platform === "darwin") {
     autoUpdater.on("before-quit-for-update", ending);
     powerMonitor.on("shutdown", ending);

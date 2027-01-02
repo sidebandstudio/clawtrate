@@ -17,7 +17,7 @@ const MAIN = `
 import { app, BrowserWindow, dialog } from "electron";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { onSessionEnd } from "./session-end.mjs";
+import { onSessionEnd, savesAtSessionEnd } from "./session-end.mjs";
 const dir = import.meta.dirname;
 const tell = (name, value) => {
   writeFileSync(join(dir, name + ".part"), JSON.stringify(value));
@@ -41,6 +41,7 @@ onSessionEnd(app, {
   ends: () => heard.push("ends"),
   kept: () => heard.push("kept"),
 });
+savesAtSessionEnd(app, () => heard.push("saved"));
 const until = async (what, met) => {
   for (let i = 0; i < 600 && !met(); i++) await new Promise((done) => setTimeout(done, 50));
   if (!met()) throw new Error("It never came: " + what);
@@ -115,7 +116,7 @@ public static class SessionCheck {
 
 describe.runIf(process.platform === "win32")("the end of a Windows session", () => {
   it(
-    "#8609: Windows asking a window whether the session may end reaches the app, takes its question away as Cancel and is answered yes, and a cancelled end reaches it too",
+    "#8609: Windows asking a window whether the session may end reaches the app, takes its question away as Cancel, has it save (#8660) and is answered yes, and a cancelled end reaches it too",
     { timeout: 300_000 },
     async () => {
       // Requiring the package fetches the program where it isn't there yet, and says so first.
@@ -148,7 +149,7 @@ describe.runIf(process.platform === "win32")("the end of a Windows session", () 
       };
       expect(await powershellAsync(asks(String(await read("window.json"))))).toBe("1");
       expect(await read("answer.json")).toEqual({
-        heard: ["asked", "kept"],
+        heard: ["asked", "saved", "kept"],
         response: 1,
         open: true,
       });

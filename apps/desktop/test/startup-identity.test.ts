@@ -1138,6 +1138,45 @@ it.each([
   },
 );
 
+it.each(["query-session-end", "session-end"])(
+  "#8660: the last words typed are saved within Windows' %s, after the runs pause, and the newest stay",
+  async (name) => {
+    const window = await startWith("win32", []);
+    emit("browser-window-created", {}, window);
+    const { webContents } = window;
+    const own = { sender: webContents, senderFrame: webContents.mainFrame };
+    const type = (value: string) =>
+      recorded.handlers.get("clawtrate:drafts-changed")!(
+        own,
+        [{ name: "clawtrate.draft.engine:e1|t1", value }],
+        false,
+      );
+    const onDisk = () => readFileSync(join(dataDir, "unsent-words", "words"), "utf8");
+    recorded.handlers.get("clawtrate:drafts-are")!(own, { id: null, drafts: [], aside: false });
+    type("Water the");
+    type("Water the beds");
+    expect(onDisk()).not.toContain("Water");
+    recorded.flush.mockClear();
+    let pausedFirst = false;
+    recorded.flush.mockImplementationOnce(() => {
+      pausedFirst = recorded.runtimeUse.includes("engine.pauseRuns true");
+    });
+    const event = { preventDefault: vi.fn() };
+    window.listeners.get(name)!(event);
+    // Read with nothing awaited: Windows may end the app right after.
+    expect(recorded.flush).toHaveBeenCalledOnce();
+    expect(onDisk()).toContain('"Water the beds"');
+    expect(pausedFirst).toBe(true);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect([recorded.ask.mock.calls, recorded.sheet.mock.calls]).toEqual([[], []]);
+    // Typed while Windows waits for another app: the session's end saves that, and no older words.
+    type("Water the beds at six");
+    window.listeners.get("session-end")!(event);
+    expect(onDisk()).toContain('"Water the beds at six"');
+    expect(onDisk()).not.toContain('"Water the beds"');
+  },
+);
+
 it("#6863: a page's head gets the theme in the second copy at once, and no other frame does", async () => {
   const body = JSON.stringify({
     id: "a",
@@ -3093,13 +3132,11 @@ describe("quitting with bots on this Mac", () => {
   it.each(["query-session-end", "session-end"])(
     "#6093: this computer's engine starts no run once a window hears %s",
     async (name) => {
-      await startWith("win32", []);
-      const heard = new Map<string, () => void>();
-      const on = (event: string, listener: () => void) => heard.set(event, listener);
-      emit("browser-window-created", {}, { on, hookWindowMessage() {} });
+      const window = await startWith("win32", []);
+      emit("browser-window-created", {}, window);
       const paused = () => recorded.runtimeUse.filter((use) => use.includes("pauseRuns"));
       expect(paused()).toEqual([]);
-      heard.get(name)!();
+      window.listeners.get(name)!();
       expect(paused()).toEqual(["engine.pauseRuns true"]);
     },
   );

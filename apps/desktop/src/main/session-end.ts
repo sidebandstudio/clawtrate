@@ -25,3 +25,15 @@ export function onSessionEnd(
     },
   );
 }
+
+/**
+ * Has `save` run as Windows asks whether its session may end, while there is still time to write, and
+ * again once it does, for what came in between. The answer to Windows stays yes, and a sign-out the
+ * person cancels has only saved early.
+ */
+export function savesAtSessionEnd(app: Pick<App, "on">, save: () => void): void {
+  app.on("browser-window-created", (_event, window: Pick<BrowserWindow, "on">) => {
+    window.on("query-session-end", save);
+    window.on("session-end", save);
+  });
+}
