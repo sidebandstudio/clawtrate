@@ -395,8 +395,17 @@ export async function launch(
   );
   const pid = child.pid;
   if (pid === undefined) throw new Error("the app did not start");
+  return { child, pid, page: await attach(child, userData) };
+}
+
+/**
+ * Opens the window's page of `child`, a start of the app with `userData` as its data folder and a
+ * debugging port, once its bridge is there. The Linux beta's check starts its app this way too.
+ */
+export async function attach(child: ChildProcess, userData: string): Promise<Page> {
   const port = await until("the debugging port", 60_000, () => {
     if (child.exitCode !== null) throw new Error(`the app exited with ${child.exitCode}`);
+    if (child.signalCode !== null) throw new Error(`the app ended on ${child.signalCode}`);
     try {
       const text = readFileSync(join(userData, "DevToolsActivePort"), "utf8");
       return text.includes("\n") ? Number(text.split("\n")[0]) : null;
@@ -425,7 +434,7 @@ export async function launch(
       )
       .then((ok) => (ok ? true : null)),
   );
-  return { child, pid, page };
+  return page;
 }
 
 /** Stops the app this run started, by its PID, with every process under it, while that ID is its. */

@@ -634,7 +634,7 @@ describe("where the Windows app's engine sends its notifications", () => {
     expect(sender(await bundled({}))).toThrow(none);
   });
 
-  it("#8605: only the two betas' builds are given the address, and there is one copy of it", () => {
+  it("#8605: only the betas' builds are given the address, and there is one copy of it", () => {
     const root = join(import.meta.dirname, "../../..");
     /** `git grep` over the tracked files in `paths`, without the documents and the tests. */
     const grep = (how: string, text: string, ...paths: string[]) =>
@@ -658,6 +658,7 @@ describe("where the Windows app's engine sends its notifications", () => {
     ]);
     // No pull request, development or preview build sets it, and a build given none has none.
     expect(grep("-lF", "CLAWTRATE_ENGINE_PUSH_URL", ".github", "*package.json")).toEqual([
+      ".github/workflows/linux-beta.yml",
       ".github/workflows/windows-beta.yml",
     ]);
     expect(engineDefines({}).__CLAWTRATE_ENGINE_PUSH__).toBe('""');

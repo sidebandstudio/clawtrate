@@ -194,6 +194,13 @@ describe("the Site workflow and the feed assembler", () => {
     expect(loaded(entry).packages).toEqual([]);
   });
 
+  it.each(["apps/desktop/packaging/linux-beta.ts", "e2e-packaged/linux-beta/installed.ts"])(
+    "#6985: %s loads without installing workspace packages",
+    (entry) => {
+      expect(loaded(entry).packages).toEqual([]);
+    },
+  );
+
   it("deploys again when any file the assembler loads changes", () => {
     const paths = pushPaths();
     const missing = loaded(ASSEMBLER).files.filter(

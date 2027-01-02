@@ -1,0 +1,359 @@
+name: Linux beta
+
+# Builds the Linux packages of a published beta, a .deb for amd64 and one for arm64, from that
+# beta's tag and commit, with the same three-number version and the Linux Beta feed as their only
+# feed. It checks them, with the beta's own deb-check where its commit has one, installs each on a
+# runner of its own architecture that is discarded afterwards and checks the installed app, and
+# only then records GitHub build provenance for the packages themselves, in a job of its own that
+# runs no build code. It publishes nothing: it never creates, edits or uploads to a release and
+# never touches a feed. Each attempt leaves its own result record, the `linux-beta-result-<attempt>`
+# artifact (apps/desktop/packaging/linux-beta.ts). docs/development/releases.md, "The Linux beta
+# build", has the flow.
+#
+#   gh workflow run linux-beta.yml -f tag=v<version>
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published beta to build, such as v0.2.160
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+run-name: Linux beta ${{ inputs.tag }}
+
+concurrency:
+  group: linux-beta-${{ inputs.tag }}
+  cancel-in-progress: false
+
+# Bash with pipefail: a check that fails inside a pipe fails its step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  select:
+    name: Check the published beta
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+      commit: ${{ steps.select.outputs.commit }}
+      epoch: ${{ steps.select.outputs.epoch }}
+      team: ${{ steps.select.outputs.team }}
+      push: ${{ steps.select.outputs.push }}
+      attempt: ${{ steps.select.outputs.version && github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # The whole three-number check, before any request names the tag.
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: node apps/desktop/packaging/linux-beta.ts tag "$TAG"
+      - name: Read the beta's tag, release, Mac files and desktop manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/beta" "$RUNNER_TEMP/tag"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+          # The tag ref by its full name, never a branch of the same name, peeled to its commit.
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > "$RUNNER_TEMP/tag/ref.json"
+          objects=()
+          object=$(jq -r '.object | select(.type == "tag") | .sha' "$RUNNER_TEMP/tag/ref.json")
+          for step in 1 2 3 4; do
+            [ -n "$object" ] || break
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" > "$RUNNER_TEMP/tag/$step.json"
+            objects+=("$RUNNER_TEMP/tag/$step.json")
+            object=$(jq -r '.object | select(.type == "tag") | .sha' "$RUNNER_TEMP/tag/$step.json")
+          done
+          node apps/desktop/packaging/linux-beta.ts commit "$TAG" "$RUNNER_TEMP/tag/ref.json" "${objects[@]}" \
+            | sed -n 's/^commit=//p' > "$RUNNER_TEMP/commit"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/beta" \
+            -p feed.json -p latest-mac.json -p engine-feed.json -p engine-feed.json.sig
+          # The desktop app's manifest at that commit: its scripts say whether it packages for Linux.
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$GITHUB_REPOSITORY/contents/apps/desktop/package.json?ref=$(cat "$RUNNER_TEMP/commit")" \
+            > "$RUNNER_TEMP/package.json"
+      - id: select
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          node apps/desktop/packaging/linux-beta.ts select "$TAG" "$(cat "$RUNNER_TEMP/commit")" \
+            "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/beta" "$RUNNER_TEMP/package.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-beta-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/beta/engine-feed.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # The build runs the beta's own code, so it gets no token that can attest anything.
+  build:
+    name: Build the packages
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      packages: ${{ steps.packages.outputs.packages }}
+      deb-check: ${{ steps.deb-check.outputs.result }}
+      artifact-name: linux-packages-${{ needs.select.outputs.version }}-${{ github.run_attempt }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ steps.upload.outputs.artifact-id && github.run_attempt }}
+    env:
+      VERSION: ${{ needs.select.outputs.version }}
+      COMMIT: ${{ needs.select.outputs.commit }}
+      SOURCE_DATE_EPOCH: ${{ needs.select.outputs.epoch }}
+      # The Linux Beta feed alone: with a Stable feed as well, a three-number build runs on Stable.
+      CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: https://clawtrate.dev/updates/channel/beta/linux/feed.json
+      CLAWTRATE_ENGINE_VERSION: ${{ needs.select.outputs.version }}
+      CLAWTRATE_ENGINE_TEAM_ID: ${{ needs.select.outputs.team }}
+      # Where the app's own engine sends its notifications, as in the Mac and Windows betas.
+      CLAWTRATE_ENGINE_PUSH_URL: ${{ needs.select.outputs.push }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.select.outputs.commit }}
+          persist-credentials: false
+      - name: Check the checkout is the beta's commit
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-beta-inputs-${{ needs.select.outputs.attempt }}
+          path: ${{ runner.temp }}/beta
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: node apps/desktop/packaging/unsigned-environment.ts
+      - run: pnpm install --frozen-lockfile
+      # The beta's version in the app's manifest, as a candidate's build gives it, then the beta's
+      # own packaging.
+      - name: Build the packages
+        run: |
+          test -z "${CLAWTRATE_UPDATE_FEED_URL:-}"
+          test ! -e apps/desktop/dist
+          jq --arg version "$VERSION" '.version = $version' apps/desktop/package.json > "$RUNNER_TEMP/package.json"
+          cp "$RUNNER_TEMP/package.json" apps/desktop/package.json
+          CLAWTRATE_ENGINE_FEED="$RUNNER_TEMP/beta/engine-feed.json" pnpm --filter @clawtrate/desktop package:linux
+      # The checks come from this workflow's own commit; only the build comes from the beta's.
+      - uses: actions/checkout@v7
+        with:
+          path: .workflow
+          persist-credentials: false
+      # Each package by its one name, with the Linux Beta feed and an engine that can notify an iPhone.
+      - id: packages
+        name: Check the packages and their engines' notification address
+        run: node .workflow/apps/desktop/packaging/linux-beta.ts packages apps/desktop/dist "$VERSION"
+      # The beta's own check of each package, where its commit has one.
+      - id: deb-check
+        name: Check the packages with the beta's deb-check
+        run: |
+          node .workflow/apps/desktop/packaging/linux-beta-deb-check.ts \
+            apps/desktop/packaging/deb-check.ts apps/desktop/dist "$VERSION"
+      - id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-packages-${{ needs.select.outputs.version }}-${{ github.run_attempt }}
+          path: apps/desktop/dist/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+  # Each exact package, from the build's artifact by its ID, installed on a runner of its own
+  # architecture: the installed app must say it is Beta, at the tag's version and commit, with its
+  # engine at the same version.
+  installed-amd64:
+    name: Check the installed app (amd64)
+    needs: [select, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      facts: ${{ steps.check.outputs.facts }}
+      attempt: ${{ steps.check.outputs.facts && github.run_attempt }}
+    env:
+      ARCH: amd64
+      VERSION: ${{ needs.select.outputs.version }}
+      COMMIT: ${{ needs.select.outputs.commit }}
+      PACKAGES: ${{ needs.build.outputs.packages }}
+    steps: &installed-steps
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/packages
+      - name: Check the package is the one the build made
+        run: |
+          test "$(find "$RUNNER_TEMP/packages" -type f | wc -l)" -eq 2
+          row=$(jq -ce --arg arch "$ARCH" '[.[] | select(.arch == $arch)] | select(length == 1) | .[0]' <<< "$PACKAGES")
+          name=$(jq -r .name <<< "$row")
+          [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.deb$ ]]
+          file=$(find "$RUNNER_TEMP/packages" -type f -name "$name")
+          test "$(stat -c %s "$file")" = "$(jq -r .size <<< "$row")"
+          test "$(sha256sum < "$file" | cut -d' ' -f1)" = "$(jq -r .sha256 <<< "$row")"
+          echo "PACKAGE=$file" >> "$GITHUB_ENV"
+      # apt fetches what the package depends on, and Xvfb gives the app an X11 display.
+      - name: Read the package lists and install Xvfb
+        run: sudo apt-get update && sudo apt-get install --yes xvfb
+      - id: check
+        run: |
+          xvfb-run -a node e2e-packaged/linux-beta/installed.ts --package "$PACKAGE" --arch "$ARCH" \
+            --version "$VERSION" --commit "$COMMIT" --out "$RUNNER_TEMP/installed.json"
+      # What the installed app said, kept when the check fails too.
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-installed-${{ env.ARCH }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/installed.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  installed-arm64:
+    name: Check the installed app (arm64)
+    needs: [select, build]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      facts: ${{ steps.check.outputs.facts }}
+      attempt: ${{ steps.check.outputs.facts && github.run_attempt }}
+    env:
+      ARCH: arm64
+      VERSION: ${{ needs.select.outputs.version }}
+      COMMIT: ${{ needs.select.outputs.commit }}
+      PACKAGES: ${{ needs.build.outputs.packages }}
+    steps: *installed-steps
+
+  # Provenance for the packages that were checked, by a job that runs no build code: it downloads
+  # them by their artifact ID, checks their bytes against the build's digests, and attests them.
+  attest:
+    name: Attest the packages
+    needs: [build, installed-amd64, installed-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      attestation-id: ${{ steps.attest.outputs.attestation-id }}
+      attestation-url: ${{ steps.attest.outputs.attestation-url }}
+      attempt: ${{ steps.attest.outputs.attestation-id && github.run_attempt }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/packages
+      - name: Check the packages are the ones the build made
+        env:
+          PACKAGES: ${{ needs.build.outputs.packages }}
+        run: |
+          test "$(find "$RUNNER_TEMP/packages" -type f | wc -l)" -eq 2
+          test "$(jq '[.[].name] | unique | length' <<< "$PACKAGES")" -eq 2
+          jq -r '.[] | [.name, .size, .sha256] | @tsv' <<< "$PACKAGES" > "$RUNNER_TEMP/packages.tsv"
+          while IFS=$'\t' read -r name size sha256; do
+            [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.deb$ ]]
+            file=$(find "$RUNNER_TEMP/packages" -type f -name "$name")
+            test "$(stat -c %s "$file")" = "$size"
+            test "$(sha256sum "$file" | cut -d' ' -f1)" = "$sha256"
+          done < "$RUNNER_TEMP/packages.tsv"
+      - id: attest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/packages/**/*.deb
+
+  record:
+    name: Write the result record
+    needs: [select, build, installed-amd64, installed-arm64, attest]
+    if: always() && needs.select.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # Each attempt lists only the jobs it ran; a job a rerun kept is found in its own attempt.
+      - name: Read the run's jobs and artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+        run: |
+          echo '{}' > "$RUNNER_TEMP/jobs.json"
+          for attempt in $(seq 1 "$GITHUB_RUN_ATTEMPT"); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs?per_page=100" \
+              --jq '[.jobs[] | {name, id, html_url, conclusion}]' > "$RUNNER_TEMP/attempt.json"
+            jq --arg n "$attempt" --slurpfile jobs "$RUNNER_TEMP/attempt.json" '.[$n] = $jobs[0]' \
+              "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/next.json"
+            mv "$RUNNER_TEMP/next.json" "$RUNNER_TEMP/jobs.json"
+          done
+          echo '[]' > "$RUNNER_TEMP/artifacts.json"
+          if [ -n "$ARTIFACT_ID" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" \
+              --jq '[{id, name, digest, run: .workflow_run.id}]' > "$RUNNER_TEMP/artifacts.json"
+          fi
+      - name: Write the record
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ needs.select.outputs.version }}
+          COMMIT: ${{ needs.select.outputs.commit }}
+          PACKAGES: ${{ needs.build.outputs.packages }}
+          DEB_CHECK: ${{ needs.build.outputs.deb-check }}
+          INSTALLED_AMD64: ${{ needs.installed-amd64.outputs.facts }}
+          INSTALLED_ARM64: ${{ needs.installed-arm64.outputs.facts }}
+          ATTESTATION_ID: ${{ needs.attest.outputs.attestation-id }}
+          ATTESTATION_URL: ${{ needs.attest.outputs.attestation-url }}
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
+          BUILD_ATTEMPT: ${{ needs.build.outputs.attempt }}
+          PRODUCED_SELECT: ${{ needs.select.outputs.attempt }}
+          PRODUCED_AMD64: ${{ needs.installed-amd64.outputs.attempt }}
+          PRODUCED_ARM64: ${{ needs.installed-arm64.outputs.attempt }}
+          PRODUCED_ATTEST: ${{ needs.attest.outputs.attempt }}
+        run: |
+          JOBS_BY_ATTEMPT=$(cat "$RUNNER_TEMP/jobs.json")
+          ARTIFACT_ROWS=$(cat "$RUNNER_TEMP/artifacts.json")
+          ARTIFACTS=$(jq -nc --arg name "$ARTIFACT_NAME" --arg id "$ARTIFACT_ID" --arg digest "$ARTIFACT_DIGEST" \
+            --arg attempt "$BUILD_ATTEMPT" \
+            'if $id == "" then [] else
+              [{name: $name, id: ($id | tonumber), digest: $digest, job: "Build the packages", attempt: ($attempt | tonumber)}]
+             end')
+          PRODUCED=$(jq -nc --arg s "$PRODUCED_SELECT" --arg b "$BUILD_ATTEMPT" --arg x "$PRODUCED_AMD64" \
+            --arg y "$PRODUCED_ARM64" --arg a "$PRODUCED_ATTEST" \
+            '{"Check the published beta": $s, "Build the packages": $b, "Check the installed app (amd64)": $x,
+              "Check the installed app (arm64)": $y, "Attest the packages": $a}
+              | with_entries(select(.value != "") | .value |= tonumber)')
+          export JOBS_BY_ATTEMPT ARTIFACT_ROWS ARTIFACTS PRODUCED
+          node apps/desktop/packaging/linux-beta.ts record linux-beta-result.json
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-beta-result-${{ github.run_attempt }}
+          path: linux-beta-result.json
+          if-no-files-found: error
+          retention-days: 90

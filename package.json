@@ -28,6 +28,7 @@
     "preview:web": "pnpm --filter @clawtrate/desktop preview:web",
     "package:mac": "pnpm --filter @clawtrate/desktop package:mac",
     "package:win": "pnpm --filter @clawtrate/desktop package:win",
+    "package:linux": "pnpm --filter @clawtrate/desktop package:linux",
     "test:desktop-updates": "playwright test -c playwright.updates.config.ts",
     "check:packaged": "playwright test -c playwright.packaged.config.ts",
     "release:beta": "node apps/desktop/packaging/release-beta.ts",
