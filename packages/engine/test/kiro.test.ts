@@ -145,7 +145,7 @@ const settled = (frame: Frame) => {
 
 describe("Kiro, released", () => {
   it("is offered by a released build, with no switch turned on", () => {
-    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro", "pi", "antigravity"]);
     expect(isOffered("kiro")).toBe(true);
   });
 
@@ -153,7 +153,7 @@ describe("Kiro, released", () => {
     const { adapter } = kiro({ found: true, signedIn: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);
     const shell = await shellWith(peer, settled);
-    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro", "pi", "antigravity"]);
     expect(rowOf(shell)).toMatchObject({ state: "ready", canAskFirst: false });
     expect(shell.subscriptions as ShellSubscription[]).toContainEqual(
       expect.objectContaining({ id: "kiro", agent: "kiro", isDefault: true }),

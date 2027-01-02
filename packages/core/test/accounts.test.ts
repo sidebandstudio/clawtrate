@@ -176,7 +176,8 @@ describe("an agent's install", () => {
         agent,
         stamp,
       });
-    for (const agent of ["openclaw", "", 4])
+    // pi is installed by the person: the engine has no install of it.
+    for (const agent of ["openclaw", "pi", "", 4])
       expect(() => parseBridgeCommand({ type: "installAgent", agent })).toThrow("invalid agent");
   });
 });

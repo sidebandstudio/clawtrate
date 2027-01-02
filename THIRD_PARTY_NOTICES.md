@@ -333,6 +333,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 | Codex logo in colour, from Lobe Icons (https://github.com/lobehub/lobe-icons)                        | Codex                                                    | `packages/ui/src/assets/codex-color.svg`        | MIT                                                                |
 | Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                                   | Kiro                                                     | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
 | GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                         | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| pi logo (https://github.com/earendil-works/pi)                                                       | pi                                                       | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
+| Antigravity logo (https://antigravity.google/press)                                                  | Antigravity                                              | `packages/ui/src/agent-logos.ts`                | Trademark                                                          |
 | OpenClaw logo (https://github.com/openclaw/openclaw)                                                 | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`                | MIT                                                                |
 | Google, Gmail and Google Calendar logos (https://developers.google.com/identity/branding-guidelines) | Google, Gmail, Google Calendar                           | `packages/ui/src/connections/logos`             | Trademark                                                          |
 | Slack icon (https://slack.com/media-kit)                                                             | Slack                                                    | `packages/ui/src/connections/logos/slack.svg`   | Trademark                                                          |
@@ -565,6 +567,40 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### pi logo
+
+Source: https://github.com/earendil-works/pi (apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg at d5c6ac060b29, its three paths, colours and viewBox unchanged).
+
+```text
+MIT License
+
+Copyright (c) 2026 Earendil Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Antigravity logo
+
+Source: https://antigravity.google/press (Google's own press-kit file "Icon - one color" (antigravity-symbol-one-color.svg), its one path and viewBox unchanged, drawn in Google's own near-black (#121317) on a light theme and in white on a dark one).
+
+The Antigravity name and mark belong to Google LLC. The mark appears unchanged beside the program's name, only to identify the program.
 
 ### OpenClaw logo
 

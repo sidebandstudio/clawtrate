@@ -195,12 +195,16 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
     const failure = held?.step === "said" ? held.words : null;
     const label = missing ? W.install(name) : W.signIn;
     const leads = leadsWithCommand(row);
+    const shell = onWindows(row.installCommand) ? "PowerShell" : "Terminal";
     const byHand =
       (leads && NOT_THE_APP[agent]) ||
       (command
         ? usesNpm(command)
           ? `${W.needsNode} ${W.nodeSite} ${W.afterNode(maker)}`
-          : W.runCommand(maker, onWindows(row.installCommand) ? "PowerShell" : "Terminal")
+          : // pi's command opens pi's own screen, where /login signs in.
+            agent === "pi" && !missing
+            ? W.piSignIn(shell)
+            : W.runCommand(maker, shell)
         : missing
           ? `Install ${name} on ${computer}, then press Check again.`
           : W.signInThere(name));

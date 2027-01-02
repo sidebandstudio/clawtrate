@@ -994,6 +994,11 @@ export const SIGN_INS: Readonly<
   opencode: { program: "opencode", args: ["auth", "login"], homeVariable: null },
   kiro: { program: "kiro-cli", args: ["login"], homeVariable: null },
   copilot: { program: "copilot", args: COPILOT_SIGN_IN, homeVariable: null },
+  // pi takes a folder of its own (`PI_CODING_AGENT_DIR`), but a person signs in to it in a terminal
+  // of their own, so it has one subscription on each computer. The engine never starts this: its
+  // sign-in is the person's (`SIGNED_IN_BY`): pi's own screen, where `/login` chooses a provider.
+  pi: { program: "pi", args: [], homeVariable: null },
+  antigravity: { program: "agy", args: ["login"], homeVariable: null },
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
@@ -1037,7 +1042,7 @@ const isAttempt = (value: unknown): value is string =>
  * The kinds whose adapter can hold a bot to ask first, but whose asking hasn't been checked on the
  * real program yet: a bot on one is offered no asks-first setting until it is.
  */
-const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot"];
+const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot", "antigravity"];
 
 /** Whether the engine can hold a bot on `agent` to ask before changes. */
 export const canAskFirst = (agents: ReadonlyMap<string, AgentAdapter>, agent: unknown): boolean =>

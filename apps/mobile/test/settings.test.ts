@@ -4853,6 +4853,35 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  it("#6986: a signed-out pi on iPhone's Subscriptions says to type /login in pi, over its command to copy", () => {
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...extra,
+        accounts: {
+          ...accounts,
+          accounts: [account("pi:pi", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          { agent: "pi", state: "not-signed-in", signInCommand: "pi" },
+        ] as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    press(renderer, "providers-other-ways-pi");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-pi" }))).toBe(
+      "pi isn't signed in on Garden Mac.Other waysTo sign in to pi, run this on Garden Mac, type /login and choose a provider.piCopy",
+    );
+    expect(byRole(renderer, "button", "Copy pi")).toHaveLength(1);
+  });
+
   it("#8657: Windows' long sign-in line wraps in full above Copy at the iPhone's largest text, and Copy takes it as one line", () => {
     const command = 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"';
     onTestFinished(() => void (native.window.fontScale = 1));

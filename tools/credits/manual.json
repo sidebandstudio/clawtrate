@@ -665,6 +665,29 @@
       "shipsIn": ["desktop"]
     },
     {
+      "id": "pi-mark",
+      "name": "pi logo",
+      "sourceUrl": "https://github.com/earendil-works/pi",
+      "sourceDetail": "apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg at d5c6ac060b29, its three paths, colours and viewBox unchanged",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["pi"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 Earendil Inc.",
+      "note": "pi's repository publishes its files under MIT. The mark remains its owner's, shown only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "antigravity-mark",
+      "name": "Antigravity logo",
+      "sourceUrl": "https://antigravity.google/press",
+      "sourceDetail": "Google's own press-kit file \"Icon - one color\" (antigravity-symbol-one-color.svg), its one path and viewBox unchanged, drawn in Google's own near-black (#121317) on a light theme and in white on a dark one",
+      "repoPath": "packages/ui/src/agent-logos.ts",
+      "marks": ["Antigravity"],
+      "license": "Trademark",
+      "note": "The Antigravity name and mark belong to Google LLC. The mark appears unchanged beside the program's name, only to identify the program.",
+      "shipsIn": ["desktop"]
+    },
+    {
       "id": "openclaw-mark",
       "name": "OpenClaw logo",
       "sourceUrl": "https://github.com/openclaw/openclaw",

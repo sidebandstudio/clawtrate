@@ -37,6 +37,7 @@ export {
   OWN_SETTINGS_FOLDERS,
   OWN_SETTINGS_REFUSAL,
   OWN_SETTINGS_RULE,
+  runsFrom,
   wordsRun,
   writtenByProgram,
 } from "./settings-files.ts";
@@ -147,9 +148,12 @@ export { OPENCODE } from "./acp/opencode.ts";
 export { freeModelLine, freePickLine } from "./acp/opencode-free.ts";
 export { KIRO } from "./acp/kiro.ts";
 export { COPILOT, COPILOT_SIGN_IN } from "./acp/copilot.ts";
+export { ANTIGRAVITY } from "./acp/antigravity.ts";
 export { commandsSent } from "./acp/launch.ts";
 export { ownCommandIn } from "./acp/session.ts";
 export { ACP_ASK } from "./acp/asks.ts";
+export { PI_KIND, PI_MODELS_MAX, PiAdapter, type PiAdapterOptions } from "./pi/adapter.ts";
+export { PI_HOME_VARIABLE, PI_NAME, PI_PROGRAM } from "./pi/launch.ts";
 export {
   CLAUDE_PLANS,
   KEYCHAIN_LIST_MAX_CHARS,

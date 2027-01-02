@@ -359,6 +359,8 @@ describe("where new bots start, and a removal that moves its bots", () => {
       "claude:claude",
       "opencode:opencode",
       "kiro:kiro",
+      "pi:pi",
+      "antigravity:antigravity",
     ]);
     await me.apply({
       type: "setNewBotsStart",
@@ -370,6 +372,8 @@ describe("where new bots start, and a removal that moves its bots", () => {
       "claude:claude",
       "opencode:opencode",
       "kiro:kiro",
+      "pi:pi",
+      "antigravity:antigravity",
       work,
     ]);
     expect(kinds(me, "subscription.default.set")).toEqual([
@@ -401,6 +405,8 @@ describe("where new bots start, and a removal that moves its bots", () => {
       "claude:claude",
       "opencode:opencode",
       "kiro:kiro",
+      "pi:pi",
+      "antigravity:antigravity",
     ]);
     expect(kinds(me, "subscription.remove")).toEqual([
       expect.objectContaining({

@@ -83,7 +83,16 @@ export const OWN_SETTINGS_FOLDERS: readonly (readonly string[])[] = [
  * - GitHub Copilot: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, `.github/` with its
  *   instructions, settings, hooks, agents, skills and tool servers, and parts of `.claude/` and
  *   `.agents/`.
+ * - Antigravity: `AGENTS.md`, `GEMINI.md` and `.agents/` with its rules, skills, agents, plugins,
+ *   hooks, tool servers (`mcp_config.json`) and the lists that load more from elsewhere, the same
+ *   in `.agent/`, `_agents/` and `_agent/`, and `.gemini/config.json`, which can name a folder of
+ *   the person's to load more from.
  * - OpenCode: nothing, as it is started with its folder's setup off (`OPENCODE_NO_FOLDER_SETUP`).
+ * - pi: nothing but where it keeps its conversations (`sessionDir` in `.pi/settings.json`), as its
+ *   adapter starts it with its folder's own settings off (`--no-approve`) and reading no
+ *   `AGENTS.md` (`--no-context-files`). A pi started otherwise also loads `AGENTS.override.md`,
+ *   `AGENTS.md` and `CLAUDE.md`, `.pi/`, its settings, tool servers,
+ *   extensions, skills, prompts and system prompt, and `.agents/skills`, so they are listed too.
  */
 export const LOADED_FILES: readonly string[] = [
   "AGENTS.md",
@@ -99,14 +108,23 @@ export const LOADED_FOLDERS: readonly string[] = [
   ".agents",
   ".kiro",
   ".github",
+  ".pi",
+  ".agent",
+  "_agents",
+  "_agent",
+  ".gemini",
 ];
 /** The instructions a program also reads from a folder further down once it works on a file there. */
 export const LOADED_BELOW: readonly string[] = ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"];
 
-/** Settings, hooks and tool servers in those folders, and the commands Codex's rules allow. */
+/**
+ * Settings, hooks, tool servers and plugins in those folders, the lists that load plugins and
+ * workflows from elsewhere, the commands Codex's rules allow, and pi's extensions, which run as part
+ * of pi.
+ */
 const LOADED_SETTINGS =
-  /^\.mcp\.json$|^\.[^/]+\/(?:.*\/)?(?:settings(?:\.local)?\.json|config\.toml|mcp\.json|hooks\.json)$|^\.[^/]+\/hooks\/|^\.codex\/rules\/|^\.kiro\/settings\/|^\.github\/copilot\//i;
-const LOADED_SKILL = /^\.[^/]+\/skills\/([^/]+)(?:\/|$)/;
+  /^\.mcp\.json$|^[._][^/]+\/(?:.*\/)?(?:settings(?:\.local)?\.json|config\.toml|mcp\.json|mcp_config\.json|hooks\.json|plugins\.json|workflows\.json)$|^[._][^/]+\/hooks\/|^[._]agents?\/plugins\/|^\.codex\/rules\/|^\.kiro\/settings\/|^\.github\/copilot\/|^\.gemini\/config\.json$|^\.pi\/extensions\//i;
+const LOADED_SKILL = /^[._][^/]+\/skills\/([^/]+)(?:\/|$)/;
 
 /**
  * What a path in one of those places holds: what the bot may do without asking, one skill, or its
@@ -147,6 +165,19 @@ export function* wordsRun(text: string): Generator<string> {
     for (const word of value!.replace(WORK_FOLDER, "./").split(/[\s"'`=,;:()[\]{}|&<>\\]+/))
       if (word !== "") yield word;
 }
+
+/**
+ * Antigravity's hooks, in its own folders and their plugins: it runs a command they name from the
+ * folder of that `hooks.json` (antigravity.google/docs/hooks).
+ */
+const HOOKS_IN_OWN_FOLDER = /^[._]agents?\/(?:.*\/)?hooks\.json$/i;
+
+/**
+ * The folder, in the bot's, from which the program that loads the settings file at `path` runs
+ * what it names: that file's own folder for one that says so, the bot's folder ("") for the rest.
+ */
+export const runsFrom = (path: string): string =>
+  HOOKS_IN_OWN_FOLDER.test(path) ? path.slice(0, path.lastIndexOf("/")) : "";
 
 /** `path` read from `cwd`, kept as written (`..`, `.` and links are for `systemPath`). */
 export function fromFolder(cwd: string, path: string, home?: string): string {

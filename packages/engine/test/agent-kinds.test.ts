@@ -73,8 +73,15 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const UNOFFERED = KNOWN_AGENTS.filter((kind) => !isOffered(kind));
 
 describe("the agents an engine knows and the ones it offers", () => {
-  it("offers Claude Code, Codex, OpenCode and Kiro, and knows GitHub Copilot besides", () => {
-    expect([...AGENTS].sort()).toEqual(["claude", "codex", "kiro", "opencode"]);
+  it("offers Claude Code, Codex, OpenCode, Kiro, pi and Antigravity, and knows GitHub Copilot besides", () => {
+    expect([...AGENTS].sort()).toEqual([
+      "antigravity",
+      "claude",
+      "codex",
+      "kiro",
+      "opencode",
+      "pi",
+    ]);
     expect(UNOFFERED).toEqual(["copilot"]);
     for (const kind of UNOFFERED)
       expect(AGENTS.some((each) => each === (kind as string))).toBe(false);
@@ -88,7 +95,10 @@ describe("the agents an engine knows and the ones it offers", () => {
       expect(signInCommand(kind, "darwin").split(" ")[0]).toBe(own);
       for (const other of KNOWN_AGENTS.filter((each) => each !== kind)) {
         for (const platform of ["darwin", "linux", "win32"] as const) {
-          expect(signInCommand(kind, platform)).not.toContain(SIGN_INS[other].program);
+          // By its words: Copilot's name has pi's in it.
+          expect(signInCommand(kind, platform).split(/[^\w.-]+/u)).not.toContain(
+            SIGN_INS[other].program,
+          );
           expect(installLine(kind, platform)).not.toBe(installLine(other, platform));
         }
       }
@@ -120,6 +130,12 @@ describe("the agents an engine knows and the ones it offers", () => {
     }
     expect(installLine("kiro", "win32")).toBe("irm 'https://cli.kiro.dev/install.ps1' | iex");
     expect(installLine("kiro", "aix")).toBeUndefined();
+    // pi's: its own screen, where /login chooses a provider, and its maker's own line for each system.
+    expect(signInCommand("pi", "linux")).toBe("pi");
+    expect(SIGN_INS.pi).toEqual({ program: "pi", args: [], homeVariable: null });
+    for (const platform of ["darwin", "linux"] as const)
+      expect(installLine("pi", platform)).toBe("curl -fsSL https://pi.dev/install.sh | sh");
+    expect(installLine("pi", "win32")).toBe("irm https://pi.dev/install.ps1 | iex");
   });
 
   it("#8657: no line shown on Windows starts an npm .ps1, which PowerShell blocks by default; other systems keep theirs", () => {
@@ -130,10 +146,12 @@ describe("the agents an engine knows and the ones it offers", () => {
     // `cmd` takes the `.cmd` npm put there, or the `.exe` of a copy that came another way, and
     // nothing in the folder the person is in.
     expect(KNOWN_AGENTS.map((kind) => signInCommand(kind, "win32")).toSorted()).toEqual([
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& agy login"',
       'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& claude auth login"',
       'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& codex login"',
       'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& copilot login"',
       'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"',
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& pi"',
       "kiro-cli login",
     ]);
     for (const kind of KNOWN_AGENTS)
@@ -143,13 +161,15 @@ describe("the agents an engine knows and the ones it offers", () => {
       }
   });
 
-  it("says which kinds need a chosen model: OpenCode, Kiro and GitHub Copilot", () => {
+  it("says which kinds need a chosen model: OpenCode, Kiro, GitHub Copilot, pi and Antigravity", () => {
     expect(CHOICE_REQUIRED).toEqual({
       codex: false,
       claude: false,
       opencode: true,
       kiro: true,
       copilot: true,
+      pi: true,
+      antigravity: true,
     });
   });
 
@@ -173,10 +193,12 @@ describe("the agents an engine knows and the ones it offers", () => {
     // Nothing of it was made, and the bot that was named runs on Codex as it did.
     const shell = record.shell();
     expect(shell.subscriptions.map((each) => each.agent).sort()).toEqual([
+      "antigravity",
       "claude",
       "codex",
       "kiro",
       "opencode",
+      "pi",
     ]);
     expect(shell.bots.map((each) => [each.id, each.agent])).toEqual([["bot-1", "codex"]]);
     // A kind nobody knows keeps its own refusal.

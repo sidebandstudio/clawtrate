@@ -93,9 +93,11 @@ test("F-757: not on the computer, Kiro is folded under More agents on the welcom
     await expect(more).toHaveAttribute("aria-expanded", "true");
     // Folded in their fixed order, after the agents listed.
     const rows = first.locator("[data-agent]");
-    await expect(rows).toHaveCount(4);
+    await expect(rows).toHaveCount(6);
     await expect(rows.nth(2)).toHaveAttribute("data-agent", "opencode");
     await expect(rows.nth(3)).toHaveAttribute("data-agent", "kiro");
+    await expect(rows.nth(4)).toHaveAttribute("data-agent", "pi");
+    await expect(rows.nth(5)).toHaveAttribute("data-agent", "antigravity");
     const row = first.locator('[data-agent="kiro"]');
     await expect(row.getByText(NOT_YET)).toBeVisible();
     await expect(row.getByRole("button", { name: "Set up" })).toBeVisible();
@@ -169,7 +171,7 @@ test("F-757: not on the computer, Kiro's row in What your bots run on is under M
     await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "agents-not-installed");
     await row.getByRole("button", { name: "Set up" }).click();
-    // Installed: it moves up into the list, before More agents, which keeps OpenCode.
+    // Installed: it moves up into the list, before More agents, which keeps OpenCode and pi.
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
     // Its next step is there, still open: no code before an account is chosen.
     await expect(

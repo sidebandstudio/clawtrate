@@ -246,6 +246,36 @@ it("#3617: a script the bot's settings run, and instructions in a folder further
     expect(await kept(path, "Three.\n"), path).toBeNull();
 });
 
+it("#6989: a script Antigravity's hooks.json runs is found from that file's own folder", async () => {
+  const e = await engine();
+  const { turnId } = e.begins(KITS);
+  const put = (path: string, text: string) => {
+    mkdirSync(join(e.file(path), ".."), { recursive: true });
+    e.write(path, text);
+  };
+  /** What the turn writing these is kept as; null for no change. */
+  const kept = async (path: string, text: string) => {
+    const before = JSON.stringify(await e.changes(e.me));
+    e.itself(turnId, () => put(path, text));
+    const now = await e.changes(e.me);
+    return JSON.stringify(now) === before ? null : now[0]!.what;
+  };
+  // Named from `.agents/`, as Antigravity runs it: `../tools/lint.sh` is the bot's `tools/lint.sh`.
+  for (const path of ["tools/lint.sh", "lint.sh", "plugins/tides/tools/check.sh"])
+    put(path, "One.\n");
+  const hooks = (command: string) =>
+    JSON.stringify({ lint: { PostToolUse: [{ hooks: [{ type: "command", command }] }] } });
+  expect(await kept(".agents/hooks.json", hooks("sh ../tools/lint.sh"))).toBe("allowed");
+  expect(await kept("tools/lint.sh", "Two.\n")).toBe("allowed");
+  // The same word read from the bot's folder names a file Antigravity doesn't run.
+  expect(await kept("lint.sh", "Two.\n")).toBeNull();
+  // A plugin's hooks run from the plugin's own folder.
+  expect(
+    await kept(".agents/plugins/tides/hooks.json", hooks("../../../plugins/tides/tools/check.sh")),
+  ).toBe("allowed");
+  expect(await kept("plugins/tides/tools/check.sh", "Two.\n")).toBe("allowed");
+});
+
 it("#3617: no word of a bot's settings is kept in the record, however long it is", async () => {
   const e = await engine();
   const long = "tides-".repeat(50);

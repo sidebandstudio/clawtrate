@@ -20,7 +20,7 @@ import {
 } from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { AskedFor, QuestionForm } from "./asks.ts";
-import type { SettingName } from "./config.ts";
+import type { Setting, SettingName } from "./config.ts";
 import type { PrintedSignIn } from "./device-sign-in.ts";
 import type { LocalAccess, OwnFile } from "./local-access.ts";
 import type { OpenCodeRule } from "./opencode-rules.ts";
@@ -231,17 +231,42 @@ export interface AcpAgent {
    * any version runs.
    */
   readonly majors?: readonly number[];
+  /**
+   * For a program whose name another program can have: its version alone, read from what
+   * `--version` printed, when that is said the way this program says it; undefined for anything
+   * else. Its version is read first in each look and before each start of a session, and nothing
+   * else of a program is run until it says its version so, at `from.runs` or later: a start fails
+   * with `ProgramNotFoundError`, and a look finds no program. An agent with one has no sign-in the
+   * engine starts (`signIn`, `deviceSignIn`), which isn't held to it. Not given: any program of the
+   * name runs.
+   */
+  readonly ownVersion?: (stdout: string) => string | undefined;
+  /**
+   * The name the program gives itself in its handshake (`agentInfo.name`): one that gives another,
+   * or none, is sent nothing more. Not given: any name.
+   */
+  readonly handshakeName?: string;
   /** The agent's own form of a question, read into questions; undefined for any other form. */
   readonly questionForm?: (request: unknown) => QuestionForm | undefined;
   /**
    * How a look reads whether the program is signed in: the arguments of one short run of it, and
-   * what its standard output says. Not given: a look says nothing of its sign-in.
+   * either what its standard output says or, for a program that says it by how it ends, which
+   * exit status says which. Not given: a look says nothing of its sign-in.
    */
-  readonly signInList?: {
-    readonly args: readonly string[];
-    /** Whether it lists any sign-in; undefined when its output can't be read as such a list. */
-    readonly read: (stdout: string) => boolean | undefined;
-  };
+  readonly signInList?:
+    | {
+        readonly args: readonly string[];
+        /** Whether it lists any sign-in; undefined when its output can't be read as such a list. */
+        readonly read: (stdout: string) => boolean | undefined;
+      }
+    | {
+        readonly args: readonly string[];
+        /**
+         * The exit status that says it is signed in, and the one that says it isn't; any other
+         * says neither. Nothing it prints is read or kept.
+         */
+        readonly exits: { readonly signedIn: number; readonly signedOut: number };
+      };
   /**
    * The file its maker's installer puts the program in on Windows, from the session's environment;
    * undefined when that doesn't say. Looked at only when the PATH has none: an engine that was
@@ -286,10 +311,14 @@ export interface AcpAgent {
    * For an agent with no `modelList`: how a look reads its models from a session it opens with no
    * model, from what its model setting lists and names as current; undefined when that is nothing
    * usable. The same session tells a sign-in it needs: it is refused with the protocol's own code.
+   * The look itself gives the current model the levels of the session's effort setting, `effort`
+   * (`withEfforts`); a reader gives a model levels only where it knows the agent offers the same
+   * levels on it, and those stand.
    */
   readonly sessionModels?: (
     values: readonly string[],
     current: string | undefined,
+    effort?: Pick<Setting, "current" | "values">,
   ) => readonly AgentModel[] | undefined;
   /**
    * How long a session that opened with no model setting waits for one in a later
@@ -384,8 +413,8 @@ export interface AcpAgent {
   readonly waitsForAnswer?: true;
   /**
    * The first version that runs here, and the first that runs a session that asks before changes
-   * and takes all of `ownStart`. The program's version is read before each start. Not given: none
-   * is read.
+   * and takes all of `ownStart`. The program's version is read before each start of a program
+   * with `ownStart` or `ownVersion`. Not given: none is read.
    */
   readonly from?: { readonly runs: string; readonly asks: string };
   /**

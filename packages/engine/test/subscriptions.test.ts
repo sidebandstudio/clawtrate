@@ -97,6 +97,8 @@ const DEFAULTS = [
   { id: "claude", agent: "claude", name: "Default", isDefault: true },
   { id: "opencode", agent: "opencode", name: "Default", isDefault: true },
   { id: "kiro", agent: "kiro", name: "Default", isDefault: true },
+  { id: "pi", agent: "pi", name: "Default", isDefault: true },
+  { id: "antigravity", agent: "antigravity", name: "Default", isDefault: true },
 ];
 
 describe("subscriptions in the record", () => {
@@ -136,7 +138,7 @@ describe("subscriptions in the record", () => {
     writeFileSync(file, "");
     const refused = (payload: Payload) => refusal(add(record, payload));
     expect(refused({ agent: "nobody", home })).toBe(
-      "The agent is one of codex, claude, opencode, kiro.",
+      "The agent is one of codex, claude, opencode, kiro, pi, antigravity.",
     );
     expect(refused({ name: " ", home })).toMatch(/^A subscription's name is one line/);
     expect(refused({ name: "x".repeat(61), home })).toMatch(/^A subscription's name/);
@@ -167,6 +169,8 @@ describe("subscriptions in the record", () => {
       ["claude", "Default", undefined],
       ["opencode", "Default", undefined],
       ["kiro", "Default", undefined],
+      ["pi", "Default", undefined],
+      ["antigravity", "Default", undefined],
       ["codex", "Work", home],
       ["claude", "Work", home],
     ]);
@@ -404,16 +408,18 @@ describe("subscriptions in the record", () => {
     };
 
     // None chosen: each agent's new bots start on its default, as before.
-    expect(startsHere()).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(startsHere()).toEqual(["codex", "claude", "opencode", "kiro", "pi", "antigravity"]);
     expect(await create({})).toBe("codex");
     expect(refusal(set("codex", claudeWork))).toBe("That subscription is another agent's.");
     expect(refusal(set("codex", "nope"))).toBe("That subscription does not exist.");
-    expect(refusal(set("nobody", work))).toBe("The agent is one of codex, claude, opencode, kiro.");
-    expect(startsHere()).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(refusal(set("nobody", work))).toBe(
+      "The agent is one of codex, claude, opencode, kiro, pi, antigravity.",
+    );
+    expect(startsHere()).toEqual(["codex", "claude", "opencode", "kiro", "pi", "antigravity"]);
 
     expect(refusal(set("codex", work))).toBeNull();
     expect(set("codex", work).events).toEqual([]);
-    expect(startsHere()).toEqual(["claude", "opencode", "kiro", work]);
+    expect(startsHere()).toEqual(["claude", "opencode", "kiro", "pi", "antigravity", work]);
     expect(kept()).toEqual([{ key: "subscription_default:codex", value: work }]);
     expect(await create({})).toBe(work);
     expect(await create({ subscription: null })).toBe(work);
@@ -430,7 +436,7 @@ describe("subscriptions in the record", () => {
 
     // Its default again is kept as none chosen.
     expect(refusal(set("codex", "codex"))).toBeNull();
-    expect(startsHere()).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(startsHere()).toEqual(["codex", "claude", "opencode", "kiro", "pi", "antigravity"]);
     expect(kept()).toEqual([]);
     expect(await create({})).toBe("codex");
   });
@@ -449,7 +455,7 @@ describe("subscriptions in the record", () => {
     set("claude", claudeWork);
     // Removing another leaves it.
     expect(refusal(commit(record, "subscription.remove", { subscriptionId: other }))).toBeNull();
-    expect(startsHere()).toEqual(["opencode", "kiro", work, claudeWork]);
+    expect(startsHere()).toEqual(["opencode", "kiro", "pi", "antigravity", work, claudeWork]);
 
     commit(record, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
     await worker.drain();
@@ -459,7 +465,7 @@ describe("subscriptions in the record", () => {
       moveBotsTo: "codex",
     });
     expect(refusal(removed)).toBeNull();
-    expect(startsHere()).toEqual(["codex", "opencode", "kiro", claudeWork]);
+    expect(startsHere()).toEqual(["codex", "opencode", "kiro", "pi", "antigravity", claudeWork]);
     commit(record, "bot.create", { name: "Bob", job: "Helps.", agent: "codex" });
     await worker.drain();
     expect(record.shell().bots.find((bot) => bot.id === "bob")?.subscription).toBe("codex");
@@ -513,6 +519,8 @@ describe("subscriptions in the record", () => {
       "claude",
       "opencode",
       "kiro",
+      "pi",
+      "antigravity",
       other,
       claudeWork,
     ]);
@@ -578,10 +586,12 @@ describe("subscriptions in the record", () => {
       "Default",
       "Default",
       "Default",
+      "Default",
+      "Default",
       "Work",
     ]);
-    expect(shell.subscriptions[4]).toMatchObject({ home, limits: null, out: null });
-    const subscriptionId = shell.subscriptions[4]!.id;
+    expect(shell.subscriptions[6]).toMatchObject({ home, limits: null, out: null });
+    const subscriptionId = shell.subscriptions[6]!.id;
 
     const confirm = { kind: "subscription.home.confirm", payload: { subscriptionId } };
     let n = 0;

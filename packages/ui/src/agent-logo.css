@@ -15,3 +15,19 @@
   width: 61%;
   height: 61%;
 }
+
+/* Google gives Antigravity's one-colour mark in near-black and in white, and names no other colour:
+   it is drawn in one of those, whatever the theme's text colour. */
+:is(.agent-tile, .sp-icon)[data-logo="antigravity"] {
+  color: #ffffff;
+}
+
+:root[data-theme="light"] :is(.agent-tile, .sp-icon)[data-logo="antigravity"] {
+  color: #121317;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] :is(.agent-tile, .sp-icon)[data-logo="antigravity"] {
+    color: #121317;
+  }
+}

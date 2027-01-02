@@ -93,6 +93,9 @@ it("#5871: each logo shown as a picture is its own file, and the agent programs'
     opencode: "opencode.svg",
     kiro: "kiro.svg",
     copilot: "github-copilot.svg",
+    pi: "pi.svg",
+    antigravity: "antigravity.svg",
+    "antigravity-white": "antigravity-white.svg",
   };
   for (const [mark, file] of Object.entries(FILES)) {
     const shown = all(pages, new RegExp(`mark-img ${mark}-mark"\\s+src="[^"]*logos/([^"]+)"`, "g"));
@@ -105,4 +108,54 @@ it("#5871: each logo shown as a picture is its own file, and the agent programs'
   expect(outlines(logo("opencode"))).toEqual(drawn("opencode"));
   expect(outlines(logo("kiro"))).toEqual(drawn("kiro"));
   expect(outlines(logo("github-copilot"))).toEqual(drawn("copilot"));
+  expect(outlines(logo("pi"))).toEqual(drawn("pi"));
+  expect(outlines(logo("antigravity"))).toEqual(drawn("antigravity"));
+});
+
+it("#6986: pi stands on the website as its own file, its three blocks in the colors the app draws them, unchanged by any theme", () => {
+  const fills = (svg: string) => all(svg, /fill="([#\w]+)"/g);
+  const shapes = AGENT_LOGOS.pi.shapes.flatMap((shape) => (shape.type === "path" ? [shape] : []));
+  expect(fills(logo("pi"))).toEqual(shapes.map((shape) => shape.fill));
+  expect(logo("pi")).toMatch(/viewBox="0 0 560 560"/);
+  // Its colors are its own in both themes: no rule recolors it.
+  expect(rules.filter(({ selector }) => /\bpi-mark\b/.test(selector))).toEqual([]);
+  expect(all(pages, /(mark-img pi-mark")/g).length).toBeGreaterThan(0);
+});
+
+it("#6989: Antigravity stands on the website as Google's own near-black and white files, one for each theme, unchanged", () => {
+  // Google's press kit gives the one-color mark in these two colors alone; the white one's numbers
+  // differ from the near-black one's in their last digit, so each is compared to the other loosely.
+  const fills = (file: string) => all(logo(file), /fill="([#\w]+)"/g);
+  expect(fills("antigravity")).toEqual(["none", "#121317"]);
+  expect(fills("antigravity-white")).toEqual(["none", "white"]);
+  const numbers = (file: string) =>
+    all(logo(file), /\bd="([^"]+)"/g)
+      .join()
+      .match(/-?[\d.]+/g)!
+      .map(Number);
+  const dark = numbers("antigravity-white");
+  expect(numbers("antigravity").map((n, i) => Math.abs(n - dark[i]!) < 0.002)).not.toContain(false);
+  for (const file of ["antigravity", "antigravity-white"])
+    expect(logo(file)).toMatch(/^<svg width="207" height="207" viewBox="0 0 207 207"/);
+  // On each page the two stand side by side, and the theme shows one: no filter recolors either.
+  const pairs = all(
+    pages,
+    /(mark-img antigravity-mark"[^>]*>\s*<img\s+class="mark-img antigravity-white-mark")/g,
+  );
+  expect(pairs.length).toBe(all(pages, /(mark-img antigravity-mark")/g).length);
+  expect(pairs.length).toBeGreaterThan(0);
+  const said = (selector: string) =>
+    rules
+      .filter((rule) => rule.selector.replace(/\s+/g, " ") === selector)
+      .map((rule) => rule.says.trim());
+  expect(
+    said(`.antigravity-mark,\n[data-theme="light"] .antigravity-white-mark`.replace(/\s+/g, " ")),
+  ).toEqual(["display: none;"]);
+  expect(said(`[data-theme="light"] .antigravity-mark`)).toEqual(["display: block;"]);
+  expect(
+    rules.filter(
+      ({ selector, says }) =>
+        /antigravity/.test(selector) && !/^display: (none|block);$/.test(says.trim()),
+    ),
+  ).toEqual([]);
 });

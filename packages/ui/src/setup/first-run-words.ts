@@ -75,6 +75,20 @@ export const AGENT_FACTS: Readonly<
     needs: "Needs a GitHub account with Copilot, free or paid",
     account: "GitHub account",
   },
+  pi: {
+    name: "pi",
+    maker: "pi",
+    plan: "pi",
+    needs: "Needs an account or API key with a provider of models",
+    account: "provider account",
+  },
+  antigravity: {
+    name: "Antigravity",
+    maker: "Google",
+    plan: "Your Antigravity plan",
+    needs: "Needs a Google account, free or paid",
+    account: "Google account",
+  },
 };
 
 /**
@@ -113,7 +127,13 @@ export const leadsWithCommand = (
   onWindows(row.installCommand);
 
 /** Agents with a separate setup row when the engine cannot start the next step. */
-export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
+export const BY_HAND: readonly EngineAgentKind[] = [
+  "opencode",
+  "kiro",
+  "copilot",
+  "pi",
+  "antigravity",
+];
 
 /** Why there is no install yet, under its title. `during`: the last step its installer named. */
 export const INSTALL_ENDS: Partial<
@@ -248,6 +268,9 @@ export const FIRST_RUN_WORDS = {
   otherWays: "Other ways",
   runCommand: (maker: string, shell: string) =>
     `Run ${maker}'s command in ${shell}, then press Check again.`,
+  /** pi's sign-in, above its command, which starts pi's own screen: it signs in to one provider. */
+  piSignIn: (shell: string) =>
+    `Run this in ${shell}, type /login and choose a provider, then press Check again.`,
   /** In its place for npm's command (`usesNpm`): this, `nodeSite`, then `afterNode`. */
   needsNode: "If you don't have Node.js, install it from",
   nodeSite: "nodejs.org",

@@ -4188,6 +4188,14 @@ html:has(.work-result[open]) {
 [data-theme="light"] :is(.opencode-mark, .kiro-mark, .copilot-mark) {
   filter: none;
 }
+/* Google gives Antigravity's one-color mark in near-black and in white: each is shown unchanged. */
+.antigravity-mark,
+[data-theme="light"] .antigravity-white-mark {
+  display: none;
+}
+[data-theme="light"] .antigravity-mark {
+  display: block;
+}
 .provider-row,
 .provider-examples.ready > .options {
   display: flex;

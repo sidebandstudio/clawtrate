@@ -816,6 +816,39 @@
                   loading="lazy"
                   decoding="async"
                 /><span>Kiro</span></button
+              ><button type="button" id="provider-pi-tab" data-key="pi" aria-controls="provider-pi">
+                <img
+                  class="mark-img pi-mark"
+                  src="../assets/logos/pi.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>pi</span></button
+              ><button
+                type="button"
+                id="provider-antigravity-tab"
+                data-key="antigravity"
+                aria-controls="provider-antigravity"
+              >
+                <img
+                  class="mark-img antigravity-mark"
+                  src="../assets/logos/antigravity.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><img
+                  class="mark-img antigravity-white-mark"
+                  src="../assets/logos/antigravity-white.svg"
+                  alt=""
+                  width="40"
+                  height="40"
+                  loading="lazy"
+                  decoding="async"
+                /><span>Antigravity</span></button
               ><button
                 type="button"
                 id="provider-copilot-tab"
@@ -901,6 +934,38 @@
                   <p>
                     Install the Kiro CLI and sign in on the computer where the bot will run. Choose
                     <b>Check again</b> in Clawtrate, then select Kiro for your bot.
+                  </p>
+                </div>
+              </div>
+              <div
+                class="choice pi"
+                data-panel="pi"
+                id="provider-pi"
+                aria-labelledby="provider-pi-tab"
+              >
+                <div class="provider-copy">
+                  <h3>pi</h3>
+                  <p>
+                    Install pi on the computer where the bot will run. In a terminal, run
+                    <b>pi</b>, type <b>/login</b> and choose a provider. Choose
+                    <b>Check again</b> in Clawtrate, then select pi and one of its models for your
+                    bot. pi doesn’t ask before it changes files or runs commands, so a bot on pi
+                    can’t have <b>Ask before changes</b> on.
+                  </p>
+                </div>
+              </div>
+              <div
+                class="choice antigravity"
+                data-panel="antigravity"
+                id="provider-antigravity"
+                aria-labelledby="provider-antigravity-tab"
+              >
+                <div class="provider-copy">
+                  <h3>Antigravity</h3>
+                  <p>
+                    Install the Antigravity CLI and run <b>agy login</b> on the computer where the
+                    bot will run. Choose <b>Check again</b> in Clawtrate, then select Antigravity
+                    for your bot.
                   </p>
                 </div>
               </div>
