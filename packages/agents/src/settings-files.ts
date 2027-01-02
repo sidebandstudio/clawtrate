@@ -84,6 +84,9 @@ export const OWN_SETTINGS_FOLDERS: readonly (readonly string[])[] = [
  *   instructions, settings, hooks, agents, skills and tool servers, and parts of `.claude/` and
  *   `.agents/`.
  * - OpenCode: nothing, as it is started with its folder's setup off (`OPENCODE_NO_FOLDER_SETUP`).
+ * - pi, whose adapter the engine doesn't start yet: `AGENTS.override.md`, `AGENTS.md` and
+ *   `CLAUDE.md`, as it is started with its folder's own settings off (`--no-approve`), but for
+ *   where it keeps its conversations (`sessionDir` in `.pi/settings.json`).
  */
 export const LOADED_FILES: readonly string[] = [
   "AGENTS.md",
