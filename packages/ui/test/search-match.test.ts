@@ -96,6 +96,15 @@ describe("indexLinks", () => {
     ]);
   });
 
+  it("#9611: leaves out the links that open a setting, a file in the chat or the main chat", () => {
+    expect(
+      addresses(
+        "[Weekly limit](clawtrate-setting:week-limit/engine-1/wren) [list](clawtrate://file/engine-1/f1) " +
+          "[Open main chat](clawtrate-chat:main) [the menu](https://example.com/menu) [mail](mailto:a@example.com)",
+      ),
+    ).toEqual(["https://example.com/menu", "mailto:a@example.com"]);
+  });
+
   it("#9524: reads a message with very many links that never end at once", () => {
     const text = `[The menu](https://example.com/menu) ${"[](a".repeat(2_500)}`;
     expect(addresses(text)).toEqual(["https://example.com/menu"]);
