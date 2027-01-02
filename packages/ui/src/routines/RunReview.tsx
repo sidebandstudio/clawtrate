@@ -12,6 +12,7 @@ import { type FocusEvent, type ReactNode, useContext, useLayoutEffect, useRef } 
 import { useBridge } from "../bridge.tsx";
 import { BriefShellContext } from "../brief/BriefReply.tsx";
 import { machineName } from "../format.ts";
+import { railTaskTitle } from "../rail-task-title.ts";
 import { useKeyedRead } from "./read.ts";
 import { fileLabel, isOver, ROUTINE_FILES, RUN_REVIEW as W, TEAM_HOLD, teamHold } from "./words.ts";
 
@@ -100,7 +101,7 @@ function runsIn(routine: Routine, tasks: readonly Task[], here: string | null, b
   if (routine.target === "isolated") return W.newChat(bot) + phone;
   if (key === undefined) return W.firstChat(bot) + phone;
   if (key === here) return W.thisChat(bot) + phone;
-  return (chat ? W.namedChat(chat.title, bot) : W.unlistedChat(bot)) + phone;
+  return (chat ? W.namedChat(railTaskTitle(chat), bot) : W.unlistedChat(bot)) + phone;
 }
 
 export function RunReviewCard({

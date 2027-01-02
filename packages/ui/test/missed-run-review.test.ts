@@ -248,6 +248,13 @@ it.each([
   },
 );
 
+it("#9615: the review calls the bot's main chat Main, whatever its first message was", async () => {
+  const view = await drawn();
+  await view.list({}, [{ key: "chat-9", botId: "sol", title: "Count the pots", isMain: true }]);
+  await view.detail({ target: "other", sharedSessionKey: "chat-9" });
+  expect(view.said("run-review-where")).toBe("Runs in “Main” with Sol");
+});
+
 it("#6571: the review names the files its run is given, and offers no run while one is missing", async () => {
   const file = (name: string) => ({ id: name, name, type: "text/plain", size: 5 });
   const files = [file("Delivery.xlsx"), file("Shelves.csv")];

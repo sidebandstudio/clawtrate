@@ -1075,6 +1075,14 @@ describe("the Routines page on the engine", () => {
     expect(gone).not.toContain("task-9");
   });
 
+  it("#9615: a routine that runs in the bot's main chat says Main, as the sidebar does", () => {
+    const task = { key: "task-1", botId: "otto", title: "Call the florist", isMain: true } as Task;
+    const routine: Routine = { ...LISTED[0]!, target: "other", sharedSessionKey: task.key };
+    const page = view(stateOf([routine], { tasks: [task] }), { routine: routine.id });
+    expect(page).toMatch(/data-testid="routine-task"[^>]*>Runs in “Main”</);
+    expect(page).not.toContain("Call the florist");
+  });
+
   it("#6709: a new task is explained while runs load, without linking a skipped or missing chat", () => {
     const on = LISTED[0]!;
     const tasks = [{ key: "old", botId: "otto", title: "Garden" } as Task];
