@@ -1,0 +1,31 @@
+- main "Routines":
+  - button "Back to routines"
+  - heading "Nightly backup check" [level=1]
+  - paragraph: Otto
+  - button "Run now"
+  - button "Pause"
+  - button "Edit"
+  - button "More"
+  - status:
+    - text: The last run failed. The agent program isn't on this Mac.
+    - button "Set up"
+  - heading "Instruction" [level=3]
+  - paragraph: Check last night's backup finished and that its size is in line with the week before.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Every day at 3:30 AM
+  - term: Time zone
+  - definition: New York
+  - term: Next run
+  - definition: Tomorrow, Tue Nov 17, 3:30 AM 8:30 AM your time
+  - paragraph: The next answer will be in a new task under Otto.
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - list "Runs":
+      - listitem:
+        - 'button "today 8:30 AM, Failed: The agent program isn''t on this Mac."': "Today 8:30 AM Failed: The agent program isn't on this Mac."
+      - listitem:
+        - button "yesterday 8:30 AM, Started": Yesterday 8:30 AM Started
+      - listitem:
+        - button "Nov 14 8:30 AM, Started": Nov 14 8:30 AM Started
+  - status

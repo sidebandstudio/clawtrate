@@ -210,12 +210,19 @@ const skipFor = (status: string | null, reason: string | null): RoutineSkip | un
   if (reason === WEEK_SKIPPED) return "week-limit";
   return reason?.endsWith(PLAN_SKIPPED) ? "plan-out" : "run-limit";
 };
+/** Why nothing ran a missed one, by the engine's own sentence; none for one that names no reason. */
+const missedFor = (skip: RoutineSkip | undefined, reason: string | null) =>
+  skip === "missed" ? MISSED_WHYS.find((why) => MISSED_REASONS[why] === reason) : undefined;
 const skipOf = (
   status: string | null,
   reason: string | null,
-): { lastSkip: RoutineSkip } | Record<string, never> => {
+): Pick<Routine, "lastSkip" | "lastMissed"> => {
   const skip = skipFor(status, reason);
-  return skip === undefined ? {} : { lastSkip: skip };
+  const missed = missedFor(skip, reason);
+  return {
+    ...(skip === undefined ? {} : { lastSkip: skip }),
+    ...(missed === undefined ? {} : { lastMissed: missed }),
+  };
 };
 
 /** How a turn failed; a kind this app doesn't know is `other`. */
@@ -438,8 +445,7 @@ export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
-  const missed =
-    skip === "missed" ? MISSED_WHYS.find((why) => MISSED_REASONS[why] === run.reason) : undefined;
+  const missed = missedFor(skip, run.reason);
   const due = dueOf(run);
   return {
     jobId: run.checkInId,

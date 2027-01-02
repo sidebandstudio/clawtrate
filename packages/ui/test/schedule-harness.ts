@@ -82,9 +82,11 @@ export function list(
   now = NOW,
   actions: Partial<RoutineActions> = {},
   machines: WorkMachine[] = [],
+  over: Partial<ClawtrateState> = {},
 ) {
+  const state = stateOf(routines);
   const drawn = html(
-    stateOf(routines),
+    { ...state, ...over, connection: { ...state.connection, ...over.connection } },
     createElement(ScheduleList, {
       ...{ routines, machines, bot: null, now, admin: true },
       ownerOf: (id: string) => ownerOf(bots, id),

@@ -1,7 +1,15 @@
 // A routine's row under Routines → Schedule says that its last run was missed, or that today's is done.
-import type { Routine } from "@clawtrate/core";
+import {
+  initialState,
+  type ClawtrateState,
+  type ConnectionState,
+  type MissedRun,
+  type Routine,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { awayLine } from "../src/background-engine.ts";
 import { rowLabel } from "../src/routines/Schedule.tsx";
+import { missedRunWords } from "../src/routines/schedule.ts";
 import { at, daily, inLondon, list, livesInNewYork, NOW } from "./schedule-harness.ts";
 
 livesInNewYork();
@@ -16,7 +24,9 @@ describe("a missed run on its row", () => {
     const row = list([missed]);
     expect(row.time).toBe("8:15 AM");
     expect(row.text).toContain("Tomorrow");
-    expect(row.text).toContain("Didn't run today at 8:15 AM.".replace("'", "&#x27;"));
+    expect(row.text).toContain(
+      "Didn't run today at 8:15 AM: this computer was away.".replace("'", "&#x27;"),
+    );
     expect(row.labels).toContain("Runs and details for Daily report, Otto");
     expect(rowLabel(missed, "Otto", NOW)).toBe(
       "Daily report, Otto, Every day, next run tomorrow 8:15 AM, didn't run today at 8:15 AM",
@@ -61,9 +71,9 @@ describe("a missed run on its row", () => {
     const wait = "Waiting for your answer in “Shelf counts”";
     const row = list([both]);
     expect(row.text).toContain(wait);
-    expect(row.text).toContain("run today at 8:15 AM.");
+    expect(row.text).toContain("run today at 8:15 AM: ");
     const named = row.labels.find((label) => label.startsWith("Daily report, Otto,"))!;
-    expect(named).toContain("didn't run today at 8:15 AM, due ");
+    expect(named).toContain("didn't run today at 8:15 AM: this computer was away, due ");
     expect(named).toContain(wait.toLowerCase());
   });
 
@@ -94,14 +104,14 @@ describe("a missed run on its row", () => {
     expect(rowLabel(missed, "Otto", later)).toContain("didn't run yesterday at 8:15 AM");
     const { lastDueAt: _, ...undated } = missed;
     expect(rowLabel(undated, "Otto", NOW)).toContain("missed its last run");
-    expect(list([undated]).text).toContain("Missed its last run.");
+    expect(list([undated]).text).toContain("Missed its last run: this computer was away.");
   });
 
   it("#6706: a one-time routine that is off since its miss says so, and one paused since doesn't", () => {
     const once = { ...missed.schedule, kind: "at", expr: null, tz: null } as Routine["schedule"];
     const off = { ...missed, enabled: false, nextRunAt: null };
     const gone = { ...off, schedule: { ...once, at: "2026-11-16T13:15:00Z" } };
-    expect(list([gone]).text).toContain("run today at 8:15 AM.");
+    expect(list([gone]).text).toContain("run today at 8:15 AM: ");
     expect(rowLabel(gone, "Otto", NOW)).toContain("didn't run today at 8:15 AM");
     expect(list([off]).text).not.toContain("run today at");
   });
@@ -150,7 +160,7 @@ describe("a missed run on its row", () => {
   it("#6706: a missed or finished run of a routine in another zone names that zone too", () => {
     const due = { lastRunAt: at("2026-11-16T13:00:00Z"), lastDueAt: at("2026-11-16T08:15:00Z") };
     const missed = inLondon({ ...due, lastStatus: "skipped", lastSkip: "missed" });
-    expect(list([missed]).text).toContain("run today at 8:15 AM London time.");
+    expect(list([missed]).text).toContain("run today at 8:15 AM London time: ");
     const { lastDueAt: _, ...ran } = due;
     const lastEndedAt = at("2026-11-16T13:05:00Z");
     const done = inLondon({ ...ran, lastEndedAt, lastStatus: "ok", lastTurn: "done" });
@@ -158,7 +168,7 @@ describe("a missed run on its row", () => {
     // Away over the weekend: the zone once, after both times.
     const days = { ...missed, lastDueAt: at("2026-11-14T08:15:00Z") };
     expect(list([days]).text).toContain(
-      "run between Nov 14 at 8:15 AM and today at 1:00 PM London time.",
+      "run between Nov 14 at 8:15 AM and today at 1:00 PM London time: ",
     );
   });
 
@@ -189,7 +199,7 @@ describe("a missed run on its row", () => {
     const nine = at("2026-11-16T14:00:00Z");
     const away = { ...missed, lastDueAt: at("2026-11-14T13:15:00Z"), lastRunAt: nine };
     const words = "between Nov 14 at 8:15 AM and today at 9:00 AM";
-    expect(list([away], nine).text).toContain(`run ${words}.`);
+    expect(list([away], nine).text).toContain(`run ${words}: `);
     expect(rowLabel(away, "Otto", nine)).toMatch(new RegExp(`, didn't run ${words}$`, "u"));
     // One that names the last run due instead needs no more than that.
     const today = { ...away, lastDueAt: at("2026-11-16T13:15:00Z") };
@@ -200,6 +210,69 @@ describe("a missed run on its row", () => {
     expect(rowLabel({ ...twice, lastRunAt: ten }, "Otto", ten)).toMatch(
       /, didn't run between today at 8:15 AM and today at 10:00 AM$/u,
     );
+  });
+});
+
+describe("#9580: a missed run's row says why, and runs it", () => {
+  const missed = daily({
+    ...{ lastRunAt: NOW, lastStatus: "skipped", lastSkip: "missed" },
+    lastDueAt: at("2026-11-16T13:15:00Z"),
+  });
+  const onThisMac = (over: Partial<ConnectionState> = {}) => ({
+    connection: { ...{ computer: "this Mac", scopes: ["owner"] }, ...over } as ConnectionState,
+  });
+  const runs = (row: { labels: string[] }) =>
+    row.labels.filter((label) => /^Run (once )?now: /u.test(label));
+
+  it("#9580: the row gives the reason its line in the chat gives, and a screen reader hears it", () => {
+    for (const [lastMissed, why] of [
+      ["asleep", "this Mac was asleep"],
+      ["closed", "Clawtrate was closed"],
+      [undefined, "this Mac was asleep or Clawtrate was closed"],
+    ] as const) {
+      const routine = { ...missed, ...(lastMissed && { lastMissed }) };
+      const row = list([routine], NOW, {}, [], onThisMac());
+      expect(row.text).toContain(`Didn&#x27;t run today at 8:15 AM: ${why}.`);
+      expect(row.labels).toContain(
+        `Daily report, Otto, Every day, next run tomorrow 8:15 AM, didn't run today at 8:15 AM: ${why}`,
+      );
+      const line = { kind: "routine-missed", routineId: "r1", name: "Daily report" } as const;
+      const said = missedRunWords(
+        {
+          ...line,
+          ...{ dueAt: missed.lastDueAt!, timeZone: "America/New_York", wallAt: null },
+        } as MissedRun,
+        NOW,
+        awayLine(onThisMac().connection, lastMissed),
+      );
+      expect(said).toBe(`“Daily report” didn't run today: ${why} at 8:15 AM.`);
+    }
+  });
+
+  it("#9580: Run now stands beside Runs and details, also for one skipped on a disconnected computer", () => {
+    for (const lastSkip of ["missed", "away"] as const) {
+      const row = list([{ ...missed, lastSkip }]);
+      expect(runs(row)).toEqual(["Run now: Daily report, Otto"]);
+      expect(row.labels).toContain("Runs and details for Daily report, Otto");
+    }
+    const once = { ...missed.schedule, kind: "at", expr: null, tz: null } as Routine["schedule"];
+    const over = { ...missed, enabled: false, nextRunAt: null };
+    const gone = { ...over, schedule: { ...once, at: "2026-11-16T13:15:00Z" } };
+    expect(runs(list([gone]))).toEqual(["Run once now: Daily report, Otto"]);
+  });
+
+  it("#9580: no Run now while it runs, for someone who may not, or while its bot's plan is used up", () => {
+    expect(runs(list([{ ...missed, lastTurn: "running" }]))).toEqual([]);
+    expect(runs(list([{ ...missed, cantReword: true }]))).toEqual([]);
+    expect(runs(list([missed], NOW, {}, [], onThisMac({ canManage: false })))).toEqual([]);
+    expect(runs(list([missed], NOW, {}, [], onThisMac({ status: "connecting" })))).toEqual([]);
+    const accounts = {
+      ...initialState.accounts,
+      bindings: [{ botId: "otto", account: "plan" }],
+      accounts: [{ id: "plan", out: { until: NOW + 60_000, skips: true } }],
+    } as unknown as ClawtrateState["accounts"];
+    expect(runs(list([missed], NOW, {}, [], { accounts }))).toEqual([]);
+    expect(runs(list([missed], NOW + 60_000, {}, [], { accounts }))).toHaveLength(1);
   });
 });
 

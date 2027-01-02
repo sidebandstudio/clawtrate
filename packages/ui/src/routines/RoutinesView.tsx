@@ -5,6 +5,7 @@
 // changed in the editor, and paused, run, copied and deleted from its row and its page (sections
 // 9 and 10); without it nothing that writes is offered.
 
+import { SetUpButton } from "../setup/SetUpButton.tsx";
 import { SignInButton } from "../setup/SignInButton.tsx";
 import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../help-context.tsx";
@@ -78,12 +79,13 @@ import { CopiedRow, copiedRoutines } from "../CopiedCard.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
+import { useAway } from "./away.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { overWords } from "./over-words.ts";
 import { RECOVERY, timePassed } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { runFailure } from "./run-reason.ts";
+import { failedReason, runFailure } from "./run-reason.ts";
 import {
   canManage,
   deletesAtOnce,
@@ -477,7 +479,15 @@ function Page({
   const tz = routineZone(routine.schedule);
   const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
+  const away = useAway();
   const { connection, workMachines, accounts } = useClawtrateState();
+  const models = { accounts, botId: routine.botId, workMachines };
+  // Once its runs are read: what the last one's row under Runs gives as the reason.
+  const failed =
+    runs.status === "ready"
+      ? runs.value.runs.find((run) => run.runAt === routine.lastRunAt && run.status === "error")
+      : undefined;
+  const whyFailed = failed && failedReason(failed, connection, workMachines, models);
   const own = useRoutineFiles(routine, connection);
   const lost =
     own.status === "ready"
@@ -527,10 +537,11 @@ function Page({
           ) : routine.lastStatus === "error" ? (
             <>
               <span className="glyph" data-state="failed" aria-hidden="true" />
-              The last run failed.
+              The last run failed.{whyFailed && ` ${whyFailed}`}
+              {failed && <SetUpButton botId={routine.botId} run={failed} />}
             </>
           ) : over ? (
-            overWords(routine, now, awayWait(workMachines, routine))
+            overWords(routine, now, awayWait(workMachines, routine), away)
           ) : routine.schedule.kind === "at" ? (
             "Runs once."
           ) : (
@@ -646,11 +657,7 @@ function Page({
                     true,
                     awayWait(workMachines, run),
                     awayLine(connection, run.missed),
-                    runFailure(run, connection, workMachines, {
-                      accounts,
-                      botId: routine.botId,
-                      workMachines,
-                    })?.reason,
+                    runFailure(run, connection, workMachines, models)?.reason,
                   );
               const { text: at } = runTime(run, (ms) => when(ms, now, viewer));
               return (
@@ -858,6 +865,7 @@ function RunView({
             run.error !== null && <p data-testid="run-summary">{run.error}</p>
           )}
           {run.signIn && <SignInButton subscription={run.signIn} />}
+          <SetUpButton botId={routine.botId} run={run} />
           {outcome.mark === "failed" ? (
             <RunNow
               routineId={routine.id}

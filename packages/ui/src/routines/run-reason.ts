@@ -56,3 +56,14 @@ export function runFailure(
   const details = detail ?? message;
   return { reason, details: reason === details ? null : details };
 }
+
+/** Why a run failed, in the words its row under Runs has after "Failed: "; null where that has none. */
+export function failedReason(
+  run: RoutineRun,
+  connection: EngineConnection,
+  machines: Parameters<typeof runFailure>[2],
+  models?: RunModels,
+): string | null {
+  const failure = runFailure(run, connection, machines, models);
+  return failure ? failure.reason : (run.error?.split("\n")[0] ?? null);
+}

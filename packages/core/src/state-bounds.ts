@@ -2685,6 +2685,7 @@ const routine = object<Omit<Routine, "files">>()({
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
   lastSkip: ENUM,
+  lastMissed: ENUM,
   notRun: ENUM,
   lastFailure: ENUM,
   lastDueAt: NUMBER,

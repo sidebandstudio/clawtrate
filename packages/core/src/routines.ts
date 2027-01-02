@@ -190,6 +190,8 @@ export type Routine = {
   lastStatus: "ok" | "error" | "skipped" | null;
   /** On the engine, when its last run was skipped: why. Absent elsewhere and on a gateway. */
   lastSkip?: RoutineSkip;
+  /** With `missed`: why nothing ran it, where the engine knows. */
+  lastMissed?: MissedWhy;
   /**
    * On the engine: one-time, its time came at its bot's weekly limit, or its daily run limit
    * (`run-limit`), and it hasn't run since. It is off and stays, and Run now runs it.

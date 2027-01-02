@@ -1,6 +1,6 @@
 // A one-time routine whose time has passed: its page and its row say how it went and that nothing
 // is scheduled. It isn't called paused, and nothing offers to resume it.
-import type { Routine } from "@clawtrate/core";
+import type { Routine, RoutineRun } from "@clawtrate/core";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -32,10 +32,10 @@ const ran = { lastRunAt: at(DUE), lastStatus: "ok", lastTurn: "done" } as const;
 const done = once(ran);
 
 /** The routine's page: its first line, its next run and its buttons. */
-async function page(routine: Routine, narrow = false) {
+async function page(routine: Routine, narrow = false, runs: Partial<RoutineRun>[] = []) {
   const state = stateOf([routine]);
   const bridge = bridgeOf(state, ({ type }) =>
-    type === "readRoutineRuns" ? { runs: [], nextOffset: null } : new Promise(() => {}),
+    type === "readRoutineRuns" ? { runs, nextOffset: null } : new Promise(() => {}),
   );
   const children = createElement(RoutinesView, {
     ...{ state, owner: state.connection.gatewayId, onNav: () => {}, onClose: () => {} },
@@ -100,7 +100,7 @@ describe("a one-time routine's page once its time has passed", () => {
         lastStatus: "skipped",
         lastSkip: "missed",
       },
-      "Didn't run today at 8:15 AM.",
+      "Didn't run today at 8:15 AM: this computer was away.",
     ],
     [
       "at its bot's daily limit",
@@ -181,4 +181,27 @@ it("#7400: a missed one's line in a chat doesn't say that a run keeps it paused"
     );
   expect(said(done)).toContain("Runs the saved routine once and leaves its schedule as it is.");
   expect(said(once({}, "2026-11-17T13:15:00Z"))).toContain("keeps it paused.");
+});
+
+it("#9580: the page says at the top why the last run failed, in the words of its row under Runs", async () => {
+  const runAt = at(DUE);
+  const failed = daily({ lastRunAt: runAt, lastStatus: "error" });
+  const run = {
+    jobId: failed.id,
+    runId: "run-1",
+    runAt,
+    status: "error",
+    elsewhere: false,
+  } as const;
+  const top = async (more: Partial<RoutineRun>) =>
+    (await page(failed, false, [{ ...run, ...more }])).state;
+  expect(await top({ failure: "not-found", error: "spawn ENOENT" })).toBe(
+    "The last run failed. The agent program isn't on your computer.",
+  );
+  // One that couldn't start: the engine's own sentence.
+  const unready = "Otto wasn't ready to run it.";
+  expect(await top({ error: unready })).toBe(`The last run failed. ${unready}`);
+  // None to give, or only an earlier run's.
+  expect(await top({ error: null })).toBe("The last run failed.");
+  expect(await top({ error: unready, runAt: runAt - 1 })).toBe("The last run failed.");
 });

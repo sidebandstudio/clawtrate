@@ -19,7 +19,7 @@ import { shownStamp } from "../stamp.ts";
 import { RunAtLimit, RunNoteLine, useRoutineActions } from "./Actions.tsx";
 import type { Read } from "./read.ts";
 import { CHANGED_SINCE } from "./refusals.ts";
-import { running } from "./runnable.ts";
+import { planOutUntil, running } from "./runnable.ts";
 import { RunReviewCard, useRunReview } from "./RunReview.tsx";
 import { runFailure } from "./run-reason.ts";
 import { runOutcome } from "./schedule.ts";
@@ -198,14 +198,7 @@ export function RunNow({
   const hook = useRoutineActions(announce, routines.routines, routines.listedOn, shown);
   const held = routines.routines.find((each) => each.id === routineId);
   const tasks = (held && tasksByBot[held.botId]) ?? NO_TASKS;
-  // While the engine skips its bot's routines for a used-up plan, a run would only fail: the reset
-  // brings the button. The plan of a bot that works on another computer is that computer's.
-  const elsewhere = bots.find((each) => each.id === held?.botId)?.worksOn !== undefined;
-  const binding = elsewhere
-    ? undefined
-    : accounts.bindings.find((each) => each.botId === held?.botId);
-  const out = accounts.accounts.find((each) => each.id === binding?.account)?.out;
-  const until = out?.skips ? out.until : null;
+  const until = planOutUntil(held?.botId, { accounts, bots });
   const now = useNowUntil([until]);
   const usedUp = now < (until ?? 0);
   const routine = usedUp ? null : offers(routines.routines, connection, tasks);

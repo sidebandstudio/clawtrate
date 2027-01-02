@@ -15,12 +15,12 @@ import {
 } from "@clawtrate/core";
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { awayLine } from "../background-engine.ts";
 import type { RunModels } from "../bots/words.ts";
 import { awayWait } from "../bots/works-on-words.ts";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
 import type { EngineConnection } from "../live.ts";
+import { useAway } from "./away.ts";
 import { useKeyedRead } from "./read.ts";
 import { runTime } from "./runHistory.ts";
 import { runKey, runOutcome, ENGINE_RUN, viewerZone, when } from "./schedule.ts";
@@ -37,17 +37,6 @@ const clock = (ms: number) =>
 
 /** Where a run is named: that a person's Run now started it, or tried to. */
 export const STARTED_BY_HAND = "Started by hand";
-
-const awayOf = ({ connection }: ClawtrateState) => ({
-  asleep: awayLine(connection, "asleep"),
-  closed: awayLine(connection, "closed"),
-  unknown: awayLine(connection),
-});
-/**
- * Why nothing ran on the computer in use, by what is known of it. Its words alone: the connection can
- * be a new object each time a bot writes, and nothing is drawn again for that.
- */
-export const useAway = () => useClawtrateSelector(awayOf, shallowEqual);
 
 const hereOf = ({ connection: { engine, computer } }: ClawtrateState) => ({ engine, computer });
 /** The engine and its computer, for why a run failed on it. Drawn again as seldom as `useAway`. */
