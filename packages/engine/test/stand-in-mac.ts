@@ -1,7 +1,7 @@
 import { macTime, type ComputerHost } from "../src/computer.ts";
 import { macComputer } from "../src/mac/host.ts";
 import { NotInFront, type Driver } from "../src/mac/driver.ts";
-import { frontWindows } from "../src/mac/own-window.ts";
+import { frontWindows, type keyboardOf } from "../src/mac/own-window.ts";
 import type { InputUse } from "../src/mac/person.ts";
 
 /**
@@ -9,9 +9,15 @@ import type { InputUse } from "../src/mac/person.ts";
  * keyboard starts in Clawtrate. It moves as on a real Mac: a moment after a shortcut, and back to
  * Clawtrate for a moment while Spotlight opens an app.
  */
-export function standInMac(png: string, pressed: () => void = () => {}) {
+export function standInMac(
+  png: string,
+  pressed: () => void = () => {},
+  keyboard?: ReturnType<typeof keyboardOf>,
+) {
   const mac: {
     focus: string;
+    display?: number;
+    closed?: () => void;
     check: "ready" | "locked" | "accessibility" | "dialog";
     /**
      * Runs as each text reaches the driver, with how many have. A throw is the driver failing. The
@@ -87,7 +93,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
     setTimeout(() => (mac.focus = app), 300);
   }
   const start = async (): Promise<Driver> => ({
-    close() {},
+    close: () => mac.closed?.(),
     async call(name, args) {
       if (args.target) asked.push({ name, args });
       switch (name) {
@@ -148,7 +154,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
     const { over } = mac;
     const told = !mac.mute && mac.focus !== "Clawtrate";
     return [
-      `${501 + apps.indexOf(mac.focus)} ${told ? mac.window : -1} 0 ${mac.dialog ?? 0}`,
+      `${501 + apps.indexOf(mac.focus)} ${told ? mac.window : -1} 0 ${mac.dialog ?? 0}${mac.display ? " " + mac.display : ""}`,
       // Beside everything the tests press.
       ...(mac.elsewhere ? [] : [`${mac.window} 150 80 5 5 1`]),
       ...(over ? [`${over.id} ${over.x} 0 160 90 ${over.high ? 0 : 1}`] : []),
@@ -177,7 +183,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
       start,
       undefined,
       viewer,
-      undefined,
+      viewer ? undefined : keyboard,
       viewer ? undefined : read,
       viewer
         ? undefined
@@ -190,7 +196,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
             return { windows, hits, use };
           },
     );
-  const host: ComputerHost = {
+  const host: ComputerHost & { displayChanged(): void } = {
     ...session(false),
     controller: () => session(true),
     preview: async () => ({ status: "frame", jpeg: "screen" }),

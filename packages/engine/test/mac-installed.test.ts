@@ -61,6 +61,7 @@ process.stdin.on("data", data => {
     record("front?");
     return console.log(status() === "front" ? "driver" : "other");
   }
+  if (role === "session" && status() === "replaced") process.exit(3);
   if (role === "session") return console.log("ready");
   if (role !== "check") {
     record(role);
@@ -287,6 +288,23 @@ describe.runIf(process.platform !== "win32")(
         expect(commands().filter((entry) => entry === "get_desktop_state")).toHaveLength(1);
       },
     );
+
+    it("#7299: a new main display needs a new picture, even at the same size, without stopping the bot", async () => {
+      const { host, commands, change, begin, stop } = desktop();
+      begin();
+      expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+      change("replaced");
+      expect(await host.perform(click, signal)).toEqual({ status: "stale" });
+      expect(commands()).not.toContain("click");
+      change("ready");
+      expect(await host.perform(key, signal)).toEqual({ status: "stale" });
+      expect(commands()).not.toContain("press_key");
+      expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+      expect(await host.perform(click, signal)).toEqual({ status: "confirmed" });
+      expect(commands().filter((entry) => entry === "sharing")).toHaveLength(2);
+      expect(commands().filter((entry) => entry === "click")).toHaveLength(1);
+      expect(stop).not.toHaveBeenCalled();
+    });
 
     it.each(["stop", "lost"])(
       "#3348: the Mac ends bot input between screenshots without an open viewer (%s)",

@@ -6,12 +6,19 @@
 
 extern const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp);
 
+// Exit 3 retires this stream only. No display, missing access and a locked Mac aren't a move.
+static BOOL changedDisplay(CGDirectDisplayID display, BOOL includeApp) {
+    CGDirectDisplayID main = CGMainDisplayID();
+    return main && main != display && !previewBlocked(main, includeApp);
+}
+
 API_AVAILABLE(macos(13.0))
 @interface Preview : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic, strong) CIContext *context;
 @property(nonatomic, strong) dispatch_semaphore_t ready;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL statusOnly;
+@property(nonatomic) CGDirectDisplayID display;
 @property(atomic, copy) NSString *frame;
 @property(nonatomic, strong) PairedFrame *paired;
 @end
@@ -21,6 +28,7 @@ API_AVAILABLE(macos(13.0))
     // The person can stop sharing between frame requests. Tell the parent immediately.
     if ([error.domain isEqualToString:SCStreamErrorDomain] && error.code == SCStreamErrorUserStopped)
         _exit(2);
+    if (self.statusOnly && changedDisplay(self.display, YES)) _exit(3);
     exit(1);
 }
 
@@ -71,12 +79,14 @@ static int captureDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp,
     if (includeApp && full) output.paired = [PairedFrame new];
     output.ready = dispatch_semaphore_create(0);
     output.statusOnly = statusOnly;
+    output.display = display;
     if (!statusOnly) output.context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
     __block SCStream *stream = nil;
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
         SCDisplay *screen = nil;
         for (SCDisplay *item in content.displays) if (item.displayID == display) screen = item;
+        if (changedDisplay(display, includeApp)) _exit(3);
         if (!screen || !screen.width || !screen.height || previewBlocked(display, includeApp)) exit(1);
         // Only the embedded viewer sits on this display. A paired viewer must see every
         // window that can receive its click, including the desktop app if it is open.
@@ -99,6 +109,9 @@ static int captureDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp,
         if (![stream addStreamOutput:output type:SCStreamOutputTypeScreen
                  sampleHandlerQueue:queue error:nil]) exit(1);
         [stream startCaptureWithCompletionHandler:^(NSError *failure) {
+            if ([failure.domain isEqualToString:SCStreamErrorDomain] && failure.code == SCStreamErrorUserStopped)
+                _exit(2);
+            if (failure && changedDisplay(display, includeApp)) _exit(3);
             if (failure) exit(1);
             if (statusOnly) dispatch_semaphore_signal(output.ready);
         }];
@@ -109,6 +122,7 @@ static int captureDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp,
     while (getchar() != EOF) {
         @autoreleasepool {
             if (statusOnly) {
+                if (changedDisplay(display, YES)) _exit(3);
                 const char *blocked = previewBlocked(display, YES);
                 puts(blocked ?: "ready");
                 fflush(stdout);
@@ -119,6 +133,7 @@ static int captureDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp,
                 ? [output.paired after:mach_absolute_time() until:dispatch_time(DISPATCH_TIME_NOW, wait)]
                 : output.frame;
             wait = NSEC_PER_SEC;
+            if (changedDisplay(display, includeApp)) _exit(3);
             const char *blocked = previewBlocked(display, includeApp);
             puts(blocked ?: (frame.UTF8String ?: "failed"));
             fflush(stdout);

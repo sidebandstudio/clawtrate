@@ -19,14 +19,15 @@ static BOOL placeOf(pid_t app, double place[4]) {
 
 // The app with the keyboard, its window with it (0 for none, -1 where it can't be told or a key would
 // land in Clawtrate, as `k` says it), the first
-// ordinary window and a dialog. Then each window in the picture from front to back with its place,
+// ordinary window, a dialog and the main display. Then each window in the picture from front to back with its place,
 // and 1 for an ordinary one, a panel or a dialog, 0 for a menu, a banner, the Dock or the desktop.
 // `-` when none of it can be told, `~` when it changed while the apps were asked, which can take a
 // while. The packaged driver comes to the front with its first picture and has no window: the app of
 // the window under it stands for it, and for no other program. No line break: the rest follows in
 // the same answer.
 static void windowsInFront(void) {
-    CGSize size = CGDisplayBounds(CGMainDisplayID()).size;
+    CGDirectDisplayID display = CGMainDisplayID();
+    CGSize size = CGDisplayBounds(display).size;
     Shown shown = {size.width, size.height};
     NSData *windows = screenWindows();
     const ScreenWindow *all = windows.bytes;
@@ -44,13 +45,14 @@ static void windowsInFront(void) {
     int64_t keyboard = keyboardAt(all, count, app, placeOf(app, place) ? place : NULL);
     if (!mayType(all, count, ownerOf(app))) keyboard = -1;
     NSData *then = screenWindows();
-    if (front != frontApp() || !sameWindows(all, count, then.bytes, then.length / sizeof(ScreenWindow), shown)) {
+    if (display != CGMainDisplayID() || front != frontApp() ||
+        !sameWindows(all, count, then.bytes, then.length / sizeof(ScreenWindow), shown)) {
         printf("~");
         return;
     }
     const ScreenWindow *top = firstAt(all, count, WINDOW_LAYER, app, shown);
     const ScreenWindow *dialog = firstAt(all, count, DIALOG_LAYER, app, shown);
-    printf("%d %lld %u %u", app, keyboard, top ? top->id : 0, dialog ? dialog->id : 0);
+    printf("%d %lld %u %u %u", app, keyboard, top ? top->id : 0, dialog ? dialog->id : 0, display);
     for (size_t i = 0; i < count; i++)
         if (inPicture(&all[i], shown))
             printf(";%u %.0f %.0f %.0f %.0f %d", all[i].id, all[i].x, all[i].y, all[i].width, all[i].height,

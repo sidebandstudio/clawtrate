@@ -1092,7 +1092,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         }
         const typed = typedSoFar(action, result);
         if (result.status === "stale" && action.action === "screenshot" && !signal.aborted)
-          return refuse("Windows moved while the picture was taken. Take another screenshot.");
+          return refuse("The screen changed while the picture was taken. Take another screenshot.");
         if (signal.aborted) {
           // Stop can end the turn before its program reports this call again. Only the
           // engine's ticket or returned receipt can put the count on a particular item.

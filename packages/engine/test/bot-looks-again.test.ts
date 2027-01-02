@@ -473,6 +473,71 @@ describe("#7296: a bot looks again before it goes on", () => {
     },
   );
 
+  it("#7299: switching displays during the first keyboard check discards the picture before returning it", async () => {
+    const checking = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<boolean>();
+    const back = vi.fn();
+    const { mac, host, landed, use } = standInMac("cG5n", undefined, {
+      held: () => back,
+      taken: () => {
+        checking.resolve();
+        return answer.promise;
+      },
+    });
+    mac.display = 123;
+    use();
+    now += 60_000;
+    const first = host.perform(shot, signal);
+    await checking.promise;
+    mac.display = 456;
+    host.displayChanged();
+    answer.resolve(true);
+    expect(await first).toEqual(stale);
+    expect(back).not.toHaveBeenCalled();
+    mac.focus = "TextEdit";
+    expect(await host.perform(click, signal)).toEqual(stale);
+    expect(await host.perform(key, signal)).toEqual(stale);
+    expect(landed).toEqual([]);
+    expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+    expect(await host.perform(click, signal)).toEqual(sent);
+  });
+
+  it("#7299: a different main display stops a piece still being typed and requires another look", async () => {
+    const { mac, does, looks, landed } = await looked();
+    mac.display = 123;
+    await looks();
+    const held = Promise.withResolvers<void>();
+    const checked = Promise.withResolvers<void>();
+    const closed = vi.fn();
+    mac.closed = closed;
+    mac.typing = (piece) => {
+      if (piece !== 2) return;
+      mac.display = 456;
+      mac.answering = checked.resolve;
+      return held.promise;
+    };
+
+    const typing = does(type(LINE));
+    await checked.promise;
+    // Let the monitor act on the answer. The driver still hasn't answered its typing call.
+    await new Promise<void>((done) => setImmediate(done));
+    try {
+      expect(closed).toHaveBeenCalledTimes(1);
+    } finally {
+      held.reject(new Error("Driver closed"));
+    }
+    expect(await typing).toEqual({ ...stale, typed: { count: 16, unsure: true } });
+    mac.answering = mac.typing = undefined;
+    // Even returning to the original display cannot make that picture current again.
+    mac.display = 123;
+    now += 5000;
+    expect(await does(type("more"))).toEqual(stale);
+    expect(await does(click)).toEqual(stale);
+    expect(landed).toHaveLength(2);
+    await looks();
+    expect(await does(type("more"))).toEqual(sent);
+  });
+
   it("#7296: a piece isn't sure when the keyboard was elsewhere for a moment while it was typed", async () => {
     const { mac, does, looks, landed } = await looked();
     mac.typing = (count) => {
@@ -687,6 +752,14 @@ describe("#7296: the helper's one answer right before an input", () => {
     expect(same([FORM], ["77 5 0 300 200 1"], 77)).toBe(false);
     // One that lets the press through came over it, and one elsewhere is gone.
     expect(same(["8 200 0 50 50 1", FORM], [MENU, FORM], 77)).toBe(true);
+  });
+
+  it("#7299: the same windows on a different main display invalidate the picture", () => {
+    const before = frontWindows(`501 77 77 0 123;${FORM}`)!;
+    const after = frontWindows(`501 77 77 0 456;${FORM}`)!;
+    expect(seenIn(before, before)).toEqual(before);
+    expect(seenIn(before, after)).toBeUndefined();
+    expect(before.keys).not.toBe(after.keys);
   });
 
   it("#7296: a picture shows for sure what was there before and after it", () => {
