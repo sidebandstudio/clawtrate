@@ -33,6 +33,9 @@ export const SWITCHES = {
   "windows-engine": "windows",
   "windows-probe": "windows",
   "windows-package": "windows-package",
+  "linux-package": "linux-package",
+  "linux-package-install": "linux-package",
+  "linux-launch": "linux-launch",
   keychain: "keychain",
 } as const;
 
@@ -115,7 +118,7 @@ export const ENGINE_PACKAGE_PATHS = [
   "packages/machines/**",
 ];
 
-// Both desktop installers include the engine. The updater tests build their own app.
+// Every desktop package includes the engine. The updater tests build their own app.
 export const DESKTOP_PACKAGE_PATHS = [
   ".github/workflows/ci.yml",
   "package.json",
@@ -143,6 +146,12 @@ export const DESKTOP_PACKAGE_PATHS = [
   ...ENGINE_PACKAGE_PATHS,
 ];
 
+// The Linux package job builds both Debian packages, which hold what the other installers do, and
+// reads each back with packaging/deb-check.ts. Its install job checks each with the scripts in
+// apps/desktop/packaging/linux. test/ci-linux-package-gate.test.ts checks the list against what the
+// build reaches. deb-check.ts checks the menu entry against the link scheme in chat-link.ts.
+export const LINUX_PACKAGE_PATHS = [...DESKTOP_PACKAGE_PATHS, "packages/core/src/chat-link.ts"];
+
 // The Mac's package job also runs the launch check. The gate test follows what that loads.
 export const MACOS_PACKAGE_PATHS = [
   ...DESKTOP_PACKAGE_PATHS,
@@ -158,6 +167,9 @@ export const MACOS_PACKAGE_PATHS = [
   "e2e-engine/bot-folder.ts",
   "e2e-engine/handed.ts",
 ];
+
+// The Linux launch job runs the same launch check, on an app the check builds itself.
+export const LINUX_LAUNCH_PATHS = [...MACOS_PACKAGE_PATHS];
 
 const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
@@ -246,6 +258,7 @@ export const WINDOWS_PATHS = [
   ...WINDOWS_SHARED,
   ...DESKTOP_TEST_PATHS,
   "e2e-packaged/global-setup.ts",
+  "e2e-packaged/linux.ts",
   "e2e-packaged/overlay-diagnostics.ts",
   // The machine and the app that stream-forward.windows.test.ts connects.
   "apps/desktop/test/machines/engine-box.ts",
@@ -637,6 +650,8 @@ const windowsInput = jobInputs(WINDOWS_PATHS);
 /** The Windows jobs run every test file with this name, whole. Adding one changes no list. */
 const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
+const inLinuxPackage = jobInputs(LINUX_PACKAGE_PATHS);
+const inLinuxLaunch = jobInputs(LINUX_LAUNCH_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
 const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
@@ -1017,6 +1032,8 @@ export function plan(run: Run): Decision {
   );
   set("windows", code.find(inWindows));
   set("windows-package", code.find(inWindowsPackage));
+  set("linux-package", code.find(inLinuxPackage));
+  set("linux-launch", code.find(inLinuxLaunch));
   set("visual", code.find(needsVisual));
   return decided;
 }

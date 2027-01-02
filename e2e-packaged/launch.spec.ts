@@ -69,6 +69,17 @@ import {
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
+import {
+  confinement,
+  DESKTOP_ENTRY,
+  desktopEntry,
+  INSTALLED_APP,
+  installedEntry,
+  processTree,
+  shownWindows,
+  stillRunning,
+  type TreeProcess,
+} from "./linux.ts";
 import { exitOf, overlayEvidence, reportedExit, type OverlayStep } from "./overlay-diagnostics.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
@@ -80,6 +91,7 @@ const RECORD = process.env.CLAWTRATE_PACKAGED_RECORD ?? "";
 /** Where the runner writes the first app's exit status once it has reaped it. */
 const APP_EXIT = process.env.CLAWTRATE_PACKAGED_EXIT ?? "";
 const WINDOWS = process.platform === "win32";
+const LINUX = process.platform === "linux";
 
 /** How long one press or one typed word in a copy's window may take. */
 const STEP_MS = 15_000;
@@ -105,6 +117,13 @@ function windowsProcessesAgain(): ReturnType<typeof windowsProcesses> {
     }
   }
 }
+
+/** The app's archive: inside the bundle on macOS, in `resources` beside the executable elsewhere. */
+const archive = () =>
+  join(
+    realpathSync(APP),
+    process.platform === "darwin" ? "Contents/Resources/app.asar" : "resources/app.asar",
+  );
 
 /** The app's direct children, as the system reports them: PID and full command line. */
 function helpers(parent = APP_PID): { pid: number; command: string }[] {
@@ -163,11 +182,7 @@ test.afterEach(() => overlay.after(test.info()));
 test("opens its window from the packaged app, connected to its own engine", async () => {
   expect(USER_DATA).toBe(realpathSync.native(USER_DATA));
   // The renderer is the one inside the app's archive, not the source tree.
-  const bundled = WINDOWS
-    ? decodeURI(
-        pathToFileURL(join(realpathSync(APP), "resources/app.asar/out/renderer/index.html")).href,
-      )
-    : `file://${realpathSync(APP)}/Contents/Resources/app.asar/out/renderer/index.html`;
+  const bundled = decodeURI(pathToFileURL(join(archive(), "out/renderer/index.html")).href);
   expect(decodeURI(page.url())).toBe(bundled);
   await expect(page).toHaveTitle("Clawtrate");
   // The engine listens on this computer only, and the window is on it from the start: no connect
@@ -227,13 +242,16 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     install: {
       kind: "unavailable-in-this-build",
       // An unsigned Windows build installs what its signed feed names; a signed one waits on #308.
-      reason: WINDOWS
-        ? signed
-          ? "windows-install-pending-trial"
-          : "no-verified-download"
-        : signed
-          ? "no-verified-download"
-          : "build-not-signed",
+      // A Linux app installs no update itself (build-info.ts).
+      reason: LINUX
+        ? "no-installer-path"
+        : WINDOWS
+          ? signed
+            ? "windows-install-pending-trial"
+            : "no-verified-download"
+          : signed
+            ? "no-verified-download"
+            : "build-not-signed",
     },
     lastAttempt: null,
   });
@@ -281,8 +299,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // On both, `chatOnScreen` says which chat is on screen, by its id, or none, and `setUnsent` says
-  // what the window holds that a quit would lose.
+  // On a Mac and on Windows, `chatOnScreen` says which chat is on screen, by its id, or none, and
+  // `setUnsent` says what the window holds that a quit would lose.
   // Only on a Mac, `haptic` asks for a tap on the trackpad, and `macPermissions` reads whether macOS
   // lets the app see and use the screen, and opens the page of each in System Settings.
   // `onRestartWarning` answers the menu with what a restart would lose (#8174). `draftCopy`, `draftsAre` and
@@ -292,7 +310,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // (#6863). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
-    "chatOnScreen",
+    ...(LINUX ? [] : ["chatOnScreen"]),
     "chooseFolder",
     "computerKeys",
     "copiedTheme",
@@ -674,8 +692,10 @@ test("starts with the update tracks compiled into the packaged app", async () =>
     expect(["not-checked", "offered", "nothing-newer"]).toContain(updates.state.kind);
     return;
   }
+  // Linux has no update the app can fetch, which it says before it looks for a track.
+  const reason = LINUX ? "unsupported-system" : "not-configured";
   expect(updates).toMatchObject({
-    state: { kind: "failed", stage: "check", reason: "not-configured" },
+    state: { kind: "failed", stage: "check", reason },
     selectedTrack: null,
   });
   const reply = await page.evaluate(
@@ -692,6 +712,17 @@ test("names its window Clawtrate, as Windows sees it", async () => {
   test.skip(!WINDOWS, "on macOS the page's title above is the window's title");
   // The window is shown once its page has painted; until then Windows reports no title.
   await expect.poll(() => mainWindowTitle(APP_PID), { timeout: 20_000 }).toBe("Clawtrate");
+});
+
+test("#6985: shows one window, titled Clawtrate, of the class its desktop entry is named for, as the X server has it", async () => {
+  test.skip(!LINUX, "the X server's view of the window is checked on Linux");
+  // A desktop finds the entry of a window's app by the window's class: `clawtrate` belongs to
+  // clawtrate.desktop. Read from the X server, each window of the app's process that a desktop
+  // lists, a tooltip left by the tests before aside; the window is shown once its page has painted.
+  const entry = DESKTOP_ENTRY.replace(/\.desktop$/, "");
+  await expect
+    .poll(() => shownWindows(APP_PID), { timeout: 20_000 })
+    .toEqual([{ title: "Clawtrate", class: [entry, entry] }]);
 });
 
 test("F-523: the Windows menu stays clear of the caption buttons at launch and after reload", async () => {
@@ -751,7 +782,12 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
 });
 
 test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {
-  test.skip(!WINDOWS, "the macOS dock badge is not read from outside yet");
+  test.skip(
+    !WINDOWS,
+    LINUX
+      ? "the count a Linux desktop shows on the app's icon is not read from outside yet"
+      : "the macOS dock badge is not read from outside yet",
+  );
   // Two phases, each with room for two of the slowest reads.
   test.setTimeout(150_000);
   // The page reports the count through the bridge, as the renderer does for
@@ -819,6 +855,33 @@ test("hands a second launch to the running app instead of starting another", asy
 });
 
 test("#103: the system opens Clawtrate's links with this app, by the command the app reads", () => {
+  if (LINUX) {
+    // Only the package installs the desktop entry that names the scheme; a folder that was never
+    // installed has none.
+    test.skip(
+      realpathSync(APP) !== INSTALLED_APP,
+      `the package installs the app in ${INSTALLED_APP}; this one was never installed`,
+    );
+    // As a new account sees the system: the run's home has no choices of its own.
+    const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+    const text = installedEntry(place.env);
+    expect(text, `the installed ${DESKTOP_ENTRY}`).not.toBeNull();
+    const entry = desktopEntry(text!);
+    expect(entry.get("Type")).toBe("Application");
+    expect(entry.get("MimeType")?.split(";")).toContain(`x-scheme-handler/${CHAT_LINK_SCHEME}`);
+    // The app, then `--` and the link: what `linkArgument` reads (src/main/links.ts).
+    const command = entry.get("Exec");
+    const parts = /^"?(\/[^"\s]+)"? -- %u$/.exec(command ?? "");
+    expect(parts, `the entry's command: ${command}`).not.toBeNull();
+    expect(realpathSync(parts![1]!)).toBe(realpathSync(packagedExecutable(APP)));
+    const chosen = execFileSync(
+      "xdg-mime",
+      ["query", "default", `x-scheme-handler/${CHAT_LINK_SCHEME}`],
+      { env: place.env, encoding: "utf8" },
+    );
+    expect(chosen.trim(), "the system's choice for the scheme").toBe(DESKTOP_ENTRY);
+    return;
+  }
   if (!WINDOWS) {
     // macOS reads the scheme from the bundle and hands each link over as `open-url`.
     const types = execFileSync(
@@ -1001,6 +1064,26 @@ test("runs its renderer in the operating system's sandbox", () => {
     expect(levels.get(APP_PID), "integrity level of the main process").toBeGreaterThan(0);
     return;
   }
+  if (LINUX) {
+    // On Linux Chromium confines each renderer with a seccomp-BPF filter in a PID namespace
+    // of its own, whether user namespaces or the setuid chrome-sandbox helper made it. The kernel's
+    // account of each process, read from outside it, shows both: a sandboxed renderer's seccomp
+    // mode is 2 and it has a PID in two namespaces or more, while an unsandboxed process, the main
+    // one here, has no filter and one PID. The renderers run under Chromium's zygotes, not under
+    // the app, so every process under the app is looked at.
+    const renderers = processTree(APP_PID).filter(({ command }) =>
+      /\s--type=renderer(\s|$)/.test(command),
+    );
+    expect(renderers.length, "the app's renderer processes").toBeGreaterThan(0);
+    for (const { pid, command } of renderers) {
+      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
+      const { seccomp, nspid } = confinement(pid);
+      expect(seccomp, `seccomp mode of renderer ${pid}`).toBe(2);
+      expect(nspid.length, `PID namespaces of renderer ${pid}`).toBeGreaterThanOrEqual(2);
+    }
+    expect(confinement(APP_PID), "the main process").toEqual({ seccomp: 0, nspid: [APP_PID] });
+    return;
+  }
   // The page having no Node globals says nothing about the sandbox; context
   // isolation alone gives that. So the evidence is the renderer process
   // itself, from outside it. Its launch arguments show how Chromium started
@@ -1033,25 +1116,23 @@ test("F-143: the Mac app includes both computer executables and leaves the stage
   }
 });
 
-test("#6292: the Mac app's own engine carries the sender its build was given, and no other", () => {
+test("#6292: the app's own engine carries the sender its build was given, and no other", () => {
   const sender = process.env.CLAWTRATE_PACKAGED_SENDER;
   test.skip(sender === undefined, "Only a check build made here is given one");
-  const scripts = appScripts(join(realpathSync(APP), "Contents/Resources/app.asar"));
+  const scripts = appScripts(archive());
   expect(scripts.some((text) => holdsLiteral(text, sender!))).toBe(true);
   expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
 });
 
 test("#8605: a package made outside a release doesn't hold the address a release notifies through", () => {
-  const resources = WINDOWS ? "resources" : "Contents/Resources";
-  const scripts = appScripts(join(realpathSync(APP), resources, "app.asar"));
+  const scripts = appScripts(archive());
   expect(scripts).not.toEqual([]);
   expect(scripts.filter((text) => text.includes(PUSH_SENDER_URL))).toEqual([]);
 });
 
 test("a package made with CLAWTRATE_APPS=off has an engine without apps, and its window shows none", async () => {
   test.skip(!appsAskedOff(process.env.CLAWTRATE_APPS), "Only for a package made with apps off");
-  const resources = WINDOWS ? "resources" : "Contents/Resources";
-  expect(appsProblem(join(realpathSync(APP), resources, "app.asar"), "off")).toBeUndefined();
+  expect(appsProblem(archive(), "off")).toBeUndefined();
   const { state } = await hello();
   expect(state.connection).toMatchObject({ status: "connected", apps: false });
   expect(state.apps).toBeUndefined();
@@ -1153,6 +1234,30 @@ test("stays on its own content", async () => {
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
+test("#6985: a Linux copy quit with SIGTERM exits 0 and leaves none of its processes, its zygotes included", async () => {
+  test.skip(!LINUX, "the zygotes are Chromium's on Linux");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "quit-")),
+  );
+  let tree: TreeProcess[] = [];
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (_shown, pid) => {
+      tree = processTree(pid);
+      // They name no data folder: a look for the copy's folder alone would miss them.
+      expect(
+        tree.filter(({ command }) => /\s--type=zygote(\s|$)/.test(command)).length,
+        "the copy's zygotes",
+      ).toBeGreaterThan(0);
+    },
+  );
+  // withCopy sent SIGTERM, as the system does at logout, and saw the copy exit 0 within 15
+  // seconds and every process under it end within 10 seconds after.
+  expect(stillRunning(tree), "the copy's processes, still running").toEqual([]);
+});
+
 test("F-393: checking spelling asks for no dictionary", async () => {
   // Windows checks spelling with its own checker. For a language it has no
   // checker for, Chromium falls back to a Hunspell dictionary and downloads it
@@ -1163,6 +1268,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
   // it starts. Its network log, complete once it has quit, shows every
   // request, and none may be for a dictionary, from a host or from a file.
   // macOS builds no Hunspell fallback, so nothing asks for one there either.
+  // On Linux Hunspell is the only checker, so the copy would ask for Faroese's
+  // dictionary there too, as for any language.
   test.setTimeout(120_000);
   // A new folder each time: one that already holds a dictionary never asks for it.
   const spelling = realpathSync.native(
@@ -1731,8 +1838,8 @@ async function withCopy(
   starting?: (port: number) => Promise<void>,
   forced = false,
 ) {
-  // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
-  // a sandbox of its own, as the Keychain check's launches do. Windows reads no
+  // macOS and Linux keep a sandboxed app's data in its sandbox's folder, so the copy
+  // gets a sandbox of its own, as the Keychain check's launches do. Windows reads no
   // sandbox and keeps its data in the folder the launch names, so the copy names
   // one under `dir` and passes the run's sandbox, as the second launch does. A
   // later copy in the same `dir` opens the data the one before it left.
@@ -1785,6 +1892,9 @@ async function withCopy(
   });
   let view: Browser | undefined;
   let left: number[];
+  // On Linux, the copy and every process under it as its quit begins: Chromium's zygotes don't
+  // name the data folder, so only this finds them.
+  let tree: TreeProcess[] = [];
   try {
     const port = await debuggingPort(data, copy);
     await starting?.(port);
@@ -1805,6 +1915,7 @@ async function withCopy(
         })
         .toBe("Clawtrate");
     await check(shown, copy.pid!);
+    if (LINUX) tree = processTree(copy.pid!);
     // With `forced` it is ended below, as a person's Force Quit does.
     if (!forced) {
       if (WINDOWS) await runsEnded(async () => (await hello(shown)).state);
@@ -1831,8 +1942,9 @@ async function withCopy(
     }
     // Its helpers end by themselves once it has. Any left fail the test, listed
     // but not ended: only the copy was started here.
-    for (let i = 0; i < 50 && processesUsing(data).length > 0; i += 1) await sleep(200);
-    left = processesUsing(data);
+    const running = () => [...new Set([...processesUsing(data), ...stillRunning(tree)])];
+    for (let i = 0; i < 50 && running().length > 0; i += 1) await sleep(200);
+    left = running();
   }
   expect(left, "the copy's processes end within 10 seconds of it").toEqual([]);
 }

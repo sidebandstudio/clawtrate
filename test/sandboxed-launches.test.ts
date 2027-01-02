@@ -3,16 +3,25 @@
 // computer (docs/development/setup.md). Every launch of the packaged app the
 // launch check makes carries `--clawtrate-setup-sandbox`.
 import { ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   exitedWithin,
   launchArgs,
   launchPlace,
   recordExit,
   reportExit,
+  setupSandbox,
   windowsQuitProblem,
   withCheckBundle,
 } from "../e2e-packaged/global-setup.ts";
@@ -108,6 +117,69 @@ describe("the packaged app's launches", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("#6985: on Linux, puts the app's XDG folders in the run's own, keeps the X server and the session bus, and leaves out a Wayland session", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-linux-place-"));
+    try {
+      const { env } = launchPlace(dir, "linux", {
+        PATH: "/usr/bin",
+        DISPLAY: ":99",
+        XAUTHORITY: "/tmp/xvfb-run.abc/Xauthority",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/dbus-abc",
+        WAYLAND_DISPLAY: "wayland-0",
+        XDG_SESSION_TYPE: "wayland",
+        XDG_CONFIG_HOME: "/inherited/.config",
+        XDG_DATA_HOME: "/inherited/.local/share",
+        XDG_CACHE_HOME: "/inherited/.cache",
+        XDG_STATE_HOME: "/inherited/.local/state",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+      });
+      const home = join(dir, "home");
+      const tmp = join(dir, "tmp");
+      const folders = {
+        XDG_CONFIG_HOME: join(home, ".config"),
+        XDG_DATA_HOME: join(home, ".local", "share"),
+        XDG_CACHE_HOME: join(home, ".cache"),
+        XDG_STATE_HOME: join(home, ".local", "state"),
+        XDG_RUNTIME_DIR: join(dir, "runtime"),
+      };
+      expect(env).toEqual({
+        PATH: "/usr/bin",
+        DISPLAY: ":99",
+        XAUTHORITY: "/tmp/xvfb-run.abc/Xauthority",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/dbus-abc",
+        HOME: home,
+        ...folders,
+        TMPDIR: tmp,
+        TEMP: tmp,
+        TMP: tmp,
+      });
+      for (const folder of Object.values(folders)) {
+        expect(statSync(folder).isDirectory(), folder).toBe(true);
+        if (process.platform !== "win32") expect(statSync(folder).mode & 0o777, folder).toBe(0o700);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Windows keeps no mode bits.
+  it.runIf(process.platform !== "win32")(
+    "#6985: puts the app's setup sandbox in folders no other account can write to, whatever the umask",
+    () => {
+      // A group may write what this account makes under 002, the umask of an Ubuntu desktop's
+      // user, and the app keeps no update under such a folder.
+      const umask = process.umask(0o002);
+      onTestFinished(() => void process.umask(umask));
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), "clawtrate-setup-place-")));
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      const { appData } = setupSandbox(dir, "e2e-0123abcd");
+      const folders: string[] = [];
+      for (let folder = appData; folder !== dir; folder = dirname(folder)) folders.push(folder);
+      expect(folders).toHaveLength(3);
+      for (const folder of folders) expect(statSync(folder).mode & 0o777, folder).toBe(0o700);
+    },
+  );
 
   it("always carry the sandbox switch, beside the data folder and the debugging port", () => {
     expect(launchArgs("/data", "/tmp/run/sandbox.json", "/checkout")).toEqual([

@@ -20,6 +20,23 @@ pnpm desktop
 
 This builds and starts the Electron app on its engine. The first run downloads the Electron binary. A development build is never a person's own launch, so its engine gets the scripted agent and a data folder of its own, a fresh temporary one unless the launch names one, and it never imports, installs or signs in from your home ([The engine in the desktop app](../engine-v2.md#in-the-desktop-app)). `CLAWTRATE_REAL_AGENTS=codex` or `claude` swaps in that one real agent program, signed in as it already is on your computer.
 
+### On Linux
+
+Chromium runs each page in the operating system's sandbox, and Electron stops rather than start without one. On Linux the sandbox needs user namespaces or a `chrome-sandbox` helper that root owns with mode 4755. Ubuntu 24.04 lets only programs that AppArmor allows make user namespaces, so there the Electron that `pnpm desktop` downloads stops at once and says its helper is not configured correctly. Give your checkout's own helper to root, and again after each Electron upgrade, which downloads a new one:
+
+```bash
+sudo chown root:root apps/desktop/node_modules/electron/dist/chrome-sandbox
+sudo chmod 4755 apps/desktop/node_modules/electron/dist/chrome-sandbox
+```
+
+Never start it with `--no-sandbox`. Without a desktop, as over SSH, give it an X server and a session bus of its own. `xvfb-run` comes with the `xvfb` package:
+
+```bash
+dbus-run-session -- xvfb-run -a pnpm desktop
+```
+
+[Testing](testing.md#the-desktop-checks-on-linux) says how to run the packaged app's check on Linux.
+
 ### Checking Dictate on a Mac
 
 The packaged window check uses `--clawtrate-test-dictate` in a setup sandbox. An in-memory stand-in answers the app with sample words and failures, after the check turns on Show microphone in Settings → Voice. A setup sandbox never starts the Mac speech helper or asks for microphone access, and without the flag it has no Dictate at all. A development build has no helper, so it has no Dictate either.

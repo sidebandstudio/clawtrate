@@ -1,6 +1,7 @@
 // The packaging configuration: what is shipped, and that signing is chosen by
 // the environment alone.
 import { FuseV1Options } from "@electron/fuses";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -229,7 +230,7 @@ describe("packaging configuration", () => {
   });
 
   it("turns off Node's own entry points in the shipped binary", () => {
-    for (const platform of ["darwin", "win32"]) {
+    for (const platform of ["darwin", "win32", "linux"]) {
       const config = fuses(platform) as Record<number, unknown>;
       expect(config[FuseV1Options.RunAsNode]).toBe(false);
       expect(config[FuseV1Options.EnableNodeOptionsEnvironmentVariable]).toBe(false);
@@ -287,11 +288,67 @@ describe("packaging configuration", () => {
       );
       expect(await fuseMismatches(binary, "win32")).toEqual([]);
       writeFileSync(binary, Buffer.concat([Buffer.from(FUSE_SENTINEL), Buffer.from([1, 8])]));
-      await expect(fuseMismatches(binary, "win32")).rejects.toThrow("fuse wire is truncated");
+      await expect(fuseMismatches(binary, "win32")).rejects.toThrow("fuse wire cut short");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("#6985: reads a Linux executable's fuses from the ELF program itself, and refuses a script in its place", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-fuses-"));
+    const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
+    const wire = (fuses: string) =>
+      Buffer.concat([
+        Buffer.from(FUSE_SENTINEL),
+        Buffer.from([1, fuses.length]),
+        Buffer.from(fuses),
+      ]);
+    try {
+      const binary = join(dir, "clawtrate");
+      // As packaging flips them on Linux, past the first part the reader takes: Node's entry
+      // points off, and the app loaded only from its archive, unchecked by hash.
+      writeFileSync(binary, Buffer.concat([elf, Buffer.alloc(4 * 1024 * 1024), wire("00000101")]));
+      expect(await fuseMismatches(binary, "linux")).toEqual([]);
+      // Electron's defaults, as a binary nobody flipped has them.
+      writeFileSync(binary, Buffer.concat([elf, wire("10110001")]));
+      expect(await fuseMismatches(binary, "linux")).toEqual([
+        "RunAsNode",
+        "EnableNodeOptionsEnvironmentVariable",
+        "EnableNodeCliInspectArguments",
+        "OnlyLoadAppFromAsar",
+      ]);
+      // A script that starts the app is not the app, whatever it holds.
+      writeFileSync(binary, Buffer.concat([Buffer.from("#!/bin/sh\n"), wire("00000101")]));
+      await expect(fuseMismatches(binary, "linux")).rejects.toThrow("not an ELF file");
+      writeFileSync(binary, Buffer.concat([elf, Buffer.from(FUSE_SENTINEL), Buffer.from([1, 8])]));
+      await expect(fuseMismatches(binary, "linux")).rejects.toThrow(
+        "The Linux executable has its fuse wire cut short",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#6985: packages the Linux app on Linux alone, and builds the launch check's app only into an absolute folder", () => {
+    const usage = "usage: node packaging/build.ts linux [--check <absolute folder>]";
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [join(APP, "packaging/build.ts"), "linux", ...args], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH },
+      });
+    // Each of these stops before anything is read or built.
+    if (process.platform !== "linux") {
+      const bare = run();
+      expect(bare.stderr).toContain("The Linux app is packaged on Linux.");
+      expect(bare.status).toBe(1);
+      return;
+    }
+    for (const args of [["--check"], ["--check", "out"], ["--deb"]]) {
+      const refused = run(...args);
+      expect(refused.stderr, args.join(" ")).toContain(usage);
+      expect(refused.status, args.join(" ")).toBe(2);
+    }
+  }, 30_000);
 
   it("loads the app only from its archive, checked against its hash, on macOS and Windows", () => {
     for (const platform of ["darwin", "win32"]) {

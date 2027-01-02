@@ -3,6 +3,7 @@
 import type { AppSettingAnswer, AppSettingAsk, NoticeState, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  clockLocale,
   clockName,
   NOTIFICATION_SETTINGS,
   notificationSettings,
@@ -358,5 +359,17 @@ describe("#3873: a bot changes the notifications of the device it was asked from
     expect([ten, half].map((at) => clockName(at, { locale: "en-GB" }))).toEqual(["22:00", "07:30"]);
     expect(clockName(ten, { locale: "en-US", hour12: false })).toBe("22:00");
     expect(clockName(ten, { locale: "en-GB", hour12: true })).toBe("10 pm");
+  });
+
+  it("#6985: a Linux locale's POSIX modifier is left out of the tag a time is written in", () => {
+    // Where LANG is C.UTF-8, Electron gives Linux's locale as en-US@posix, which Intl refuses.
+    expect(() => clockName({ hour: 8, minute: 0 }, { locale: "en-US@posix" })).toThrow(RangeError);
+    expect(clockLocale("en-US@posix")).toBe("en-US");
+    expect(clockName({ hour: 8, minute: 0 }, { locale: clockLocale("en-US@posix")! })).toBe("8 AM");
+    expect(clockLocale("sr-RS@latin")).toBe("sr-RS");
+    expect(clockLocale("de-DE")).toBe("de-DE");
+    // None at all, or one no tag can be made of, leaves the device's own.
+    expect(clockLocale("")).toBeUndefined();
+    expect(clockLocale("en_US")).toBeUndefined();
   });
 });

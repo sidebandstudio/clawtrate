@@ -30,6 +30,17 @@ it("propagates other debugging port read errors immediately", async () => {
   await expect(debuggingPort("profile", new ChildProcess())).rejects.toBe(denied);
 });
 
+it("#6985: stops waiting for the debugging port once a signal has ended the app", async () => {
+  vi.mocked(readFileSync).mockImplementation(() => {
+    throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  });
+  // As Chromium ends itself on Linux when it finds no sandbox it can use.
+  const app = new ChildProcess();
+  Object.defineProperty(app, "signalCode", { value: "SIGTRAP" });
+  await expect(debuggingPort("profile", app)).rejects.toThrow("the app exited with SIGTRAP");
+  expect(readFileSync).toHaveBeenCalledTimes(1);
+});
+
 it("waits while Chromium's debugging port file is empty or partly written", async () => {
   vi.mocked(readFileSync)
     .mockReturnValueOnce("")

@@ -35,6 +35,18 @@ export const NOTIFICATION_SETTINGS = [
 export const clockName = ({ hour, minute }: ClockTime, style: ClockStyle): string =>
   timeWords(new Date(2000, 0, 1, hour, minute), style);
 
+/**
+ * The system's locale as a tag a clock can be written in, or none. On Linux it can carry a POSIX
+ * modifier, as `en-US@posix` does where LANG is C.UTF-8, and a time written in it would throw.
+ */
+export function clockLocale(system: string): string | undefined {
+  try {
+    return Intl.getCanonicalLocales(system.split("@")[0])[0];
+  } catch {
+    return undefined;
+  }
+}
+
 const two = (n: number) => String(n).padStart(2, "0");
 const timesOf = ({ from, to }: QuietHours) =>
   [from, to].map(({ hour, minute }) => `${two(hour)}:${two(minute)}`).join("-");

@@ -160,7 +160,7 @@ import {
 } from "./notifications.ts";
 import { openSystemNotifications } from "./open-system-notifications.ts";
 import { removeWindowsToasts, windowsNotificationSetting } from "./windows-toast-history.ts";
-import { notificationSettings } from "./notification-settings.ts";
+import { clockLocale, notificationSettings } from "./notification-settings.ts";
 import { openExternally, openPage } from "./open-page.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
@@ -530,11 +530,11 @@ function fromAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">):
 
 /** How this computer writes a time of day, as the times in Settings do. */
 const clockHere = (): ClockStyle => {
-  const locale = app.getSystemLocale();
+  const locale = clockLocale(app.getSystemLocale());
   const chosen = (key: string) =>
     process.platform === "darwin" && systemPreferences.getUserDefault(key, "boolean");
   return {
-    ...(locale !== "" && { locale }),
+    ...(locale !== undefined && { locale }),
     // 12 or 24 hours where the person chose other than their region's.
     ...(chosen("AppleICUForce24HourTime")
       ? { hour12: false }
@@ -1017,11 +1017,12 @@ function lockDownSession(): void {
   const ses = session.defaultSession;
   // For a language Windows has no spell checker for, Chromium downloads a
   // dictionary from Google's servers, and the filter below never sees that
-  // request. Until the person can choose such a download (F-393), Windows
-  // checks no spelling: with no languages, Chromium loads no checker and asks
-  // for no dictionary. macOS downloads none. Linux, where Hunspell is the only
-  // checker, keeps Chromium's download.
-  if (process.platform === "win32") ses.setSpellCheckerLanguages([]);
+  // request. On Linux Hunspell is the only checker, so it downloads one for
+  // every language. Until the person can choose such a download (F-393),
+  // Windows and Linux check no spelling: with no languages, Chromium loads no
+  // checker and asks for no dictionary. macOS downloads none.
+  if (process.platform === "win32" || process.platform === "linux")
+    ses.setSpellCheckerLanguages([]);
   ses.webRequest.onBeforeRequest((details, callback) => {
     const allowed =
       isAppContent(details.url) ||
