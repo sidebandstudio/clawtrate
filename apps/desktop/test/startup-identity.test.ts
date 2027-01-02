@@ -4728,44 +4728,75 @@ describe("Clawtrate links and the window once the app quits", () => {
 
 describe("#9494: the menu bar icon macOS may never finish", () => {
   /**
-   * A person's own start on macOS 26, and what it gives the thread beside its icon. `meanwhile` is
-   * what happens while the start waits for the engine's word.
+   * A person's own start on macOS 26, and what it gives the thread beside its icon. `before` is what
+   * happens before the icon is due, and `meanwhile` while the engine is asked what its bots do.
    */
-  async function ownStart(meanwhile?: () => void) {
+  async function ownStart({
+    before,
+    meanwhile,
+    system = "26.6.2",
+    atLogin = false,
+  }: {
+    before?: () => unknown;
+    meanwhile?: () => unknown;
+    system?: string;
+    atLogin?: boolean;
+  } = {}) {
     const { resolveSetupLaunch } = await import("../src/setup/sandbox.ts");
     vi.mocked(resolveSetupLaunch).mockReturnValueOnce({ kind: "production" });
     recorded.chromiumSwitches.push("use-mock-keychain");
     for (const [name, value] of [
       ["resourcesPath", join(dataDir, "Contents", "Resources")],
-      ["getSystemVersion", () => "26.6.2"],
+      ["getSystemVersion", () => system],
     ] as const) {
-      const before = Object.getOwnPropertyDescriptor(process, name);
+      const own = Object.getOwnPropertyDescriptor(process, name);
       Object.defineProperty(process, name, { configurable: true, value });
       onTestFinished(() => {
-        if (before) Object.defineProperty(process, name, before);
+        if (own) Object.defineProperty(process, name, own);
         else Reflect.deleteProperty(process, name);
       });
     }
     const { app } = await import("electron");
-    Object.assign(app, { getLoginItemSettings: () => ({ status: "enabled" }) });
+    Object.assign(app, {
+      getLoginItemSettings: () => ({ status: "enabled", wasOpenedAtLogin: atLogin }),
+    });
     recorded.tasksRead = true;
     const read = vi.spyOn(await import("../src/main/menu-bar.ts"), "caughtUp");
-    if (meanwhile) read.mockImplementation(async () => (meanwhile(), true));
+    if (meanwhile) read.mockImplementation(async () => (await meanwhile(), true));
     const watch = await import("../src/main/icon-watch.ts");
     const { makeIcon } = watch;
     const icons = vi.spyOn(watch, "makeIcon").mockImplementation((...icon) => {
       atIcon = pauses();
       makeIcon(...icon);
     });
+    // The one wait for the icon is over when the test says so.
+    let due: (() => void) | undefined;
+    const wait = globalThis.setTimeout;
+    const waits = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((run: () => void, ms?: number, ...rest: []) =>
+        ms === watch.ICON_LATER_MS ? wait(() => (due = run), 0) : wait(run, ms, ...rest)) as never);
     onTestFinished(() => {
       icons.mockRestore();
       read.mockRestore();
+      waits.mockRestore();
     });
     atIcon = [];
     await startUp("darwin", true);
-    for (let turn = 0; turn < 20; turn += 1) await new Promise((next) => setTimeout(next, 5));
+    await turns();
+    await before?.();
+    await turns();
+    early = { icons: recorded.trayCreated, asked: pauses() };
+    due?.();
+    await turns();
     return icons.mock.calls[0]?.[1];
   }
+  const turns = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await new Promise((next) => setImmediate(next));
+    await new Promise((next) => setTimeout(next, 30));
+  };
+  /** The icons there, and what the engine was told, right before the icon was due. */
+  let early: { icons: number; asked: string[] };
   /** What the engine was told by the time the icon was asked for. */
   let atIcon: string[];
   const pauses = () => recorded.runtimeUse.filter((use) => use.startsWith("engine.pauseRuns"));
@@ -4782,32 +4813,92 @@ describe("#9494: the menu bar icon macOS may never finish", () => {
     expect(pauses()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
   });
 
-  it("#9494: a start whose window goes before its icon lets its bots go on", async () => {
-    expect(await ownStart(() => close(recorded.windows[0]!))).toBeUndefined();
-    expect(recorded.trayCreated).toBe(0);
+  it("#9494: until its icon is made a start holds new runs, whatever the engine says meanwhile, and the page has its chats", async () => {
+    let hello: Promise<{ state: ClawtrateState }>;
+    await ownStart({
+      before: () => {
+        recorded.store!.update((state) => ({ ...state, tasksByBot: { a: [] } }));
+        const sender = recorded.windows[0]!.webContents;
+        hello = recorded.handlers.get("clawtrate:hello")!({ sender }) as typeof hello;
+      },
+    });
+    expect(early).toEqual({ icons: 0, asked: ["engine.pauseRuns true"] });
+    expect((await hello!).state.tasksByBot).toEqual({ a: [] });
+    expect(recorded.trayCreated).toBe(1);
     expect(pauses()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
   });
 
-  it("#9494: no bot starts again when the person logs out before the icon", async () => {
-    await ownStart(() => emit("shutdown"));
+  it("#9494: with a bot at work already a start holds none, and its icon still comes later", async () => {
+    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
+    expect(await ownStart()).toBeNull();
+    expect(early).toEqual({
+      icons: 0,
+      asked: ["engine.pauseRuns true", "engine.pauseRuns false"],
+    });
+    expect(recorded.trayCreated).toBe(1);
+  });
+
+  it("#9494: before macOS 26 the icon comes with the start, and holds no bot", async () => {
+    await ownStart({ system: "15.7.7" });
+    expect(early).toEqual({ icons: 1, asked: [] });
+    expect([recorded.trayCreated, pauses()]).toEqual([1, []]);
+  });
+
+  it("#9494: a start at login that nobody opens gets its icon, also with no word from the engine", async () => {
+    const silent = () => Promise.reject(new Error("The engine is gone."));
+    expect(await ownStart({ atLogin: true, meanwhile: silent })).toBeNull();
+    expect(early.icons).toBe(0);
+    expect([recorded.windows.length, recorded.dockVisible]).toEqual([0, false]);
+    expect([recorded.trayCreated, recorded.quits]).toEqual([1, 0]);
+    expect(pauses()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
+  });
+
+  it("#9494: a window closed before the icon is put away, the Dock brings it back, and a start ended then comes back closed", async () => {
+    const watch = await ownStart({
+      before: () => {
+        recorded.windows[0]!.close();
+        emit("window-all-closed");
+      },
+    });
+    const [window] = recorded.windows as [FakeWindow];
+    expect([window.closed, window.visible, recorded.quits]).toEqual([false, false, 0]);
+    expect([recorded.dockVisible, recorded.trayCreated]).toEqual([true, 1]);
+    expect(watch).toEqual({ app: dataDir, mark: mark(), closed: true });
+    emit("activate", {}, false);
+    expect([window.visible, recorded.windows.length]).toEqual([true, 1]);
+  });
+
+  it.each([
+    ["a quit", "before", () => quit()],
+    ["a quit", "meanwhile", () => quit()],
+    ["an update's restart", "before", () => emit("before-quit-for-update")],
+    ["an update's restart", "meanwhile", () => emit("before-quit-for-update")],
+  ])("#9494: %s %s brings no icon, and lets no bot start", async (_what, when, ends) => {
+    await ownStart({ [when]: ends });
+    expect(recorded.trayCreated).toBe(0);
     expect(pauses()).toEqual(["engine.pauseRuns true"]);
   });
 
-  it("#9494: what the engine says before the icon reaches the page", async () => {
-    let hello: Promise<{ state: ClawtrateState }>;
-    await ownStart(() => {
-      const sender = recorded.windows[0]!.webContents;
-      hello = recorded.handlers.get("clawtrate:hello")!({ sender }) as typeof hello;
-      recorded.store!.update((state) => ({ ...state, tasksByBot: { a: [] } }));
+  it("#9494: a bot that takes the Mac before the icon is due shows Stop at once, and the usual icon still comes", async () => {
+    const make = vi.spyOn(await import("../src/main/menu-bar-item.ts"), "createMenuBarItem");
+    onTestFinished(() => make.mockRestore());
+    let shown: (string | undefined)[] = [];
+    await ownStart({
+      before: () => {
+        const item = make.mock.results[0]!.value;
+        item.activity({ kind: "bot", name: "Otto", stop: vi.fn() });
+        shown = recorded.tray!.map(({ label }) => label);
+        item.activity(null);
+        expect(recorded.tray).toBeNull();
+      },
     });
-    expect((await hello!).state.tasksByBot).toEqual({ a: [] });
+    expect(shown).toContain("Stop computer use");
+    expect(recorded.tray!.map(({ label }) => label)).toContain("Open Clawtrate");
   });
 
-  it("#9494: a start with a bot at work isn't watched", async () => {
-    recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
-    expect(await ownStart()).toBeNull();
-    expect(recorded.trayCreated).toBe(1);
-    expect(pauses()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
+  it("#9494: no bot starts again when the person logs out before the icon", async () => {
+    await ownStart({ meanwhile: () => emit("shutdown") });
+    expect(pauses()).toEqual(["engine.pauseRuns true"]);
   });
 
   it("#9494: opened again, Clawtrate has its window and Dock icon and no menu bar icon, but Stop while a bot uses the Mac", async () => {

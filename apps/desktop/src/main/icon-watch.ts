@@ -1,6 +1,7 @@
 // On macOS 26 the call that makes the menu bar icon sometimes never returns (#9494). The main
-// thread stands in it, so the app has no window and no Quit, and nothing wakes it. A thread beside
-// it (icon-watch-thread.ts) ends such a start and has the app opened again, once, with no icon.
+// thread stands in it, so nothing in the app answers any more, and nothing wakes it. The icon is
+// made a moment after the start, when that was not seen. A thread beside it (icon-watch-thread.ts)
+// still ends a start that stands and has the app opened again, once, with no icon.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -10,13 +11,19 @@ import { pausedAndRead } from "./menu-bar.ts";
 /** How often a start may be ended for its icon: a start that stands again sooner is left as it is. */
 export const REOPEN_ICON_MS = 10 * 60_000;
 
+/** How long after the start the icon is made, where it can stand still. */
+export const ICON_LATER_MS = 1_500;
+
+/** The longest new runs are held for the icon (`holdForIcon`). */
+export const HOLD_ICON_MS = 5_000;
+
 /** What the thread needs to end this start and open the app again. */
 export interface IconWatch {
   /** The running bundle. */
   app: string;
   /** Kept in the data folder for the next start (`afterIconStood`). */
   mark: string;
-  /** Opened with no window, at login or after an update: it comes back with none. */
+  /** With no window, as at login or after an update, or one put away: it comes back with none. */
   closed: boolean;
   /** The length of each of the thread's waits, and what opens the app; for tests. */
   step?: number;
@@ -54,29 +61,45 @@ export function afterIconStood(
 }
 
 /**
- * Whether this start may be ended for its icon: no bot is at work, by what the engine says (`read`)
- * once none can start any more. They start again in the turn after the one this answers in, which
- * makes the icon, whatever became of it. Only a start that stands still never gets there. While
- * something else holds them or ends the app (`held`), they are left to that.
+ * Holds new runs from the start until its icon is made, and says then whether the start may be ended
+ * for it: no bot was at work, by what the engine said (`read`) once none could start any more. They
+ * start again in the turn after that answer, which makes the icon, whatever became of it. Only a
+ * start that stands still never gets there. They are let go sooner when a bot is at work already or
+ * the engine doesn't say, and after `most` at the latest: such a start isn't ended. While something
+ * else holds them or ends the app (`held`), they are left to that.
  */
-export async function holdForIcon(
+export function holdForIcon(
   engine: Pick<DesktopEngine, "pauseRuns"> | null,
   read: () => Promise<boolean>,
   working: () => boolean,
   held: () => boolean,
-): Promise<boolean> {
-  if (held()) return false;
-  try {
-    return (
-      (await pausedAndRead(async () => engine?.pauseRuns(true, true), read, 0)) &&
-      !working() &&
-      !held()
-    );
-  } finally {
-    setImmediate(() => {
-      if (!held()) void engine?.pauseRuns(false);
+  most = HOLD_ICON_MS,
+): () => Promise<boolean> {
+  if (held()) return async () => false;
+  let over = false;
+  const letGo = () => {
+    if (over) return;
+    over = true;
+    clearTimeout(limit);
+    if (!held()) void engine?.pauseRuns(false);
+  };
+  const late = Promise.withResolvers<boolean>();
+  const limit = setTimeout(() => {
+    letGo();
+    late.resolve(false);
+  }, most);
+  const none = pausedAndRead(async () => engine?.pauseRuns(true, true), read, 0)
+    .catch(() => false)
+    .then((said) => {
+      if (said && !working()) return true;
+      letGo();
+      return false;
     });
-  }
+  return async () => {
+    const mayEnd = (await Promise.race([none, late.promise])) && !over && !working() && !held();
+    setImmediate(letGo);
+    return mayEnd;
+  };
 }
 
 /** Calls `make`, which makes the icon, with the thread beside it when `watch` is given. */
