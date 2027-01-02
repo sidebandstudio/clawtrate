@@ -454,7 +454,6 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
     expect(draw(strip(loaded, KEY))).toBeNull();
     expect(byId(draw(strip(reconnecting(), KEY)), "status-strip")).toBeDefined();
     expect(draw(strip(loaded, KEY))).toBeNull();
-    expect(draw(strip(loaded, KEY))).toBeNull();
   });
 
   it("shows one strip above the transcript when the task list and chat are side by side", () => {

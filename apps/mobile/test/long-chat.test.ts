@@ -23,7 +23,7 @@ import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainClient } from "./fixtures/plain-state.ts";
 import { run, said, stepText, toolStep, transcript } from "./fixtures/run-model.ts";
-import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { memoryStorage, until } from "./fixtures/waits.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as ActionCardModule from "../src/components/ActionCard.tsx";
@@ -433,7 +433,6 @@ async function opened(history: Earlier = HISTORY, first: Screen = {}, engine = f
   const emit = (change: (live: Run) => Run) =>
     act(async () => {
       client.run(KEY, RUN, change);
-      await sleep(20);
     });
   /** The run writes `more`: one update of the streaming reply. */
   const stream = (more: string) =>
@@ -469,7 +468,6 @@ async function opened(history: Earlier = HISTORY, first: Screen = {}, engine = f
       runs: [...now.runs, run(RUN)],
       live: { runId: RUN, text: "" },
     }));
-    await sleep(20);
   });
   return { client, renderer, secrets, emit, stream, start, step, redraw };
 }
@@ -757,7 +755,6 @@ describe("#55: a long chat while a reply streams", () => {
           },
         },
       }));
-      await sleep(20);
     });
     expect(native.drew).toEqual(['messaged call:["run-0","m2"]']);
     expect(

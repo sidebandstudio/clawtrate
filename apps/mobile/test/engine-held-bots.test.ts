@@ -831,14 +831,9 @@ describe("Home on the engine", () => {
     }
   });
 
-  it("F-034: Home shows New bot on the engine, whose phone writes", async () => {
-    const drawn = await home();
-    expect(drawn.chat.me.client.state.connection.canOperate).toBe(true);
-    expect(has(drawn, "new-bot-open")).toBe(true);
-  });
-
-  it("#5010: Home offers New bot only to a person who may manage bots, as the owner alone may", async () => {
+  it("F-034 #5010: Home offers New bot only to a person who may manage bots, as the owner alone may", async () => {
     const owner = await home();
+    expect(owner.chat.me.client.state.connection.canOperate).toBe(true);
     expect(owner.chat.me.client.state.connection.canManage).toBe(true);
     expect(has(owner, "new-bot-open")).toBe(true);
     const member = await home([], undefined, false, false, (state) => ({

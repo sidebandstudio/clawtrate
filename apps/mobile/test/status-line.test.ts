@@ -550,7 +550,6 @@ describe("the status line, alone", () => {
     // The phrase reports its size.
     const phrase = laidOutAbove(one(renderer, "running-text"));
     await act(async () => phrase.props.onLayout(layout(0, 21, 240)));
-    await act(() => sleep(5));
     return {
       renderer,
       redraw: (shown: RunningLine, seen = onScreen) =>

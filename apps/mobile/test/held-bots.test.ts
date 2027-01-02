@@ -44,7 +44,6 @@ import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.ts
 import type { WindowShape } from "../src/presentation/panes.ts";
 import { S } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
-import { sleep } from "./fixtures/waits.ts";
 import { run, transcript } from "./fixtures/run-model.ts";
 import { SETTLE_MS } from "../src/engine.ts";
 
@@ -1084,8 +1083,6 @@ describe("a bot's chats under it on Home", () => {
     native.reduceMotion = true;
     const made = await phone();
     const drawn = await draw(made);
-    await settle(() => true);
-    await act(() => sleep(20));
     await press(one(drawn, `chats-toggle-${made.otto}`));
     expect(chatKeys(drawn).length).toBeGreaterThan(0);
     expect(native.layoutAnimations).toBe(0);
