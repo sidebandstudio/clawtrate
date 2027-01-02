@@ -165,7 +165,15 @@ describe("the agent kinds a connection is sent", () => {
     expect(await ask(fewer, "fewer")).toEqual(["codex", "opencode"]);
     const older = await owner(port, null);
     expect(await ask(older, "older")).toEqual(["codex"]);
-    const every = await owner(port, ["codex", "claude", "opencode", "kiro", "copilot"]);
+    const every = await owner(port, [
+      "codex",
+      "claude",
+      "opencode",
+      "kiro",
+      "copilot",
+      "pi",
+      "antigravity",
+    ]);
     expect(await ask(every, "every")).toEqual(["codex", "opencode", "kiro"]);
     asker.close();
   });

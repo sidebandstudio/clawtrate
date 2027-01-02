@@ -1,8 +1,10 @@
 // The programs' own logos, as data: no React, so the desktop and the phone draw the same shapes.
 // Each is its maker's mark, taken from Rune Icons (Runeicons/runeicons, `public/brand-logos/`),
 // for OpenClaw from OpenClaw's own repository (`ui/public/favicon.svg`, at rest), for OpenCode
-// from Simple Icons (`icons/opencode.svg`), as Providers draws it, and for Kiro and GitHub Copilot
-// from Lobe Icons (`@lobehub/icons-static-svg`, `icons/kiro.svg` and `icons/githubcopilot.svg`).
+// from Simple Icons (`icons/opencode.svg`), as Providers draws it, for Kiro and GitHub Copilot
+// from Lobe Icons (`@lobehub/icons-static-svg`, `icons/kiro.svg` and `icons/githubcopilot.svg`),
+// for pi from pi's own repository (`apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg`), and for
+// Antigravity from Google's own press kit (antigravity.google/press, "Icon - one color").
 // Only the shapes are kept: paths and circles with their fill and stroke, and the viewBox. Where each came from, and its licence, is in
 // `tools/credits/manual.json`.
 
@@ -14,6 +16,8 @@ export type AgentLogoKey =
   | "opencode"
   | "kiro"
   | "copilot"
+  | "pi"
+  | "antigravity"
   | "openclaw"
   | "hermes"
   | "tailscale"
@@ -56,6 +60,8 @@ export const ENGINE_AGENT_LOGOS: Readonly<Record<EngineAgentKind, AgentLogoKey>>
   opencode: "opencode",
   kiro: "kiro",
   copilot: "copilot",
+  pi: "pi",
+  antigravity: "antigravity",
 };
 
 /** The logo of the engine's agent a record names (a bot's agent, an account's provider); else null. */
@@ -119,6 +125,29 @@ export const AGENT_LOGOS: Readonly<Record<AgentLogoKey, AgentLogo>> = {
         d: "M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 00-.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854.854 0 00.51-.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964.964 0 01-.976-.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 01-.014.25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 00-.84-.044z",
         fill: "currentColor",
         fillRule: "evenodd",
+      },
+    ],
+  },
+  // pi's three blocks keep their own colours.
+  pi: {
+    viewBox: "0 0 560 560",
+    oneColour: false,
+    shapes: [
+      { type: "path", d: "M560 560H420V280H560V560Z", fill: "#f1be58" },
+      { type: "path", d: "M420 0V280H280V140H0V0H420Z", fill: "#f08f88" },
+      { type: "path", d: "M140 560H0V140H140V280H280V420H140V560Z", fill: "#4d9abf" },
+    ],
+  },
+  antigravity: {
+    viewBox: "0 0 207 207",
+    // Google gives it in near-black and in white, and names no other colour: `agent-logo.css` draws
+    // it in the one that fits the theme, not in the theme's text colour.
+    oneColour: true,
+    shapes: [
+      {
+        type: "path",
+        d: "M175.277 181.636C185.19 189.071 200.06 184.115 186.429 170.484C145.536 130.83 154.211 21.7824 103.404 21.7824C52.598 21.7824 61.2722 130.83 20.3793 170.484C5.50921 185.354 21.6185 189.071 31.532 181.636C69.9465 155.614 67.4681 109.764 103.404 109.764C139.34 109.764 136.862 155.614 175.277 181.636Z",
+        fill: "currentColor",
       },
     ],
   },

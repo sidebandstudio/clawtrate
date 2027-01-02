@@ -6,7 +6,7 @@
     <title>Clawtrate Docs · Providers, bots and routines on Mac</title>
     <meta
       name="description"
-      content="Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
+      content="Set up Claude Code, Codex, OpenCode, Kiro or pi. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <link rel="canonical" href="https://clawtrate.dev/docs/" />
     <meta name="color-scheme" content="dark light" />
@@ -18,7 +18,7 @@
     <meta property="og:title" content="Clawtrate Docs · Providers, bots and routines on Mac" />
     <meta
       property="og:description"
-      content="Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
+      content="Set up Claude Code, Codex, OpenCode, Kiro or pi. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
@@ -32,7 +32,7 @@
     <meta name="twitter:title" content="Clawtrate Docs · Providers, bots and routines on Mac" />
     <meta
       name="twitter:description"
-      content="Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
+      content="Set up Claude Code, Codex, OpenCode, Kiro or pi. Bring over bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <meta name="twitter:image" content="https://clawtrate.dev/social.png" />
     <meta
@@ -45,7 +45,7 @@
         "@type": "TechArticle",
         "headline": "Clawtrate Documentation",
         "url": "https://clawtrate.dev/docs/",
-        "description": "Set up Claude Code, Codex, OpenCode or Kiro. Bring over bots from OpenClaw or Hermes and give them work on your Mac.",
+        "description": "Set up Claude Code, Codex, OpenCode, Kiro or pi. Bring over bots from OpenClaw or Hermes and give them work on your Mac.",
         "publisher": {
           "@type": "Organization",
           "name": "Clawtrate",
@@ -1121,8 +1121,8 @@
           <header class="chapter-head">
             <h2 id="local-engine-title">Get started</h2>
             <p class="chapter-say">
-              Your bots run on a computer you choose. Start with Claude Code, Codex, OpenCode or
-              Kiro.
+              Your bots run on a computer you choose. Start with Claude Code, Codex, OpenCode, Kiro
+              or pi.
             </p>
           </header>
           <section class="sec" id="start-local" aria-labelledby="start-local-title">
@@ -1154,8 +1154,13 @@
                 <b>Kiro.</b> Choose <b>Set up</b>, then the account you use with Kiro. Choose
                 <b>Open the page</b> and enter the code Clawtrate shows you.
               </li>
+              <li>
+                <b>pi.</b> Install pi with the command Clawtrate shows you. In a terminal, run
+                <b>pi</b>, type <b>/login</b> and choose a provider. Then choose <b>Check again</b>.
+                pi changes files and runs commands without asking first.
+              </li>
             </ul>
-            <p>If you don’t see OpenCode or Kiro, open <b>More agents</b>.</p>
+            <p>If you don’t see OpenCode, Kiro or pi, open <b>More agents</b>.</p>
             <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
             <p>
               When you choose a model for a bot on OpenCode, a free one says <b>Free</b>. If its
@@ -3075,6 +3080,10 @@
             <p>
               On OpenCode, a bot with <b>Ask before changes</b> on does its work itself, without
               helpers.
+            </p>
+            <p>
+              pi never asks first. A bot on pi changes files and runs commands without asking, so it
+              can’t have <b>Ask before changes</b> on.
             </p>
             <p>
               <b>Rules</b> marks a rule <b>Bypassable</b> when it doesn’t fully hold yet, and says

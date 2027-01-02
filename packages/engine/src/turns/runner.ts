@@ -891,7 +891,7 @@ function failureLine(
   if (agent === "claude" || agent === "codex") return undefined;
   return failure.withoutPlugins === true
     ? signInWithoutPluginsLine(agent, name)
-    : signInNeededLine(agent);
+    : signInNeededLine(agent, failure.choice);
 }
 
 /** A choice that drops a model or effort the session has in force needs a session opened anew. */

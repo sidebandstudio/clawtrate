@@ -11,6 +11,7 @@ import {
   LOADED_FILES,
   LOADED_FOLDERS,
   loadedAs,
+  runsFrom,
   wordsRun,
   writtenByProgram,
 } from "@clawtrate/agents";
@@ -134,7 +135,7 @@ const isNoPath = (error: unknown): boolean =>
 
 /** What a look goes through, as a later one is told apart from it: the number goes up with how it does. */
 export const LOOKED_AT = hashText(
-  JSON.stringify([2, PLACES, LAST_PLACES, PULLS, LOADED_BELOW, BELOW_DEPTH, BELOW_MAX]),
+  JSON.stringify([3, PLACES, LAST_PLACES, PULLS, LOADED_BELOW, BELOW_DEPTH, BELOW_MAX]),
 );
 
 /** The part a path in the bot's folder is of; none for one that is no part of what it goes by. */
@@ -246,9 +247,10 @@ export function ownFiles(root: string, botId: string): OwnFiles {
           state: engines ? ENGINES : sumOf(bytes, Number(entry.mode)),
           ...(found.seen && { seen: found.seen }),
         };
+        // Each word where the program that loads the file looks for it.
         if (part.what === "allowed" && (runText += bytes.length) <= RUN_TEXT_MAX)
           for (const word of wordsRun(Buffer.from(bytes).toString()))
-            if (run.add(word).size > RUN_WORDS_MAX) break;
+            if (run.add(resolve(home, runsFrom(path), word)).size > RUN_WORDS_MAX) break;
       }
     } catch {
       // It can't be read, or is being written now.
@@ -301,8 +303,8 @@ export function ownFiles(root: string, botId: string): OwnFiles {
   if (unreadSettings) hide(RUN, "allowed");
   // Looked up only where they are told apart (`changedIn`).
   const runAll = runText <= RUN_TEXT_MAX && run.size <= RUN_WORDS_MAX;
-  for (const word of runAll ? [...run].sort() : []) {
-    const path = insideOf(home, resolve(home, word));
+  for (const named of runAll ? [...run].sort() : []) {
+    const path = insideOf(home, named);
     if (path === undefined || partAt(path) !== undefined) continue;
     const found = stateAt(path, (mode) => SCRIPT.test(basename(path)) || (mode & 0o111) !== 0);
     // By a hash of its path: a word of a settings file is never kept, whatever it is.

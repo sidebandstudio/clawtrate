@@ -95,6 +95,10 @@ const FILE_TESTS = new Map([
     "packages/agents/test/acp/fake-acp.mjs",
     ["packages/agents/test/acp/binding.test.ts", "packages/agents/test/acp/process.test.ts"],
   ],
+  [
+    "packages/agents/test/acp/fake-antigravity.mjs",
+    ["packages/agents/test/acp/antigravity.test.ts"],
+  ],
   ["packages/agents/test/acp/fake-kiro.mjs", ["packages/agents/test/acp/kiro.test.ts"]],
   [
     "packages/agents/test/acp/fake-opencode.mjs",
@@ -102,6 +106,7 @@ const FILE_TESTS = new Map([
   ],
   ["packages/agents/test/codex/fake-codex.mjs", ["packages/agents/test/codex/process.test.ts"]],
   ["packages/agents/test/codex/outlived.mjs", ["packages/agents/test/codex/process.test.ts"]],
+  ["packages/agents/test/pi/fake-pi.mjs", ["packages/agents/test/pi/pi.test.ts"]],
   [
     "packages/engine/test/held-start-child.ts",
     ["packages/engine/test/held-start.test.ts", "packages/engine/test/stale-switch-start.test.ts"],

@@ -155,7 +155,7 @@ const settled = (frame: Frame) => {
 
 describe("GitHub Copilot, not offered", () => {
   it("is known to this engine and offered by no released build", () => {
-    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect([...AGENTS]).toEqual(["codex", "claude", "opencode", "kiro", "pi"]);
     expect(isOffered("copilot")).toBe(false);
     offerUnreleased(true);
     expect(isOffered("copilot")).toBe(true);
@@ -167,7 +167,7 @@ describe("GitHub Copilot, not offered", () => {
     const { adapter, opened } = copilot({ found: true, signedIn: true, models: MODELS }, []);
     const { peer, setUp, fetched } = await engineWith(adapter);
     const shell = await until(peer, (frame) => frame.t === "shell");
-    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro"]);
+    expect(shell.offered).toEqual(["codex", "claude", "opencode", "kiro", "pi"]);
     expect(rowOf(shell)).toBeUndefined();
     expect(
       (shell.subscriptions as ShellSubscription[]).some((each) => each.agent === "copilot"),
@@ -497,7 +497,7 @@ describe("a slash command sent to a Copilot bot by another bot or a routine", ()
     expect(counts()).toEqual(before);
   });
 
-  it("names only Copilot", () => {
-    expect(SLASH_COMMAND_LINES).toEqual({ copilot: LINE });
+  it("names only Copilot and Antigravity", () => {
+    expect(SLASH_COMMAND_LINES).toEqual({ copilot: LINE, antigravity: expect.any(String) });
   });
 });

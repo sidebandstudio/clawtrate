@@ -49,7 +49,7 @@ describe("a bringing over's start, stop and undo from a window", () => {
       "openclaw:home:pebble": "claude",
       "openclaw:home:scout": scout,
     });
-    for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"]) {
+    for (const agent of ["claude", "codex", "opencode", "kiro", "copilot", "pi", "antigravity"]) {
       expect(parseBridgeCommand({ ...start, agent })).toEqual({ ...start, agent });
       expect(parseBridgeCommand({ ...start, agent: by(agent) })).toEqual({
         ...start,

@@ -2,6 +2,7 @@
 // "model", "mode" or "thought_level" in its config options. An older agent sends a model list instead of a model setting;
 // one that sends neither has no model to choose, and none is guessed for it.
 
+import type { AgentModel } from "../adapter.ts";
 import { isRecord, text, type SessionSetup } from "./protocol.ts";
 
 /** One of the session's settings that takes a value from a list. */
@@ -97,6 +98,29 @@ export function readSettings(
   const mode = optionSetting(options, "mode", ids.mode);
   const effort = optionSetting(options, "thought_level", ids.effort);
   return { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) };
+}
+
+/**
+ * `models` as a look gives them, with the levels of a session's effort setting given to
+ * `current`, the model that session was on, and its value in force as that model's own. A change
+ * of model can change the levels the agent offers, so they are known of that model alone. A model
+ * that has levels of its own keeps them; with no effort setting, or no model it is of, `models`
+ * stays as it is.
+ */
+export function withEfforts(
+  models: readonly AgentModel[],
+  current: string | undefined,
+  effort: Pick<Setting, "current" | "values"> | undefined,
+): readonly AgentModel[] {
+  const efforts = [...new Set(effort?.values ?? [])].filter((value) => value.trim() !== "");
+  if (current === undefined || efforts.length === 0) return models;
+  const own = effort?.current;
+  const defaultEffort = own !== undefined && efforts.includes(own) ? { defaultEffort: own } : {};
+  return models.map((model) =>
+    model.id !== current || model.efforts.length > 0
+      ? model
+      : { ...model, efforts, ...defaultEffort },
+  );
 }
 
 /** The request that sets the config option `configId` to `value` in session `sessionId`. */

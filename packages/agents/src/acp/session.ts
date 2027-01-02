@@ -142,6 +142,17 @@ class ModeNotTakenError extends Error {
   override readonly name = "ModeNotTakenError";
 }
 
+/** The effort a turn wanted could not be set; its message is the refusal's own. */
+class EffortNotTakenError extends Error {
+  override readonly name = "EffortNotTakenError";
+}
+
+/** What marks a refusal as one of the effort, which a question tells from one of its model. */
+const EFFORT_REFUSED = { effort: true } as const;
+
+/** The mark of a refusal that came as `error`: the effort's, or none. */
+const refusedOf = (error: unknown) => (error instanceof EffortNotTakenError ? EFFORT_REFUSED : {});
+
 const isRulesNotTaken = (
   failure: TurnFailure | undefined,
 ): failure is Extract<TurnFailure, { kind: "other" }> =>
@@ -401,7 +412,19 @@ export class AcpSession implements AgentSession {
       );
     }
     this.#capabilities = isRecord(init.agentCapabilities) ? init.agentCapabilities : {};
+    this.#checkName(init);
     this.#checkVersion(init);
+  }
+
+  /** Refuses a program that gives itself another name than the agent's own (`handshakeName`). */
+  #checkName(init: InitializeResult) {
+    const { handshakeName, name, program } = this.#agent;
+    if (handshakeName === undefined) return;
+    const said = isRecord(init.agentInfo) ? text(init.agentInfo.name) : undefined;
+    if (said === handshakeName) return;
+    throw new Error(
+      `The \`${program}\` started for ${name} didn't answer as ${name}, so nothing more was sent to it`,
+    );
   }
 
   /** Refuses a program whose reported version this adapter was not proven on, before any context. */
@@ -1131,7 +1154,7 @@ export class AcpSession implements AgentSession {
       if (error instanceof AcpNoAnswerError)
         return { kind: "no_answer", step: error.step, message };
       if (error instanceof ModeNotTakenError) return this.#rulesNotTaken();
-      return { kind: "model_refused", message };
+      return { kind: "model_refused", message, ...refusedOf(error) };
     }
     return undefined;
   }
@@ -1153,6 +1176,8 @@ export class AcpSession implements AgentSession {
         const unknown = error instanceof AcpNoAnswerError || error instanceof AcpRestartedError;
         if (name === "mode" && this.#rulesInForce !== undefined && !unknown)
           throw new ModeNotTakenError();
+        if (name === "effort" && !unknown)
+          throw new EffortNotTakenError(error instanceof Error ? error.message : String(error));
         throw error;
       }
       if (name === "mode") this.#modeHeard(value);
@@ -1189,10 +1214,15 @@ export class AcpSession implements AgentSession {
               ? `${this.#agent.name} names its model only when a conversation opens, and changing its other settings left the model unconfirmed even after opening it again. Nothing was sent. Keep the mode it opens in to use it.`
               : `${this.#agent.name} cannot confirm a model chosen through its model list`,
         };
+      const of = name === "effort" ? EFFORT_REFUSED : {};
       if (setting?.current !== value)
-        return { kind: "model_refused", message: this.#unconfirmed(name, value, setting?.current) };
+        return {
+          kind: "model_refused",
+          message: this.#unconfirmed(name, value, setting?.current),
+          ...of,
+        };
       if (!setting.values.includes(value))
-        return { kind: "model_refused", message: this.#unlisted(name, value) };
+        return { kind: "model_refused", message: this.#unlisted(name, value), ...of };
     }
     return undefined;
   }

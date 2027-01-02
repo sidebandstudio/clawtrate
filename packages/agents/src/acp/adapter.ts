@@ -1,5 +1,6 @@
 // An agent that speaks ACP, driven through its own program. The engine has one for OpenCode, one
-// for Kiro and one for GitHub Copilot, and starts each only for a bot on an agent it offers.
+// for Kiro, one for GitHub Copilot and one for Antigravity, and starts each only for a bot on an
+// agent it offers.
 
 import { realpath, stat } from "node:fs/promises";
 import {
@@ -46,6 +47,7 @@ import {
   RulesNotHeldError,
   unenforced,
 } from "../rules.ts";
+import { withEfforts, type Setting } from "./config.ts";
 import { startPrintedSignIn } from "./device-sign-in.ts";
 import { lacksKeyStore } from "./key-store.ts";
 import { acpLaunch, findAcpProgram, shortRunEnv, type AcpAgent } from "./launch.ts";
@@ -100,6 +102,21 @@ const launchWith =
     );
   };
 
+/**
+ * Refuses to start a program of the agent's program's name that didn't say its version the way
+ * that program does (`AcpAgent.ownVersion`): "" from `#versionOf`, or null when it said nothing in
+ * time. Undefined, a scripted program's, has none to say.
+ */
+function refuseNotOwn(version: string | null | undefined, agent: AcpAgent): void {
+  if (agent.ownVersion === undefined || version === undefined) return;
+  if (version === null)
+    throw new ProgramNeedsError(programNeedsLine(agent.name, "version"), "version");
+  if (version === "")
+    throw new ProgramNotFoundError(
+      `The \`${agent.program}\` on the PATH didn't say it is ${agent.name}, so it was not started`,
+    );
+}
+
 /** What a program of `version` can't open a session for (`AcpAgent.from`); none when it runs any. */
 function needsOf(version: string | null, { from }: AcpAgent): ProgramNeeds | undefined {
   if (from === undefined) return undefined;
@@ -129,6 +146,15 @@ function takesOf(
 /** What a look says of the program's version (`AgentLook`): too old, too new, or not heard. */
 type VersionLook = Pick<Extract<AgentLook, { needs?: unknown }>, "needs" | "tooOld" | "untried">;
 const UNHEARD: VersionLook = { needs: "version" };
+
+/**
+ * What a session opened with no model says of the model the program runs on then: its `id`, and
+ * the session's effort setting, which is of that model.
+ */
+interface OwnModel {
+  readonly id?: string;
+  readonly effort?: Setting;
+}
 
 /** A version the program said, and of which file (`fileOf`); none when that could not be read. */
 interface SaidVersion {
@@ -317,10 +343,14 @@ export class AcpAdapter implements AgentAdapter {
     let theirs: readonly OpenCodeRule[] = [];
     /** The next start made ready, with what is its own. */
     const nextStart = async (): Promise<{ secret?: string; run: () => StartedProgram }> => {
-      if (agent.ownStart === undefined) return { run: () => ({ process: start(launch()) }) };
+      const plain = { run: () => ({ process: start(launch()) }) };
+      if (agent.ownStart === undefined && agent.ownVersion === undefined) return plain;
       input.beforeActing?.();
       const version = known ?? (await this.#versionOf(launch, agent, signal));
+      refuseNotOwn(version, agent);
       const takes = version === undefined ? "all" : takesOf(version, input, agent);
+      // One with nothing of its own to take: its version was all that was read.
+      if (agent.ownStart === undefined) return plain;
       const { password: secret, ...local } = await newLocalAccess();
       const access: LocalAccess = takes === "all" ? { ...local, password: secret } : local;
       const { freeLimit: limit, rulesInForce: rules } = agent;
@@ -464,23 +494,26 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * The version of the program that would start now, as one short run of it says: "" when that says
-   * nothing, null when it didn't end in time, undefined for an agent that needs none read and a
+   * nothing, or doesn't say it the way the agent's program does (`ownVersion`), whose version alone
+   * it is then; null when it didn't end in time; undefined for an agent that needs none read and a
    * scripted program, which has none. One that came is kept for the next look.
    */
   async #versionOf(
     launch: LaunchWith,
-    { name, from }: AcpAgent,
+    { name, from, ownVersion }: AcpAgent,
     signal: AbortSignal | undefined,
     deadlineMs = VERSION_DEADLINE_MS,
   ): Promise<string | null | undefined> {
     const { start, startProgram = start === undefined ? spawnProgram : undefined } = this.#options;
-    if (from === undefined || startProgram === undefined) return undefined;
+    if ((from === undefined && ownVersion === undefined) || startProgram === undefined)
+      return undefined;
     const limits = { deadlineMs, signal };
     return withDeadline(name, limits, async (within) => {
       const call = { ...launch(undefined, ["--version"]), stdin: "" };
       const file = await fileOf(call);
       const { code, stdout } = await runProgram(startProgram, call, name, within);
-      const version = code === 0 ? stdout : "";
+      const said = code === 0 ? stdout : "";
+      const version = ownVersion === undefined ? said : (ownVersion(said) ?? "");
       this.#said = { version, file };
       return version;
     }).catch(() => null);
@@ -488,8 +521,8 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * One question in a session of its own: the program started as `ask` holds it, with no tool
-   * server, no instructions and no question form, one prompt on the chosen model, then the
-   * conversation removed where the agent offers that and the program ended. A tool call or a
+   * server, no instructions and no question form, one prompt on the chosen model and effort, then
+   * the conversation removed where the agent offers that and the program ended. A tool call or a
    * request the agent begins fails the question and ends the program at once: nothing it said is
    * an answer. Errors name only the agent and what went wrong.
    */
@@ -510,6 +543,8 @@ export class AcpAdapter implements AgentAdapter {
         instructions: "",
         env: { ...input.env, ...ask.env, ...binding },
         ...(input.home === undefined ? {} : { home: input.home }),
+        // Set before the prompt and confirmed, as a turn's is; none leaves the program's own.
+        ...(input.effort === undefined ? {} : { effort: input.effort }),
       };
       const scripted = this.#options.start !== undefined;
       const program = scripted
@@ -579,10 +614,11 @@ export class AcpAdapter implements AgentAdapter {
   /**
    * Whether the program a session would start is there; whether it is signed in, from one short
    * run of it (`signInList`); and, when `readModels` says so, the models it lists (`modelList`),
-   * with its own default as a session it opens with no model names it. Nothing it gives is read
-   * but what those say. Its version comes first (`#lookVersion`): on one not tried here, nothing
-   * else of it runs. A program that is there and could not list its models, or a look stopped
-   * first, could not be looked at; one whose sign-in can't be read says nothing of it.
+   * with its own default as a session it opens with no model names it, and the levels of that
+   * session's effort setting on that default (`withEfforts`). Nothing it gives is read but what
+   * those say. Its version comes first (`#lookVersion`): on one not tried here, nothing else of it
+   * runs. A program that is there and could not list its models, or a look stopped first, could
+   * not be looked at; one whose sign-in can't be read says nothing of it.
    */
   async look(input: LookInput): Promise<AgentLook> {
     const { agent } = this.#options;
@@ -627,6 +663,26 @@ export class AcpAdapter implements AgentAdapter {
       const { code, stdout } = await resultOf(args, env ?? (await short()));
       return code === 0 ? stdout : undefined;
     };
+    /** Whether it is signed in, as its own short run says (`signInList`); undefined for neither. */
+    const signInSaid = async (): Promise<boolean | undefined> => {
+      const list = agent.signInList;
+      if (list === undefined) return undefined;
+      if ("read" in list) {
+        const said = await runOf(list.args, input.env);
+        return said === undefined ? undefined : list.read(said);
+      }
+      // Only how it ended is read: nothing it prints is kept.
+      const drop = () => {};
+      const { code } = await resultOf(list.args, input.env, input.signal, {
+        onStdout: drop,
+        onStderr: drop,
+      });
+      return code === list.exits.signedIn
+        ? true
+        : code === list.exits.signedOut
+          ? false
+          : undefined;
+    };
     /** Its own models with their prices, a long list: only whole, as one cut names too few. */
     const pricesOf = async (args: readonly string[], signal: AbortSignal) => {
       const kept = { keepChars: PRICES_KEEP_CHARS };
@@ -639,17 +695,21 @@ export class AcpAdapter implements AgentAdapter {
         const { version, asked, unheard } = await this.#lookVersion(program, input, host);
         const early = version === undefined ? unheard && UNHEARD : this.#cannot(version);
         if (early?.untried !== undefined) return { found: true, ...early };
+        // One that may only have the name runs nothing more until it says its version as the
+        // agent's program does, and one that runs here: no program of the agent's is there.
+        if (agent.ownVersion !== undefined) {
+          if (version === "") return { found: false };
+          if (early?.needs === "version" || early?.needs === "runs")
+            return { found: true, ...early };
+        }
         const before = this.#said;
         /** What its version keeps from it: as a start in this look read it since, if one did. */
         const needed = () => (this.#said === before ? early : this.#cannot(this.#said!.version));
-        const said = agent.signInList && (await runOf(agent.signInList.args, input.env));
         let signedIn = agent.signInByLoad
           ? await this.#signedInByLoad(program, input, host)
-          : said === undefined
-            ? undefined
-            : agent.signInList?.read(said);
+          : await signInSaid();
         if (agent.sessionModels !== undefined)
-          return await this.#lookInSession(program, input, host, signedIn);
+          return await this.#lookInSession(program, input, host, signedIn, version);
         const listing = agent.modelList;
         /** Its models, listed once a look needs them. */
         let models: readonly AgentModel[] | undefined;
@@ -686,21 +746,22 @@ export class AcpAdapter implements AgentAdapter {
         // Its own model can come from the person's state folder.
         const env = (await leavesInstall()) ? shortRunEnv(agent, input.env) : input.env;
         const own = await this.#ownModel(program, { ...input, env }, host, runOf, asked).catch(
-          () => undefined,
+          (): OwnModel => ({}),
         );
+        const listed = models.map((model) => {
+          const said = isFree?.get(model.id);
+          return {
+            ...model,
+            isDefault: model.id === own.id,
+            ...(said === undefined ? {} : { free: said }),
+          };
+        });
         return {
           found: true,
           ...known,
           ...needed(),
           ...free,
-          models: models.map((model) => {
-            const said = isFree?.get(model.id);
-            return {
-              ...model,
-              isDefault: model.id === own,
-              ...(said === undefined ? {} : { free: said }),
-            };
-          }),
+          models: withEfforts(listed, own.id, own.effort),
         };
       } catch {
         return COULD_NOT_LOOK;
@@ -727,7 +788,7 @@ export class AcpAdapter implements AgentAdapter {
     host: LaunchHost,
   ): Promise<{ version?: string; asked?: string; unheard?: true }> {
     const { agent } = this.#options;
-    if (agent.from === undefined) return {};
+    if (agent.from === undefined && agent.ownVersion === undefined) return {};
     const launch = launchWith(agent, program, { cwd, env, instructions: "" }, host);
     const file = await fileOf(launch(undefined, ["--version"]));
     const said = this.#said;
@@ -754,24 +815,27 @@ export class AcpAdapter implements AgentAdapter {
   /**
    * The rest of a look at an agent whose models are a session's (`sessionModels`): signed in as
    * its own run said, else as a session it opens says, refused for want of a sign-in or not; then,
-   * when `readModels` says so, the models that session lists, its current one marked as its own.
-   * A session that could not open, or listed nothing usable, could not be looked at.
+   * when `readModels` says so, the models that session lists, its current one marked as its own
+   * and given the levels of its effort setting. A session that could not open, or listed nothing
+   * usable, could not be looked at. `version`: the one this look goes by, read just now or kept of
+   * the same file, not read again.
    */
   async #lookInSession(
     program: string,
     input: LookInput,
     host: LaunchHost,
     said: boolean | undefined,
+    version: string | undefined,
   ): Promise<AgentLook> {
     let listed: readonly AgentModel[] | "signed-out" | undefined;
     if (said === false) return { found: true, signedIn: false };
     if (said === undefined) {
-      listed = await this.#sessionModels(program, input, host);
+      listed = await this.#sessionModels(program, input, host, version);
       if (listed === undefined) return COULD_NOT_LOOK;
       if (listed === "signed-out") return { found: true, signedIn: false };
     }
     if (input.readModels?.({ signedIn: true }) === false) return { found: true, signedIn: true };
-    listed ??= await this.#sessionModels(program, input, host);
+    listed ??= await this.#sessionModels(program, input, host, version);
     if (listed === undefined) return COULD_NOT_LOOK;
     if (listed === "signed-out") return { found: true, signedIn: false };
     return { found: true, signedIn: true, models: listed };
@@ -800,30 +864,34 @@ export class AcpAdapter implements AgentAdapter {
   }
 
   /**
-   * The models a session lists, read by the agent's `sessionModels`: one opened with no model,
-   * given no instructions or tools, sent no prompt, then deleted where the agent offers that and
-   * closed. `signed-out` when the agent refused it for want of a sign-in, by the protocol's own
-   * code; undefined when it could not open, or listed nothing usable.
+   * The models a session lists, read by the agent's `sessionModels`, its current one given the
+   * levels of its effort setting (`withEfforts`): one opened with no model, given no instructions
+   * or tools, sent no prompt, then deleted where the agent offers that and closed. `signed-out`
+   * when the agent refused it for want of a sign-in, by the protocol's own code; undefined when it
+   * could not open, or listed nothing usable.
    */
   async #sessionModels(
     program: string,
     input: LookInput,
     host: LaunchHost,
+    version: string | undefined,
   ): Promise<readonly AgentModel[] | "signed-out" | undefined> {
-    const read = this.#options.agent.sessionModels;
+    const { agent } = this.#options;
+    const read = agent.sessionModels;
     if (read === undefined || input.signal.aborted) return undefined;
     const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
     let session: AcpSession;
     try {
-      const launch = launchWith(this.#options.agent, program, asked, host);
-      session = await this.#open(launch, asked, host, null);
+      const launch = launchWith(agent, program, asked, host);
+      session = await this.#open(launch, asked, host, null, agent, undefined, undefined, version);
     } catch (error) {
       const signedOut = error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired;
       return signedOut ? "signed-out" : undefined;
     }
     try {
-      const setting = session.settings.model;
-      return setting === undefined ? undefined : read(setting.values, setting.current);
+      const { model, effort } = session.settings;
+      const models = model === undefined ? undefined : read(model.values, model.current, effort);
+      return models && withEfforts(models, model?.current, effort);
     } finally {
       // Out of the person's list of conversations, where the agent offers that.
       await session.remove().catch(() => undefined);
@@ -833,9 +901,10 @@ export class AcpAdapter implements AgentAdapter {
 
   /**
    * The model the program runs on when none is chosen, as a session it opens with no model names
-   * it; undefined when it names none. That session is given no instructions or tools, sends no
-   * prompt and is closed at once, then removed with the program's own command where it has one
-   * (`removeConversation`), so the person's list of conversations doesn't keep it.
+   * it, and that session's effort setting, which is of that model; each left out when the session
+   * has none. That session is given no instructions or tools, sends no prompt and is closed at
+   * once, then removed with the program's own command where it has one (`removeConversation`), so
+   * the person's list of conversations doesn't keep it.
    */
   async #ownModel(
     program: string,
@@ -843,8 +912,8 @@ export class AcpAdapter implements AgentAdapter {
     host: LaunchHost,
     runOf: (args: readonly string[]) => Promise<string | undefined>,
     version: string | undefined,
-  ): Promise<string | undefined> {
-    if (input.signal.aborted) return undefined;
+  ): Promise<OwnModel> {
+    if (input.signal.aborted) return {};
     const { agent } = this.#options;
     const asked: OpenSessionInput = { cwd: input.cwd, instructions: "", env: { ...input.env } };
     const launch = launchWith(agent, program, asked, host);
@@ -853,7 +922,11 @@ export class AcpAdapter implements AgentAdapter {
     const session = await opening;
     const conversation = session.conversationId;
     try {
-      return session.settings.model?.current;
+      const { model, effort } = session.settings;
+      return {
+        ...(model?.current === undefined ? {} : { id: model.current }),
+        ...(effort && { effort }),
+      };
     } finally {
       await session.close();
       const remove =
@@ -929,7 +1002,7 @@ function failureOf(failure: TurnFailure): AskOnceAnswer | undefined {
     case "auth_required":
       return { failure: { kind: "not_signed_in" } };
     case "model_refused":
-      return { failure: { kind: "model_refused" } };
+      return { failure: { kind: failure.effort ? "effort_refused" : "model_refused" } };
     case "other":
       return failure.requestLimit ? { failure: { kind: "program_limit" } } : undefined;
     default:

@@ -97,10 +97,12 @@ test("not on the computer, GitHub Copilot is folded under More agents on the wel
     await expect(more).toHaveAttribute("aria-expanded", "true");
     // Folded in their fixed order, after the agents listed.
     const rows = first.locator("[data-agent]");
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(7);
     await expect(rows.nth(2)).toHaveAttribute("data-agent", "opencode");
     await expect(rows.nth(3)).toHaveAttribute("data-agent", "kiro");
     await expect(rows.nth(4)).toHaveAttribute("data-agent", "copilot");
+    await expect(rows.nth(5)).toHaveAttribute("data-agent", "pi");
+    await expect(rows.nth(6)).toHaveAttribute("data-agent", "antigravity");
     const row = first.locator('[data-agent="copilot"]');
     await expect(row.getByText("GitHub Copilot")).toBeVisible();
     await expect(row.getByText(NOT_YET)).toBeVisible();
@@ -167,7 +169,8 @@ test("not on the computer, GitHub Copilot's row in What your bots run on is unde
     await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "agents-not-installed");
     await row.getByRole("button", { name: "Set up" }).click();
-    // Installed: it moves up into the list, before More agents, which keeps OpenCode and Kiro.
+    // Installed: it moves up into the list, before More agents, which keeps OpenCode, Kiro, pi and
+    // Antigravity.
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
     // Its next step is there, still open.
     await expect(
@@ -236,7 +239,8 @@ test("a bot made on GitHub Copilot starts on its own model, answers, has no Ask 
     await expect(page.getByTestId("providers")).toContainText("GitHub Copilot");
     await picture(page, "providers");
     await settings.getByRole("button", { name: "Usage", exact: true }).click();
-    // One line, and no "No limits reported" above it; OpenCode and Kiro, not on this Mac, aren't named.
+    // One line, and no "No limits reported" above it; OpenCode, Kiro, pi and Antigravity, not on
+    // this Mac, aren't named.
     const never = page.getByTestId("limit-never");
     await expect(never).toHaveText("GitHub Copilot doesn't report its limits.");
     await expect(never.locator("progress, [role=progressbar], .c-bar")).toHaveCount(0);

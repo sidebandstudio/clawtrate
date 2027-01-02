@@ -4254,7 +4254,9 @@ const isEngineAgent = (value: unknown): value is EngineAgentKind =>
   value === "codex" ||
   value === "opencode" ||
   value === "kiro" ||
-  value === "copilot";
+  value === "copilot" ||
+  value === "pi" ||
+  value === "antigravity";
 
 /** Bots of a home by their sources: at least one, each a short line. */
 function importSources(value: unknown): string[] {

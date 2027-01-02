@@ -3,11 +3,13 @@
 import { arch, homedir, hostname, release, type } from "node:os";
 import {
   AcpAdapter,
+  ANTIGRAVITY,
   ClaudeAdapter,
   CodexAdapter,
   COPILOT,
   KIRO,
   OPENCODE,
+  PiAdapter,
   type AgentAdapter,
 } from "@clawtrate/agents";
 import { withInstallerFolders } from "./agents/installers.ts";
@@ -30,6 +32,8 @@ export const realAgents = (): Map<string, AgentAdapter> =>
     ["opencode", new AcpAdapter({ agent: OPENCODE, version: ENGINE_VERSION })],
     ["kiro", new AcpAdapter({ agent: KIRO, version: ENGINE_VERSION })],
     ["copilot", new AcpAdapter({ agent: COPILOT, version: ENGINE_VERSION })],
+    ["pi", new PiAdapter()],
+    ["antigravity", new AcpAdapter({ agent: ANTIGRAVITY, version: ENGINE_VERSION })],
   ]);
 
 /**

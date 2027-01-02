@@ -280,3 +280,20 @@ it("the Mac guide says when a team routine can go on, and that closing Find keep
     "Closing Find doesn’t take you back to the line you were reading before.",
   );
 });
+
+it("#6986: the docs and the integrations page say pi changes files and runs commands without asking first", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const start = page.split('id="local-engine"')[1]!.split("</section>")[0]!;
+  expect(plain(start)).toContain("Start with Claude Code, Codex, OpenCode, Kiro or pi.");
+  expect(plain(start)).toContain("pi changes files and runs commands without asking first.");
+  expect(plain(start)).toContain("If you don’t see OpenCode, Kiro or pi, open More agents.");
+  expect(plain(page)).toContain(
+    "A bot on pi changes files and runs commands without asking, so it can’t have Ask before changes on.",
+  );
+  const integrations = readFileSync(new URL("../integrations/index.html", DOCS), "utf8");
+  const panel = integrations.split('id="provider-pi"')[1]!.split("</div>")[0]!;
+  expect(plain(panel)).toContain("type /login and choose a provider");
+  expect(plain(panel)).toContain(
+    "pi doesn’t ask before it changes files or runs commands, so a bot on pi can’t have Ask before changes on.",
+  );
+});
