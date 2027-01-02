@@ -45,6 +45,19 @@ export function typedDraft(own: string): Draft {
   return { picked: [], own };
 }
 
+/**
+ * The answer that words in the message box give to a card with one question: the option whose letter on
+ * the card is all they are ("b", "B." or "b)"), else the words as typed. A letter never allows
+ * anything (`asksApproval`), and a secret stays as it was typed.
+ */
+export function wordsAnswer(card: Pick<QuestionCard, "raw" | "questions">, words: string): Draft {
+  const item = card.questions[0];
+  const letter = /^\s*([a-z])[.)]?\s*$/iu.exec(words)?.[1];
+  if (!item || letter === undefined || item.secret || asksApproval(card)) return typedDraft(words);
+  const index = letter.toUpperCase().charCodeAt(0) - 65;
+  return index < item.options.length ? { picked: [index], own: "" } : typedDraft(words);
+}
+
 /** Something is chosen, or typed. */
 export function hasAnswer(draft: Draft): boolean {
   return draft.picked.length > 0 || draft.own.trim() !== "";

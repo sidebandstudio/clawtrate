@@ -103,7 +103,7 @@ import { modalOver } from "./bots/on-top.ts";
 import { askedWhere, botOfChat, sendsOnceBack, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
-import { answersOf, typedDraft } from "./cards/question-draft.ts";
+import { answersOf, wordsAnswer } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { STILL_MS } from "./cards/still.ts";
 import {
@@ -3600,7 +3600,7 @@ export function Composer({
             questionId: question.id,
             ...(engine && !view.asMessage && { liveOnly: true as const }),
             answers: answersOf(question.questions, {
-              [question.questions[0]!.id]: typedDraft(words),
+              [question.questions[0]!.id]: wordsAnswer(question, words),
             }),
           },
         );
